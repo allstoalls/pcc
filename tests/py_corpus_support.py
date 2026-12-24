@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,7 +46,8 @@ def collect_python_corpus_cases() -> tuple[PythonCorpusCase, ...]:
                     name=relative.replace("/", "__"),
                     source_path=source,
                     source=source.read_text(encoding="utf-8"),
-                    expected_stdout=stdout.read_bytes(),
+                    # Text output ends its lines as the platform does.
+                    expected_stdout=stdout.read_bytes().replace(b"\n", os.linesep.encode()),
                     expected_status=int(status.read_text(encoding="utf-8").strip()),
                 )
             )

@@ -151,7 +151,8 @@ def test_local_imports_restore_generator_classification_in_native_program(
     )
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     libraries = linked_libraries(binary.read_bytes())
-    assert libraries
+    # An owned Linux program is static and names no library.
+    assert (libraries == []) == sys.platform.startswith("linux")
     assert not any("libpython" in name.lower() or "llvm" in name.lower() for name in libraries)
     for collector in (0,):
         result = subprocess.run(

@@ -135,8 +135,6 @@ GAPS = (
     (HEADER + 'static_assert((1<=>2)<0);', 'cpp.unsupported.static-assert'),
     (HEADER + 'struct S{int v;auto operator<=>(const S&)const=default;};', 'cpp.unsupported.syntax'),
     ('struct S{int v;bool operator==(const S&)const=default;};', 'cpp.unsupported.syntax'),
-    (HEADER + 'std::partial_ordering f(int a){return a?std::strong_ordering::less:std::partial_ordering::unordered;}',
-     'cpp.unsupported.class-conversions'),
 )
 
 

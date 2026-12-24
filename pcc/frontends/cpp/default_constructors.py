@@ -84,20 +84,18 @@ def _check_constexpr(definition, symbol):
 
     The implicit constructor is constexpr if it initializes every member and
     base. One that does not is an error, but in a class template specialization
-    it is an ordinary constructor.
+    it is an ordinary constructor. The values of the members are not modeled:
+    an object that needs them in a constant expression reports the gap.
     """
     from pcc.frontends.cpp.inheritance import base_chain
     classes = [definition, *(base.definition for base in base_chain(definition.dtype))]
-    if not any(item.members or item.polymorphic for item in classes):
+    if not any(item.members or item.dynamic for item in classes):
         return
     if any(getattr(member, 'default_initializer_tokens', None) is None for member in definition.members):
         if getattr(definition.dtype, 'instantiation', None) is None:
             raise CppDiagnostic('cpp.invalid-defaulted-constructor',
                                 'a constexpr constructor must initialize every member', symbol.coord)
         symbol.constexpr = False
-        return
-    raise CppDiagnostic('cpp.unsupported.classes',
-                        'a defaulted constexpr constructor is implemented for classes without members', symbol.coord)
 
 
 def request_definition(parser, symbol):
@@ -123,13 +121,15 @@ def require_usable(symbol, coord, *, object_type=None, initialization_kind='defa
         raise ValueError('unknown constructor initialization kind')
     if not getattr(symbol, 'constructor_defaulted', False):
         return
-    if symbol.parameters:
+    if symbol.parameters and getattr(symbol, 'constructor_inherited', None) is None:
         return  # An implicit or defaulted copy (implicit_members.py).
     if symbol.constructor_deleted:
         raise CppDiagnostic('cpp.deleted-default-constructor',
                             'selected defaulted default constructor is deleted', coord)
     if (isinstance(object_type, ConstType)
             and not symbol.class_owner.definition.const_default_constructible):
+        if initialization_kind == 'value' and symbol.class_owner.definition.aggregate:
+            return  # [dcl.init.aggr]/8: each member has an initializer or is initialized from {}.
         if initialization_kind == 'value':
             # Preserve the existing const nonaggregate value-init capability
             # boundary instead of silently deciding its N4659/DR constraints.

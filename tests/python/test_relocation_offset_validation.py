@@ -1,7 +1,9 @@
 """Dense relocation validation must not retain one boxed integer per offset."""
 
 import os
+import platform
 import subprocess
+import sys
 import inspect
 import weakref
 
@@ -87,6 +89,8 @@ def test_large_owned_relocations_preserve_records_encoding_and_execution(tmp_pat
     binary = tmp_path / "large-relocations"
     binary.write_bytes(image)
     binary.chmod(0o755)
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return  # Only an arm64 Mac runs this program.
     run = subprocess.run([str(binary)], capture_output=True, timeout=10)
     assert run.returncode == 42, run.stderr
 

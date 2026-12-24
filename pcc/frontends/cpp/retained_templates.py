@@ -22,9 +22,9 @@ diagnostic for it.
 A declaration with such a signature belongs here as well. When this unit has no
 definition for a specialization that it names, another unit must provide it.
 """
-from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.closures import introducer_ahead
+from pcc.frontends.cpp.deduced_results import bind_template
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
@@ -133,7 +133,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if not depth:
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
-                      "auto", "try", "throw", "noexcept", "<=>")
+                      "auto", "try", "throw", "noexcept", "volatile", "<=>")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if condition_declaration_ahead(tokens, index):
@@ -178,28 +178,50 @@ def _names_type(parser, token, names):
 
 
 _SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",
-                         "default argument", "redeclaration", "array argument", "noexcept"))
+                         "default argument", "redeclaration", "array argument", "noexcept", "callback"))
 
 
 def _names_class(parser, index):
     """Whether the parameter that starts at `index` names a class."""
     from pcc.frontends.cpp.classes import is_class_type
+    symbol = _named_type(parser, index)
+    return symbol is not None and (symbol.kind == "class-template"
+                                   or symbol.kind == "type" and is_class_type(symbol.dtype))
+
+
+def _names_callback(parser, index):
+    """Whether the type that starts at `index` is an alias of a function or a pointer to one."""
+    symbol = _named_type(parser, index)
+    return symbol is not None and symbol.kind == "type" and contains_function(symbol.dtype)
+
+
+def _named_type(parser, index):
+    """The type or class template that the declaration at `index` starts with, unless it is a template parameter."""
     from pcc.frontends.cpp.parser import _KEYWORDS
     tokens = parser.cursor.tokens
     while tokens[index].value == "const":
         index += 1
     token = tokens[index]
     if token.value in _KEYWORDS or token.kind != "ID" and token.value not in (":", "::"):
-        return False
+        return None
     if token.kind == "ID":
         first = parser.scope.lookup(token.value)
         if first is not None and first.kind in ("template-type", "template-value"):
-            return False
+            return None
     with parser.cursor.tentative():
         parser.cursor.position = index
-        symbol = parser._type_symbol()
-    return symbol is not None and (symbol.kind == "class-template"
-                                   or symbol.kind == "type" and is_class_type(symbol.dtype))
+        return parser._type_symbol()
+
+
+def _type_end(tokens, index):
+    """The token after the class name at `index` and its template arguments."""
+    depth = 0
+    while depth or tokens[index].kind == "ID" or tokens[index].value in ("::", ":", "<"):
+        depth += {"<": 1, ">": -1, "(": 1, ")": -1, ">>": -2}.get(tokens[index].value, 0)
+        if tokens[index].kind == "ID" and tokens[index + 1].kind == "ID" and tokens[index].value != "const" and not depth:
+            return tokens[index + 1]
+        index += 1
+    return tokens[index]
 
 
 def class_result_ahead(parser, index):
@@ -223,7 +245,12 @@ def _signature_ahead(parser, parameters):
     tokens, index = parser.cursor.tokens, parser.cursor.position
     specifiers, depth, opening, closed = set(), 0, None, False
     if class_result_ahead(parser, index):
-        specifiers.add("class value")
+        specifiers.update(("class value", "class result"))
+    result = index
+    while tokens[result].value in ("static", "inline", "constexpr"):
+        result += 1
+    if _names_callback(parser, result):
+        specifiers.add("callback")
     list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
@@ -277,8 +304,15 @@ def _signature_ahead(parser, parameters):
         if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
                 names_alias(parser, tokens[index]) or retained_type_ahead(parser, index, parameters)):
             specifiers.add("typename")
-        if depth == 1 and not closed and value in ("(", ",") and _names_class(parser, index + 1):
-            specifiers.add("class value")
+        if depth == 1 and not closed and value in ("(", ","):
+            if _names_class(parser, index + 1):
+                specifiers.add("class value")
+                if not _type_end(tokens, index + 1).value in ("&", "&&", "*"):
+                    specifiers.add("class object")
+            elif _names_callback(parser, index + 1):
+                specifiers.add("callback")
+        if depth > 1 and value == "(" and tokens[index + 1].value == "*" and not closed:
+            specifiers.add("callback")
         index += 1
     if (opening is None or "[" in specifiers or "operator" not in specifiers and (
             tokens[opening - 1].kind != "ID" or tokens[opening - 2].value in (":", "::"))):
@@ -371,15 +405,14 @@ def require_parameter_lane(parser, parameters, member_definition, coord):
 
 
 def concrete_callbacks(types):
-    """Whether the function types in these types name no template parameter."""
+    """Whether this lane can bind the pointers to functions in these types."""
     for dtype in types:
         dtype = unqualified(dtype)
         while pointer_type(dtype) or isinstance(dtype, ReferenceType):
             dtype = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype.pointee)
         if contains_array(dtype) and contains_function(dtype):
             return False
-        if function_type(dtype) and any(dependent(operand) or contains_function(operand)
-                                        for operand in (dtype.result,) + dtype.parameters):
+        if function_type(dtype) and any(map(contains_function, (dtype.result,) + dtype.parameters)):
             return False
     return True
 
@@ -401,6 +434,9 @@ def external_declaration(parser, instance, coord):
     parameters = [parser._decl("__pcc_cpp_unnamed_" + str(index), dtype, coord)
                   for index, dtype in enumerate(instance.parameters)]
     parameters, _ = split_parameters(parser, parameters, [None] * len(parameters), instance.parameters)
+    if getattr(instance, "class_owner", None) is not None and not instance.method_static:
+        from pcc.frontends.cpp.members import object_pointer_type
+        parameters.insert(0, parser._decl("this", object_pointer_type(instance), coord))
     from pcc.frontends.cpp.class_result_declarations import specialized_declaration
     return specialized_declaration(parser, instance, parameters, coord)
 
@@ -415,6 +451,7 @@ def retain(parser, symbol, parameter_symbols, declaration_scope):
     symbol.definition_serial = retained_serial(declaration_scope)
     symbol.definition_scope = declaration_scope
     symbol.retained_body = collect_body(parser)
+    bind_template(parser, symbol)
 
 
 def bind_type(parser, dtype, bindings):
@@ -531,6 +568,8 @@ def require_typename(parser, name):
 
 
 def instantiate_body(parser, instance, request_coord):
+    if instance.bound_definition is not None:
+        return instance.bound_definition
     from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     from pcc.frontends.cpp.retained_class_templates import parameter_scope

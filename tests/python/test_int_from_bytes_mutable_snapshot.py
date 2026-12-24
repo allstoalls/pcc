@@ -141,7 +141,7 @@ def test_nonbuffer_does_not_enter_generic_bytes_constructor():
     # The generic factory also accepts integer counts and sequences. The
     # decoder must retain its existing rejected-source branch on this ABI.
     assert memory.namespace["py_int_from_bytes_signed"](memory.value, memory.order, 0) is None
-    assert memory.error == (3, "from_bytes expects a bytes object") and not snapshots
+    assert memory.error == (3, "cannot convert 'int' object to bytes") and not snapshots
     memory.assert_closed()
 
 

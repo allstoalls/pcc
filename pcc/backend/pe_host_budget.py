@@ -281,7 +281,7 @@ class PEHostBudget(CompactStackMapBudget):
                     if len(section.data) >= 24:
                         functions += struct.unpack_from("<I", section.data, 12)[0]
                     continue
-                if section.name in (".note.GNU-stack", ".comment"):
+                if section.name in (".note.GNU-stack", ".comment", ".llvm_addrsig"):
                     continue
                 # Match the output grouping in pe_x86_64, but reserve the
                 # temporary split/encoding and growing set before allocating.

@@ -31,6 +31,7 @@ from pcc.unsafe import (
     define_global_null_ptr_array,
     stack_alloc,
     free,
+    fstat_fields,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -76,6 +77,8 @@ isatty = extern("isatty", (c_int32,), c_int32)
 pcc_file_lower_operation = extern("pcc_file_lower_operation",
                                   (c_ptr, c_int64, c_ptr, c_int64), c_ptr)
 pcc_file_unsupported = extern("pcc_file_unsupported", (c_ptr,), c_ptr)
+pcc_file_dict = extern("pcc_file_dict", (c_ptr, c_int64), c_ptr)
+pcc_file_dict_value = extern("pcc_file_dict_value", (c_ptr, c_ptr), c_ptr)
 pcc_file_layer = extern("pcc_file_layer", (c_ptr,), c_ptr)
 pcc_file_newlines = extern("pcc_file_newlines", (c_int64,), c_ptr)
 pcc_file_reconfigure_function = extern("pcc_file_reconfigure_function", (c_ptr,), c_ptr)
@@ -211,9 +214,10 @@ def _file_bytes_like(value) -> int:
 
 
 # File body: header + FILE* + closed/binary + access/codec/error bits + native
-# decoder-state pointer + opening-argument texts + the file below (64 bytes).
+# decoder-state pointer + opening-argument texts + the file below + __dict__
+# (72 bytes).
 # The decoder and the texts own only malloc storage; managed owners stay in the
-# explicit frame below. The file below is the GC's one edge.
+# explicit frame below. The file below and the dictionary are the GC's edges.
 _FILE_FIRST = 0
 _FILE_SECOND = 1
 _FILE_ENCODING = 2
@@ -224,7 +228,7 @@ _FILE_RESULT = 6
 _FILE_ERROR = 7
 _FILE_COUNT = 8
 _FILE_BYTES = 8
-_FILE_SIZE = 64
+_FILE_SIZE = 72
 _FILE_STATE_SIZE = 96
 # Offset 32 keeps the original descriptor name after the FILE has closed.
 _FILE_DESCRIPTOR_NAME = 1073741824
@@ -243,6 +247,9 @@ _FILE_OPENED_TEXT = 40
 # file's ``raw``. All of them work on the one stream at offset 16, and closing
 # a file closes the one below it.
 _FILE_LOWER = 56
+# Offset 64: the attributes a program gave the file (pcc_file_dict), once
+# there are any.
+_FILE_DICT = 64
 # Bits 16-18: open()'s newline, for None, "", "\n", "\r" and "\r\n".
 _FILE_NEWLINE_SHIFT = 16
 _FILE_NEWLINE_KEPT = 1
@@ -343,6 +350,10 @@ def _file_error(kind: int, message) -> int:
 def _file_lower(file):
     """BORROW the file below, or NULL before anything asked for it."""
     return pcc_gc_load_ptr(file, ptr_add(file, _FILE_LOWER))
+
+
+def _file_has_dict(file) -> int:
+    return 0 if ptr_is_null(pcc_gc_load_ptr(file, ptr_add(file, _FILE_DICT))) != 0 else 1
 
 
 def _file_newline_mode(file) -> int:
@@ -881,6 +892,11 @@ def _file_attribute(file, name):
     if strcmp(name, cstr("name")) == 0:
         if (metadata & _FILE_DETACHED) != 0:
             return _file_detached_error(file)
+        lower = _file_lower(file)
+        if ptr_is_null(lower) == 0:
+            return py_obj_getattr(lower, name)
+        if _file_has_dict(file) != 0 and (metadata & _FILE_RAW) != 0:
+            return pcc_file_dict_value(file, name)
         return _file_name(file)
     if _file_binary(file) != 0:
         if strcmp(name, cstr("mode")) == 0:
@@ -896,6 +912,8 @@ def _file_attribute(file, name):
             return _file_layer_or_none(file)
         return null()
     if strcmp(name, cstr("mode")) == 0:
+        if _file_has_dict(file) != 0:
+            return pcc_file_dict_value(file, name)
         return _file_mode_attribute(file)
     if strcmp(name, cstr("buffer")) == 0:
         return _file_layer_or_none(file)
@@ -947,13 +965,25 @@ def _file_layer_or_none(file):
 
 def _file_opener_flags(mode) -> int:
     """The os.open flags io.FileIO gives an opener for ``mode``, as in
-    CPython's Modules/_io/fileio.c, with O_CLOEXEC; Linux or Darwin values."""
-    darwin: int = 1 if load_i8(target_sys_platform(), 0) == 100 else 0
-    creat: int = 512 if darwin else 64
-    trunc: int = 1024 if darwin else 512
-    excl: int = 2048 if darwin else 128
-    append: int = 8 if darwin else 1024
-    flags: int = 16777216 if darwin else 524288
+    CPython's Modules/_io/fileio.c, with O_CLOEXEC; Linux, Darwin or, with
+    O_BINARY and O_NOINHERIT, Windows values."""
+    platform: int = load_i8(target_sys_platform(), 0)
+    creat: int = 64
+    trunc: int = 512
+    excl: int = 128
+    append: int = 1024
+    flags: int = 524288
+    if platform == 100:
+        creat = 512
+        trunc = 1024
+        excl = 2048
+        append = 8
+        flags = 16777216
+    elif platform == 119:
+        creat = 256
+        excl = 1024
+        append = 8
+        flags = 32896
     data = py_str_utf8(mode)
     count: int = py_str_byte_len(mode)
     readable: int = 0
@@ -1000,6 +1030,13 @@ def _file_opener_arguments(slots, path, mode) -> int:
     return 0
 
 
+def _file_is_directory(descriptor: int) -> int:
+    fields = stack_alloc(160)
+    if fstat_fields(descriptor, fields) != 0:
+        return 0
+    return 1 if (load_i64(fields, 0) & 61440) == 16384 else 0
+
+
 def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int:
     opener_check: int = 0
     if descriptor_mode == _FILE_OPENER_CHECK:
@@ -1008,8 +1045,6 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     path = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
     if descriptor_mode == 0 and _file_is_descriptor(path) != 0:
         # open(3) adopts descriptor 3 and closes it with the file.
-        if load_i8(target_sys_platform(), 0) == 119:
-            return _file_error(11, cstr("native open of a descriptor requires an owned Windows provider"))
         descriptor_mode = _FILE_FDOPEN_OWNED
     # io.open resolves any other path object through os.fspath and reports
     # the converted str/bytes as OSError.filename; RESULT owns it until the
@@ -1128,11 +1163,19 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         store_i8(mode_data, mode_length, 101)
         store_i8(mode_data, mode_length + 1, 0)
         fp = fopen(path_data, mode_data)
+        if ptr_is_null(fp) == 0 and _file_is_directory(fileno(fp)) != 0:
+            # The system opens a directory for reading.
+            fclose(fp)
+            free(opened)
+            return _file_raise_errno(21, ptr_add(slots, path_slot * _FILE_BYTES))
         if ptr_is_null(fp) == 0 and pcc_stdio_set_buffering(fp, buffering) != 0:
             fclose(fp)
             free(opened)
             return _file_error(19, cstr("cannot allocate file buffer"))
     else:
+        if _file_is_directory(descriptor) != 0:
+            free(opened)
+            return _file_raise_errno(21, ptr_add(slots, path_slot * _FILE_BYTES))
         # An unsuccessful fdopen never consumes the caller's descriptor.
         # Finish managed allocation/rooting before native FILE adoption.
         out = pcc_gc_alloc(_FILE_SIZE, PY_TYPE_FILE, 0)
@@ -3345,6 +3388,12 @@ def py_file_getattr(file, name):
     if _file_foreign(file) != 0:
         return py_obj_getattr(_file_lower(file), name)
     value = _file_attribute(file, name)
+    if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+        return value
+    if strcmp(name, cstr("__dict__")) == 0:
+        return pcc_file_dict(file, 1)
+    # What the program stored hides a method, but none of the above.
+    value = pcc_file_dict_value(file, name)
     if ptr_is_null(value) == 0 or py_err_occurred() != 0:
         return value
     if _file_binary(file) == 0 and strcmp(name, cstr("reconfigure")) == 0:

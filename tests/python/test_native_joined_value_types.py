@@ -430,7 +430,7 @@ def test_joined_values_match_cpython(tmp_path, name):
 
     source = tmp_path / f"{name}.py"
     binary = tmp_path / f"{name}.out"
-    source.write_text(_PROGRAMS[name], encoding="utf-8")
+    source.write_text(_PROGRAMS[name].replace("/dev/null", os.devnull), encoding="utf-8")
     expected = subprocess.run(
         [sys.executable, "-I", str(source)], capture_output=True, text=True, timeout=120,
     )

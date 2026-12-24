@@ -17,12 +17,12 @@ _STDLIB = _ROOT / "pcc" / "stdlib"
 _PROGRAM = _ROOT / "tests" / "fixtures" / "native" / "locale_program.py"
 
 
+# The program names locales that only macOS always has.
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_program_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
-    if sys.platform != "darwin":
-        pytest.skip("the program names locales that only macOS always has")
     expected = subprocess.run([sys.executable, str(_PROGRAM)], capture_output=True, text=True, timeout=120)
     assert expected.returncode == 0, expected.stderr
     executable = tmp_path / "locale_program"

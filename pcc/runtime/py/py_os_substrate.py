@@ -105,6 +105,7 @@ pcc_platform_stat_mtime = extern(
 pcc_platform_realpath = extern(
     "pcc_platform_realpath", (c_ptr, c_ptr, c_int64), c_ptr
 )
+py_program_argc = extern("py_program_argc", (), c_int64)
 py_program_argv = extern("py_program_argv", (c_int64,), c_ptr)
 py_program_mode = extern("py_program_mode", (), c_int32)
 
@@ -410,7 +411,10 @@ def py_sys_platform_str():
 
 @c_abi_export("py_platform_machine_str")
 def py_platform_machine_str():
-    return _str_from_cstr(target_platform_machine())
+    machine = target_platform_machine()
+    if load_i8(target_sys_platform(), 0) == 119 and load_i8(machine, 0) == 120:
+        machine = cstr("AMD64")  # The name Windows gives x86_64.
+    return _str_from_cstr(machine)
 
 
 @c_abi_export("py_platform_release_str")
@@ -429,10 +433,12 @@ def py_os_getcwd_str():
     return result
 
 
-# sys.path is one list for the whole program: every module reads it, and
-# the program changes it in place or assigns another one.
+# sys.path and sys.argv are one list each for the whole program: every
+# module reads it, and the program changes it in place or assigns another one.
 define_global_ptr_null("pcc_sys_path_value")
 define_global_i32("pcc_sys_path_rooted", 0)
+define_global_ptr_null("pcc_sys_argv_value")
+define_global_i32("pcc_sys_argv_rooted", 0)
 define_global_i64("pcc_sys_path_mutex_bits", 0)
 
 
@@ -451,21 +457,20 @@ def _sys_path_mutex() -> c_ptr:
     return candidate
 
 
-def _sys_path_keep(value, replace: int):
-    """Make ``value`` the program's ``sys.path``; with ``replace`` 0 only
-    while it has none. NEW reference to the value it has afterwards, or NULL
-    with an exception set."""
+def _sys_list_keep(slot, rooted, value, replace: int):
+    """Make ``value`` what ``slot`` holds; with ``replace`` 0 only while it
+    holds nothing. NEW reference to the value it has afterwards, or NULL with
+    an exception set."""
     mutex = _sys_path_mutex()
     if ptr_is_null(mutex) or pcc_mutex_lock(mutex) != 0:
-        py_raise_owned(py_exc_new(7, cstr("sys.path lock failed")))
+        py_raise_owned(py_exc_new(7, cstr("sys list lock failed")))
         return null()
-    slot = global_addr("pcc_sys_path_value")
-    if load_i32(global_addr("pcc_sys_path_rooted"), 0) == 0:
+    if load_i32(rooted, 0) == 0:
         if ptr_is_null(pcc_gc_scheduler_root_register_handle(slot)):
             pcc_mutex_unlock(mutex)
-            py_raise_owned(py_exc_new(19, cstr("sys.path root registration failed")))
+            py_raise_owned(py_exc_new(19, cstr("sys list root registration failed")))
             return null()
-        store_i32(global_addr("pcc_sys_path_rooted"), 0, 1)
+        store_i32(rooted, 0, 1)
     pcc_py_gc_minor_graph_lock()
     old = pcc_gc_load_ptr(null(), slot)
     kept = value
@@ -484,20 +489,37 @@ def _sys_path_keep(value, replace: int):
     return kept
 
 
-@c_abi_export("py_sys_path_list")
-def py_sys_path_list():
-    """``sys.path``, made when it is first read."""
+def _sys_list_current(slot):
+    """NEW reference to what ``slot`` holds, or NULL."""
     pcc_py_gc_minor_graph_lock()
-    current = pcc_gc_load_ptr(null(), global_addr("pcc_sys_path_value"))
+    current = pcc_gc_load_ptr(null(), slot)
     if not ptr_is_null(current):
         py_incref(current)
     pcc_py_gc_minor_graph_unlock()
+    return current
+
+
+def _sys_list_assign(slot, rooted, name, value) -> None:
+    kept = _sys_list_keep(slot, rooted, value, 1)
+    if ptr_is_null(kept):
+        return
+    py_decref(kept)
+    # Code that holds the module object reads the name in its namespace.
+    if not ptr_is_null(py_module_attrs_dict(cstr("sys"), 0)):
+        py_module_attr_store(cstr("sys"), name, value)
+
+
+@c_abi_export("py_sys_path_list")
+def py_sys_path_list():
+    """``sys.path``, made when it is first read."""
+    slot = global_addr("pcc_sys_path_value")
+    current = _sys_list_current(slot)
     if not ptr_is_null(current):
         return current
-    made = _sys_path_new()
+    made = py_sys_path_new()
     if ptr_is_null(made):
         return null()
-    current = _sys_path_keep(made, 0)
+    current = _sys_list_keep(slot, global_addr("pcc_sys_path_rooted"), made, 0)
     py_decref(made)
     return current
 
@@ -505,16 +527,44 @@ def py_sys_path_list():
 @c_abi_export("py_sys_path_set")
 def py_sys_path_set(value) -> None:
     """``sys.path = value``."""
-    kept = _sys_path_keep(value, 1)
-    if ptr_is_null(kept):
-        return
-    py_decref(kept)
-    # Code that holds the module object reads the name in its namespace.
-    if not ptr_is_null(py_module_attrs_dict(cstr("sys"), 0)):
-        py_module_attr_store(cstr("sys"), cstr("path"), value)
+    _sys_list_assign(global_addr("pcc_sys_path_value"), global_addr("pcc_sys_path_rooted"),
+                     cstr("path"), value)
 
 
-def _sys_path_new():
+@c_abi_export("py_sys_argv_list")
+def py_sys_argv_list():
+    """``sys.argv``, made of the process's arguments when it is first read."""
+    slot = global_addr("pcc_sys_argv_value")
+    current = _sys_list_current(slot)
+    if not ptr_is_null(current):
+        return current
+    count: int = py_program_argc()
+    made = py_list_new(count)
+    if ptr_is_null(made):
+        return null()
+    index: int = 0
+    while index < count:
+        text = _str_from_cstr(py_program_argv(index))
+        if ptr_is_null(text):
+            py_decref(made)
+            return null()
+        py_list_append(made, text)
+        py_decref(text)
+        index += 1
+    current = _sys_list_keep(slot, global_addr("pcc_sys_argv_rooted"), made, 0)
+    py_decref(made)
+    return current
+
+
+@c_abi_export("py_sys_argv_set")
+def py_sys_argv_set(value) -> None:
+    """``sys.argv = value``."""
+    _sys_list_assign(global_addr("pcc_sys_argv_value"), global_addr("pcc_sys_argv_rooted"),
+                     cstr("argv"), value)
+
+
+@c_abi_export("py_sys_path_new")
+def py_sys_path_new():
     """The list a program starts with: the folder of its script."""
     path0 = null()
     mode: int = py_program_mode()

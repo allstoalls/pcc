@@ -112,7 +112,6 @@ GAPS = (
     ('struct S{int a;};S s[]={1,2};', 'cpp.unsupported.array-brace-elision'),
     ('struct S{struct{int f(){return 1;}} a;};', 'cpp.unsupported.classes'),
     ('struct S{struct{int a=1;} a;};', 'cpp.unsupported.classes'),
-    ('template<class T>struct S{T v;};template struct S<int>;', 'cpp.unsupported.explicit-instantiation'),
     ('inline __attribute__((weak)) int f(){return 1;}', 'cpp.unsupported.attributes'),
 )
 

@@ -154,3 +154,34 @@ int main(void) {
     assert result.returncode == -signal.SIGABRT, (result.returncode, result.stdout, result.stderr)
     assert result.stdout == ("H" if handler else "")
     assert result.stderr == ""
+
+
+@_native_linux
+def test_owned_signal_keeps_the_handler_and_returns_the_previous_one(tmp_path, monkeypatch, pcc_runtime_archive):
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    source = tmp_path / "signal.c"
+    source.write_text(r"""
+#include <errno.h>
+#include <signal.h>
+extern unsigned alarm(unsigned);
+static volatile int seen;
+static void handler(int number) { seen += number; }
+int main(void) {
+    if (signal(SIGALRM, handler) != SIG_DFL) return 1;
+    for (int round = 1; round <= 2; round++) {
+        alarm(1);
+        while (seen < round * SIGALRM) {}
+    }
+    if (signal(SIGALRM, SIG_IGN) != handler) return 2;
+    if (signal(SIGALRM, SIG_DFL) != SIG_IGN) return 3;
+    errno = 0;
+    if (signal(SIGKILL, handler) != SIG_ERR || errno != EINVAL) return 4;
+    errno = 0;
+    if (signal(0, handler) != SIG_ERR || errno != EINVAL) return 5;
+    return 0;
+}
+""", encoding="utf-8")
+    artifact = build(source, kind="exe", backend="self", optimize=0,
+                     out_dir=tmp_path / "output", use_compile_cache=False)
+    result = subprocess.run([artifact.output_path], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)

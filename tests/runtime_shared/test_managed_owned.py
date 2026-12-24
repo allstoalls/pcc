@@ -56,6 +56,8 @@ def test_managed_optional_object_has_exact_abi_and_no_boxed_adapter_arithmetic(t
     def forbidden(*args, **kwargs):
         raise AssertionError("optional object compilation spawned an external owner")
     monkeypatch.setattr(subprocess, "Popen", forbidden)
+    # The reservation blocks whole runtime builds; this one module is the test's subject.
+    monkeypatch.setattr("pcc.driver.native_provisioning.require_native_provisioning_allowed", lambda: None)
     objects = managed_runtime_objects(str(ROOT / "pcc/runtime"), str(tmp_path), TARGET, enabled=True)
     assert objects == [str(tmp_path / "py_shared_managed.o")]
     assert Path(objects[0]).read_bytes().startswith(b"\x7fELF")

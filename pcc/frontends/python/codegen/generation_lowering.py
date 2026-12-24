@@ -18,6 +18,7 @@ from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
+from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.codegen.hoist_lowering import hoist_nested_funcdefs
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
@@ -114,17 +115,20 @@ def _emit_exported_function_adapters(host) -> None:
     ``def`` (an import that fails earlier in the module, for instance).
     """
     exports = getattr(host, "_native_function_object_exports", {})
-    if not exports:
-        return
     module_defs = {}
     for stmt in host.ast_module.body:
         if isinstance(stmt, FuncDef):
             module_defs[stmt.name] = stmt
     duplicates = getattr(host, "_duplicate_module_function_names", set())
-    for name in exports:
-        fd = module_defs.get(name)
+    for name, fd in module_defs.items():
         fn = host.functions.get(name)
-        if fd is None or fd.is_async or name in duplicates or not isinstance(fn, ir.Function):
+        if fd.is_async or name in duplicates or not isinstance(fn, ir.Function):
+            continue
+        adapter = host.module.globals.get(fn.name + "_native_adapter")
+        if isinstance(adapter, ir.Function) and not adapter.is_declaration:
+            # The ``def`` defined it, whoever else uses the function.
+            continue
+        if not note_function_object(host.ast_module.name, name, exports.get(name, False)):
             continue
         runtime_args = tuple(arg for arg in fd.args if arg.name != "")
         host._emit_native_func_adapter(name, fn, runtime_args, (), fd.return_ty)
@@ -320,6 +324,7 @@ class GenerationLoweringMixin:
         setattr(self, "_try_err_block", None)
         if not reuse_initial_ir:
             setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))
+            self.module.context = ir.Context()
         # Target-sensitive builders inspect their owning module while
         # lowering. Replacing it must preserve the selected ABI, not just
         # restore a target directive after instructions have been emitted.
@@ -339,6 +344,7 @@ class GenerationLoweringMixin:
         setattr(self, "_native_adapter_bodies", {})
         setattr(self, "_declared_method_adapters", {})
         setattr(self, "_live_method_dispatch", False)
+        setattr(self, "_exact_class_call", None)
         setattr(self, "_function_definition_ordinals", {})
         setattr(self, "_duplicate_module_function_names", set())
         setattr(self, "_c_abi_export_symbols", set())
@@ -795,10 +801,7 @@ class GenerationLoweringMixin:
                         "time",
                         "string",
                         "platform",
-                        "subprocess",
-                        "tempfile",
                         "fileinput",
-                        "shutil",
                         "shlex",
                         "math",
                         "codecs",
@@ -833,10 +836,7 @@ class GenerationLoweringMixin:
                             "sys",
                             "os",
                             "platform",
-                            "subprocess",
-                            "tempfile",
                             "fileinput",
-                            "shutil",
                             "shlex",
                             "math",
                             "codecs",
@@ -1029,6 +1029,9 @@ class GenerationLoweringMixin:
                             )
                 if not self._freestanding_module:
                     main_body.append(runtime_import_stmt)
+            elif isinstance(stmt, (Pass, Global)):
+                # Neither does anything at module scope.
+                pass
             elif self._freestanding_module and _is_freestanding_marker_assign(stmt):
                 # A compile-time contract marker, not a runtime module global.
                 pass
@@ -1124,7 +1127,7 @@ class GenerationLoweringMixin:
                 raise NotImplementedError(
                     "Layer 1 only supports top-level FuncDef / ClassDef / "
                     f"Import / Assign / AugAssign / ExprStmt / If / While / "
-                    f"For / Try / With / Raise at module scope; got {type(stmt).__name__}"
+                    f"For / Try / With / Delete / Raise / Pass / Global at module scope; got {type(stmt).__name__}"
                     f" (in module {mod_name!r}, stmt_index={stmt_index})"
                 )
             if debug_codegen:

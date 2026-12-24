@@ -86,7 +86,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'struct S{~S();};int f(){S a[2];return 0;}',
     'template<class T>T id(T x){return x;}int f(){int a[2]{};id(a);return 0;}',
 )
 

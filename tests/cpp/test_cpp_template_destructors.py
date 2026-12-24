@@ -21,7 +21,8 @@ import pytest
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from pcc.frontends.cpp.class_template_members import MethodInstance, MethodPattern
+from pcc.frontends.cpp.class_template_members import MethodPattern
+from pcc.frontends.cpp.retained_class_templates import DeferredMember
 from pcc.frontends.cpp.templates import Pattern
 from pcc.frontends.cpp.types import PointerType
 from tests.cpp.owned_execution import compile_host_cpp
@@ -40,6 +41,9 @@ def traced(body, expected):
 
 
 SINGLE_PROGRAMS = (
+    ('class-and-array-locals', 'struct L{int n;};typedef int A[2];int seen=0;'
+     'template<class T>struct Box{~Box(){L a;a.n=20;T b;T*p=&b;if(p)seen+=a.n+int(sizeof(T));}};'
+     'int cpp_test_entry(){{Box<L>b;}{Box<A>b;}return seen-10;}'),
     ('reverse-order', traced('{Box<int>a{&trace,1};Box<int>b{&trace,2};}', 21)),
     ('nested-scopes', traced('{Box<int>a{&trace,1};{Box<int>b{&trace,2};}}', 21)),
     ('const-object', traced('{const Box<int>a{&trace,4};}', 4)),
@@ -149,12 +153,11 @@ def test_complete_layout_does_not_request_a_d1_body():
     instance = next(entry.value for entry in parser.instance_registry.entries.values()
                     if getattr(entry.value, 'template_origin', None) is parser.scope.names['Box'])
     destructor = instance.definition.destructor
-    assert isinstance(destructor.class_template_instance, MethodInstance)
+    assert isinstance(destructor.class_template_instance, DeferredMember)
     assert not destructor.defined
     assert not any(isinstance(item, c_ast.FuncDef) and item.decl.name == destructor.c_name
                    for item in tree.ext)
-    assert parser.instance_registry.get((destructor.class_template_instance.record.symbol,
-                                         destructor.class_template_instance.arguments)) is None
+    assert parser.instance_registry.get((destructor, ())) is None
 
 
 def test_used_d1_has_concrete_this_d1_identity_and_external_odr_definition():
@@ -164,14 +167,13 @@ def test_used_d1_has_concrete_this_d1_identity_and_external_odr_definition():
     function = next(node for node in tree.ext if isinstance(node, c_ast.FuncDef)
                     and node.decl.name == '_ZN1N3BoxIiED1Ev')
     entry = next(entry for entry in parser.instance_registry.entries.values()
-                 if isinstance(entry.context, MethodInstance))
-    context = entry.context
-    assert context.symbol.class_owner.definition.destructor is context.symbol
-    assert context.this.dtype == PointerType(context.symbol.class_owner)
-    assert context.record.symbol.destructor
-    assert entry.key == (context.record.symbol, context.arguments)
+                 if isinstance(entry.context, DeferredMember))
+    pending = entry.context.pending
+    assert pending.symbol.class_owner.definition.destructor is pending.symbol
+    assert pending.this.dtype == PointerType(pending.symbol.class_owner)
+    assert entry.key == (pending.symbol, ())
     assert function.decl.definition_linkage == 'external_odr' and not function.decl.storage
-    assert context.symbol.defined
+    assert pending.symbol.defined
     assert parser.lifetimes.frames == []
     assert parser.current_function is parser.member_function is parser.this_symbol is None
 
@@ -224,8 +226,6 @@ INVALID = (
 )
 
 BOUNDARIES = (
-    ('missing-used-definition', 'template<class T>struct Box{~Box();};int f(){Box<int>b;return 0;}',
-     'cpp.template-definition'),
     ('used-dependent-invalid', 'template<class T>struct Box{T n;~Box(){n=n%2;}};'
      'int f(){Box<double>b{0.0};return 0;}', 'cpp.invalid-operands'),
     # used-dependent-delete moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.
@@ -233,14 +233,8 @@ BOUNDARIES = (
     # body assertion in test_cpp_destructor_exception_specifications.
     # nested-template-d1-without-proof moved verbatim to test_cpp_member_destruction's
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
-    ('class-local', 'struct L{int n;};template<class T>struct Box{~Box(){L local;}};',
-     'cpp.unsupported.class-templates'),
-    ('dependent-class-local', 'struct L{int n;};template<class T>struct Box{~Box(){T local;}};'
-     'int f(){Box<L>b;return 0;}', 'cpp.unsupported.member-templates'),
-    ('dependent-array-local', 'typedef int A[2];template<class T>struct Box{~Box(){T local;}};'
-     'int f(){Box<A>b;return 0;}', 'cpp.unsupported.member-templates'),
     ('dependent-reference-local', 'using R=int&;template<class T>struct Box{~Box(){T local;}};'
-     'int f(){Box<R>b;return 0;}', 'cpp.unsupported.member-templates'),
+     'int f(){Box<R>b;return 0;}', 'cpp.reference-initializer-required'),
 )
 
 
@@ -272,7 +266,7 @@ def test_private_d1_access_fails_before_requesting_its_definition():
         parser.parse('template<class T>class Box{T*p;~Box(){delete[]p;}};'
                      'int f(){Box<int>b;return 0;}')
     assert error.value.code == 'cpp.member-access'
-    assert not any(isinstance(entry.context, MethodInstance)
+    assert not any(isinstance(entry.context, DeferredMember)
                    for entry in parser.instance_registry.entries.values())
 
 
@@ -281,8 +275,8 @@ def test_used_dependent_delete_lowers_the_preserved_expression_in_the_instantiat
     parser.parse('template<class T>struct Box{T*p;~Box(){\n'
                  'delete [] p;\n}};int f(){Box<int>b{nullptr};return 0;}', 'delete.cpp')
     entry, = (entry for entry in parser.instance_registry.entries.values()
-              if isinstance(entry.context, MethodInstance))
-    assert entry.value.defined
+              if isinstance(entry.context, DeferredMember))
+    assert entry.context.pending.symbol.defined
 
 
 def test_dependent_delete_substitutes_operand_constraints_before_unowned_allocation():

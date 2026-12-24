@@ -23,6 +23,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
         is_aarch64_darwin_triple,
         is_aarch64_linux_triple,
         is_x86_64_linux_triple,
+        is_x86_64_windows_triple,
     )
     from pcc.frontends.c.c_abi_layout import c_target_triple
     from pcc.driver.paths import resolve_pcc_dir_from_environment
@@ -49,7 +50,9 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
             raise ValueError("owned C++ frontend requires -std=c++17 or -std=c++20: " + argument)
     cpp20 = bool(standards) and standards[-1] == "-std=c++20"
     arguments = ["-U__STDC__",
-                 "-U__STDC_VERSION__", "-D__cplusplus=" + ("202002L" if cpp20 else "201703L")]
+                 "-U__STDC_VERSION__", "-D__cplusplus=" + ("202002L" if cpp20 else "201703L"),
+                 # [cpp.predefined]: malloc of each target aligns to 16 bytes.
+                 "-D__STDCPP_DEFAULT_NEW_ALIGNMENT__=16" + ("ULL" if is_x86_64_windows_triple(target) else "UL")]
     # Keep declarations available to targets whose own object/linker has no
     # weak-ODR definitions. Do not use host architecture as a capability.
     if not supports_external_odr_function_definitions(target):

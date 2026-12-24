@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -172,11 +173,12 @@ def test_root_registry_object_has_exact_raw_closure(tmp_path: Path, emitter: str
     undefined = undefined - tls_helpers
     # The explicit zero-fill intrinsic can lower to either libc spelling in
     # the external LLVM oracle. Keep all other dependencies exact; owned
-    # lowering retains memset for the dynamic-size operation.
+    # AArch64 lowering calls memset, and x86-64 lowering clears in place.
     zero_helpers = undefined & {"memset", "bzero"}
     assert undefined - zero_helpers == expected
     if emitter == "self":
-        assert zero_helpers == {"memset"}
+        in_place = platform.machine().lower() in ("x86_64", "amd64")
+        assert zero_helpers == (set() if in_place else {"memset"})
     else:
         assert zero_helpers in ({"memset"}, {"bzero"}, {"memset", "bzero"})
 

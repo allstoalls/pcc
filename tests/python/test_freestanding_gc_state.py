@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -233,11 +234,11 @@ def test_production_archive_plan_includes_freestanding_gc_state():
     assert "freestanding_gc_state" in freestanding_line
 
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

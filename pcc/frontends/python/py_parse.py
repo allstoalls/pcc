@@ -87,7 +87,8 @@ def _join_strings(parts: list[str], sep: str) -> str:
 
 # What makes annotations readable at run time.
 _ANNOTATION_READERS = (
-    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "annotationlib",
+    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "get_annotations",
+    "annotationlib",
 )
 
 
@@ -145,6 +146,11 @@ class _Module:
     type_parameters: int = 0
     # Whether the source mentions a reader of annotations.
     reads_annotations: bool = False
+    # Whether it has a template string (py_lift imports their constructors).
+    template_strings: bool = False
+    # Whether it names get_overloads or clear_overloads: then its functions
+    # decorated with typing.overload are defined and registered.
+    keeps_overloads: bool = False
 
 
 @dataclass
@@ -808,6 +814,7 @@ class Parser:
         self.filename = filename
         self.source = src
         self.type_parameters = False
+        self.template_strings = False
         lexer = Lexer(src, filename)
         self.tokens: list[Token] = Lexer.tokenize(lexer)
         self.token_start_lines: list[int] = lexer.token_start_lines
@@ -961,7 +968,9 @@ class Parser:
         level = 0
         if self.type_parameters:
             level = 2 if reads else 1
-        return _Module(body=stmts, type_parameters=level, reads_annotations=reads)
+        overloads = "get_overloads" in self.source or "clear_overloads" in self.source
+        return _Module(body=stmts, type_parameters=level, reads_annotations=reads,
+                       template_strings=self.template_strings, keeps_overloads=overloads)
 
     # --------------------------------------------------- statements
 
@@ -2553,8 +2562,9 @@ class Parser:
         """
         t = self._peek()
         if starred and t.kind == TK_OP and t.text == "*":
+            start = self.pos
             self._advance()
-            return _Starred(value=self._parse_expr(), is_kw=False, line=t.line)
+            return self._pos(_Starred(value=self._parse_expr(), is_kw=False, line=t.line), start)
         return self._parse_expr()
 
     def _parse_return(self) -> _Return:
@@ -3102,6 +3112,16 @@ class Parser:
         expression, conversion, spec = Lexer(text + "}").split_replacement_field()
         return _FStringExprParts(expression, conversion, spec)
 
+    @staticmethod
+    def _without_trailing_space(text: str) -> str:
+        """``text`` without the white space and the joined lines at its end."""
+        while True:
+            stripped = text.rstrip()
+            size = len(stripped)
+            if not stripped.endswith("\\") or text[size:size + 1] != "\n":
+                return stripped
+            text = stripped[:-1]
+
     def _fstring_field_parts(self, text: str, is_raw: bool, line: int, template: bool) -> list:
         """The replacement field ``{text}`` as f-string parts: the source text
         that ``{name=}`` shows, when there is one, and the value. A t-string
@@ -3112,15 +3132,15 @@ class Parser:
             raise ParseError(
                 self.filename + ":" + str(line) + ": unterminated f-string expression"
             )
-        expr_text = parts.expr.strip()
+        expr_text = Parser._without_trailing_space(parts.expr).lstrip()
         source = parts.expr
         conversion = parts.conversion
         format_spec = parts.spec
         out = []
         if expr_text.endswith("="):
             out.append(_FStringText(parts.expr, True, line))
-            source = source.rstrip()[:-1]
-            expr_text = expr_text[:-1].rstrip()
+            source = Parser._without_trailing_space(source)[:-1]
+            expr_text = Parser._without_trailing_space(expr_text[:-1])
             if conversion is None and format_spec is None:
                 conversion = "r"
         if not expr_text:
@@ -3142,6 +3162,8 @@ class Parser:
             if parser.refusal is not None:
                 self.refusal = (parser.refusal[0], line, 0)
             raise
+        if parser.template_strings:
+            self.template_strings = True
         while Parser._peek(parser).kind == TK_NEWLINE:
             Parser._advance(parser)
         if Parser._peek(parser).kind != TK_EOF:
@@ -3378,6 +3400,7 @@ class Parser:
                 tparts = []
                 for tok in strings:
                     tparts.extend(self._parse_fstring_parts(tok.text, tok.line))
+                self.template_strings = True
                 return _TString(tparts, t.line)
             if bytes_literals and bytes_literals != len(strings):
                 raise ParseError(

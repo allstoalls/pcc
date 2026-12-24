@@ -235,14 +235,11 @@ UNDEFINED = (
     'template<class T> inline int f(T *p); int run(){int (*g)(int*)=f<int>;return g!=nullptr;}',
 )
 GAPS = (
-    ('template<class T> int f(T p){return p+1;} int run(){int (*g)(int)=f;return g(4);}', 'cpp.unsupported.function-pointers'),
     ('template<class T,class U> int f(T *p,U u){return *p+int(u);} int run(){int (*g)(int*,long)=f<int>;int x=4;return g(&x,3);}', 'cpp.unsupported.template-id-values'),
     ('template<class T> int f(T *p){return *p+1;} template<class T> int f(T *p,int n){return *p+n;} int run(){int (*g)(int*,int)=f<int>;int x=4;return g(&x,7);}', 'cpp.unsupported.template-id-values'),
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),
     ('template<class T> extern int f(T *p); int run(){return 3;}', 'cpp.unsupported.function-storage'),
     ('template<class T>struct H{T v;}; int run(){::template H<int> h;h.v=3;return h.v;}', 'cpp.unsupported.templates'),
-    ('template<class T> int f(T*p){return 1;} int run(){int(&g)(int*)=f<int>;return 1;}', 'cpp.unsupported.references'),
-    ('template<class T> int g(T*,int(*)(T)); int run(){return 1;}', 'cpp.unsupported.function-pointers'),
 )
 
 

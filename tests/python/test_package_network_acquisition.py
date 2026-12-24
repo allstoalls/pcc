@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -10,12 +10,14 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import zipfile
 
 import pytest
 
 from pcc.package.acquire import acquire_requirement
 from pcc.package.pip_shim import pip_install_plan
+from tests.host_scripts import python_tool
 
 
 def _write_wheel(path: Path, *, requires: tuple[str, ...] = ()) -> Path:
@@ -316,16 +318,13 @@ def test_host_acquisition_is_labeled_and_publishes_immutable_artifact(
 ):
     monkeypatch.delenv("PCC_PACKAGE_TARGET_PYTHON", raising=False)
     source = _write_wheel(tmp_path / "demo_pkg-1.2-py3-none-any.whl")
-    fake_python = tmp_path / "fake-host-python"
-    fake_python.write_text(
-        "#!/usr/bin/env python3\n"
+    fake_python = python_tool(
+        tmp_path / "fake-host-python",
         "import os, shutil, sys\n"
         "dest = sys.argv[sys.argv.index('--dest') + 1]\n"
         "open(os.environ['PCC_TEST_ACQUIRE_ARGV'], 'w').write('\\n'.join(sys.argv))\n"
         "shutil.copy2(os.environ['PCC_TEST_ACQUIRE_ARTIFACT'], dest)\n",
-        encoding="utf-8",
     )
-    fake_python.chmod(0o755)
     old = os.environ.get("PCC_TEST_ACQUIRE_ARTIFACT")
     old_argv = os.environ.get("PCC_TEST_ACQUIRE_ARGV")
     argv_path = tmp_path / "argv.txt"
@@ -370,18 +369,13 @@ def test_host_acquisition_skips_path_python_without_pip(tmp_path, monkeypatch):
     good_dir = tmp_path / "good"
     bad_dir.mkdir()
     good_dir.mkdir()
-    bad = bad_dir / "python3"
-    bad.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    bad.chmod(0o755)
-    good = good_dir / "python3"
-    good.write_text(
-        "#!" + sys.executable + "\n"
+    python_tool(bad_dir / "python3", "raise SystemExit(1)\n")
+    good = python_tool(
+        good_dir / "python3",
         "import os, shutil, sys\n"
         "dest = sys.argv[sys.argv.index('--dest') + 1]\n"
         "shutil.copy2(os.environ['PCC_TEST_ACQUIRE_ARTIFACT'], dest)\n",
-        encoding="utf-8",
     )
-    good.chmod(0o755)
     monkeypatch.delenv("PCC_HOST_PYTHON", raising=False)
     monkeypatch.setenv("PCC_TEST_ACQUIRE_ARTIFACT", str(source))
     monkeypatch.setenv("PATH", os.pathsep.join((str(bad_dir), str(good_dir))))
@@ -526,6 +520,53 @@ def test_acquisition_rejects_invalid_target_python(tmp_path):
     )
     assert result["ok"] is False
     assert result["diagnostic"] == "PCC-PKG-ACQUIRE-TARGET-PYTHON-INVALID"
+
+
+def test_the_plain_http_client_waits_for_a_slow_peer(tmp_path):
+    """The runtime's own client, which programs without libcurl depend on."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    body = bytes(range(256)) * 65
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.headers["User-Agent"].startswith("pcc-owned-acquire"):
+                # libcurl gets no answer, which leaves the runtime's client.
+                self.close_connection = True
+                return
+            time.sleep(0.3)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.flush()
+            for start in (0, len(body) // 2):
+                time.sleep(0.3)
+                self.wfile.write(body[start:start + len(body) // 2])
+
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+    source = tmp_path / "fetch.py"
+    program = tmp_path / "fetch"
+    downloaded = tmp_path / "downloaded.bin"
+    source.write_text(
+        "import os, sys\nprint(os._pcc_http_download_to_file(sys.argv[1], sys.argv[2]))\n",
+        encoding="utf-8",
+    )
+    compile_python(str(source), str(program), backend="self", ir_scaffold_mode="on")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = "http://127.0.0.1:" + str(server.server_address[1]) + "/slow"
+        ran = subprocess.run(
+            [str(program), url, str(downloaded)], capture_output=True, text=True, timeout=30
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert (ran.returncode, ran.stdout) == (0, "0\n"), ran.stderr
+    assert downloaded.read_bytes() == body
 
 
 def test_self_backend_transport_and_sha256_kernel_primitives(tmp_path):

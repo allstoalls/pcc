@@ -736,6 +736,8 @@ def test_pcc_multi_module_emit_keeps_internal_inputs_as_assembly(
     )
     emitted_asm = ".section __TEXT,__text,regular,pure_instructions\n"
     profile = {}
+    # Under a worker budget the emitter hands over packed objects instead.
+    monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
 
     def unexpected_run(*_args, **_kwargs):
         raise AssertionError("internal object path invoked cc/as")
@@ -786,6 +788,7 @@ def test_pcc_multi_module_emit_keeps_internal_inputs_as_assembly(
     ] == 2
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_pcc_self_link_rejects_success_without_an_executable_output(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

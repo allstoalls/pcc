@@ -528,7 +528,7 @@ def _write_real_archive(root, target):
         members.append((obj.name, data))
     archive = root / "libpy_runtime_pcc_py.a"
     archive.write_bytes(write_archive(members))
-    Path(str(archive) + ".capi_syms").write_text("\n".join(sorted(symbols)) + "\n", encoding="ascii")
+    Path(str(archive) + ".capi_syms").write_text("\n".join(sorted(symbols)) + "\n", encoding="ascii", newline="\n")
     provenance.assemble_runtime_archive_manifest(archive, objects, runtime_root=root)
     return archive
 

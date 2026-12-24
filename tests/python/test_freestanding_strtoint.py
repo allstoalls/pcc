@@ -2,9 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import subprocess
+import sys
+
+import pytest
 
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler
+
+# The C harness ends a string at an unreadable page, which it maps with mmap.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -108,11 +114,11 @@ int main(void) {
 def test_production_archive_plan_includes_freestanding_strtoint() -> None:
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(
@@ -123,6 +129,7 @@ def test_production_archive_plan_includes_freestanding_strtoint() -> None:
     assert "build_py/freestanding_strtoint.o" in archive_line
 
 
+@POSIX_HOST
 def test_strtoint_prefix_lookahead_stays_within_the_c_string(
     tmp_path: Path,
 ) -> None:

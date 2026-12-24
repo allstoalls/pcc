@@ -90,6 +90,7 @@ def _production_generation():
         "postprocess_varargs_ir": lambda text: text,
         "debug_source_path": lambda module, fallback="": fallback or "timing_fixture.py",
         "module_bound_builtin_names": lambda module: set(),
+        "possibly_unbound_globals": lambda body: (set(), set()),
         "walrus_target_names": lambda statement: set(),
         "possibly_unbound_globals": lambda body: ((), ()),
         "_lexical_scope_nodes": lambda body: iter(body),

@@ -84,6 +84,9 @@ class Layer1InitMixin:
             )
         self.ir_scaffold_mode = ir_scaffold_mode
         self.module = ir.Module(name=module.name or "pcc_py_module")
+        # A module owns its named types: the shared default context would
+        # declare an earlier module's types in this one too.
+        self.module.context = ir.Context()
         # The worker can consume this constructor-owned IR exactly once.
         self._initial_ir_available: bool = True
         # The isolated ordinary frontend worker alone grants this scoped
@@ -129,8 +132,10 @@ class Layer1InitMixin:
         # call named before their class statement was lowered.
         self._native_adapter_bodies: dict[str, ir.Function] = {}
         self._declared_method_adapters: dict[str, tuple] = {}
-        # Set while the live arm of a checked method call is lowered.
+        # Set while the live arm of a checked call is lowered.
         self._live_method_dispatch = False
+        # The ``cls(...)`` call lowered where ``cls`` is the lexical class.
+        self._exact_class_call = None
         self._manual_pointer_abi_functions: set[str] = set()
         self._function_definition_ordinals: dict[str, int] = {}
         self._duplicate_module_function_names: set[str] = set()
@@ -345,10 +350,10 @@ class Layer1InitMixin:
         # id(value) -> (module-level source global, value): lets cleanup sites
         # re-derive a global-backed value that their block does not dominate.
         self._global_backed_values: dict = {}
-        self._sibling_module_inits: tuple[str, ...] = ()
+        self._sibling_module_inits: object = ()
         # A multi-module program's closure; empty where one module compiles
         # alone (native_modules._native_export_module_in_program).
-        self._program_module_names: set = set()
+        self._program_module_names: object = set()
         self._native_module_exports: Optional[dict] = _default_native_module_exports(
             module.name
         )
@@ -428,6 +433,11 @@ class Layer1InitMixin:
         self._typed_int_abi_call_arg_safety: list[tuple[str, list[bool]]] = []
         self._bounded_int_abi_function_names: list[str] = []
         self._hoisted_capture_params = {}
+        # (class or "", function, line, column) -> captured names that are cells
+        self._hoisted_capture_cells = {}
+        # Code descriptors made for the body of an async generator whose own
+        # definition has not been compiled yet.
+        self._async_body_descriptors = {}
         self._hoisted_class_capture_params = {}
         # Function-local class methods: (class, method, line, col) ->
         # (capture parameter names, enclosing source names).

@@ -22,6 +22,8 @@ from pcc.unsafe import (
     stack_alloc, store_i32, store_i64, store_ptr, strlen, target_sys_platform,
 )
 
+fileno = extern("fileno", (c_ptr,), c_int32)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_file_ahead = extern("pcc_file_ahead", (c_ptr,), c_int64)
 pcc_file_copy_opened = extern("pcc_file_copy_opened", (c_ptr,), c_ptr)
 pcc_file_fill = extern("pcc_file_fill", (c_ptr, c_int64), c_int64)
@@ -48,6 +50,10 @@ py_class_new_builtin = extern(
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -79,7 +85,7 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 # The body of a file object and its bits at offset 32: see py_file.
-_FILE_SIZE = 64
+_FILE_SIZE = 72
 _STREAM = 16
 _CLOSED = 24
 _BINARY = 28
@@ -87,6 +93,7 @@ _METADATA = 32
 _STATE = 40
 _OPENED = 48
 _LOWER = 56
+_DICT = 64
 _STANDARD = 255
 _READABLE = 256
 _WRITABLE = 512
@@ -117,6 +124,7 @@ _READINTO = 24
 
 _VALUE_ERROR = 2
 _TYPE_ERROR = 3
+_ATTRIBUTE_ERROR = 6
 _OS_ERROR = 14
 _MEMORY_ERROR = 19
 
@@ -259,6 +267,120 @@ def pcc_file_layer(file):
         store_i32(made, _CLOSED, 1)
         py_decref(made)
     return lower
+
+
+@c_abi_export("pcc_file_dict")
+def pcc_file_dict(file, create: int):
+    """NEW reference to ``file.__dict__``. There is none, NULL, until
+    ``create`` asks for it. As in CPython a FileIO keeps its name there and a
+    text file the mode ``open`` was given."""
+    slot = ptr_add(file, _DICT)
+    pcc_py_gc_minor_graph_lock()
+    attributes = pcc_gc_load_ptr(file, slot)
+    py_incref(attributes)
+    pcc_py_gc_minor_graph_unlock()
+    if ptr_is_null(attributes) == 0 or create == 0:
+        return attributes
+    kept = null()
+    kind: int = py_file_type_kind(file)
+    if kind == 4:
+        kept = cstr("name")
+    elif kind == 0:
+        kept = cstr("mode")
+    made = py_dict_new()
+    if ptr_is_null(made) != 0:
+        return null()
+    if ptr_is_null(kept) == 0:
+        value = py_file_getattr(file, kept)
+        if ptr_is_null(value) == 0:
+            _dict_store(made, kept, value)
+            py_decref(value)
+        if py_err_occurred() != 0:
+            py_decref(made)
+            return null()
+    pcc_py_gc_minor_graph_lock()
+    attributes = pcc_gc_load_ptr(file, slot)
+    if ptr_is_null(attributes) != 0:
+        pcc_gc_store_ptr(file, slot, made)
+        attributes = made
+        made = null()
+    else:
+        py_incref(attributes)
+    pcc_py_gc_minor_graph_unlock()
+    py_decref(made)
+    return attributes
+
+
+def _dict_store(attributes, name, value) -> int:
+    """Set ``name`` to ``value``, or remove it for NULL: 0, -1 with an
+    exception, 1 when there is no such name to remove."""
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return -1
+    removed: int = 0
+    if ptr_is_null(value) != 0:
+        removed = py_dict_del(attributes, key)
+    else:
+        py_dict_set(attributes, key, value)
+    py_decref(key)
+    if py_err_occurred() != 0:
+        return -1
+    return 0 if removed == 0 else 1
+
+
+@c_abi_export("pcc_file_dict_value")
+def pcc_file_dict_value(file, name):
+    """NEW value of ``name`` in the file's dictionary; NULL without an
+    exception when it is not there."""
+    attributes = pcc_file_dict(file, 0)
+    if ptr_is_null(attributes) != 0:
+        return null()
+    value = null()
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) == 0:
+        value = py_dict_get(attributes, key)
+        py_decref(key)
+    py_decref(attributes)
+    return value
+
+
+def _is_one_of(name, first, second, third) -> int:
+    if strcmp(name, first) == 0 or strcmp(name, second) == 0 or strcmp(name, third) == 0:
+        return 1
+    return 0
+
+
+@c_abi_export("py_file_store")
+def py_file_store(file, name, value) -> int:
+    """Set attribute ``name`` of a file, or delete it when ``value`` is NULL.
+    0; -1 with an exception; 1 when there is no such attribute to delete; 2
+    when it is one of the type's attributes, which no file can replace."""
+    kind: int = py_file_type_kind(file)
+    member: int = 0
+    if _is_one_of(name, cstr("closed"), cstr("__dict__"), cstr("__class__")) != 0:
+        return 2
+    if kind == 4:
+        if _is_one_of(name, cstr("closefd"), cstr("mode"), cstr("closed")) != 0:
+            return 2
+    elif kind != 0:
+        if _is_one_of(name, cstr("name"), cstr("mode"), cstr("closed")) != 0:
+            return 2
+        member = 1 if strcmp(name, cstr("raw")) == 0 else 0
+    else:
+        if _is_one_of(name, cstr("name"), cstr("buffer"), cstr("errors")) != 0:
+            return 2
+        if strcmp(name, cstr("newlines")) == 0:
+            return 2
+        member = _is_one_of(name, cstr("encoding"), cstr("line_buffering"), cstr("write_through"))
+    if member != 0:
+        _fail(_ATTRIBUTE_ERROR, cstr("readonly attribute"))
+        return -1
+    attributes = pcc_file_dict(file, 1)
+    if ptr_is_null(attributes) != 0:
+        return -1
+    status: int = _dict_store(attributes, name, value)
+    py_decref(attributes)
+    return status
 
 
 @c_abi_export("pcc_file_lower_operation")
@@ -738,6 +860,16 @@ def _add_attribute(parts, count: int, file, label, name) -> int:
     return count + 1
 
 
+def _descriptor_text(file):
+    """`` fd=6``: what a FileIO without a name shows."""
+    parts = stack_alloc(2 * C_POINTER_SIZE)
+    count: int = _add_text(parts, 0, cstr(" fd="))
+    number = py_int_from_i64(fileno(load_ptr(file, _STREAM)))
+    store_ptr(parts, count * C_POINTER_SIZE, py_obj_repr(number))
+    py_decref(number)
+    return _join_parts(parts, count + 1)
+
+
 @c_abi_export("py_file_repr")
 def py_file_repr(file):
     if (load_i64(file, _METADATA) & _LIBRARY_TEXT) != 0:
@@ -751,7 +883,11 @@ def py_file_repr(file):
     if closed != 0:
         count = _add_text(parts, count, cstr(" [closed]"))
     else:
-        count = _add_attribute(parts, count, file, cstr(" name="), cstr("name"))
+        named: int = _add_attribute(parts, count, file, cstr(" name="), cstr("name"))
+        if named == count and kind == 4 and ptr_is_null(load_ptr(file, _STREAM)) == 0:
+            store_ptr(parts, count * C_POINTER_SIZE, _descriptor_text(file))
+            named = count + 1
+        count = named
     if kind == 0 or kind == 4 and closed == 0:
         count = _add_attribute(parts, count, file, cstr(" mode="), cstr("mode"))
     if kind == 0:

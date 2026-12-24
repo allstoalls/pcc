@@ -113,6 +113,7 @@ def test_py_ast_wire_roundtrip_preserves_full_lifted_ast() -> None:
     assert recovered == ast_mod
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_parallel_self_codegen_enables_ast_wire_sidecars(tmp_path, monkeypatch) -> None:
     from pcc.frontends.python.pipeline import compile_python_multi
 
@@ -443,6 +444,7 @@ def test_argument_annotation_contract_requires_versioned_layout(contract):
             wire._decode_py_ast_wire(json.dumps(payload))
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_parallel_codegen_v1_and_private_v2_sidecars_emit_identical_ir(tmp_path, monkeypatch):
     import sys
     from pcc.frontends.python import pipeline

@@ -23,6 +23,14 @@ OPERATOR_CODES = ALLOCATION_OPERATOR_CODES
 def validate_declaration(parser, name, result, parameters, nonthrowing,
                          defining, member, storage, template_parameters, variadic):
     from pcc.frontends.cpp.operators import validate
+    if name.value.startswith('operator""'):
+        from pcc.frontends.cpp import user_literals
+        if template_parameters:
+            raise CppDiagnostic('cpp.unsupported.user-defined-literals',
+                                'a literal operator template is not implemented', name.coord)
+        user_literals.validate(name, parameters, member=member is not None, variadic=variadic,
+                               linkage=parser.language_linkage)
+        return
     validate(name, parameters, member=member is not None,
              static=member is not None and storage is not None, variadic=variadic)
     if name.value == 'operator=':
@@ -145,15 +153,19 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
         return parse_array_new(parser, global_only, coord, element=dtype)
     count = None
     if parser._accept('['):
-        if parser._peek().value == ']':
-            raise CppDiagnostic('cpp.unsupported.array-new', 'array-new bound inference is not implemented', coord)
+        if parser._accept(']'):
+            return _new_listed_array(parser, dtype, global_only, coord, nothrow)
         from pcc.frontends.cpp.conversion_functions import constant_operand
         count = constant_operand(parser, parser._expression(), coord)
         parser._require_value(count)
         parser._expect(']')
         if parser._peek().value == '[':
             raise CppDiagnostic('cpp.unsupported.array-new', 'multidimensional array-new is not implemented', coord)
-    if in_class_template and parser._peek().value == '{' or count is not None and parser._peek().value == '{':
+        if parser._peek().value == '{' and not in_class_template:
+            from pcc.frontends.cpp.heap_allocation import lower_new
+            from pcc.frontends.cpp.initializers import parse_initializer_list
+            return lower_new(parser, dtype, count, 'list', [parse_initializer_list(parser)], global_only, coord, nothrow)
+    if in_class_template and parser._peek().value == '{':
         raise CppDiagnostic('cpp.unsupported.allocation', 'braced new-initializers are not implemented here', coord)
     kind, arguments = _new_initializer(parser, dtype, coord, pattern=in_class_template)
     if in_class_template:
@@ -168,6 +180,19 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
         raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
     from pcc.frontends.cpp.heap_allocation import lower_new
     return lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow)
+
+
+def _new_listed_array(parser, dtype, global_only, coord, nothrow):
+    """`new T[]{...}`: the list gives the number of elements ([expr.new]/6 as of C++20, and P1009)."""
+    from pcc.frontends.cpp.arrays import deduce_list_bound
+    from pcc.frontends.cpp.heap_allocation import lower_new
+    from pcc.frontends.cpp.initializers import parse_initializer_list
+    from pcc.frontends.cpp.types import ArrayType
+    if parser._peek().value != '{':
+        raise CppDiagnostic('cpp.invalid-new-array-bound', 'an array-new without a bound requires a braced list', coord)
+    initializer = parse_initializer_list(parser)
+    bound = deduce_list_bound(ArrayType(dtype, None), initializer, parser.types).bound
+    return lower_new(parser, dtype, parser._sizeof_result(bound, coord), 'list', [initializer], global_only, coord, nothrow)
 
 
 def _new_initializer(parser, dtype, coord, *, pattern=False):
@@ -310,7 +335,7 @@ def check_placement_object(dtype, global_only, coord):
     from pcc.frontends.cpp.arrays import require_trivial_member_array
     for member in owner.definition.members:
         if array_type(member.dtype):
-            require_trivial_member_array(member.dtype, member.coord)
+            require_trivial_member_array(member.dtype, member.coord, allow_class=True)
     if not global_only and 'operator new' in owner.definition.scope.names:
         raise CppDiagnostic('cpp.unsupported.class-allocation-functions', 'class-specific allocation lookup is not implemented', coord)
     return owner
@@ -431,10 +456,9 @@ def explicit_destructor(parser, expression, operator):
     parser._expect(')')
     destructor = owner.definition.destructor
     from pcc.frontends.cpp.member_initialization import requires_destruction
-    if (any(array_type(member.dtype) and requires_destruction(member.dtype) for member in owner.definition.members)
-            or destructor is None and requires_destruction(owner)):
+    if destructor is None and requires_destruction(owner):
         raise CppDiagnostic('cpp.unsupported.destructor-subobjects',
-                            'explicit array or implicit member destruction requires its lifetime owner', coord)
+                            'implicit member destruction requires its lifetime owner', coord)
     if destructor is not None:
         from pcc.frontends.cpp.destructors import check_usable, request_body
         check_usable(parser.scope, destructor, coord)
@@ -444,6 +468,7 @@ def explicit_destructor(parser, expression, operator):
     saved = parser._fresh_projection_name('__pcc_cpp_destroy_')
     temporary = parser._decl(saved, PointerType(dtype), coord, address)
     pointer = _cast(parser, c_ast.ID(saved, coord), PointerType(owner), coord)
+    from pcc.frontends.cpp.virtual_tables import complete_arguments
     function = None if destructor is None else c_ast.ID(destructor.c_name, coord)
     if getattr(destructor, 'method_virtual', False):
         # [class.dtor]/14: an unqualified explicit call invokes the final overrider.
@@ -451,7 +476,8 @@ def explicit_destructor(parser, expression, operator):
         function = callee(destructor, c_ast.ID(saved, coord), coord)
         if parser.unevaluated_depth and destructor.nonthrowing:
             parser.nonthrowing_entries.append(function)
-    effect = (c_ast.FuncCall(function, c_ast.ExprList([pointer], coord), coord)
+    tables = [] if getattr(destructor, 'method_virtual', False) else complete_arguments(owner, coord)
+    effect = (c_ast.FuncCall(function, c_ast.ExprList([pointer, *tables], coord), coord)
               if destructor is not None else _cast(parser, c_ast.ID(saved, coord), 'void', coord))
     node = c_ast.StmtExpr(c_ast.Compound([temporary, effect], coord), coord)
     return Expression(node, 'void', constant_fact=not_constant('void', 'explicit destruction', coord))

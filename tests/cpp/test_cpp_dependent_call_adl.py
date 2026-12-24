@@ -48,6 +48,10 @@ CASES = (
      'const char*b=static_cast<const char*>(s);for(unsigned long i=0;i<n;++i)a[i]=b[i];}'
      'template<class T>struct Pair{T a;T b;void back(){copy(&b,&a,sizeof(T));}};'
      'int cpp_test_entry(){Pair<int> p;p.a=42;p.b=0;p.back();return p.b;}'),
+    ('dependent-explicit-template-argument',
+     'template<class U>int f(U u){return 42;}template<class T>struct B{int g(T t){return f<T>(t);}};'
+     'int cpp_test_entry(){B<int> b;return b.g(1);}'),
+    ('adl-only-dependent-call', ASSOCIATED + BOX + ENTRY_S),
 )
 PROGRAMS = tuple((name, ((name + '.cpp', source),)) for name, source in CASES)
 INVALID = (
@@ -59,13 +63,6 @@ INVALID = (
      'int pick(int*p){return *p;}' + BOX
      + 'struct S{int n;};int cpp_test_entry(){S s{42};Box<S> b;b.p=&s;return b.get();}',
      'cpp.no-viable-overload'),
-)
-DEFERRED = (
-    ('dependent-explicit-template-argument',
-     'template<class U>int f(U u){return 42;}template<class T>struct B{int g(T t){return f<T>(t);}};'
-     'int cpp_test_entry(){B<int> b;return b.g(1);}',
-     'cpp.unsupported.dependent-lookup'),
-    ('adl-only-dependent-call', ASSOCIATED + BOX + ENTRY_S, 'cpp.unsupported.dependent-lookup'),
 )
 
 
@@ -110,8 +107,8 @@ def test_dependent_call_original_artifacts_are_stable(owned_only, name, units):
     assert compile_host_cpp(units) == compile_host_cpp(units)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + DEFERRED,
-                         ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID,
+                         ids=[row[0] for row in INVALID])
 def test_dependent_call_boundaries_precede_ir(owned_only, name, source, code, monkeypatch):
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
     def forbidden(*args, **kwargs):

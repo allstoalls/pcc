@@ -38,11 +38,12 @@ def plan_for(parser, symbol, coord):
 
 
 def plan_specialization(parser, selected, coord):
-    """The specialization of a retained template has its own result class."""
+    """The specialization of a retained template and a deduced result have a result class of their own."""
     from pcc.frontends.cpp.class_result_abi import classify_result
     origin = getattr(selected, 'template_origin', None)
     plain = unqualified(selected.dtype)
-    if origin is None or getattr(origin, 'bind_signature_type', None) is None or not is_class_type(plain):
+    if not is_class_type(plain) or selected.deduced_result is None and (
+            origin is None or getattr(origin, 'bind_signature_type', None) is None):
         return
     if not plain.complete and getattr(plain, 'complete_layout', None) is not None:
         plain.complete_layout(coord)

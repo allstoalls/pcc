@@ -1265,6 +1265,7 @@ def test_mock_result_reader_completes_only_after_valid_ordered_result(monkeypatc
         return ResultStream()
 
     namespace = dict(
+        kept_objects=None,
         coordinator_timing=timer, profile=None, profile_begin=lambda value: 1,
         profile_end=lambda *args: None, profile_counter=lambda *args: None,
         result_paths=["result"], host_batch_limit=0, checkpoint_root="", stage2_context=None, module_names=["sample"],

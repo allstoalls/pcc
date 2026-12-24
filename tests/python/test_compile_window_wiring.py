@@ -153,7 +153,7 @@ def test_stage1_run_measures_only_compile_and_publishes_after_smoke(tmp_path, mo
     assert {key: env[key] for key in OUTER} == OUTER
     raw = command[command.index("--") + 1:] if measured else command
     assert raw == result["command"]
-    assert raw[:4] == ["/synthetic/time", "-lp", "-o", str(output / "stage1.time")]
+    assert raw[:4] == [str(Path("/synthetic/time")), "-lp", "-o", str(output / "stage1.time")]
     assert raw[-3:] == [str(output / "source-snapshot/pcc/__main__.py"), "-o", str(output / "pcc1")]
     if measured:
         assert command[:2] == [str(Path(sys.executable).resolve()), str(output / "producer-tools/run_process_tree_sample.py")]

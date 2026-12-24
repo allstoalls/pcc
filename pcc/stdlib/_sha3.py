@@ -1,6 +1,8 @@
 """CPython's ``_sha3``: the fixed-length SHA-3 functions and SHAKE."""
 
-from _hash_blocks import Hash as _Hash, requested_length as _requested_length, start as _start
+from _hash_blocks import (
+    Hash as _Hash, MISSING as _MISSING, requested_length as _requested_length, start as _start,
+)
 
 _GIL_MINSIZE = 2048
 implementation = "HACL"
@@ -29,7 +31,7 @@ Return a new SHA3 hash object with a hashbit length of 28 bytes."""
 
     __slots__ = ()
 
-    def __new__(cls, data=None, *, usedforsecurity=True, string=None):
+    def __new__(cls, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
         return _start(cls, "sha3_224", data, string)
 
 
@@ -40,7 +42,7 @@ Return a new SHA3 hash object with a hashbit length of 32 bytes."""
 
     __slots__ = ()
 
-    def __new__(cls, data=None, *, usedforsecurity=True, string=None):
+    def __new__(cls, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
         return _start(cls, "sha3_256", data, string)
 
 
@@ -51,7 +53,7 @@ Return a new SHA3 hash object with a hashbit length of 48 bytes."""
 
     __slots__ = ()
 
-    def __new__(cls, data=None, *, usedforsecurity=True, string=None):
+    def __new__(cls, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
         return _start(cls, "sha3_384", data, string)
 
 
@@ -62,7 +64,7 @@ Return a new SHA3 hash object with a hashbit length of 64 bytes."""
 
     __slots__ = ()
 
-    def __new__(cls, data=None, *, usedforsecurity=True, string=None):
+    def __new__(cls, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
         return _start(cls, "sha3_512", data, string)
 
 
@@ -73,7 +75,7 @@ Return a new SHAKE hash object."""
 
     __slots__ = ()
 
-    def __new__(cls, data=None, *, usedforsecurity=True, string=None):
+    def __new__(cls, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
         return _start(cls, "shake_128", data, string)
 
     def digest(self, length):
@@ -92,7 +94,7 @@ Return a new SHAKE hash object."""
 
     __slots__ = ()
 
-    def __new__(cls, data=None, *, usedforsecurity=True, string=None):
+    def __new__(cls, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
         return _start(cls, "shake_256", data, string)
 
     def digest(self, length):

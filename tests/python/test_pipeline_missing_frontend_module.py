@@ -12,6 +12,7 @@ import sys
 import pytest
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_missing_frontend_module_reports_only_the_import_failure(monkeypatch, tmp_path):
     from pcc.frontends.python.pipeline import compile_python
     from pcc.frontends.python.pipeline_modes import PyPipelineError

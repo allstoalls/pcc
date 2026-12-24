@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.runtime_call_effects import (
     verify_no_safepoint_runtime_function,
 )
 from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.ir.compat import ir
 
 
@@ -63,7 +64,8 @@ def ordinary(value) -> int:
     ("    count: int = load_i64(value, 16)\n    while count > 0:\n        count -= 1\n    return count\n", "contains a call|cycle"),
 ))
 def test_leaf_definition_rejects_explicit_poll_or_loop(tmp_path, body, reason):
-    with pytest.raises(L1CodegenError, match=reason):
+    # A native compiler's exit status reaches the test as a pipeline error.
+    with pytest.raises((L1CodegenError, PyPipelineError), match=reason):
         _leaf_ir(tmp_path, body)
 
 

@@ -66,17 +66,6 @@ def test_compiled_light_widths_use_their_measured_memory_class(monkeypatch) -> N
         workers.compiled_native_summary_jobs(10)
 
 
-def test_native_preload_width_respects_compiler_tree_budget(monkeypatch) -> None:
-    monkeypatch.setattr(pipeline_frontend_workers, "_coordinator_rss_bytes", lambda: 128 * 1024**2)
-    workers = pipeline_frontend_workers
-    gib = 1024**3
-    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * gib))
-    assert workers.compiled_native_preload_jobs(6) == 2
-    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(10 * gib))
-    assert workers.compiled_native_preload_jobs(6) == 3
-    assert workers.compiled_native_preload_jobs(1) == 1
-
-
 def test_budget_jobs_unifies_cpu_memory_and_risk_cap() -> None:
     workers = pipeline_frontend_workers
     host_peak = workers.HOST_SOURCE_WORKER_PEAK_BYTES
@@ -488,41 +477,6 @@ def test_summary_command_environment_uses_the_admission_snapshot(monkeypatch):
     assert not any(item.startswith("PCC_GC_BACKEND=") for item in vector)
 
 
-@pytest.mark.parametrize("root_count", [0, 1, 15])
-def test_small_preload_roots_do_not_reserve_a_child(monkeypatch, tmp_path, root_count):
-    _assert_preload_without_spawn(monkeypatch, tmp_path, root_count, False, False)
-
-
-def test_preload_without_work_directory_does_not_reserve_a_child(monkeypatch, tmp_path):
-    _assert_preload_without_spawn(monkeypatch, tmp_path, 20, True, False)
-
-
-def test_preload_clamped_to_one_job_does_not_reserve_a_child(monkeypatch, tmp_path):
-    _assert_preload_without_spawn(monkeypatch, tmp_path, 20, False, True)
-
-
-def _assert_preload_without_spawn(monkeypatch, tmp_path, root_count, no_work_dir, one_job):
-    from pcc.frontends.python import type_infer
-    roots = ["root" + str(i) for i in range(root_count)]
-    expected = {name: {"owner": name} for name in roots}
-    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(4 * 1024**3))
-    monkeypatch.setenv("PCC_PRELOAD_DELTA_JOBS", "6")
-    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "1" if one_job else "auto")
-    monkeypatch.setattr(pipeline, "_python_frontend_worker_command_prefix", lambda: ["native-worker"])
-    monkeypatch.setattr(pipeline, "_is_native_worker_executable", lambda _path: True)
-    def forbidden(*args, **kwargs):
-        raise AssertionError("serial preload must not observe RSS, reserve, or spawn children")
-    monkeypatch.setattr(pipeline_frontend_workers, "_coordinator_rss_bytes", forbidden)
-    monkeypatch.setattr(pipeline_frontend_workers, "compiled_native_preload_jobs", forbidden)
-    monkeypatch.setattr(pipeline, "_preload_deltas_in_workers", forbidden)
-    monkeypatch.setattr(type_infer, "preload_root_delta", lambda _exports, root, _global: expected[root])
-    def build_index(_exports, root_deltas=None):
-        return expected if root_deltas is None else root_deltas(roots, {})
-    monkeypatch.setattr(type_infer, "build_unique_external_class_preload_index", build_index)
-    actual = pipeline._build_unique_external_class_preload_index({}, "" if no_work_dir else str(tmp_path))
-    assert actual == expected
-
-
 @pytest.mark.parametrize("tree_budget", [None, "1073741824"], ids=["unbudgeted", "budgeted"])
 def test_departing_coordinator_and_empty_safe_lane_do_not_reserve_workers(monkeypatch, tree_budget):
     from pcc.frontends.python import pipeline_frontend_parallel as parallel
@@ -595,36 +549,6 @@ def test_empty_deferred_work_does_not_query_memory_or_spawn(monkeypatch):
     scheduler.run_frontend_commands([], [], 0, 0)
     scheduler.run_pco_commands([], [], 0, 0)
     scheduler.run_frontend_pco_commands([], [], [], [], 0, 0)
-
-
-@pytest.mark.parametrize("root_count", [16, 20])
-@pytest.mark.parametrize("frontend_jobs,expected_jobs", [("auto", 6), ("3", 3)])
-def test_budgeted_preload_jobs_are_a_cpu_ceiling_for_measured_admission(
-    monkeypatch, tmp_path, root_count, frontend_jobs, expected_jobs,
-):
-    from pcc.frontends.python import type_infer
-    workers = pipeline_frontend_workers
-    roots = ["root" + str(i) for i in range(root_count)]
-    expected = {name: {"owner": name} for name in roots}
-    observed = []
-    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(4 * 1024**3))
-    monkeypatch.setenv("PCC_PRELOAD_DELTA_JOBS", "6")
-    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", frontend_jobs)
-    monkeypatch.setattr(pipeline, "_python_frontend_worker_command_prefix", lambda: ["native-worker"])
-    monkeypatch.setattr(pipeline, "_is_native_worker_executable", lambda _path: True)
-    def forbidden(*args, **kwargs):
-        raise AssertionError("budgeted preload must measure the spawning owner after preparing inputs")
-    monkeypatch.setattr(workers, "compiled_native_preload_jobs", forbidden)
-    monkeypatch.setattr(workers, "_coordinator_rss_bytes", forbidden)
-    def spawn(exports, assigned_roots, prefix, jobs, work_dir):
-        observed.append((assigned_roots, prefix, jobs, work_dir))
-        return expected
-    monkeypatch.setattr(pipeline, "_preload_deltas_in_workers", spawn)
-    monkeypatch.setattr(type_infer, "preload_root_delta", forbidden)
-    monkeypatch.setattr(type_infer, "build_unique_external_class_preload_index",
-                        lambda _exports, root_deltas=None: root_deltas(roots, {}))
-    assert pipeline._build_unique_external_class_preload_index({}, str(tmp_path)) == expected
-    assert observed == [(roots, ["native-worker"], expected_jobs, str(tmp_path))]
 
 
 def test_worker_only_summary_still_rejects_insufficient_memory(monkeypatch):

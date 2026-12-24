@@ -110,7 +110,6 @@ def test_copy_declarations_have_real_identity_without_copy_execution(access):
     ('int f(int&n){n=42;return n;}int f(int);int g(){int n=0;return f(n);}','cpp.ambiguous-overload'),
     ('void f(const int&n){n=42;}','cpp.const-assignment'),
     ('using R=int&;int f(){int n=42;return R(n);}','cpp.unsupported.references'),
-    ('int n;int&r=n;','cpp.unsupported.references'),
     ('void f(int&,...);','cpp.unsupported.references'),
     ('void f(void&);','cpp.invalid-reference-type'),
     ('void f(int&*);','cpp.invalid-reference-type'),

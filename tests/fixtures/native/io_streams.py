@@ -27,3 +27,7 @@ for a in (("x", "q"), ("x", "rw"), ("x", "rb", 1, "utf-8")):
 try: io.TextIOWrapper(io.BytesIO(), newline="z")
 except ValueError as e: print(e)
 print(sorted(n for n in io.__all__), io.SEEK_END, io.DEFAULT_BUFFER_SIZE, io.text_encoding(None))
+f = io.BufferedReader(io.BytesIO(bytes(range(65, 91)) * 40), 100)
+for size in (3, 0, 7, 99, 100, 101, 250, 0, 1000):
+    for method in (f.readinto, f.readinto1):
+        ba = bytearray(size); n = method(ba); print(size, n, bytes(ba[:n])[:4], bytes(ba[:n])[-4:], f.tell())

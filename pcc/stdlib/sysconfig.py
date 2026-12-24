@@ -248,6 +248,9 @@ def _initial_config_vars():
         "installed_platbase": base_prefix,
         "projectbase": prefix + "/bin",
         "userbase": _runtime_userbase(),
+        # Where zoneinfo looks for the system's time zones.
+        "TZPATH": "" if sys.platform == "win32" else (
+            "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo"),
         "platlibdir": "lib",
         "abiflags": "",
         "ABIFLAGS": "",
@@ -258,7 +261,7 @@ def _initial_config_vars():
         "py_version_short": version,
         "py_version_nodot": nodot,
         "py_version_nodot_plat": nodot,
-        "VERSION": version,
+        "VERSION": nodot if sys.platform == "win32" else version,
         "BINDIR": prefix + "/bin",
         "BINLIBDEST": libdest,
         "LIBDEST": libdest,

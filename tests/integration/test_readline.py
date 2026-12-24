@@ -104,6 +104,7 @@ def _readline_history_units():
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.integration
 def test_readline_runtime_with_mcjit_depends_on():
     units, base_dir = _readline_history_units()
@@ -120,6 +121,7 @@ def test_readline_runtime_with_mcjit_depends_on():
     assert result == 0
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.integration
 def test_readline_runtime_with_system_link_depends_on():
     units, base_dir = _readline_units()
@@ -142,6 +144,7 @@ def test_readline_runtime_with_system_link_depends_on():
     assert "OK" in result.stdout
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_readline_runtime_with_self_backend_system_link_depends_on():
     units, base_dir = _readline_units()
 
@@ -174,6 +177,7 @@ def test_readline_runtime_with_self_backend_system_link_depends_on():
     assert "OK" in result.stdout
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_readline_make_goal_dependency_collects_library_sources():
     units, base_dir = _readline_units()
 

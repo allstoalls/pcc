@@ -21,6 +21,7 @@ except ImportError:
         _float64_to_bits,
     )
 import operator as _operator
+import sys as _sys
 
 from pcc.extern import c_int64, c_obj, c_rawptr, extern
 from pcc.unsafe import (
@@ -184,12 +185,15 @@ def _parse_format(fmt: str):
     return byteorder, fields
 
 
-# LP64 native spellings of the 8-byte integer codes.
-_NATIVE_WIDE = {"l": "q", "L": "Q", "n": "q", "N": "Q", "P": "Q"}
+# Native spellings of the 8-byte integer codes. A C long has 4 bytes on Windows.
+_NATIVE_WIDE = {"n": "q", "N": "Q", "P": "Q"}
+if _sys.platform != "win32":
+    _NATIVE_WIDE["l"] = "q"
+    _NATIVE_WIDE["L"] = "Q"
 
 
 def _native_layout(fields):
-    """``@`` fields: 8-byte ``l``/``L``/``n``/``N``/``P`` and size alignment.
+    """``@`` fields: native ``l``/``L``/``n``/``N``/``P`` and size alignment.
 
     Each field starts at a multiple of its item size (bytes, chars and pads
     are unaligned); the struct is not padded at its end, as in CPython.

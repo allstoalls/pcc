@@ -1,8 +1,13 @@
 """Coordinate external Go oracle builds, never PCC compilation or execution."""
 from contextlib import nullcontext
 from pathlib import Path
+import sys
 
 from scripts.file_lock import exclusive_file_lock
+
+# The first build also compiles Go's runtime. go publishes a package only when
+# it is finished, so a build stopped sooner leaves the next one as cold.
+REFERENCE_BUILD_SECONDS = 480 if sys.platform == 'win32' else 180
 
 
 def reference_build_slot(selected_cache):

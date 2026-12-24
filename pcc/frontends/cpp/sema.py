@@ -63,6 +63,10 @@ class Symbol:
         self.evaluated_value = None
         # Whether this is `this` in the evaluation of a call.
         self.evaluated_object = False
+        # The placeholder in the declared result type, what a use calls to
+        # replace it, and the definition that this binds (deduced_results.py).
+        self.deduced_result = self.result_binder = self.bound_definition = None
+        self.binding_result = False
         self._nonthrowing = False
         # What decides `nonthrowing` when it is first needed, and what does so
         # for the specializations of a template (exception_specifications.py).
@@ -78,6 +82,8 @@ class Symbol:
         self.deleted_template = False
         self.template_origin = None
         self.template_arguments = ()
+        # What a class using-declaration makes this symbol stand for (member_using.py).
+        self.used_member = None
         self.pattern = None
         # The tokens of a template body that each instantiation binds.
         self.retained_body = None
@@ -107,7 +113,7 @@ class Symbol:
         # Whether a declaration of this function says `inline`.
         self.explicit_inline = False
         # The names of the block statics that the units defining this function share.
-        self.shared_statics = set()
+        self.shared_statics = {}
         # Function type/name and external object-name language linkage belong
         # to semantic identity, not a post-lowering symbol-name patch.
         # Object types themselves do not acquire language linkage.
@@ -123,6 +129,13 @@ class Symbol:
         # initializer of an object that its first use defines.
         self.constant_node = None
         self.inline_object = None
+        # Reads the definition of a static member of a class template at its first
+        # use, and whether a use came first (outside_members.py).
+        self.template_definition = None
+        self.used_before_definition = False
+        # What binds the body of this member function of a class template.
+        self.class_template_instance = None
+        self.explicitly_specialized = False
         self.inline_variable = False
 
     @property
@@ -276,11 +289,11 @@ class Scope:
             return direct
         if self.kind == "class":
             # [class.qual]/1 with [class.member.lookup]: C::m also finds
-            # members of C's single base chain.
+            # members of the bases of C.
             definition = getattr(getattr(self, "class_type", None), "definition", None)
-            if getattr(definition, "base", None) is not None:
-                from pcc.frontends.cpp.inheritance import find_member
-                inherited = find_member(definition.base.dtype, name)[0]
+            if definition is not None and definition.bases:
+                from pcc.frontends.cpp.base_graph import find_member
+                inherited = find_member(definition, name)[0]
                 if self._accepted(inherited, kinds):
                     return [inherited]
         found = []
@@ -329,14 +342,12 @@ class Scope:
                 # derived class scope unless hidden there.
                 class_type = getattr(scope, "class_type", None)
                 definition = getattr(class_type, "definition", None)
-                if getattr(definition, "base", None) is not None:
-                    from pcc.frontends.cpp.inheritance import find_member, visible_base
-                    base = visible_base(definition, name)
-                    direct = None if base is None else find_member(base, name)[0]
-                pattern_base = getattr(class_type, "base", None) if getattr(class_type, "cpp_class_pattern", False) else None
-                if pattern_base is not None:
-                    from pcc.frontends.cpp.inheritance import find_member
-                    if find_member(pattern_base.dtype, name)[0] is not None:
+                if definition is not None and definition.bases:
+                    from pcc.frontends.cpp.inheritance import visible_member
+                    direct = visible_member(definition, name)
+                if getattr(class_type, "cpp_class_pattern", False) and class_type.bases:
+                    from pcc.frontends.cpp.base_graph import find_member
+                    if find_member(class_type.bases[0].dtype, name)[0] is not None:
                         # [temp.dep]/3 finds it in the nondependent base; the
                         # typed member Patterns have no base-subobject access yet.
                         raise CppDiagnostic("cpp.unsupported.class-templates",
@@ -373,6 +384,8 @@ class Scope:
                     symbol = getattr(injected, "declaration_symbol", None)
             naming = getattr(scope, "class_type", None) if index or name.global_scope else None
             self.check_named_member_access(symbol, name.coord, naming)
+            if symbol is not None and symbol.used_member is not None and symbol.kind not in ("function", "member"):
+                symbol = symbol.used_member
             if index != len(name.parts) - 1:
                 if symbol is not None and symbol.kind in ("template-type", "class-template"):
                     raise CppDiagnostic("cpp.unsupported.dependent-lookup",
@@ -770,7 +783,7 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
     """
     if ordinary is not None and (ordinary.kind != "function" or getattr(ordinary, "block_declared", False)):
         return ordinary
-    from pcc.frontends.cpp.inheritance import direct_base
+    from pcc.frontends.cpp.base_graph import direct_bases
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
     from pcc.frontends.cpp.types import FunctionType
     namespaces, classes = [], []
@@ -803,9 +816,7 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
                     dtype.complete_layout(coord)
                 classes.append(dtype)
                 if dtype.complete:
-                    base = direct_base(dtype)
-                    if base is not None:
-                        pending.append(base)
+                    pending.extend(direct_bases(dtype))
             pending.extend(argument for argument in getattr(dtype, "template_arguments", ())
                            if not isinstance(argument, VALUE_ARGUMENTS))
             enclosing = getattr(dtype, "enclosing_class", None)
@@ -1030,7 +1041,7 @@ def best_viable(name, found, types, coord):
                     if order is not None:
                         comparisons.append(order)
                     elif (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
-                            or getattr(source, "cpp_braced_list", False)
+                            or getattr(source, "cpp_braced_list", False) or getattr(source, "cpp_overload_set", False)
                             or any(getattr(dtype, "cpp_class_type", False)
                                    for dtype in (source, unqualified(first), unqualified(second)))):
                         from pcc.frontends.cpp.references import compare
@@ -1091,4 +1102,6 @@ def best_viable(name, found, types, coord):
     # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
     # only *after* normal overload resolution has selected the function.
     require_usable(selected, coord)
+    from pcc.frontends.cpp.deduced_results import use
+    use(selected, coord)
     return selected

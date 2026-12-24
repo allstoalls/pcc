@@ -28,19 +28,15 @@ report.
 
 A runtime port (``__pcc_runtime_port__ = True``) does have module state: a
 module-scope ``_NAME = 5`` or ``_NAME: i64 = 5`` there is a module variable,
-and every use of it was a load from memory (the thread kernel's lock and
-native-frame paths made 250 of them, from words next to a container lock
-stripe). A runtime port that also declares
-``__pcc_fold_private_int_constants__ = True`` has its private integer
-constants substituted into their uses in the same way, and each variable
-keeps its definition for any other object that reads it. A name qualifies
-only when the whole module binds it once, to an integer literal, at module
-scope: a public name, one a function rebinds through ``global``, or one
-bound again by any other statement stays an ordinary variable. The
-declaration is per module because folding changes the IR a module emits:
-each port is rebuilt and run when it opts in. An ordinary module is never
-folded; there a module global has assignable semantics for every other
-module.
+and every use of it was a load from memory (6,615 uses of 1,467 names in 60
+ports, header offsets and limb masks in inner loops among them). Its private
+integer constants are substituted into their uses in the same way, and each
+variable keeps its definition for any other object that reads it. A name
+qualifies only when the whole module binds it once, to an integer literal,
+at module scope: a public name, one a function rebinds through ``global``,
+or one bound again by any other statement stays an ordinary variable. An
+ordinary module is never folded; there a module global has assignable
+semantics for every other module.
 
 Reflection goes through the wire schema rather than ``dataclasses``: this
 module is inside the self-host closure, which has no host dataclass
@@ -54,7 +50,6 @@ from pcc.frontends.python.py_ast import Assign, AugAssign, BinOp, ClassDef, Dele
 
 _FREESTANDING_MARKER = "__pcc_freestanding__"
 _RUNTIME_PORT_MARKER = "__pcc_runtime_port__"
-_FOLD_PRIVATE_MARKER = "__pcc_fold_private_int_constants__"
 # Type and position fields hold ``Type``/``SourceSpan`` nodes, which are not
 # code and must never be rewritten or descended into.
 _NON_CODE_FIELDS = ("span", "ty", "annotation", "return_ty")
@@ -301,10 +296,8 @@ def _is_integer_storage(annotation) -> bool:
 
 
 def collect_runtime_port_int_constants(module: Module):
-    """An opted-in runtime port's private integer constants, by name.
+    """A runtime port's private integer constants, by name.
 
-    The module declares both ``__pcc_runtime_port__`` and
-    ``__pcc_fold_private_int_constants__``; without either, nothing folds.
     A name qualifies when the module binds it exactly once: at module scope,
     as the single target of an assignment whose value is an integer literal
     and whose annotation, if any, is an integer type. Any other binding of
@@ -315,8 +308,6 @@ def collect_runtime_port_int_constants(module: Module):
     """
     constants = {}
     if not _declares_marker(module, _RUNTIME_PORT_MARKER):
-        return constants
-    if not _declares_marker(module, _FOLD_PRIVATE_MARKER):
         return constants
     disqualified = set()
     for stmt in module.body:
@@ -376,8 +367,8 @@ def fold_module_int_constants(module: Module) -> Module:
     """Replace a module's compile-time integer constants with their values.
 
     A freestanding module has no module state: its constants fold and their
-    statements go. A runtime port that opts in folds the uses of its private
-    integer constants and keeps the variables
+    statements go. A runtime port folds the uses of its private integer
+    constants and keeps the variables
     (collect_runtime_port_int_constants).
     Every other module is returned untouched: there a module-scope
     ``NAME = 5`` is a real global with assignable semantics, and folding it

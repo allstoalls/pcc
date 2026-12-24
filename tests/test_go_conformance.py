@@ -11,6 +11,9 @@ import conformance_ledger as ledger
 import go_conformance as adapter
 from language_feature_ledger import LedgerError
 
+# The runner stops a process group, which Windows does not have.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 @pytest.mark.parametrize("recipe,expectation", [("run", "run"), ("compile", "accept"), ("errorcheck", "reject")])
 def test_supported_directives(recipe, expectation):
@@ -84,6 +87,7 @@ def test_missing_tool_is_blocked_not_skipped(tmp_path):
     assert "missing/unusable tool" in result["reason"]
 
 
+@POSIX_HOST
 def test_timeout_is_not_rejection(tmp_path):
     result = adapter.process([sys.executable, "-c", "import time; time.sleep(5)"], tmp_path, "sleep", .02)
     assert adapter.compile_phase(result)["outcome"] == "blocked"

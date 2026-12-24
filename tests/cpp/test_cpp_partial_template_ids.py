@@ -59,7 +59,6 @@ INVALID = [
     ('template<class T>struct C{T r;using type=T;};template<class T>struct K{};template<class T>struct K<typename C<T>::type>{};int main(){}', 'cpp.unsupported.class-templates'),
 ]
 GAPS = [
-    ('template<class T,class D=T*>struct U{T a;D d;};template<class T>struct K{static constexpr int v=1;};template<class T>struct K<U<T>>{static constexpr int v=2;};int main(){return K<U<int>>::v-2+K<U<int,int>>::v-1;}', 'cpp.unsupported.class-templates'),
 ]
 
 

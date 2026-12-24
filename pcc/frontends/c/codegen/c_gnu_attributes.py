@@ -6,12 +6,15 @@ record. This owner decides, before code generation, what each one means:
 * inert: attributes that only steer diagnostics, optimization or symbol
   visibility in a way this compiler does not depend on (noinline, unused,
   format, noreturn, visibility, ...). Ignoring them preserves C semantics.
+  ``dllimport`` and ``dllexport`` are among them: the owned linker resolves an
+  imported name like any other, and it writes executables, not libraries.
 * honored: ``aligned`` on objects, members, records and typedefs, ``packed``
-  on records, members and bit-fields, integer ``mode`` (rewritten by the
-  parser), ``transparent_union`` on a union or its typedef when every member
+  on records, members and bit-fields, integer ``mode`` and ``vector_size``
+  (rewritten by the parser), ``transparent_union`` on a union or its typedef when every member
   is an 8-byte pointer or integer, ``weak``, ``constructor`` and ``destructor`` on file-scope
   function definitions, ``section`` on object definitions, and an asm label
   (``__asm("sym")``) on a file-scope extern object declaration.
+  ``aligned`` on a function is honored only up to its natural alignment.
 * every other attribute, or an honored one in a position this owner does not
   model, is a CodegenError gap, never a silently erased semantic.
 """
@@ -31,6 +34,7 @@ INERT = frozenset({
     "visibility", "tls_model", "error", "warning", "warn_if_not_aligned", "no_split_stack", "noplt",
     "regparm", "cdecl", "stdcall", "fastcall", "no_profile_instrument_function", "patchable_function_entry",
     "nocommon", "common", "uninitialized", "strict_flex_array", "counted_by", "copy",
+    "dllimport", "dllexport",
 })
 HONORED = frozenset({"aligned", "packed"})
 

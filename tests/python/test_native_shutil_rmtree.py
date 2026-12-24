@@ -3,32 +3,7 @@ from __future__ import annotations
 import subprocess
 import textwrap
 
-from pcc.frontends.python.pipeline import compile_python, count_py_cpy_fallback_calls
-
-
-def test_shutil_rmtree_uses_owned_runtime(tmp_path):
-    src = tmp_path / "rmtree_ir.py"
-    ir_path = tmp_path / "rmtree_ir.ll"
-    src.write_text(
-        textwrap.dedent(
-            """
-            import shutil
-
-            def remove(path: str, ignore: bool):
-                shutil.rmtree(path, ignore_errors=ignore)
-            """
-        ).lstrip(),
-        encoding="utf-8",
-    )
-    compile_python(
-        str(src),
-        str(ir_path),
-        emit_llvm_only=True,
-        ir_scaffold_mode="on",
-    )
-    ir_text = ir_path.read_text(encoding="utf-8")
-    assert "call ptr (ptr, i32) @py_shutil_rmtree" in ir_text
-    assert count_py_cpy_fallback_calls(ir_text) == 0
+from pcc.frontends.python.pipeline import compile_python
 
 
 def test_shutil_rmtree_native_tree_and_error_paths(

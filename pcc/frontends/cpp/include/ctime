@@ -4,6 +4,7 @@
 // clock_t, struct tm and struct timespec follow the target C library's ABI:
 // glibc (x86-64 and AArch64 Linux) and Darwin. struct tm keeps that library's
 // tm_gmtoff/tm_zone members, so its size and member offsets are not narrowed.
+// Like those libraries, the header also declares the POSIX functions.
 // Any other target fails explicitly rather than borrowing another layout.
 #ifndef _PCC_CXX_CTIME
 #define _PCC_CXX_CTIME
@@ -17,14 +18,10 @@ using __pcc_tm_zone_name = char*;
 #error owned C++ <ctime> has no C library time ABI for this target
 #endif
 using size_t = __SIZE_TYPE__;
-using time_t = long;
+#include "__pcc_clock.h"
 #include "__pcc_null.h"
 #define CLOCKS_PER_SEC ((clock_t)1000000)
 #define TIME_UTC 1
-struct timespec {
-    time_t tv_sec;
-    long tv_nsec;
-};
 struct tm {
     int tm_sec;
     int tm_min;
@@ -49,6 +46,12 @@ char* ctime(const time_t*);
 tm* gmtime(const time_t*);
 tm* localtime(const time_t*);
 size_t strftime(char*, size_t, const char*, const tm*);
+char* asctime_r(const tm*, char*);
+char* ctime_r(const time_t*, char*);
+tm* gmtime_r(const time_t*, tm*);
+tm* localtime_r(const time_t*, tm*);
+time_t timegm(tm*);
+void tzset();
 }
 namespace std {
 using ::clock_t;

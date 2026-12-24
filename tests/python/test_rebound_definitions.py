@@ -27,6 +27,9 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     ("assigned_variables", "assigned_settings"),
     ("rebound_modules", "rebound_module_provider"),
     ("replaced_methods", "replaced_method_provider"),
+    ("deleted_class_names", "deleted_class_provider"),
+    ("replaced_star_names", "replaced_star_provider replaced_star_source"),
+    ("converted_star_names", "converted_star_provider converted_star_source"),
     ("platform_star_imports", "platform_star_provider platform_star_parts platform_star_windows"),
 ])
 def test_program_matches_cpython(program, provider, tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
@@ -117,6 +120,22 @@ def test_a_definition_that_another_module_assigns_is_a_variable(tmp_path):
     kinds = {name: info["kind"] for name, info in exports["provider"].items()}
     assert (kinds["hook"], kinds["other"], kinds["Box"]) == ("module_global", "function", "class")
     assert [stmt.name for stmt in modules[0].body if hasattr(stmt, "name")] == ["__pcc_def1__hook", "other", "Box"]
+
+
+def test_a_star_import_name_that_another_module_assigns_is_declared(tmp_path):
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+
+    paths, names = _write_program(tmp_path, {
+        "source": "class X: pass\nclass Y: pass\n",
+        "provider": "from source import *\ndef use(): return X(), Y()\n",
+        "entry": "import provider\nprovider.X = None\n",
+    })
+    modules, exports, _derived = build_closed_world_context(paths, names)
+    declaration = modules[1].body[-1]
+    assert declaration.cond.value is False
+    assert [stmt.targets[0].ident for stmt in declaration.body] == ["X"]
+    kinds = {name: info["kind"] for name, info in exports["provider"].items()}
+    assert (kinds["X"], kinds["Y"], kinds["use"]) == ("module_global", "class", "function")
 
 
 def test_export_workers_lift_replaced_definitions_and_star_imports_again(tmp_path):

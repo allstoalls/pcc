@@ -15,7 +15,7 @@ from pcc import i64
 from pcc.extern import c_abi_export
 from pcc.unsafe import (
     cstr, define_global_i64_array, global_addr, int_to_ptr, load_i8, load_i32, load_i64,
-    ptr_to_int, stack_alloc, store_i64, syscall6, target_platform_machine,
+    ptr_to_int, stack_alloc, store_i32, store_i64, syscall6, target_platform_machine,
 )
 
 __pcc_freestanding__ = True
@@ -23,25 +23,25 @@ __pcc_freestanding__ = True
 # The AArch64 number of each x86-64 number, -1 where the kernel has none.
 define_global_i64_array(
     "pcc_linux_posix_aarch64_numbers",
-    63, 64, -1, 57, -1, -1, -1, -1, 62, -1, -1, -1, -1, 134, 135, -1,
-    29, 67, 68, 65, 66, -1, -1, -1, 124, -1, -1, -1, -1, -1, -1, -1,
-    23, -1, -1, -1, 102, -1, 103, 172, 71, -1, -1, -1, -1, -1, -1, -1,
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 221, -1, 260, 129, 160,
+    63, 64, -1, 57, -1, -1, -1, -1, 62, 222, -1, 215, -1, 134, 135, -1,
+    29, 67, 68, 65, 66, -1, -1, -1, 124, 216, 227, -1, 233, -1, -1, -1,
+    23, -1, -1, -1, 102, -1, 103, 172, 71, 198, 203, 202, 206, 207, 211, 212,
+    210, 200, 201, 204, 205, 199, 208, 209, -1, -1, -1, 221, -1, 260, 129, 160,
     -1, -1, -1, -1, -1, -1, -1, -1, 25, 32, 82, 83, 45, 46, -1, 17,
     49, 50, -1, -1, -1, -1, -1, -1, -1, -1, -1, 52, -1, 55, -1, 166,
     -1, 163, 165, 179, 153, -1, 174, -1, 176, 146, 144, 175, 177, 154, 173, -1,
     157, 145, 143, 158, 159, 147, 148, 149, 150, 155, -1, -1, 156, -1, -1, 136,
-    137, -1, 133, -1, -1, -1, -1, -1, -1, 43, 44, -1, 141, 140, 118, 121,
-    119, 120, 125, 126, 127, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-    164, 51, 81, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    137, -1, 133, 132, -1, -1, -1, -1, -1, 43, 44, -1, 141, 140, 118, 121,
+    119, 120, 125, 126, 127, -1, -1, -1, -1, -1, -1, -1, -1, 167, -1, -1,
+    164, 51, 81, -1, -1, -1, -1, -1, -1, -1, 161, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 178, -1, 5, 6, 7, 8,
     9, 10, 11, 12, 13, 14, 15, 16, -1, -1, -1, 122, 123, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, -1, -1, 61, -1, -1, -1, 223, -1, -1,
-    -1, -1, -1, 112, 113, 114, 115, -1, -1, -1, 131, -1, -1, -1, -1, -1,
+    -1, -1, -1, 112, 113, 114, 115, -1, -1, 21, 131, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, 95, -1, -1, -1, -1, -1, -1, -1, -1,
     -1, 56, 34, 33, 54, -1, 79, 35, 38, 37, 36, 78, 53, 48, -1, -1,
     97, -1, -1, 76, -1, -1, -1, -1, 88, -1, -1, 85, -1, 47, 86, 87,
-    -1, -1, 19, -1, 24, 59, -1, 69, 70, -1, -1, -1, -1, -1, 261, -1,
+    242, -1, 19, 20, 24, 59, -1, 69, 70, -1, -1, -1, -1, -1, 261, -1,
     -1, -1, 267, -1, 268, -1, -1, -1, -1, -1, -1, -1, 276, -1, 278, 279,
     -1, -1, 281, -1, -1, -1, 285, 286, 287, -1, -1, -1, 291,
 )
@@ -56,11 +56,29 @@ def _aarch64_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
                 return result
             return b
         return syscall6(24, a, b, 0, 0, 0, 0)
+    if number == 7:  # poll: ppoll takes a timespec, which it changes
+        limit: i64 = 0
+        if c >= 0:
+            wait = stack_alloc(16)
+            store_i64(wait, 0, c // 1000)
+            store_i64(wait, 8, c % 1000 * 1000000)
+            limit = ptr_to_int(wait)
+        return syscall6(73, a, b, limit, 0, 8, 0)
+    if number == 23:  # select: pselect6 takes a timespec
+        limit = 0
+        if e != 0:
+            wait = stack_alloc(16)
+            store_i64(wait, 0, load_i64(int_to_ptr(e), 0))
+            store_i64(wait, 8, load_i64(int_to_ptr(e), 8) * 1000)
+            limit = ptr_to_int(wait)
+        return syscall6(72, a, b, c, d, limit, 0)
+    if number == 232:  # epoll_wait: epoll_pwait without a signal mask
+        return syscall6(22, a, b, c, d, 0, 8)
     if number == 57:  # fork: clone with SIGCHLD alone keeps stack and TLS
         return syscall6(220, 17, 0, 0, 0, 0, 0)
     if number == 111:  # getpgrp
         return syscall6(155, 0, 0, 0, 0, 0, 0)
-    if number >= 434 and number <= 462:  # one table for all machines
+    if number >= 424 and number <= 462:  # one table for all machines
         return syscall6(number, a, b, c, d, e, f)
     if number < 0 or number > 332:
         return -38
@@ -86,6 +104,48 @@ def _signal_default(number: i64) -> i64:
     store_i64(action, 16, 0)
     store_i64(action, 24, 0)
     return _kernel_call(13, number, ptr_to_int(action), 0, 8, 0, 0)
+
+
+@c_abi_export("pcc_linux_posix_interrupt")
+def _interrupt(number: i64, interrupt: i64) -> i64:
+    """siginterrupt: the kernel's sigaction with another SA_RESTART."""
+    action = stack_alloc(32)
+    result: i64 = _kernel_call(13, number, 0, ptr_to_int(action), 8, 0, 0)
+    if result < 0:
+        return result
+    flags: i64 = load_i64(action, 8) & -268435457
+    if interrupt == 0:
+        flags = flags | 268435456
+    store_i64(action, 8, flags)
+    return _kernel_call(13, number, ptr_to_int(action), 0, 8, 0, 0)
+
+
+@c_abi_export("pcc_system_thread_identity")
+def pcc_system_thread_identity() -> i64:
+    """The calling thread, for pcc_system_thread_signal."""
+    return _kernel_call(186, 0, 0, 0, 0, 0, 0)
+
+
+@c_abi_export("pcc_system_thread_signal")
+def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
+    """0 or a negative errno."""
+    return _kernel_call(234, _kernel_call(39, 0, 0, 0, 0, 0, 0), thread, number, 0, 0, 0)
+
+
+@c_abi_export("pcc_system_alternate_stack")
+def pcc_system_alternate_stack(address: i64, size: i64) -> i64:
+    """Handlers installed for it run on this memory in the calling thread."""
+    stack = stack_alloc(24)
+    store_i64(stack, 0, address)
+    store_i64(stack, 8, 0)
+    store_i64(stack, 16, size)
+    return _kernel_call(131, ptr_to_int(stack), 0, 0, 0, 0, 0)
+
+
+@c_abi_export("pcc_system_action_flags")
+def pcc_system_action_flags(action, restart: i64) -> None:
+    """SA_ONSTACK with SA_RESTART, or with SA_NODEFER."""
+    store_i32(action, 136, 402653184 if restart != 0 else 1207959552)
 
 
 @c_abi_export("pcc_linux_posix_login_tty")
@@ -227,6 +287,8 @@ def _library_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
         return _kernel_call(16, a, 21514, b, 0, 0, 0)
     if number == 1050:
         return _signal_default(a)
+    if number == 1052:
+        return _interrupt(a, b)
     if number == 1060:
         return _close_others(a, b, c)
     if number == 1061:

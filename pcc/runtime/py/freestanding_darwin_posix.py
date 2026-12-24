@@ -17,7 +17,8 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     darwin_errno_location, int_to_ptr, load_i32, load_i64, open_file_flags,
-    ptr_is_null, ptr_to_int, stack_alloc, store_i32, store_i64,
+    ptr_is_null, ptr_to_int, socket_open, socket_recvfrom, socket_sendto,
+    stack_alloc, store_i32, store_i64,
 )
 
 __pcc_freestanding__ = True
@@ -136,7 +137,8 @@ tcsendbreak_c = extern("tcsendbreak", (c_int32, c_int32), c_int32)
 tcdrain_c = extern("tcdrain", (c_int32,), c_int32)
 tcflush_c = extern("tcflush", (c_int32, c_int32), c_int32)
 tcflow_c = extern("tcflow", (c_int32, c_int32), c_int32)
-sigprocmask_c = extern("sigprocmask", (c_int32, c_ptr, c_ptr), c_int32)
+# sigprocmask changes the mask of every thread there.
+pthread_sigmask_c = extern("pthread_sigmask", (c_int32, c_ptr, c_ptr), c_int32)
 sigpending_c = extern("sigpending", (c_ptr,), c_int32)
 sigsuspend_c = extern("sigsuspend", (c_ptr,), c_int32)
 sigwait_c = extern("sigwait", (c_ptr, c_ptr), c_int32)
@@ -147,6 +149,35 @@ alarm_c = extern("alarm", (c_uint32,), c_int32)
 pause_c = extern("pause", (), c_int32)
 setrlimit_c = extern("setrlimit", (c_int32, c_ptr), c_int32)
 sigaction_c = extern("sigaction", (c_int, c_ptr, c_ptr), c_int)
+poll_c = extern("poll", (c_ptr, c_uint32, c_int32), c_int32)
+select_c = extern("select", (c_int32, c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
+kqueue_c = extern("kqueue", (), c_int32)
+kevent_c = extern("kevent", (c_int32, c_ptr, c_int32, c_ptr, c_int32, c_ptr), c_int32)
+connect_c = extern("connect", (c_int64, c_ptr, c_int), c_int)
+accept_c = extern("accept", (c_int64, c_ptr, c_ptr), c_int64)
+sendmsg_c = extern("sendmsg", (c_int32, c_ptr, c_int32), c_int64)
+recvmsg_c = extern("recvmsg", (c_int32, c_ptr, c_int32), c_int64)
+shutdown_c = extern("shutdown", (c_int64, c_int), c_int)
+bind_c = extern("bind", (c_int64, c_ptr, c_int), c_int)
+listen_c = extern("listen", (c_int64, c_int), c_int)
+getsockname_c = extern("getsockname", (c_int64, c_ptr, c_ptr), c_int)
+getpeername_c = extern("getpeername", (c_int64, c_ptr, c_ptr), c_int)
+socketpair_c = extern("socketpair", (c_int32, c_int32, c_int32, c_ptr), c_int32)
+setsockopt_c = extern("setsockopt", (c_int64, c_int, c_int, c_ptr, c_int), c_int)
+getsockopt_c = extern("getsockopt", (c_int64, c_int, c_int, c_ptr, c_ptr), c_int)
+gethostname_c = extern("gethostname", (c_ptr, c_int64), c_int32)
+sethostname_c = extern("sethostname", (c_ptr, c_int32), c_int32)
+getaddrinfo_c = extern("getaddrinfo", (c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
+getnameinfo_c = extern("getnameinfo", (c_ptr, c_uint32, c_ptr, c_uint32, c_ptr, c_uint32, c_int32), c_int32)
+gethostbyname_c = extern("gethostbyname", (c_ptr,), c_ptr)
+gethostbyaddr_c = extern("gethostbyaddr", (c_ptr, c_uint32, c_int32), c_ptr)
+sigaltstack_c = extern("sigaltstack", (c_ptr, c_ptr), c_int32)
+pthread_self_c = extern("pthread_self", (), c_int64)
+pthread_kill_c = extern("pthread_kill", (c_int64, c_int32), c_int32)
+mmap_c = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
+munmap_c = extern("munmap", (c_int64, c_int64), c_int32)
+msync_c = extern("msync", (c_int64, c_int64, c_int32), c_int32)
+madvise_c = extern("madvise", (c_int64, c_int64, c_int32), c_int32)
 
 
 @c_abi_export("pcc_darwin_posix_result")
@@ -178,6 +209,10 @@ def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i
         result = close_c(a)
     elif number == 8:
         result = lseek_c(a, b, c)
+    elif number == 9:
+        result = mmap_c(a, b, c, d, e, f)
+    elif number == 11:
+        result = munmap_c(a, b)
     elif number == 16:
         result = ioctl_c(a, b, c)
     elif number == 17:
@@ -192,6 +227,10 @@ def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i
         result = pipe_c(int_to_ptr(a))
     elif number == 24:
         result = sched_yield_c()
+    elif number == 26:
+        result = msync_c(a, b, c)
+    elif number == 28:
+        result = madvise_c(a, b, c)
     elif number == 32:
         result = dup_c(a)
     elif number == 33:
@@ -230,7 +269,7 @@ def _process_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
     if number == 13:
         result = sigaction_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 14:
-        result = sigprocmask_c(a, int_to_ptr(b), int_to_ptr(c))
+        return -pthread_sigmask_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 34:
         result = pause_c()
     elif number == 36:
@@ -323,6 +362,53 @@ def _process_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
         result = clock_getres_c(a, int_to_ptr(b))
     elif number == 247:
         result = waitid_c(a, b, int_to_ptr(c), d)
+    else:
+        return -78  # ENOSYS
+    return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_socket_call")
+def _socket_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64:
+    result: i64 = 0
+    if number == 7:
+        result = poll_c(int_to_ptr(a), b, c)
+    elif number == 23:
+        result = select_c(a, int_to_ptr(b), int_to_ptr(c), int_to_ptr(d), int_to_ptr(e))
+    elif number == 41:
+        return socket_open(a, b, c)
+    elif number == 42:
+        result = connect_c(a, int_to_ptr(b), c)
+    elif number == 43:
+        # The result is a C int; the rest of its register has no meaning.
+        result = accept_c(a, int_to_ptr(b), int_to_ptr(c)) & 4294967295
+        if result == 4294967295:
+            result = -1
+    elif number == 44:
+        return socket_sendto(a, int_to_ptr(b), c, d, int_to_ptr(e), f)
+    elif number == 45:
+        return socket_recvfrom(a, int_to_ptr(b), c, d, int_to_ptr(e), int_to_ptr(f))
+    elif number == 46:
+        result = sendmsg_c(a, int_to_ptr(b), c)
+    elif number == 47:
+        result = recvmsg_c(a, int_to_ptr(b), c)
+    elif number == 48:
+        result = shutdown_c(a, b)
+    elif number == 49:
+        result = bind_c(a, int_to_ptr(b), c)
+    elif number == 50:
+        result = listen_c(a, b)
+    elif number == 51:
+        result = getsockname_c(a, int_to_ptr(b), int_to_ptr(c))
+    elif number == 52:
+        result = getpeername_c(a, int_to_ptr(b), int_to_ptr(c))
+    elif number == 53:
+        result = socketpair_c(a, b, c, int_to_ptr(d))
+    elif number == 54:
+        result = setsockopt_c(a, b, c, int_to_ptr(d), e)
+    elif number == 55:
+        result = getsockopt_c(a, b, c, int_to_ptr(d), int_to_ptr(e))
+    elif number == 170:
+        result = sethostname_c(int_to_ptr(a), b)
     else:
         return -78  # ENOSYS
     return _result(result)
@@ -476,6 +562,25 @@ def _library_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
     elif number == 1061:
         # F_SETFD: 0 keeps the descriptor open across an exec.
         result = fcntl_c(a, 2, 0 if b != 0 else 1)
+    elif number == 1070:
+        result = kqueue_c()
+    elif number == 1071:
+        result = kevent_c(a, int_to_ptr(b), c, int_to_ptr(d), e, int_to_ptr(f))
+    elif number == 1072:
+        result = gethostname_c(int_to_ptr(a), b)
+    elif number == 1073 or number == 1074:
+        # The result is an EAI_ number; EAI_SYSTEM (11) leaves an errno.
+        if number == 1073:
+            result = getaddrinfo_c(int_to_ptr(a), int_to_ptr(b), int_to_ptr(c), int_to_ptr(d))
+        else:
+            result = getnameinfo_c(int_to_ptr(a), b, int_to_ptr(c), d, int_to_ptr(e), 32, f)
+        if result == 11:
+            return 0 - load_i32(darwin_errno_location(), 0)
+        return result
+    elif number == 1075:
+        return ptr_to_int(gethostbyname_c(int_to_ptr(a)))
+    elif number == 1076:
+        return ptr_to_int(gethostbyaddr_c(int_to_ptr(a), b, c))
     elif number == 1262:
         return _stat_record(a, int_to_ptr(b), c, int_to_ptr(d))
     else:
@@ -491,6 +596,36 @@ def _signal_default(number: i64) -> i64:
     store_i64(action, 8, 0)
     result: i64 = sigaction_c(number, action, int_to_ptr(0))
     return _result(result)
+
+
+@c_abi_export("pcc_system_thread_identity")
+def pcc_system_thread_identity() -> i64:
+    """The calling thread, for pcc_system_thread_signal."""
+    return pthread_self_c()
+
+
+@c_abi_export("pcc_system_thread_signal")
+def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
+    """0 or a negative errno. The thread must not have ended."""
+    result: i64 = pthread_kill_c(thread, number)
+    return 0 - result
+
+
+@c_abi_export("pcc_system_alternate_stack")
+def pcc_system_alternate_stack(address: i64, size: i64) -> i64:
+    """Handlers installed for it run on this memory in the calling thread."""
+    stack = stack_alloc(24)
+    store_i64(stack, 0, address)
+    store_i64(stack, 8, size)
+    store_i64(stack, 16, 0)
+    result: i64 = sigaltstack_c(stack, int_to_ptr(0))
+    return _result(result)
+
+
+@c_abi_export("pcc_system_action_flags")
+def pcc_system_action_flags(action, restart: i64) -> None:
+    """SA_ONSTACK with SA_RESTART, or with SA_NODEFER."""
+    store_i32(action, 12, 3 if restart != 0 else 17)
 
 
 @c_abi_export("pcc_darwin_posix_close_others")
@@ -575,6 +710,8 @@ def pcc_posix_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) 
     if number >= 257:
         return _path_call(number, a, b, c, d, e, f)
     result: i64 = _file_call(number, a, b, c, d, e, f)
+    if result == -78:
+        result = _socket_call(number, a, b, c, d, e, f)
     if result == -78:
         return _process_call(number, a, b, c, d, e, f)
     return result

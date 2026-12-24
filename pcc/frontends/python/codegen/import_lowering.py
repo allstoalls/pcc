@@ -6,7 +6,6 @@ import os
 import sys
 from typing import Optional
 
-from pcc.package.environment import package_site_roots
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, ClassType, Compare, Continue, Delete, DictExpr, DictType, DynType, ExceptHandler, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, FuncType, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Nonlocal, NoneLit, NoneType, Pass, Raise, Return, Slice, SourceSpan, Stmt, StrLit, StrType, Subscript, Try, TupleExpr, TupleType, Type, UnaryOp, ValueClassType, While, With
@@ -18,6 +17,8 @@ from pcc.frontends.python.codegen.layer1_support import (
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
 from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
+from pcc.frontends.python.module_inputs import ProgramNames, note_unrecorded_input, provides_module
+from pcc.frontends.python.pipeline_packages import resolve_pcc_native_extension_path
 from pcc.frontends.python.pipeline_import_policy import (
     PCC_OWNED_COMPONENT_IMPORT_PREFIXES,
     native_builtin_import_from_owns,
@@ -74,6 +75,7 @@ def _compiler_module_source_path(module_name) -> str:
         _pcc_package_dir_candidates,
     )
 
+    note_unrecorded_input(module_name)
     relative = module_name[len("pcc"):].replace(".", "/")
     for package_dir in _pcc_package_dir_candidates():
         if os.path.basename(package_dir) != "pcc":
@@ -110,6 +112,7 @@ def _pcc_tree_lacks_module(host, module_name) -> bool:
         _pcc_package_dir_candidates,
     )
 
+    note_unrecorded_input(module_name)
     relative = module_name[len("pcc"):].replace(".", "/")
     located = False
     for package_dir in _pcc_package_dir_candidates():
@@ -210,13 +213,14 @@ def _program_has_module(host, module_name) -> bool:
             or owned_base_module(module_name)
             or host._resolve_pcc_native_extension_path(module_name) is not None):
         return True
-    below = module_name + "."
-    if (host.ast_module.name or "").startswith(below):
+    if (host.ast_module.name or "").startswith(module_name + "."):
         return True
     for modules in (host._program_module_names, getattr(host, "_sibling_module_inits", ())):
-        for name in modules or ():
-            if name == module_name or name.startswith(below):
+        if isinstance(modules, ProgramNames):
+            if modules.provides(module_name):
                 return True
+        elif provides_module(modules or (), module_name):
+            return True
     return False
 
 
@@ -533,10 +537,7 @@ class ImportLoweringMixin:
             "time",
             "string",
             "platform",
-            "subprocess",
-            "tempfile",
             "fileinput",
-            "shutil",
             "shlex",
             "math",
             "codecs",
@@ -784,48 +785,8 @@ class ImportLoweringMixin:
         # expression consumer must eventually release it.
         return self._mark_owned_cpy_value(mod_val)
 
-    def _native_extension_name_uses_cpython_abi(self, path: str) -> bool:
-        lower = os.path.basename(path).lower()
-        if ".cpython-" in lower or "-cpython-" in lower or "_cpython-" in lower:
-            return True
-        if ".abi3" in lower or "-abi3" in lower or "_abi3" in lower:
-            return True
-        first_cp = lower.find("-cp")
-        return first_cp >= 0 and lower.find("-cp", first_cp + 3) >= 0
-
     def _resolve_pcc_native_extension_path(self, module_name: str) -> Optional[str]:
-        rel = module_name.replace(".", os.sep)
-        suffixes = (".so", ".dylib", ".pyd", ".dll")
-        for site_root in package_site_roots():
-            if not site_root:
-                continue
-            base = os.path.join(site_root, rel)
-            for suffix in suffixes:
-                candidate = base + suffix
-                if os.path.isfile(
-                    candidate
-                ) and not self._native_extension_name_uses_cpython_abi(candidate):
-                    return os.path.abspath(candidate)
-            parent = os.path.dirname(base)
-            leaf = os.path.basename(base)
-            if not parent or not os.path.isdir(parent):
-                continue
-            try:
-                names = sorted(os.listdir(parent))
-            except OSError:
-                names = []
-            for name in names:
-                full = os.path.join(parent, name)
-                if not os.path.isfile(full):
-                    continue
-                if not name.startswith(leaf + "."):
-                    continue
-                if not name.lower().endswith(suffixes):
-                    continue
-                if self._native_extension_name_uses_cpython_abi(name):
-                    continue
-                return os.path.abspath(full)
-        return None
+        return resolve_pcc_native_extension_path(module_name)
 
     def _publish_module_scope_import_binding(
         self,
@@ -1602,6 +1563,13 @@ class ImportLoweringMixin:
                 projection = ("source", override)
             elif attr_name != "*":
                 projection = self._native_sys_attribute_projection(attr_name)
+            if projection is None and attr_name != "*" and "sys" in getattr(self, "_sibling_module_inits", ()):
+                # sys.__getattr__ has the names of _sys_tools.
+                _emit_owned_import_roots(
+                    self, "py_compiled_module_import_by_name", (self._pooled_cstr_ptr("sys", ".import.sys"),),
+                    names=((attr_name, as_name),), span=stmt.span, from_module="sys",
+                )
+                continue
             if projection is None:
                 previous = self._current_try_err_block()
                 target = previous if previous is not None else self._ensure_fn_err_exit()

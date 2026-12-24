@@ -11,9 +11,10 @@ checks, and **both complete pytest marker groups on all four native platforms**:
 | Windows x86-64 | `windows-2022` | PE32+ AMD64 |
 
 On push and pull request, each platform runs `-m 'not integration' tests` in
-16 jobs, `-m integration tests` in 12, and the GC pressure tests in one, so
-`pytest-markers` has 116 jobs. All are actual pytest execution, using the
-unchanged `pyproject.toml` default `-n 6 --dist=loadgroup`. There is no separate
+20 jobs, `-m integration tests` in 16, and the GC pressure tests in one, so
+`pytest-markers` has 148 jobs. All are actual pytest execution, using the
+unchanged `pyproject.toml` default `-n 6 --dist=loadgroup`, except that a macOS
+shard starts three workers, one per core of the runner. There is no separate
 `workflow_run` consumer, no second dispatch, and no latest-master condition that
 discards an older run when a peer advances the branch. Changes anywhere under
 `tests/` also trigger this unified workflow.
@@ -148,7 +149,7 @@ file allowlists, `-k`, `--ignore`, `-n0`, collection-only substitute or IR/model
 replacement for native execution. Original hardware/opt-in gates are recorded
 as explicit inventory gaps, not universal coverage.
 
-All six workers record their full matching inventory and actual selection.
+All workers record their full matching inventory and actual selection.
 Live phase reports, JUnit, guard logs and terminal receipts distinguish actual
 passes, failures, unexecuted fail-fast tails, deselections, skips and xfails.
 `PASS_WITH_GAPS` is not a whole-suite or all-hardware pass; `pytest-coverage`

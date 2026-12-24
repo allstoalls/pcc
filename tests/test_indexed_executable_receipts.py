@@ -624,7 +624,12 @@ def _failure_shell(args, *, completed=False):
     evidence = json.loads((args[2].parent / "executable-ir-dump.json").read_text())
     assert evidence["status"] != "INDEXED_INPUTS_RETAINED"
     assert evidence["modules"] == [] and "retention" not in evidence
-    assert evidence["error"] == "AssertionError: " + str(caught.value)
+    # The human diagnostic is intentionally a bounded prefix. The original
+    # exception and the separately validated structured failure stay intact.
+    original = str(caught.value)
+    assert evidence["error"] == "AssertionError: " + original[:400]
+    assert len(evidence["error"]) <= len("AssertionError: ") + 400
+    assert evidence["status"] == original.split(":", 1)[0]
     return evidence, caught.value
 
 
@@ -633,11 +638,24 @@ def test_first_failure_is_optional_in_real_failure_shell(tmp_path, completed):
     args, failure = _first_failure_inputs(tmp_path)
     evidence, original = _failure_shell(args, completed=completed)
     assert evidence["first_recorded_failure"] == failure
-    (args[0] / "indexed-capture-failed").write_bytes(b"legacy failure\n")
+    marker = args[0] / "indexed-capture-failed"
+    reason = marker.read_bytes()[:1024].decode("utf-8", "replace")
+    marker.write_bytes(b"legacy failure\n")
     absent, legacy_error = _failure_shell(args, completed=completed)
     assert "first_recorded_failure" not in absent
-    assert str(legacy_error) == str(original)
-    assert absent["status"] == evidence["status"]
+    assert absent["status"] == evidence["status"] == "MISSING"
+    if completed:
+        # The missing-completion error now includes the recorded bounded
+        # marker text. Retain the exact shared diagnosis and both actual
+        # suffixes, rather than requiring changed marker bytes to be equal.
+        prefix = "MISSING: indexed completion manifest among " + ", ".join(
+            sorted(path.name for path in args[0].iterdir())[:8]
+        ) + " "
+        assert str(original) == prefix + reason
+        assert str(legacy_error) == prefix + "legacy failure\n"
+        assert len(str(original)) > 400
+    else:
+        assert str(legacy_error) == str(original) == "MISSING: indexed compilation did not complete"
 
 
 @pytest.mark.parametrize("key,value", (

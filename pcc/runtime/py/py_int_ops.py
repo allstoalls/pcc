@@ -4,6 +4,7 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_double, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYFLOATOBJECT_VALUE_OFFSET,
     PYINTOBJECT_DIGITS_OFFSET,
     PYINTOBJECT_NDIGITS_OFFSET,
@@ -17,19 +18,20 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.unsafe import (
     cstr,
-    free,
     global_load_ptr,
     is_tagged_int,
     logical_shift_left_i64,
     load_i32,
     load_ptr,
-    malloc,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
+    stack_alloc,
     store_f64,
     store_i32,
     store_i64,
+    store_ptr,
     untag_int,
 )
 
@@ -39,7 +41,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int64)
 py_int_bit_length = extern("py_int_bit_length", (c_ptr,), c_int64)
-py_bigint_from_any = extern("py_bigint_from_any", (c_ptr,), c_ptr)
+py_bigint_view = extern("py_bigint_view", (c_ptr, c_ptr), c_ptr)
 py_bigint_to_pyobject = extern("py_bigint_to_pyobject", (c_ptr,), c_ptr)
 py_bigint_add = extern("py_bigint_add", (c_ptr, c_ptr), c_ptr)
 py_bigint_sub = extern("py_bigint_sub", (c_ptr, c_ptr), c_ptr)
@@ -48,6 +50,7 @@ py_bigint_neg = extern("py_bigint_neg", (c_ptr,), c_ptr)
 py_bigint_divmod = extern("py_bigint_divmod", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_bigint_pow = extern("py_bigint_pow", (c_ptr, c_ptr), c_ptr)
 py_bigint_true_divide = extern("py_bigint_true_divide", (c_ptr, c_ptr), c_double)
+py_bigint_pow_mod = extern("py_bigint_pow_mod", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bigint_to_double = extern("py_bigint_to_double", (c_ptr,), c_double)
 py_bigint_and = extern("py_bigint_and", (c_ptr, c_ptr), c_ptr)
 py_bigint_or = extern("py_bigint_or", (c_ptr, c_ptr), c_ptr)
@@ -156,29 +159,45 @@ def _wrap_bigint(b):
     return py_bigint_to_pyobject(b)
 
 
+# Two operand views (py_bigint_view), PYINTOBJECT_DIGITS_OFFSET + 8 bytes each.
+_VIEW_BYTES = 32
+_VIEW_PAIR_BYTES = 64
+
+
 def _binary_bigint(a, b, op: int):
-    ba = py_bigint_from_any(a)
-    bb = py_bigint_from_any(b)
+    scratch = stack_alloc(_VIEW_PAIR_BYTES)
+    ba = py_bigint_view(a, scratch)
+    bb = py_bigint_view(b, ptr_add(scratch, _VIEW_BYTES))
     if ptr_is_null(ba) or ptr_is_null(bb):
-        free(ba)
-        free(bb)
         return null()
-    br = null()
     if op == 0:
-        br = py_bigint_add(ba, bb)
-    elif op == 1:
-        br = py_bigint_sub(ba, bb)
-    elif op == 2:
-        br = py_bigint_mul(ba, bb)
-    elif op == 3:
-        br = py_bigint_and(ba, bb)
-    elif op == 4:
-        br = py_bigint_or(ba, bb)
-    else:
-        br = py_bigint_xor(ba, bb)
-    free(ba)
-    free(bb)
-    return _wrap_bigint(br)
+        return _wrap_bigint(py_bigint_add(ba, bb))
+    if op == 1:
+        return _wrap_bigint(py_bigint_sub(ba, bb))
+    if op == 2:
+        return _wrap_bigint(py_bigint_mul(ba, bb))
+    if op == 3:
+        return _wrap_bigint(py_bigint_and(ba, bb))
+    if op == 4:
+        return _wrap_bigint(py_bigint_or(ba, bb))
+    return _wrap_bigint(py_bigint_xor(ba, bb))
+
+
+def _bigint_floor(a, b, remainder: int):
+    """``a // b``, or ``a % b`` when ``remainder`` is 1, for a nonzero b."""
+    scratch = stack_alloc(_VIEW_PAIR_BYTES)
+    ba = py_bigint_view(a, scratch)
+    bb = py_bigint_view(b, ptr_add(scratch, _VIEW_BYTES))
+    if ptr_is_null(ba) or ptr_is_null(bb):
+        return null()
+    slot = stack_alloc(8)
+    store_ptr(slot, 0, null())
+    if remainder != 0:
+        if py_bigint_divmod(ba, bb, null(), slot) != 0:
+            return null()
+    elif py_bigint_divmod(ba, bb, slot, null()) != 0:
+        return null()
+    return _wrap_bigint(load_ptr(slot, 0))
 
 
 def _heap_int_fits_i64(o) -> bool:
@@ -288,12 +307,10 @@ def py_int_neg(a):
         return py_int_from_i64(0 - untag_int(a))
     if not _exact_int(a):
         return _int_operator_result(py_obj_neg(a))
-    ba = py_bigint_from_any(a)
+    ba = py_bigint_view(a, stack_alloc(_VIEW_BYTES))
     if ptr_is_null(ba):
         return null()
-    br = py_bigint_neg(ba)
-    free(ba)
-    return _wrap_bigint(br)
+    return _wrap_bigint(py_bigint_neg(ba))
 
 
 @c_abi_export("py_int_floordiv")
@@ -310,33 +327,38 @@ def py_int_floordiv(a, b):
         return _int_operator_result(py_obj_floordiv(a, b))
     if _int_shift_sign(b) == 0:
         return _zero_division()
-    ba = py_bigint_from_any(a)
-    bb = py_bigint_from_any(b)
-    if ptr_is_null(ba) or ptr_is_null(bb):
-        free(ba)
-        free(bb)
-        return null()
-    qslot = malloc(8)
-    rslot = malloc(8)
-    if ptr_is_null(qslot) or ptr_is_null(rslot):
-        free(ba)
-        free(bb)
-        free(qslot)
-        free(rslot)
-        return null()
-    ok: int = py_bigint_divmod(ba, bb, qslot, rslot)
-    free(ba)
-    free(bb)
-    if ok != 0:
-        free(qslot)
-        free(rslot)
-        return null()
-    q = load_ptr(qslot, 0)
-    r = load_ptr(rslot, 0)
-    free(qslot)
-    free(rslot)
-    free(r)
-    return _wrap_bigint(q)
+    return _bigint_floor(a, b, 0)
+
+
+@c_abi_export("py_int_divmod_slots")
+def py_int_divmod_slots(a, b, out) -> int:
+    """Store new ``a // b`` and ``a % b`` in the two words at ``out`` for int
+    or bool operands and a nonzero ``b``; -1 without memory, storing none."""
+    q = null()
+    r = null()
+    if _both_tagged(a, b):
+        av: int = untag_int(a)
+        bv: int = untag_int(b)
+        q = py_int_from_i64(av // bv)
+        r = py_int_from_i64(av % bv)
+    else:
+        scratch = stack_alloc(_VIEW_PAIR_BYTES)
+        ba = py_bigint_view(a, scratch)
+        bb = py_bigint_view(b, ptr_add(scratch, _VIEW_BYTES))
+        if ptr_is_null(ba) or ptr_is_null(bb):
+            return -1
+        raw = stack_alloc(16)
+        if py_bigint_divmod(ba, bb, raw, ptr_add(raw, C_POINTER_SIZE)) != 0:
+            return -1
+        q = _wrap_bigint(load_ptr(raw, 0))
+        r = _wrap_bigint(load_ptr(raw, C_POINTER_SIZE))
+    if ptr_is_null(q) or ptr_is_null(r):
+        py_decref(q)
+        py_decref(r)
+        return -1
+    store_ptr(out, 0, q)
+    store_ptr(out, C_POINTER_SIZE, r)
+    return 0
 
 
 @c_abi_export("py_int_mod")
@@ -355,33 +377,7 @@ def py_int_mod(a, b):
         return _int_operator_result(py_obj_mod(a, b))
     if _int_shift_sign(b) == 0:
         return _zero_division()
-    ba = py_bigint_from_any(a)
-    bb = py_bigint_from_any(b)
-    if ptr_is_null(ba) or ptr_is_null(bb):
-        free(ba)
-        free(bb)
-        return null()
-    qslot = malloc(8)
-    rslot = malloc(8)
-    if ptr_is_null(qslot) or ptr_is_null(rslot):
-        free(ba)
-        free(bb)
-        free(qslot)
-        free(rslot)
-        return null()
-    ok: int = py_bigint_divmod(ba, bb, qslot, rslot)
-    free(ba)
-    free(bb)
-    if ok != 0:
-        free(qslot)
-        free(rslot)
-        return null()
-    q = load_ptr(qslot, 0)
-    r = load_ptr(rslot, 0)
-    free(qslot)
-    free(rslot)
-    free(q)
-    return _wrap_bigint(r)
+    return _bigint_floor(a, b, 1)
 
 
 @c_abi_export("py_int_truediv")
@@ -414,15 +410,14 @@ def _exact_double(value: float) -> bool:
 @c_abi_export("py_int_ratio")
 def py_int_ratio(a, b) -> float:
     """``a / b`` of two ints of any size, ``b`` not zero; may raise."""
-    dividend = py_bigint_from_any(a)
-    divisor = py_bigint_from_any(b)
+    scratch = stack_alloc(_VIEW_PAIR_BYTES)
+    dividend = py_bigint_view(a, scratch)
+    divisor = py_bigint_view(b, ptr_add(scratch, _VIEW_BYTES))
     result: float = 0.0
     if ptr_is_null(dividend) == 0 and ptr_is_null(divisor) == 0:
         result = py_bigint_true_divide(dividend, divisor)
     elif py_err_occurred() == 0:
         py_raise_owned(py_exc_new(19, cstr("out of memory")))
-    free(dividend)
-    free(divisor)
     return result
 
 
@@ -436,16 +431,12 @@ def py_int_pow(a, b):
     if _int_shift_sign(b) < 0:
         return py_float_pow(a, b)
 
-    ba = py_bigint_from_any(a)
-    bb = py_bigint_from_any(b)
+    scratch = stack_alloc(_VIEW_PAIR_BYTES)
+    ba = py_bigint_view(a, scratch)
+    bb = py_bigint_view(b, ptr_add(scratch, _VIEW_BYTES))
     if ptr_is_null(ba) or ptr_is_null(bb):
-        free(ba)
-        free(bb)
         return null()
-    br = py_bigint_pow(ba, bb)
-    free(ba)
-    free(bb)
-    return _wrap_bigint(br)
+    return _wrap_bigint(py_bigint_pow(ba, bb))
 
 
 @c_abi_export("py_int_and")
@@ -571,12 +562,10 @@ def py_int_shl(a, b):
         limit: int = 9223372036854775807 // factor
         if av >= (0 - limit) and av <= limit:
             return py_int_from_i64(av * factor)
-    ba = py_bigint_from_any(a)
+    ba = py_bigint_view(a, stack_alloc(_VIEW_BYTES))
     if ptr_is_null(ba):
         return _int_shift_allocation_failed()
-    br = py_bigint_shl(ba, n)
-    free(ba)
-    result = _wrap_bigint(br)
+    result = _wrap_bigint(py_bigint_shl(ba, n))
     if ptr_is_null(result):
         return _int_shift_allocation_failed()
     return result
@@ -608,12 +597,10 @@ def py_int_shr(a, b):
                 return py_int_from_i64(-1)
             return py_int_from_i64(0)
         return py_int_from_i64(av >> n)
-    ba = py_bigint_from_any(a)
+    ba = py_bigint_view(a, stack_alloc(_VIEW_BYTES))
     if ptr_is_null(ba):
         return _int_shift_allocation_failed()
-    br = py_bigint_shr(ba, n)
-    free(ba)
-    result = _wrap_bigint(br)
+    result = _wrap_bigint(py_bigint_shr(ba, n))
     if ptr_is_null(result):
         return _int_shift_allocation_failed()
     return result
@@ -632,13 +619,17 @@ def _int_mod_inverse(base, modulus):
     py_incref(n)
     b = py_int_from_i64(1)
     c = py_int_from_i64(0)
+    pair = stack_alloc(16)
     failed: int = 0
     if ptr_is_null(zero) or ptr_is_null(one) or ptr_is_null(a) or ptr_is_null(b) or ptr_is_null(c):
         failed = 1
     while failed == 0 and py_int_cmp(n, zero) != 0:
         # (a, n) <- (n, a mod n); b and c carry a's Bezout coefficient.
-        q = py_int_floordiv(a, n)
-        r = py_int_mod(a, n)
+        q = null()
+        r = null()
+        if py_int_divmod_slots(a, n, pair) == 0:
+            q = load_ptr(pair, 0)
+            r = load_ptr(pair, C_POINTER_SIZE)
         t = null()
         if not ptr_is_null(q):
             t = py_int_mul(q, c)
@@ -671,6 +662,17 @@ def _int_mod_inverse(base, modulus):
     py_decref(one)
     py_decref(zero)
     return inverse
+
+
+def _pow_mod_positive(base, exp, modulus):
+    """``base ** exp % modulus``: 0 <= base < modulus, exp > 0, modulus > 1."""
+    scratch = stack_alloc(_VIEW_PAIR_BYTES + _VIEW_BYTES)
+    bb = py_bigint_view(base, scratch)
+    be = py_bigint_view(exp, ptr_add(scratch, _VIEW_BYTES))
+    bm = py_bigint_view(modulus, ptr_add(scratch, _VIEW_PAIR_BYTES))
+    if ptr_is_null(bb) or ptr_is_null(be) or ptr_is_null(bm):
+        return null()
+    return _wrap_bigint(py_bigint_pow_mod(bb, be, bm))
 
 
 @c_abi_export("py_int_pow_mod")
@@ -722,41 +724,10 @@ def py_int_pow_mod(base, exp, mod):
         b = py_int_mod(base, modulus)
     result = null()
     if not ptr_is_null(b) and not ptr_is_null(e):
-        result = py_int_from_i64(1)
-    # Square-and-multiply, reducing every step: b ** e is never materialised.
-    while not ptr_is_null(result) and py_int_cmp(e, zero) > 0:
-        bit = py_int_and(e, one)
-        if ptr_is_null(bit):
-            py_decref(result)
-            result = null()
+        if py_int_cmp(e, zero) == 0:
+            result = py_int_from_i64(1)
         else:
-            odd: int = py_int_cmp(bit, zero)
-            py_decref(bit)
-            if odd != 0:
-                product = py_int_mul(result, b)
-                reduced = null()
-                if not ptr_is_null(product):
-                    reduced = py_int_mod(product, modulus)
-                py_decref(product)
-                py_decref(result)
-                result = reduced
-            squared = null()
-            if not ptr_is_null(result):
-                squared = py_int_mul(b, b)
-            next_base = null()
-            if not ptr_is_null(squared):
-                next_base = py_int_mod(squared, modulus)
-            py_decref(squared)
-            py_decref(b)
-            b = next_base
-            next_exp = null()
-            if not ptr_is_null(b):
-                next_exp = py_int_shr(e, one)
-            py_decref(e)
-            e = next_exp
-            if ptr_is_null(b) or ptr_is_null(e):
-                py_decref(result)
-                result = null()
+            result = _pow_mod_positive(b, e, modulus)
     py_decref(b)
     py_decref(e)
     if not ptr_is_null(result) and mod_sign < 0 and py_int_cmp(result, zero) != 0:

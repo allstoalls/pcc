@@ -146,11 +146,11 @@ def test_assignment_from_private_base_keeps_access_check():
     assert error.value.code == "cpp.inaccessible-base"
 
 
-def test_type_info_has_no_invented_layout():
+def test_no_type_info_object_can_be_defined():
     source = "#include <typeinfo>\nstd::type_info instance;"
     with pytest.raises(CppDiagnostic) as error:
         CppParser(TARGET).parse(preprocess_cpp(source, target_triple=TARGET))
-    assert error.value.code == "cpp.incomplete-class"
+    assert error.value.code == "cpp.no-viable-overload"
 
 
 @pytest.mark.parametrize("name", PROGRAMS)

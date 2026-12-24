@@ -7,6 +7,8 @@ from tests.python.test_x86_64_emission_lifetime import (
     ROOTED_PROGRAM, _assert_tables_closed, _emit, _indexed_module,
 )
 
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 @pytest.mark.parametrize('packed', [False, True])
 def test_finished_kernel_is_retired_before_next_stackmap_plan(tmp_path, monkeypatch, packed):

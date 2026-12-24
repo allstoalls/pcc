@@ -129,9 +129,12 @@ def test_pcc1_failure_diagnostic_keeps_resolved_mode_labels(tmp_path, capsys):
     }
 
 
-def test_host_cli_omitted_backend_remains_unresolved():
-    with mock.patch.object(cli_core, "execute_cli", return_value=0) as execute_cli:
+def test_host_cli_omitted_backend_selects_the_public_default():
+    with (
+        mock.patch.dict(os.environ, _EMPTY_MODE_ENV),
+        mock.patch.object(cli_core, "execute_cli", return_value=0) as execute_cli,
+    ):
         status = cli_core.cli_main(["input.c"])
 
     assert status == 0
-    assert execute_cli.call_args.kwargs["backend"] is None
+    assert execute_cli.call_args.kwargs["backend"] == "self"

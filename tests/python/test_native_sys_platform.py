@@ -184,10 +184,10 @@ def test_sys_executable_names_the_started_file(tmp_path):
     assert reported(str(exe)) == str(exe)
     assert reported(str(link)) == str(link)
     assert reported("prog.out") == str(exe)
-    assert reported("./bin/prog.out") == here + "/bin/prog.out"
-    assert reported("bin/../bin/prog.out") == here + "/bin/../bin/prog.out"
+    assert reported("./bin/prog.out") == os.path.join(here, "bin/prog.out")
+    assert reported("bin/../bin/prog.out") == os.path.join(here, "bin/../bin/prog.out")
     assert reported("no-such-program") == ""
     # It stays the same when the program changes its directory and PATH.
     assert reported("prog.out", "--move") == str(exe)
-    assert reported("./bin/prog.out", "--move") == here + "/bin/prog.out"
+    assert reported("./bin/prog.out", "--move") == os.path.join(here, "bin/prog.out")
 

@@ -36,6 +36,7 @@ from pcc.frontends.c.codegen.c_layout import (
     floating_ir_width,
     StructFieldLayout,
     StructStorageSegment,
+    ir_body_align,
     ir_type_align as _ir_type_align_static,
     ir_type_size as _ir_type_size_static,
     is_complex_ir_type as _is_complex_ir_type,
@@ -83,6 +84,7 @@ from pcc.frontends.c.codegen.c_libc_declarations import (
     refresh_libc_registry_from_declarative,
 )
 from pcc.frontends.c.codegen.c_complex_lowering import CComplexLoweringMixin
+from pcc.frontends.c.codegen.c_vector_lowering import CVectorLoweringMixin, is_vector_ir_type
 from pcc.frontends.c.codegen.c_expression_flow import CExpressionFlowMixin
 from pcc.frontends.c.codegen.c_unevaluated_types import CUnevaluatedTypeMixin, UnevaluatedVLAType
 from pcc.frontends.c.codegen.c_control_flow import CControlFlowMixin
@@ -279,6 +281,7 @@ class CCodeGenerator(
     CVolatileAccessMixin,
     CUnevaluatedTypeMixin,
     CComplexLoweringMixin,
+    CVectorLoweringMixin,
     CExpressionFlowMixin,
     CControlFlowMixin,
     CDeclarationLoweringMixin,
@@ -329,6 +332,9 @@ class CCodeGenerator(
         self._unsigned_return_bindings = set()
         self._vla_bindings = set()
         self._vla_element_counts = {}
+        # The function definition being lowered, how it bounds its arrays, the
+        # stack pointer with the arrays in scope, and the one before any array.
+        self._vla_definition = self._vla_plan = self._vla_stack_base = self._vla_entry_stack = None
         self._expr_ir_types = {}
         self._decl_ast_types = ChainMap()
         self._typedef_ast_types = ChainMap()
@@ -1394,6 +1400,8 @@ class CCodeGenerator(
         lhs_type = self._integer_promotion_ir_type(lhs_type)
         rhs_type = self._integer_promotion_ir_type(rhs_type)
 
+        if is_vector_ir_type(lhs_type) or is_vector_ir_type(rhs_type):
+            return self._vector_result_type("+", lhs_type, rhs_type)
         if _is_complex_ir_type(lhs_type) or _is_complex_ir_type(rhs_type):
             return self._complex_common_type(lhs_type, rhs_type)
         if self._is_floating_ir_type(lhs_type) or self._is_floating_ir_type(rhs_type):
@@ -1543,7 +1551,7 @@ class CCodeGenerator(
 
     def _ir_constant_from_value(self, ir_type, value):
         if isinstance(ir_type, ir.IntType):
-            return ir.Constant(ir_type, int(value))
+            return ir.Constant(ir_type, int(value != 0 if ir_type.width == 1 else value))
         if self._is_floating_ir_type(ir_type):
             value = float(value)
             if isinstance(ir_type, ir.FloatType) and (
@@ -2512,8 +2520,13 @@ class CCodeGenerator(
             # A plain assignment does not read its left operand. The ordinary
             # load that comes with the address is dead and is removed later.
             self._unread_lvalue = node.lvalue
-        lv, lv_addr = self.codegen(node.lvalue)
-        rv, _ = self.codegen(node.rvalue)
+        if node.op == "=":
+            lv, lv_addr = self.codegen(node.lvalue)
+            rv, _ = self.codegen(node.rvalue)
+        else:
+            # E1 op= E2 must see what a call in E2 stores to E1 (C17 6.5.16.2p3).
+            rv, _ = self.codegen(node.rvalue)
+            lv, lv_addr = self.codegen(node.lvalue)
         if lv is None or rv is None:
             return ir.Constant(int64_t, 0), None
         result = None
@@ -2540,6 +2553,10 @@ class CCodeGenerator(
         }
         is_unsigned = False
         left = lv
+        if node.op != "=" and is_vector_ir_type(lv.type):
+            result = self._vector_binary(node.op[:-1], lv, rv)
+            self._safe_store(result, lv_addr)
+            return result, lv_addr
         if node.op != "=" and (_is_complex_ir_type(lv.type) or _is_complex_ir_type(rv.type)):
             if is_bitfield:
                 raise CodegenError("C complex types are not implemented in a bit-field assignment")
@@ -3013,7 +3030,9 @@ class CCodeGenerator(
                 raise CodegenError("C complex types are not implemented for increment and decrement")
             is_post = node.op.startswith("p")
             is_inc = "+" in node.op
-            if isinstance(lv.type, ir.PointerType):
+            if is_vector_ir_type(lv.type):
+                new_val = self._vector_unary("++" if is_inc else "--", lv)
+            elif isinstance(lv.type, ir.PointerType):
                 delta = ir.Constant(int64_t, 1 if is_inc else -1)
                 new_val = self._offset_pointer(lv, delta, "ptrincdec")
             elif self._is_floating_ir_type(lv.type):
@@ -3023,6 +3042,10 @@ class CCodeGenerator(
                     if is_inc
                     else self._fsub(lv, one, "dec")
                 )
+            elif lv.type.width == 1:
+                # C17 6.5.3.1p2: E += 1, and the sum is an int converted to _Bool.
+                new_val = self._to_bool(self.builder.add(
+                    self.builder.zext(lv, int32_t), ir.Constant(int32_t, 1 if is_inc else -1), "inc"))
             else:
                 one = ir.Constant(lv.type, 1)
                 new_val = (
@@ -3140,6 +3163,8 @@ class CCodeGenerator(
                     self._tag_unsigned(result)
             elif _is_complex_ir_type(operand.type):
                 result = self._complex_negate(operand)
+            elif is_vector_ir_type(operand.type):
+                result = self._vector_unary("-", operand)
             else:
                 result = self.builder.fneg(operand, "negtmp")
 
@@ -3167,6 +3192,8 @@ class CCodeGenerator(
             operand, _ = self.codegen(node.expr)
             if _is_complex_ir_type(operand.type):
                 raise CodegenError("C complex types are not implemented for '~'")
+            if is_vector_ir_type(operand.type):
+                return self._vector_unary("~", operand), None
             if isinstance(operand.type, ir.IntType):
                 operand = self._integer_promotion(operand)
             result = self.builder.not_(operand, "invtmp")
@@ -3244,7 +3271,9 @@ class CCodeGenerator(
             ir_t = self._get_ir_type("int")
         elif isinstance(expr, c_ast.ID):
             try:
-                ir_type, _ = self.lookup(expr.name)
+                ir_type, binding = self.lookup(expr.name)
+                if isinstance(binding, ir.Function):
+                    return self._tag_unsigned(ir.Constant(int64_t, self._function_code_alignment()))
             except SemanticError:
                 decl_type = self._lookup_decl_ast_type(expr.name)
                 if decl_type is None:
@@ -3253,8 +3282,25 @@ class CCodeGenerator(
             ir_t = ir_type
         else:
             ir_t = self._infer_sizeof_operand_ir_type(expr)
-        result = ir.Constant(int64_t, self._ir_type_align(ir_t))
+        alignment = self._ir_type_align(ir_t)
+        if isinstance(expr, c_ast.StructRef):
+            alignment = max(alignment, self._member_declared_alignment(expr))
+        result = ir.Constant(int64_t, alignment)
         return self._tag_unsigned(result)
+
+    def _member_declared_alignment(self, node):
+        """What an attribute or specifier on the selected member itself asks for."""
+        current = self._infer_member_aggregate_type(node)
+        layout = None
+        for index in self._aggregate_field_path(current, node.field.name):
+            if getattr(current, "has_custom_layout", False):
+                layout = self._aggregate_layout_by_index(current, index)
+                current = layout.semantic_ir_type
+            else:
+                layout = None
+                current = self._refine_member_ir_type(
+                    current, index, self._aggregate_member_ir_type(current, index))
+        return layout.alignment if layout is not None else 1
 
     def _resolve_type_str(self, type_str, depth=0):
         """Resolve typedef'd type names to their base type string."""
@@ -3347,15 +3393,14 @@ class CCodeGenerator(
         if not isinstance(node_type, c_ast.TypeDecl):
             return False
         inner = node_type.type
+        if isinstance(inner, c_ast.IdentifierType) and len(inner.names) == 1:
+            named = self._lookup_typedef_ast_type(inner.names[0])
+            return named is not None and self._bitfield_decl_is_unsigned(named, bit_width)
         if not isinstance(inner, c_ast.Enum):
             return False
+        # GCC and Clang give an enumeration without negative values the type unsigned int.
         enum_range = self._enum_value_range(inner)
-        if enum_range is None:
-            return False
-        min_value, max_value = enum_range
-        if min_value < 0 or bit_width <= 0:
-            return False
-        return max_value >= (1 << (bit_width - 1))
+        return enum_range is not None and enum_range[0] >= 0
 
     def _has_unsigned_scalar_pointee(self, node_type):
         """Whether pointers and arrays at any depth lead to an unsigned scalar."""
@@ -3495,7 +3540,7 @@ class CCodeGenerator(
             return None
         if isinstance(init_node, c_ast.InitList):
             exprs = list(getattr(init_node, "exprs", None) or [])
-            if any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
+            if elem_ir_type is None and any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
                 cursor = 0
                 max_index = 0
                 for expr in exprs:
@@ -3696,6 +3741,9 @@ class CCodeGenerator(
             return self._zero_initializer(target_type)
         if self._same_ir_type_semantics(val.type, target_type):
             return self._apply_integer_target_signedness(val, target_unsigned)
+        if (is_vector_ir_type(val.type) or is_vector_ir_type(target_type)) and not isinstance(
+                target_type, ir.VoidType):
+            return self._convert_vector(val, target_type)
         if _is_complex_ir_type(val.type) or _is_complex_ir_type(target_type):
             return self._convert_complex(val, target_type, target_unsigned)
         if isinstance(target_type, ir.IntType) and target_type.width == 1:
@@ -3860,6 +3908,10 @@ class CCodeGenerator(
             return self.builder.icmp_unsigned("!=", val, null, name)
         elif _is_complex_ir_type(val.type):
             return self._complex_to_bool(val, name)
+        elif is_vector_ir_type(val.type):
+            raise SemanticError("a vector is used where a scalar is required")
+        elif isinstance(val.type, ir.ArrayType):
+            return ir.Constant(ir.IntType(1), 1)  # it decays to a pointer to an object, never null
         else:
             return self.builder.fcmp_unordered(
                 "!=", val, ir.Constant(val.type, 0.0), name
@@ -3926,6 +3978,15 @@ class CCodeGenerator(
                 values.append(gnu_value)
         return max(values) if values else None
 
+    def _function_code_alignment(self):
+        """The alignment every target gives a function: one instruction, or a byte on x86."""
+        return 1 if "x86_64" in str(self.module.triple) else 4
+
+    def _check_function_alignment(self, decl):
+        requested = self._declared_alignment(decl)
+        if requested is not None and requested > self._function_code_alignment():
+            raise CodegenError(f"GNU aligned({requested}) on function '{decl.name}' is not implemented")
+
     @staticmethod
     def _backend_frame_alignment(ir_type):
         """Alignment the self backend gives a frame slot: its IR body's natural alignment.
@@ -3955,7 +4016,7 @@ class CCodeGenerator(
         while isinstance(member_type, ir.ArrayType):
             member_type = member_type.element
         custom = getattr(member_type, "custom_align", None)
-        return custom is not None and custom > 8
+        return custom is not None and custom != ir_body_align(member_type)
 
     def _resolve_struct_member_ir_type(self, decl):
         if isinstance(decl.type, c_ast.Struct):
@@ -4068,10 +4129,13 @@ class CCodeGenerator(
         return field_layouts_by_index[field_index]
 
     def _bitfield_storage_ir_type(self, decl):
-        storage_ir_type = self._resolve_ast_type(decl.type)
-        if not isinstance(storage_ir_type, ir.IntType):
-            return int32_t
-        return storage_ir_type
+        """The integer type whose units hold the field: its declared type, or a byte for ``_Bool``."""
+        declared = self._bitfield_declared_ir_type(decl)
+        return int8_t if declared.width == 1 else declared
+
+    def _bitfield_declared_ir_type(self, decl):
+        declared = self._resolve_ast_type(decl.type)
+        return declared if isinstance(declared, ir.IntType) else int32_t
 
     def _raw_layout_struct_type(
         self, size_bytes, align_bytes, type_name=None, existing_type=None, body=None
@@ -4116,7 +4180,7 @@ class CCodeGenerator(
         span of 3, 5, 6 or 7 bytes is accessed byte by byte, so no access
         reaches past the field's bytes. Returns None for a zero-width field.
         """
-        declared = self._bitfield_storage_ir_type(decl)
+        declared = self._bitfield_declared_ir_type(decl)
         bit_width = self._eval_const_numeric(decl.bitsize)
         if bit_width == 0:
             return None
@@ -4141,37 +4205,40 @@ class CCodeGenerator(
             storage_align=1,
         )
 
-    def _custom_layout_storage_segments(self, field_layouts_by_index, size_bytes):
+    def _custom_layout_storage_segments(self, field_layouts_by_index, size_bytes, align_bytes):
         segments = self._unchecked_storage_segments(field_layouts_by_index, size_bytes)
         if segments is None:
             return None
         # The segments become an IR struct body whose elements sit at their
-        # natural offsets; a body that would move a member (packed records)
-        # or outgrow the record is replaced by raw bytes.
+        # natural offsets; a body that would move a member (packed records),
+        # outgrow the record or be less aligned than it is replaced by raw bytes.
         cursor = 0
         body_align = 1
         for segment in segments:
-            align = max(1, self._ir_type_align(segment.ir_type))
+            align = ir_body_align(segment.ir_type)
             body_align = max(body_align, align)
             cursor = self._align_up(cursor, align)
             if cursor != segment.byte_offset:
                 return None
             cursor += self._ir_type_size(segment.ir_type)
-        if self._align_up(cursor, body_align) > size_bytes:
+        if self._align_up(cursor, body_align) > size_bytes or body_align < min(align_bytes, 8):
             return None
         return segments
 
     def _unchecked_storage_segments(self, field_layouts_by_index, size_bytes):
         segments = []
         cursor = 0
-        storage_segment_by_offset = {}
 
         for field_index, layout in enumerate(field_layouts_by_index):
             if layout.is_bitfield:
                 start = layout.storage_byte_offset
-                segment = storage_segment_by_offset.get(start)
-                if segment is None:
-                    storage_size = self._ir_type_size(layout.storage_ir_type)
+                storage_size = self._ir_type_size(layout.storage_ir_type)
+                segment = segments[-1] if segments and segments[-1].kind == "bitfield_storage" else None
+                if segment is not None and start == segment.byte_offset and start + storage_size > cursor:
+                    # A wider unit starts at the same byte as the narrower one before it.
+                    segment.ir_type = layout.storage_ir_type
+                    cursor = start + storage_size
+                if segment is None or not (segment.byte_offset <= start and start + storage_size <= cursor):
                     if start < cursor:
                         return None
                     if start > cursor:
@@ -4188,7 +4255,6 @@ class CCodeGenerator(
                         ir_type=layout.storage_ir_type,
                         bitfield_indices=(field_index,),
                     )
-                    storage_segment_by_offset[start] = segment
                     segments.append(segment)
                     cursor = max(cursor, start + storage_size)
                 else:
@@ -4264,6 +4330,7 @@ class CCodeGenerator(
                 current_bit += layout.bit_width
                 continue
             if decl.bitsize is not None:
+                semantic_ir_type = self._bitfield_declared_ir_type(decl)
                 storage_ir_type = self._bitfield_storage_ir_type(decl)
                 storage_bits = storage_ir_type.width
                 bit_width = self._eval_const_numeric(decl.bitsize)
@@ -4279,7 +4346,7 @@ class CCodeGenerator(
                 layout = StructFieldLayout(
                     name=decl.name,
                     byte_offset=current_bit // 8,
-                    semantic_ir_type=storage_ir_type,
+                    semantic_ir_type=semantic_ir_type,
                     decl_type=decl.type,
                     is_bitfield=True,
                     storage_byte_offset=unit_start // 8,
@@ -4295,7 +4362,7 @@ class CCodeGenerator(
                 field_layouts_by_index.append(layout)
                 member_names.append(decl.name)
                 member_decl_types.append(decl.type)
-                member_types.append(storage_ir_type)
+                member_types.append(semantic_ir_type)
                 current_bit += bit_width
                 continue
 
@@ -4318,6 +4385,7 @@ class CCodeGenerator(
                 byte_offset=current_bit // 8,
                 semantic_ir_type=semantic_ir_type,
                 decl_type=decl.type,
+                alignment=requested or 0,
             )
             if decl.name is not None:
                 field_layouts[decl.name] = layout
@@ -4347,7 +4415,7 @@ class CCodeGenerator(
                 existing_type = self.env[tag_key][0]
             type_name = self._aggregate_type_name("struct", node.name)
         storage_segments = None if any_packed_bitfield else self._custom_layout_storage_segments(
-            field_layouts_by_index, size_bytes
+            field_layouts_by_index, size_bytes, max_align
         )
         struct_type = self._raw_layout_struct_type(
             size_bytes,
@@ -4430,7 +4498,27 @@ class CCodeGenerator(
                 part = self.builder.lshr(value, ir.Constant(ref.storage_ir_type, 8 * index), "bitfield.byteshift")
             self.builder.store(self.builder.trunc(part, int8_t, "bitfield.byte"), byte_ptr, align=1)
 
+    @staticmethod
+    def _bitfield_value_type(bit_width, semantic_ir_type, is_unsigned):
+        """The type and signedness of a bit-field's value after C17 6.3.1.1p2.
+
+        An ``int`` that holds every value of the field is its promoted type,
+        whatever the declared type is; GCC and Clang extend this to fields of
+        the types wider than ``int``. Only a wider field keeps its own type.
+        """
+        if semantic_ir_type.width == 1 or bit_width > int32_t.width:
+            return semantic_ir_type, is_unsigned
+        return int32_t, is_unsigned and bit_width == int32_t.width
+
     def _load_bitfield(self, ref):
+        value = self._load_bitfield_field(ref)
+        value_type, unsigned = self._bitfield_value_type(ref.bit_width, ref.semantic_ir_type, ref.is_unsigned)
+        if value.type != value_type:
+            value = self._convert_int_value(value, value_type, result_unsigned=unsigned)
+        return self._tag_unsigned(value) if unsigned else self._clear_unsigned(value)
+
+    def _load_bitfield_field(self, ref):
+        """The field's bits extended to its declared type."""
         align = ref.storage_align or max(1, self._ir_type_align(ref.storage_ir_type))
         container_ptr = ref.container_ptr
         storage_ptr_ty = ref.storage_ir_type.as_pointer()
@@ -4722,8 +4810,14 @@ class CCodeGenerator(
                 raise
         current = self._infer_member_aggregate_type(node)
         for index in self._aggregate_field_path(current, node.field.name):
-            if getattr(current, "has_custom_layout", False):
-                current = self._aggregate_layout_by_index(current, index).semantic_ir_type
+            layout = getattr(current, "bitfield_layouts", {}).get(index)
+            if layout is None and getattr(current, "has_custom_layout", False):
+                layout = self._aggregate_layout_by_index(current, index)
+            if layout is not None and layout.is_bitfield:
+                current = self._bitfield_value_type(
+                    layout.bit_width, layout.semantic_ir_type, layout.is_unsigned)[0]
+            elif layout is not None:
+                current = layout.semantic_ir_type
             else:
                 current = self._refine_member_ir_type(
                     current, index, self._aggregate_member_ir_type(current, index))
@@ -4793,6 +4887,8 @@ class CCodeGenerator(
                 return base_type.element
             if isinstance(base_type, ir.PointerType):
                 return base_type.pointee
+            if is_vector_ir_type(base_type):
+                return base_type.vector_element
             raise CodegenError(
                 f"sizeof operand is not indexable: {type(base_type).__name__}"
             )
@@ -4828,6 +4924,8 @@ class CCodeGenerator(
             lhs_type = self._decay_ir_type(self._infer_operand_ir_type(node.left))
             rhs_type = self._decay_ir_type(self._infer_operand_ir_type(node.right))
 
+            if node.op not in ("&&", "||") and (is_vector_ir_type(lhs_type) or is_vector_ir_type(rhs_type)):
+                return self._vector_result_type(node.op, lhs_type, rhs_type)
             if node.op in ("&&", "||", "==", "!=", "<", "<=", ">", ">="):
                 return int32_t
 
@@ -4906,6 +5004,8 @@ class CCodeGenerator(
             if isinstance(node.name, c_ast.ID):
                 if node.name.name == "__builtin_complex":
                     return self._complex_constructor_type(node)
+                if node.name.name == "__builtin_shuffle":
+                    return self._vector_shuffle_type(node)
                 _declared_type, binding = self.lookup(node.name.name)
                 if isinstance(binding, ir.Function):
                     return binding.function_type.return_type
@@ -5454,6 +5554,8 @@ class CCodeGenerator(
         lhs = self._decay_array_expr_to_pointer(node.left, lhs, "lhsarraydecay")
         rhs = self._decay_array_expr_to_pointer(node.right, rhs, "rhsarraydecay")
 
+        if is_vector_ir_type(lhs.type) or is_vector_ir_type(rhs.type):
+            return self._vector_binary(node.op, lhs, rhs), None
         if _is_complex_ir_type(lhs.type) or _is_complex_ir_type(rhs.type):
             return self._complex_binary(node.op, lhs, rhs), None
 
@@ -5836,6 +5938,11 @@ class CCodeGenerator(
         if isinstance(expr.type, ir.ArrayType) and isinstance(dest_ir_type, ir.IntType):
             # C11 6.3.2.1p3: the operand is a pointer to the first element.
             expr = self._decay_array_expr_to_pointer(node.expr, expr, "castdecay")
+        if (is_vector_ir_type(expr.type) or is_vector_ir_type(dest_ir_type)) and not isinstance(
+                dest_ir_type, ir.VoidType):
+            result = self._vector_cast(expr, dest_ir_type)
+            self._tag_value_from_decl_type(result, node.to_type.type)
+            return result, None
         self._validate_explicit_cast(expr.type, dest_ir_type)
         if isinstance(expr.type, ir.PointerType) and isinstance(dest_ir_type, ir.PointerType):
             unsigned_pointee = self._has_unsigned_scalar_pointee(node.to_type.type)
@@ -5918,6 +6025,8 @@ class CCodeGenerator(
                 return self._codegen_builtin_alloca(node)
             if callee == "__builtin_va_arg":
                 return ir.Constant(voidptr_t, None), None
+            if callee == "__builtin_shuffle":
+                return self._codegen_vector_shuffle(node)
             if callee == "__builtin_expect":
                 return self._codegen_builtin_expect(node)
             if callee == "__builtin_complex":
@@ -6212,6 +6321,9 @@ class CCodeGenerator(
         )
         if secure_memset_result is not None:
             return secure_memset_result
+
+        self._require_vector_call_abi(
+            callee, [callee_func.function_type.return_type, *(value.type for value in converted)])
 
         # Call and handle return type
         call_target = self._direct_call_callee(callee_func, converted)
@@ -6660,6 +6772,9 @@ class CCodeGenerator(
         if not node.args or not node.args.exprs:
             return ir.Constant(int64_t, 0), None
         value, _ = self.codegen(node.args.exprs[0])
+        for hint in node.args.exprs[1:]:
+            # The expected value is an ordinary argument with its side effects.
+            self.codegen(hint)
         return value, None
 
     def _codegen_builtin_trap(self, node):
@@ -7511,6 +7626,7 @@ class CCodeGenerator(
             return self._propagate_binding_tags(var, var), None
         # Function reference: return function pointer directly
         if isinstance(var, ir.Function):
+            self._require_vector_call_abi(node.name, [var.function_type.return_type, *var.function_type.args])
             return self._propagate_binding_tags(var, var), None
         if self._is_vla_binding(var):
             return self._propagate_binding_tags(var, var), var
@@ -7541,6 +7657,8 @@ class CCodeGenerator(
 
     def codegen_ArrayRef(self, node, address_only=False):
 
+        if self._vector_operand_type(node.name) is not None:
+            return self._codegen_vector_subscript(node, address_only)
         name = node.name
         subscript = node.subscript
         prepared_name = prepared_subscript = None
@@ -7845,11 +7963,9 @@ class CCodeGenerator(
         self.builder.position_at_end(self.function.append_basic_block("unreachable"))
         return self.codegen(stmt)
 
-    def _codegen_compound_items(self, node, use_new_scope, function_definition=None):
+    def _codegen_compound_items(self, node, use_new_scope):
         scope = self.new_scope() if use_new_scope else nullcontext()
-        # Lazily classify only functions which really lower a direct VLA.
-        # Nested declarations cannot borrow their enclosing declaration's proof.
-        vla_context = [function_definition, None, None] if function_definition is not None else None
+        outer_stack = self._vla_stack_base
 
         with scope:
             if node.block_items:
@@ -7857,18 +7973,9 @@ class CCodeGenerator(
                     if self.builder and self.builder.block.is_terminated:
                         self._codegen_after_jump(stmt, node.block_items[index + 1:])
                         continue
-                    if (vla_context is not None and isinstance(stmt, c_ast.Decl)
-                            and isinstance(stmt.type, c_ast.ArrayDecl)):
-                        old = getattr(self, "_direct_vla_context", None)
-                        vla_context[1] = stmt
-                        self._direct_vla_context = vla_context
-                        try:
-                            self.codegen(stmt)
-                        finally:
-                            self._direct_vla_context = old
-                            vla_context[1] = None
-                    else:
-                        self.codegen(stmt)
+                    self.codegen(stmt)
+            if use_new_scope and self._vla_stack_base is not outer_stack and not self.builder.block.is_terminated:
+                self._restore_vla_stack(outer_stack)
         return None, None
 
     def codegen_FuncDecl(self, node):
@@ -7888,6 +7995,7 @@ class CCodeGenerator(
 
         # deep level func have deep level
         # we don't want funcdecl in codegen_decl too
+        self._check_function_alignment(node.decl)
         ir_type, _ = self.codegen(node.decl.type)
         funcname = node.decl.name
         self._record_decl_ast_type(funcname, node.decl.type)
@@ -8039,7 +8147,8 @@ class CCodeGenerator(
                     self.builder.position_at_end(self.function.basic_blocks[_ssa_prev_block_count - 1])
 
             if not _used_ssa_lowering:
-                self._codegen_compound_items(node.body, use_new_scope=False, function_definition=node)
+                self._vla_definition = node
+                self._codegen_compound_items(node.body, use_new_scope=False)
 
             self.finish_unwinding()
             if not self.builder.block.is_terminated:
@@ -8054,6 +8163,8 @@ class CCodeGenerator(
 
     def codegen_Struct(self, node):
         # Generate LLVM types for struct members
+        if isinstance(node, c_ast.VectorType):
+            return self._declared_vector_type(node)
 
         # If this is a reference to a named struct without decls, look it up
         if node.name and node.decls is None:
@@ -8116,12 +8227,14 @@ class CCodeGenerator(
             union_type.visible_field_paths = {}
             union_type.is_union = True
             union_type.bitfield_member_indices = frozenset()
+            union_type.bitfield_layouts = {}
             if node.name:
                 self.define(self._tag_type_key(node.name), (union_type, None))
             return union_type
 
         member_names = []
         bitfield_member_indices = set()
+        bitfield_widths = {}
         member_types = {}
         member_decl_types = {}
         member_types_by_index = []
@@ -8133,6 +8246,7 @@ class CCodeGenerator(
         for field_index, decl in enumerate(node.decls):
             if decl.bitsize is not None:
                 bitfield_member_indices.add(field_index)
+                bitfield_widths[field_index] = self._eval_const_numeric(decl.bitsize)
             if isinstance(decl.type, c_ast.ArrayDecl):
                 ir_t = self._build_array_ir_type(decl.type)
             else:
@@ -8201,6 +8315,14 @@ class CCodeGenerator(
         )
         union_type.is_union = True
         union_type.bitfield_member_indices = frozenset(bitfield_member_indices)
+        union_type.bitfield_layouts = {
+            index: StructFieldLayout(
+                name=node.decls[index].name, byte_offset=0, semantic_ir_type=member_types_by_index[index],
+                decl_type=node.decls[index].type, is_bitfield=True, bit_width=width,
+                storage_ir_type=self._bitfield_storage_ir_type(node.decls[index]),
+                storage_align=1 if union_packed else 0,
+                is_unsigned=self._bitfield_decl_is_unsigned(node.decls[index].type, width))
+            for index, width in bitfield_widths.items()}
         if max_align > 8 or union_packed:
             # The IR body cannot carry this alignment; record the C layout.
             union_type.custom_align = max_align
@@ -8237,6 +8359,16 @@ class CCodeGenerator(
         self._set_expr_ir_type(node, semantic_field_type)
         return field_value, typed_field_addr
 
+    def _codegen_bitfield_access(self, node, aggregate_addr, layout, address_only):
+        if address_only:
+            raise CodegenError("cannot take the address of a bit-field")
+        ref = BitFieldRef.for_layout(self._byte_offset_ptr(
+            aggregate_addr, layout.storage_byte_offset, ir.PointerType(layout.storage_ir_type), name="bitfieldptr",
+        ), layout)
+        value = self._load_bitfield(ref)
+        self._set_expr_ir_type(node, value.type)
+        return value, ref
+
     def _codegen_aggregate_path_access(
         self, node, aggregate_addr, aggregate_type, field_path, address_only=False
     ):
@@ -8251,29 +8383,11 @@ class CCodeGenerator(
                 )
 
             if layout.is_bitfield:
-                if address_only:
-                    raise CodegenError("cannot take the address of a bit-field")
                 if not is_last:
                     raise RuntimeError(
                         f"Field '{node.field.name}' not found in struct"
                     )
-                container_ptr = self._byte_offset_ptr(
-                    aggregate_addr,
-                    layout.storage_byte_offset,
-                    ir.PointerType(layout.storage_ir_type),
-                    name="bitfieldptr",
-                )
-                ref = BitFieldRef.for_layout(
-                    container_ptr,
-                    layout,
-                )
-                val = self._load_bitfield(ref)
-                if layout.decl_type is not None:
-                    self._tag_value_from_decl_type(val, layout.decl_type)
-                if layout.is_unsigned:
-                    self._tag_unsigned(val)
-                self._set_expr_ir_type(node, layout.semantic_ir_type)
-                return val, ref
+                return self._codegen_bitfield_access(node, aggregate_addr, layout, address_only)
 
             typed_field_addr = self._byte_offset_ptr(
                 aggregate_addr,
@@ -8300,6 +8414,9 @@ class CCodeGenerator(
             )
 
         if getattr(aggregate_type, "is_union", False):
+            if field_index in aggregate_type.bitfield_layouts:
+                return self._codegen_bitfield_access(
+                    node, aggregate_addr, aggregate_type.bitfield_layouts[field_index], address_only)
             member_ir_type = self._aggregate_member_ir_type(aggregate_type, field_index)
             decl_type = self._aggregate_member_decl_type(aggregate_type, field_index)
             semantic_field_type = self._refine_member_ir_type(
@@ -8418,25 +8535,7 @@ class CCodeGenerator(
                 raise RuntimeError(f"Field '{node.field.name}' not found in struct")
 
             if layout.is_bitfield:
-                if address_only:
-                    raise CodegenError("cannot take the address of a bit-field")
-                container_ptr = self._byte_offset_ptr(
-                    aggregate_addr,
-                    layout.storage_byte_offset,
-                    ir.PointerType(layout.storage_ir_type),
-                    name="bitfieldptr",
-                )
-                ref = BitFieldRef.for_layout(
-                    container_ptr,
-                    layout,
-                )
-                val = self._load_bitfield(ref)
-                if layout.decl_type is not None:
-                    self._tag_value_from_decl_type(val, layout.decl_type)
-                if layout.is_unsigned:
-                    self._tag_unsigned(val)
-                self._set_expr_ir_type(node, layout.semantic_ir_type)
-                return val, ref
+                return self._codegen_bitfield_access(node, aggregate_addr, layout, address_only)
 
             typed_field_addr = self._byte_offset_ptr(
                 aggregate_addr,
@@ -8453,6 +8552,9 @@ class CCodeGenerator(
             )
 
         if getattr(aggregate_type, "is_union", False):
+            if field_index in aggregate_type.bitfield_layouts:
+                return self._codegen_bitfield_access(
+                    node, aggregate_addr, aggregate_type.bitfield_layouts[field_index], address_only)
             member_ir_type = self._aggregate_member_ir_type(aggregate_type, field_index)
             decl_type = self._aggregate_member_decl_type(aggregate_type, field_index)
             semantic_field_type = self._refine_member_ir_type(

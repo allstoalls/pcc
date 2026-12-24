@@ -8,7 +8,8 @@ from pcc.proof.collector_batch import at, inside_array, length, next_size, past_
 from pcc.proof.collector_disposal_source import collect_flag_loop1, collect_hold_loop1, collect_rearm_loop1
 from pcc.proof.collector_ground import Apart, Ground, Keeps, Kept, Parted, node_is_node, recounted, restated, touched
 from pcc.proof.collector_refinement import (
-    and_false, branch, look, otherwise, reads_count, reads_flags, reads_ptr, step, stores_count, stores_state, true_is_false,
+    and_false, and_left_false, both_false, branch, look, otherwise, reads_count, reads_flags, reads_ptr, step, stores_count, stores_state,
+    true_is_false,
 )
 from pcc.proof.collector_select import unmarked
 from pcc.proof.collector_verdict import at_other, at_same
@@ -78,18 +79,6 @@ def goes_first(
             return more
 
 
-def both_false(a: Bool, b: Bool, p: Eq[a, False], q: Eq[b, False]) -> Eq[a or b, False]:
-    match p, q:
-        case (Refl(), Refl()):
-            return Refl()
-
-
-def left_false(a: Bool, b: Bool, p: Eq[a, False]) -> Eq[a and b, False]:
-    match p:
-        case Refl():
-            return Refl()
-
-
 def no_spot(s: Ground, b: Nat, o: Nat, apart: Parted[s], node: Eq[s.k.is_node(b), True]) -> Eq[s.spot(b)(o), False]:
     match look(s.spot(b)(o)), apart:
         case (Inr(no), _):
@@ -105,7 +94,7 @@ def node_free(s: Ground, b: Nat, apart: Parted[s], node: Eq[s.k.is_node(b), True
             return both_false(
                 s.k.is_node(b) and 0 == 16, (s.thing(b) and 0 == 0) or s.spot(b)(0), and_false(s.k.is_node(b)),
                 both_false(
-                    s.thing(b) and 0 == 0, s.spot(b)(0), left_false(s.thing(b), 0 == 0, nodes(b)(node)),
+                    s.thing(b) and 0 == 0, s.spot(b)(0), and_left_false(s.thing(b), 0 == 0, nodes(b)(node)),
                     no_spot(s, b, 0, apart, node),
                 ),
             )

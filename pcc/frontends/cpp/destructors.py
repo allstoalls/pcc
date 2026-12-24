@@ -1,16 +1,17 @@
 """Complete-object destructors with owned declaration/access rules.
 
 N4659 [class.dtor]; Itanium ABI D1 complete-object destructor encoding. There
-is no D0 delete and no D2 base destruction. A destructor is virtual
-if declared so or if its base's destructor is (virtual_functions.py); the
-destructor of a polymorphic class stores its own table pointer on entry.
+is no D0 delete, and D1 also destroys a base subobject; with virtual bases it has
+a parameter for that (virtual_tables.py). A destructor is virtual
+if declared so or if a base's destructor is (virtual_functions.py); the
+destructor of a dynamic class stores its own table pointers on entry.
 In-class bodies use the existing completed-class external-ODR method owner.
 Explicit member D1 calls share the cleanup owner of lifetimes.py. A class
 without a declared destructor gets one from implicit_members.py if it needs it.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import element_class, is_class_type, require_complete, require_enclosing_scope
 from pcc.frontends.cpp.declarators import QualifiedName, _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
@@ -74,15 +75,12 @@ def subobject_destructor_nonthrowing(dtype):
 def implicit_exception_specification(definition):
     """[except.spec]/8: the destructor's potentially constructed subobjects.
 
-    The supported class layout has ordinary members and at most one direct
-    non-virtual base. Destruction of an array uses its element type; pointer
+    Destruction of an array uses its element type; pointer
     and reference members do not destroy the referred-to object. The child
     classes have already completed, including their own explicit or implicit
     destructor specification.
     """
-    base = definition.base
-    return ((base is None or subobject_destructor_nonthrowing(base.dtype))
-            and all(subobject_destructor_nonthrowing(member.dtype) for member in definition.members))
+    return all(subobject_destructor_nonthrowing(part.dtype) for part in (*definition.bases, *definition.members))
 
 
 def check_override_exception_specification(overridden, nonthrowing, coord):
@@ -135,8 +133,10 @@ def declaration(parser, symbol):
     this = Symbol("this", "value", coord, dtype=PointerType(symbol.class_owner),
                   c_name=parser._local_projection_name("this"))
     result = parser._decl(symbol.c_name, "void", coord)
+    from pcc.frontends.cpp.virtual_tables import hidden_parameters
     result.type = c_ast.FuncDecl(c_ast.ParamList([
-        parser._decl(this.c_name, this.dtype, coord)], coord), result.type, coord)
+        parser._decl(this.c_name, this.dtype, coord), *hidden_parameters(symbol.class_owner, coord)], coord),
+        result.type, coord)
     if symbol.internal_linkage:
         result.storage = ["static"]
     return result, this
@@ -154,6 +154,7 @@ def parse_virt_specifiers(parser):
 
 
 def parse_destructor(parser, definition=None, *, virtual_token=None, inline=False):
+    from pcc.frontends.cpp.virtual_functions import overridden_destructor
     parent = parser.scope
     outside = definition is None
     if outside:
@@ -164,11 +165,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         owner = unqualified(target.dtype)
         require_complete(owner, name.coord)
         definition = owner.definition
-        enclosing = owner.declaration_scope
-        while enclosing is not None and enclosing is not parent:
-            enclosing = enclosing.parent
-        if enclosing is None:
-            raise CppDiagnostic("cpp.member-definition-namespace", "destructor definition must be in an enclosing namespace", name.coord)
+        require_enclosing_scope(parser, owner, parent, name.coord)
     else:
         parser._expect("~")
         name = parser._identifier()
@@ -177,6 +174,15 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     specifiers = () if outside else parse_virt_specifiers(parser)
     from pcc.frontends.cpp.deleted_functions import ahead, finish
     deleted = ahead(parser)
+    pure = (not outside and parser._peek().value == "="
+            and parser.cursor.tokens[parser.cursor.position + 1].value == "0")
+    if pure:
+        parser.cursor.position += 2
+        if virtual_token is None and overridden_destructor(definition) is None:
+            raise CppDiagnostic("cpp.invalid-pure-specifier", "a pure-specifier requires a virtual function", name.coord)
+        if parser._peek().value != ";":
+            raise CppDiagnostic("cpp.invalid-pure-specifier",
+                                "a function definition cannot have a pure-specifier", parser._peek().coord)
     defaulted = not deleted and parser._peek().value == "="
     if defaulted:
         if outside:
@@ -209,7 +215,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         symbol = declare_destructor(definition, name, exception_specification=exception_specification)
         symbol.explicit_inline = inline
     if deleted:
-        if virtual_token is not None or specifiers or definition.base is not None:
+        if virtual_token is not None or specifiers or definition.bases:
             raise CppDiagnostic("cpp.unsupported.inline-member-functions",
                                 "a deleted destructor of this class is not implemented", name.coord)
         finish(parser, symbol, name.coord, redeclaration=outside)
@@ -220,7 +226,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     if not outside:
         from pcc.frontends.cpp.virtual_functions import declare_destructor as declare_virtual_destructor
         declare_virtual_destructor(definition, symbol, function_declaration, virtual_token, specifiers,
-                                   name.coord)
+                                   name.coord, pure)
     if defaulted:
         from pcc.frontends.cpp.default_destructors import defer_definition
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)
@@ -240,6 +246,9 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     if not outside:
         parser._expect(";")
         return function_declaration
+    if parser.kept_definition is not None:
+        from pcc.frontends.cpp.outside_members import keep_function
+        return keep_function(parser, symbol, "void", parameter_scope, [], function_declaration, this, name.coord)
     from pcc.frontends.cpp.inline_methods import define_outside
     define_outside(parser, symbol, function_declaration, inline, name.coord)
     return bind_destructor_body(parser, definition, symbol, parameter_scope, function_declaration, this, name.coord)
@@ -249,10 +258,9 @@ def member_destructors(definition, scope=None, *, parser=None):
     """Select declared member D1s in construction order, without synthesis."""
     from pcc.frontends.cpp.member_initialization import requires_destruction
     selected = []
-    from pcc.frontends.cpp.inheritance import base_slot
-    slot = base_slot(definition)
-    if slot is not None:
-        # [class.dtor]/9: the base subobject is destroyed after every member.
+    from pcc.frontends.cpp.inheritance import base_slots
+    for slot in base_slots(definition):
+        # [class.dtor]/9: the base subobjects are destroyed after every member, the virtual ones last.
         base_definition = slot.dtype.definition
         destructor = base_definition.destructor
         if destructor is not None and scope is not None:
@@ -271,13 +279,13 @@ def member_destructors(definition, scope=None, *, parser=None):
                 request_body(parser, destructor, slot.coord)
             selected.append((slot, destructor))
     for member in definition.members:
-        owner = unqualified(member.dtype)
-        destructor = owner.definition.destructor if is_class_type(owner) else None
+        owner = element_class(member.dtype)
+        destructor = owner.definition.destructor if owner is not None else None
         # Even a trivial declared D1 is potentially invoked, so its access
         # and deletion constraints cannot disappear with an omitted call.
         if destructor is not None and scope is not None:
             check_usable(scope, destructor, member.coord)
-        elif is_class_type(owner) and scope is not None:
+        elif owner is not None and scope is not None:
             from pcc.frontends.cpp.default_destructors import require_implicit_usable
             require_implicit_usable(owner.definition, member.coord)
         if not requires_destruction(member.dtype):
@@ -313,11 +321,11 @@ def complete_body(parser, definition, symbol, scope, this, coord, bind_body):
     try:
         regions = parser.lifetimes.register_members(parser, this, selected, coord)
         body = bind_body()
-        if definition.polymorphic:
-            # [class.cdtor]/4: a derived destructor left this subobject's
-            # table pointer at its own table; restore the class's before the body.
-            from pcc.frontends.cpp.virtual_functions import vptr_store
-            body.block_items.insert(0, vptr_store(definition, this, coord))
+        if definition.dynamic:
+            # [class.cdtor]/4: a derived destructor left the table pointers of
+            # this subobject at its own tables; restore the class's before the body.
+            from pcc.frontends.cpp.virtual_tables import stores
+            body.block_items[:0] = stores(parser, definition, this, coord)
         body.block_items[:0] = regions
         body.block_items.extend(parser.lifetimes.current_cleanup(coord))
     finally:

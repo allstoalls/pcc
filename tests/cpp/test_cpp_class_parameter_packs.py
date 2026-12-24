@@ -193,12 +193,11 @@ INVALID = (
     ('template<class T, T... N> struct S {}; int main() { S<int, 1.5> s; return 0; }', 'cpp.invalid-template-argument'),
 )
 GAPS = (
-    ('struct A { int a; }; struct B { int b; }; template<class... T> struct D : T... { int x; }; int main() { D<A, B> d; d.x = 1; return d.x; }', 'cpp.unsupported.base-classes'),
     ('template<template<class> class C, class... T> struct S { static constexpr int n = sizeof...(T); }; template<class T> struct Q {}; int main() { return S<Q, int>::n; }', 'cpp.unsupported.templates'),
     ('struct O { template<class... A> struct In { static constexpr int n = sizeof...(A); }; }; int main() { return O::In<int>::n; }', 'cpp.unsupported.variadic-templates'),
     ('template<class... T> struct L {}; template<class T, class U> struct S; template<class... A, class... B> struct S<L<A...>, L<B...>>; int main() { return 0; }', 'cpp.unsupported.variadic-templates'),
     ('template<class T> struct D; template<class... A> struct D<int(A..., ...)> { static constexpr int n = 1; }; int main() { return D<int(int, ...)>::n; }', 'cpp.unsupported.variadic-functions'),
-    ('template<class... T> struct S { int m(); }; template<class... T> int S<T...>::m() { return sizeof...(T); } int main() { return S<int, char>().m(); }', 'cpp.unsupported.template-id-declarators'),
+    ('template<class... T> struct S { int m(); }; template<class... T> int S<T...>::m() { return sizeof...(T); } int main() { return S<int, char>().m(); }', 'cpp.unsupported.class-templates'),
 )
 HEAD = '''
 #include <utility>

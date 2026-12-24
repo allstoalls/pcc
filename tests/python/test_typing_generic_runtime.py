@@ -31,7 +31,7 @@ from pcc.frontends.python import type_infer
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.pipeline_import_scan import (
-    _iter_source_import_specs_with_scope_state,
+    _iter_source_import_specs,
     _source_uses_typing_runtime,
 )
 from pcc.frontends.python.py_lift import parse_and_lift
@@ -242,7 +242,7 @@ def test_typing_runtime_names_admit_the_owned_module():
     assert _source_uses_typing_runtime("from typing import Protocol\n")
     assert not _source_uses_typing_runtime("from typing import Optional\nMyGeneric = 1\n")
     assert not _source_uses_typing_runtime("class Protocol:\n    pass\n")
-    specs = _iter_source_import_specs_with_scope_state(
+    specs = _iter_source_import_specs(
         "from typing import TypeVar\nT = TypeVar('T')\n", top_level_only=True,
     )
     assert "_typing" in specs

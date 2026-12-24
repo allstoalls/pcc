@@ -1,388 +1,231 @@
-"""Finite, deterministic zipapp creation for pcc-native build tools.
-
-This port owns directory-to-archive creation with optional shebangs, generated
-ASCII ``module:function`` entry points, stored or raw-DEFLATE members, UTF-8
-names and classic 32-bit ZIP records.  It normalizes member timestamps to
-1980-01-01 and permissions to files 0644/directories 0755, and does not chmod
-path targets.  File-like targets must be tellable and positioned at offset
-zero; ZIP64, source-archive copying, filter callbacks, special files and trees
-that escape through symlinks fail closed.
-"""
-from __future__ import annotations
-
-import builtins
+import contextlib
 import os
-import zlib
+import pathlib
+import shutil
+import stat
+import sys
+import zipfile
+
+__all__ = ['ZipAppError', 'create_archive', 'get_interpreter']
 
 
-_MAX_MEMBER = 64 * 1024 * 1024
-_MAX_ARCHIVE = 128 * 1024 * 1024
-_MAX_ENTRIES = 65535
-_MAX_DEPTH = 128
-_UTF8_FLAG = 0x800
-_ZIP_STORED = 0
-_ZIP_DEFLATED = 8
-_DOS_TIME = 0
-_DOS_DATE = 33
-_IDENTIFIER_START = "_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_IDENTIFIER_CONTINUE = _IDENTIFIER_START + "0123456789"
+# The __main__.py used if the users specifies "-m module:fn".
+# Note that this will always be written as UTF-8 (module and
+# function names can be non-ASCII in Python 3).
+# We add a coding cookie even though UTF-8 is the default in Python 3
+# because the resulting archive may be intended to be run under Python 2.
+MAIN_TEMPLATE = """\
+# -*- coding: utf-8 -*-
+import {module}
+{module}.{fn}()
+"""
+
+
+# The Windows launcher defaults to UTF-8 when parsing shebang lines if the
+# file has no BOM. So use UTF-8 on Windows.
+# On Unix, use the filesystem encoding.
+if sys.platform.startswith('win'):
+    shebang_encoding = 'utf-8'
+else:
+    shebang_encoding = sys.getfilesystemencoding()
 
 
 class ZipAppError(ValueError):
     pass
 
 
-def _u16(value):
-    number = int(value)
-    if number < 0 or number > 0xFFFF:
-        raise ZipAppError("ZIP field exceeds the unsigned 16-bit boundary")
-    return number.to_bytes(2, "little")
-
-
-def _u32(value):
-    number = int(value)
-    if number < 0 or number > 0xFFFFFFFF:
-        raise ZipAppError("ZIP field exceeds the unsigned 32-bit boundary")
-    return number.to_bytes(4, "little")
-
-
-def _within(root, candidate):
-    if candidate == root:
-        return True
-    prefix = root
-    if not prefix.endswith("/"):
-        prefix += "/"
-    return candidate.startswith(prefix)
-
-
-def _collect_directory(root, current, prefix, entries, seen, depth):
-    if depth > _MAX_DEPTH:
-        raise ZipAppError("zipapp directory depth exceeds 128")
-    resolved = os.path.realpath(current)
-    if not _within(root, resolved):
-        raise ZipAppError("zipapp source tree escapes through a symlink")
-    if resolved in seen:
-        raise ZipAppError("zipapp source tree contains a directory cycle")
-    seen.append(resolved)
-    for name in sorted(os.listdir(current)):
-        path = os.path.join(current, name)
-        archive_name = name if prefix == "" else prefix + "/" + name
-        if os.path.isdir(path):
-            resolved_child = os.path.realpath(path)
-            expected_child = os.path.join(resolved, name)
-            if not _within(root, resolved_child):
-                raise ZipAppError(
-                    "zipapp source directory escapes through a symlink"
-                )
-            # ``zipfile.ZipFile.write`` preserves directory members.  Keep
-            # them explicit rather than relying on readers to synthesize a
-            # directory tree from file names.
-            entries.append((archive_name + "/", None, b""))
-            if len(entries) > _MAX_ENTRIES:
-                raise ZipAppError("ZIP64 entry counts are not runtime-owned")
-            # pathlib.rglob records a directory symlink but does not descend
-            # through it.  Avoid duplicate trees and cycles in the same way.
-            if resolved_child != expected_child:
-                continue
-            _collect_directory(
-                root,
-                path,
-                archive_name,
-                entries,
-                seen,
-                depth + 1,
-            )
-        elif os.path.isfile(path):
-            resolved_file = os.path.realpath(path)
-            if not _within(root, resolved_file):
-                raise ZipAppError(
-                    "zipapp source file escapes through a symlink"
-                )
-            entries.append((archive_name, path, None))
-            if len(entries) > _MAX_ENTRIES:
-                raise ZipAppError("ZIP64 entry counts are not runtime-owned")
-        else:
-            raise NotImplementedError(
-                "zipapp special filesystem entries are not runtime-owned"
-            )
-    seen.pop()
-
-
-def _identifier(value):
-    if value == "":
-        return False
-    if value[0] not in _IDENTIFIER_START:
-        return False
-    for char in value[1:]:
-        if char not in _IDENTIFIER_CONTINUE:
-            return False
-    return True
-
-
-def _main_source(main):
-    parts = str(main).split(":")
-    if len(parts) != 2 or parts[0] == "" or parts[1] == "":
-        raise ZipAppError("Invalid entry point: " + repr(main))
-    module = parts[0]
-    function = parts[1]
-    for component in module.split(".") + function.split("."):
-        if not _identifier(component):
-            raise ZipAppError("Invalid entry point: " + repr(main))
-    return (
-        "# -*- coding: utf-8 -*-\n"
-        + "import "
-        + module
-        + "\n"
-        + module
-        + "."
-        + function
-        + "()\n"
-    ).encode("utf-8")
-
-
-def _read_member(path):
-    with builtins.open(path, "rb") as source:
-        data = source.read(_MAX_MEMBER + 1)
-    if len(data) > _MAX_MEMBER:
-        raise ZipAppError("zipapp member exceeds the 64 MiB limit: " + path)
-    return bytes(data)
-
-
-def _local_header(name, flags, method, checksum, compressed_size, size):
-    return (
-        b"PK\x03\x04"
-        + _u16(20)
-        + _u16(flags)
-        + _u16(method)
-        + _u16(_DOS_TIME)
-        + _u16(_DOS_DATE)
-        + _u32(checksum)
-        + _u32(compressed_size)
-        + _u32(size)
-        + _u16(len(name))
-        + _u16(0)
-        + name
-    )
-
-
-def _central_header(
-    name,
-    flags,
-    method,
-    checksum,
-    compressed_size,
-    size,
-    external_attr,
-    local_offset,
-):
-    return (
-        b"PK\x01\x02"
-        + _u16((3 << 8) | 20)
-        + _u16(20)
-        + _u16(flags)
-        + _u16(method)
-        + _u16(_DOS_TIME)
-        + _u16(_DOS_DATE)
-        + _u32(checksum)
-        + _u32(compressed_size)
-        + _u32(size)
-        + _u16(len(name))
-        + _u16(0)
-        + _u16(0)
-        + _u16(0)
-        + _u16(0)
-        + _u32(external_attr)
-        + _u32(local_offset)
-        + name
-    )
-
-
-def _end_record(entry_count, central_size, central_offset):
-    return (
-        b"PK\x05\x06"
-        + _u16(0)
-        + _u16(0)
-        + _u16(entry_count)
-        + _u16(entry_count)
-        + _u32(central_size)
-        + _u32(central_offset)
-        + _u16(0)
-    )
-
-
-def _default_target(source_path):
-    # Match pathlib.Path.with_suffix(".pyz") without making pathlib part of
-    # the bootstrap closure.  A leading dot alone does not form a suffix.
-    base = source_path.rstrip("/")
-    separator = base.rfind("/")
-    dot = base.rfind(".")
-    if dot > separator + 1 and dot < len(base) - 1:
-        base = base[:dot]
-    return base + ".pyz"
-
-
-def create_archive(
-    source,
-    target=None,
-    interpreter=None,
-    main=None,
-    filter=None,
-    compressed=False,
-):
-    if filter is not None:
-        raise NotImplementedError("zipapp filter callbacks are not runtime-owned")
-    if hasattr(source, "read"):
-        raise NotImplementedError(
-            "zipapp source-archive copying is not runtime-owned"
-        )
-    source_path = str(source)
-    if not os.path.exists(source_path):
-        raise ZipAppError("Source does not exist")
-    if not os.path.isdir(source_path):
-        raise NotImplementedError(
-            "zipapp source-archive copying is not runtime-owned"
-        )
-    root = os.path.realpath(source_path)
-    target_object = target
-    if target_object is None:
-        target_object = _default_target(source_path)
-    target_is_stream = hasattr(target_object, "write")
-    if target_is_stream:
-        if not hasattr(target_object, "tell"):
-            raise NotImplementedError(
-                "zipapp untellable file-like targets are not runtime-owned"
-            )
-        if int(target_object.tell()) != 0:
-            raise ZipAppError(
-                "zipapp file-like target must be positioned at offset zero"
-            )
+@contextlib.contextmanager
+def _maybe_open(archive, mode):
+    if isinstance(archive, (str, os.PathLike)):
+        with open(archive, mode) as f:
+            yield f
     else:
-        target_path = os.path.realpath(str(target_object))
-        if _within(root, target_path):
-            raise ZipAppError("zipapp target must be outside the source tree")
-    shebang_prefix = b""
+        yield archive
+
+
+def _write_file_prefix(f, interpreter):
+    """Write a shebang line."""
     if interpreter:
-        interpreter_text = str(interpreter)
-        if "\n" in interpreter_text or "\r" in interpreter_text:
-            raise ZipAppError("The interpreter must not contain a newline")
-        shebang_tail = (interpreter_text + "\n").encode("utf-8")
-        if len(shebang_tail) > 4096:
-            raise ZipAppError("zipapp shebang exceeds 4096 bytes")
-        shebang_prefix = b"#!" + shebang_tail
+        shebang = b'#!' + interpreter.encode(shebang_encoding) + b'\n'
+        f.write(shebang)
 
-    entries = []
-    _collect_directory(root, root, "", entries, [], 0)
-    has_main = False
-    for archive_name, _path, _virtual in entries:
-        if archive_name == "__main__.py":
-            has_main = True
-            break
-    if main:
-        if has_main:
-            raise ZipAppError(
-                "Cannot specify an entry point if __main__.py already exists"
-            )
-        entries.append(("__main__.py", None, _main_source(main)))
-        has_main = True
-    if not has_main:
-        raise ZipAppError("Archive has no entry point: __main__.py is missing")
-    if len(entries) > 0xFFFF:
-        raise ZipAppError("ZIP64 entry counts are not runtime-owned")
 
-    output = bytearray()
-    output.extend(shebang_prefix)
-    central_records = []
-    file_method = _ZIP_DEFLATED if bool(compressed) else _ZIP_STORED
-    for archive_name, path, virtual_data in entries:
-        raw_name = archive_name.encode("utf-8")
-        flags = 0 if archive_name.isascii() else _UTF8_FLAG
-        if len(raw_name) > 0xFFFF:
-            raise ZipAppError("zipapp member name exceeds 65535 bytes")
-        data = virtual_data if path is None else _read_member(path)
-        is_directory = archive_name.endswith("/")
-        method = _ZIP_STORED if is_directory else file_method
-        packed = data
-        if method == _ZIP_DEFLATED:
-            packed = zlib.compress(data, -1, -zlib.MAX_WBITS)
-        checksum = zlib.crc32(data) & 0xFFFFFFFF
-        local_offset = len(output)
-        output.extend(
-            _local_header(
-                raw_name, flags, method, checksum, len(packed), len(data)
-            )
-        )
-        output.extend(packed)
-        central_records.append(
-            _central_header(
-                raw_name,
-                flags,
-                method,
-                checksum,
-                len(packed),
-                len(data),
-                ((0o40755 << 16) | 0x10)
-                if is_directory
-                else (0o100644 << 16),
-                local_offset,
-            )
-        )
-        if len(output) > _MAX_ARCHIVE:
-            raise ZipAppError("zipapp archive exceeds the 128 MiB limit")
+def _copy_archive(archive, new_archive, interpreter=None):
+    """Copy an application archive, modifying the shebang line."""
+    with _maybe_open(archive, 'rb') as src:
+        # Skip the shebang line from the source.
+        # Read 2 bytes of the source and check if they are #!.
+        first_2 = src.read(2)
+        if first_2 == b'#!':
+            # Discard the initial 2 bytes and the rest of the shebang line.
+            first_2 = b''
+            src.readline()
 
-    central_offset = len(output)
-    for record in central_records:
-        output.extend(record)
-        if len(output) > _MAX_ARCHIVE:
-            raise ZipAppError("zipapp archive exceeds the 128 MiB limit")
-    central_size = len(output) - central_offset
-    output.extend(_end_record(len(entries), central_size, central_offset))
-    if len(output) > _MAX_ARCHIVE:
-        raise ZipAppError("zipapp archive exceeds the 128 MiB limit")
+        with _maybe_open(new_archive, 'wb') as dst:
+            _write_file_prefix(dst, interpreter)
+            # If there was no shebang, "first_2" contains the first 2 bytes
+            # of the source file, so write them before copying the rest
+            # of the file.
+            dst.write(first_2)
+            shutil.copyfileobj(src, dst)
 
-    payload = bytes(output)
-    if target_is_stream:
-        target_object.write(payload)
+    if interpreter and isinstance(new_archive, (str, os.PathLike)):
+        os.chmod(new_archive, os.stat(new_archive).st_mode | stat.S_IEXEC)
+
+
+def create_archive(source, target=None, interpreter=None, main=None,
+                   filter=None, compressed=False):
+    """Create an application archive from SOURCE.
+
+    The SOURCE can be the name of a directory, or a filename or a file-like
+    object referring to an existing archive.
+
+    The content of SOURCE is packed into an application archive in TARGET,
+    which can be a filename or a file-like object.  If SOURCE is a directory,
+    TARGET can be omitted and will default to the name of SOURCE with .pyz
+    appended.
+
+    The created application archive will have a shebang line specifying
+    that it should run with INTERPRETER (there will be no shebang line if
+    INTERPRETER is None), and a __main__.py which runs MAIN (if MAIN is
+    not specified, an existing __main__.py will be used).  It is an error
+    to specify MAIN for anything other than a directory source with no
+    __main__.py, and it is an error to omit MAIN if the directory has no
+    __main__.py.
+    """
+    # Are we copying an existing archive?
+    source_is_file = False
+    if hasattr(source, 'read') and hasattr(source, 'readline'):
+        source_is_file = True
     else:
-        with builtins.open(str(target_object), "wb") as destination:
-            destination.write(payload)
-    return None
+        source = pathlib.Path(source)
+        if source.is_file():
+            source_is_file = True
+
+    if source_is_file:
+        _copy_archive(source, target, interpreter)
+        return
+
+    # We are creating a new archive from a directory.
+    if not source.exists():
+        raise ZipAppError("Source does not exist")
+    has_main = (source / '__main__.py').is_file()
+    if main and has_main:
+        raise ZipAppError(
+            "Cannot specify entry point if the source has __main__.py")
+    if not (main or has_main):
+        raise ZipAppError("Archive has no entry point")
+
+    main_py = None
+    if main:
+        # Check that main has the right format.
+        mod, sep, fn = main.partition(':')
+        mod_ok = all(part.isidentifier() for part in mod.split('.'))
+        fn_ok = all(part.isidentifier() for part in fn.split('.'))
+        if not (sep == ':' and mod_ok and fn_ok):
+            raise ZipAppError("Invalid entry point: " + main)
+        main_py = MAIN_TEMPLATE.format(module=mod, fn=fn)
+
+    if target is None:
+        target = source.with_suffix('.pyz')
+    elif not hasattr(target, 'write'):
+        target = pathlib.Path(target)
+
+    # Create the list of files to add to the archive now, in case
+    # the target is being created in the source directory - we
+    # don't want the target being added to itself
+    files_to_add = {}
+    for path in sorted(source.rglob('*')):
+        relative_path = path.relative_to(source)
+        if filter is None or filter(relative_path):
+            files_to_add[path] = relative_path
+
+    # The target cannot be in the list of files to add. If it were, we'd
+    # end up overwriting the source file and writing the archive into
+    # itself, which is an error. We therefore check for that case and
+    # provide a helpful message for the user.
+
+    # Note that we only do a simple path equality check. This won't
+    # catch every case, but it will catch the common case where the
+    # source is the CWD and the target is a file in the CWD. More
+    # thorough checks don't provide enough value to justify the extra
+    # cost.
+
+    # If target is a file-like object, it will simply fail to compare
+    # equal to any of the entries in files_to_add, so there's no need
+    # to add a special check for that.
+    if target in files_to_add:
+        raise ZipAppError(
+            f"The target archive {target} overwrites one of the source files.")
+
+    with _maybe_open(target, 'wb') as fd:
+        _write_file_prefix(fd, interpreter)
+        compression = (zipfile.ZIP_DEFLATED if compressed else
+                       zipfile.ZIP_STORED)
+        with zipfile.ZipFile(fd, 'w', compression=compression) as z:
+            for path, relative_path in files_to_add.items():
+                z.write(path, relative_path.as_posix())
+            if main_py:
+                z.writestr('__main__.py', main_py.encode('utf-8'))
+
+    if interpreter and not hasattr(target, 'write'):
+        target.chmod(target.stat().st_mode | stat.S_IEXEC)
 
 
 def get_interpreter(archive):
-    if hasattr(archive, "read"):
-        stream = archive
-        should_close = False
-    else:
-        stream = builtins.open(str(archive), "rb")
-        should_close = True
-    try:
-        prefix = stream.read(2)
-        if prefix != b"#!":
-            return None
-        shebang = stream.readline(4097)
-    finally:
-        if should_close:
-            stream.close()
-    if len(shebang) > 4096:
-        raise ZipAppError("zipapp shebang exceeds 4096 bytes")
-    try:
-        start = 0
-        end = len(shebang)
-        while start < end and shebang[start] in (9, 10, 11, 12, 13, 32):
-            start += 1
-        while end > start and shebang[end - 1] in (9, 10, 11, 12, 13, 32):
-            end -= 1
-        return shebang[start:end].decode("utf-8")
-    except UnicodeDecodeError:
-        raise ZipAppError("zipapp shebang is not valid UTF-8")
+    with _maybe_open(archive, 'rb') as f:
+        if f.read(2) == b'#!':
+            return f.readline().strip().decode(shebang_encoding)
 
 
 def main(args=None):
-    raise NotImplementedError("zipapp command-line parsing is not runtime-owned")
+    """Run the zipapp command line interface.
+
+    The ARGS parameter lets you specify the argument list directly.
+    Omitting ARGS (or setting it to None) works as for argparse, using
+    sys.argv[1:] as the argument list.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--output', '-o', default=None,
+            help="The name of the output archive. "
+                 "Required if `SOURCE` is an archive.")
+    parser.add_argument('--python', '-p', default=None,
+            help="The name of the Python interpreter to use "
+                 "(default: no shebang line).")
+    parser.add_argument('--main', '-m', default=None,
+            help="The main function of the application "
+                 "(default: use an existing `__main__.py`).")
+    parser.add_argument('--compress', '-c', action='store_true',
+            help="Compress files with the deflate method. "
+                 "Files are stored uncompressed by default.")
+    parser.add_argument('--info', default=False, action='store_true',
+            help="Display the interpreter from the archive.")
+    parser.add_argument('source',
+            help="Source directory (or existing archive).")
+
+    args = parser.parse_args(args)
+
+    # Handle `python -m zipapp archive.pyz --info`.
+    if args.info:
+        if not os.path.isfile(args.source):
+            raise SystemExit("Can only get info for an archive file")
+        interpreter = get_interpreter(args.source)
+        print("Interpreter: {}".format(interpreter or "<none>"))
+        sys.exit(0)
+
+    if os.path.isfile(args.source):
+        if args.output is None or (os.path.exists(args.output) and
+                                   os.path.samefile(args.source, args.output)):
+            raise SystemExit("In-place editing of archives is not supported")
+        if args.main:
+            raise SystemExit("Cannot change the main function when copying")
+
+    create_archive(args.source, args.output,
+                   interpreter=args.python, main=args.main,
+                   compressed=args.compress)
 
 
-__all__ = [
-    "ZipAppError",
-    "create_archive",
-    "get_interpreter",
-]
+if __name__ == '__main__':
+    main()

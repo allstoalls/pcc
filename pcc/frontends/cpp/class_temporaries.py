@@ -97,10 +97,10 @@ def after(parser, statement, result, coord):
     fact = unmodeled(unqualified(result.dtype), "use of a class temporary", coord)
     # A data member of a prvalue is an xvalue ([expr.ref]/4.2), which gives
     # its value here. A reference member and a function result can be lvalues.
-    xvalue = isinstance(result.node, c_ast.StructRef) and not array_type(result.dtype)
-    if xvalue and is_class_type(result.dtype) and not trivially_copied(result.dtype):
-        unsupported(coord, "a member of this class of a temporary is not implemented")
-    if not result.lvalue or xvalue:
+    from pcc.frontends.cpp.references import xvalue
+    expiring = isinstance(result.node, c_ast.StructRef) and not array_type(result.dtype)
+    constructed = is_class_type(result.dtype) and not trivially_copied(result.dtype)
+    if not result.lvalue or expiring and not constructed:
         return Expression(c_ast.StmtExpr(c_ast.Compound([statement, result.node], coord), coord),
                           unqualified(result.dtype), null_pointer=False, constant_fact=fact)
     node = result.node
@@ -108,8 +108,9 @@ def after(parser, statement, result, coord):
                else c_ast.UnaryOp("&", node, coord))
     body = c_ast.StmtExpr(c_ast.Compound([statement, address], coord), coord)
     no_fetch = is_class_type(result.dtype)
-    return Expression(c_ast.UnaryOp("*", body, coord), result.dtype, True, discarded_known=no_fetch,
-                      discarded_node=body if no_fetch else None, constant_fact=fact)
+    referred = Expression(c_ast.UnaryOp("*", body, coord), result.dtype, True, discarded_known=no_fetch,
+                          discarded_node=body if no_fetch else None, constant_fact=fact)
+    return xvalue(referred, coord) if expiring else referred
 
 
 def extended(parser, expression, reference, coord):

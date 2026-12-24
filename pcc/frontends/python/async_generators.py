@@ -33,6 +33,8 @@ _COMPREHENSION_NAMES = {
 _BLOCK_FIELDS = ("body", "else_body", "finally_body")
 _SKIPPED_FIELDS = ("span", "ty", "annotation", "return_ty")
 _HIDDEN = "__pcc_async_"
+# The function that runs the body of an async generator.
+ASYNC_GENERATOR_BODY = _HIDDEN + "body_"
 
 
 def _sentinel(node) -> str:

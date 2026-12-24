@@ -9,13 +9,14 @@ Coroutine object layout:
     offset 48   suspended generator or cached result (selected by done)
     offset 56   closed i32
     offset 60   state: -3 executing, -2 suspended, -1 factory, 0 legacy, 1 done
-    total size: 64 bytes
+    offset 64   code descriptor (py_code_object)
+    total size: 72 bytes
 """
 
 __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
-from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_FLAG_IMMORTAL, PY_TYPE_CONTINUATION, PY_TYPE_INT, PY_TYPE_TASK
+from pcc.runtime.py.py_abi_constants import PYGENOBJECT_CODE_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_FLAG_IMMORTAL, PY_TYPE_CONTINUATION, PY_TYPE_INT, PY_TYPE_TASK
 from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_FLAG_GEN_INLINE_FRAME,
@@ -48,6 +49,7 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_ptr,
+    strlen,
 )
 
 py_class_new_builtin = extern(
@@ -58,10 +60,16 @@ py_class_new_builtin = extern(
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+pcc_class_object_typed_error = extern("pcc_class_object_typed_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
+py_gen_line = extern("py_gen_line", (c_ptr,), c_int64)
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_throw = extern("py_gen_throw", (c_ptr, c_ptr), c_ptr)
 py_gen_close = extern("py_gen_close", (c_ptr,), c_ptr)
@@ -154,7 +162,7 @@ def py_coroutine_new(name):
 
 @c_abi_export("py_coroutine_new_native")
 def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
-    coro = pcc_gc_alloc(64, PY_TYPE_COROUTINE, 0)
+    coro = pcc_gc_alloc(72, PY_TYPE_COROUTINE, 0)
     if ptr_is_null(coro):
         return _coroutine_require_result(
             null(),
@@ -194,6 +202,7 @@ def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
     store_ptr(coro, 48, null())  # result
     store_i32(coro, 56, 0)  # closed
     store_i32(coro, 60, 0)  # done
+    store_ptr(coro, _CORO_CODE_OFFSET, null())
     pcc_gc_store_ptr(coro, ptr_add(coro, 32), captures_tuple)
     pcc_gc_store_ptr(coro, ptr_add(coro, 40), args_tuple)
     if made_captures != 0:
@@ -205,11 +214,23 @@ def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
 
 
 @c_abi_export("py_coroutine_new_resumable")
-def py_coroutine_new_resumable(name, entry, captures_tuple, args_tuple):
-    coro = py_coroutine_new_native(name, entry, captures_tuple, args_tuple)
+def py_coroutine_new_resumable(descriptor, entry, captures_tuple, args_tuple):
+    """A coroutine of the ``async def`` that ``descriptor`` describes
+    (py_code_object)."""
+    coro = py_coroutine_new_native(load_ptr(descriptor, 16), entry, captures_tuple, args_tuple)
     if ptr_is_null(coro) == 0:
         store_i32(coro, 60, -1)
+        store_ptr(coro, _CORO_CODE_OFFSET, descriptor)
     return coro
+
+
+@c_abi_export("py_coroutine_line")
+def py_coroutine_line(coro) -> int:
+    """The line at which a coroutine is suspended, or 0."""
+    body = pcc_gc_load_ptr(coro, ptr_add(coro, 48))
+    if ptr_is_null(body) != 0 or is_tagged_int(body) != 0 or load_i32(body, 8) != PY_TYPE_GEN:
+        return 0
+    return py_gen_line(body)
 
 
 def _checked_coroutine(coro):
@@ -299,6 +320,7 @@ def py_coroutine_get_result(coro):
 
 # Existing object layouts; the protocol adds no fields or trace families.
 _CORO_ENTRY_OFFSET = 24
+_CORO_CODE_OFFSET = 64
 _CORO_CAPTURES_OFFSET = 32
 _CORO_ARGUMENTS_OFFSET = 40
 _CORO_SUSPENDED_OFFSET = 48
@@ -895,15 +917,41 @@ def py_await(awaitable):
     return null()
 
 
+def _bad_await_result(awaitable, iterator, coroutine: int) -> None:
+    """Raise ``Cls.__await__() must return an iterator, not X``."""
+    head = py_obj_type_name(awaitable)
+    text = cstr(".__await__() must return an iterator, not ")
+    if coroutine != 0:
+        text = cstr(".__await__() must return an iterator, not coroutine")
+    tail = py_str_new(text, strlen(text))
+    if ptr_is_null(head) == 0 and ptr_is_null(tail) == 0:
+        joined = py_str_concat(head, tail)
+        if ptr_is_null(joined) == 0:
+            if coroutine != 0:
+                _raise_typeerror(py_str_utf8(joined))
+            else:
+                pcc_class_object_typed_error(py_str_utf8(joined), iterator, cstr(""))
+            py_decref(joined)
+    if ptr_is_null(head) == 0:
+        py_decref(head)
+    if ptr_is_null(tail) == 0:
+        py_decref(tail)
+
+
 @c_abi_export("py_await_iterator")
 def py_await_iterator(awaitable):
-    if ptr_is_null(awaitable) or is_tagged_int(awaitable):
-        py_obj_raise_not_awaitable(awaitable)
+    if ptr_is_null(awaitable):
+        _raise_typeerror(cstr("object is not awaitable"))
         return null()
-    if _type_of(awaitable) == PY_TYPE_COROUTINE:
-        py_incref(awaitable)
-        return awaitable
-    method = py_obj_getattr(awaitable, cstr("__await__"))
+    if is_tagged_int(awaitable) == 0:
+        tag: int = _type_of(awaitable)
+        # types.coroutine() marks the code of a generator function.
+        if tag == PY_TYPE_COROUTINE or tag == PY_TYPE_GEN and _awaits_as_coroutine(awaitable) != 0:
+            py_incref(awaitable)
+            return awaitable
+    method = null()
+    if is_tagged_int(awaitable) == 0:
+        method = py_obj_getattr(awaitable, cstr("__await__"))
     if ptr_is_null(method):
         py_clear_exception()
         py_obj_raise_not_awaitable(awaitable)
@@ -918,17 +966,33 @@ def py_await_iterator(awaitable):
     if ptr_is_null(iterator):
         return null()
     # __await__ returns an iterator, not another coroutine or arbitrary value.
-    checked = py_obj_iter(iterator)
-    if ptr_is_null(checked):
+    fits: int = 0
+    coroutine: int = 0
+    if is_tagged_int(iterator) == 0:
+        if _type_of(iterator) == PY_TYPE_COROUTINE:
+            coroutine = 1
+        elif _type_of(iterator) == PY_TYPE_GEN:
+            coroutine = _awaits_as_coroutine(iterator)
+    if coroutine == 0:
+        checked = py_obj_iter(iterator)
+        if ptr_is_null(checked):
+            py_clear_exception()
+        else:
+            fits = ptr_eq(checked, iterator)
+            py_decref(checked)
+    if fits == 0:
+        _bad_await_result(awaitable, iterator, coroutine)
         py_decref(iterator)
         return null()
-    if ptr_eq(checked, iterator) == 0:
-        py_decref(checked)
-        py_decref(iterator)
-        _raise_typeerror(cstr("__await__ returned a non-iterator"))
-        return null()
-    py_decref(checked)
     return iterator
+
+
+def _awaits_as_coroutine(generator) -> int:
+    """Whether the code of ``generator`` has CO_ITERABLE_COROUTINE."""
+    descriptor = load_ptr(generator, PYGENOBJECT_CODE_OFFSET)
+    if ptr_is_null(descriptor):
+        return 0
+    return 1 if (load_i64(descriptor, 56) & 0x100) != 0 else 0
 
 
 @c_abi_export("py_await_step")

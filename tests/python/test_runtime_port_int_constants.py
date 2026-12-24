@@ -4,10 +4,11 @@ A runtime port (``__pcc_runtime_port__ = True``) has module state, so a
 module-scope ``_NAME = 5`` or ``_NAME: i64 = 5`` is a module variable and
 every use loaded it from memory: 250 loads in the thread kernel's lock and
 native-frame paths, from words that shared a cache line with a container
-lock stripe. A port that declares ``__pcc_fold_private_int_constants__``
-has such a constant substituted into its uses and keeps the variable
-itself. These tests pin which names qualify, that the declaration is
-required, and that nothing else about a module changes.
+lock stripe. Folding first had to be declared per module, and one port did;
+the other 60 ports kept 6,615 such loads. Every port now has its private
+integer constants substituted into their uses and keeps the variables
+themselves. These tests pin which names qualify and that an ordinary module
+never folds.
 
 Host pcc0 lift and owned-IR evidence only; no native-pcc1 or throughput claim.
 """
@@ -24,8 +25,7 @@ from pcc.frontends.python.freestanding_constants import (
 from pcc.frontends.python.py_lift import parse_and_lift
 
 
-PLAIN_PORT = "__pcc_runtime_port__ = True\n"
-PORT = PLAIN_PORT + "__pcc_fold_private_int_constants__ = True\n"
+PORT = "__pcc_runtime_port__ = True\n"
 
 
 def _lift(source):
@@ -196,21 +196,6 @@ def test_a_class_that_binds_the_name_is_left_alone():
     assert "_SIZE" not in _names(_function(module, "reader"))
 
 
-def test_a_runtime_port_that_does_not_opt_in_keeps_its_variables():
-    module = _lift(PLAIN_PORT + "_LIMIT = 5\ndef f():\n    return _LIMIT\n")
-    assert "_LIMIT" in _names(_function(module, "f"))
-    assert collect_runtime_port_int_constants(module) == {}
-
-
-def test_the_declaration_alone_does_not_make_an_ordinary_module_fold():
-    module = parse_and_lift(
-        "__pcc_fold_private_int_constants__ = True\n_LIMIT = 5\n"
-        "def f():\n    return _LIMIT\n",
-        "<ordinary>", "ordinary",
-    )
-    assert "_LIMIT" in _names(_function(module, "f"))
-
-
 def test_an_ordinary_module_keeps_assignable_globals():
     source = "_LIMIT = 5\ndef f():\n    return _LIMIT\n"
     module = parse_and_lift(source, "<ordinary>", "ordinary")
@@ -239,7 +224,6 @@ def test_runtime_port_ir_reads_no_folded_constant_from_memory(tmp_path, monkeypa
         "from pcc.extern import c_abi_export\n"
         "from pcc.unsafe import load_i64\n"
         "__pcc_runtime_port__ = True\n"
-        "__pcc_fold_private_int_constants__ = True\n"
         "_FIELD: int = 24\n"
         "_COUNTER: int = 0\n"
         "@c_abi_export(\"port_field\")\n"

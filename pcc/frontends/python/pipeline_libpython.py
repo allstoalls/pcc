@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pcc.frontends.python import pipeline_import_policy as import_policy
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names
+from pcc.frontends.python.module_inputs import ProgramNames
 from pcc.frontends.python.pipeline_packages import resolve_pcc_native_extension_path
 from pcc.driver.paths import join_dotted_parts
 
@@ -76,7 +77,9 @@ def module_imports_native_extension(
 ) -> bool:
     from pcc.frontends.python.py_ast import Import, ImportFrom
 
-    native_set = set(native_modules or ())
+    native_set = native_modules
+    if not isinstance(native_modules, ProgramNames):
+        native_set = set(native_modules or ())
     cur_mod = ast_field_value(ast_module, "name", "") or ""
     cur_parts = cur_mod.split(".") if cur_mod else []
     pending_stmts = [ast_field_value(ast_module, "body", ())]

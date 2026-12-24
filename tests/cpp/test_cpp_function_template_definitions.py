@@ -158,7 +158,6 @@ INVALID = [
     ('template<class T>int g(T a=1,int b);int main(){return 0;}', 'cpp.default-argument-trailing'),
 ]
 GAPS = [
-    ("template<class T>int f(T x){static int a[]={42};return a[0]+=x;}int main(){f(1);return f(1)-44+f('a')-42-'a';}", 'cpp.unsupported.static-initialization-analysis'),
 ]
 
 

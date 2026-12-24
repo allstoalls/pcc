@@ -1551,10 +1551,12 @@ def test_protocol_timer_preserves_real_child_output_and_status(tmp_path, returnc
     }
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_runner_writes_complete_manifest_for_four_matched_pairs(tmp_path, monkeypatch):
     _assert_runner_manifest_for_source(tmp_path, monkeypatch, "pcc/ir/ir.py")
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_runner_writes_scanner_manifest_for_four_matched_pairs(tmp_path, monkeypatch):
     _assert_runner_manifest_for_source(
         tmp_path, monkeypatch, "pcc/frontends/python/pipeline_import_scan.py",

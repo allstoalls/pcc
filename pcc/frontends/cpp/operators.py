@@ -25,6 +25,9 @@ def declaration_name(parser):
         return parser._identifier()
     from pcc.frontends.cpp.parser import CppToken
     token = parser.cursor.take()
+    from pcc.frontends.cpp import user_literals
+    if user_literals.name_length(parser.cursor.tokens, parser.cursor.position - 1):
+        return CppToken('OPERATOR_FUNCTION_ID', user_literals.operator_name(parser), token.coord)
     operation = parser.cursor.take()
     if operation.value in ('[', '('):
         symbol = operation.value + parser._expect(']' if operation.value == '[' else ')').value
@@ -106,6 +109,7 @@ def named_assignment(parser, naming, receiver, coord):
     if owner is not naming:
         require_accessible_base(parser.scope, owner, naming, coord)
         receiver = base_subobject(parser, receiver, naming, coord)
+        receiver.object_class = owner
     parser._expect('(')
     arguments = parser._call_arguments()
     if len(arguments) != 1:
@@ -129,7 +133,8 @@ def callable_object(dtype):
 
 def name_end(tokens, index):
     """The token after the operator-function-id whose `operator` is at `index`."""
-    return index + (3 if tokens[index + 1].value in ('(', '[') else 2)
+    from pcc.frontends.cpp.user_literals import name_length
+    return index + 1 + (name_length(tokens, index) or (2 if tokens[index + 1].value in ('(', '[') else 1))
 
 
 def invalid_declaration(name, coord):
@@ -176,19 +181,16 @@ def validate(name, parameters, *, member, static=False, variadic=False, defaults
 
 
 def _require_class_parameter(name, parameters):
-    """[over.oper]/6. An operator for enumerations would be a candidate where
-    _candidates() does not look, so it stays diagnosed."""
+    """[over.oper]/6. The operands bind a parameter of a dependent type later."""
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.class_templates import TemplateIdPattern
     from pcc.frontends.cpp.templates import dependent
     from pcc.frontends.cpp.types import ReferenceType, is_enum_type, unqualified
     plain = [unqualified(dtype.referent) if isinstance(dtype, ReferenceType) else unqualified(dtype)
              for dtype in parameters]
-    if any(is_class_type(dtype) or isinstance(dtype, TemplateIdPattern) for dtype in plain):
+    if any([is_class_type(dtype) or is_enum_type(dtype) or isinstance(dtype, TemplateIdPattern) or dependent(dtype)
+            for dtype in plain]):
         return
-    if any(is_enum_type(dtype) or dependent(dtype) for dtype in plain):
-        raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'an operator function outside a class needs a parameter of class type here', name.coord)
     raise CppDiagnostic('cpp.invalid-operator-function',
                         name.value + ' needs a parameter of class or enumeration type', name.coord)
 
@@ -198,17 +200,6 @@ def _functions(parser, name, operands, coord):
     from pcc.frontends.cpp.sema import argument_dependent_lookup
     ordinary = parser.scope.lookup(name, coord, members=False)
     return argument_dependent_lookup(name, [operand.dtype for operand in operands], ordinary, coord)
-
-
-def _viable(resolve):
-    """Whether overload resolution alone selects a candidate."""
-    try:
-        resolve()
-    except CppDiagnostic as error:
-        if error.code == 'cpp.no-viable-overload':
-            return False
-        raise
-    return True
 
 
 def _observable(node):
@@ -227,32 +218,6 @@ def _observable(node):
         else:
             return True
     return not isinstance(node, c_ast.ID)
-
-
-def _shift_member_wins(parser, group, functions, operands, coord):
-    """Rank a shift's object parameter alongside non-member operands.
-
-    [over.match.funcs]/4 models the implicit object as a reference. A pointer
-    would give a different conversion rank when competing with a free function.
-    """
-    from pcc.frontends.cpp.members import accepting_object, object_pointer_type
-    from pcc.frontends.cpp.sema import Symbol, resolve_overload
-    from pcc.frontends.cpp.types import ReferenceType
-
-    combined = Symbol(group.name, "function", coord)
-    combined.overloads.extend(functions.overloads)
-    for method in accepting_object(group.overloads, operands[0].rvalue_object):
-        receiver = ReferenceType(object_pointer_type(method).pointee)
-        candidate = Symbol(method.name, "function", method.coord, dtype=method.dtype,
-                           parameters=(receiver,) + method.parameters)
-        candidate.member_origin = method
-        combined.overloads.append(candidate)
-    selected = resolve_overload(
-        combined, [arg.dtype for arg in operands], parser.types, coord,
-        [arg.null_pointer for arg in operands],
-        [arg.lvalue or arg.assignment_result for arg in operands],
-    )
-    return getattr(selected, "member_origin", None) is not None
 
 
 def call(parser, operator, operands, coord, candidates=None):
@@ -283,7 +248,7 @@ def call(parser, operator, operands, coord, candidates=None):
     if candidates is not None:
         group, functions = candidates
     else:
-        # Use the ordinary single-base lookup, including hiding. Keep the
+        # Use the ordinary member lookup, including hiding. Keep the
         # original receiver for overload ranking and access checks in call_member.
         group = None
         if is_class_type(owner) and owner.definition is not None:
@@ -293,6 +258,12 @@ def call(parser, operator, operands, coord, candidates=None):
             return None
         if _prefers_builtin(parser, operator, operands, group, functions, coord):
             return None
+        if group is not None and functions is not None:
+            # [over.match.oper]/3: members and other functions are the candidates of one overload resolution.
+            from pcc.frontends.cpp.rewritten_comparisons import _call as call_selected, _found
+            from pcc.frontends.cpp.sema import best_viable
+            selected = best_viable(name, _found(parser, operator, operands, coord), parser.types, coord)
+            return call_selected(parser, operator, operands, selected, coord)
     if group is not None and receiver.xvalue_object is not None:
         from pcc.frontends.cpp.references import object_of_xvalue
         return call(parser, operator, (object_of_xvalue(receiver), *arguments), coord, candidates)
@@ -308,6 +279,53 @@ def call(parser, operator, operands, coord, candidates=None):
         return _right_operand_first(parser, arguments[0], coord,
                                     lambda held: _call(parser, operator, receiver, (held,), group, functions, coord))
     return _call(parser, operator, receiver, arguments, group, functions, coord)
+
+
+def enumeration_call(parser, operator, operands, coord):
+    """The operator function for operands without a class, or None for the built-in operator.
+
+    [over.match.oper]/3: a candidate has a parameter of the type of an operand
+    of enumeration type, or a reference to it. This parameter is better than
+    the promotion for the built-in operator, so only another operand can make
+    the two ambiguous.
+    """
+    from pcc.frontends.cpp.array_references import argument_types
+    from pcc.frontends.cpp.conversion_functions import builtin_operand
+    from pcc.frontends.cpp.references import compare, ordinary_class_result_context
+    from pcc.frontends.cpp.rewritten_comparisons import OPERATIONS, _call as call_selected, _candidates
+    from pcc.frontends.cpp.sema import best_viable, viable_candidates
+    from pcc.frontends.cpp.types import ReferenceType, is_enum_type, unqualified
+    name = 'operator' + operator
+    if name not in OPERATOR_CODES or not ordinary_class_result_context(parser):
+        return None
+    rewritten = parser.cpp20 and operator in OPERATIONS
+    if rewritten:
+        found = _candidates(parser, operator, operands, coord)
+    else:
+        functions = _functions(parser, name, operands, coord)
+        found = None if functions is None else viable_candidates(
+            functions, argument_types(operands), parser.types, coord, [operand.null_pointer for operand in operands],
+            [operand.lvalue or operand.assignment_result for operand in operands])
+    if found is None:
+        return None
+    dtypes = [unqualified(operand.dtype) for operand in operands]
+
+    def names_enumeration(candidate):
+        plain = [unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
+                 for dtype in candidate.parameters]
+        return any([is_enum_type(dtype) and dtype is parameter for dtype, parameter in zip(dtypes, plain)])
+    found.viable[:] = [(candidate, ranks) for candidate, ranks in found.viable if names_enumeration(candidate)]
+    if not found.viable:
+        return None
+    selected = best_viable(name, found, parser.types, coord)
+    if not any([is_enum_type(dtype) and dtype.scoped for dtype in dtypes]) and any(
+            [compare(operand.dtype, parameter, builtin_operand(dtype, parser.types), parser.types,
+                     operand.null_pointer) > 0
+             for operand, parameter, dtype in zip(operands, selected.parameters, dtypes)]):
+        raise CppDiagnostic('cpp.ambiguous-overload',
+                            "'" + name + "' and the built-in operator match equally well", coord)
+    return call(parser, operator, operands, coord) if rewritten else call_selected(
+        parser, operator, operands, selected, coord)
 
 
 def reject_without_candidate(parser, operator, operands, coord):
@@ -327,29 +345,10 @@ def reject_without_candidate(parser, operator, operands, coord):
 
 
 def _call(parser, operator, receiver, arguments, group, functions, coord):
-    from pcc.frontends.cpp.member_template_calls import has_templates
-    from pcc.frontends.cpp.members import call_member, select_member_overload
-    from pcc.frontends.cpp.sema import resolve_overload
-    operands = (receiver, *arguments)
-    if group is not None and functions is not None and has_templates(group):
-        raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'ranking member and non-member operator functions is not implemented', coord)
     if group is not None:
-        address = parser._unary_expression('&', receiver, coord)
-        decayed = [parser._decay_array(argument) for argument in arguments]
-        if operator in ('<<', '>>') and functions is not None:
-            if _shift_member_wins(parser, group, functions, operands, coord):
-                return call_member(parser, group, address, list(arguments), coord)
-            return parser._call_expression(functions, list(operands), coord)
-        if functions is None or _viable(lambda: select_member_overload(parser, group, address, decayed, coord)):
-            if functions is not None and _viable(lambda: resolve_overload(
-                    functions, [operand.dtype for operand in operands], parser.types, coord,
-                    [operand.null_pointer for operand in operands],
-                    [operand.lvalue or operand.assignment_result for operand in operands])):
-                raise CppDiagnostic('cpp.unsupported.class-operators',
-                                    'ranking member and non-member operator functions is not implemented', coord)
-            return call_member(parser, group, address, list(arguments), coord)
-    return parser._call_expression(functions, list(operands), coord)
+        from pcc.frontends.cpp.members import call_member
+        return call_member(parser, group, parser._unary_expression('&', receiver, coord), list(arguments), coord)
+    return parser._call_expression(functions, [receiver, *arguments], coord)
 
 
 def _prefers_builtin(parser, operator, operands, group, functions, coord):
@@ -364,7 +363,7 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
     from pcc.frontends.cpp.sema import resolve_overload
     from pcc.frontends.cpp.types import PointerType, ReferenceType
     builtin = builtin_operands(parser, operator, operands)
-    if builtin is None:
+    if builtin is None and operator != ',':
         return False
     receiver, arguments = operands[0], [parser._decay_array(operand) for operand in operands[1:]]
     selected = parameters = None
@@ -382,8 +381,8 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
             [operand.lvalue or operand.assignment_result for operand in decayed]))
         if selected is not None:
             parameters = list(selected.parameters)
-    if selected is None:
-        return True
+    if selected is None or builtin is None:
+        return selected is None  # [over.match.oper]/9: a comma is the built-in one if no function is viable.
     return builtin_wins(parser, operator, operands, parameters, selected.template_origin is not None, builtin, coord)
 
 
@@ -395,7 +394,7 @@ def builtin_operands(parser, operator, operands):
     owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
     if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
             operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
-                                          or owner.definition is not None and owner.definition.base is not None
+                                          or owner.definition is not None and owner.definition.bases
                                           for owner in owners):
         return None
     builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]

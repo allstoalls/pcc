@@ -96,6 +96,7 @@ define_global_ptr_null("pcc_gc_full_state")
 # mutator releases them, because that may run a finalizer.
 # Mode 2 is the default: start a worker only with multiple registered
 # mutators. Explicit 1 also permits a worker in a one-mutator threaded build.
+# -1 rules one out for the rest of the process: some thread's counts are not atomic.
 define_global_i32("pcc_gc_full_concurrent", 2)
 define_global_i32("pcc_gc_full_worker_lifecycle", 0)
 define_global_i32("pcc_gc_full_worker_shutdown", 0)

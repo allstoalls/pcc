@@ -1056,6 +1056,7 @@ PyObject *py_memoryview_new(PyObject *o);
 int64_t py_text_codec_id(PyObject *encoding);
 int64_t py_text_decode_codec_id(PyObject *encoding);  /* bytes.decode's LookupError text */
 int64_t py_list_sort_keyed(PyObject *list, PyObject *key, int64_t reverse);  /* 0, or -1 with an exception */
+int64_t py_list_sort_by_keys(PyObject *values, PyObject *keys, int64_t reverse);  /* likewise; sorts values by the parallel keys */
 int64_t py_text_error_id(PyObject *errors);
 PyObject *py_text_encode_ids(PyObject *text, int64_t codec, int64_t errors);
 PyObject *py_text_decode(const char *data, int64_t count, int64_t codec, int64_t errors);
@@ -1132,6 +1133,9 @@ PyObject *py_str_utf8_encode(PyObject *s);
 PyObject *py_str_encode_with_encoding(PyObject *s, PyObject *encoding, PyObject *errors);
 PyObject *py_str_byte_slice_i64(PyObject *s, int64_t lo, int64_t hi);
 PyObject *py_str_concat(PyObject *a, PyObject *b);
+/* The parts of an f-string, three to six of them; NULL ends the list. */
+PyObject *py_str_concat_parts(PyObject *a, PyObject *b, PyObject *c,
+                              PyObject *d, PyObject *e, PyObject *f);
 PyObject *py_str_repeat(PyObject *s, PyObject *n);
 PyObject *py_str_slice(PyObject *s, PyObject *lo, PyObject *hi, PyObject *step);
 PyObject *py_str_index(PyObject *s, PyObject *i);    /* returns single-char str */
@@ -1984,7 +1988,6 @@ PyObject *py_file_open(PyObject *path, PyObject *mode);
 PyObject *py_file_open_options(PyObject *path, PyObject *mode, PyObject *encoding,
                                PyObject *errors, PyObject *newline);
 PyObject *py_file_fdopen_function(void);
-PyObject *py_namedtempfile_function(void);
 PyObject *py_file_fspath(PyObject *path);
 PyObject *py_os_open_function(void);
 PyObject *py_os_close_function(void);
@@ -2100,11 +2103,6 @@ PyObject *py_shlex_split(PyObject *text);
 PyObject *py_shutil_which(PyObject *name);
 PyObject *py_shutil_which_path(PyObject *name, PyObject *path);
 PyObject *py_shutil_rmtree(PyObject *path, int32_t ignore_errors);
-/* Canonical managed tempfile.TemporaryDirectory class, NEW reference. */
-PyObject *py_tempdir_type(void);
-PyObject *py_tempfile_mkdtemp_function(void);
-PyObject *py_tempdir_new(PyObject *prefix);
-void py_tempdir_cleanup(PyObject *path);
 PyObject *py_time_monotonic(void);
 PyObject *py_time_perf_counter(void);
 PyObject *py_time_time(void);
@@ -2187,6 +2185,7 @@ PyObject   *py_os_makedirs(PyObject *path, int64_t mode, int32_t exist_ok);
 PyObject   *py_os_unlink(PyObject *path);
 PyObject   *py_os_rmdir(PyObject *path);
 PyObject   *py_os_replace(PyObject *source, PyObject *destination);
+PyObject   *py_os_rename(PyObject *source, PyObject *destination);
 PyObject   *py_os_chmod(PyObject *path, int64_t mode);
 PyObject   *py_os_fsync(int64_t fd);
 /* `os.access(path, mode)` — returns 1 (accessible) / 0 (not). */

@@ -72,10 +72,14 @@ def _default_target_triple(
     if not machine_value:
         if platform_value.startswith("win"):
             # CPython on Windows has no os.uname. Use the same ABI spelling
-            # as the native platform provider and the Python frontend.
-            import platform
+            # as the native platform provider and the Python frontend. Its
+            # platform.machine() may start a process; Windows names the
+            # machine in the environment.
+            machine_value = str(os.environ.get("PROCESSOR_ARCHITECTURE") or "").lower()
+            if not machine_value:
+                import platform
 
-            machine_value = platform.machine().lower() or "unknown"
+                machine_value = platform.machine().lower() or "unknown"
             if machine_value in ("amd64", "x64"):
                 machine_value = "x86_64"
         else:

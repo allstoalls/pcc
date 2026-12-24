@@ -398,13 +398,13 @@ RELOC_TYPE_SHIFT = 28
 
 
 def holds_weak_definitions(segname: str, sectname: str, is_code: bool) -> bool:
-    """Whether a section can define a coalesced symbol: code, constant data or thread descriptors.
+    """Whether a section can define a coalesced symbol: code, data or thread descriptors.
 
     The losing copy stays in the file, as a losing function body does.
     Nothing can observe it, because no reference binds to it.
     """
     return (is_code or sectname == "__const" and segname in ("__DATA", "__TEXT")
-            or (segname, sectname) == ("__DATA", "__thread_vars"))
+            or segname == "__DATA" and sectname in ("__data", "__thread_vars"))
 
 
 def unpack_relocation(r_info: int, r_address: int | None = None) -> dict[str, int]:

@@ -736,20 +736,17 @@ class Constant(Value):
 
     @staticmethod
     def _format_i8_array(value) -> str | None:
-        parts = ['c"']
-        digits = "0123456789ABCDEF"
-        for v in value:
-            if isinstance(v, Value) or not isinstance(v, int):
-                return None
-            if v < 0 or v > 255:
-                return None
-            hi = (v >> 4) & 15
-            lo = v & 15
-            parts.append("\\")
-            parts.append(digits[hi])
-            parts.append(digits[lo])
-        parts.append('"')
-        return _join_text(parts, "")
+        """``c"\\41\\42"``, or None when an element is not a byte value."""
+        if not isinstance(value, (bytes, bytearray)):
+            for v in value:
+                if isinstance(v, Value) or not isinstance(v, int):
+                    return None
+                if v < 0 or v > 255:
+                    return None
+            value = bytes(value)
+        if not value:
+            return 'c""'
+        return 'c"\\' + value.hex("\\").upper() + '"'
 
     @staticmethod
     def _format(ty: Type, value) -> str:
@@ -2460,7 +2457,11 @@ class IRBuilder:
         return record
 
     def alloca_function_lifetime(self, ty: Type, size: Value, name: str) -> Value:
-        """Counted allocation whose caller proved it lives until function exit."""
+        """Counted allocation with bounded storage.
+
+        The caller proved that it runs at most once and lives until function
+        exit, or it restores the stack before the allocation runs again.
+        """
         if size is None:
             raise ValueError("a counted-allocation lifetime needs an element count")
         return self._counted_alloca(ty, size, name, True)

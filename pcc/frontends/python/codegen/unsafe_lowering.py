@@ -44,6 +44,7 @@ UNSAFE_INTRINSICS = frozenset(
         "define_global_ptr_null",
         "define_thread_local_ptr_null",
         "define_thread_local_i32",
+        "define_thread_local_i64_block",
         "define_global_ptr_to_global",
         "define_global_cstr",
         "define_global_ptr_array",
@@ -141,6 +142,7 @@ UNSAFE_INTRINSICS = frozenset(
         "open_file_flags",
         "mkdir_at",
         "rename_file",
+        "rename_new_file",
         "chmod_file",
         "utime_file",
         "symlink_file",
@@ -268,7 +270,6 @@ UNSAFE_INTRINSICS = frozenset(
         "atomic_clear",
         "windows_full_path", "windows_real_path",
         "windows_socket_poll_many",
-        "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
         "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
         "syscall6",
         "linux_set_thread_pointer",
@@ -429,6 +430,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'open_file_flags',
         'mkdir_at',
         'rename_file',
+        'rename_new_file',
         'chmod_file',
         'utime_file',
         'symlink_file',
@@ -1145,6 +1147,13 @@ class UnsafeIntrinsicMixin:
             gv = self._define_global(name, _I32, ir.Constant(_I32, value))
             gv.storage_class = self._unsafe_tls_storage_class()
             return True
+        if intrinsic == "define_thread_local_i64_block":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            name = self._unsafe_symbol_literal_arg(expr.args[0])
+            block_ty = ir.ArrayType(_I64, self._unsafe_const_i64_arg(expr.args[1]))
+            gv = self._define_global(name, block_ty, ir.Constant(block_ty, None))
+            gv.storage_class = self._unsafe_tls_storage_class()
+            return True
         if intrinsic == "define_global_ptr_to_global":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             name = self._unsafe_symbol_literal_arg(expr.args[0])
@@ -1845,21 +1854,13 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_i64_arg(expr.args[1]),
                 self._unsafe_i64_arg(expr.args[2]),
             ])
-        if intrinsic in ("windows_full_path", "windows_real_path"):
-            self._unsafe_expect_arity(intrinsic, expr, 3)
-            if self._target_sys_platform_text() != "win32":
-                return ir.Constant(_CSTR, None)
-            symbol = "pcc_win_full_path" if intrinsic == "windows_full_path" else "pcc_win_realpath"
-            function = self._declare_external_function(symbol, _CSTR, [_CSTR, _CSTR, _I64])
-            return self.builder.call(function, [self._unsafe_ptr_arg(expr.args[0]),
-                self._unsafe_ptr_arg(expr.args[1]), self._unsafe_i64_arg(expr.args[2])])
-        count = 2 if intrinsic == "windows_tempdir_create" else 1
-        self._unsafe_expect_arity(intrinsic, expr, count)
+        self._unsafe_expect_arity(intrinsic, expr, 3)
         if self._target_sys_platform_text() != "win32":
-            return ir.Constant(_I64, -38)
-        symbol = "pcc_win_" + intrinsic[len("windows_"):]
-        function = self._declare_external_function(symbol, _I64, [_CSTR] * count)
-        return self.builder.call(function, [self._unsafe_ptr_arg(arg) for arg in expr.args])
+            return ir.Constant(_CSTR, None)
+        symbol = "pcc_win_full_path" if intrinsic == "windows_full_path" else "pcc_win_realpath"
+        function = self._declare_external_function(symbol, _CSTR, [_CSTR, _CSTR, _I64])
+        return self.builder.call(function, [self._unsafe_ptr_arg(expr.args[0]),
+            self._unsafe_ptr_arg(expr.args[1]), self._unsafe_i64_arg(expr.args[2])])
 
     def _emit_unsafe_intrinsic_call(
         self,
@@ -1878,10 +1879,7 @@ class UnsafeIntrinsicMixin:
             function = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), signature.as_pointer())
             self.builder.call(function, [self._unsafe_i32_arg(expr.args[1])])
             return self._unsafe_void_result()
-        if intrinsic in (
-            "windows_socket_poll_many", "windows_full_path", "windows_real_path",
-            "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
-        ):
+        if intrinsic in ("windows_socket_poll_many", "windows_full_path", "windows_real_path"):
             return self._emit_unsafe_windows_only(intrinsic, expr)
         if intrinsic in ("directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close"):
             from pcc.frontends.python.codegen.platform_directory import emit as emit_directory
@@ -3580,6 +3578,10 @@ class UnsafeIntrinsicMixin:
             raise NotImplementedError(
                 "pcc.unsafe.open_file supports Darwin libSystem and Linux x86_64 raw syscalls"
             )
+        if intrinsic == "rename_new_file":
+            # Windows is selected above through windows_platform.
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            return ir.Constant(_I64, -38)
         if intrinsic == "rename_file":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             source = self._unsafe_ptr_arg(expr.args[0])

@@ -171,10 +171,15 @@ def test_elf_maps_preserve_distinct_local_or_overridden_weak_code(bindings):
     offset = function_address_offsets(payload)[0]
 
     def unit(binding):
+        # Metadata names the code through a local symbol: the linker may
+        # choose another object's definition for the visible one.
+        symbols = [ElfSymbol.null(), ElfSymbol("helper", 1, 0, 4, 0, 2)]
+        if binding:
+            symbols.append(ElfSymbol("helper", 1, 0, 4, binding, 2))
         return ElfObject((ElfSection(".text", 1, 6, 4, b"\xc3\x90\x90\x90"),
                           ElfSection(".pcc_stackmaps", 1, 2, 8, payload,
                                      relocations=(ElfRelocation(offset, 1, 1),))),
-                         (ElfSymbol.null(), ElfSymbol("helper", 1, 0, 4, binding, 2)))
+                         tuple(symbols))
 
     obj = merge_elf_objects([unit(bindings[0]), unit(bindings[1])])
     metadata = next(s for s in obj.sections if s.name == ".pcc_stackmaps")

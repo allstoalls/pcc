@@ -21,7 +21,7 @@ where its address is needed. Its last parameter can be a pack
 `template<> T v<A> = ...;` defines the one specialization for its arguments
 ([temp.expl.spec]). It has the linkage of the template and a type of its own.
 It is `constexpr` only if it says so. A use that comes first is an error.
-Partial specializations are explicit gaps.
+Partial specializations are those of variable_template_partials.py.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import floating_constants
@@ -84,7 +84,8 @@ def _constant_ahead(parser, scope, parameters):
     end = index
     while tokens[end].kind != "EOF" and tokens[end].value != ";":
         end += 1
-        if tokens[end].value == "<" and names_retained_variable(parser, end):
+        # The other lane has no pattern for a dependent `typename C<T>::type`.
+        if tokens[end].value == "typename" or tokens[end].value == "<" and names_retained_variable(parser, end):
             return True
     with parser.cursor.tentative():
         while parser._peek().value in ("inline", "constexpr", "__attribute__"):
@@ -122,6 +123,25 @@ def pack_definition_ahead(parser, member_definition, scope):
     """Whether a variable template whose last parameter is a pack follows."""
     return member_definition is None and (_name_ahead(parser, scope) is not None
                                           or _constant_name_ahead(parser, scope) is not None)
+
+
+def constant_ahead(parser, scope):
+    """Whether a constexpr definition with external linkage follows."""
+    return _constant_name_ahead(parser, scope) is not None
+
+
+def check_definition(parser, parameters, scope, define):
+    """Bind the constexpr definition ahead with typed operands, or keep its tokens if one has no such form."""
+    name = parser.cursor.tokens[_constant_name_ahead(parser, scope)].value
+    start, halved, previous = parser.cursor.position, parser.cursor.halved, scope.names.get(name)
+    try:
+        define()
+    except CppDiagnostic as error:
+        if not error.code.startswith("cpp.unsupported") or previous is not None:
+            raise
+        scope.names.pop(name, None)
+        parser.cursor.position, parser.cursor.halved = start, halved
+        parse_definition(parser, parameters, scope)
 
 
 def parse_definition(parser, parameters, scope, pack=None):
@@ -215,8 +235,15 @@ def _specialization(parser, origin, explicit, coord):
     arguments = _arguments(parser, origin, explicit, coord)
     entry = parser.instance_registry.get((origin, arguments))
     if entry is None:
+        from pcc.frontends.cpp import variable_template_partials
+        found = variable_template_partials.value(parser, origin, arguments, coord)
         symbol = _request(parser, origin, arguments, coord)
-        _define(parser, origin, symbol, arguments, coord)
+        if found is None:
+            _define(parser, origin, symbol, arguments, coord)
+        else:
+            declaration = variable_template_partials.define(parser, symbol, found, coord)
+            if declaration is not None:
+                parser.variable_definitions.append(declaration)
     else:
         symbol = entry.value
     if not symbol.defined:

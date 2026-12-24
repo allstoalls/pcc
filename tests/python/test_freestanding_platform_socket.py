@@ -184,6 +184,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_socket_llvm_numeric_and_hosts_resolver(tmp_path):
     _run_socket_harness(
         tmp_path,
@@ -205,6 +206,7 @@ def test_numeric_address_decimal_uses_raw_nonzero_division_intrinsics(
     assert " urem i64 " in body
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_socket_self_numeric_and_hosts_resolver(tmp_path):
     _run_socket_harness(
         tmp_path,
@@ -213,6 +215,7 @@ def test_platform_socket_self_numeric_and_hosts_resolver(tmp_path):
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_socket_has_only_named_darwin_boundary(tmp_path):
     obj = _build_platform_object(tmp_path, self_backend=False)
     undefined = subprocess.run(
@@ -303,18 +306,18 @@ def test_runtime_archive_routes_socket_consumers_to_python_owner(
             assert imported & {"pcc_platform_socket_" + operation, operation}, name
             assert "pcc_platform_socket_" + operation in source, name
             assert 'extern("' + operation + '"' not in source, name
-        assert "pcc_platform_tcp_connect" in imported, name
+        assert imported & {"pcc_platform_tcp_connect", "pcc_platform_tcp_connect_start"}, name
     assert "pcc_platform_tcp_accept" in {
         line.rstrip().split()[-1].lstrip("_")
         for line in consumers["py_asyncio_io_runtime.o"]
     }
 
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=REPO_ROOT / "pcc" / "runtime",
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(

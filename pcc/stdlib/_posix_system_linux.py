@@ -1,8 +1,11 @@
 """The Linux side of the calls of ``_posix_system``."""
+from pcc.extern import c_int, extern
 from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i32, store_i64
 
 import _posixcall as _k
 from _posix_linux import _ARM
+
+_page_size = extern("getpagesize", (), c_int)
 
 CLONE_FILES = 0x400
 CLONE_FS = 0x200
@@ -213,7 +216,7 @@ def _memory_pages(name):
     if text is not None:
         for line in text.split(b"\n"):
             if line.startswith(name):
-                return int(line.split()[1]) * 1024 // _k.page_size()
+                return int(line.split()[1]) * 1024 // _page_size()
     return -1
 
 
@@ -229,7 +232,7 @@ def _sysconf_value(number):
     if number == 4:
         return _limit(7)
     if number == 30:
-        return _k.page_size()
+        return _page_size()
     if number == 34:
         return _limit(11)
     if number == 83:

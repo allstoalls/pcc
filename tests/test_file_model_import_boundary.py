@@ -28,14 +28,11 @@ PORTABLE_CASES = [
 ] + [
     (CACHE, name, [kind])
     for name in [
-        "test_temporary_type_cache_follows_registered_root_after_remap",
-        "test_failed_type_root_registration_never_publishes_partial_class",
-        "test_competing_type_construction_returns_one_published_owner",
-        "test_type_initialization_error_prevents_publication_and_preserves_first_exception",
-    ] for kind in [0, 1]
-] + [
-    (CACHE, "test_shutdown_registration_failure_removes_root_and_preserves_error", []),
-    (CACHE, "test_type_failure_cleanup_preserves_original_error_over_finalizer_error", []),
+        "test_function_cache_follows_registered_root_after_remap",
+        "test_failed_root_registration_never_publishes_a_function",
+        "test_competing_construction_returns_one_published_owner",
+        "test_signature_error_prevents_publication_and_preserves_first_exception",
+    ] for kind in [0, 2]
 ]
 
 CHILD = r'''

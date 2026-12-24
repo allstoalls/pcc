@@ -100,7 +100,8 @@ def test_throwing_base_can_have_a_nonthrowing_overrider():
 ))
 def test_explicit_destructor_call_may_throw_unless_its_declaration_forbids_it(source, nonthrowing):
     # `s` must be destroyed if the call throws.
-    assert functions_with_cleanups(source) == (set() if nonthrowing else {'_Z1fP1S'})
+    found = {name for name in functions_with_cleanups(source) if 'deleting' not in name}
+    assert found == (set() if nonthrowing else {'_Z1fP1S'})
 
 
 def test_template_explicit_destructor_requests_the_real_instantiated_body():

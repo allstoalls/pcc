@@ -4,7 +4,10 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_subprocess_check_output_and_check_call_no_libpython(tmp_path: Path):
     src = tmp_path / "prog.py"
     src.write_text(
@@ -51,6 +54,7 @@ def test_subprocess_check_output_and_check_call_no_libpython(tmp_path: Path):
     assert run.stdout.splitlines() == ["hello", "world", "check", "0"]
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_subprocess_check_true_preserves_called_process_error_fields_no_libpython(
     tmp_path: Path,
 ):
@@ -107,6 +111,7 @@ def test_subprocess_check_true_preserves_called_process_error_fields_no_libpytho
     ]
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_discarded_run_computed_capture_starred_argv_and_timeout_native(tmp_path, pcc_runtime_archive):
     import sys
 

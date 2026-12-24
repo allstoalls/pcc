@@ -167,6 +167,8 @@ def _repo_root() -> Path:
 
 
 REPO = _repo_root()
+# The Windows C library has no bzero to compare with.
+HOST_BZERO = ["-Dbzero(p,n)=memset(p,0,n)"] if os.name == "nt" else []
 VENDOR = REPO / "tests" / "fixtures" / "libc" / "musl-1.2.5" / "string"
 
 
@@ -185,7 +187,7 @@ def test_pcc_compiled_musl_matches_host_libc(tmp_path):
 
     cc_bin = tmp_path / "probe_cc"
     cc = subprocess.run(
-        ["cc", "-O1", "-o", str(cc_bin), str(src)],
+        ["cc", "-O1", *HOST_BZERO, "-o", str(cc_bin), str(src)],
         text=True, capture_output=True, timeout=120, env=env,
     )
     assert cc.returncode == 0, cc.stderr

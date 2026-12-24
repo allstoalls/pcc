@@ -105,7 +105,6 @@ def test_adding_deeper_restrict_needs_const_intermediate_pointers():
     "int f(int * __restrict__ x) { int **p = &x; return **p; }",
     "int f(int * const __restrict x) { x = nullptr; return 0; }",
     "int f(int *__restrict__ p) {return *p;} int f(int *p){return *p;}",
-    "int f(int * volatile __restrict__ p) { return *p; }",
 ])
 def test_invalid_or_unsupported_restrictions_still_fail(source):
     with pytest.raises(CppDiagnostic):

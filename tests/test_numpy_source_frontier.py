@@ -36,6 +36,61 @@ def test_host_frontier_cannot_promote_production_stages():
     assert report["limits"] == {"per_process_tree_seconds": 90, "tree_rss_bytes": 1024 ** 3}
 
 
+@pytest.mark.parametrize('case', ['pass', 'missing', 'changed', 'symlink', 'extra', 'legacy'])
+def test_only_explicit_input_scope_can_pass_with_five_unchanged_artifacts(tmp_path, monkeypatch, case):
+    from scripts import bootstrap_platform, numpy_source_api
+
+    monkeypatch.setattr(frontier, 'ROOT', tmp_path)
+    monkeypatch.setattr(frontier, 'verify_source', lambda *_: {'status': 'PASS'})
+    monkeypatch.setattr(bootstrap_platform, 'source_identity', lambda **_: {'commit': 'same'})
+    out = tmp_path / 'report'
+
+    def prepare(root, manifest, out, report, **options):
+        if case == 'legacy':
+            assert options == {'runtime_archive': None}
+            return [], {}
+        assert options == {'inputs_only': True}
+        headers = [out / 'public-config/_numpyconfig.h', out / 'stock-templates/templ_common.h',
+                   *(out / 'multiarray-api' / name for name in numpy_source_api.OUTPUTS)]
+        hashes = {}
+        for path in headers:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text('model-only:' + path.name)
+            hashes[path] = frontier.digest(path)
+        if case == 'missing':
+            hashes.pop(headers[-1])
+        elif case == 'changed':
+            headers[-1].write_text('changed after generation')
+        elif case == 'symlink':
+            headers[-1].rename(out / 'other')
+            headers[-1].symlink_to(out / 'other')
+        elif case == 'extra':
+            hashes[out / 'untracked.h'] = '0' * 64
+        return [], hashes
+
+    monkeypatch.setattr(frontier, 'attempt_host_units', prepare)
+    flag = '--host-pcc-development' if case == 'legacy' else '--host-inputs-only'
+    assert frontier.main(['--output-dir', str(out), flag]) == (0 if case == 'pass' else 2)
+    report = json.loads((out / 'result.json').read_text())
+    assert report['production_qualified'] is False and report['stages']['numpy_tests']['status'] == 'UNRUN'
+    if case == 'legacy':
+        assert 'host_input_check' not in report
+    else:
+        assert report['host_input_check']['status'] == ('PASS' if case == 'pass' else 'FAIL')
+        if case == 'pass':
+            assert len(report['host_input_check']['outputs_sha256']) == 5 and report['status'] == 'BLOCKED'
+
+
+@pytest.mark.parametrize('options', [('--host-inputs-only', '--host-pcc-development'),
+                                     ('--host-inputs-only', '--stage1-private-config-bundle', 'fake'),
+                                     ('--host-cxx-object',)])
+def test_input_and_object_modes_cannot_substitute_for_one_another(tmp_path, options):
+    out = tmp_path / 'out'
+    with pytest.raises(SystemExit) as error:
+        frontier.main(['--output-dir', str(out), *options])
+    assert error.value.code == 2 and not out.exists()
+
+
 @pytest.mark.parametrize("name", ["../outside", "/outside", "a//b", "a/./b", "a\\b", "C:/a", ""])
 def test_source_paths_reject_noncanonical_spelling(tmp_path, name):
     with pytest.raises(ValueError, match="canonical"):
@@ -763,8 +818,40 @@ def test_numpy_same_run_prerequisite_requires_bound_headers_and_actual_relocatab
     assert report['production_qualified'] is False and report['stages']['numpy_import']['status'] == 'UNRUN'
 
 
+@pytest.mark.parametrize('case', ['valid', 'c_relabelled', 'drifted_config', 'no_cxx_row', 'duplicate_cxx'])
+def test_same_run_cxx_witness_requires_its_own_source_object_and_private_headers(same_run_numpy_model, case):
+    from pcc.backend.elf_x86_64 import emit_relocatable
+    from pcc.backend.x86_64_asm_driver import assemble_file
+
+    out, lock, report, state = same_run_numpy_model
+    lock['translation_units']['cxx'] = 'halffloat.cpp'
+    lock['sha256']['halffloat.cpp'] = 'e' * 64
+    asm = '.intel_syntax noprefix\n.text\n' + ''.join(
+        f'.globl {n}\n.type {n}, @function\n{n}:\n ret\n.size {n}, .-{n}\n'
+        for n in ('npy_half_to_float', 'npy_half_to_double'))
+    data = (out / 'c.o').read_bytes() if case == 'c_relabelled' else emit_relocatable(assemble_file(asm))
+    (out / 'cxx.o').write_bytes(data)
+    row = dict(report['host_pcc_development'][0], language='cxx', source='halffloat.cpp',
+               sha256=lock['sha256']['halffloat.cpp'], object_sha256=frontier.digest(out / 'cxx.o'))
+    if case == 'drifted_config':
+        row['private_config_sha256'] = {}
+    if case != 'no_cxx_row':
+        report['host_pcc_development'].append(row)
+    if case == 'duplicate_cxx':
+        report['host_pcc_development'].append(row)
+    assert frontier.private_config_prerequisite(out, lock, report, state)['status'] == 'PASS'
+    if case == 'valid':
+        result = frontier.private_config_prerequisite(out, lock, report, state, language='cxx')
+        assert result['status'] == 'PASS' and result['defined_functions'] == 2
+        assert not result['production_qualified']
+    else:
+        with pytest.raises(ValueError, match='private config'):
+            frontier.private_config_prerequisite(out, lock, report, state, language='cxx')
+
+
 @pytest.mark.parametrize('case', ['pass', 'admission_fail', 'compile_fail', 'verify_fail',
-                                  'native_pass', 'native_fail', 'post_native_drift'])
+                                  'native_pass', 'native_fail', 'post_native_drift',
+                                  'cxx_pass', 'cxx_fail'])
 def test_numpy_same_run_cli_rechecks_transport_and_never_promotes_production(tmp_path, monkeypatch, case):
     from scripts import bootstrap_platform, ci_validation_native_inputs as native
     lock = {"name": "numpy", "version": "2.4.4", "license_expression": "BSD-3-Clause", "directory": "original"}
@@ -777,15 +864,17 @@ def test_numpy_same_run_cli_rechecks_transport_and_never_promotes_production(tmp
     monkeypatch.setattr(bootstrap_platform, 'source_identity', lambda **_: source)
     calls = []
     state = {'source': source, 'runtime': '/owned/archive.a', 'manifest_sha256': 'c' * 64}
-    native_requested = case in ('native_pass', 'native_fail', 'post_native_drift')
+    cxx_requested = case in ('cxx_pass', 'cxx_fail')
+    native_requested = case in ('native_pass', 'native_fail', 'post_native_drift') or cxx_requested
+    host_attempt = 'host-both' if cxx_requested else 'host-c-only'
     def admit(root, bundle):
         calls.append('admit')
         if case == 'admission_fail':
             raise ValueError('rejected transport')
         return state
     def attempt(*args, **kwargs):
-        calls.append('host-c-only')
-        assert kwargs == {'runtime_archive': Path(state['runtime']), 'languages': ('c',)}
+        calls.append(host_attempt)
+        assert kwargs == {'runtime_archive': Path(state['runtime']), 'languages': ('c', 'cxx') if cxx_requested else ('c',)}
         if case == 'compile_fail':
             raise ValueError('compile failed')
         return [], {}
@@ -801,24 +890,35 @@ def test_numpy_same_run_cli_rechecks_transport_and_never_promotes_production(tmp
     monkeypatch.setattr(native, 'verify_after', verify)
     monkeypatch.setattr(frontier, 'attempt_host_units', attempt)
     monkeypatch.setattr(frontier, 'compile_native_alloc', native_compile)
-    monkeypatch.setattr(frontier, 'private_config_prerequisite', lambda *_: {'status': 'PASS', 'production_qualified': False})
+    def prerequisite(*_, language='c'):
+        if language == 'cxx':
+            assert cxx_requested
+            if case == 'cxx_fail':
+                raise ValueError('original C++ object did not compile')
+        return {'status': 'PASS', 'production_qualified': False}
+    monkeypatch.setattr(frontier, 'private_config_prerequisite', prerequisite)
     out = tmp_path / 'out'
     options = ['--native-alloc-object'] if native_requested else []
+    if cxx_requested:
+        options.append('--host-cxx-object')
     rc = frontier.main(['--output-dir', str(out), '--host-pcc-development',
                         '--stage1-private-config-bundle', 'bundle', *options])
     report = json.loads((out / 'result.json').read_text())
-    assert rc == (0 if case in ('pass', 'native_pass') else 2)
-    assert report['status'] == ('BLOCKED' if case in ('pass', 'native_pass', 'native_fail') else 'ERROR')
+    assert rc == (0 if case in ('pass', 'native_pass', 'cxx_pass') else 2)
+    assert report['status'] == ('BLOCKED' if case in ('pass', 'native_pass', 'native_fail') or cxx_requested else 'ERROR')
     assert report['production_qualified'] is False
     assert report['stages']['numpy_import']['status'] == 'UNRUN'
     if native_requested:
-        assert calls == ['admit', 'host-c-only', 'verify_after', 'native', 'verify_after']
+        assert calls == ['admit', host_attempt, 'verify_after', 'native', 'verify_after']
+        if cxx_requested:
+            assert report['host_cxx_object']['status'] == ('PASS' if case == 'cxx_pass' else 'FAIL')
+            assert report['native_alloc_object']['status'] == 'PASS'
         if case == 'post_native_drift':
             assert report['native_alloc_object']['status'] != 'PASS'
             assert report['stages']['native_pcc1']['status'] == 'BLOCKED'
         else:
             assert report['host_private_config_prerequisite']['status'] == 'PASS'
-            assert report['native_alloc_object']['status'] == ('PASS' if case == 'native_pass' else 'COMPILE_FAILED')
+            assert report['native_alloc_object']['status'] == ('COMPILE_FAILED' if case == 'native_fail' else 'PASS')
             assert report['stages']['native_pcc1']['status'] == 'PASS'
     else:
         assert 'native_alloc_object' not in report
@@ -862,7 +962,7 @@ def test_native_alloc_validates_its_own_output(same_run_numpy_model, monkeypatch
         assert result['defined_functions'] == 2
 
 
-def test_numpy_same_run_ci_consumes_only_scheduled_linux_stage1_and_keeps_original_gate():
+def test_numpy_ci_separates_independent_inputs_from_objects_with_same_run_stage1():
     import re
     raw = (Path(__file__).resolve().parents[1] / '.github/workflows/pcc1-package-parity.yml').read_text()
     def job(name):
@@ -871,7 +971,8 @@ def test_numpy_same_run_ci_consumes_only_scheduled_linux_stage1_and_keeps_origin
         return bodies[0]
     original = job('numpy-source-frontier')
     assert '    needs: validation-plan\n' in original
-    assert '--host-pcc-development --output-dir' in original
+    assert '--host-inputs-only --output-dir' in original
+    assert '--host-pcc-development' not in original
     assert '--stage1-private-config-bundle' not in original
     assert '--native-alloc-object' not in original
     consumer = job('numpy-private-config-frontier')
@@ -887,6 +988,7 @@ def test_numpy_same_run_ci_consumes_only_scheduled_linux_stage1_and_keeps_origin
     assert "stage1-native-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}" in consumer
     assert '--stage1-private-config-bundle' in consumer and 'run-id:' not in consumer
     assert '--native-alloc-object' in consumer
+    assert '--host-cxx-object' in consumer and '--host-inputs-only' not in consumer
     assert 'continue-on-error:' not in consumer and '--runtime-archive' not in consumer
     for name in ('pcc-ab-qualification', 'pcc-compile-ab'):
         assert 'numpy-private-config-frontier' not in job(name)
@@ -897,6 +999,7 @@ def test_numpy_same_run_ci_consumes_only_scheduled_linux_stage1_and_keeps_origin
 from tests.test_ci_stage1_bundle import product  # noqa: E402,F401
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('case', ['pass', 'wrong_run', 'wrong_attempt', 'wrong_source', 'runtime_drift', 'compiler_drift'])
 def test_numpy_same_run_real_archive_transport_rejects_stale_or_drifted_inputs(product, monkeypatch, case):
     from scripts import ci_validation_native_inputs as native

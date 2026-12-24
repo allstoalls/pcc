@@ -206,16 +206,16 @@ def test_physical_metadata_targets_stay_with_each_input_body(kind):
         assert struct.unpack_from("<Q", encoded, offset)[0] == text_address + expected_body_offset
 
 
-def test_weak_definition_cannot_be_local_data_or_undefined():
+def test_weak_definition_cannot_be_local_string_data_or_undefined():
     with pytest.raises(EncodeError, match="defined code symbol"):
         assemble_file(".section __TEXT,__text,regular,pure_instructions\n.weak_definition _missing\n_main:\nret")
     for section in [
         Section("__text", "__TEXT", b"\xc0\x03\x5f\xd6", flags=TEXT_SECTION_FLAGS,
                 symbols=(TextSymbol("_f", 0, external=False, weak_definition=True),)),
-        Section("__data", "__DATA", b"\0" * 8,
+        Section("__cstring", "__TEXT", b"\0" * 8,
                 symbols=(TextSymbol("_f", 0, weak_definition=True),)),
     ]:
-        with pytest.raises(NativeObjectError, match="external code or constant data symbol"):
+        with pytest.raises(NativeObjectError, match="external code or data symbol"):
             NativeObject.from_sections([section])
 
 

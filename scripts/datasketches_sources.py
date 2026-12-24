@@ -160,7 +160,7 @@ def load_project(key, directory=None):
         if entry.get("symlink"):
             if not path.is_symlink():
                 raise ValueError("pinned symbolic link was replaced: " + entry["path"])
-            data = str(path.readlink()).encode("utf-8")
+            data = path.readlink().as_posix().encode("utf-8")
             if symlink_target(entry["path"], data.decode("utf-8")) not in pinned:
                 raise ValueError("symbolic link leaves the pinned files: " + entry["path"])
         else:

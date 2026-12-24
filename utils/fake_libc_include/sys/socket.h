@@ -128,6 +128,19 @@ struct cmsghdr {
     int cmsg_level;
     int cmsg_type;
 };
+
+int socket(int family, int type, int protocol);
+int bind(int fd, const struct sockaddr *address, socklen_t length);
+int listen(int fd, int backlog);
+int accept(int fd, struct sockaddr *address, socklen_t *length);
+int connect(int fd, const struct sockaddr *address, socklen_t length);
+int shutdown(int fd, int how);
+int getsockname(int fd, struct sockaddr *address, socklen_t *length);
+int getpeername(int fd, struct sockaddr *address, socklen_t *length);
+int getsockopt(int fd, int level, int option, void *value, socklen_t *length);
+int setsockopt(int fd, int level, int option, const void *value, socklen_t length);
+ssize_t send(int fd, const void *data, size_t size, int flags);
+ssize_t recv(int fd, void *data, size_t size, int flags);
 #else
 struct sockaddr_storage {
     __uint8_t ss_len;

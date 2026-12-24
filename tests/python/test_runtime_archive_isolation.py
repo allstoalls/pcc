@@ -364,6 +364,7 @@ def test_invalid_production_runtime_without_makefile_fails_closed(
         pipeline._ensure_runtime(False)
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_auto_package_compile_propagates_explicit_runtime_archive(
     tmp_path: Path,
     monkeypatch,

@@ -49,17 +49,6 @@ INVALID = {
     "incomplete-base": ("struct B;template<int N> struct D:B{};", "cpp.incomplete-class"),
     "base-is-not-a-class": ("int B;template<int N> struct D:B{};", "cpp.invalid-base"),
 }
-GAPS = {
-    "base-member-in-member-body":
-        ("struct B{int x;};template<int N> struct D:B{int f(){return x;}};", "cpp.unsupported.class-templates"),
-    "base-member-hides-an-outer-name":
-        ("int x=3;struct B{int x;};template<int N> struct D:B{int f(){return x;}};",
-         "cpp.unsupported.class-templates"),
-    "base-member-through-this":
-        ("struct B{int x;};template<int N> struct D:B{int f(){return this->x;}};", "cpp.unsupported.class-templates"),
-    "base-mem-initializer": ("struct B{int x;B(int v){x=v;}};template<int N> struct D:B{D():B(N){}};",
-                             "cpp.unsupported.class-templates"),
-}
 
 
 def lower(source):
@@ -82,14 +71,6 @@ def test_specialization_record_leads_with_the_shared_base():
 @pytest.mark.parametrize("name", INVALID)
 def test_invalid_class_template_base_originals_are_ordinary_errors(name):
     source, code = INVALID[name]
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(source)
-    assert caught.value.code == code
-
-
-@pytest.mark.parametrize("name", GAPS)
-def test_unmodeled_class_template_bases_keep_an_explicit_capability_code(name):
-    source, code = GAPS[name]
     with pytest.raises(CppDiagnostic) as caught:
         lower(source)
     assert caught.value.code == code
@@ -124,11 +105,11 @@ def test_class_template_base_originals_execute_against_explicit_cpp17_reference(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS])
-def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = INVALID[name][0] if name in INVALID else GAPS[name][0]
+@pytest.mark.parametrize("name", INVALID)
+def test_explicit_reference_rejects_invalid_originals(name, tmp_path):
+    source = INVALID[name][0]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],
                             capture_output=True, timeout=30)
-    assert (result.returncode != 0) == (name in INVALID), result.stderr
+    assert result.returncode != 0, result.stderr

@@ -1,0 +1,94 @@
+// C++17 [iostream.objects]. The objects write through the C streams and are never destroyed.
+#ifndef _PCC_CXX_IOSTREAM
+#define _PCC_CXX_IOSTREAM
+
+#pragma GCC system_header
+
+#include <__pcc_static_storage.h>
+#include <__pcc_stdio_file.h>
+#include <istream>
+#include <ostream>
+extern "C" {
+extern FILE *stdin;
+extern FILE *stdout;
+extern FILE *stderr;
+int fflush(FILE *);
+int fgetc(FILE *);
+int fputc(int, FILE *);
+int ungetc(int, FILE *);
+size_t fread(void *__restrict, size_t, size_t, FILE *__restrict);
+size_t fwrite(const void *__restrict, size_t, size_t, FILE *__restrict);
+}
+
+namespace std {
+// The bytes of a C stream. A wide character is one of the "C" locale.
+template<class CharT>
+class __pcc_stdio_buffer : public basic_streambuf<CharT> {
+    typedef char_traits<CharT> __traits;
+    typedef typename __traits::int_type int_type;
+    FILE *__file;
+    int_type __last;
+
+protected:
+    int_type overflow(int_type __c) override {
+        if (__traits::eq_int_type(__c, __traits::eof())) return __traits::not_eof(__c);
+        const CharT __char = __traits::to_char_type(__c);
+        if (sizeof(CharT) != 1 && (__char < 0 || __char > 127)) return __traits::eof();
+        return ::fputc(static_cast<unsigned char>(__char), __file) == -1 ? __traits::eof() : __c;
+    }
+    streamsize xsputn(const CharT *__s, streamsize __n) override {
+        if constexpr (sizeof(CharT) == 1) return ::fwrite(__s, 1, __n, __file);
+        else return basic_streambuf<CharT>::xsputn(__s, __n);
+    }
+    int sync() override { return ::fflush(__file) == 0 ? 0 : -1; }
+    int_type underflow() override {
+        const int __c = ::fgetc(__file);
+        if (__c == -1) return __traits::eof();
+        ::ungetc(__c, __file);
+        return __traits::to_int_type(static_cast<CharT>(__c));
+    }
+    int_type uflow() override {
+        const int __c = ::fgetc(__file);
+        return __last = __c == -1 ? __traits::eof() : __traits::to_int_type(static_cast<CharT>(__c));
+    }
+    int_type pbackfail(int_type __c) override {
+        const int_type __back = __traits::eq_int_type(__c, __traits::eof()) ? __last : __c;
+        __last = __traits::eof();
+        if (__traits::eq_int_type(__back, __traits::eof())) return __traits::eof();
+        return ::ungetc(static_cast<unsigned char>(__traits::to_char_type(__back)), __file) == -1
+            ? __traits::eof() : __back;
+    }
+
+public:
+    explicit __pcc_stdio_buffer(FILE *__f) : __file(__f), __last(__traits::eof()) {}
+};
+
+// The four objects of a character type, made when the first unit that includes this header starts.
+template<class CharT> struct __pcc_standard_streams {
+    __pcc_stdio_buffer<CharT> __in_buffer;
+    __pcc_stdio_buffer<CharT> __out_buffer;
+    __pcc_stdio_buffer<CharT> __error_buffer;
+    basic_istream<CharT> __in;
+    basic_ostream<CharT> __out;
+    basic_ostream<CharT> __error;
+    basic_ostream<CharT> __log;
+
+    __pcc_standard_streams()
+        : __in_buffer(stdin), __out_buffer(stdout), __error_buffer(stderr),
+          __in(&__in_buffer), __out(&__out_buffer), __error(&__error_buffer), __log(&__error_buffer) {
+        __in.tie(&__out);
+        __error.tie(&__out);
+        __error.setf(ios_base::unitbuf);
+    }
+};
+
+static istream &cin = __pcc_permanent<__pcc_standard_streams<char> >().__in;
+static ostream &cout = __pcc_permanent<__pcc_standard_streams<char> >().__out;
+static ostream &cerr = __pcc_permanent<__pcc_standard_streams<char> >().__error;
+static ostream &clog = __pcc_permanent<__pcc_standard_streams<char> >().__log;
+static wistream &wcin = __pcc_permanent<__pcc_standard_streams<wchar_t> >().__in;
+static wostream &wcout = __pcc_permanent<__pcc_standard_streams<wchar_t> >().__out;
+static wostream &wcerr = __pcc_permanent<__pcc_standard_streams<wchar_t> >().__error;
+static wostream &wclog = __pcc_permanent<__pcc_standard_streams<wchar_t> >().__log;
+}
+#endif

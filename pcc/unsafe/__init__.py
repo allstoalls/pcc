@@ -72,6 +72,14 @@ def define_thread_local_i32(symbol: str, value: int) -> None:
     _trap("define_thread_local_i32")
 
 
+def define_thread_local_i64_block(symbol: str, count: int) -> None:
+    """Define ``count`` zeroed i64 words with native thread-local storage.
+
+    One ``global_addr`` finds them all: on Darwin every thread-local symbol
+    a function names is a call of the resolver."""
+    _trap("define_thread_local_i64_block")
+
+
 def define_global_i64_array(symbol: str, *values: int) -> None:
     _trap("define_global_i64_array")
 
@@ -614,6 +622,14 @@ def rename_file(source: Any, destination: Any) -> int:
     _trap("rename_file")
 
 
+def rename_new_file(source: Any, destination: Any) -> int:
+    """Rename a path on Windows unless the destination exists.
+
+    Returns zero or a negative errno; -38 on the other systems.
+    """
+    _trap("rename_new_file")
+
+
 def chmod_file(path: Any, mode: int) -> int:
     """Set POSIX permission bits on a path."""
     _trap("chmod_file")
@@ -1098,24 +1114,6 @@ def windows_real_path(path: Any, output: Any, capacity: int) -> Any:
 def windows_socket_poll_many(records: Any, count: int, timeout_ms: int) -> int:
     """Replace (fd, events) int64 pairs with (SOCKET, revents) in one wait."""
     _trap("windows_socket_poll_many")
-
-
-def windows_tempdir_create(path: Any, owner: Any) -> int:
-    """Atomically create a private directory and write its HANDLE to owner.
-
-    Return zero or negative errno; non-Windows targets return -ENOSYS.
-    """
-    _trap("windows_tempdir_create")
-
-
-def windows_tempdir_remove_owned(owner: Any) -> int:
-    """Remove only this HANDLE's tree; non-Windows targets return -ENOSYS."""
-    _trap("windows_tempdir_remove_owned")
-
-
-def windows_tempdir_close_owned(owner: Any) -> int:
-    """Release the owned HANDLE; non-Windows targets return -ENOSYS."""
-    _trap("windows_tempdir_close_owned")
 
 
 def directory_open(path: Any) -> Any:
@@ -1693,6 +1691,7 @@ __all__ = [
     "define_global_i64",
     "define_thread_local_ptr_null",
     "define_thread_local_i32",
+    "define_thread_local_i64_block",
     "define_global_i64_array",
     "define_global_struct_words",
     "define_global_ptr_to_global",
@@ -1789,6 +1788,7 @@ __all__ = [
     "open_file_flags",
     "mkdir_at",
     "rename_file",
+    "rename_new_file",
     "chmod_file",
     "utime_file",
     "symlink_file",
@@ -1867,7 +1867,6 @@ __all__ = [
     "atomic_clear",
     "windows_full_path", "windows_real_path",
     "windows_socket_poll_many",
-    "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
     "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
     "syscall6",
     "linux_set_thread_pointer",

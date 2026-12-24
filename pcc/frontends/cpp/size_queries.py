@@ -7,7 +7,7 @@ Dependent syntax is retained by the parser until concrete semantic replay.
 """
 from pcc.frontends.c.c_abi_layout import (
     CAbiScalarLayout, builtin_scalar_layout, c_size_type_name,
-    natural_record_layout, pointer_scalar_layout,
+    pointer_scalar_layout,
 )
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -51,35 +51,18 @@ def object_layout(dtype, types, coord):
     if is_class_type(plain):
         require_complete(plain, coord)
         # All admitted classes project to this natural record. Consecutive
-        # one-bit bool members share bytes as in the C projection. A polymorphic
-        # class's leading table pointer is its first field, as in
-        # ClassDefinition.c_declaration, which also adds the one-byte
-        # empty-class field matched by the minimum size.
-        fields = []
-        bits = 0
-        for member in plain.definition.members:
-            if getattr(member, "bool_bit_field", False):
-                if bits == 0:
-                    fields.append(CAbiScalarLayout(1, 1))
-                bits = (bits + 1) % 8
-            else:
-                bits = 0
-                fields.append(member_layout(member, types))
+        # one-bit bool members share bytes as in the C projection.
+        # ClassDefinition.c_declaration adds the one-byte empty-class field
+        # matched by the minimum size.
+        from pcc.frontends.cpp.base_layout import member_fields, record
         if plain.is_union:
             # [class.union]/2: every member starts at offset 0.
+            fields = member_fields(plain.definition, types)
             alignment = max([1] + [field.alignment for field in fields])
             size = max([1] + [field.size for field in fields])
             return _record_layout(plain, size, alignment)
-        from pcc.frontends.cpp.inheritance import base_specifier, is_empty_class
-        specifier = base_specifier(plain.definition)
-        if specifier is not None and not is_empty_class(specifier.dtype):
-            # inheritance.py admits only bases whose leading C field is exact.
-            fields.insert(0, object_layout(specifier.dtype, types, coord))
-        from pcc.frontends.cpp.virtual_functions import owns_vptr
-        if owns_vptr(plain.definition):
-            fields.insert(0, pointer_scalar_layout())
-        record = natural_record_layout(fields, minimum_size=1)
-        return _record_layout(plain, record.size, record.alignment)
+        laid_out = record(plain, types, coord)
+        return _record_layout(plain, laid_out.size, laid_out.alignment)
     if isinstance(plain, ArrayType):
         if plain.bound is None:
             raise CppDiagnostic("cpp.invalid-sizeof", "sizeof cannot apply to an array of unknown bound", coord)

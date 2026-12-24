@@ -552,6 +552,7 @@ def test_actual_marker_run_binds_admitted_paths_and_refuses_gaps(tmp_path, monke
     monkeypatch.setattr(gate, "summarize", lambda *a: {"status": "PASS_WITH_GAPS" if gaps else "PASS"})
     monkeypatch.setattr(os, "environ", dict(os.environ))
     os.environ.pop("PCC_TEST_COMPILER", None)
+    os.environ.pop("PCC_PLATFORM_TEST_COMPILER", None)
     args = SimpleNamespace(partition="bootstrap", marker="integration", in_place=True,
                            platform="macos-arm64", bundle=bundle,
                            research_source=None, out=tmp_path / "out")

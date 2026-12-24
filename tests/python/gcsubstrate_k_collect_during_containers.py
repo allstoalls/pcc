@@ -3,6 +3,8 @@
 Split from ``test_gc_threading_substrate.py``; collected only through
 that facade so pytest node ids stay stable.
 """
+import pytest
+
 from _gc_substrate_common import *  # noqa: F401,F403
 
 

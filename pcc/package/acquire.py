@@ -229,13 +229,16 @@ def _host_python_candidates(explicit: str | None) -> list[str]:
             candidates.append(candidate)
 
     add(sys.executable)
+    # A Windows program's file name carries one of these suffixes.
+    suffixes = os.environ.get("PATHEXT", ".EXE").lower().split(os.pathsep) if os.name == "nt" else [""]
     for directory in os.environ.get("PATH", "").split(os.pathsep):
         if not directory:
             continue
         for basename in ("python3", "python"):
-            candidate = str(Path(directory) / basename)
-            if Path(candidate).is_file():
-                add(candidate)
+            for suffix in suffixes:
+                candidate = str(Path(directory) / (basename + suffix))
+                if Path(candidate).is_file():
+                    add(candidate)
     return candidates
 
 

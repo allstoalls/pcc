@@ -131,6 +131,11 @@ int64_t pcc_platform_socket_peer_text(
 /* On an exact str this bit records a weak intern table entry. Remove it
  * before freeing the string. Image literals already live for the process. */
 #define PY_FLAG_STR_INTERNED 0x200000
+/* An exact str that py_str_append_local made; the next copy gets spare room. */
+#define PY_FLAG_STR_APPENDED 0x400000
+/* An exact str whose cp_len is the negated address of its character offsets
+ * (py_str_accessors.py). */
+#define PY_FLAG_STR_OFFSETS 0x800000
 /* Bit 21 on an exception object (PY_TYPE_EXC): its message slot owns the
  * whole args tuple, which holds two or more arguments. With no argument the
  * slot is NULL and with one it holds that argument, as py_exc_new leaves
@@ -700,7 +705,8 @@ typedef struct {
 typedef struct {
     PyObjectHeader h;
     int64_t byte_len;   /* UTF-8 bytes, not codepoints */
-    int64_t cp_len;     /* cached codepoint count, -1 = unset (lazy) */
+    int64_t cp_len;     /* cached codepoint count, -1 = unset (lazy), below
+                         * -1 = PY_FLAG_STR_OFFSETS */
     int64_t hash;       /* cached FNV-1a hash, -1 if not yet computed */
     char    data[];     /* UTF-8 bytes followed by NUL terminator */
 } PyStrObject;
@@ -927,7 +933,9 @@ typedef struct {
     void *capi_method;
     PyObject *capi_self;
     PyObject *capi_module;
-    PyObject *capi_weakreflist;
+    /* Static descriptor of the definition (py_code_object.CODE_*), or NULL;
+     * not an object: neither counted nor visited by the collector. */
+    const void *definition;
     void *capi_vectorcall;
     /* pcc-private native-function payload follows the public C-API prefix. */
     PyNativeFuncEntry entry;
@@ -956,10 +964,10 @@ typedef struct {
     int64_t state;
     int64_t done;
     PyObject *send_value;
-    /* The generator function's __qualname__, a static C string the
-     * compiler emits (outer.<locals>.gen); __name__ is its last dotted
-     * part. NULL when the creator named none. */
-    const char *qualname;
+    /* The static descriptor of the generator function's definition, which
+     * the compiler emits (py_code_object.py). NULL when the creator gave
+     * none. */
+    const void *code;
 } PyGenObject;
 
 typedef struct {

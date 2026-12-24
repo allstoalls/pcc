@@ -75,6 +75,9 @@ class SnapshotRuntime:
                        py_exc_new=lambda code, message: MemoryError(message) if code == 19 else pytest.fail(code),
                        py_raise_owned=self.raise_owned, cstr=lambda s: s,
                        PYOBJECTHEADER_FLAGS_OFFSET=12, PYOBJECTHEADER_REFCOUNT_OFFSET=0,
+                       # No object here is the weak reference inside a
+                       # ReferenceType instance or a proxy.
+                       _is_payload_weakref=lambda obj: 0,
                        PY_FLAG_GC_DEALLOCATING=524288, PY_FLAG_IMMORTAL=1)
         for name in ('load_i32', 'load_i64', 'load_ptr'):
             self.ns[name] = self.load

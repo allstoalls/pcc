@@ -134,6 +134,7 @@ from pcc.unsafe import (
     strlen,
 )
 
+py_class_special_thread_exit = extern("py_class_special_thread_exit", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -142,6 +143,9 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_annotations_missing = extern("py_annotations_missing", (c_ptr, c_ptr), c_ptr)
+py_annotations_name = extern("py_annotations_name", (c_ptr,), c_int64)
+py_annotations_store = extern("py_annotations_store", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exception_new_args = extern("py_exception_new_args", (c_ptr, c_ptr), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
@@ -165,6 +169,9 @@ py_class_annotate = extern("py_class_annotate", (c_ptr,), c_ptr)
 py_class_annotations = extern("py_class_annotations", (c_ptr,), c_ptr)
 py_class_annotations_key = extern("py_class_annotations_key", (c_ptr, c_int64), c_ptr)
 py_class_annotations_store = extern("py_class_annotations_store", (c_ptr, c_int64, c_ptr), c_int64)
+py_class_type_flags = extern("py_class_type_flags", (c_ptr,), c_int64)
+py_class_type_params = extern("py_class_type_params", (c_ptr,), c_ptr)
+pcc_builtin_attributes = extern("pcc_builtin_attributes", (c_ptr,), c_ptr)
 pcc_class_slot_member = extern("pcc_class_slot_member", (c_ptr, c_ptr), c_ptr)
 pcc_class_slot_kept = extern("pcc_class_slot_kept", (c_ptr, c_ptr), c_int64)
 pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
@@ -264,6 +271,7 @@ py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_dataclass_doc = extern("py_dataclass_doc", (c_ptr,), c_ptr)
+pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr), c_ptr)
 pcc_capi_new_checked = extern("pcc_capi_new_checked", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_cleanup_one_root_preserving_exception = extern(
     "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void,
@@ -2842,19 +2850,23 @@ def _class_vars(cls):
         members = pcc_class_builtin_namespace(index)
     elif ptr_eq(cls, _object_root()) != 0:
         members = pcc_class_object_namespace()
-    if ptr_is_null(members) != 0 and py_err_occurred() != 0:
+    if py_err_occurred() != 0:
         return null()
-    doc = _builtin_class_text(cls, 2)
-    if ptr_is_null(members) != 0 and ptr_is_null(doc) != 0:
-        if py_err_occurred() != 0:
-            return null()
-        py_incref(attrs)
-        return attrs
-    merged = py_dict_new()
-    if ptr_is_null(merged) == 0:
-        if ptr_is_null(members) == 0:
+    descriptors = pcc_builtin_attributes(cls)
+    if py_err_occurred() != 0:
+        return null()
+    own = _public_members(attrs)
+    merged = own
+    if ptr_is_null(members) == 0 and ptr_is_null(own) == 0:
+        merged = py_dict_new()
+        if ptr_is_null(merged) == 0:
             py_dict_update(merged, members)
-        py_dict_update(merged, attrs)
+            py_dict_update(merged, own)
+        py_decref(own)
+    doc = _builtin_class_text(cls, 2)
+    if ptr_is_null(merged) == 0:
+        if ptr_is_null(descriptors) == 0:
+            py_dict_update(merged, descriptors)
         if ptr_is_null(doc) == 0:
             key = py_str_new(cstr("__doc__"), 7)
             py_dict_set(merged, key, doc)
@@ -2941,6 +2953,8 @@ def _class_attr_lookup_in_mro(cls, name):
         return null()
     if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
         return _generated_doc(pcc_gc_load_ptr(cls, ptr_add(mro, (i - 1) * 8)), found)
+    if _strs_eq(name, cstr("__dataclass_fields__")) != 0:
+        return pcc_dataclass_fields(cls, found)
     return found
 
 
@@ -4177,6 +4191,11 @@ def _class_getattr_found(cls, name):
             return py_class_annotations(cls)
         if _strs_eq(name, cstr("__annotate__")) != 0:
             return py_class_annotate(cls)
+    if load_i8(name, 0) == 95 and load_i8(name, 1) == 95:
+        if _strs_eq(name, cstr("__type_params__")) != 0:
+            return py_class_type_params(cls)
+        if _strs_eq(name, cstr("__flags__")) != 0:
+            return py_int_from_i64(py_class_type_flags(cls))
     if _strs_eq(name, cstr("__new__")) != 0:
         value = _class_new_lookup(cls)
     else:
@@ -4185,6 +4204,11 @@ def _class_getattr_found(cls, name):
             if part != 0:
                 value = _builtin_class_text(cls, part)
                 if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+                    return value
+                if part == 1:
+                    # Not the member of the class's instances.
+                    value = global_load_ptr("py_None")
+                    py_incref(value)
                     return value
         value = _class_attr_lookup_in_mro(cls, name)
     if py_err_occurred() != 0:
@@ -5341,6 +5365,18 @@ _FIELD_SITE_ENTRIES = 16384
 _FIELD_SITE_ENTRY_SIZE = 24
 
 
+@c_abi_export("py_class_thread_exit")
+def py_class_thread_exit() -> None:
+    """Free the attribute tables of a thread that ends."""
+    free(global_load_ptr("py_attr_resolution_table"))
+    global_store_ptr("py_attr_resolution_table", null())
+    free(global_load_ptr("py_attr_no_getattribute_table"))
+    global_store_ptr("py_attr_no_getattribute_table", null())
+    free(global_load_ptr("py_field_site_table"))
+    global_store_ptr("py_field_site_table", null())
+    py_class_special_thread_exit()
+
+
 def _field_site_slot(table, cls, name):
     slot: int = (
         (ptr_to_int(cls) >> 4) ^ ptr_to_int(name)
@@ -6369,7 +6405,10 @@ def _same_instance_layout(old, new) -> int:
             or _instance_storage_slot_count(old) != count + 1):
         return 0
     difference: int = load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) ^ load_i32(new, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (difference & (PY_FLAG_CLASS_SLOTS_ONLY | _SLOT_FIELDS_CLASS_FLAG)) != 0:
+    if (difference & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+        return 0
+    if ((load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) == 0
+            and (difference & _SLOT_FIELDS_CLASS_FLAG) != 0):
         return 0
     left = load_ptr(old, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
     right = load_ptr(new, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
@@ -6494,6 +6533,8 @@ def py_instance_setattr(inst, name, value) -> int:
     dyn = _instance_dynamic_dict(inst, 1)
     if ptr_is_null(dyn) != 0:
         return -1
+    if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0 and py_annotations_name(name) != 0:
+        return py_annotations_store(dyn, name, value, 0)
     key = py_str_new(name, strlen(name))
     py_dict_set(dyn, key, value)
     py_decref(key)
@@ -6539,6 +6580,8 @@ def py_instance_delattr(inst, name) -> int:
     dyn = _instance_dynamic_dict(inst, 0)
     if ptr_is_null(dyn) != 0:
         return -1
+    if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0 and py_annotations_name(name) != 0:
+        return py_annotations_store(dyn, name, null(), 0)
     key = py_str_new(name, strlen(name))
     rc: int = py_dict_del(dyn, key)
     py_decref(key)
@@ -6833,6 +6876,9 @@ def _module_getattr(module, name):
 
     NULL without an exception when its namespace has no such function. The
     function belongs to the namespace, so it does not receive the module."""
+    if py_annotations_name(name) != 0:
+        cls = pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET))
+        return py_annotations_missing(_instance_dict_of(module, cls), name)
     borrowed = stack_alloc(C_POINTER_SIZE)
     store_ptr(borrowed, 0, module)
     pcc_gc_frame_enter(global_addr("pcc_module_getattr_borrowed_map"), borrowed)

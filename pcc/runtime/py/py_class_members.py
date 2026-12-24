@@ -61,7 +61,6 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
-    PY_TYPE_FROZENSET,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -1701,7 +1700,7 @@ def py_obj_sizeof(o) -> int:
         return PYLISTOBJECT_SIZE + load_i64(o, PYLISTOBJECT_CAPACITY_OFFSET) * C_POINTER_SIZE
     if tag == PY_TYPE_TUPLE:
         return PYTUPLEOBJECT_SIZE + load_i64(o, PYTUPLEOBJECT_LEN_OFFSET) * C_POINTER_SIZE
-    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET or tag == PY_TYPE_FROZENSET:
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
         # An index word and an entry for each place of the table.
         return PYDICTOBJECT_SIZE + load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) * (DICTENTRY_SIZE + 8)
     size: int = PYINSTANCEOBJECT_SIZE
@@ -2227,7 +2226,7 @@ def _builtin_namespace_names(index: int):
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     if index == 12:
         return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
-    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
+    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __hash__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
 
 
 @c_abi_export("pcc_class_builtin_namespace_slot")
@@ -2327,7 +2326,30 @@ def py_member_owner_class(function):
             py_decref(held)
         index = index + 1
     py_decref(key)
+    if ptr_is_null(owner) != 0 and _type_method_name(text) != 0:
+        return global_load_ptr("pcc_type_cls_type")
     return owner
+
+
+@c_abi_export("pcc_class_owns_function")
+def pcc_class_owns_function(cls, function) -> int:
+    """Whether the namespace of builtin class ``cls`` has ``function`` under
+    its own name."""
+    attrs = null()
+    if ptr_is_null(cls) == 0:
+        attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    text = load_ptr(function, 72)
+    key = py_str_new(text, strlen(text))
+    if ptr_is_null(key) != 0:
+        return 0
+    held = py_dict_get(attrs, key)
+    same: int = ptr_eq(held, function)
+    if ptr_is_null(held) == 0:
+        py_decref(held)
+    py_decref(key)
+    return same
 
 
 def _namespace_class(index: int):
@@ -3313,6 +3335,9 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("__iter__"), py_func_new_bound(_dict_iter_entry, captures, cstr("__iter__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__reversed__"), py_func_new_bound(_dict_reversed_entry, captures, cstr("__reversed__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_dict_repr_entry, captures, cstr("__repr__"), null()), 0)
+            unhashable = global_load_ptr("py_None")
+            py_incref(unhashable)
+            status = status | _object_namespace_add(namespace, cstr("__hash__"), unhashable, 0)
             status = status | _object_namespace_add(namespace, cstr("__eq__"), py_func_new_bound(_dict_eq_entry, captures, cstr("__eq__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__ne__"), py_func_new_bound(_dict_ne_entry, captures, cstr("__ne__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__lt__"), py_func_new_bound(_dict_lt_entry, captures, cstr("__lt__"), null()), 0)

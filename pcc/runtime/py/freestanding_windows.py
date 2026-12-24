@@ -29,7 +29,6 @@ VirtualAlloc = extern("VirtualAlloc", (c_ptr, c_int64, c_int, c_int), c_ptr)
 VirtualFree = extern("VirtualFree", (c_ptr, c_int64, c_int), c_int)
 GetLastError = extern("GetLastError", (), c_int)
 FormatMessageW = extern("FormatMessageW", (c_int, c_ptr, c_int, c_int, c_ptr, c_int, c_ptr), c_int)
-GetConsoleMode = extern("GetConsoleMode", (c_ptr, c_ptr), c_int)
 GetConsoleScreenBufferInfo = extern("GetConsoleScreenBufferInfo", (c_ptr, c_ptr), c_int)
 BCryptGenRandom = extern("BCryptGenRandom", (c_ptr, c_ptr, c_int, c_int), c_int)
 platform_abort = extern("pcc_platform_abort", (), c_void)
@@ -41,6 +40,10 @@ CloseHandle = extern("CloseHandle", (c_ptr,), c_int)
 closesocket = extern("closesocket", (c_int64,), c_int)
 SetHandleInformation = extern("SetHandleInformation", (c_ptr, c_int, c_int), c_int)
 GetFileType = extern("GetFileType", (c_ptr,), c_int)
+CreatePipe = extern("CreatePipe", (c_ptr, c_ptr, c_ptr, c_int), c_int)
+SetNamedPipeHandleState = extern("SetNamedPipeHandleState", (c_ptr, c_ptr, c_ptr, c_ptr), c_int)
+GetCurrentProcess = extern("GetCurrentProcess", (), c_ptr)
+DuplicateHandle = extern("DuplicateHandle", (c_ptr, c_ptr, c_ptr, c_ptr, c_int, c_int, c_int), c_int)
 PeekNamedPipe = extern("PeekNamedPipe", (c_ptr, c_ptr, c_int, c_ptr, c_ptr, c_ptr), c_int)
 GetTickCount64 = extern("GetTickCount64", (), c_int64)
 GetProcessTimes = extern("GetProcessTimes", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int)
@@ -57,6 +60,10 @@ GetFileAttributesW = extern("GetFileAttributesW", (c_ptr,), c_int)
 SetFileAttributesW = extern("SetFileAttributesW", (c_ptr, c_int), c_int)
 GetFileAttributesExW = extern("GetFileAttributesExW", (c_ptr, c_int, c_ptr), c_int)
 MoveFileExW = extern("MoveFileExW", (c_ptr, c_ptr, c_int), c_int)
+NtSetInformationFile = extern("NtSetInformationFile", (c_ptr, c_ptr, c_ptr, c_int, c_int), c_int)
+RtlNtStatusToDosError = extern("RtlNtStatusToDosError", (c_int,), c_int)
+component_valid = extern("pcc_win_tempdir_component_valid", (c_ptr, c_int64), c_int64)
+dos_leaf_valid = extern("pcc_win_tempdir_dos_leaf_valid", (c_ptr, c_int64), c_int64)
 CreateSymbolicLinkW = extern("CreateSymbolicLinkW", (c_ptr, c_ptr, c_int), c_int)
 CreateDirectoryW = extern("CreateDirectoryW", (c_ptr, c_ptr), c_int)
 ConvertStringSecurityDescriptorToSecurityDescriptorW = extern(
@@ -66,6 +73,7 @@ RemoveDirectoryW = extern("RemoveDirectoryW", (c_ptr,), c_int)
 DeleteFileW = extern("DeleteFileW", (c_ptr,), c_int)
 GetCurrentDirectoryW = extern("GetCurrentDirectoryW", (c_int, c_ptr), c_int)
 SetCurrentDirectoryW = extern("SetCurrentDirectoryW", (c_ptr,), c_int)
+ReOpenFile = extern("ReOpenFile", (c_ptr, c_int, c_int, c_int), c_ptr)
 SetFileInformationByHandle = extern("SetFileInformationByHandle", (c_ptr, c_int, c_ptr, c_int), c_int)
 MultiByteToWideChar = extern("MultiByteToWideChar", (c_int, c_int, c_ptr, c_int, c_ptr, c_int), c_int)
 WideCharToMultiByte = extern("WideCharToMultiByte", (c_int, c_int, c_ptr, c_int, c_ptr, c_int, c_ptr, c_ptr), c_int)
@@ -113,9 +121,9 @@ def error_code(value: i64) -> i64:
         return -12
     if value == 80 or value == 183:
         return -17
-    if value == 87:
+    if value == 87 or value == 123:
         return -22
-    if value == 109:
+    if value == 109 or value == 232:
         return -32
     if value == 112:
         return -28
@@ -419,6 +427,78 @@ def open_file(path: c_ptr, access_mode: i64, disposition: i64) -> i64:
     return status
 
 
+@c_abi_export("pcc_win_open_file_flags")
+def open_file_flags(path: c_ptr, flags: i64, permissions: i64, directory: i64) -> i64:
+    """Open a path with the C runtime's ``_O_`` flags, as ``_open`` does.
+
+    Every descriptor here is binary and not inheritable, whether or not the
+    flags say so. ``directory`` serves the systems that have openat.
+    """
+    mode: i64 = flags & 3
+    if mode == 3:
+        return -22
+    wide = utf16(path)
+    if ptr_is_null(wide):
+        return -22
+    access: i64 = 2147483648
+    if mode == 1:
+        access = 1073741824
+    elif mode == 2:
+        access = 3221225472
+    if mode != 0 and flags & 8:  # _O_APPEND
+        access = 4 if mode == 1 else 2147483652
+    create: i64 = 3
+    if flags & 256:  # _O_CREAT, then _O_EXCL or _O_TRUNC
+        create = 4
+        if flags & 1024:
+            create = 1
+        elif flags & 512:
+            create = 2
+    elif flags & 512:
+        create = 5
+    attributes: i64 = 128
+    if flags & 256 and not permissions & 128:
+        attributes = 1  # No write permission for the owner: a read-only file.
+    if flags & 64:  # _O_TEMPORARY: DELETE, FILE_FLAG_DELETE_ON_CLOSE
+        access = access | 65536
+        attributes = attributes | 67108864
+    if flags & 4096:  # _O_SHORT_LIVED
+        attributes = attributes | 256
+    if flags & 32:  # _O_SEQUENTIAL
+        attributes = attributes | 134217728
+    elif flags & 16:  # _O_RANDOM
+        attributes = attributes | 268435456
+    file = CreateFileW(wide, access, 7, null(), create, attributes, null())
+    status: i64 = ptr_to_int(file)
+    if status == -1:
+        status = error()
+    else:
+        status = fd_register(file)
+        if status >= 0:
+            fd_control(status, 4, mode)
+    free(wide)
+    return status
+
+
+@c_abi_export("pcc_win_open_pipe")
+def open_pipe(descriptors: c_ptr) -> i64:
+    ends = stack_alloc(16)
+    if CreatePipe(ends, ptr_add(ends, 8), null(), 0) == 0:
+        return error()
+    reader: i64 = fd_register(load_ptr(ends, 0))
+    if reader < 0:
+        CloseHandle(load_ptr(ends, 8))
+        return reader
+    writer: i64 = fd_register(load_ptr(ends, 8))
+    if writer < 0:
+        close(reader)
+        return writer
+    fd_control(writer, 4, 1)
+    store_i32(descriptors, 0, reader)
+    store_i32(descriptors, 4, writer)
+    return 0
+
+
 @c_abi_export("pcc_win_open_readonly")
 def open_readonly(path: c_ptr) -> i64:
     return open_file(path, 0, 0)
@@ -438,9 +518,24 @@ def truncate_file(fd: i64, length: i64) -> i64:
     # FileEndOfFileInfo leaves the file position alone, as ftruncate does.
     end = stack_alloc(8)
     store_i64(end, 0, length)
-    if SetFileInformationByHandle(handle(fd), 6, end, 8) == 0:
+    file = handle(fd)
+    if SetFileInformationByHandle(file, 6, end, 8) != 0:
+        return 0
+    status: i64 = error()
+    # A handle opened to append may write but not set the size: writing no
+    # bytes tells it from one that is only read. Set the size through a second
+    # handle of the same file, opened with FILE_WRITE_DATA.
+    written = stack_alloc(8)
+    if status != -13 or WriteFile(file, end, 0, written, null()) == 0:
+        return status
+    writable = ReOpenFile(file, 2, 7, 0)
+    if ptr_to_int(writable) == -1:
         return error()
-    return 0
+    status = 0
+    if SetFileInformationByHandle(writable, 6, end, 8) == 0:
+        status = error()
+    CloseHandle(writable)
+    return status
 
 
 @c_abi_export("pcc_win_getpid")
@@ -551,16 +646,88 @@ def unlinkat(path: c_ptr, directory: i64) -> i64:
     return status
 
 
-@c_abi_export("pcc_win_rename_file")
-def rename_file(source: c_ptr, destination: c_ptr) -> i64:
+@c_abi_export("pcc_win_rename_within_directory")
+def rename_within_directory(source: c_ptr, destination: c_ptr, replace: i64, refused: i64) -> i64:
+    """Rename a file to another name in its directory, or return ``refused``.
+
+    For a whole destination path Windows opens the destination's directory,
+    which it cannot while a TemporaryDirectory holds that directory with the
+    right to delete it. The new name alone needs no second open.
+    """
+    index: i64 = 0
+    leaf: i64 = 0
+    while load_i8(destination, index) != 0 or load_i8(destination, index + 1) != 0:
+        unit: i64 = load_i8(destination, index)
+        if load_i8(destination, index + 1) == 0 and (unit == 92 or unit == 47 or unit == 58):
+            leaf = index + 2
+        index = index + 2
+    length: i64 = index - leaf
+    name = ptr_add(destination, leaf)
+    if not component_valid(name, length) or not dos_leaf_valid(name, length):
+        return refused
+    index = 0
+    while index < leaf:
+        if load_i8(source, index) != load_i8(destination, index):
+            return refused
+        index = index + 1
+    while load_i8(source, index) != 0 or load_i8(source, index + 1) != 0:
+        unit: i64 = load_i8(source, index)
+        if load_i8(source, index + 1) == 0 and (unit == 92 or unit == 47 or unit == 58):
+            return refused
+        index = index + 2
+    # FILE_RENAME_INFORMATION: ReplaceIfExists@0, RootDirectory@8, name
+    # bytes@16, name@20. No root and no separator: the same directory.
+    information = calloc(1, 24 + length)
+    if ptr_is_null(information):
+        return -12
+    store_i8(information, 0, replace)
+    store_i32(information, 16, length)
+    index = 0
+    while index < length:
+        store_i8(information, 20 + index, load_i8(name, index))
+        index = index + 1
+    # DELETE | SYNCHRONIZE; all share modes; OPEN_EXISTING; BACKUP_SEMANTICS |
+    # OPEN_REPARSE_POINT, so that directories and links are renamed themselves.
+    handle = CreateFileW(source, 1114112, 7, null(), 3, 35651584, null())
+    status: i64 = refused
+    if ptr_to_int(handle) != -1:
+        io_status = stack_alloc(16)
+        native_status: i64 = NtSetInformationFile(handle, io_status, information, 24 + length, 10)
+        status = 0
+        if native_status != 0:
+            code: i64 = RtlNtStatusToDosError(native_status)
+            status = error_code(code)
+        CloseHandle(handle)
+    free(information)
+    return status
+
+
+@c_abi_export("pcc_win_rename_path")
+def rename_path(source: c_ptr, destination: c_ptr, replace: i64) -> i64:
     a = utf16(source)
     b = utf16(destination)
     status: i64 = -22
     if not ptr_is_null(a) and not ptr_is_null(b):
-        status = 0 if MoveFileExW(a, b, 1) else error()
+        status = 0
+        if not MoveFileExW(a, b, replace):  # MOVEFILE_REPLACE_EXISTING is 1.
+            code: i64 = GetLastError()
+            status = error_code(code)
+            if code == 32:  # ERROR_SHARING_VIOLATION
+                status = rename_within_directory(a, b, replace, status)
     free(a)
     free(b)
     return status
+
+
+@c_abi_export("pcc_win_rename_file")
+def rename_file(source: c_ptr, destination: c_ptr) -> i64:
+    return rename_path(source, destination, 1)
+
+
+@c_abi_export("pcc_win_rename_new_file")
+def rename_new_file(source: c_ptr, destination: c_ptr) -> i64:
+    """Rename a path unless the destination exists, as os.rename does here."""
+    return rename_path(source, destination, 0)
 
 
 @c_abi_export("pcc_win_chmod_file")
@@ -1031,8 +1198,30 @@ def descriptor_field(fd: i64, offset: i64) -> i64:
     return result
 
 
+@c_abi_export("pcc_windows_descriptor_duplicate")
+def descriptor_duplicate(fd: i64) -> i64:
+    if fd > 2 and descriptor_field(fd, 24) != 0:
+        return -9  # Not open, or a socket, which has no C runtime descriptor.
+    source = handle(fd)
+    if ptr_is_null(source) or ptr_to_int(source) == -1:
+        return -9
+    owner = GetCurrentProcess()
+    copy = stack_alloc(8)
+    if DuplicateHandle(owner, source, owner, copy, 0, 0, 2) == 0:
+        return error()
+    flags: i64 = fd_control(fd, 3, 0)
+    result: i64 = fd_register(load_ptr(copy, 0))
+    if result >= 0 and flags > 0:
+        fd_control(result, 4, flags)
+    return result
+
+
 @c_abi_export("pcc_win_fd_control")
 def fd_control(fd: i64, command: i64, value: i64) -> i64:
+    if command == 1030:  # F_DUPFD_CLOEXEC
+        return descriptor_duplicate(fd)
+    if command == 3 and fd >= 0 and fd <= 2:
+        return 0 if fd == 0 else 1
     if command == 1 or command == 3:
         field_offset: i64 = 32
         if command == 1:
@@ -1047,6 +1236,11 @@ def fd_control(fd: i64, command: i64, value: i64) -> i64:
         status: i64 = socket_nonblocking(fd, 1 if value & 2048 else 0)
         if status < 0:
             return status
+    elif command == 4 and GetFileType(handle(fd)) == 3:
+        state = stack_alloc(8)
+        store_i64(state, 0, 1 if value & 2048 else 0)  # PIPE_NOWAIT
+        if SetNamedPipeHandleState(handle(fd), state, null(), null()) == 0:
+            return error()
     if command == 2:
         if SetHandleInformation(handle(fd), 1, 0 if value & 1 else 1) == 0:
             return error()
@@ -1186,8 +1380,9 @@ def mkdir_c(path: c_ptr, mode: i64) -> i64:
 
 @c_abi_export("isatty")
 def isatty(fd: i64) -> i64:
-    mode = stack_alloc(4)
-    if GetConsoleMode(handle(fd), mode):
+    # Every character device, as _isatty of the C runtime and os.isatty say:
+    # the console and NUL.
+    if GetFileType(handle(fd)) == 2:
         return 1
     return 0
 
@@ -1197,7 +1392,7 @@ def terminal_window_size(fd: i64, buffer: c_ptr) -> i64:
     """The console window as struct winsize (rows, columns, two zeros)."""
     information = stack_alloc(32)
     if not GetConsoleScreenBufferInfo(handle(fd), information):
-        return -25
+        return error()
     # CONSOLE_SCREEN_BUFFER_INFO.srWindow: left, top, right, bottom.
     left_top: i64 = load_i32(information, 10)
     right_bottom: i64 = load_i32(information, 14)

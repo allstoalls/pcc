@@ -7,7 +7,7 @@ owns the member templates of a class template specialization, whose own
 parameters are already declared as its arguments, and those of another class
 with a form that the other lane has no rules for: `constexpr`, default
 arguments, a parameter of enumeration, pointer or dependent type, a reference
-result, a signature with `typename` or an alias template, and the bodies that
+result, a signature with `typename`, an alias template or a pointer to a function, and the bodies that
 retained_templates.py lists. Declarations, overloads and calls stay with the
 other modules.
 
@@ -16,21 +16,27 @@ parameters declared between the class and the function parameters. One that no
 call instantiates is not checked ([temp.res]/8). A definition outside the class
 belongs here only if the template has a pack (parameter_packs.py).
 """
-from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.deduced_results import bind_template
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 
 
 def ahead(parser, definition, parameters):
-    """Whether the in-class definition of a member template ahead is of this lane."""
+    """Whether the in-class definition of a member template ahead is of this lane.
+
+    In a specialization, so is a declaration, which a later definition completes (outside_members.py).
+    """
     from pcc.frontends.cpp.function_arguments import lane_parameter
     from pcc.frontends.cpp.retained_templates import _signature_ahead, body_ahead
     from pcc.frontends.cpp.template_defaults import has_default
     index, specifiers = _signature_ahead(parser, parameters)
-    if specifiers is None or parser.cursor.tokens[index].value != "{":
+    instantiated = getattr(definition.dtype, "instantiation", None) is not None
+    if specifiers is None or parser.cursor.tokens[index].value != "{" and not (
+            instantiated and parser.cursor.tokens[index].value == ";"):
         return False
-    return (getattr(definition.dtype, "instantiation", None) is not None
-            or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept"})
+    return (instantiated
+            or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
+                                  "class object", "class result", "callback"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 
@@ -46,23 +52,30 @@ def retain(parser, definition, symbol, parameter_symbols, outside=False):
 def retain_tokens(parser, definition, symbol, parameter_symbols, tokens):
     from pcc.frontends.cpp.retained_templates import declare
     instantiation = getattr(definition.dtype, "instantiation", None)
-    symbol.definition_serial = (retained_serial(definition.scope) if instantiation is None
+    symbol.definition_serial = (parser.kept_definition.serial if parser.kept_definition is not None
+                                else retained_serial(definition.scope) if instantiation is None
                                 else instantiation.pattern.definition_serial)
     symbol.parameter_symbols, symbol.class_definition = parameter_symbols, definition
     symbol.definition_scope = definition.scope
     declare(parser, symbol)
     symbol.retained_body = tuple(tokens)
+    bind_template(parser, symbol)
 
 
 def instantiate_body(parser, instance, request_coord):
+    if instance.bound_definition is not None:
+        return instance.bound_definition
     from pcc.frontends.cpp.class_template_members import has_tu_local_type
     from pcc.frontends.cpp.member_template_instances import concrete_type
     from pcc.frontends.cpp.members import object_pointer_type
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
     origin, arguments = instance.template_origin, instance.template_arguments
-    if not instance.internal_linkage and has_tu_local_type(
-            arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
-            + (instance.dtype,) + instance.parameters):
+    types = (arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
+             + (instance.dtype,) + instance.parameters)
+    if not instance.internal_linkage and has_tu_local_type(types):
+        # No other unit can name this specialization. A local class has no unique name even here.
+        instance.internal_linkage = True
+    if has_tu_local_type(types, unnamed_namespaces=False):
         raise CppDiagnostic("cpp.unsupported.class-linkage",
                             "template arguments with internal or no linkage are not implemented", request_coord)
     scope = parameter_scope(origin.class_definition.scope, origin.template_parameters, arguments)

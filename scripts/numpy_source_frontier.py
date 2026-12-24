@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """CI-only original NumPy C/C++ source frontier, never wheel/import acceptance.
 
-The host-PCC lane compiles two complete unchanged upstream translation units,
-including their original headers. It is intentionally independent of native
-pcc1 readiness. Public configuration, explicit admitted-runtime private
-configuration and original stock template/API generation are bounded
-development proofs, not language or whole-project coverage. No typedef extraction, source rewriting, host cc or C++ stdlib is used.
-With an admitted same-run Linux Stage1, the native object check compiles the
-original alloc.c against the same headers. Meson, linking and import are separate.
+The independent input check proves stock public config, API and template
+outputs without a private runtime. The same-run Linux Stage1 check uses its
+admitted runtime for private configuration, both unchanged host-PCC source
+objects, and native pcc1's alloc.c. Meson, linking and import are separate.
+The original host development command remains available for raw diagnostics.
 """
 from __future__ import annotations
 
@@ -287,7 +285,23 @@ def verify_headers(header_hashes):
             raise ValueError("compiler changed generated NumPy header: " + str(path))
 
 
-def attempt_host_units(root, manifest, out, report, *, runtime_archive=None, languages=None):
+def host_input_facts(out, output_hashes):
+    """Bind only the independent job's own, complete runtime-free artifacts."""
+    from scripts.numpy_source_api import OUTPUTS
+
+    expected = {out / "public-config/_numpyconfig.h", out / "stock-templates/templ_common.h",
+                *(out / "multiarray-api" / name for name in OUTPUTS)}
+    if (set(output_hashes) != expected or any(
+            path.resolve() != path or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024**2
+            for path in expected)):
+        raise ValueError("independent NumPy generated input inventory differs")
+    verify_headers(output_hashes)
+    return {"status": "PASS", "scope": "STOCK_PUBLIC_CONFIG_API_TEMPLATE_AND_TU_INPUTS",
+            "production_qualified": False,
+            "outputs_sha256": {path.relative_to(out).as_posix(): sha for path, sha in output_hashes.items()}}
+
+
+def attempt_host_units(root, manifest, out, report, *, runtime_archive=None, languages=None, inputs_only=False):
     from pcc.package.build_exec import (
         _materialize_pcc_capi_include,
         _pcc_runtime_include_dir,
@@ -363,6 +377,13 @@ def attempt_host_units(root, manifest, out, report, *, runtime_archive=None, lan
     for directory, proof in ((api, api_report), (private, private_report), (templates, template_report)):
         if directory is not None:
             header_hashes.update((directory / name, sha) for name, sha in proof["generated_sha256"].items())
+    if inputs_only:
+        # Each producer returns a directory only after its own original-source
+        # and artifact checks. Do not turn a failed generator into a green job.
+        for directory, proof, label in ((generated, config_report, "public config"),
+                                        (api, api_report, "stock API"), (templates, template_report, "stock template")):
+            if directory is None:
+                raise ValueError(f"{label} prerequisite failed: {proof.get('reason', 'not generated')}")
     for language, relative in manifest["translation_units"].items():
         if languages is not None and language not in languages:
             continue
@@ -382,10 +403,15 @@ def attempt_host_units(root, manifest, out, report, *, runtime_archive=None, lan
         if templates is not None:
             row["stock_template_sha256"] = template_report["generated_sha256"]
         row["stock_compile_flags"] = list(stock_tu_cpp_args(source, manifest, language, relative))
+        report["host_pcc_development"].append(row)
+        if inputs_only:
+            if row["sha256"] != manifest["sha256"][relative]:
+                raise ValueError("original NumPy TU differs: " + relative)
+            row["reason"] = "object compilation belongs to the same-run private-config job"
+            continue
         row["command"] = compile_command(unit, output, includes, interpreter=sys.executable,
                                          cpp_args=row["stock_compile_flags"])
         row["log"] = str(out / (language + ".log"))
-        report["host_pcc_development"].append(row)
         try:
             row["process"] = run(
                 row["command"], cwd=root, env=env, log_path=Path(row["log"]),
@@ -409,22 +435,23 @@ def attempt_host_units(root, manifest, out, report, *, runtime_archive=None, lan
     return includes, header_hashes
 
 
-def alloc_object_facts(data):
+def object_facts(data, language="c"):
     from pcc.backend.elf_x86_64 import EM_X86_64, STT_FUNC, parse_relocatable
 
     obj = parse_relocatable(data)
     functions = [symbol for symbol in obj.symbols if symbol.type == STT_FUNC and
                  0 < symbol.section_index <= len(obj.sections) and symbol.size > 0]
-    if obj.machine != EM_X86_64 or not {"PyDataMem_NEW", "PyDataMem_FREE"}.issubset(
-            symbol.name for symbol in functions):
-        raise ValueError("private config prerequisite alloc.c ELF definitions differ")
+    required = {"c": {"PyDataMem_NEW", "PyDataMem_FREE"},
+                "cxx": {"npy_half_to_float", "npy_half_to_double"}}[language]
+    if obj.machine != EM_X86_64 or not required.issubset(symbol.name for symbol in functions):
+        raise ValueError(f"private config prerequisite {language} ELF definitions differ")
     return {"object_sha256": hashlib.sha256(data).hexdigest(), "object_bytes": len(data),
             "elf_machine": obj.machine, "defined_functions": len(functions),
             "relocations": sum(len(section.relocations) for section in obj.sections)}
 
 
-def private_config_prerequisite(out, manifest, report, state):
-    """Bound success to emitted stock private headers and the original C object.
+def private_config_prerequisite(out, manifest, report, state, *, language="c"):
+    """Bound success to emitted stock private headers and one original object.
 
     The private producer already validates its Meson probes, stock renderers,
     and source/runtime identities. Independently bind its published bytes and
@@ -457,21 +484,23 @@ def private_config_prerequisite(out, manifest, report, state):
         bound_file(out / "private-config" / name, expected, max_bytes=1024 * 1024)
     bound_file(out / "private-config-proofs/probes/receipt.json", private.get("receipt_sha256"),
                max_bytes=1024 * 1024)
-    rows = report["host_pcc_development"]
-    require(len(rows) == 1 and rows[0].get("language") == "c", "private config requires exactly the original C TU")
+    rows = [row for row in report["host_pcc_development"] if row.get("language") == language]
+    require(len(rows) == 1, f"private config requires exactly one original {language} TU")
     row = rows[0]
-    relative = manifest["translation_units"]["c"]
+    relative = manifest["translation_units"][language]
     require(row.get("source") == relative and row.get("sha256") == manifest["sha256"][relative] and
             row.get("source_unchanged") is True and row.get("status") == "OBJECT_EMITTED" and
             row.get("object_emitted") is True and row.get("target_build_qualified") is False and
             row.get("private_config_sha256") == hashes,
-            "private config prerequisite original C object not established")
-    output = out / "c.o"
+            f"private config prerequisite original {language} object not established")
+    output = out / (language + ".o")
     object_bytes = bound_file(output, row.get("object_sha256"), max_bytes=32 * 1024 * 1024)
-    return {"status": "PASS", "scope": "HOST_DEVELOPMENT_PRIVATE_CONFIG_AND_STOCK_ALLOC_C_ONLY",
+    scope = {"c": "HOST_DEVELOPMENT_PRIVATE_CONFIG_AND_STOCK_ALLOC_C_ONLY",
+             "cxx": "HOST_DEVELOPMENT_PRIVATE_CONFIG_AND_STOCK_HALFFLOAT_CPP_ONLY"}[language]
+    return {"status": "PASS", "scope": scope,
             "production_qualified": False, "header_sha256": hashes,
             "proof_receipt_sha256": private["receipt_sha256"],
-            **alloc_object_facts(object_bytes)}
+            **object_facts(object_bytes, language)}
 
 
 def compile_native_alloc(root, manifest, out, state, includes, header_hashes):
@@ -499,7 +528,7 @@ def compile_native_alloc(root, manifest, out, state, includes, header_hashes):
         if (output.is_symlink() or not output.is_file() or
                 not 0 < output.stat().st_size <= 32 * 1024 * 1024):
             raise ValueError("native alloc.c did not produce a bounded regular object")
-        row.update(alloc_object_facts(output.read_bytes()), status="PASS")
+        row.update(object_facts(output.read_bytes()), status="PASS")
     except subprocess.CalledProcessError as exc:
         row.update(status="COMPILE_FAILED", returncode=exc.returncode)
     except TimeoutError as exc:
@@ -534,15 +563,24 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--host-pcc-development", action="store_true")
+    parser.add_argument("--host-inputs-only", action="store_true",
+                        help="check only runtime-independent stock inputs; do not attempt NumPy target objects")
     parser.add_argument("--runtime-archive", type=Path,
                         help="optional strictly admitted archive for bounded host private config probes")
     parser.add_argument("--stage1-private-config-bundle", type=Path,
                         help="same-run verified Linux Stage1 bundle for the private config prerequisite")
     parser.add_argument("--native-alloc-object", action="store_true",
                         help="compile the original alloc.c with the admitted Stage1 after host header proofs")
+    parser.add_argument("--host-cxx-object", action="store_true",
+                        help="also require the original host-PCC halffloat.cpp object using the admitted private config")
     parser.add_argument("--pcc1", type=Path)
     parser.add_argument("--bootstrap-receipt", type=Path)
     args = parser.parse_args(argv)
+    if args.host_inputs_only and (args.host_pcc_development or args.runtime_archive or args.stage1_private_config_bundle
+                                 or args.native_alloc_object or args.host_cxx_object or args.pcc1 or args.bootstrap_receipt):
+        parser.error("--host-inputs-only is an independent input check; it cannot accept compiler/bundle options")
+    if args.host_cxx_object and args.stage1_private_config_bundle is None:
+        parser.error("--host-cxx-object requires --stage1-private-config-bundle")
     if args.runtime_archive is not None and not args.host_pcc_development:
         parser.error("--runtime-archive requires --host-pcc-development")
     if args.native_alloc_object and args.stage1_private_config_bundle is None:
@@ -561,6 +599,10 @@ def main(argv=None):
         parser.error("outputs must be outside original NumPy source")
     out.mkdir(parents=True)
     report = initial_report(manifest)
+    if args.host_inputs_only:
+        report["host_input_check"] = {"status": "UNRUN", "production_qualified": False}
+    if args.host_cxx_object:
+        report["host_cxx_object"] = {"status": "UNRUN", "production_qualified": False}
     if args.native_alloc_object:
         report["native_alloc_object"] = {"status": "UNRUN", "production_qualified": False}
     try:
@@ -579,12 +621,15 @@ def main(argv=None):
             report["host_private_config_prerequisite"] = {"status": "UNRUN", "production_qualified": False}
             runtime_archive = Path(native_state["runtime"])
         try:
-            if args.host_pcc_development:
+            if args.host_inputs_only:
+                _, output_hashes = attempt_host_units(ROOT, manifest, out, report, inputs_only=True)
+            elif args.host_pcc_development:
                 if native_state is None:
                     attempt_host_units(ROOT, manifest, out, report, runtime_archive=runtime_archive)
                 else:
                     host_inputs = attempt_host_units(ROOT, manifest, out, report,
-                                                     runtime_archive=runtime_archive, languages=("c",))
+                                                     runtime_archive=runtime_archive,
+                                                     languages=("c", "cxx") if args.host_cxx_object else ("c",))
                     if args.native_alloc_object:
                         private_config_prerequisite(out, manifest, report, native_state)
                         native_inputs.verify_after(ROOT, native_state)
@@ -602,6 +647,8 @@ def main(argv=None):
             raise ValueError("compiler source changed during frontier")
         report["source_unchanged"] = True
         report["status"] = "BLOCKED"  # Production stages deliberately remain unsatisfied.
+        if args.host_inputs_only:
+            report["host_input_check"] = host_input_facts(out, output_hashes)
         if native_state is not None:
             report["host_private_config_prerequisite"] = private_config_prerequisite(out, manifest, report, native_state)
         if args.native_alloc_object:
@@ -611,8 +658,17 @@ def main(argv=None):
                 "manifest_sha256": native_state["manifest_sha256"],
             }
             report["stages"]["build_scripts_meson"]["reason"] = "owned Meson configuration remains unrun"
+        if args.host_cxx_object:
+            # A C++ failure must neither hide the native alloc.c result nor pass
+            # the companion job. The original compiler log is retained.
+            try:
+                report["host_cxx_object"] = private_config_prerequisite(out, manifest, report, native_state, language="cxx")
+            except Exception as exc:
+                report["host_cxx_object"].update(status="FAIL", reason=str(exc))
     except Exception as exc:
         report.update(status="ERROR", error=str(exc))
+        if args.host_inputs_only:
+            report["host_input_check"].update(status="FAIL", reason=str(exc))
         if args.native_alloc_object and report["native_alloc_object"]["status"] != "UNRUN":
             report["native_alloc_object"].update(status="INVALID", reason=str(exc))
         if args.stage1_private_config_bundle is not None:
@@ -621,8 +677,11 @@ def main(argv=None):
     finally:
         (out / "result.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(json.dumps(report, indent=2, sort_keys=True))
+    if args.host_inputs_only and report["status"] == "BLOCKED" and report["host_input_check"]["status"] == "PASS":
+        return 0  # Only the explicitly requested runtime-independent inputs passed.
     if (args.stage1_private_config_bundle is not None and report["status"] == "BLOCKED" and
             report.get("host_private_config_prerequisite", {}).get("status") == "PASS" and
+            (not args.host_cxx_object or report["host_cxx_object"]["status"] == "PASS") and
             (not args.native_alloc_object or report["native_alloc_object"]["status"] == "PASS")):
         return 0  # The requested object prerequisites passed.
     return 2  # Recording an unsupported frontier is not a green NumPy production gate.

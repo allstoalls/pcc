@@ -92,7 +92,7 @@ import sys as _sys
 from gettext import gettext as _
 from gettext import ngettext
 
-import _colorize
+lazy import _colorize
 
 SUPPRESS = '==SUPPRESS=='
 

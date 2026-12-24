@@ -6,6 +6,8 @@ import analysis cannot silently drift apart.
 
 from __future__ import annotations
 
+from pcc.frontends.python import source_answers as _source_answers
+
 
 _STRING_CONSTANTS = frozenset({
     "ascii_lowercase", "ascii_uppercase", "ascii_letters", "digits", "hexdigits",
@@ -105,6 +107,11 @@ def _field_discovery_classifier_is_original():
     return dataclasses_field_runtime_names is _FIELD_DISCOVERY_RUNTIME_NAMES
 
 
+# Answers of the two functions below that parse a whole source. A process
+# that compiles several programs asks about the same library modules again.
+_SOURCE_ANSWERS: dict = {}
+
+
 def native_projections_only(source: str, provider: str, library: bool = False) -> bool:
     """Prove that every use of the imported provider has a native owner.
 
@@ -118,6 +125,17 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     """
     if provider not in ("builtins", "weakref") or type(source) is not str or provider not in source:
         return False
+    key = (source, provider, library)
+    answer = _SOURCE_ANSWERS.get(key)
+    if answer is None:
+        answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
+            "native " + provider + (" in the library" if library else ""), source,
+            lambda: _native_projections_only(source, provider, library),
+        )
+    return answer
+
+
+def _native_projections_only(source: str, provider: str, library: bool) -> bool:
     from pcc.frontends.python.py_ast import (
         Assign, Attr, Call, Compare, Import, ImportFrom, Name, Return, Type,
     )
@@ -239,6 +257,17 @@ def uses_only_native_dispatch(source: str, module_name: str) -> bool:
     """
     if type(source) is not str or module_name not in source:
         return False
+    key = (source, module_name, None)
+    answer = _SOURCE_ANSWERS.get(key)
+    if answer is None:
+        answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
+            "native " + module_name + " calls", source,
+            lambda: _uses_only_native_dispatch(source, module_name),
+        )
+    return answer
+
+
+def _uses_only_native_dispatch(source: str, module_name: str) -> bool:
     from pcc.frontends.python.py_ast import Attr, Call, Import, ImportFrom, Name, Type
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.py_lift import parse_and_lift
@@ -350,9 +379,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "time",
         "string",
         "platform",
-        "subprocess",
-        "tempfile",
-        "shutil",
         "shlex",
         "math",
         "gc",
@@ -392,13 +418,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # Worker command construction needs those values in the native closure.
     # ``weakref``: builtin dispatch owns the call ``weakref.ref(...)``; every
     # value of the module, ``ref`` included, is CPython's own weakref.py's.
-    # ``shutil``: builtin dispatch owns rmtree and which, while the copy
-    # family (copyfileobj, copy2, copytree) and move are the provider's.
-    # Without it ``pcc.package`` install and uv.lock sync each lost whole
-    # functions to fail-closed no-libpython stubs.
-    # ``inspect``: builtin dispatch folds signature, getsource, getmro and
-    # the is* predicates where the target is known at compile time; module
-    # lookup, source files and currentframe are the provider's. PLY's lex
+    # ``inspect``: every function is the provider's. PLY's lex
     # and yacc validators call getmodule, getsourcefile and getsourcelines,
     # and value_model walks currentframe(), so each of those functions was
     # a fail-closed no-libpython stub.
@@ -416,8 +436,8 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # semaphores; Thread, its subclasses and the module functions are the
     # provider's.
     # gc: builtin dispatch owns the calls that need no argument check.
-    {"builtins", "copy", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "math", "time", "shlex", "weakref", "shutil", "inspect", "sys", "threading"}
+    {"builtins", "copy", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
+     "math", "time", "shlex", "weakref", "inspect", "sys", "threading"}
 )
 
 
@@ -456,8 +476,6 @@ def owned_base(module_name: str, name: str) -> bool:
 # class ReferenceType, which the provider binds; both make the same objects.
 _WEAKREF_DISPATCH_OWNED = frozenset({"ref"})
 
-_SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
-
 # The runtime's own synchronization objects.
 THREADING_DISPATCH_OWNED = frozenset(
     {"Lock", "RLock", "Event", "Condition", "Semaphore", "BoundedSemaphore", "get_ident"}
@@ -466,14 +484,9 @@ THREADING_DISPATCH_OWNED = frozenset(
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
     """Whether builtin dispatch lowers ``module.attribute(...)`` although the
-    module also has a compiled provider binding.
-    shutil's runtime owns rmtree and which: the provider's own definitions
-    of them only route a first-class use back to that dispatch, so a call
-    reaching them would recurse."""
+    module also has a compiled provider binding."""
     if module_name == "weakref":
         return attribute in _WEAKREF_DISPATCH_OWNED
-    if module_name == "shutil":
-        return attribute in _SHUTIL_DISPATCH_OWNED
     if module_name == "gc":
         # gc.immortalize is pcc's own.
         return attribute == "immortalize" or attribute in NATIVE_IMPORT_FROMS["gc"]
@@ -493,7 +506,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"builtins", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "threading"}
 )
 

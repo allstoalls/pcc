@@ -15,6 +15,7 @@ from pcc.backend.elf_x86_64 import emit_relocatable, link_static_executable, par
 from pcc.backend.x86_64_asm_driver import assemble_file
 from pcc.driver.project import TranslationUnit
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+from tests.python.math_flags import fixed_flags
 from tests.python.test_freestanding_inverse_trig import (
     TARGETS, ERRNO_SINK, _numeric, _owned_c, _stock_template,
 )
@@ -173,7 +174,7 @@ def test_exp2_owned_static_reference_and_stock_link(tmp_path, monkeypatch):
             assert got==(1 << (int(value)+1074)),context
             assert errno_value==123,context
         else:
-            assert (flags&0x1d)==(expected_flags&0x1d),context
+            assert fixed_flags(flags,wanted)==fixed_flags(expected_flags,wanted),context
         if not math.isfinite(value) or value==0.0 or (value.is_integer() and -1074<=value<=1023):
             assert got==wanted,context
         else:

@@ -78,7 +78,7 @@ def _files(tmp_path, monkeypatch, *, target=TARGET):
         objects.append(path)
     archive = root / "arbitrary-runtime-name.a"
     archive.write_bytes(formats._archive(members))
-    Path(str(archive) + ".capi_syms").write_text("\n".join(EXPORTS) + "\n", encoding="ascii")
+    Path(str(archive) + ".capi_syms").write_text("\n".join(EXPORTS) + "\n", encoding="ascii", newline="\n")
     provenance.assemble_runtime_archive_manifest(archive, objects, runtime_root=root)
     entry = tmp_path / "entry.o"
     entry.write_bytes(elf.emit_relocatable(formats._entry()))

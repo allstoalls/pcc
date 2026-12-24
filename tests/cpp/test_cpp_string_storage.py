@@ -163,12 +163,12 @@ def test_owned_string_linux_object(name, target, owned_only):
     assert obj[:4] == b"\x7fELF" and obj == emit_owned_object(ir, target)
 
 
-@pytest.mark.parametrize("decl", [
-    "std::basic_string<int> text;",
-    "std::basic_string<char, int> text;",
-    "std::basic_string<char, std::char_traits<char>, int> text;",
+@pytest.mark.parametrize("decl,code", [
+    ("std::basic_string<int> text;", "cpp.incomplete-class"),
+    ("std::basic_string<char, int> text;", "cpp.not-a-namespace"),
+    ("std::basic_string<char, std::char_traits<char>, int> text;", "cpp.static-assertion-failed"),
 ])
-def test_unknown_string_storage_policies_rejected(decl):
+def test_unknown_string_storage_policies_rejected(decl, code):
     with pytest.raises(CppDiagnostic) as error:
         parse(HEADER + "void f() {" + decl + "}")
-    assert error.value.code == "cpp.static-assertion-failed"
+    assert error.value.code == code

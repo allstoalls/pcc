@@ -4,7 +4,7 @@ import pytest
 
 from tests.cpp.sizeof_execution import execute_public_row_pair, execute_row_pair
 from tests.cpp.test_cpp_constructor_direct_list_execution import syntax_reference
-from tests.cpp.test_cpp_reinterpret_pointer_casts import DEFERRED, INVALID, PROGRAMS
+from tests.cpp.test_cpp_reinterpret_pointer_casts import INVALID, PROGRAMS
 
 
 @pytest.mark.integration
@@ -27,10 +27,3 @@ def test_public_reinterpret_pointer_casts_at_both_optimization_levels(opt, tmp_p
 @pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_invalid_reinterpret_pointer_originals_fail_reference(name, source, code, tmp_path):
     assert syntax_reference(tmp_path, name, source).returncode != 0
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize('name,source,code', DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_deferred_reinterpret_pointer_originals_remain_valid_cpp17(name, source, code, tmp_path):
-    result = syntax_reference(tmp_path, name, source)
-    assert result.returncode == 0, result.stderr

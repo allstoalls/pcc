@@ -99,8 +99,23 @@ def _section_rows(image):
     return optional, rows
 
 
+def _with_original_empty_sections(image):
+    """The old linker gave an empty section no size and the file position of
+    the section after it. Windows refuses to start such an image."""
+    optional, rows = _section_rows(image)
+    image = bytearray(image)
+    cursor = struct.unpack_from("<I", image, optional + 60)[0]
+    for index, (_name, _length, _rva, size, _raw) in enumerate(rows):
+        if size == 0:
+            row = optional + 240 + 40 * index
+            struct.pack_into("<I", image, row + 8, 0)
+            struct.pack_into("<I", image, row + 20, cursor)
+        cursor += size
+    return bytes(image)
+
+
 def _assert_frozen_original_bytes_except_tls_alignment(image, rich, span):
-    baseline_image = image
+    image = baseline_image = _with_original_empty_sections(image)
     if rich:
         _optional, original_rows = _section_rows(image)
         tlsdir_raw = next(raw for name, _length, _rva, _size, raw in original_rows
@@ -134,6 +149,9 @@ def test_final_image_matches_frozen_original_except_tls_alignment(rich, span):
     assert (1 + 2 * len(rows) > 10) == rich
     cursor = struct.unpack_from("<I", image, optional + 60)[0]
     for _name, length, _rva, size, raw in rows:
+        if size == 0:
+            assert (length, raw) == (1, 0)
+            continue
         assert raw == cursor and size == (length + 511) & -512
         assert image[raw + length:raw + size] == b"\0" * (size - length)
         cursor += size

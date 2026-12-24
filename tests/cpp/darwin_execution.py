@@ -71,7 +71,7 @@ def reference_clang_major():
 def allocation_support(ir):
     """The driver's allocation functions and unwinder, if the unit's IR declares any."""
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-    if not any(line.startswith('declare ') and any(name in line for name in ('@_Zn', '@_Zd', '@__pcc_cxx_'))
+    if not any(line.startswith('declare ') and any(name in line for name in ('@_Zn', '@_Zd', '@__pcc_cxx_', '@__cxa_guard_'))
                for line in ir.splitlines()):
         return []
     units = CEvaluator(target_triple=TARGET)._cxx_allocation_support_units([('unit.cpp', '', None, [])])

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tests.python.gc_production_contract.native_abi_probe import run_native_abi_probe
 
 
@@ -91,6 +93,7 @@ int64_t pcc_test_gc_probe(void) {
 """
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_vthread_timer_io_nodes_reuse_and_preserve_roots(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):

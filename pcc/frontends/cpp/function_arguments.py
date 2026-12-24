@@ -9,7 +9,8 @@ The converted constant expression admits only the function-to-pointer
 conversion, the selection of an overload and the conversion of nullptr. The
 tokens of the template are kept (retained_templates.py), so its parameter type
 can depend on earlier parameters. Function templates and static variable
-templates have such parameters; those of classes, aliases and members do not.
+templates have such parameters. A class template can have a constant one whose
+type depends on earlier parameters; those of aliases and members do not.
 A parameter of object pointer type takes only a null pointer.
 """
 from pcc.frontends.c.ast import c_ast
@@ -29,6 +30,12 @@ class NullAddress:
 
 def pointer_parameter(parameter):
     return isinstance(parameter, ValueParameter) and isinstance(parameter.dtype, PointerType)
+
+
+def dependent_parameter(parameter):
+    """A value parameter whose type is an expression of earlier parameters, such as `enable_if_t<..., int>`."""
+    return isinstance(parameter, ValueParameter) and dependent(parameter.dtype) and not isinstance(
+        parameter.dtype, (TypeParameter, PointerType))
 
 
 def lane_parameter(parameter):

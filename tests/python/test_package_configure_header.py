@@ -78,7 +78,7 @@ def test_configure_header_driver_does_not_shell_out(tmp_path, lane):
     result = subprocess.run(args + ["-DENABLE", "-DTRACE=off", "-DVALUE=4", "-DMINOR=8"],
                             capture_output=True, cwd=root, env=env, timeout=15)
     assert (result.returncode, result.stderr) == (0, b"")
-    assert result.stdout == EXPECTED.encode()
+    assert result.stdout == EXPECTED.replace("\n", os.linesep).encode()
     assert template.read_bytes() == SOURCE.encode()
     for arg in ("-D1X=yes", "-DX=bad\n#define injected", "-D=bad", "--unknown"):
         failed = subprocess.run(args + [arg], capture_output=True, cwd=root, env=env, timeout=15)

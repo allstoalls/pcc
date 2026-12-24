@@ -5,8 +5,8 @@ there and that this module lacks are absent from ``os`` too; the ones that
 raise NotImplementedError have no provider in the runtime yet.
 """
 from pcc.unsafe import (
-    change_directory, free, fstat_fields, load_i32, load_i64, malloc, ptr_is_null, seek_file, stack_alloc,
-    store_i32, strlen, sync_file, terminal_window_size,
+    change_directory, fd_control, free, fstat_fields, load_i32, load_i64, malloc, open_pipe, ptr_is_null,
+    seek_file, stack_alloc, store_i32, strlen, sync_file, terminal_window_size,
 )
 from pcc.stdlib import _structseq
 from _pcc_warn import warn as _warn
@@ -38,6 +38,7 @@ _read_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
 _os_write = extern("py_os_write", (c_int, c_obj), c_int)
 _os_unlink = extern("py_os_unlink", (c_obj,), c_obj)
 _os_rmdir = extern("py_os_rmdir", (c_obj,), c_obj)
+_os_rename = extern("py_os_rename", (c_obj, c_obj), c_obj)
 _os_replace = extern("py_os_replace", (c_obj, c_obj), c_obj)
 _os_urandom = extern("py_os_urandom", (c_obj,), c_obj)
 _os_putenv = extern("py_os_putenv", (c_obj, c_obj), c_obj)
@@ -124,20 +125,40 @@ def fsync(fd):
 
 def dup(fd, /):
     """Return a duplicate of a file descriptor."""
-    _native_c_int(fd)
-    raise NotImplementedError("native os.dup requires an owned Windows provider")
+    result = fd_control(_native_c_int(fd), 1030, 0)  # F_DUPFD_CLOEXEC
+    if result < 0:
+        _os_error(-result)
+    return result
+
+
+# The runtime's fcntl for Windows takes Linux's commands and flags. For a pipe
+# O_NONBLOCK is its PIPE_NOWAIT state, the only descriptor with such a state.
+_F_GETFL = 3
+_F_SETFL = 4
+_O_NONBLOCK = 2048
+
+
+def _status_flags(number):
+    flags = fd_control(number, _F_GETFL, 0)
+    if flags < 0:
+        _os_error(-flags)
+    return flags
 
 
 def get_blocking(fd, /):
     """Get the blocking mode of the file descriptor."""
-    _native_c_int(fd)
-    raise NotImplementedError("native os.get_blocking requires an owned Windows provider")
+    return _status_flags(_native_c_int(fd)) & _O_NONBLOCK == 0
 
 
 def set_blocking(fd, blocking, /):
     """Set the blocking mode of the specified file descriptor."""
-    _native_c_int(fd)
-    raise NotImplementedError("native os.set_blocking requires an owned Windows provider")
+    number = _native_c_int(fd)
+    flags = _status_flags(number)
+    wanted = flags & ~_O_NONBLOCK if blocking else flags | _O_NONBLOCK
+    if wanted != flags:
+        result = fd_control(number, _F_SETFL, wanted)
+        if result < 0:
+            _os_error(-result)
 
 
 def lseek(fd, position, whence, /):
@@ -157,7 +178,11 @@ def lseek(fd, position, whence, /):
 
 def pipe():
     """Create a pipe."""
-    raise NotImplementedError("native os.pipe requires an owned Windows provider")
+    pair = stack_alloc(8)
+    status = open_pipe(pair)
+    if status < 0:
+        _os_error(-status)
+    return load_i32(pair, 0), load_i32(pair, 4)
 
 
 def isatty(fd, /):
@@ -769,7 +794,14 @@ def replace(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
 
 def rename(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
     """Rename a file or directory."""
-    raise NotImplementedError("owned os.rename destination-exists semantics on Windows are not implemented")
+    if src_dir_fd is not None or dst_dir_fd is not None:
+        raise NotImplementedError("owned os.rename directory descriptors are not implemented")
+    source = _native_file_path(src)
+    destination = _native_file_path(dst)
+    result = _os_rename(source, destination)
+    if _error_pending():
+        raise
+    return result
 
 
 def urandom(size, /):
@@ -798,3 +830,100 @@ def unsetenv(key, /):
     if _error_pending():
         raise
     return result
+
+
+_REPARSE_MOUNT_POINT = 0xA0000003
+
+
+class DirEntry:
+    """What scandir() gives for each name of a folder."""
+    __slots__ = ("name", "path", "_stat", "_lstat")
+
+    def __init__(self, *arguments):
+        raise TypeError("cannot create 'nt.DirEntry' instances")
+
+    def __repr__(self):
+        return "<DirEntry " + repr(self.name) + ">"
+
+    def __fspath__(self):
+        """Returns the path for the entry."""
+        return self.path
+
+    def inode(self):
+        """Return inode of the entry; cached per entry."""
+        return self.stat(follow_symlinks=False).st_ino
+
+    def stat(self, *, follow_symlinks=True):
+        """Return stat_result object for the entry; cached per entry."""
+        if self._lstat is None:
+            self._lstat = lstat(self.path)
+        if not follow_symlinks or not self.is_symlink():
+            return self._lstat
+        if self._stat is None:
+            self._stat = stat(self.path)
+        return self._stat
+
+    def _is(self, kind, follow):
+        try:
+            result = self.stat(follow_symlinks=follow)
+        except FileNotFoundError:
+            return False
+        return result.st_mode >> 12 & 15 == kind
+
+    def is_dir(self, *, follow_symlinks=True):
+        """Return True if the entry is a directory; cached per entry."""
+        return self._is(4, follow_symlinks)
+
+    def is_file(self, *, follow_symlinks=True):
+        """Return True if the entry is a file; cached per entry."""
+        return self._is(8, follow_symlinks)
+
+    def is_symlink(self):
+        """Return True if the entry is a symbolic link; cached per entry."""
+        return self._is(10, False)
+
+    def is_junction(self):
+        """Return True if the entry is a junction; cached per entry."""
+        try:
+            return self.stat(follow_symlinks=False).st_reparse_tag == _REPARSE_MOUNT_POINT
+        except FileNotFoundError:
+            return False
+
+
+class _ScandirIterator:
+    """The entries of a folder, read when the iterator is made."""
+    __slots__ = ("_names", "_prefix")
+
+    def __init__(self, path):
+        self._names = iter(listdir(path))
+        prefix = _native_file_path(path)
+        self._prefix = prefix if prefix.endswith(("/", "\\", ":")) else prefix + "\\"
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        name = next(self._names)
+        entry = object.__new__(DirEntry)
+        entry.name = name
+        entry.path = self._prefix + name
+        entry._stat = None
+        entry._lstat = None
+        return entry
+
+    def close(self):
+        self._names = iter(())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.close()
+
+
+_ScandirIterator.__name__ = _ScandirIterator.__qualname__ = "ScandirIterator"
+
+
+def scandir(path=None):
+    """Return an iterator of DirEntry objects for given path."""
+    return _ScandirIterator("." if path is None else path)

@@ -12,9 +12,8 @@ that [expr.prim.lambda.capture]/7 lists. The size of the closure object is
 unspecified, so a program cannot tell.
 
 The body is an ordinary function definition of this unit. Its class has a
-unique name, so specializations for it are local to the unit too. A result
-type that is not written is deduced by a first reading of the body, whose
-function is then dropped.
+unique name, so specializations for it are local to the unit too.
+deduced_results.py finds a result type that is not written.
 
 A lambda outside a function, a generic lambda, a pack or `*this` as a capture,
 the copy of an object whose class is empty or has a copy constructor or a
@@ -50,13 +49,6 @@ class Closure:
             if capture.symbol is symbol:
                 return capture
         return None
-
-
-class Deduction:
-    """The types that the return statements of a closure body give."""
-
-    def __init__(self, dtype):
-        self.dtype, self.results = dtype, []
 
 
 def unsupported(coord, message):
@@ -146,15 +138,7 @@ def _define(parser, coord):
     else:
         this = None
 
-    def make(written, deduction):
-        return _class(parser, coord, captures, this, mutable, parameters, specifiers, written, body, deduction)
-
-    if result is None and any(token.value == "return" and body[index + 1].value != ";"
-                              for index, token in enumerate(body)):
-        deduction = Deduction(None)
-        make("void", deduction)
-        return make(deduction.results[0] if deduction.results else "void", None)
-    return make("void" if result is None else result, None)
+    return _class(parser, coord, captures, this, mutable, parameters, specifiers, result, body)
 
 
 def _this_token(parser, coord):
@@ -270,12 +254,8 @@ def _bind_capture(parser, capture):
         if not expression.lvalue or expression.bit_field:
             unsupported(capture.coord, "only an ordinary object can be captured by reference")
         return
-    from pcc.frontends.cpp.class_values import available
-    from pcc.frontends.cpp.classes import is_class_type
     if array_type(dtype) or contains_function(dtype) and not isinstance(unqualified(dtype), PointerType):
         unsupported(capture.coord, "the copy of an array or a function in a closure is not implemented")
-    if is_class_type(dtype) and not available(parser, dtype):
-        unsupported(capture.coord, "the copy of an object of this class in a closure is not implemented")
 
 
 def _initializer(parser, capture, unevaluated=False):
@@ -299,8 +279,8 @@ def _initializer(parser, capture, unevaluated=False):
         parser.cursor = cursor
 
 
-def _class(parser, coord, captures, this, mutable, parameters, specifiers, result, body, deduction):
-    """Define the closure class. `result` is the tokens of a type, or a type."""
+def _class(parser, coord, captures, this, mutable, parameters, specifiers, result, body):
+    """Define the closure class. `result` has the tokens of the result type, or is None."""
     from pcc.frontends.cpp.classes import ClassType, _parse_class_definition, project_class_declarations
     from pcc.frontends.cpp.parser import CppToken
     from pcc.frontends.cpp.retained_class_templates import enter, leave
@@ -318,8 +298,6 @@ def _class(parser, coord, captures, this, mutable, parameters, specifiers, resul
         members.append(member)
     closure = dtype.closure = Closure(dtype, parser.scope, members if this is None else members[:-1],
                                       None if this is None else members[-1], mutable)
-    if deduction is not None:
-        deduction.dtype = dtype
     scope = Scope(parser.scope)
     tokens = scaffold("{")
     for member in members:
@@ -328,20 +306,15 @@ def _class(parser, coord, captures, this, mutable, parameters, specifiers, resul
         stored = PointerType(member.dtype) if member.by_reference else unqualified(member.dtype)
         scope.declare(Symbol(alias, "type", member.coord, dtype=stored))
         tokens += scaffold(alias + " " + member.field + ";")
-    if not isinstance(result, tuple):
-        alias = parser._fresh_projection_name("__pcc_lambda_result_")
-        scope.declare(Symbol(alias, "type", coord, dtype=result))
-        result = scaffold(alias)
     # An init-capture is a declaration of its own, in front of the body's scope.
     names = Scope(scope)
     for member in closure.captures:
         if getattr(member.symbol, "init_capture", False):
             names.declare(member.symbol)
     tokens += (scaffold("auto operator()") + (parameters or scaffold("()")) + scaffold("" if mutable else "const")
-               + specifiers + scaffold("->") + result + body + scaffold("}"))
+               + specifiers + (() if result is None else scaffold("->") + result) + body + scaffold("}"))
     root = parser.scope.global_scope()
     saved = enter(parser, tokens, names, parser.retained_parameters, root.definition_horizon)
-    parser.closure_deduction = deduction
     try:
         record = _parse_class_definition(parser, scaffold("struct")[0], dtype)
     finally:
@@ -356,18 +329,24 @@ def _class(parser, coord, captures, this, mutable, parameters, specifiers, resul
     for declaration in project_class_declarations(record, dtype.definition):
         if not isinstance(declaration, c_ast.FuncDef):
             parser.class_template_declarations.append(declaration)
-        elif deduction is None:
+        else:
             parser.closure_definitions.append(declaration)
     return closure
 
 
 def _object(parser, closure, coord):
     """The closure object, whose members are initialized from the enclosing function."""
+    from pcc.frontends.cpp.aggregate_construction import constructed_members, prvalue
     from pcc.frontends.cpp.class_values import value
     from pcc.frontends.cpp.empty_values import empty_object
     members = closure.captures + ([] if closure.this is None else [closure.this])
     if not members:
         return empty_object(parser, closure.dtype, coord)
+    if constructed_members(closure.dtype):
+        from pcc.frontends.cpp.initializers import ListInitializer
+        clauses = [parser._unary_expression("&", _initializer(parser, member), member.coord) if member.by_reference
+                   else _initializer(parser, member) for member in members]
+        return prvalue(parser, closure.dtype, ListInitializer(clauses, coord), coord)
     nodes = []
     for member in members:
         expression = _initializer(parser, member)
@@ -448,17 +427,3 @@ def captured_this(parser, closure, coord):
     node = _member(parser, closure, closure.this, coord).node
     dtype = closure.this.dtype
     return Expression(node, dtype, constant_fact=not_constant(dtype, "implicit object parameter", coord))
-
-
-def deduce_return(parser, deduction, expression, coord):
-    """Record the type of one return statement ([dcl.spec.auto]/7)."""
-    from pcc.frontends.cpp.placeholder_types import initializer_type
-    if expression is None or expression.dtype == "void":
-        dtype = "void"
-    else:
-        dtype = initializer_type(parser, expression, coord)
-    if deduction.results and deduction.results[0] != dtype:
-        raise CppDiagnostic("cpp.invalid-lambda-result",
-                            "the return statements of a lambda-expression deduce different types", coord)
-    deduction.results.append(dtype)
-    return parser.lifetimes.return_statement(parser, None, coord)

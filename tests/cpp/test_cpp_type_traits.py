@@ -252,7 +252,6 @@ def test_reference_rejects(name, tmp_path):
 
 
 @pytest.mark.parametrize("source", (
-    "std::common_type_t<int, long> v;", "std::invoke_result_t<int(int), int> v;",
     "bool b = std::is_member_pointer_v<int Pod::*>;",
 ))
 def test_parts_without_an_implementation_are_diagnosed(source):

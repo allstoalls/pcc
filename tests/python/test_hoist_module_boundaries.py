@@ -152,7 +152,12 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # declares global.
     # +3: a module name that only a function binds, after ``global``, is not
     # the symbol of a class made in a function either.
-    assert combined_lines <= 6021
+    # +33: a lambda in a module-level comprehension shares the comprehension's
+    # own cells, also in a class body (rewrite_comprehension_cells).
+    # +15: a local import is a static alias only while one module or export
+    # alone binds its name (function_binds_one_import).
+    # +2: a bare annotation binds no value.
+    assert combined_lines <= 6071
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

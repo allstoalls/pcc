@@ -71,6 +71,9 @@ _NATIVE_CODECS = (
     ("utf_8_sig", ("utf_8_sig", "utf8_sig")),
 )
 
+# The codecs that a module of the package asks the registry for.
+_CODEC_NEEDS = {"encodings.idna": ("encodings.punycode",)}
+
 # Ordinary words and numbers that count as a codec only where the program
 # passes them as one, or names other codecs of the package.
 _ORDINARY = ("chinese", "korean", "932", "936", "949", "950", "zip", "hz")
@@ -140,6 +143,11 @@ def _is_other_codec(name):
         if "0" <= ch <= "9":
             return True
     return name in ("macroman", "mac_roman", "palmos")
+
+
+def needed_codec_modules(module_name):
+    """The modules that a linked module of the encodings package needs."""
+    return _CODEC_NEEDS.get(module_name, ())
 
 
 def linked_codec_modules(source):

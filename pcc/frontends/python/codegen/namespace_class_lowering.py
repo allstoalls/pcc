@@ -132,7 +132,9 @@ def _slots_need_namespace(cd, value) -> bool:
     names = slot_names_from_expr(value)
     if names is None:
         return True
-    bound = bound_namespace_names(without_slotted_fields(cd))
+    # ``length: int`` alone annotates the name and binds nothing.
+    bound = bound_namespace_names([statement for statement in without_slotted_fields(cd)
+                                   if not (isinstance(statement, Assign) and not statement.has_value)])
     for name in names:
         if name == "__dict__" or not name.isidentifier() or name in bound:
             return True
@@ -653,7 +655,8 @@ class _Body:
             self.cd, name, self.info.methods[name], definition, lowering._cname_ptr(name), wrapper or "method",
         )
         parent._publish_slot_call_owned(output, value, label="class method")
-        if wrapper:
+        # CPython's namespace holds the annotate function itself.
+        if wrapper and name != ANNOTATE_FUNCTION:
             wrapped = self.roots.hold(parent._new_slot_call_root("class.method.descriptor"))
             _runtime_call(parent, "py_" + wrapper + "_new", (output,), wrapped, definition.span)
             return wrapped

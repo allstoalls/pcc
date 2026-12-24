@@ -6,6 +6,9 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+
+import pytest
+
 from tests.owned_c_execution import run_c_build
 
 
@@ -214,6 +217,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_live_waitset_retries_eintr_against_absolute_deadline(
     tmp_path: Path, pcc_runtime_archive: Path
 ) -> None:

@@ -6,6 +6,8 @@ import ast
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -168,10 +170,18 @@ def test_synthetic_bad_native_receipt_is_rejected(corruption):
 
 def test_missing_runtime_is_a_gate_failure_not_provisioning_or_skip(tmp_path, monkeypatch):
     monkeypatch.delenv("PCC_RUNTIME_ARCHIVE", raising=False)
-    with pytest.raises(AssertionError, match="admitted Stage1 runtime"):
-        gate.run(tmp_path)
+    monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
+    # Run the CI script without pytest's test-directory import paths. It must
+    # reach the archive guard and publish a failure, not crash during import.
+    result = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/ci_native_ordering_gate.py"),
+         "--out-dir", str(tmp_path)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 1, result.stderr
     record = json.loads((tmp_path / "native-ordering.json").read_text())
     assert record["status"] == "FAIL"
+    assert record["error"] == "AssertionError: reuse the admitted Stage1 runtime; never provision another"
     assert "program" not in record
     with pytest.raises(AssertionError, match="admitted source-matched runtime"):
         native.test_native_ordering_matches_cpython(tmp_path)

@@ -94,6 +94,25 @@ def _module_constants(path: str) -> dict[str, ast.stmt]:
     return constants
 
 
+# What was derived from a module's bodies: key -> (its functions, answer).
+_DERIVED = {}
+
+
+def _derived(path, key, compute):
+    """``compute()``, kept while ``path``'s cached functions stay the same.
+
+    Model tests load the same bodies thousands of times. Clearing the
+    ``_module_functions`` cache, as a test that rewrites a source does, also
+    ends the use of every answer made from the earlier functions.
+    """
+    functions = _module_functions(str(path))
+    kept = _DERIVED.get((str(path), key))
+    if kept is None or kept[0] is not functions:
+        kept = (functions, compute())
+        _DERIVED[(str(path), key)] = kept
+    return kept[1]
+
+
 ABI_CONSTANTS_MODULE = "pcc.runtime.py.py_abi_constants"
 
 
@@ -127,6 +146,11 @@ def with_local_helpers(path, names) -> set[str]:
     """``names`` plus every same-module function they use, transitively:
     called, passed by name (a visitor callback), or named by its exported
     symbol in ``function_addr("...")`` (a callback address)."""
+    names = frozenset(names)
+    return set(_derived(path, ("helpers", names), lambda: _local_helpers(path, names)))
+
+
+def _local_helpers(path, names) -> set[str]:
     functions = _module_functions(str(path))
     missing = set(names) - set(functions)
     assert not missing, f"{Path(path).name} defines no {sorted(missing)}"
@@ -217,6 +241,33 @@ def _bind_constants(path, names, namespace) -> dict[str, str]:
     return renames
 
 
+def _names_read(path, selected) -> frozenset[str]:
+    """Every name that the ``selected`` functions mention."""
+    functions = _module_functions(str(path))
+    return frozenset(
+        node.id
+        for name in selected
+        for node in ast.walk(functions[name])
+        if isinstance(node, ast.Name)
+    )
+
+
+def _compiled_bodies(path, names, renames):
+    """The code that defines the functions ``names``, in that order."""
+    functions = _module_functions(str(path))
+    nodes = []
+    for name in names:
+        # A copy keeps the source line numbers for tracebacks and leaves the
+        # cached tree untouched.
+        node = copy.deepcopy(functions[name])
+        node.decorator_list = []
+        if renames:
+            node = _RenameNames(renames).visit(node)
+        nodes.append(node)
+    module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
+    return compile(module, str(path), "exec")
+
+
 def load_functions(path, names, namespace, *, local_helpers=True):
     """Execute production bodies from ``path`` into ``namespace``.
 
@@ -232,38 +283,22 @@ def load_functions(path, names, namespace, *, local_helpers=True):
     functions = _module_functions(str(path))
     names = set(functions) if names is None else set(names)
     selected = with_local_helpers(path, names) if local_helpers else names
-    constants = _module_constants(str(path))
-    used = {
-        node.id
-        for name in selected
-        for node in ast.walk(functions[name])
-        if isinstance(node, ast.Name) and node.id in constants
-    }
-    renames = _bind_constants(path, used, namespace)
-    abi_imports = _abi_constant_imports(str(path))
+    read = _derived(
+        path, ("read", frozenset(selected)), lambda: _names_read(path, selected))
+    renames = _bind_constants(
+        path, read.intersection(_module_constants(str(path))), namespace)
     _bind_abi_constants(
-        path,
-        {
-            node.id
-            for name in selected
-            for node in ast.walk(functions[name])
-            if isinstance(node, ast.Name) and node.id in abi_imports
-        },
+        path, read.intersection(_abi_constant_imports(str(path))), namespace)
+    defined = tuple(
+        name for name in sorted(selected) if name in names or name not in namespace)
+    # The code is shared; running it makes functions of this namespace alone.
+    exec(
+        _derived(
+            path, ("code", defined, tuple(sorted(renames.items()))),
+            lambda: _compiled_bodies(path, defined, renames),
+        ),
         namespace,
     )
-    nodes = []
-    for name in sorted(selected):
-        if name not in names and name in namespace:
-            continue
-        # A copy keeps the source line numbers for tracebacks and leaves the
-        # cached tree untouched.
-        node = copy.deepcopy(functions[name])
-        node.decorator_list = []
-        if renames:
-            node = _RenameNames(renames).visit(node)
-        nodes.append(node)
-    module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
-    exec(compile(module, str(path), "exec"), namespace)
     for name in sorted(selected):
         exported = _exported_name(functions[name])
         if exported is None or exported == name or name not in namespace:

@@ -187,6 +187,25 @@ class CParserActions(PLYParser):
             decl_type.type = c_ast.IdentifierType([sign] + target.split(), decl_type.type.coord)
         return remaining
 
+    def _apply_vector_size(self, decl_type, attributes):
+        """GCC vector_size(N): the declared base type becomes a vector of N bytes.
+
+            The attribute applies through pointers, arrays and functions to the
+            type at the bottom. Returns the attributes it does not consume.
+            """
+        remaining = [attribute for attribute in attributes if attribute.base_name != 'vector_size']
+        if len(remaining) == len(attributes):
+            return attributes
+        base = decl_type
+        while not isinstance(base, c_ast.TypeDecl):
+            base = base.type
+        for attribute in attributes:
+            if attribute.base_name == 'vector_size':
+                if len(attribute.args) != 1:
+                    self._parse_error("wrong number of arguments for the 'vector_size' attribute", attribute.coord)
+                base.type = c_ast.VectorType(base.type, attribute.args[0], attribute.coord)
+        return remaining
+
     def _signedness_tables(self):
         """Per-parse signedness of typedef names and enum tags, for mode()."""
         tables = self.__dict__.get('_mode_signedness')
@@ -298,7 +317,7 @@ class CParserActions(PLYParser):
             else:
                 fixed_decl = self._fix_decl_name_type(declaration, spec['type'])
             if fixed_decl.attributes and (not isinstance(fixed_decl.type, (c_ast.Struct, c_ast.Union))):
-                fixed_decl.attributes = tuple(self._apply_mode_attribute(fixed_decl.type, fixed_decl.attributes))
+                fixed_decl.attributes = tuple(self._apply_vector_size(fixed_decl.type, self._apply_mode_attribute(fixed_decl.type, fixed_decl.attributes)))
             if is_typedef and fixed_decl.name and isinstance(fixed_decl.type, c_ast.TypeDecl):
                 self._signedness_tables()[0][fixed_decl.name] = self._integer_signedness(fixed_decl.type.type)
             if typedef_namespace:
@@ -1033,6 +1052,7 @@ class CParserActions(PLYParser):
             decl = c_ast.Typename(name='', quals=spec['qual'], type=p[2] or c_ast.TypeDecl(None, None, None), coord=self._coord(p.lineno(2)))
             typename = spec['type']
             decl = self._fix_decl_name_type(decl, typename)
+            self._apply_vector_size(decl.type, self._spec_attributes(spec))
         p[0] = decl
 
     def p_parameter_declaration_3(self, p):
@@ -1127,6 +1147,7 @@ class CParserActions(PLYParser):
             """
         typename = c_ast.Typename(name='', quals=p[1]['qual'], type=p[2] or c_ast.TypeDecl(None, None, None), coord=self._coord(p.lineno(2)))
         p[0] = self._fix_decl_name_type(typename, p[1]['type'])
+        self._apply_vector_size(p[0].type, self._spec_attributes(p[1]))
 
     def p_abstract_declarator_1(self, p):
         """ abstract_declarator     : pointer

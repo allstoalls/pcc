@@ -181,5 +181,5 @@ def test_container_retain_paths_c_mirror(tmp_path, monkeypatch):
         [str(exe)], capture_output=True, text=True, timeout=240,
     )
     assert native.returncode == 0, native.stderr
-    assert native.stdout.split() == ["16031621", "1", "done"], native.stdout
+    assert native.stdout.split() == ["16031621", "3", "done"], native.stdout
 

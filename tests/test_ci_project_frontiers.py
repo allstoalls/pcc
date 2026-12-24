@@ -11,7 +11,7 @@ from scripts import ci_validation_run as validation
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pcc1-package-parity.yml"
 PROJECTS = (
-    ("numpy", "scripts/numpy_source_frontier.py", "--host-pcc-development --output-dir"),
+    ("numpy", "scripts/numpy_source_frontier.py", "--host-inputs-only --output-dir"),
     ("orjson", "scripts/ci_orjson_source_frontier.py", "--output"),
 )
 
@@ -32,7 +32,10 @@ def test_project_jobs_are_independent_host_lanes_in_the_unified_action(project, 
     assert "if: ${{ needs.validation-plan.outputs.source == 'true' }}" in body
     assert "runs-on: ubuntu-24.04" in body
     assert "timeout-minutes: 5" in body
-    assert "host-PCC source frontier (not native pcc1)" in body
+    if project == "numpy":
+        assert "stock source and generated inputs (not object or package qualification)" in body
+    else:
+        assert "host-PCC source frontier (not native pcc1)" in body
     assert 'CI: "true"' in body
     assert 'PCC_NO_AUTO_PCC1: "1"' in body
     assert 'PCC_TEST_NO_NATIVE_PROVISIONING: "1"' in body

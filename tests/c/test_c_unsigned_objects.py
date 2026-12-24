@@ -103,11 +103,11 @@ READS = {
         '1 1 2000000000\n'),
     "unsigned-wide": (
         'typedef unsigned*U;\n'
-        'int main(void){U p=u;long x=*p;long y=p[0];printf("%ld %ld\\n",x,y);return 0;}',
+        'int main(void){U p=u;long long x=*p;long long y=p[0];printf("%lld %lld\\n",x,y);return 0;}',
         '4000000000 4000000000\n'),
     "unsigned-call": (
         'unsigned*g(void){return u;}\n'
-        'int main(void){long x=*g();double q=*g();printf("%ld %.0f %d\\n",x,q,*g()>5);return 0;}',
+        'int main(void){long long x=*g();double q=*g();printf("%lld %.0f %d\\n",x,q,*g()>5);return 0;}',
         '4000000000 4000000000 1\n'),
     "cast-td": (
         'int main(void){void*v=d;printf("%d %d %d\\n",*(B)v,((B)v)[1],*(UC*)v);return 0;}',
@@ -143,7 +143,7 @@ READS = {
     "static-local-wide": (
         'unsigned g(void){return 4000000001u;}\n'
         'int main(void){static unsigned v=4000000000u;static unsigned(*f)(void)=g;static unsigned short h=65000;\n'
-        'long x=v,y=f();h++;printf("%ld %ld %d %d %d\\n",x,y,h,h/2,v>5);return 0;}',
+        'long long x=v,y=f();h++;printf("%lld %lld %d %d %d\\n",x,y,h,h/2,v>5);return 0;}',
         '4000000000 4000000001 65001 32500 1\n'),
     "signed-stay": (
         'signed char s[2]={-5,7};typedef signed char*SB;SB g(void){return s;}\n'

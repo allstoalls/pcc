@@ -41,7 +41,7 @@ def test_owned_runtime_writes_canonical_capi_inventory(
             f"define i32 @{symbol}() {{\n  ret i32 7\n}}\n"
             for symbol in modules[name]
         )
-        Path(output).write_text(ir, encoding="ascii")
+        Path(output).write_text(ir, encoding="ascii", newline="\n")
 
     # Parent-local mocks exercise the serial build, not worker processes.
     monkeypatch.setenv("PCC_RUNTIME_BUILD_JOBS", "1")

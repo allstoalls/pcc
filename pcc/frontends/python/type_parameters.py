@@ -11,18 +11,23 @@ works on the parser's tree, before lifting:
   that nothing evaluates name it, there is no variable.
 * A class gets ``Generic[T]`` as its last base and ``__type_params__``.
 * An alias becomes a ``typing.TypeAliasType`` (pcc/stdlib/_typing.py).
-* Bounds, defaults and alias values are functions, called when first read.
+* Bounds, constraints, defaults and alias values are functions of a format,
+  as an ``__annotate__`` is (class_annotations.with_fake_globals), called when
+  first read.
 
 A function carries ``__type_params__`` only in a module that names that
 attribute, and only when it has no decorator. Variables of a definition that
-runs again are assigned again. ``*Ts`` and ``**P`` are accepted where only
-annotations name them.
+runs again are assigned again.
 """
 
 from __future__ import annotations
 
+from copy import copy
+
 from pcc.frontends.python import py_parse as pp
-from pcc.frontends.python.type_parameter_names import ALIAS, GENERIC, PARAMETER, PREFIX
+from pcc.frontends.python.type_parameter_names import (
+    ALIAS, EVALUATOR, GENERIC, LIST_PARAMETER, PARAMETER, PREFIX,
+)
 
 _LIST_KINDS = ("ParamSpec", "TypeVarTuple")
 
@@ -45,6 +50,8 @@ class _Rewrite:
         self.in_annotation = 0
         self.uses_generic = False
         self.uses_typing = False
+        self.uses_lists = False
+        self.qualifier = ""  # what __qualname__ has before the name of a definition here
 
     # -- names -----------------------------------------------------------------
 
@@ -65,7 +72,8 @@ class _Rewrite:
         """The names a function body binds or declares global or nonlocal."""
         bindings: dict = {}
         declared: list = []
-        self.collect(body, bindings, declared)
+        if body:
+            self.collect(body, bindings, declared)
         for param in params or ():
             if param[1]:
                 bindings[param[1]] = ""
@@ -196,14 +204,20 @@ class _Rewrite:
             inside[parameter.name] = variable
         return variables, inside
 
-    def later(self, node, env: dict, class_names: dict, line: int):
-        """``lambda: node``, evaluated in the scope around the definition."""
+    def later(self, node, env: dict, class_names: dict, line: int, out: list):
+        """The name of a function that evaluates ``node`` in the scope around
+        the definition; ``out`` gets its ``def``."""
         if node is None:
             return pp._None(line=line)
         if class_names:
             self.refuse_class_names(node, class_names, line)
         self.expr(node, env, env)
-        return pp._Lambda(params=[], body=node, line=line)
+        from pcc.frontends.python.class_annotations import evaluate_function
+
+        self.count += 1
+        name = EVALUATOR + str(self.count)
+        out.append(evaluate_function(name, node, self.reads, line))
+        return _name(name, line)
 
     def refuse_class_names(self, node, class_names: dict, line: int) -> None:
         # ``class C: Item = int; type A = Item``: the value is read after the
@@ -235,27 +249,29 @@ class _Rewrite:
                 changed = True
                 parameter = variable.parameter
                 line = parameter.line
+                made[variable.name] = []
                 if parameter.kind in _LIST_KINDS:
-                    raise self.error(
-                        "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: line " + str(line) + ": "
-                        + parameter.kind + " " + parameter.name + " as a value"
-                    )
+                    default = self.later(parameter.default_value, env, class_names, line, made[variable.name])
+                    args = [_text(parameter.kind, line), _text(parameter.name, line), default]
+                    self.uses_lists = True
+                    made[variable.name].append(_assign(variable.name, _call(LIST_PARAMETER, args, line), line))
+                    continue
                 bound = parameter.bound
                 constraints = None
                 if isinstance(bound, pp._Tuple):
                     constraints = bound
                     bound = None
                 args = [
-                    pp._Str(parts=((parameter.name, True),), line=line),
-                    self.later(bound, env, class_names, line),
-                    self.later(constraints, env, class_names, line),
-                    self.later(parameter.default_value, env, class_names, line),
+                    _text(parameter.name, line),
+                    self.later(bound, env, class_names, line, made[variable.name]),
+                    self.later(constraints, env, class_names, line, made[variable.name]),
+                    self.later(parameter.default_value, env, class_names, line, made[variable.name]),
                 ]
                 self.uses_typing = True
-                made[variable.name] = _assign(variable.name, _call(PARAMETER, args, line), line)
+                made[variable.name].append(_assign(variable.name, _call(PARAMETER, args, line), line))
         for variable in variables:
             if variable.name in made:
-                out.append(made[variable.name])
+                out.extend(made[variable.name])
         return out
 
     # -- statements ------------------------------------------------------------
@@ -283,10 +299,13 @@ class _Rewrite:
         for variable in variables:
             visible[variable.parameter.name] = variable
         own = self.without(visible, self.bound_by(node.params, node.body))
+        qualifier = self.qualifier
+        self.qualifier = qualifier + node.name + ".<locals>."
         node.body = self.block(node.body, own, own, None, {})
+        self.qualifier = qualifier
         reflects = self.reads and not node.decorators and not class_names
         for variable in variables:
-            if (reflects or node.decorators) and variable.parameter.kind not in _LIST_KINDS:
+            if reflects or node.decorators:
                 variable.evaluated = True
         before.extend(self.assignments(variables, signature, class_names))
         node.type_params = []
@@ -307,14 +326,23 @@ class _Rewrite:
             variable.evaluated = True
         bound = self.bound_by((), node.body)
         hoisted: list = []
+        qualifier = self.qualifier
+        self.qualifier = qualifier + node.name + "."
         body = self.block(node.body, self.without(visible, bound), visible, hoisted, bound)
+        self.qualifier = qualifier
         before.extend(self.assignments(variables, header, class_names))
         before.extend(hoisted)
         if variables:
             line = node.line
             self.uses_generic = True
-            names = _tuple(variables, line)
-            index = _name(variables[0].name, line) if len(variables) == 1 else names
+            index = _tuple(variables, line)
+            position = 0
+            for variable in variables:
+                if variable.parameter.kind == "TypeVarTuple":
+                    index.elems[position] = pp._Starred(value=index.elems[position], is_kw=False, line=line)
+                position += 1
+            if len(variables) == 1 and isinstance(index.elems[0], pp._Name):
+                index = index.elems[0]
             generic = pp._Subscript(obj=_name(GENERIC, line), idx=index, line=line)
             position = 0
             while position < len(node.bases) and not _is_keyword(node.bases[position]):
@@ -332,10 +360,12 @@ class _Rewrite:
         for variable in variables:
             variable.evaluated = True
         line = node.line
-        value = self.later(node.value, scope, class_names, line)
+        evaluator = []
+        value = self.later(node.value, scope, class_names, line, evaluator)
         before.extend(self.assignments(variables, scope, class_names))
+        before.extend(evaluator)
         self.uses_typing = True
-        args = [pp._Str(parts=((node.name, True),), line=line), value, _tuple(variables, line),
+        args = [_text(self.qualifier + node.name, line), value, _tuple(variables, line),
                 _name("__name__", line)]
         out.append(_assign(node.name, _call(ALIAS, args, line), line))
 
@@ -392,6 +422,32 @@ class _Rewrite:
             self.exprs(node.targets, env, inner)
 
 
+# The fields of the parser's expressions that hold other expressions.
+_CHILDREN = (
+    "obj", "idx", "func", "args", "lo", "hi", "step", "elems", "lhs", "rhs", "operand", "keys", "values", "key",
+    "value", "cond", "then_expr", "else_expr", "params", "body", "elt", "generators", "target", "parts",
+)
+
+
+def copied(node, names: dict):
+    """A copy of an expression that rename_reads can change; ``names`` gets
+    each name in it."""
+    if isinstance(node, list):
+        return [copied(item, names) for item in node]
+    if isinstance(node, tuple):
+        return tuple([copied(item, names) for item in node])
+    if node is None or isinstance(node, (str, int, float, bytes)):
+        return node
+    made = copy(node)
+    if isinstance(node, pp._Name):
+        names[node.ident] = ""
+        return made
+    for field in _CHILDREN:
+        if hasattr(made, field):
+            setattr(made, field, copied(getattr(made, field), names))
+    return made
+
+
 def rename_reads(nodes, names, prefix: str) -> list:
     """Put ``prefix`` before the reads of ``names`` in the expressions
     ``nodes``, in place, and return the names that they read."""
@@ -410,6 +466,10 @@ def rename_reads(nodes, names, prefix: str) -> list:
 
 def _name(ident: str, line: int):
     return pp._Name(ident=ident, line=line)
+
+
+def _text(value: str, line: int):
+    return pp._Str(parts=((value, True),), line=line)
 
 
 def _assign(name: str, value, line: int):
@@ -459,6 +519,10 @@ def lower_type_parameters(module, collect, error) -> None:
     if rewrite.uses_typing:
         imports.append(pp._ImportFrom(
             module="_typing", names=[("_type_parameter", PARAMETER), ("_type_alias", ALIAS)], level=0, line=1,
+        ))
+    if rewrite.uses_lists:
+        imports.append(pp._ImportFrom(
+            module="_typing_params", names=[("_list_parameter", LIST_PARAMETER)], level=0, line=1,
         ))
     module.body = body[:start] + imports + body[start:]
     module.type_parameters = 0

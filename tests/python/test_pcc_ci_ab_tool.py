@@ -272,7 +272,7 @@ def test_build_invokes_existing_producer_once_with_remaining_budget(tool, tmp_pa
     assert result == {"archive": "complete"}
     command, kwargs = calls[0]
     assert len(calls) == 1
-    assert command[1].endswith("scripts/run_pcc_stage1_build.py")
+    assert Path(command[1]).as_posix().endswith("scripts/run_pcc_stage1_build.py")
     assert command[command.index("--timeout") + 1] == "17"
     assert command[command.index("--memory-budget-bytes") + 1] == str(3 * 1024 ** 3)
     assert command[command.index("--jobs") + 1] == "2"
@@ -442,7 +442,7 @@ def _mechanism_result_fixture(tool, mechanism, tmp_path):
                    {"PATH": "/nonexistent"}}
             for key in ("stdout", "stderr"):
                 path = root / (owner + "-" + str(gc) + "." + key)
-                path.write_text(row[key])
+                path.write_text(row[key], newline="\n")
                 row[key + "_path"] = path.name
             result["executions"].append(row)
     result["lanes"] = {}
@@ -918,7 +918,7 @@ def test_full_stage_args_require_real_full_pairs_and_same_cap(tool, tmp_path):
     for control in (False, True):
         argv = tool._stage_args(roots, frozen, tmp_path, fake, guard, control=control)
         assert argv[argv.index("--pairs") + 1] == "5"
-        assert argv[argv.index("--candidate-source") + 1] == ("/baseline" if control else "/candidate")
+        assert argv[argv.index("--candidate-source") + 1] == str(roots["baseline" if control else "candidate"])
         assert argv[argv.index("--max-tree-rss-bytes") + 1] == str(3 * 1024 ** 3)
         assert argv[argv.index("--stages") + 1] == "stage1-stage2"
         assert argv[argv.index("--frontend-jobs") + 1] == "2"
@@ -1010,7 +1010,7 @@ def test_full_stage_invokes_producer_twice_with_same_guard_lock_and_deadline(too
     stage = types.SimpleNamespace(_parser=lambda: types.SimpleNamespace(parse_args=parse), run_guarded=run)
     summary = {"candidate_stage2_le_stage1": True, "unchanged_control": {"verdict": "OBSERVATION_ONLY"}}
     def evaluate(stage_arg, acceptance_arg, result, control, ab_arg, token_arg, identity):
-        assert stage_arg is stage and result["arm"] == "/candidate" and control["arm"] == "/baseline"
+        assert stage_arg is stage and result["arm"] == str(Path("/candidate")) and control["arm"] == str(Path("/baseline"))
         assert ab_arg is ab and token_arg is token
         calls.append("evaluate")
         return summary
@@ -1018,7 +1018,7 @@ def test_full_stage_invokes_producer_twice_with_same_guard_lock_and_deadline(too
     monkeypatch.setattr(tool, "_evaluate_full_stage", evaluate)
     monkeypatch.setattr(tool, "_load", lambda name: stage if name == "run_pcc_stage_ab" else acceptance)
     evidence = tool._run_full_stage(args, output, roots, frozen, ab, token)
-    assert calls == ["guard", "/candidate", "guard", "/baseline", "evaluate"]
+    assert calls == ["guard", str(roots["candidate"]), "guard", str(roots["baseline"]), "evaluate"]
     assert tool._FULL_STAGE_PROOFS[id(evidence)][0] is evidence
     tool._verify_full_stage(evidence, args=args, output=output, ab=ab, performance_lock_token=token)
     assert calls[-2:] == ["evaluate", "guard"]
