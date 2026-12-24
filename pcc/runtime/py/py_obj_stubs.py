@@ -4490,7 +4490,7 @@ def _append_hex_escape(buf, pos: int, prefix: int, value: int, digits: int) -> i
 
 
 # Code points CPython's str.isprintable() rejects, as sorted [start, end)
-# pairs: CPython 3.15.0, Unicode 17.0.0. Regenerate with that interpreter by
+# pairs: CPython 3.15.3, Unicode 17.0.0. Regenerate with that interpreter by
 # scanning chr(c).isprintable() over 0..0x10FFFF; tests/python/
 # test_str_repr_nonprintable.py checks every code point and the pair count.
 define_global_i32_array(

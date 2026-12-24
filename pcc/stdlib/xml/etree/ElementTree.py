@@ -12,6 +12,10 @@ from __future__ import annotations
 import builtins
 
 
+# The white space characters of the XML specification (see XML 1.0, 2.3).
+_XML_WHITESPACE = " \t\r\n"
+
+
 class ParseError(SyntaxError):
     def __init__(self, message, position=None):
         super().__init__(message)
@@ -306,7 +310,7 @@ def _append_text(stack, text):
         return
     decoded = _decode_entities(text)
     if len(stack) == 0:
-        if decoded.strip() != "":
+        if decoded.strip(_XML_WHITESPACE) != "":
             raise ParseError("text outside the document element")
         return
     parent = stack[-1]
@@ -551,11 +555,11 @@ def indent(tree, space="  ", level=0):
         if len(element._children) == 0:
             return
         prefix = "\n" + space * (depth + 1)
-        if element.text is None or element.text.strip() == "":
+        if element.text is None or element.text.strip(_XML_WHITESPACE) == "":
             element.text = prefix
         for index, child in enumerate(element._children):
             visit(child, depth + 1)
-            if child.tail is None or child.tail.strip() == "":
+            if child.tail is None or child.tail.strip(_XML_WHITESPACE) == "":
                 child.tail = "\n" + space * depth if index == len(element._children) - 1 else prefix
 
     visit(root, int(level))

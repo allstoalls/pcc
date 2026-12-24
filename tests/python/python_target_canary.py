@@ -18,10 +18,10 @@ describe()
 """
 
 PYTHON_TARGET_STDOUT = """current-target
-(3, 15, 0)
+(3, 15, 3)
 3 15 0
-3.15.0 (pcc self-host)
+3.15.3 (pcc self-host)
 3.15
-3.15.0
+3.15.3
 ('3', '15', '0')
 """

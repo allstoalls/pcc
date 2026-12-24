@@ -1,4 +1,4 @@
-"""Stdlib providers print what CPython 3.15.0 prints.
+"""Stdlib providers print what CPython 3.15.3 prints.
 
 The oracle moved from 3.15.0rc1 to 3.15.0, which changed netrc (an empty
 quoted token is a token, not end of input: gh-155468) and configparser
@@ -8,7 +8,7 @@ str.splitlines boundary instead of only "\\n", read_file required .read(),
 sysconfig listed Homebrew's osx_framework_library scheme and reported the
 base prefix as ``prefix``, and native sys.prefix asked a host python3.
 
-EXPECTED is CPython 3.15.0's output. The providers must print it on the
+EXPECTED is CPython 3.15.3's output. The providers must print it on the
 host, and the native binary must print it under every collector with no
 host Python reachable.
 """
@@ -137,7 +137,7 @@ prefix-is-sys-prefix True
 """
 
 
-def test_providers_print_the_cpython_3150_output(tmp_path, monkeypatch, capsys):
+def test_providers_print_the_cpython_output(tmp_path, monkeypatch, capsys):
     from pcc.stdlib import configparser as port_configparser
     from pcc.stdlib import netrc as port_netrc
     from pcc.stdlib import sysconfig as port_sysconfig
@@ -154,7 +154,7 @@ def test_providers_print_the_cpython_3150_output(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out == EXPECTED
 
 
-def test_native_providers_print_the_cpython_3150_output(tmp_path, pcc_runtime_archive):
+def test_native_providers_print_the_cpython_output(tmp_path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "oracle_deltas.py"

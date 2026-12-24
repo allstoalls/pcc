@@ -171,6 +171,15 @@ def test_archive_safe_content_extraction(archive_samples, tmp_path):
     with pytest.raises(port_tarfile.ExtractError, match="resolves outside"):
         port_tarfile._safe_target(tar_guard, "redirect/escape.txt")
 
+    # Opening a broken link for writing would create the file it names.
+    for guard in (zip_guard, tar_guard):
+        os.symlink(tmp_path / "not-there", guard / "broken")
+    for name in ("broken", "broken/escape.txt"):
+        with pytest.raises(port_zipfile.BadZipFile, match="broken symbolic link"):
+            port_zipfile._safe_target(zip_guard, name)
+        with pytest.raises(port_tarfile.ExtractError, match="broken symbolic link"):
+            port_tarfile._safe_target(tar_guard, name)
+
 
 def test_zipfile_rejects_local_central_name_disagreement(archive_samples, tmp_path):
     zip_path, _tar_paths, _compression_paths, _payload, _long_name = archive_samples
@@ -203,8 +212,6 @@ def test_archive_unsafe_and_unowned_boundaries_fail_closed(tmp_path):
     with pytest.raises(port_tarfile.ExtractError, match="parent traversal"):
         port_tarfile.data_filter(unsafe_member, tmp_path)
 
-    with pytest.raises(NotImplementedError, match="creation"):
-        port_zipfile.ZipFile(tmp_path / "new.zip", "w")
     with pytest.raises(NotImplementedError, match="creation"):
         port_tarfile.open(tmp_path / "new.tar", "w")
     with pytest.raises(NotImplementedError, match="decode error modes"):

@@ -31,7 +31,7 @@ compiler, runtime and harness identity every result is keyed by) and
 Example::
 
     uv run python scripts/cpython_conformance/run.py \\
-        --cpython-src ~/pcc-conformance/cpython-v3.15.0 \\
+        --cpython-src ~/pcc-conformance/cpython-v3.15.3 \\
         --out ~/pcc-conformance/runs/<name> \\
         --runtime-archive <libpy_runtime_pcc_py.a> --modules test_bool test_int
 """

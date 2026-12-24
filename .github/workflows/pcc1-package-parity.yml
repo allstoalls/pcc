@@ -2013,8 +2013,8 @@ jobs:
         id: build
         run: python -m build --wheel --no-isolation --outdir dist
 
-      # The images install the wheel on the requires-python floor (3.13);
-      # every other step runs the interpreter .python-version names.
+      # The images carry the one release pcc supports, read from .python-version
+      # like the interpreter of every other step.
       - name: Install and execute the Linux wheel inside Docker
         if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.build.outcome == 'success' && startsWith(matrix.platform, 'linux-') }}
         shell: bash
@@ -2024,7 +2024,7 @@ jobs:
             --mount "type=bind,source=$PWD,target=/workspace,readonly" \
             --workdir /workspace \
             --network none \
-            python:3.13-bookworm \
+            "python:$(cat .python-version)-bookworm" \
             python scripts/ci_native_wheel_gate.py dist
 
       - name: Install and execute the Windows wheel inside Docker
@@ -2037,7 +2037,7 @@ jobs:
           docker run --rm --isolation=process `
             --mount "type=bind,source=$env:GITHUB_WORKSPACE,target=C:\workspace" `
             --workdir C:\workspace `
-            python:3.13-windowsservercore-ltsc2022 `
+            "python:$(Get-Content .python-version)-windowsservercore-ltsc2022" `
             python scripts/ci_native_wheel_gate.py dist
 
       - name: Install wheel and execute native output on the runner

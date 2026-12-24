@@ -12,7 +12,7 @@ fallback).
 
 ## 1. Install and smoke-test
 
-Requirements: LLVM 20 (`clang`, `opt`), CPython 3.13, `make`.
+Requirements: LLVM 20 (`clang`, `opt`), CPython 3.15.3, `make`.
 
 ```bash
 git clone <repo>

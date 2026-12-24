@@ -50,8 +50,8 @@ mission. Level 3 is the final product goal.
 
 ## Frozen v2 compatibility boundary
 
-The contract targets Python language line `3.13` and uses the standard GIL
-build of CPython `3.15.0` as its behavioral oracle. Changing either version
+The contract targets Python language line `3.15` and uses the standard GIL
+build of CPython `3.15.3` as its behavioral oracle. Changing either version
 requires a new contract revision and new evidence.
 
 The initial platform matrix is deliberately narrow:

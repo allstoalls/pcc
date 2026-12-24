@@ -14,7 +14,7 @@ def configured_host(monkeypatch, *, raw="100000", observation=None):
     environment = {"PCC_WORKER_TREE_BUDGET_BYTES": raw,
                    "PCC_WORKER_TREE_STATE_PATH": "unused-test-state"}
     runtime = SimpleNamespace(implementation=SimpleNamespace(name="cpython"),
-                              version_info=(3, 13, 0), platform="darwin",
+                              version_info=(3, 15, 3), platform="darwin",
                               getsizeof=sys.getsizeof, _is_gil_enabled=lambda: True)
     monkeypatch.setattr(host, "sys", runtime)
     monkeypatch.setattr(host, "os", SimpleNamespace(environ=environment, getpid=lambda: 41))

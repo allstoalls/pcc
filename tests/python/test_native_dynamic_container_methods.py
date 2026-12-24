@@ -7,7 +7,7 @@ to a None-initialised local) raised "'dict' object has no attribute 'get'".
 Every method binds now, calls the runtime entry the typed lowering uses and
 reports CPython's argument-count TypeErrors. list.remove of a missing item
 raised ArithmeticError (exception tag 12) and the typed call never checked
-it, so ``except ValueError`` missed it. EXPECTED is CPython 3.15.0's
+it, so ``except ValueError`` missed it. EXPECTED is CPython 3.15.3's
 output; the native binary must print it under every collector.
 """
 from __future__ import annotations

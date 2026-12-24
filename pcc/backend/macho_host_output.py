@@ -62,7 +62,7 @@ def _list_storage(count, budget, *, lists=1, sorting=False):
 
 def _dict_storage(count, budget):
     # Insert-only generic-key tables cover the smaller unicode-key tables.
-    # CPython 3.13--3.15 uses 2/3 usable slots and doubles at used*3. Each
+    # CPython 3.15 uses 2/3 usable slots and doubles at used*3. Each
     # keys allocation includes its 32-byte header, indices and 3-word entries.
     # No borrowed key/value object is charged a second time here.
     header = budget._rounded(sys.getsizeof({}))

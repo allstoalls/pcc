@@ -1,7 +1,7 @@
 """ANSI colors for terminal output: the part of CPython's ``_colorize`` that
 ``argparse`` and ``tokenize`` use.
 
-Ported from CPython 3.15.0 ``Lib/_colorize.py``. The color names, the
+Ported from CPython 3.15.3 ``Lib/_colorize.py``. The color names, the
 environment rules of ``can_colorize`` and the theme sections are CPython's.
 Differences: ``Theme`` holds the argparse, syntax and tokenize sections only,
 because the modules that use the others print without color in pcc; a section names its

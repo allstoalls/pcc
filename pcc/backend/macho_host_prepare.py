@@ -183,7 +183,7 @@ def _release_closed_tracebacks(error):
 def _single_buffer_window_supported():
     """The exact-size BytesIO ownership transfer is verified on these hosts."""
     if (sys.implementation.name != "cpython"
-            or sys.version_info[:2] not in ((3, 13), (3, 14), (3, 15))
+            or sys.version_info[:2] != (3, 15)
             or _WORD != 8
             or hasattr(sys, "gettotalrefcount")
             or os.environ.get("PYTHONMALLOC", "") == "debug"

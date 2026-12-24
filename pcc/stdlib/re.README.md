@@ -1,6 +1,6 @@
 # Owned regular expressions
 
-The `re` package is CPython 3.15.0's `Lib/re`. `_sre.py` stands in for the C
+The `re` package is CPython 3.15.3's `Lib/re`. `_sre.py` stands in for the C
 module `_sre`; the matching engine is
 `pcc/runtime/py/freestanding_sre_engine.py`, a port of `Modules/_sre/sre_lib.h`
 that runs the same compiled code arrays, and

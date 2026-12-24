@@ -125,7 +125,7 @@ def merge_owned_stack_map_payloads(payloads, *, compact_budget, single_buffer,
     """Return the original merger's exact bytes and relocation offsets.
 
     ``single_buffer`` is supplied only by the caller's verified GIL CPython
-    3.13--3.15/64-bit guard. Other hosts retain a two-buffer freeze admission.
+    3.15/64-bit guard. Other hosts retain a two-buffer freeze admission.
     The ordinary list entry retires only completed input slots; its caller
     must clear remaining inputs on failure and charge any aliases. The private
     staged entry instead supplies one owned input window and closes storage.

@@ -1207,8 +1207,8 @@ English, 18 chapters + appendices) under [books/](../books/).
 
 ## Development
 
-Source metadata requires Python >=3.13; current development and this README's
-host checks use CPython 3.15.0rc1. Read [AGENTS.md](../AGENTS.md),
+pcc supports CPython 3.15.3 only: the package metadata, `.python-version` and
+the host checks all name that release. Read [AGENTS.md](../AGENTS.md),
 [Project Intent](project-intent.md) and the relevant validation workflow
 before changing frontend, codegen, runtime or bootstrap behavior.
 

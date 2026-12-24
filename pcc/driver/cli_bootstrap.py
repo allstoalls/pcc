@@ -7,7 +7,7 @@ from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEF
 
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
-from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
+from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
 from pcc.package.metadata_paths import package_metadata_paths
 from pcc.package.configure_header import main as _configure_header_main
 
@@ -7052,7 +7052,7 @@ def _native_compare_numeric_versions(left, right) -> int:
 def _native_requires_python_allows(specifier: str, target_python: str) -> bool:
     if specifier.strip() == "":
         return True
-    target = _native_numeric_version(target_python)
+    target = _native_numeric_version(full_target_version(target_python))
     if len(target) == 0:
         return False
     clauses = specifier.split(",")
@@ -7360,7 +7360,7 @@ def _native_acquire_host_result(
             "--disable-pip-version-check",
             "--no-deps",
             "--python-version",
-            target_python,
+            full_target_version(target_python),
             "--dest",
             stage,
         ]

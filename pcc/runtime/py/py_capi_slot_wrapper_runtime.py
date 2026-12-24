@@ -541,7 +541,10 @@ def pcc_capi_slot_bool(o) -> int:
     method = _special(o, cstr("__bool__"))
     if ptr_is_null(method):
         if py_err_occurred() != 0:
-            return -1
+            # An AttributeError from the lookup counts as no __bool__.
+            if py_exc_matches(py_current_exception(), global_load_ptr("PyExc_AttributeError")) == 0:
+                return -1
+            py_clear_exception()
         method = _special(o, cstr("__len__"))
         if ptr_is_null(method):
             if py_err_occurred() != 0:
@@ -550,9 +553,12 @@ def pcc_capi_slot_bool(o) -> int:
         value = _call(method, null(), null())
         if ptr_is_null(value):
             return -1
-        truth: int = py_obj_truthy(value)
-        _drop(value)
-        return truth
+        length: int = _length_result(value)
+        if length < 0:
+            return -1
+        if length != 0:
+            return 1
+        return 0
     value = _call(method, null(), null())
     if ptr_is_null(value):
         return -1
@@ -562,16 +568,14 @@ def pcc_capi_slot_bool(o) -> int:
         py_decref(shown)
         _drop(value)
         return -1
-    truth = py_obj_truthy(value)
+    truth: int = py_obj_truthy(value)
     py_decref(value)
     return truth
 
 
-@c_abi_typed_export("pcc_capi_slot_length", "i64", ("ptr",))
-def pcc_capi_slot_length(o) -> int:
-    value = _call_special(o, cstr("__len__"), null(), null())
-    if ptr_is_null(value):
-        return -1
+def _length_result(value) -> int:
+    """The length a ``__len__`` returned, or -1 with an exception; releases
+    ``value``."""
     index = PyNumber_Index(value)
     _drop(value)
     if ptr_is_null(index):
@@ -583,6 +587,14 @@ def pcc_capi_slot_length(o) -> int:
     if length < 0:
         return -1
     return length
+
+
+@c_abi_typed_export("pcc_capi_slot_length", "i64", ("ptr",))
+def pcc_capi_slot_length(o) -> int:
+    value = _call_special(o, cstr("__len__"), null(), null())
+    if ptr_is_null(value):
+        return -1
+    return _length_result(value)
 
 
 @c_abi_typed_export("pcc_capi_slot_item", "ptr", ("ptr", "i64"))

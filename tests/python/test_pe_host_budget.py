@@ -193,7 +193,7 @@ def test_provider_is_absent_from_native_dependency_scan():
 ))
 def test_unsupported_allocation_models_never_borrow_cpython_estimates(monkeypatch, mode):
     runtime = SimpleNamespace(implementation=SimpleNamespace(name="cpython"),
-                              version_info=(3, 13, 0), getsizeof=sys.getsizeof,
+                              version_info=(3, 15, 3), getsizeof=sys.getsizeof,
                               _is_gil_enabled=lambda: True)
     monkeypatch.setattr(host, "sys", runtime)
     monkeypatch.setattr(host, "struct", SimpleNamespace(calcsize=lambda _format: 8))

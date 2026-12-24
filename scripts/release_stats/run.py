@@ -20,7 +20,7 @@ keep the machine otherwise idle)::
 
     uv run python scripts/release_stats/run.py cpython pyperformance micro \\
         packages languages --out ~/pcc-release-stats/<release> \\
-        --cpython-src ~/pcc-conformance/cpython-v3.15.0
+        --cpython-src ~/pcc-conformance/cpython-v3.15.3
     uv run python scripts/release_stats/run.py report \\
         --out ~/pcc-release-stats/<release> --update-readme
 """
@@ -53,7 +53,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--resume", action="store_true",
                         help="keep per-item results already written")
     cpython = result.add_argument_group("cpython")
-    cpython.add_argument("--cpython-src", default=None, help="a CPython v3.15.0 checkout")
+    cpython.add_argument("--cpython-src", default=None, help="a CPython v3.15.3 checkout")
     cpython.add_argument("--cpython-run", default=None,
                          help="summarize an existing scripts/cpython_conformance run instead")
     cpython.add_argument("--runtime-archive", default=None)

@@ -13,6 +13,8 @@ Regenerate with `uv run python scripts/regen_investigations_index.py`.
   - resolved for the closed-world self-host path as of 2026-05-13. The
 - [codegen-self-host-host-contract-trace-fields.md](codegen-self-host-host-contract-trace-fields.md) — **self-host codegen trace fields missing from host contract**
   - resolved (2026-05-23)
+- [host-stage1-preloaded-codegen-pool.md](host-stage1-preloaded-codegen-pool.md) — **Opt-in Linux host Stage1 preloaded codegen pool**
+  - This experiment amortizes CPython worker imports, not compiler work. It is
 - [numpy-2-4-6-set-codegen.md](numpy-2-4-6-set-codegen.md) — **NumPy exposes SetType coercion and tuple-unpack lowering failures**
   - resolved locally (2026-07-21)
 - [pcc-bootstrap-stage2-layer1-codegen-timeout.md](pcc-bootstrap-stage2-layer1-codegen-timeout.md) — **pcc1 stage2 times out inside `codegen[pcc.py_frontend.codegen.layer1]`**
@@ -117,6 +119,8 @@ Regenerate with `uv run python scripts/regen_investigations_index.py`.
   - The current-pcc1 Harness passed its reactive Cordis lifecycle self-check but failed the durable Session integration before opening the lo...
 - [pcc1-native-vs-cpython-per-operation-cost.md](pcc1-native-vs-cpython-per-operation-cost.md) — **Where pcc1 native code beats CPython and where it loses, measured per operation**
   - stage2 (pcc1 compiling pcc) runs ~10x slower than stage1 (CPython compiling the
+- [pcc1-optional-field-ast-rebuild-native-correctness.md](pcc1-optional-field-ast-rebuild-native-correctness.md) — **Native optional-field AST rebuild correctness incident**
+  - Status: **open compiler correctness defect; production source workaround merged.**
 - [pcc1-owned-ifexpr-local-transfer.md](pcc1-owned-ifexpr-local-transfer.md) — **pcc1 loses an owned object across an IfExpr local assignment**
   - resolved 2026-08-27
 - [pcc1-package-graph-frontend-worker-memory-budget.md](pcc1-package-graph-frontend-worker-memory-budget.md) — **pcc1 package-graph frontend worker memory budget**
@@ -658,7 +662,7 @@ Regenerate with `uv run python scripts/regen_investigations_index.py`.
   - resolved (2026-06-18)
 - [contextual-per-module-fallback-gate.md](contextual-per-module-fallback-gate.md) — **contextual per-module fallback gate for Python self-host**
   - Raw per-module fallback counts treat mixin files such as
-- [cpython-315rc1-host-migration.md](cpython-315rc1-host-migration.md) — **migrate pcc's default host to CPython 3.15 (rc1, then 3.15.0)**
+- [cpython-315rc1-host-migration.md](cpython-315rc1-host-migration.md) — **migrate pcc's default host to CPython 3.15 (rc1, 3.15.0, then 3.15.3)**
   - The user requires pcc to track the newest Python and explicitly directs the
 - [cpython-symbol-collision-and-teardown.md](cpython-symbol-collision-and-teardown.md) — **CPython Symbol Collision and Teardown Order Investigation**
   - During the execution of Phase 4 CPython fallback tests (such as `test_callable_type_alias_literal_with_cpython_values`), compiled binarie...
@@ -1126,6 +1130,8 @@ Regenerate with `uv run python scripts/regen_investigations_index.py`.
   - The source-frozen Stage1 harness gives every CPython process an isolated
 - [stage1-receipt-metric-contract-rejected.md](stage1-receipt-metric-contract-rejected.md) — **Stage1 receipt validator rejects current producer metric labels**
   - run_pcc_stage1_build emits metric_scopes and comparison_contract in its v1
+- [stage2-ci-timeout-dec06.md](stage2-ci-timeout-dec06.md) — **Stage2 CI timeout (December 6)**
+  - The supported bootstrap path now reaches native frontend and PCO scheduling;
 - [stage2-deferred-checkpoint-coordinator-memory-cap.md](stage2-deferred-checkpoint-coordinator-memory-cap.md) — **Stage2 coordinator exceeds memory cap at deferred checkpoint**
   - The first complete Stage2 qualification of the native fragment cohort fails
 - [stage2-worker-budget-parity-45643044565.md](stage2-worker-budget-parity-45643044565.md) — **Stage2 worker-budget parity and measured native bootstrap slowdown**

@@ -1,12 +1,12 @@
 # Owned datetime implementation
 
-This implementation is adapted from CPython 3.15.0rc1's pure-Python
+This implementation is adapted from CPython 3.15.3's pure-Python
 `Lib/_pydatetime.py` implementation. It imports no `datetime` or `_datetime`
 module and has no C-extension or host-datetime fallback. Gregorian calendar
 validation/arithmetic, date/time construction, durations, fixed UTC offsets,
 ISO formatting, equality and the `tzinfo` protocol retain that implementation.
 
-Upstream SHA-256: `3a55fdc98158cf969b2a1ba827576eb6a9d7e588c8a0401b3e7e4fbe0ff649c1`.
+Upstream SHA-256: `cad9e300babb2be2d7afe38e43413db11d35194084bc064cce1b55a69b67b0bc`.
 
 The Python Software Foundation license and the upstream license notices are
 included in `datetime.LICENSE.txt`. The three `strptime` methods raise an

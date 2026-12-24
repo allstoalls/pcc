@@ -31,7 +31,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET
+from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version
 from pcc.package.schema import distribution_filename_fields
 
 from .install import (
@@ -102,7 +102,7 @@ def requires_python_allows(specifier: str, target_python: str) -> bool:
     """
     if not specifier.strip():
         return True
-    target = _numeric_version(target_python)
+    target = _numeric_version(full_target_version(target_python))
     if target is None:
         return False
     for raw_clause in specifier.split(","):
@@ -359,7 +359,7 @@ def _host_acquire(
                 "--disable-pip-version-check",
                 "--no-deps",
                 "--python-version",
-                target_python,
+                full_target_version(target_python),
                 "--dest",
                 str(stage),
             ]

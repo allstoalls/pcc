@@ -8,7 +8,7 @@
 # and CDATA (character data -- only end tags are special).
 
 
-# Derived from CPython 3.15.0rc1, under the Python license in LICENSE.txt.
+# Derived from CPython 3.15.3, under the Python license in LICENSE.txt.
 # Regex token recognition is replaced by owned character scans. The public
 # streaming state machine and callback semantics follow the upstream parser.
 from . import unescape, _charref_end
