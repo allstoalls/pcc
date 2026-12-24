@@ -388,3 +388,7 @@ def disjoint_base(cls):
     """Mark a class as one that no other disjoint base can be combined with."""
     cls.__disjoint_base__ = True
     return cls
+
+
+for _class in (_LiteralGenericAlias, _AnnotatedAlias, _SpecialGenericAlias, _TupleType, NewType):
+    _class.__module__ = "typing"

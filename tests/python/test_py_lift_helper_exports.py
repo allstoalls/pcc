@@ -34,8 +34,6 @@ PROVIDERS = (
     ("assignment_expressions", "spell_lambda_locals", ("params", "body")),
     # Private-name mangling of class bodies (3b36fd736) is a lifter transform too.
     ("private_names", "mangle_class_body", ("class_name", "body")),
-    # Function __annotations__ reads (function_annotations.py).
-    ("function_annotations", "add_function_annotation_accessors", ("module", "candidates")),
 )
 
 

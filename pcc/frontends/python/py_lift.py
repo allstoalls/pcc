@@ -65,9 +65,12 @@ from pcc.frontends.python.class_annotations import (
 )
 from pcc.frontends.python.function_annotations import (
     unparse_annotation,
+    ACCESSOR_PREFIX,
     add_decorated_annotate_accessors,
-    add_function_annotation_accessors,
+    annotation_entries,
     decorated_accessor_key,
+    statements_after,
+    statements_before,
 )
 from pcc.frontends.python.method_decorators import (
     drop_superseded_overloads,
@@ -140,10 +143,19 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
         lower_type_parameters(mod, _collect_marker_bindings, LiftError)
 
 
+def _is_raw(body) -> bool:
+    """Whether a parsed module is a freestanding or a runtime-port one."""
+    for s in body:
+        if (isinstance(s, pp._Assign) and isinstance(s.target, pp._Name)
+                and s.target.ident in ("__pcc_freestanding__", "__pcc_runtime_port__")):
+            return True
+    return False
+
+
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     lower_annotation_scopes(mod)
     L = _Lifter(filename)
-    L.reads_annotations = mod.reads_annotations
+    L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
     L.enter_marker_scope(mod.body, False, None)
     for s in mod.body:
         if isinstance(s, pp._ClassDef):
@@ -154,6 +166,9 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     body_list: list = []
     idx = 0
     for s in mod.body:
+        before: list = []
+        if L.reads_annotations:
+            before = L.annotate_definitions(statements_before(s, L, False))
         L.generator_functions = []
         try:
             lifted = L.lift_stmt(s)
@@ -191,8 +206,11 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
                 + " in "
                 + filename
             )
+        body_list.append(before)
         body_list.append(L.generator_functions)
         body_list.append(lifted)
+        if L.reads_annotations:
+            body_list.append(L.annotate_definitions(statements_after(s, L)))
         idx += 1
     L.generator_functions = None
     body = tuple(body_list)
@@ -217,10 +235,6 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         drop_superseded_overloads(tuple(flat), L.overload_names, L.typing_aliases),
         docstring,
     )
-    if L.annotation_reads:
-        candidates = L.annotation_candidates(mod.body)
-        if candidates:
-            module = add_function_annotation_accessors(module, candidates)
     decorated = L.decorated_annotation_candidates(mod.body)
     if decorated:
         module = add_decorated_annotate_accessors(module, decorated, L.pcc_names)
@@ -281,7 +295,6 @@ class _Lifter:
         # An async function, or an async clause of a comprehension.
         self.uses_async = False
         # Names read as ``NAME.__annotations__`` (function_annotations.py).
-        self.annotation_reads: list[str] = []
         # Whether classes keep a function for their annotations
         # (class_annotations.py).
         self.reads_annotations = False
@@ -368,19 +381,6 @@ class _Lifter:
     def _lift_annotation(self, node) -> pa.Type:
         return _lift_type_in(node, self)
 
-    def annotation_candidates(self, raw_body):
-        """``(name, entries)`` of each undecorated module-level def whose
-        ``__annotations__`` the module reads: its annotations lifted as
-        expressions, keyed in ``__annotations__`` order."""
-        out = []
-        for s in raw_body:
-            if type(s) is not pp._FuncDef or s.decorators:
-                continue
-            if s.name not in self.annotation_reads:
-                continue
-            out.append((s.name, self._annotation_entries(s)))
-        return tuple(out)
-
     def decorated_annotation_candidates(self, raw_body):
         """``(key, entries)`` of each decorated module-level def that has
         annotations, keyed by ``decorated_accessor_key``."""
@@ -388,27 +388,39 @@ class _Lifter:
         for s in raw_body:
             if type(s) is not pp._FuncDef or not s.decorators:
                 continue
-            entries = self._annotation_entries(s)
+            entries = []
+            for key, annotation in annotation_entries(s):
+                entries.append((key, self.lift_expr(annotation)))
             if entries:
                 out.append((decorated_accessor_key(s.name, s.line), entries))
         return tuple(out)
 
-    def _annotation_entries(self, s):
-        entries = []
-        for param in s.params:
-            if len(param) != 4 or param[2] is None:
-                continue
-            entries.append((param[1], self.lift_expr(param[2])))
-        if s.returns is not None:
-            entries.append(("return", self.lift_expr(s.returns)))
-        return tuple(entries)
+    def names_bound_by(self, statements) -> list:
+        """The names that parsed statements of one scope bind."""
+        bindings: dict = {}
+        _collect_marker_bindings(statements, bindings, [])
+        return list(bindings)
+
+    def annotate_definitions(self, statements) -> list:
+        """The lifted ``statements`` of function_annotations."""
+        out = []
+        if statements:
+            for statement in self._lift_stmt_list(statements):
+                if isinstance(statement, pa.FuncDef) and statement.name.startswith(ACCESSOR_PREFIX):
+                    # CPython's name of the function.
+                    statement = _py_ast_node_replace(statement, {"source_name": "__annotate__"})
+                out.append(statement)
+        return out
 
     def _lift_stmt_list(self, body) -> tuple[pa.Stmt, ...]:
         out: list[pa.Stmt] = []
         idx = 0
         enclosing_functions = self.generator_functions
         in_class_scope = self.marker_scopes[len(self.marker_scopes) - 1][0]
+        annotates = self.reads_annotations and not in_class_scope
         for b in body:
+            if annotates:
+                out.extend(self.annotate_definitions(statements_before(b, self, True)))
             self.generator_functions = None if in_class_scope else []
             try:
                 lifted = self.lift_stmt(b)
@@ -437,6 +449,8 @@ class _Lifter:
                 out.extend(lifted)
             else:
                 out.append(lifted)
+            if annotates:
+                out.extend(self.annotate_definitions(statements_after(b, self)))
             idx += 1
         self.generator_functions = enclosing_functions
         return tuple(out)
@@ -1261,10 +1275,6 @@ class _Lifter:
 
     def _e_Attr(self, e: pp._Attr) -> pa.Attr:
         name = _node_attr_name(e)
-        if name == "__annotations__" and type(e.obj) is pp._Name:
-            ident = _node_ident(e.obj)
-            if ident not in self.annotation_reads:
-                self.annotation_reads.append(ident)
         return pa.Attr(
             self._espan(e), _DYN, self.lift_expr(e.obj), name
         )

@@ -86,7 +86,7 @@ def _join_strings(parts: list[str], sep: str) -> str:
 
 # What makes annotations readable at run time.
 _ANNOTATION_READERS = (
-    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "signature", "annotationlib",
+    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "annotationlib",
 )
 
 
@@ -94,7 +94,7 @@ def reads_annotations(source: str) -> bool:
     for name in _ANNOTATION_READERS:
         if name in source:
             return True
-    return False
+    return "signature" in source and "inspect" in source
 
 
 def _parse_float_literal(text: str) -> float:

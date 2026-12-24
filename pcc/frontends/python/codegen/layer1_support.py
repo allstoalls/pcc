@@ -950,13 +950,6 @@ def _populate_static_native_exports_2(out):
             (_export_arg("class_name", ("dyn",)), _export_arg("body", ("dyn",))),
         ),
     }
-    out["pcc.frontends.python.function_annotations"] = {
-        "add_function_annotation_accessors": _function_export(
-            ("dyn",),
-            (("dyn",), ("dyn",)),
-            (_export_arg("module", ("dyn",)), _export_arg("candidates", ("dyn",))),
-        ),
-    }
     out["pcc.frontends.python.method_decorators"] = {
         "split_general_method_decorators": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),

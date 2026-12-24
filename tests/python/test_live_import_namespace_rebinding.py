@@ -660,14 +660,16 @@ def test_definition_rebinding_retires_import_staging_owner(tmp_path, monkeypatch
     top = body(text, 'main')
     publication = re.search(r'call [^\n]*@py_module_attr_set[^\n]*@\.pyattr\.definition[, ]', top)
     assert publication is not None
-    # Select the def publication, excluding the earlier executing import.
-    publication = re.search(r'pcc\.def\.binding\.publish\.definition[^\n]*@py_module_attr_set[^\n]*', top)
+    # The def runs under a name of its own and is then assigned to the name
+    # that the import bound: the assignment replaces the imported object in
+    # the staging slot before it publishes the function.
+    publication = re.search(r'pcc\.assign\.binding\.publish\.definition[^\n]*@py_module_attr_set[^\n]*', top)
     assert publication is not None, 'missing definition publication'
-    tail = top[publication.end():]
+    before = top[:publication.start()]
     # The slot is addressed directly, or through an identity pointer alias.
     slots = ['@.modvar.consumer.definition']
-    slots += re.findall(r'(%[\w.]+) = bitcast ptr @\.modvar\.consumer\.definition to ptr', tail)
-    assert any(re.search(r'call [^\n]*@pcc_gc_store_root\(ptr ' + re.escape(slot) + r', ptr null\)', tail)
+    slots += re.findall(r'(%[\w.]+) = bitcast ptr @\.modvar\.consumer\.definition to ptr', top)
+    assert any(re.search(r'call [^\n]*@pcc_gc_store_root\(ptr ' + re.escape(slot) + r', ptr %[\w.]+\)', before)
                for slot in slots), 'definition kept the retired import staging owner'
 
 

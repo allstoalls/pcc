@@ -183,3 +183,7 @@ def _concatenate(form, parameters):
 
 
 Concatenate = _SpecialForm("Concatenate", _concatenate)
+
+
+for _class in (ParamSpec, ParamSpecArgs, ParamSpecKwargs, TypeVarTuple, _UnpackGenericAlias, _ConcatenateGenericAlias):
+    _class.__module__ = "typing"

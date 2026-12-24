@@ -61,3 +61,7 @@ ItemsView = _alias(collections.abc.ItemsView, 2)
 ValuesView = _alias(collections.abc.ValuesView, 1)
 Generator = _alias(collections.abc.Generator, 3, defaults=(type(None), type(None)))
 AsyncGenerator = _alias(collections.abc.AsyncGenerator, 2, defaults=(type(None),))
+
+
+for _class in (_CallableGenericAlias, _CallableType):
+    _class.__module__ = "typing"

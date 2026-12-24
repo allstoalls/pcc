@@ -1,13 +1,13 @@
-"""``f.__annotations__`` of a module-level function follows CPython.
+"""``__annotations__`` and ``__annotate__`` of functions follow CPython.
 
-Annotations are evaluated in the defining module's scope when
-``__annotations__`` is first read, and the function keeps that dict (PEP 649,
-Language Reference 8.7). Under ``from __future__ import annotations`` the
-values are the ``ast.unparse`` source texts. The lifter reads them through a
-generated accessor (pcc/frontends/python/function_annotations.py); a name
-that something else binds keeps the run-time attribute lookup. A decorated
-def's function object carries its accessor as ``__annotate__``, which that
-lookup calls, so its decorators and wrappers see the annotations too.
+Annotations are evaluated in the defining scope when ``__annotations__`` is
+first read, and the function keeps that dict (PEP 649, Language Reference
+8.7). Under ``from __future__ import annotations`` the values are the
+``ast.unparse`` source texts. In a module that mentions a reader of
+annotations each function carries a generated ``__annotate__``
+(pcc/frontends/python/function_annotations.py), which the run-time lookup
+calls. A decorated module-level def carries one in every module, so its
+decorators and wrappers see the annotations too.
 """
 
 from __future__ import annotations
@@ -44,11 +44,6 @@ def _accessor_calls(module):
             and node.func.ident.startswith(ACCESSOR_PREFIX)]
 
 
-def _annotation_reads(module):
-    return [node for node in _nodes(module.body)
-            if isinstance(node, pa.Attr) and node.name == "__annotations__"]
-
-
 def _accessor(module, name):
     return next(stmt for stmt in module.body
                 if isinstance(stmt, pa.FuncDef) and stmt.name == ACCESSOR_PREFIX + name)
@@ -60,26 +55,42 @@ def _accessor_pairs(module, name):
     return display.pairs
 
 
-def test_a_read_calls_an_accessor_over_the_annotation_expressions():
-    module = parse_and_lift(textwrap.dedent("""\
+def _annotate_stores(module):
+    """The names of the functions stored as an ``__annotate__``."""
+    return [node.value.ident for node in _nodes(module.body)
+            if isinstance(node, pa.Assign) and isinstance(node.targets[0], pa.Attr)
+            and node.targets[0].name == "__annotate__"]
+
+
+def test_a_module_that_reads_annotations_stores_annotate_functions():
+    source = textwrap.dedent("""\
         def collect(first: int, /, *parts: str, key: "Later" = None, **named: int) -> list[int]:
             return list(parts)
 
         def plain(value):
             return value
 
+        class Holder:
+            def method(self, x: int): pass
+            @staticmethod
+            def static(x: int): pass
+            def replaced(self, x: int): pass
+            replaced = None
+
         def main():
-            return collect.__annotations__, plain.__annotations__
-    """), "reads.py", "reads")
-    assert _annotation_reads(module) == []
-    assert _accessor_calls(module) == [ACCESSOR_PREFIX + "collect", ACCESSOR_PREFIX + "plain"]
-    pairs = _accessor_pairs(module, "collect")
+            def local(x: int): pass
+            return collect.%s, local
+    """)
+    module = parse_and_lift(source % "__annotations__", "reads.py", "reads")
+    keys = [("collect", 1), ("Holder_method", 8), ("Holder_static", 10), ("local", 15)]
+    keys = [decorated_accessor_key(name, line) for name, line in keys]
+    assert _annotate_stores(module) == [ACCESSOR_PREFIX + key for key in keys]
+    pairs = _accessor_pairs(module, keys[0])
     assert [key.value for key, _ in pairs] == ["first", "parts", "key", "named", "return"]
     values = [value for _, value in pairs]
     assert [type(value).__name__ for value in values] == ["Name", "Name", "StrLit", "Name", "Subscript"]
     assert [values[0].ident, values[1].ident, values[2].value, values[3].ident] == ["int", "str", "Later", "int"]
-    # An unannotated function reads an empty dict, built once as well.
-    assert _accessor_pairs(module, "plain") == ()
+    assert _annotate_stores(parse_and_lift(source % "__name__", "reads.py", "reads")) == []
 
 
 def test_a_decorated_def_with_annotations_gets_an_annotate_accessor():
@@ -147,47 +158,8 @@ def test_future_annotations_are_the_cpython_source_texts(tmp_path):
     assert result.returncode == 0, result.stderr
     expected = [tuple(item) for item in json.loads(result.stdout)]
     module = parse_and_lift(FUTURE_SOURCE, "future.py", "future")
-    pairs = _accessor_pairs(module, "shapes")
+    pairs = _accessor_pairs(module, decorated_accessor_key("shapes", 4))
     assert [(key.value, value.value) for key, value in pairs] == expected
-
-
-@pytest.mark.parametrize("source", [
-    # A decorator decides what the name holds.
-    "import functools\n@functools.cache\ndef f(x: int): pass\nprint(f.__annotations__)\n",
-    # Another module-level binding of the name.
-    "def f(x: int): pass\nf = len\nprint(f.__annotations__)\n",
-    "def f(x: int): pass\ndef f(y: str): pass\nprint(f.__annotations__)\n",
-    "if True:\n    def f(x: int): pass\nprint(f.__annotations__)\n",
-    # A function may rebind it.
-    "def f(x: int): pass\ndef g():\n    global f\n    f = len\nprint(f.__annotations__)\n",
-    # The read is itself a store target.
-    "def f(x: int): pass\nf.__annotations__ = {}\nprint(f.__annotations__)\n",
-])
-def test_other_bindings_keep_the_runtime_lookup(source):
-    module = parse_and_lift(source, "rebound.py", "rebound")
-    assert _accessor_calls(module) == []
-    assert len(_annotation_reads(module)) >= 1
-
-
-def test_local_bindings_of_the_name_keep_their_own_reads():
-    module = parse_and_lift(textwrap.dedent("""\
-        def f(x: int): pass
-        def param(f):
-            return f.__annotations__
-        def local():
-            f = len
-            return f.__annotations__
-        def comprehension(items):
-            return [f.__annotations__ for f in items]
-        lam = lambda f: f.__annotations__
-        class Holder:
-            f = len
-            seen = f.__annotations__
-        def module_read():
-            return f.__annotations__
-    """), "locals.py", "locals")
-    assert _accessor_calls(module) == [ACCESSOR_PREFIX + "f"]
-    assert len(_annotation_reads(module)) == 5
 
 
 PROGRAM = """\
@@ -270,9 +242,131 @@ main()
 """
 
 
+METHODS_PROGRAM = """\
+import inspect, typing
+from typing import get_type_hints, Optional, Callable, Any
+import functools
+def f(a: int, /, b: "str" = "x", *args: Optional[int], k: Callable[..., Any] = None, **kw: Any) -> bool: return True
+print(f.__annotations__, get_type_hints(f), f.__annotations__ is f.__annotations__)
+print(inspect.signature(f), f(1), f.__annotate__(1) == f.__annotations__, f.__annotate__.__name__)
+def plain(x): return x
+print(plain.__annotations__, plain.__annotate__, inspect.signature(plain))
+class C:
+    Alias = int
+    x: int = 3
+    class Inner:
+        def deep(self, q: float) -> None: pass
+    def __init__(self, a: int, b: "C" = None): self.a = a
+    def m(self, x: Alias, y: Inner) -> str: return "a"
+    @staticmethod
+    def s(x: int) -> int: return x
+    @classmethod
+    def c(cls, x: int) -> "C": return cls(x)
+    @property
+    def p(self) -> int: return 1
+    @p.setter
+    def p(self, v: int): pass
+    def __private(self, z: int): pass
+    def __new__(cls, a: int, b=None): return super().__new__(cls)
+    def __init_subclass__(cls, tag: str = "t"): pass
+    def __class_getitem__(cls, item: int): return item
+for v in (C.m, C.s, C.c, C.p.fget, C.p.fset, C.Inner.deep, C.__init__, C._C__private, C.__new__, C.__init_subclass__, C.__class_getitem__, C(1).m):
+    print(v.__name__, v.__annotations__)
+print(get_type_hints(C.m), get_type_hints(C.c), inspect.signature(C), inspect.signature(C(1).m), C.c(3).a, C(1).p)
+"""
+
+NESTED_PROGRAM = """\
+from typing import get_type_hints
+import functools, contextlib
+def deco(fn):
+    print("deco", fn.__annotations__)
+    @functools.wraps(fn)
+    def inner(*a: object, **k): return fn(*a, **k)
+    return inner
+def outer(T):
+    def g(y: T, z: int = 3) -> T: return y
+    @deco
+    def h(y: T) -> int: return 4
+    class L:
+        def m(self, v: T): return v
+        @deco
+        def d(self, v: T) -> int: return 7
+    return g, h, L
+g, h, L = outer(str)
+print(g.__annotations__, h.__annotations__, L.m.__annotations__, L.d.__annotations__, g(3), h(1), L().m(2), L().d(5))
+print(get_type_hints(h), h.__wrapped__.__annotations__)
+@contextlib.contextmanager
+def cm(x: int):
+    yield x
+with cm(3) as v: print(v)
+class D:
+    @contextlib.contextmanager
+    def cm(self, x: int):
+        yield x
+    @functools.lru_cache
+    def cached(self, x: int) -> int: return x
+    @functools.cached_property
+    def cp(self) -> int: return 4
+with D().cm(3) as v: print(v)
+d = D()
+print(d.cached(3), d.cp, D.cm.__annotations__)
+"""
+
+CLASS_KINDS_PROGRAM = """\
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import NamedTuple, Protocol, get_type_hints
+import inspect
+@dataclass
+class P:
+    a: int
+    def m(self, x: int) -> "P": return self
+class E(Enum):
+    A = 1
+    def m(self, x: int) -> "E": return self
+class N(NamedTuple):
+    a: int
+    def m(self, x: int) -> int: return x
+class Q(Protocol):
+    def m(self, x: int) -> int: ...
+def registry(cls):
+    return cls
+@registry
+class R:
+    def m(self, x: int) -> int: return x
+@lambda c: 3
+class Z:
+    def m(self, x: int) -> int: return x
+for c in (P, E, N, Q, R): print(c.__name__, get_type_hints(c.m))
+print(P(1).m(2), E.A.m(3), N(1).m(2), R().m(4), Z)
+if True:
+    def cond(x: int): return x
+try:
+    from nothing import cond2
+except ImportError:
+    def cond2(x: str): return x
+print(cond.__annotations__, cond2.__annotations__)
+def missing(x: "Nope", y: Undefined): return x
+print(missing(1, 2))
+try: missing.__annotations__
+except NameError as e: print(e)
+import typing
+def first[T](x: list[T]) -> T: return x[0]
+print(first([1]), typing.get_type_hints(first))
+class B[T]:
+    def m(self, x: T) -> T: return x
+print(B().m(1), typing.get_type_hints(B.m))
+async def co(x: int) -> int: return x
+def gen(x: int):
+    yield x
+print(co.__annotations__, gen.__annotations__, list(gen(3)))
+"""
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source", [
     ("eager", PROGRAM), ("future", FUTURE_PROGRAM), ("decorated", DECORATED_PROGRAM),
+    ("methods", METHODS_PROGRAM), ("nested", NESTED_PROGRAM), ("kinds", CLASS_KINDS_PROGRAM),
 ])
 def test_annotation_reads_execute_like_cpython(tmp_path, pcc_runtime_archive, name, source):
     from pcc.frontends.python.pipeline import compile_python

@@ -615,3 +615,7 @@ class _GenericAlias:
         else:
             args = "()"
         return name + "[" + args + "]"
+
+
+for _class in (_NoDefaultType, _SpecialForm, _GenericAlias):
+    _class.__module__ = "typing"
