@@ -21,18 +21,30 @@ def run_probe(command, cwd, expected):
     assert actual == (0, expected, ""), actual
 
 
-def run_reference(tmp_path, name, source_text, program, expected):
+def module_directory(site, package):
+    """Where the extension belongs: in ``site``, or in a package of it with an ``__init__``."""
+    if package is None:
+        return site
+    directory = site / package
+    directory.mkdir()
+    (directory / "__init__.py").write_text("level = 'package'\n")
+    return directory
+
+
+def run_reference(tmp_path, name, source_text, program, expected, package=None):
     source = tmp_path / (name + ".c")
     source.write_text(source_text)
     command = [os.environ.get("CC", "cc"), "-shared", "-fPIC", "-pthread",
-               "-I" + sysconfig.get_paths()["include"], str(source), "-o", str(tmp_path / (name + ".so"))]
+               "-I" + sysconfig.get_paths()["include"], str(source), "-o",
+               str(module_directory(tmp_path, package) / (name + ".so"))]
     if sys.platform == "darwin":
         command.extend(["-undefined", "dynamic_lookup"])
     subprocess.run(command, check=True, timeout=30)
     run_probe([sys.executable, "-c", program], tmp_path, expected)
 
 
-def run_native(tmp_path, name, source_text, program, expected, symbols, pcc_runtime_archive, monkeypatch):
+def run_native(tmp_path, name, source_text, program, expected, symbols, pcc_runtime_archive, monkeypatch,
+               package=None):
     from pcc import build
     from pcc.backend.macho_exec import _external_symbol_state
     from pcc.backend.macho_shared import link_shared_library
@@ -49,7 +61,7 @@ def run_native(tmp_path, name, source_text, program, expected, symbols, pcc_runt
     assert symbols <= imports & capi
     site = tmp_path / "site"
     site.mkdir()
-    (site / (name + ".so")).write_bytes(link_shared_library(
+    (module_directory(site, package) / (name + ".so")).write_bytes(link_shared_library(
         objects, target="arm64-apple-darwin", identity=name,
         host_import_symbols=sorted(imports & capi), export_symbols=["_PyInit_" + name]))
     main, binary = tmp_path / "main.py", tmp_path / "main"
