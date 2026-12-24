@@ -113,7 +113,8 @@ bit-fields), integer `mode` (including on typedef and enum types), `weak`,
 `constructor` and `destructor` (with priorities) on file-scope function
 definitions. Attributes without semantic effect here (`noinline`, `unused`,
 `format`, ...) are ignored. See `pcc/frontends/c/codegen/c_gnu_attributes.py`
-for the complete attribute policy.
+for the complete attribute policy. `aligned` above one instruction on a function
+is a reported gap.
 
 On AArch64 a single `prfm` accepts one base-only `"Q"` memory input
 and no outputs or clobbers. Data read and write hints support L1, L2 and

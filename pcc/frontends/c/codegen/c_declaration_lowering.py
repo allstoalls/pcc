@@ -148,6 +148,8 @@ class CDeclarationLoweringMixin:
                     element.quals != ["const"] and not odr_thread_data):
                 raise CodegenError("external_odr data requires a public initialized const scalar, "
                                    "array or structure")
+        if isinstance(node.type, c_ast.FuncDecl):
+            self._check_function_alignment(node)
         requested = self._declared_alignment(node)
         is_local = (not self.in_global and node.name is not None
                     and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))

@@ -312,8 +312,9 @@ class CInitializerLoweringMixin:
         An unnamed bit-field takes no initializer (C11 6.7.9p9), so its entry is None.
         """
         if getattr(ir_type, "is_union", False):
-            return [self._refine_member_ir_type(ir_type, index, self._aggregate_member_ir_type(ir_type, index))
-                    for index in range(len(self._aggregate_member_names(ir_type)))]
+            return [None if name is None and index in ir_type.bitfield_layouts
+                    else self._refine_member_ir_type(ir_type, index, self._aggregate_member_ir_type(ir_type, index))
+                    for index, name in enumerate(self._aggregate_member_names(ir_type))]
         if not _is_struct_ir_type(ir_type):
             return None
         layouts = getattr(ir_type, "field_layouts_by_index", None) or ()
@@ -912,6 +913,11 @@ class CInitializerLoweringMixin:
             result |= (raw & 0xFF) << shift_bits
         return result
 
+    def _integer_constant_value(self, node, ir_type):
+        """A constant converted to an integer type; to ``_Bool`` it is 0 or 1 (C17 6.3.1.2)."""
+        value = self._eval_const_numeric(node)
+        return int(value != 0 if ir_type.width == 1 else value)
+
     def _const_init_bytes(self, init_node, ir_type):
         if isinstance(init_node, c_ast.CompoundLiteral):
             init_node = init_node.init
@@ -929,6 +935,10 @@ class CInitializerLoweringMixin:
                 return raw
 
             member_bytes = self._const_init_bytes(member_init, member_type)
+            if field_index in ir_type.bitfield_layouts:
+                value = self._raw_bytes_to_unsigned_int(member_bytes)
+                member_bytes = self._const_int_to_bytes(
+                    value & self._bitfield_mask(ir_type.bitfield_layouts[field_index].bit_width), len(member_bytes))
             raw[: min(size, len(member_bytes))] = member_bytes[:size]
             return raw
 
@@ -966,7 +976,7 @@ class CInitializerLoweringMixin:
             scalar_node = self._scalar_init_node(init_node)
             if scalar_node is None:
                 return self._zero_bytes(size)
-            return self._const_int_to_bytes(self._eval_const_numeric(scalar_node), size)
+            return self._const_int_to_bytes(self._integer_constant_value(scalar_node, ir_type), size)
 
         if isinstance(ir_type, ir.ArrayType):
             if isinstance(init_node, c_ast.InitList):
@@ -997,11 +1007,8 @@ class CInitializerLoweringMixin:
                 init_node = self._normalize_initializer_for_type(init_node, ir_type)
 
                 exprs = self._ordered_struct_init_exprs(init_node, ir_type)
-                for i, field_name in enumerate(getattr(ir_type, "members", ())):
-                    if i >= len(exprs):
-                        break
-                    expr = exprs[i]
-                    layout = ir_type.field_layouts.get(field_name)
+                for i, expr in enumerate(exprs):
+                    layout = self._aggregate_layout_by_index(ir_type, i)
                     if layout is None:
                         continue
 
@@ -1010,7 +1017,7 @@ class CInitializerLoweringMixin:
                         if scalar_node is None:
                             continue
                         try:
-                            field_value = int(self._eval_const_numeric(scalar_node))
+                            field_value = self._integer_constant_value(scalar_node, layout.semantic_ir_type)
                         except Exception:
                             continue
                         storage_size = layout.storage_span or self._ir_type_size(layout.storage_ir_type)
@@ -1057,7 +1064,7 @@ class CInitializerLoweringMixin:
         if scalar_node is None:
             return self._zero_bytes(size)
         try:
-            return self._const_int_to_bytes(self._eval_const_numeric(scalar_node), size)
+            return self._const_int_to_bytes(self._integer_constant_value(scalar_node, ir_type), size)
         except Exception:
             return self._zero_bytes(size)
 
@@ -1330,18 +1337,14 @@ class CInitializerLoweringMixin:
                             scalar_node = self._scalar_init_node(expr)
                             if scalar_node is None:
                                 continue
+                            layout = field_layouts_by_index[field_index]
                             try:
-                                field_value = int(self._eval_const_numeric(scalar_node))
+                                field_value = self._integer_constant_value(scalar_node, layout.semantic_ir_type)
                             except Exception:
                                 continue
-                            layout = field_layouts_by_index[field_index]
-                            field_mask = self._bitfield_mask(layout.bit_width)
-                            clear_mask = ((1 << (storage_size * 8)) - 1) ^ (
-                                field_mask << layout.bit_offset
-                            )
-                            current = (current & clear_mask) | (
-                                (field_value & field_mask) << layout.bit_offset
-                            )
+                            # The field's own unit may start inside the segment.
+                            shift = (layout.storage_byte_offset - segment.byte_offset) * 8 + layout.bit_offset
+                            current |= (field_value & self._bitfield_mask(layout.bit_width)) << shift
                         values.append(
                             self._bytes_to_int_constant(
                                 self._const_int_to_bytes(current, storage_size),
@@ -1558,6 +1561,16 @@ class CInitializerLoweringMixin:
             init_val = self._implicit_convert(init_val, target_type)
         self._safe_store(init_val, dest_ptr)
 
+    def _init_runtime_bitfield(self, base_addr, layout, init_node):
+        scalar_node = self._scalar_init_node(init_node)
+        value = None if scalar_node is None else self.codegen(scalar_node)[0]
+        if value is not None:
+            self._store_bitfield(
+                self._implicit_convert(value, layout.semantic_ir_type),
+                BitFieldRef.for_layout(self._byte_offset_ptr(
+                    base_addr, layout.storage_byte_offset, ir.PointerType(layout.storage_ir_type), name="bitfieldptr",
+                ), layout))
+
     def _init_runtime_aggregate(self, base_addr, init_node, ir_type):
         init_node = self._normalize_initializer_for_type(init_node, ir_type)
         exprs = list(getattr(init_node, "exprs", None) or [])
@@ -1566,6 +1579,9 @@ class CInitializerLoweringMixin:
                 init_node, ir_type
             )
             if field_index is None or member_init is None:
+                return
+            if field_index in ir_type.bitfield_layouts:
+                self._init_runtime_bitfield(base_addr, ir_type.bitfield_layouts[field_index], member_init)
                 return
             field_ptr = self.builder.bitcast(
                 base_addr,
@@ -1577,35 +1593,12 @@ class CInitializerLoweringMixin:
 
         if getattr(ir_type, "has_custom_layout", False):
             exprs = self._ordered_struct_init_exprs(init_node, ir_type)
-            for i, field_name in enumerate(getattr(ir_type, "members", ())):
-                if i >= len(exprs):
-                    break
-                expr = exprs[i]
-                layout = ir_type.field_layouts.get(field_name)
+            for i, expr in enumerate(exprs):
+                layout = self._aggregate_layout_by_index(ir_type, i)
                 if layout is None:
                     continue
                 if layout.is_bitfield:
-                    scalar_node = self._scalar_init_node(expr)
-                    if scalar_node is None:
-                        continue
-                    field_val, _ = self.codegen(scalar_node)
-                    if field_val is None:
-                        continue
-                    if field_val.type != layout.semantic_ir_type:
-                        field_val = self._implicit_convert(
-                            field_val,
-                            layout.semantic_ir_type,
-                        )
-                    ref = BitFieldRef.for_layout(
-                        self._byte_offset_ptr(
-                            base_addr,
-                            layout.storage_byte_offset,
-                            ir.PointerType(layout.storage_ir_type),
-                            name="bitfieldptr",
-                        ),
-                        layout,
-                    )
-                    self._store_bitfield(field_val, ref)
+                    self._init_runtime_bitfield(base_addr, layout, expr)
                     continue
 
                 field_ptr = self._byte_offset_ptr(

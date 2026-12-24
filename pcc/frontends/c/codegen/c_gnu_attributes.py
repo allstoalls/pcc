@@ -12,6 +12,7 @@ record. This owner decides, before code generation, what each one means:
   is an 8-byte pointer or integer, ``weak``, ``constructor`` and ``destructor`` on file-scope
   function definitions, ``section`` on object definitions, and an asm label
   (``__asm("sym")``) on a file-scope extern object declaration.
+  ``aligned`` on a function is honored only up to its natural alignment.
 * every other attribute, or an honored one in a position this owner does not
   model, is a CodegenError gap, never a silently erased semantic.
 """
