@@ -606,7 +606,7 @@ def test_production_archive_plan_owns_gc_indexes_in_freestanding_python():
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

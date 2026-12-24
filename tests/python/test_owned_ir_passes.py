@@ -246,10 +246,11 @@ def test_owned_pass_dispatch_preserves_order_and_needs_no_host(monkeypatch):
 
 
 @pytest.mark.integration
-def test_compiled_simplifier_preserves_each_function(tmp_path, pcc_runtime_archive):
+def test_compiled_simplifier_preserves_each_function(
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
+):
     from pcc.ir.optimization.instsimplify import simplify_module_text
     from pcc.ir.optimization.inline import inline_module
-    from pcc.frontends.python.pipeline import compile_python
 
     ir = "\n".join(
         "define i64 @function_" + str(index) + "(i64 %x) {\nentry:\n"
@@ -338,10 +339,22 @@ entry:
     input_path = tmp_path / "input.ll"
     output_path = tmp_path / "output.ll"
     input_path.write_text(ir)
-    driver = ROOT / "pcc" / "native_ir" / "driver.py"
+    driver = tmp_path / "simplify_driver.py"
+    driver.write_text('''import sys
+from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+
+def main() -> None:
+    with open(sys.argv[2], "r") as stream:
+        text = stream.read()
+    text = run_owned_passes(text, sys.argv[1].split(","))
+    with open(sys.argv[3], "w") as stream:
+        stream.write(text)
+
+main()
+''', encoding="utf-8")
     binary = tmp_path / "simplify_driver"
-    compile_python(str(driver), str(binary), backend="self",
-                   ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    compiler_program_compiler(str(driver), str(binary), backend="self",
+                              ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
     run = subprocess.run([str(binary), "inline,instsimplify", str(input_path), str(output_path)],
                          capture_output=True, text=True, timeout=15)
     assert run.returncode == 0, run.stderr

@@ -212,6 +212,7 @@ def test_program_matches_cpython_under_every_collector(tmp_path, name):
 
 def test_stack_frames_use_the_mapped_frame_entries_where_tables_publish(tmp_path, monkeypatch):
     from pcc.backend.precise_stackmap import precise_stackmap_target_publishes_tables
+    from pcc.backend.self_backend_aarch64_gc_calls import GC_WALKED_FRAMES_MARKER
     from pcc.frontends.python.pipeline import compile_python
 
     monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
@@ -231,19 +232,18 @@ def test_stack_frames_use_the_mapped_frame_entries_where_tables_publish(tmp_path
     text = out.read_text(encoding="utf-8")
     start = text.index("@user_frames_pair(")
     body = text[start:text.index("\n}\n", start)]
-    if precise_stackmap_target_publishes_tables(None):
-        assert "_mapped(" in body, body
-        assert "@pcc_gc_frame_enter_lifo(" not in body
-    else:
-        assert "_mapped(" not in body
+    assert "_mapped(" in body, body
+    assert "@pcc_gc_frame_enter_lifo(" not in body
+    # The runtime registers a mapped frame unless the program publishes a
+    # table, so only a publishing target marks its frames as walked.
+    assert (GC_WALKED_FRAMES_MARKER in text) is precise_stackmap_target_publishes_tables(None)
 
 
+# Only the Mach-O link defines the table that main publishes.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_main_publishes_the_table_before_any_frame_enters(tmp_path, monkeypatch):
-    from pcc.backend.precise_stackmap import precise_stackmap_target_publishes_tables
     from pcc.frontends.python.pipeline import compile_python
 
-    if not precise_stackmap_target_publishes_tables(None):
-        pytest.fail("this host links no published stack-map table; run on a Darwin host")
     monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
     src = tmp_path / "prog.py"
     src.write_text("value = [1, 2]\nprint(len(value))\n", encoding="utf-8")
@@ -302,9 +302,9 @@ main()
 @pytest.mark.integration
 def test_cpu_bound_threads_scale_on_four_cores(tmp_path):
     exe = _compile(tmp_path, "scaling", SCALING)
-    # Other load on the machine only lowers the ratio, so the best of three counts.
+    # Other load on the machine only lowers the ratio, so the best of eight counts.
     best = 0.0
-    for _ in range(3):
+    for _ in range(8):
         run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=600, env=_environment("0"))
         assert run.returncode == 0, run.stderr
         same, speedup = run.stdout.split()

@@ -107,10 +107,12 @@ def test_actual_runtime_helper_publishes_new_before_any_callback(tmp_path):
     from pathlib import Path
     from pcc.frontends.python.pipeline import compile_python
     root=tmp_path; path=Path(__file__).resolve().parents[2]/'pcc/runtime/py/py_func.py'; source=path.read_text(); tree=ast.parse(source)
+    # The imports and extern declarations stand before the first function.
+    first=next(n.lineno for n in tree.body if isinstance(n,ast.FunctionDef))
     selected=[]
     for n in tree.body:
         if isinstance(n,(ast.Import,ast.ImportFrom)) or isinstance(n,ast.Assign) and not any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_METADATA') for t in n.targets):
-            if n.lineno < 141 or any(isinstance(t, ast.Name) and t.id == 'py_func_new_named_raw' for t in getattr(n,'targets',())) or any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_CONSTRUCTION') for t in getattr(n,'targets',())): selected.append(n)
+            if n.lineno < first or any(isinstance(t, ast.Name) and t.id == 'py_func_new_named_raw' for t in getattr(n,'targets',())) or any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_CONSTRUCTION') for t in getattr(n,'targets',())): selected.append(n)
         if isinstance(n,ast.FunctionDef) and (n.name.startswith('_func_construction') or n.name in ('py_func_new_signature_slots','py_func_new_named','py_func_new_bound')): selected.append(n)
     from pcc.runtime.py import py_abi_constants as abi
     selected = [n for n in selected if not (isinstance(n, ast.ImportFrom) and n.module == 'pcc.runtime.py.py_abi_constants')]

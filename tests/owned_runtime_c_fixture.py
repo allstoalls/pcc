@@ -83,8 +83,19 @@ def object_symbols(path: Path, *, undefined: bool = False):
                 section = sections[symbol["n_sect"] - 1] if kind == spec.N_SECT else None
                 is_code = section is not None and (section["flags"] & 0x80000000) != 0
                 rows.append("0 " + ("T" if is_code else "D") + " " + symbol["name"])
+    elif data.startswith(b"\x64\x86"):
+        from pcc.backend.coff_x86_64_layout import parse_object
+
+        for symbol in parse_object(data).symbols:
+            if not symbol.external:
+                continue
+            if symbol.section == 0:
+                if undefined:
+                    rows.append(symbol.name)
+            elif not undefined:
+                rows.append("0 " + ("T" if symbol.function else "D") + " " + symbol.name)
     else:
-        raise AssertionError("fixture needs a supported owned ELF or Mach-O object")
+        raise AssertionError("fixture needs a supported owned ELF, Mach-O or COFF object")
     return SimpleNamespace(returncode=0, stdout="\n".join(rows), stderr="")
 
 

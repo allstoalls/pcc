@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 import unittest as host_unittest
 from unittest import mock as host_mock
 
@@ -316,9 +317,9 @@ def test_unittest_family_is_selected_by_recursive_stdlib_registry(module_name):
     source = pipeline._locate_native_stdlib_module_source(module_name)
     assert source is not None
     if module_name == "unittest":
-        assert source.endswith("/pcc/stdlib/unittest/__init__.py")
+        assert Path(source).as_posix().endswith("/pcc/stdlib/unittest/__init__.py")
     else:
-        assert source.endswith("/pcc/stdlib/unittest/mock.py")
+        assert Path(source).as_posix().endswith("/pcc/stdlib/unittest/mock.py")
     assert pipeline._classify_python_import(module_name) == "native_stdlib"
     assert module_name not in pipeline._NATIVE_BUILTIN_IMPORTS
 

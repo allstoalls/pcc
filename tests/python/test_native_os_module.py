@@ -24,7 +24,7 @@ from pcc.frontends.python.string_escapes import clean_docstring
 _ROOT = Path(__file__).resolve().parents[2]
 _STDLIB = _ROOT / "pcc" / "stdlib"
 _FIXTURES = _ROOT / "tests" / "fixtures" / "native"
-_POSIX = pytest.mark.skipif(sys.platform == "win32", reason="POSIX modules")
+_POSIX = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 
 @_POSIX

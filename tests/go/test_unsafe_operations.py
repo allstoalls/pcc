@@ -16,7 +16,7 @@ import subprocess
 import pytest
 
 from pcc.frontends.go import GoDiagnostic, UnsupportedGo, compile_go, compile_go_packages
-from tests.go.reference_build_cache import reference_build_slot
+from tests.go.reference_build_cache import REFERENCE_BUILD_SECONDS, reference_build_slot
 from tests.go.test_go_cli_program import REFERENCE, UNAVAILABLE, build, run
 
 TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin")
@@ -460,7 +460,7 @@ def test_reference_prints_the_same_values_and_failures(tmp_path):
             source = tmp_path / (name + ".go")
             source.write_text(text)
             subprocess.run([REFERENCE, "build", "-o", str(tmp_path / name), str(source)],
-                           env=env, check=True, capture_output=True, timeout=180)
+                           env=env, check=True, capture_output=True, timeout=REFERENCE_BUILD_SECONDS)
             code, output, error = run(tmp_path / name)
             assert (code, output) == (status, ""), name
             assert (error if status == 0 else error[:len(expected)]) == expected, name

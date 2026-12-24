@@ -21,7 +21,7 @@ def _fake_platform(tmp_path, monkeypatch):
     lock = threading.Lock()
 
     def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel=None,
-            observe_stage1=False):
+            observe_stage1=False, publish_worker_tree=False):
         with lock:
             events.append((list(command), dict(env), rss_limit, native, timeout))
         assert observe_stage1 == (Path(log_path).name == "stage1.log" and not native)
@@ -380,7 +380,7 @@ def test_canary_compile_progress_keeps_original_failure_and_guard(tmp_path):
         calls.append(base.parent)
         for ending, value in ((".10", "canary\n"), (".fn.10", "canary :: run\n"),
                              (".fail.10", "Exception: native detail\n")):
-            Path(str(base) + ending).write_text(value)
+            Path(str(base) + ending).write_text(value, newline="\n")
         Path(str(base) + ".fail.11").write_bytes(b"x" * 5000)
         Path(str(base) + ".unrelated.10").write_text("not a marker")
         for pid in range(20, 40):
@@ -462,8 +462,8 @@ def test_failed_stage1_canary_preserves_marker_without_qualifying(tmp_path, monk
         if Path(log_path).name == "canary1-compile.log":
             assert env["PCC_DEBUG_WORKER_RERAISE"] == "1"
             base = Path(env["PCC_COMPILE_PROGRESS_FILE"])
-            Path(str(base) + ".42").write_text("canary\n")
-            Path(str(base) + ".fail.42").write_text("Exception: packed failure\n")
+            Path(str(base) + ".42").write_text("canary\n", newline="\n")
+            Path(str(base) + ".fail.42").write_text("Exception: packed failure\n", newline="\n")
             error = subprocess.CalledProcessError(1, command)
             failed.append(error)
             raise error

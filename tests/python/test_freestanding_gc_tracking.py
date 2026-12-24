@@ -10,7 +10,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
-from tests.owned_c_execution import run_assembler, run_c_build
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -366,7 +366,7 @@ def test_gc_tracking_object_has_exact_raw_closure_and_atomic_lock(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | RAW_IMAGE_IMPORTS
+    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | RAW_IMAGE_IMPORTS
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

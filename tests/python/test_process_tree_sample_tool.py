@@ -12,6 +12,10 @@ import time
 
 import pytest
 
+# The sampler starts and signals process groups and reads process identities,
+# which it supports on Linux and macOS only.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "scripts" / "run_process_tree_sample.py"
@@ -278,6 +282,7 @@ def _run_history_synthetic_guard(
     return report, samples, state, trace, sink, caught
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("outcome", ["complete", "target_failure", "memory_limit", "timeout", "sampler_error"])
 @pytest.mark.parametrize("retention", ["ok", "open", "write", "short_write", "flush", "close", "byte_limit", "sample_limit"])
 def test_process_rss_history_keeps_guard_results_schemas_and_queries_unchanged(
@@ -322,6 +327,7 @@ def test_process_rss_history_keeps_guard_results_schemas_and_queries_unchanged(
         assert "process RSS history " + expected in capsys.readouterr().err
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("outcome", ["aggregate_flush", "progress_print"])
 @pytest.mark.parametrize("failure_after", [0, 1])
 def test_process_rss_history_marks_unrecorded_produced_samples_incomplete(
@@ -489,6 +495,7 @@ def test_reused_pid_is_readmitted_only_through_an_owned_kernel_parent(monkeypatc
     assert tool._owned_session_pids(10, observed, live) == {11, 12, 16}
 
 
+@POSIX_HOST
 def test_cleanup_never_signals_a_reaped_root_or_reused_descendant(monkeypatch):
     tool = _load_tool_module()
     identity = tool._ProcessIdentity
@@ -549,6 +556,7 @@ def test_linux_identity_parses_kernel_ticks_after_a_complex_process_name(monkeyp
     assert tool._process_identity(123) == tool._ProcessIdentity(30, 10, (987654321, 0))
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("reused_during_read", [False, True])
 def test_darwin_identity_uses_both_kernel_start_time_fields(
     monkeypatch, reused_during_read,
@@ -577,6 +585,7 @@ def test_darwin_identity_uses_both_kernel_start_time_fields(
         assert identity == tool._ProcessIdentity(99, 10, (1723456789, 100))
 
 
+@POSIX_HOST
 def test_process_tree_sampler_records_child_rss_and_completion(tmp_path: Path):
     result = tmp_path / "result.json"
     samples = tmp_path / "samples.tsv"
@@ -634,6 +643,7 @@ def test_process_tree_sampler_records_child_rss_and_completion(tmp_path: Path):
     )
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("nested_session", [False, True])
 def test_parent_exit_cleans_an_orphaned_child_process_group(tmp_path: Path, nested_session):
     result = tmp_path / "result.json"
@@ -670,6 +680,7 @@ def test_parent_exit_cleans_an_orphaned_child_process_group(tmp_path: Path, nest
                 pass
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("nested_session", [False, True])
 def test_resident_grandchild_stays_charged_after_worker_leader_is_reaped(
     tmp_path: Path, nested_session: bool,
@@ -797,6 +808,7 @@ def test_resident_grandchild_stays_charged_after_worker_leader_is_reaped(
             tool._signal_owned_pid(resident_pid, resident_identity, signal.SIGKILL)
 
 
+@POSIX_HOST
 def test_process_tree_sampler_double_sigint_cleans_target_and_writes_receipt(
     tmp_path: Path,
 ):
@@ -876,6 +888,7 @@ def test_process_tree_sampler_double_sigint_cleans_target_and_writes_receipt(
         os.kill(target_pid, 0)
 
 
+@POSIX_HOST
 def test_process_tree_sampler_retries_one_transient_ps_timeout(
     tmp_path: Path,
     monkeypatch,
@@ -1082,6 +1095,7 @@ def test_preflight_rejection_persists_receipt_without_starting_target(
     assert "insufficient reclaimable memory" in receipt["error"]
 
 
+@POSIX_HOST
 def test_performance_lock_rejection_records_no_started_target(tmp_path, monkeypatch):
     import contextlib
 
@@ -1123,6 +1137,7 @@ def test_performance_lock_rejection_records_no_started_target(tmp_path, monkeypa
     assert not (tmp_path / "samples.tsv").exists()
 
 
+@POSIX_HOST
 def test_process_tree_sampler_persists_terminal_receipt_after_ps_retries_fail(
     tmp_path: Path,
     monkeypatch,
@@ -1169,6 +1184,7 @@ def test_process_tree_sampler_persists_terminal_receipt_after_ps_retries_fail(
     assert "bounded process-table retries" in receipt["error"]
 
 
+@POSIX_HOST
 def test_process_tree_sampler_memory_limit_cleans_target_and_records_receipt(
     tmp_path: Path,
 ):
@@ -1394,6 +1410,7 @@ def test_swapouts_are_counted_across_the_observation_window(monkeypatch):
     assert tool._darwin_swapouts_during_window(first.replace("23472612", "99999999")) is None
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("nested_session", [False, True])
 @pytest.mark.parametrize("child_action", ["flush", "ignore"])
 def test_timeout_preserves_descendant_grace_and_cleans_tree(
@@ -1494,6 +1511,7 @@ def test_timeout_preserves_descendant_grace_and_cleans_tree(
                 pass
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("root_exited", [False, True])
 def test_termination_returns_for_exited_child_and_excludes_unrelated_session(
     tmp_path: Path, root_exited: bool,

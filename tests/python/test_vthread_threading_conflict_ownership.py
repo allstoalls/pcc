@@ -302,7 +302,7 @@ def test_real_summary_and_full_consumers_keep_conflicts_and_field_parking(monkey
 
 NATIVE_BODY = """
 def main():
-    module = parse_and_lift(SOURCE, 'conflicts.py', 'unit')
+    module = lift_module(py_parse.parse(SOURCE, filename='conflicts.py'), 'conflicts.py', 'unit')
     context = _threading_analysis_context(module)
     if context != _legacy_context(module) or context[3] != EXPECTED_FIELDS:
         raise RuntimeError('threading conflict context differs from preimage')
@@ -359,7 +359,8 @@ def test_native_lazy_conflicts_match_frozen_context_and_cpython(tmp_path, pcc_ru
     program = (
         "import sys\n"
         "from typing import Optional\n"
-        "from pcc.frontends.python.py_lift import parse_and_lift\n"
+        "from pcc.frontends.python import py_parse\n"
+        "from pcc.frontends.python.py_lift import lift_module\n"
         "from pcc.frontends.python.py_ast import ClassType\n"
         "from pcc.frontends.python.codegen.vthread_effect_analysis import (\n"
         "    FuncDef, Module, _class_method_defs, _module_function_defs,\n"

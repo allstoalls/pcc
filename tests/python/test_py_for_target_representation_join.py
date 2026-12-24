@@ -17,6 +17,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
     ir,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.pipeline_modes import PyPipelineError
 
 
 def _compile_to_ll(tmp_path: Path, source: str, name: str) -> str:
@@ -252,7 +253,8 @@ def test_mixed_domain_for_target_joins_only_when_the_pre_value_is_dead(
     if should_compile:
         _compile_to_ll(tmp_path, source, "join_" + case)
         return
-    with pytest.raises(L1CodegenError, match="for-target"):
+    # A native compiler's exit status reaches the test as a pipeline error.
+    with pytest.raises((L1CodegenError, PyPipelineError), match="for-target"):
         _compile_to_ll(tmp_path, source, "join_" + case)
 
 

@@ -225,9 +225,9 @@ def test_importlib_family_is_selected_by_recursive_stdlib_registry(module_name):
     assert source is not None
     expected = module_name.replace(".", "/")
     if module_name == "importlib":
-        assert source.endswith("/pcc/stdlib/importlib/__init__.py")
+        assert Path(source).as_posix().endswith("/pcc/stdlib/importlib/__init__.py")
     else:
-        assert source.endswith("/pcc/stdlib/" + expected + ".py")
+        assert Path(source).as_posix().endswith("/pcc/stdlib/" + expected + ".py")
     assert pipeline._classify_python_import(module_name) == "native_stdlib"
     assert "importlib" not in pipeline._NATIVE_BUILTIN_IMPORTS
 

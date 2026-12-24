@@ -1,4 +1,5 @@
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -440,7 +441,7 @@ def test_gpu_backend_metal_is_annotated_kernel_only():
     assert "annotated-kernel-only" in config.capabilities
 
 
-def test_backend_self_emit_asm_starts_aarch64_mvp(tmp_path):
+def test_backend_self_emit_asm_targets_this_machine(tmp_path):
     main_path = tmp_path / "main.c"
     asm_path = tmp_path / "main.s"
     main_path.write_text("int main(void) { return 7; }\n", encoding="utf-8")
@@ -453,7 +454,8 @@ def test_backend_self_emit_asm_starts_aarch64_mvp(tmp_path):
     assert asm_path.is_file()
     asm_text = asm_path.read_text(encoding="utf-8")
     assert ("_main:" if sys.platform == "darwin" else "\nmain:") in asm_text
-    assert "movz w0, #7" in asm_text
+    arm = platform.machine() in ("arm64", "aarch64")
+    assert ("movz w0, #7" if arm else "mov eax, 7") in asm_text
 
 
 def test_backend_self_emit_asm_honors_x86_64_linux_target(tmp_path):

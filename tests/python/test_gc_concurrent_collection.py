@@ -89,7 +89,8 @@ def _build_threaded_runtime(
     return _runtime_variant("pcc_python", threaded=True)
 
 
-@pytest.mark.pcc_gate(probe="tsan")
+# The sanitizer runtime needs the host C library, which only a macOS runtime shares.
+@pytest.mark.pcc_gate(platforms=("darwin",), probe="tsan")
 def test_pthread_stw_threadsanitizer_smoke_or_skip(tmp_path):
     cc = os.environ.get("CC", "clang")
     _require_thread_sanitizer_runtime(tmp_path, cc)
@@ -138,7 +139,8 @@ def test_pthread_stw_threadsanitizer_smoke_or_skip(tmp_path):
     assert "data race" not in (run.stdout + run.stderr).lower()
 
 
-@pytest.mark.pcc_gate(probe="tsan")
+# The sanitizer runtime needs the host C library, which only a macOS runtime shares.
+@pytest.mark.pcc_gate(platforms=("darwin",), probe="tsan")
 def test_generational_scheduler_root_registry_threadsanitizer_or_skip(tmp_path):
     cc = os.environ.get("CC", "clang")
     _require_thread_sanitizer_runtime(tmp_path, cc)
@@ -250,7 +252,8 @@ def test_generational_scheduler_root_registry_threadsanitizer_or_skip(tmp_path):
     assert "data race" not in combined.lower()
 
 
-@pytest.mark.pcc_gate(probe="tsan")
+# The sanitizer runtime needs the host C library, which only a macOS runtime shares.
+@pytest.mark.pcc_gate(platforms=("darwin",), probe="tsan")
 def test_pcc_python_runtime_object_graph_threadsanitizer_or_skip(tmp_path):
     cc = os.environ.get("CC", "clang")
     _require_thread_sanitizer_runtime(tmp_path, cc)

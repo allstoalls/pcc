@@ -56,7 +56,9 @@ def isolated_platform_import(monkeypatch):
             "run": SimpleNamespace(clean=unexpected),
             "tests.owned_ir_validation": SimpleNamespace(verify_ir_text=unexpected),
             "pcc.ir": SimpleNamespace(ir=SimpleNamespace()),
-            "pcc.frontends.c.evaluator.c_evaluator": SimpleNamespace(CEvaluator=unexpected),
+            "pcc.frontends.c.evaluator.c_evaluator": SimpleNamespace(
+                CEvaluator=unexpected, _normalize_preprocessed_source=unexpected
+            ),
             "pcc.frontends.c.parse.c_parser": SimpleNamespace(
                 CParser=lambda: calls.append("parser")
             ),

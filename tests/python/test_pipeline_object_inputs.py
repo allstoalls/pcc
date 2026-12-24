@@ -48,6 +48,7 @@ def _object(target):
     return encoded
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("entry", ("single", "multi"))
 @pytest.mark.parametrize("target", (
     TARGET, "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin",
@@ -79,6 +80,7 @@ def test_public_object_admission_preserves_paths_and_bytes(tmp_path, monkeypatch
     assert output.read_bytes() == b"distinct pre-existing output"
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("entry", ("single", "multi"))
 def test_empty_object_inputs_do_not_require_file_identity(tmp_path, monkeypatch, entry):
     source, output = tmp_path / "entry.py", tmp_path / "program"
@@ -107,7 +109,7 @@ def test_empty_object_inputs_do_not_require_file_identity(tmp_path, monkeypatch,
     "temporary-alias", "hardlink-output", "hardlink-temporary", "case-alias",
     "unavailable-file-identity", "emit-only", "llvm", "cc",
 ))
-def test_public_object_admission_fails_before_frontend_or_runtime(tmp_path, monkeypatch, entry, invalid):
+def test_public_object_admission_fails_before_frontend_or_runtime(tmp_path, monkeypatch, request, entry, invalid):
     source, output, helper = tmp_path / "entry.py", tmp_path / "program.obj", tmp_path / "helper.obj"
     source.write_text("pass\n")
     data = _object(TARGET)
@@ -155,9 +157,11 @@ def test_public_object_admission_fails_before_frontend_or_runtime(tmp_path, monk
     elif invalid == "hardlink-temporary":
         os.link(helper, str(output) + ".tmp")
     elif invalid == "case-alias":
+        request.getfixturevalue("host_compiler")
         output = tmp_path / helper.name.upper()
         monkeypatch.setattr(os.path, "normcase", lambda path: path.casefold())
     elif invalid == "unavailable-file-identity":
+        request.getfixturevalue("host_compiler")
         output.write_bytes(b"pre-existing output")
         monkeypatch.delattr(os.path, "samefile")
     elif invalid == "emit-only":
@@ -190,11 +194,14 @@ def test_public_object_admission_checks_elf_and_macho_identity(tmp_path, target,
     helper = tmp_path / "helper.o"
     data = _object(target)
     helper.write_bytes(data[:offset] + replacement + data[offset + len(replacement):])
+    source = tmp_path / "entry.py"
+    source.write_text("pass\n")
     with pytest.raises(pipeline.PyPipelineError, match="invalid object input"):
-        pipeline.compile_python("missing.py", str(tmp_path / "out"), backend="self",
+        pipeline.compile_python(str(source), str(tmp_path / "out"), backend="self",
                                 target_triple=target, object_inputs=(str(helper),))
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("entry", ("single", "multi"))
 @pytest.mark.parametrize("skip_ll", ("0", "1"))
 def test_public_callback_compile_reaches_owned_pe_link_with_object(tmp_path, monkeypatch, entry, skip_ll):
@@ -256,6 +263,7 @@ def test_public_callback_compile_reaches_owned_pe_link_with_object(tmp_path, mon
     assert helper.read_bytes() == data
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("argument", ("-Wl,--gc-sections", "helper.obj"))
 def test_raw_link_args_are_not_reclassified_as_object_inputs(tmp_path, monkeypatch, argument):
     source, helper = tmp_path / "entry.py", tmp_path / "helper.obj"

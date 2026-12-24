@@ -37,6 +37,7 @@ from pcc.driver.bootstrap_cache_identity import (
     frontend_ir_source_sha256,
 )
 import shutil
+import platform
 import sys
 import time
 from typing import Any
@@ -55,6 +56,9 @@ from tests.python.process_timeout import (
     _kill_process_group,
     run_process_group_timeout,
 )
+
+# The harness stops a process group, which Windows does not have.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 _BOOTSTRAP_PY = _REPO_ROOT / "scripts" / "bootstrap.py"
 _PROCESS_TREE_SAMPLER = _REPO_ROOT / "scripts" / "run_process_tree_sample.py"
@@ -197,7 +201,7 @@ def _bootstrap_success_inputs(
         "backend": "self",
         "gc_backend": str(gc_backend),
         "platform": sys.platform,
-        "machine": os.uname().machine,
+        "machine": platform.machine(),
         "source_sha256": _bootstrap_source_sha256(),
         "shared_pcc1": _path_record(shared_pcc1),
         "runtime_archive": _path_record(runtime_archive),
@@ -600,6 +604,7 @@ def test_process_group_cleanup_ignores_eperm_only_after_parent_exit(monkeypatch)
         _kill_process_group(FakeProcess(None), signal.SIGTERM)
 
 
+@POSIX_HOST
 def test_process_group_timeout_reaps_bootstrap_children(tmp_path):
     # POSIX capability classified separately from the guard's behavior; the
     # child-group termination assertions stay hard on supported systems
@@ -659,6 +664,7 @@ def test_process_group_timeout_reaps_bootstrap_children(tmp_path):
     assert not _pid_alive(child_pid), result.stderr
 
 
+@POSIX_HOST
 def test_process_group_interrupt_reaps_bootstrap_children(tmp_path):
     posix_verdict = probe_platform_capability(
         "posix-process-groups",
@@ -1788,7 +1794,8 @@ def test_seed_shared_stage1_atomically_replaces_existing_executable(tmp_path):
     _seed_shared_stage1(out_dir, shared_pcc1)
 
     assert seeded_pcc1.read_bytes() == b"new-stage1"
-    assert seeded_pcc1.stat().st_mode & 0o111
+    if os.name != "nt":  # Windows has no execute permission to keep.
+        assert seeded_pcc1.stat().st_mode & 0o111
     assert seeded_pcc1.stat().st_ino != old_inode
 
 

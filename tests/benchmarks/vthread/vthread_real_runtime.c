@@ -37,13 +37,17 @@ static int64_t current_rss_bytes(void) {
 #elif defined(__linux__)
     FILE *fp = fopen("/proc/self/statm", "r");
     if (fp == NULL) return -1;
-    unsigned long total_pages = 0;
-    unsigned long resident_pages = 0;
-    int fields = fscanf(fp, "%lu %lu", &total_pages, &resident_pages);
+    char line[128];
+    char *read = fgets(line, sizeof line, fp);
     fclose(fp);
-    (void)total_pages;
+    if (read == NULL) return -1;
+    /* The total and the resident pages come first. */
+    char *rest = line;
+    (void)strtoul(line, &rest, 10);
+    char *resident = rest;
+    unsigned long resident_pages = strtoul(resident, &rest, 10);
     long page_size = sysconf(_SC_PAGESIZE);
-    if (fields != 2 || page_size <= 0) return -1;
+    if (rest == resident || page_size <= 0) return -1;
     return (int64_t)resident_pages * (int64_t)page_size;
 #else
     return -1;
@@ -291,7 +295,7 @@ int main(int argc, char **argv) {
     close(fds[1]);
 
     int64_t throughput = total_ns > 0
-        ? (int64_t)((long double)n * 1000000000.0L / (long double)total_ns)
+        ? (int64_t)((double)n * 1000000000.0 / (double)total_ns)
         : 0;
     printf(
         "{"

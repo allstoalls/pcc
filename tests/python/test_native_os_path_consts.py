@@ -41,5 +41,6 @@ def test_os_path_constants_match_cpython(tmp_path):
     r = subprocess.run([str(exe)], text=True, capture_output=True, timeout=30, env=env)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == [
-        "/", ".", ":", "/dev/null", ".", "..", "None", "./x",
+        os.path.sep, ".", os.path.pathsep, os.path.devnull, ".", "..",
+        repr(os.path.altsep), os.path.join(".", "x"),
     ], r.stdout

@@ -119,6 +119,7 @@ def test_protocol_cache_rejects_nonexact_global_initializer(direct_sidecar):
     assert maps._x86_protocol_facts(func, kernel, globals_) is None
 
 
+@pytest.mark.usefixtures("precise_stackmap_tables")
 def test_protocol_fact_owner_clears_on_saved_planner_exception(direct_sidecar, monkeypatch):
     original = maps._x86_protocol_facts
     holders = []

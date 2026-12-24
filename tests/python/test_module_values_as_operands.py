@@ -1,5 +1,7 @@
 """Values and results of natively lowered modules can be call operands."""
 
+import os
+
 import pytest
 
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
@@ -84,14 +86,14 @@ missing True
 missing True
 pi [3.141592653589793, 'none', 'none', 3.141592653589793, 'none']
 digits ['none', '0123456789', 'none', 'none', '0123456789']
-sep ['none', 'none', '/', 'none', 'none']
+sep ['none', 'none', SEP, 'none', 'none']
 absent ['none', 'none', 'none', 'none', 'none']
 True
 module 'math' has no attribute 'absent'
 module 'sys' has no attribute 'absent'
 True super
 4 True
-'''
+'''.replace("SEP", repr(os.sep))
 
 
 @pytest.mark.integration

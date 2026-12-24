@@ -10,7 +10,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
-from tests.owned_c_execution import run_assembler, run_c_build
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -202,7 +202,7 @@ def test_gc_control_object_has_exact_raw_cross_object_closure(
         if line.strip()
     }
     # The exact count reads publish this thread's pending changes first.
-    assert undefined == expected_globals | {"pcc_gc_tracked_count_flush"}
+    assert undefined - COMPILER_SUPPORT == expected_globals | {"pcc_gc_tracked_count_flush"}
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

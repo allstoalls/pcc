@@ -123,7 +123,7 @@ def product(tmp_path, monkeypatch):
         assert command[:7] == ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"]
         assert tuple(command[7:]) == admission.SOURCE_INPUTS
         assert Path(kwargs["cwd"]) == source
-        names = sorted(str(path.relative_to(source)) for path in source.rglob("*") if path.is_file())
+        names = sorted(path.relative_to(source).as_posix() for path in source.rglob("*") if path.is_file())
         return b"\0".join(name.encode() for name in names) + b"\0"
 
     monkeypatch.setattr(platform_producer.subprocess, "check_output", git)

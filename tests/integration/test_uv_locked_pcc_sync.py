@@ -91,7 +91,7 @@ def pcc_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     assert "pcc/runtime/libpy_runtime_pcc_py.a" in names
     assert "pcc/runtime/libpy_runtime_pcc_py.a.target" in names
     assert "pcc/runtime/libpy_runtime_pcc_py.a.wheel" in names
-    assert any(name.endswith(".data/scripts/pcc1") for name in names)
+    assert any(name.endswith((".data/scripts/pcc1", ".data/scripts/pcc1.exe")) for name in names)
     return wheels[0]
 
 

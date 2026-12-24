@@ -30,7 +30,8 @@ def test_owned_future_module_is_cpython_text():
     owned = (ROOT / "pcc/stdlib/__future__.py").read_bytes()
     import __future__ as host_future
 
-    assert owned == Path(host_future.__file__).read_bytes()
+    # CPython for Windows installs its modules with \r\n.
+    assert owned == Path(host_future.__file__).read_bytes().replace(b"\r\n", b"\n")
 
 
 _PROGRAM = '''\

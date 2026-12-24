@@ -257,6 +257,7 @@ def test_iso_time_formatter_has_real_no_libpython_body(tmp_path):
     assert "@py_cpy_" not in body.group()
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_timedelta_constructor_emits_type_correct_owned_object(tmp_path):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import compile_python

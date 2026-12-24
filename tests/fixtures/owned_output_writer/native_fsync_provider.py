@@ -164,7 +164,9 @@ def main(path):
     try:
         saved_sync(writer)
     except OSError as error:
-        assert error.errno == 22
+        # Windows has no descriptor kind that it cannot flush but this one,
+        # and its C library reports the refusal as a bad descriptor.
+        assert error.errno == (9 if os.name == 'nt' else 22)
     else:
         raise AssertionError('non-synchronizable descriptor accepted')
     finally:

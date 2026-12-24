@@ -5,6 +5,8 @@ names before the metaclass is called, and the class is created once. The
 statements use the mapping ``__prepare__`` returned, and what the metaclass
 changes in it stays changed.
 """
+import os
+
 import pytest
 
 from tests.python.test_unproven_receiver_field_access import _functions, _run_both, _write
@@ -702,7 +704,7 @@ print(F)
 @pytest.mark.integration
 @pytest.mark.parametrize("name", tuple(PROGRAMS))
 def test_metaclass_sees_the_whole_class_body(tmp_path, threaded_pcc_runtime_archive, name):
-    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name], ""), threaded_pcc_runtime_archive)
+    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name].replace("/dev/null", os.devnull), ""), threaded_pcc_runtime_archive)
 
 
 def test_metaclass_is_called_once_after_the_body(tmp_path):

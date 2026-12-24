@@ -8,7 +8,7 @@ from tests.python.owned_regression_support import (
 from tests.python.test_buffer_factory_ownership import BufferModel, RUNTIME, _functions
 
 
-@pytest.mark.parametrize("kind", ("bytearray", "nested-view"))
+@pytest.mark.parametrize("kind", ("bytearray", "memoryview"))
 def test_compare_reads_the_exporters_payload(kind):
     model = BufferModel(kind, relocate=False)
     ns = model.ns

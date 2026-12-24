@@ -50,7 +50,7 @@ assert use_ordinary(42) == 42
 print("RAW_FUNCTION_ABI_OK")
 '''
 
-EXPECTED = b"37\nRAW_FUNCTION_ABI_OK\n"
+EXPECTED = b"37\nRAW_FUNCTION_ABI_OK\n".replace(b"\n", os.linesep.encode())
 
 
 def _write(tmp_path):

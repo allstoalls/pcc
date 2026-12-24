@@ -54,7 +54,7 @@ assert ordinary(parent, 42) == 42
 print("RAW_METHOD_ABI_OK")
 '''
 
-EXPECTED = b"37\nRAW_METHOD_ABI_OK\n"
+EXPECTED = b"37\nRAW_METHOD_ABI_OK\n".replace(b"\n", os.linesep.encode())
 
 
 def _write(tmp_path):

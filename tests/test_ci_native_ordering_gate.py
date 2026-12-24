@@ -168,6 +168,7 @@ def test_synthetic_bad_native_receipt_is_rejected(corruption):
 
 def test_missing_runtime_is_a_gate_failure_not_provisioning_or_skip(tmp_path, monkeypatch):
     monkeypatch.delenv("PCC_RUNTIME_ARCHIVE", raising=False)
+    monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
     with pytest.raises(AssertionError, match="admitted Stage1 runtime"):
         gate.run(tmp_path)
     record = json.loads((tmp_path / "native-ordering.json").read_text())

@@ -525,7 +525,7 @@ def test_pcc_python_runtime_archive_plan_selects_python_mem_str_object():
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

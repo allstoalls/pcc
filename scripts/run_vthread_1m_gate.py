@@ -136,10 +136,15 @@ def build_benchmark(*, timeout: int = 1800) -> tuple[Path, Path, str]:
             ],
             timeout=timeout,
         )
-    cc = os.environ.get("CC", "cc")
-    _run_checked(
+    # A Linux or Windows runtime has its own startup code, which only pcc links.
+    sys.path.insert(0, str(REPO_ROOT))
+    try:
+        from tests.owned_c_execution import run_c_build
+    finally:
+        sys.path.remove(str(REPO_ROOT))
+    built = run_c_build(
         [
-            cc,
+            os.environ.get("CC", "cc"),
             "-O2",
             "-std=c11",
             f"-I{RUNTIME_DIR / 'include'}",
@@ -149,8 +154,11 @@ def build_benchmark(*, timeout: int = 1800) -> tuple[Path, Path, str]:
             "-o",
             str(executable),
         ],
-        timeout=timeout,
+        capture_output=True, text=True, timeout=timeout,
     )
+    if built.returncode != 0:
+        raise VThreadRuntimeGateError(
+            f"benchmark build failed rc={built.returncode}\n{built.stderr[-4000:]}")
     return executable, archive, digest
 
 

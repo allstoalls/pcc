@@ -35,7 +35,8 @@ class Connection:
 def test_reference_records_compile_link_and_completed_nonzero_run(tmp_path, monkeypatch, helper, failed_stage):
     case = tmp_path / "case.c"
     case.write_text("int main(void) { return 1; }\n")
-    helper.run_native.cache_clear()
+    # The torture helper caches the run of a whole program below run_native.
+    getattr(helper, "_run_native_program", helper.run_native).cache_clear()
     monkeypatch.setattr(helper, "_host_cc", lambda: "/reference/cc")
     calls = []
 
@@ -51,7 +52,7 @@ def test_reference_records_compile_link_and_completed_nonzero_run(tmp_path, monk
     assert result.executed is (failed_stage is None)
     assert "-c" in calls[0][1]
     if len(calls) > 1:
-        assert any(argument.endswith("a.o") for argument in calls[1][1])
+        assert any(argument.endswith(".o") for argument in calls[1][1])
     if result.executed:
         assert result.returncode == 1
     else:

@@ -302,11 +302,17 @@ def test_object_members_through_the_class_match_cpython(tmp_path, monkeypatch, p
             pass
 
 
+        def names(text, kind, value):
+            # The C library writes the address: 0x7f.. or 0x000001F2...
+            head, _, address = text.removesuffix(">").rpartition(" ")
+            return head == "<" + kind + " object at" and int(address, 16) == id(value)
+
+
         p = P()
         q = Q()
-        print(repr(p), object.__repr__(p) == "<__main__.P object at " + hex(id(p)) + ">")
-        print(object.__repr__(q) == "<__main__.Q object at " + hex(id(q)) + ">")
-        print([object.__repr__(v) == "<" + type(v).__name__ + " object at " + hex(id(v)) + ">"
+        print(repr(p), names(object.__repr__(p), "__main__.P", p))
+        print(names(object.__repr__(q), "__main__.Q", q))
+        print([names(object.__repr__(v), type(v).__name__, v)
                for v in (3, "s", [1], None, 2.5, (1, 2), {"a": 1})])
         print(object.__str__(p), object.__eq__(p, p), object.__eq__(p, q), object.__ne__(p, q))
         print(object.__hash__(q) == hash(q), object.__format__(q, "") == str(q))
@@ -339,9 +345,9 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
 
     source = joined_source_path(pcc1_gate.repo_root() / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
     body = source.split("def _builtin_namespace_names(index: int):", 1)[1].split("\ndef ", 1)[0]
-    # Namespace 0 is BaseException's, 1 KeyError's, 3 list's and 4 set's
-    # (_builtin_namespace_index); 5 to 11 belong to the exceptions with
-    # members of their own (_exception_namespace_tag). The final return
+    # Namespace 0 is BaseException's, 1 KeyError's, 3 list's, 4 set's and 12
+    # frozenset's (_builtin_namespace_index); 5 to 11 belong to the exceptions
+    # with members of their own (_exception_namespace_tag). The final return
     # serves dict's, 2.
     tables = {
         int(index): names
@@ -350,7 +356,7 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
         )
     }
     default = re.findall(r"\n    return cstr\('([^']*)'\)", body)
-    assert sorted(tables) == [0, 1, *range(3, 12)] and len(default) == 1
+    assert sorted(tables) == [0, 1, *range(3, 13)] and len(default) == 1
     # A call through any exception's name asks for BaseException's members, so
     # one that defines more would not be reached.
     for index in (1, *range(5, 12)):
