@@ -2125,7 +2125,7 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
     return finish_lifted_module(lifted)
 
 
-def finish_lifted_module(lifted: pa.Module, star_names=()) -> pa.Module:
+def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
     ``with vt.scope()`` waits through a method call that can park, and so does
@@ -2137,7 +2137,8 @@ def finish_lifted_module(lifted: pa.Module, star_names=()) -> pa.Module:
     builtin named as a value (``f = len``) gets its Python wrapper before
     inference (freestanding and runtime-port modules have none). Every path
     that lifts a module for compilation must finish it here. ``star_names``
-    are the names that its star imports can bind.
+    are the names that its star imports can bind, ``replaced_names`` those of
+    its definitions that other modules assign.
     """
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_vthread_loops(lifted)
@@ -2146,7 +2147,7 @@ def finish_lifted_module(lifted: pa.Module, star_names=()) -> pa.Module:
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)
-    lifted = lower_rebound_definitions(lifted, star_names)
+    lifted = lower_rebound_definitions(lifted, star_names, replaced_names)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))
     started = profile_begin(None)

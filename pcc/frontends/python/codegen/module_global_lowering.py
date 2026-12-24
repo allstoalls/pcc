@@ -133,6 +133,8 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
     if module_name == "sys" and (target.name in SYS_ASSIGNABLE_STREAMS or target.name == "path"):
         # The runtime keeps these for every module of the program.
         return
+    if host._program_module_variable(module_name, target.name):
+        return
     host._native_module_attr_global(module_name, target.name)
 
 

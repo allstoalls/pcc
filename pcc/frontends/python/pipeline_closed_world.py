@@ -973,18 +973,19 @@ def _closed_world_boxed_int_functions(native_exports, module_name: str):
 
 
 def _write_reexport_edges_wire(path: str, edges, module_dependencies=(),
-                               scalar_global_writes=None) -> None:
+                               global_writes=None) -> None:
     payload = {
         "schema": "pcc.frontends.python.reexport_edges.v1",
         "edges": _native_export_to_wire(edges),
         "module_dependencies": _native_export_to_wire(module_dependencies),
     }
-    if scalar_global_writes:
+    if global_writes:
         # A shard sees only its own modules; the coordinator joins every
         # shard's writes with the providers' globals.
-        payload["scalar_global_writes"] = {
-            "writes": [[path_name, name] for path_name, name in scalar_global_writes.get("writes", ())],
-            "assignable": dict(scalar_global_writes.get("assignable", {})),
+        payload["global_writes"] = {
+            "writes": [[path_name, name] for path_name, name in global_writes.get("writes", ())],
+            "assignable": dict(global_writes.get("assignable", {})),
+            "definitions": dict(global_writes.get("definitions", {})),
         }
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(payload))
@@ -1157,13 +1158,14 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
     return writes, changes_class
 
 
-def _closed_world_assignable_scalar_globals(native_exports, annotated_globals,
-                                            boxed_modules) -> dict:
-    """``{module: [name, ...]}``: unannotated bool and float globals.
+def _closed_world_assignable_globals(native_exports, annotated_globals, boxed_modules,
+                                     raw_pointer_modules) -> dict:
+    """``{module: [name, ...]}``: the variables another module can assign.
 
-    Such a global has an unboxed slot that no other value can replace. Only
-    modules with boxed Python ints count; annotated globals keep their
-    declared storage.
+    They are kept as objects then, whatever type their module gives them.
+    Only modules with boxed Python ints count. In a module that can hold raw
+    pointers (``raw_pointer_modules``) an annotation fixes the storage, and
+    the others need a value that is known to be no pointer.
     """
     from pcc.frontends.python.export_meta import decode_type
     from pcc.frontends.python.py_ast import BoolType as _BoolType
@@ -1173,32 +1175,36 @@ def _closed_world_assignable_scalar_globals(native_exports, annotated_globals,
     for module_name, exports in native_exports.items():
         if module_name not in boxed_modules or not isinstance(exports, dict):
             continue
+        raw = module_name in raw_pointer_modules
         annotated = annotated_globals.get(module_name, ())
         names = []
         for name, info in exports.items():
-            if name in annotated or not isinstance(info, dict):
-                continue
-            if info.get("kind") not in ("constant", "module_global"):
+            if not isinstance(info, dict) or info.get("kind") not in ("constant", "module_global"):
                 continue
             if info.get("owning_module", module_name) != module_name:
                 continue
-            if info.get("export_name", name) != name or "value_ty" not in info:
+            if info.get("export_name", name) != name:
                 continue
-            if isinstance(decode_type(info["value_ty"]), (_BoolType, _FloatType)):
-                names.append(name)
+            if raw and name in annotated:
+                continue
+            if raw and info.get("storage_owner") != "managed" and not (
+                    "value_ty" in info
+                    and isinstance(decode_type(info["value_ty"]), (_BoolType, _FloatType))):
+                continue
+            names.append(name)
         if names:
             out[module_name] = names
     return out
 
 
-def _closed_world_publish_assigned_scalar_globals(native_exports, attribute_writes,
-                                                   assignable) -> None:
-    """Keep in object storage a scalar global that another module assigns.
+def _closed_world_publish_assigned_globals(native_exports, attribute_writes, assignable) -> None:
+    """Keep in object storage a global that another module assigns.
 
-    ``assignable`` comes from ``_closed_world_assignable_scalar_globals``.
-    Its export now publishes an object slot, which the provider's own
-    inference follows (``_published_module_binding_type``), so every reader
-    and writer shares one ``PyObject*`` binding.
+    ``assignable`` comes from ``_closed_world_assignable_globals``. Its
+    export publishes an object slot, which the provider's own inference
+    follows (``_published_module_binding_type``): any value may be there when
+    a function of the provider reads it. So every reader and writer shares
+    one ``PyObject*`` binding.
     """
     from pcc.frontends.python.py_ast import DynType as _DynType
 
@@ -1216,21 +1222,26 @@ def _closed_world_publish_assigned_scalar_globals(native_exports, attribute_writ
             "value_ty": encode_type(_DynType("dyn")),
             "box_int_abi": True,
             "storage_owner": "managed",
+            "assigned_outside": True,
         }
 
 
-def _read_scalar_global_writes_wire(path: str):
-    """``(writes, assignable)`` an export shard recorded in its edges file."""
+def _read_global_writes_wire(path: str):
+    """``(writes, assignable, definitions)`` an export shard recorded in its
+    edges file."""
     with open(path, "r", encoding="utf-8") as f:
         payload = json.loads(f.read())
-    record = payload.get("scalar_global_writes") or {}
+    record = payload.get("global_writes") or {}
     writes = []
     for row in record.get("writes", ()):
         writes.append((str(row[0]), str(row[1])))
     assignable = {}
     for module_name, names in (record.get("assignable") or {}).items():
         assignable[str(module_name)] = [str(name) for name in names]
-    return writes, assignable
+    definitions = {}
+    for module_name, names in (record.get("definitions") or {}).items():
+        definitions[str(module_name)] = [str(name) for name in names]
+    return writes, assignable, definitions
 
 
 def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):

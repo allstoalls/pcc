@@ -29,6 +29,7 @@ from pcc.frontends.python.codegen.hoist_analysis import (
     name_in,
 )
 from pcc.frontends.python.codegen.hoist_boxing import (
+    function_binds_one_import,
     function_import_conflict_names,
 )
 from pcc.frontends.python.codegen.self_module_contracts import (
@@ -2296,6 +2297,42 @@ class NativeModuleAliasMixin:
 
     def _native_module_object_for_name(self, local_name: str) -> Optional[str]:
         return self._native_module_object_aliases.get(local_name)
+
+    def _native_module_for_name(self, ident: str) -> Optional[str]:
+        """The compiled module that ``ident`` is an alias of here."""
+        return self._visible_module_alias(self._native_module_aliases, ident)
+
+    def _visible_module_alias(self, aliases: dict, ident: str) -> Optional[str]:
+        """What ``aliases`` has for ``ident``, unless a parameter or local
+        hides it. A local that an import alone binds is the module."""
+        module_name = aliases.get(ident)
+        if (module_name is not None and ident in self.env and self.current_func_def is not None
+                and not function_binds_one_import(self.current_func_def, ident)):
+            return None
+        return module_name
+
+    def _program_module_variable(self, module_name: Optional[str], attr_name: str) -> bool:
+        """Whether every module of the program shares the variable
+        ``attr_name`` of its module ``module_name`` for reads and writes."""
+        if module_name is None or module_name not in getattr(self, "_sibling_module_inits", ()):
+            return False
+        info = (self._native_module_exports or {}).get(module_name, {}).get(attr_name)
+        return (info is not None and info.get("kind") == "module_global"
+                and info.get("storage_owner") == "managed"
+                and info.get("owning_module", module_name) == module_name)
+
+    def _shared_module_variable(self, target) -> Optional[str]:
+        """The module whose variable ``target`` (``module.name``) is, when
+        an assignment to it reaches every module of the program."""
+        if not isinstance(target, Attr) or not isinstance(target.obj, Name):
+            return None
+        # threading is one of the modules whose names the compiler lowers
+        # itself, and a module of the program with variables of its own.
+        for module_name in (self._native_module_for_name(target.obj.ident),
+                            self._visible_module_alias(self._native_builtin_module_aliases, target.obj.ident)):
+            if self._program_module_variable(module_name, target.name):
+                return module_name
+        return None
 
     def _native_module_attr_global(
         self,

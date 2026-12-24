@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Assign, Attr, ClassType, DynType, Name, ValueClassType
+from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX
 
 
 # The class facts about locals follow emission order, not control flow: after
@@ -116,6 +117,9 @@ class ClassAliasLoweringMixin:
             return False
         if self.class_lowering.module_binding_counts().get(target.ident, 0) > 1:
             # Another statement may have bound the name when a read runs.
+            return False
+        if value.ident.startswith(REBOUND_NAME_PREFIX):
+            # So may another module of the program (lower_rebound_definitions).
             return False
         self._class_aliases[target.ident] = class_name
         return True

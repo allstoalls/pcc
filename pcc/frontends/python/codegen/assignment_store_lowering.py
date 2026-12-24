@@ -706,7 +706,7 @@ class AssignmentStoreLoweringMixin:
     ) -> None:
         """Runtime attribute store given a pre-computed value."""
         if isinstance(target.obj, Name):
-            native_module = getattr(self, "_native_module_aliases", {}).get(target.obj.ident)
+            native_module = self._shared_module_variable(target) or self._native_module_for_name(target.obj.ident)
             info = None
             if native_module is not None:
                 info = (self._native_module_exports or {}).get(native_module, {}).get(target.name)

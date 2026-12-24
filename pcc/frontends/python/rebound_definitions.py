@@ -33,6 +33,15 @@ to assign, so its statements stay as they are.
 A star import binds names that only its module tells: ``star_names`` has them
 (star_import_names). It stays as it is, and codegen assigns its values to the
 module variables that the definitions of the same names became.
+
+Another module can replace a definition too::
+
+    threading.excepthook = hook
+
+``replaced_names`` has the names of this module that the program replaces so.
+Its own functions then read the value that the name has when they run. An
+annotated variable that another module assigns loses its annotation, which
+would give it storage for values of that type only.
 """
 from __future__ import annotations
 
@@ -48,9 +57,10 @@ REBOUND_NAME_PREFIX = "__pcc_def"
 _DYN = DynType(name="dyn")
 
 
-def lower_rebound_definitions(module, star_names):
+def lower_rebound_definitions(module, star_names, replaced_names):
     """``module`` with a name of its own for each ambiguous definition;
-    ``star_names`` are those that its star imports can bind."""
+    ``star_names`` are those that its star imports can bind and
+    ``replaced_names`` those that other modules assign."""
     bindings = {}
     _collect_bindings(module.body, bindings)
     for name in star_names:
@@ -59,11 +69,79 @@ def lower_rebound_definitions(module, star_names):
     names = set()
     for name in bindings:
         kinds = bindings[name]
-        if len(kinds) > 1 and "owned" not in kinds and ("class" in kinds or ("def" in kinds and "import" in kinds)):
+        if "owned" in kinds:
+            continue
+        if name in replaced_names or (
+                len(kinds) > 1 and ("class" in kinds or ("def" in kinds and "import" in kinds))):
             names.add(name)
-    if not names:
-        return module
-    return replace(module, body=_Rebinding(names).statements(module.body))
+    body = module.body
+    if replaced_names:
+        body = _without_annotations(body, replaced_names)
+    if names:
+        body = _Rebinding(names).statements(body)
+    return module if body is module.body else replace(module, body=body)
+
+
+def defined_names(module) -> list:
+    """The names of ``module`` that are no plain variables: an assignment to
+    one in another module would not reach the functions of this one."""
+    bindings = {}
+    _collect_bindings(module.body, bindings)
+    names = []
+    for name in bindings:
+        if "owned" not in bindings[name] and not name.startswith(REBOUND_NAME_PREFIX):
+            names.append(name)
+    if not _can_hold_raw_pointers(module):
+        for stmt in module.body:
+            name = _annotated_name(stmt)
+            if name is not None and name not in names:
+                names.append(name)
+    return names
+
+
+def _annotated_name(stmt):
+    if isinstance(stmt, Assign) and stmt.has_value and stmt.annotation is not None and isinstance(
+            stmt.targets[0], Name):
+        return stmt.targets[0].ident
+    return None
+
+
+def _can_hold_raw_pointers(module) -> bool:
+    """Whether annotations of ``module`` may tell a pointer from an object."""
+    for stmt in module.body:
+        names = ()
+        if isinstance(stmt, Import):
+            names = [imported for imported, _alias in stmt.names]
+        elif isinstance(stmt, ImportFrom):
+            names = [stmt.module or ""]
+        for imported in names:
+            if imported == "pcc" or imported.startswith(("pcc.extern", "pcc.unsafe")):
+                return True
+    return False
+
+
+def _without_annotations(body, names):
+    out = []
+    changed = False
+    for stmt in body:
+        if _annotated_name(stmt) in names:
+            stmt = replace(stmt, annotation=None)
+            changed = True
+        out.append(stmt)
+    return tuple(out) if changed else body
+
+
+def replaced_definitions(attribute_writes, definitions) -> dict:
+    """``{module: [name, ...]}`` for the definitions that other modules
+    assign. ``attribute_writes`` has the assignments as ``(module, name)``;
+    ``definitions`` what defined_names gives for each module."""
+    replaced: dict = {}
+    for module_name, name in attribute_writes:
+        if name in definitions.get(module_name, ()):
+            names = replaced.setdefault(module_name, [])
+            if name not in names:
+                names.append(name)
+    return replaced
 
 
 def _collect_bindings(body, bindings):

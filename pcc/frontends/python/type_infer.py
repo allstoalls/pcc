@@ -1107,6 +1107,8 @@ class _InferCtx:
             own_exports,
             self.module_name,
         )
+        # Those of them that other modules assign: any object may be there.
+        self.assigned_outside: set = _globals_assigned_outside(own_exports)
         # Multi-file compile: ``{base_class_name: (derived_module,
         # derived_class_name)}``. When a class C in this module is the
         # sole base of some derived class D anywhere in the closure,
@@ -10000,13 +10002,26 @@ def _published_module_binding_type(ctx: _InferCtx, ident, ty: Type) -> Type:
     (``FLAG = sys.implementation.name == "cpython"``), and importers load
     ``.modvar.<module>.FLAG`` as that object, so an unboxed bool or float
     slot here would be read as a pointer. Ints negotiate their slot through
-    ``box_int_abi`` and keep their inferred type.
+    ``box_int_abi`` and keep their inferred type. A variable that another
+    module assigns can hold any value when this module reads it.
     """
+    if ident in ctx.assigned_outside:
+        return TYPE_DYN
     if ident not in ctx.published_object_globals or isinstance(ty, IntType):
         return ty
     if _typeconf_storage_class(ty) == "object":
         return ty
     return TYPE_DYN
+
+
+def _globals_assigned_outside(own_exports) -> set:
+    """Names of this module that other modules of the program assign."""
+    names = set()
+    if isinstance(own_exports, dict):
+        for export_name, info in own_exports.items():
+            if isinstance(info, dict) and info.get("assigned_outside"):
+                names.add(export_name)
+    return names
 
 
 def _published_object_module_globals(own_exports, module_name: str) -> set:

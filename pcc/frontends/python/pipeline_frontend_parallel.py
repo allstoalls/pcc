@@ -10,8 +10,9 @@ import time
 from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
-from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_scalar_globals as _publish_assigned_scalar_globals
-from pcc.frontends.python.pipeline_closed_world import _read_scalar_global_writes_wire
+from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_globals as _publish_assigned_globals
+from pcc.frontends.python.pipeline_closed_world import _read_global_writes_wire
+from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replaced_definitions
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
 from pcc.frontends.python.pipeline_frontend_workers import (
@@ -19,6 +20,7 @@ from pcc.frontends.python.pipeline_frontend_workers import (
 )
 from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
+from pcc.frontends.python.rebound_definitions import replaced_definitions
 
 
 _MODULE_IR_ARTIFACT_SCHEMA = "pcc.python-module-ir-action.v1"
@@ -48,6 +50,24 @@ def _small_native_program(src_paths) -> bool:
     if _worker_tree_budget_bytes(os.environ.get(_WORKER_TREE_BUDGET_ENV, "")) > 0:
         return False
     return _small_program(src_paths)
+
+
+def _replaced_by_other_modules(result_paths) -> dict:
+    """The definitions that other modules assign (replaced_definitions), from
+    the results of the export workers."""
+    writes = []
+    definitions = {}
+    for result_path in result_paths:
+        if not os.path.exists(result_path):
+            continue  # reported with the results
+        with open(result_path, "r", encoding="utf-8") as stream:
+            parts = stream.read().rstrip("\n").split("\t")
+        if parts[0] != "EXPORT" or len(parts) < 3:
+            continue
+        shard_writes, _assignable, shard_definitions = _read_global_writes_wire(parts[2])
+        writes.extend(shard_writes)
+        definitions.update(shard_definitions)
+    return replaced_definitions(writes, definitions)
 
 
 def _run_manifests_in_process(
@@ -624,21 +644,36 @@ def build_shared_exports(
         )
 
     _phase_end(profile, "multi_frontend_export_manifests", manifest_started)
-    if run_worker_manifest_in_process is not None:
-        _run_manifests_in_process(
-            manifest_paths, result_paths, run_worker_manifest_in_process,
-            pipeline_error, "export",
-        )
-        commands = []
-        oversized_chunk_count = 0
-    if oversized_chunk_count:
-        run_worker_commands(
-            commands[:oversized_chunk_count],
-            max_parallel=1,
-        )
-    safe_commands = commands[oversized_chunk_count:]
-    if safe_commands:
-        run_worker_commands(safe_commands, max_parallel=safe_parallel)
+
+    def run_chunks(indices):
+        if run_worker_manifest_in_process is not None:
+            _run_manifests_in_process(
+                [manifest_paths[index] for index in indices],
+                [result_paths[index] for index in indices],
+                run_worker_manifest_in_process, pipeline_error, "export",
+            )
+            return
+        oversized = [commands[index] for index in indices if index < oversized_chunk_count]
+        if oversized:
+            run_worker_commands(oversized, max_parallel=1)
+        safe = [commands[index] for index in indices if index >= oversized_chunk_count]
+        if safe:
+            run_worker_commands(safe, max_parallel=safe_parallel)
+
+    run_chunks(list(range(len(chunks))))
+    # Only now is it known which definitions other modules assign. The
+    # modules that have them are lifted again, with variables instead.
+    replaced = _replaced_by_other_modules(result_paths) if ast_dir else {}
+    if replaced:
+        write_replaced_definitions(ast_dir, replaced)
+        again = []
+        for worker_index, chunk in enumerate(chunks):
+            for index in chunk:
+                if module_names[index] in replaced:
+                    again.append(worker_index)
+                    os.remove(result_paths[worker_index])
+                    break
+        run_chunks(again)
     # An export worker that produced no result file is a hard failure, not a
     # cache miss.  The caller wraps this whole region in `except Exception` to
     # fall back when the ACTION CACHE is unusable, so a bare FileNotFoundError
@@ -662,8 +697,8 @@ def build_shared_exports(
     results_started = _phase_begin(profile)
     native_exports = {}
     reexport_edges = []
-    scalar_global_writes = []
-    assignable_scalar_globals = {}
+    global_writes = []
+    assignable_globals = {}
     worker_module_dependencies = {}
     function_object_uses = []
     export_worker_sum_ms = 0
@@ -692,10 +727,10 @@ def build_shared_exports(
                 include_module_dependencies=True,
             )
             reexport_edges.extend(shard_edges)
-            shard_writes, shard_assignable = _read_scalar_global_writes_wire(parts[2])
-            scalar_global_writes.extend(shard_writes)
+            shard_writes, shard_assignable, _definitions = _read_global_writes_wire(parts[2])
+            global_writes.extend(shard_writes)
             for assignable_module, assignable_names in shard_assignable.items():
-                assignable_scalar_globals[assignable_module] = assignable_names
+                assignable_globals[assignable_module] = assignable_names
             for dependency_row in shard_dependencies:
                 if (
                     not isinstance(dependency_row, tuple)
@@ -727,8 +762,8 @@ def build_shared_exports(
     merge_started = _phase_begin(profile)
     # A shard saw only its own modules' writes; join them with every
     # provider before re-exporters copy its entries.
-    _publish_assigned_scalar_globals(
-        native_exports, scalar_global_writes, assignable_scalar_globals,
+    _publish_assigned_globals(
+        native_exports, global_writes, assignable_globals,
     )
     merge_reexport_edges(module_names, native_exports, reexport_edges)
     flatten_class_export_fields(native_exports)
