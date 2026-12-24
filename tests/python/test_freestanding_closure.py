@@ -158,6 +158,7 @@ def test_closure_order_and_symbols(tmp_path):
     assert steps.imported_symbols == {"user_kernel_console_same", "user_kernel_main_advance"}
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("statement,message", [
     ("from kernel.missing import name", "freestanding module not found: kernel.missing"),
     ("from kernel import console", "must declare __pcc_freestanding__"),
@@ -201,6 +202,7 @@ def silent():
     assert message in str(error.value)
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_call_of_an_unlisted_symbol_is_still_rejected(tmp_path):
     main = _MAIN.replace("from pcc.extern import", "from pcc.extern import c_void, extern,").replace(
         "def advance", 'escape = extern("escape", (), c_void)\n\n\ndef advance', 1,
@@ -209,6 +211,7 @@ def test_call_of_an_unlisted_symbol_is_still_rejected(tmp_path):
         build_kernel_image(_package(tmp_path, main=main))
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_entry_functions_may_live_in_any_module(tmp_path):
     trap = _MAIN[_MAIN.index('@c_abi_export("kernel_trap")'):_MAIN.index('@c_abi_export("kernel_main")')]
     path = _package(tmp_path, main=_MAIN.replace(trap, ""), console=_CONSOLE + "\n\n" + trap)

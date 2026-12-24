@@ -1361,10 +1361,10 @@ print("runpy-api", runpy.__all__)
 def _build_tool_probe_for_target():
     # POSIX provider native target behavior is checked separately by
     # test_owned_native_posix_provider_target_contract; this remains the
-    # common build-tool closure, not a claim of Windows NSS support.
+    # common build-tool closure, not a claim of Windows NSS support. Its
+    # signal line prints POSIX signal numbers that Windows does not define.
     if host_pwd is not None:
         return _COMPILED_PROBE
-    _assert_signal_target_unsupported()
     probe = _COMPILED_PROBE.replace("import pwd\n", "").replace("import signal\n", "")
     start = probe.index('print(\n    "signal",')
     end = probe.index('print("runpy-api", runpy.__all__)')

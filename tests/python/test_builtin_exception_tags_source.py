@@ -106,7 +106,7 @@ def test_all_builtin_type_cache_slots_have_matching_c_and_python_gc_roots():
 def test_builtin_exception_tag_metadata_has_one_authoritative_source():
     codegen_files = sorted(_CODEGEN_DIR.glob("*.py"))
     _assert_tag_table_owner({
-        str(path.relative_to(_REPO_ROOT)): path.read_text(encoding="utf-8")
+        path.relative_to(_REPO_ROOT).as_posix(): path.read_text(encoding="utf-8")
         for path in codegen_files
     })
 

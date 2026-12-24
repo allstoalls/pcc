@@ -30,7 +30,7 @@ main()
 
 @pytest.mark.integration
 def test_native_inliner_keeps_callback_and_exact_global_tokens(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     import os
     import subprocess
@@ -38,7 +38,7 @@ def test_native_inliner_keeps_callback_and_exact_global_tokens(
     source = tmp_path / "inline_references.py"
     binary = tmp_path / "inline_references"
     source.write_text(NATIVE_INLINE_REFERENCE_PROGRAM)
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )

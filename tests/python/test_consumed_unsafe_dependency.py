@@ -68,7 +68,7 @@ def test_exact_production_canary_omits_only_consumed_provider(tmp_path, owned_so
 
 @pytest.mark.parametrize("recursive_stdlib", [False, True])
 def test_direct_indexed_canary_stays_pruned_at_production_admission(
-    tmp_path, monkeypatch, recursive_stdlib,
+    host_compiler, tmp_path, monkeypatch, recursive_stdlib,
 ):
     from pcc.frontends.python import pipeline
 

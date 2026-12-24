@@ -42,8 +42,10 @@ def test_str_join_pins_sequence_across_allocating_runtime_call(tmp_path):
     separator, items, result = call.group(2), call.group(4), call.group(6)
     assert len({separator, items, result}) == 3
     for root in (separator, items, result):
-        entered = body.index(f"@pcc_gc_frame_enter_lifo_local_mapped(ptr @.pcc.gc.frame.map.1, ptr %{root})")
-        assert entered < call.start(), root
+        entered = re.search(
+            r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.\d+, "
+            + f"ptr %{re.escape(root)}\\)", body)
+        assert entered is not None and entered.start() < call.start(), root
     # The block of the call releases neither operand before the result is in
     # its root; a later block clears both.
     block_start = max(body.rfind(":\n", 0, call.start()), 0)

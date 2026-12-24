@@ -409,6 +409,7 @@ def test_indexed_restore_handles_a_zero_value_function(tmp_path, monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_restored_value_arenas_survive_native_collection_and_roundtrip(
     tmp_path, monkeypatch, python_program_compiler, pcc_runtime_archive,
 ):

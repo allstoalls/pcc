@@ -1,6 +1,7 @@
 """Explicit raw method lanes retain their source names across module exports."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -184,10 +185,10 @@ def test_raw_machine_void_method_native_isolated(tmp_path, threaded_pcc_runtime_
                     "run(Parent(), 37)\n",
                     encoding="utf-8")
     reference = subprocess.run([sys.executable, str(user)], capture_output=True, timeout=10)
-    assert (reference.returncode, reference.stdout, reference.stderr) == (0, b"37\n", b"")
+    assert (reference.returncode, reference.stdout, reference.stderr) == (0, b"37" + os.linesep.encode(), b"")
     native = tmp_path / "native"
     compile_python_multi([str(user), str(owner)], str(native), entry_module="user",
                          module_names=["user", "owner"], backend="self", ir_scaffold_mode="on",
                          runtime_archive=str(threaded_pcc_runtime_archive))
     actual = subprocess.run([str(native)], capture_output=True, timeout=10)
-    assert (actual.returncode, actual.stdout, actual.stderr) == (0, b"37\n", b"")
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, b"37" + os.linesep.encode(), b"")

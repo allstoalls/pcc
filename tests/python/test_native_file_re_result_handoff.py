@@ -68,7 +68,7 @@ PROGRAM = textwrap.dedent('''\
         gc.collect()
         raise ValueError('later')
     def main():
-        with open('file-re-input.txt', 'w') as stream:
+        with open('file-re-input.txt', 'w', newline='\\n') as stream:
             assert stream.write('alpha beta\\ngamma\\n') == 17
             assert stream.tell() == 17
             assert stream.flush() is None

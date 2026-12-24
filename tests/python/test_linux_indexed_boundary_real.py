@@ -45,7 +45,7 @@ def _sha256(data):
 
 
 @pytest.fixture
-def owned_host(monkeypatch):
+def owned_host(monkeypatch, host_compiler):
     assert sys.implementation.name == "cpython"
     assert not os.environ.get("PCC_TEST_COMPILER"), "host pcc0 is required"
     original_import = builtins.__import__

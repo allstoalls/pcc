@@ -145,7 +145,8 @@ def test_multi_source_initializes_a_deferred_sibling_at_the_import(tmp_path, pcc
 
     sources, names = _deferred_sibling(tmp_path, "from suite.drivers.reader import value as read")
     reference = subprocess.run([sys.executable, sources[1]], capture_output=True, timeout=15)
-    assert (reference.returncode, reference.stdout, reference.stderr) == (0, b"ready\nloaded\n42 42\n", b"")
+    assert (reference.returncode, reference.stdout, reference.stderr) == (
+        0, b"ready\nloaded\n42 42\n".replace(b"\n", os.linesep.encode()), b"")
     output = tmp_path / "sibling"
     compile_python_multi(sources, str(output), entry_module="entry", module_names=names,
                          backend="self", runtime_archive=str(pcc_runtime_archive))

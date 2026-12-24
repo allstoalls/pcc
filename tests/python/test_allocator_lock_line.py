@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from pcc.backend.macho_spec import parse_object
 from tests.owned_c_execution import compile_owned_c_with_runtime
 
@@ -40,6 +42,8 @@ def test_contended_allocator_lock_excludes_and_keeps_accounting(
         ), backend
 
 
+# The owned ELF and PE linkers write no symbol table into an executable.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_allocator_lock_word_has_a_cache_line_of_its_own(
     tmp_path, threaded_pcc_runtime_archive,
 ):

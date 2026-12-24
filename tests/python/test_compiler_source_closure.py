@@ -9,6 +9,7 @@ parser over every module of the tree.
 from __future__ import annotations
 
 import ast
+import time
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,7 @@ def test_a_tree_reports_files_written_after_it_read_them(tmp_path):
     (tmp_path / "pcc/b.py").write_text("unread = 1\n")
     assert tree.changed_files() == []
     # The same text again: a build in between may have read another version.
+    time.sleep(0.05)  # Windows stamps files in steps of up to 16 ms.
     (tmp_path / "pcc/a.py").write_text("x = 1\n")
     assert tree.changed_files() == ["pcc/a.py"]
 

@@ -251,6 +251,7 @@ def test_extract_value_boxes_native_integer_index_for_python_callee():
 
 
 @pytest.mark.parametrize("method,args", [("resume", "a"), ("insert_value", "a, b, c")])
+@pytest.mark.usefixtures("host_compiler")
 def test_missing_provider_methods_fail_before_emitting_an_undefined_symbol(method, args):
     from pcc.frontends.python.codegen.ir_scaffold_lowering import ScaffoldUnsupportedError
 

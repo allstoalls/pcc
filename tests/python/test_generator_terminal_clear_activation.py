@@ -232,6 +232,7 @@ def test_index_checker_rejects_disconnected_updates(promoted, before, after, dia
         _check_index_model(text.replace(before, after))
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.integration
 def test_terminal_native_reference_and_actual_optimized_linker_input(tmp_path, monkeypatch, pcc_runtime_archive):
     from pcc.frontends.python import pipeline

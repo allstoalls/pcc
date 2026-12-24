@@ -1,4 +1,5 @@
 """Compact receipt wire preserves every scalar and enforces its byte budget."""
+import os
 import pytest
 
 from pcc.backend import self_backend_indexed_codec as codec
@@ -80,7 +81,7 @@ print("compact-ok")
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
     result = subprocess.run([str(binary)], capture_output=True, timeout=10)
-    assert (result.returncode, result.stdout) == (0, b"compact-ok\n"), result.stderr
+    assert (result.returncode, result.stdout) == (0, b"compact-ok" + os.linesep.encode()), result.stderr
 
 
 def test_compact_inventory_and_payload_must_match(tmp_path):
@@ -401,4 +402,4 @@ if __name__ == "__main__":
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode='on')
     completed = subprocess.run([str(binary), str(original), str(expected)], capture_output=True,
                                timeout=60, check=True)
-    assert completed.stdout == b'PACKED_HEADER_OK\n' and not completed.stderr
+    assert completed.stdout == b'PACKED_HEADER_OK' + os.linesep.encode() and not completed.stderr

@@ -71,12 +71,12 @@ main()
 
 @pytest.mark.integration
 def test_committed_high_water_native_five_collectors(
-    tmp_path, explicit_owned_runtime, python_program_compiler, request,
+    tmp_path, explicit_owned_runtime, compiler_program_compiler, request,
 ):
     source = tmp_path / "high_water.py"
     source.write_text(PROGRAM)
     binary = tmp_path / ("high_water.exe" if sys.platform == "win32" else "high_water.out")
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(binary), backend="self", ir_scaffold_mode="on",
         runtime_archive=str(explicit_owned_runtime),
     )
@@ -86,7 +86,7 @@ def test_committed_high_water_native_five_collectors(
             content.startswith(b"\x7fELF"))
     receipt = {
         "compiler_parameter": request.node.callspec.params["python_program_compiler"],
-        "compiler_module": python_program_compiler.__module__,
+        "compiler_module": compiler_program_compiler.__module__,
         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "binary_sha256": hashlib.sha256(content).hexdigest(),
         "runtime_archive_sha256": hashlib.sha256(explicit_owned_runtime.read_bytes()).hexdigest(),

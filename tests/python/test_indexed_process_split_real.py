@@ -60,6 +60,7 @@ def _elf_structure(data):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(probe=_supported_host)
+@pytest.mark.usefixtures("host_compiler")
 def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     from pcc.frontends.python import pipeline
     from pcc.frontends.python import pipeline_frontend_workers as workers

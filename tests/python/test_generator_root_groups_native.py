@@ -126,6 +126,7 @@ def _actual_group_contract(link_inputs, target_triple):
     return result
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_generator_root_groups_repository_native(tmp_path):
     directory = tmp_path / "generator-root-groups"
     directory.mkdir()

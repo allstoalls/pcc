@@ -4,6 +4,8 @@ import platform
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import C_SYMBOL_PREFIX, run_assembler
 
@@ -31,13 +33,14 @@ ALLOCATOR_SYMBOLS = (
 )
 
 
-def _compile_allocator_ir(tmp_path: Path) -> Path:
+def _compile_allocator_ir(tmp_path: Path, target: str | None = None) -> Path:
     out = tmp_path / "freestanding_allocator.ll"
     pipeline.compile_python(
         str(ALLOCATOR_SOURCE),
         str(out),
         emit_llvm_only=True,
         python_library=True,
+        target_triple=target,
     )
     return out
 
@@ -454,6 +457,8 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_thread_cache_pages_keep_exact_live_bytes_and_allocation_count(tmp_path):
     _run_thread_cache_accounting_harness(
         tmp_path, "allocator_cache_accounting_llvm", _build_allocator_object(tmp_path),
@@ -473,6 +478,8 @@ PLATFORM_IMPORTS = set() if sys.platform != "darwin" else {
 }
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_allocator_compiles_to_closed_platform_abi_object(tmp_path):
     obj = _build_allocator_object(tmp_path)
     symbols = subprocess.run(
@@ -497,10 +504,14 @@ def test_freestanding_allocator_compiles_to_closed_platform_abi_object(tmp_path)
         assert forbidden not in undefined.stdout.replace("munmap", "")
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_allocator_c_abi_size_alignment_and_realloc_matrix(tmp_path):
     _run_allocator_harness(tmp_path, "allocator_llvm_harness", _build_allocator_object(tmp_path))
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_allocator_self_backend_uses_same_c_abi(tmp_path):
     supported_darwin = sys.platform == "darwin" and platform.machine() == "arm64"
     supported_linux = sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
@@ -520,6 +531,8 @@ def test_freestanding_allocator_self_backend_uses_same_c_abi(tmp_path):
     _run_allocator_harness(tmp_path, "allocator_self_harness", obj)
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_allocator_threaded_churn_llvm_and_self(tmp_path):
     _run_threaded_allocator_harness(
         tmp_path,
@@ -533,21 +546,11 @@ def test_freestanding_allocator_threaded_churn_llvm_and_self(tmp_path):
     )
 
 
-def test_linux_allocator_closes_over_raw_syscalls(tmp_path, monkeypatch):
+def test_linux_allocator_closes_over_raw_syscalls(tmp_path):
     from pcc.backend.self_backend_dispatch import emit_self_asm
-    from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
 
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin,
-        "_target_sys_platform_text",
-        lambda self: "linux",
-    )
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin,
-        "_target_machine_text",
-        lambda self: "x86_64",
-    )
-    llvm_ir = _compile_allocator_ir(tmp_path)
+    target = "x86_64-unknown-linux-gnu"
+    llvm_ir = _compile_allocator_ir(tmp_path, target)
     ir_text = llvm_ir.read_text(encoding="utf-8")
     assert "@mmap(" not in ir_text
     assert "@munmap(" not in ir_text
@@ -557,13 +560,7 @@ def test_linux_allocator_closes_over_raw_syscalls(tmp_path, monkeypatch):
     assert all("@realloc(" not in line for line in declarations)
     assert ir_text.count("syscall") >= 2
 
-    linux_ir = "\n".join(
-        'target triple = "x86_64-unknown-linux-gnu"'
-        if line.startswith("target triple = ")
-        else line
-        for line in ir_text.splitlines()
-    )
-    asm = emit_self_asm(linux_ir, "x86_64-unknown-linux-gnu")
+    asm = emit_self_asm(ir_text, target)
     assert "syscall" in asm
     assert "call mmap" not in asm
     assert "call munmap" not in asm
@@ -643,6 +640,8 @@ def test_default_pcc_python_runtime_uses_allocator_under_all_gc_backends(
         assert run.stdout == "257\n256:owned\n"
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_allocator_tracks_reclaimable_empty_slabs(tmp_path):
     """Per-slab free counter, explicit trim, and auto-trim on refill.
 

@@ -163,17 +163,9 @@ def test_native_budgeted_three_module_plan_compiles_and_executes(
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     lines = codegen.read_text().splitlines()
     assert lines[0] == "pcc.frontend-codegen-plan.v2"
-    # The GC observation imports pcc.extern, which now owns its real
-    # transitive package/stdlib closure. Keep exact source and object coverage,
-    # rather than treating the three user modules as the entire native plan.
-    expected = (
-        "main", "left", "right", "pcc", "pcc.extern", "pcc.diagnostics",
-        "pcc.diagnostics.wiring", "pcc.diagnostics.compile_observability",
-        "pcc.diagnostics.profile_events", "types", "typing", "json",
-        "functools", "hashlib", "os", "time", "subprocess", "contextlib",
-        "warnings", "pcc.stdlib._structseq", "pcc.virtual_thread", "pcc.unsafe",
-        "pcc.stdlib",
-    )
+    # The GC observation reads pcc.extern declarations only. Lowering consumes
+    # that import, so the native plan holds exactly the three user modules.
+    expected = ("main", "left", "right")
     count = len(expected)
     assert int(lines[7]) == int(lines[10]) == count
     assert len(lines[12:]) == count

@@ -188,7 +188,7 @@ run()
 """, encoding="utf-8")
     expected = subprocess.run([sys.executable, "-I", str(program)], capture_output=True, timeout=20)
     assert (expected.returncode, expected.stdout, expected.stderr) == (
-        0, b"None int 1\nTrue 1 None\n", b"",
+        0, b"None int 1\nTrue 1 None\n".replace(b"\n", os.linesep.encode()), b"",
     )
     output = tmp_path / ("defaults.exe" if os.name == "nt" else "defaults")
     python_program_compiler(str(program), str(output), backend="self",
