@@ -2700,11 +2700,17 @@ _NAMED_PROVIDER_EDGES = tuple([
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 
+# Modules that a provider imports by a name it computes.
+_COMPUTED_PROVIDER_EDGES = {
+    "dbm": ("dbm.dumb",),
+}
+
+
 def _linked_provider_edges(module_name, names):
     skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
-    if skipped is None:
-        return names
-    return [name for name in names if name.split(".", 1)[0] not in skipped]
+    if skipped is not None:
+        names = [name for name in names if name.split(".", 1)[0] not in skipped]
+    return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
 
 def _named_provider_edges(module_name, source):
