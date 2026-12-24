@@ -5,8 +5,8 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 from pcc.frontends.python.py_ast import (
-    Attr, ByteArrayType, ClassType, Delete, DictType, DynType, FuncDef, IntType,
-    ListType, Name, NoneLit, NoneType, Slice, Subscript,
+    Attr, BoolType, Delete, DynType, FloatType, FuncDef, IntType,
+    Name, NoneLit, NoneType, Slice, Subscript,
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_STREAMS
@@ -15,7 +15,6 @@ from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_expr_binding,
     retire_live_import_staging,
 )
-from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, local_bound_flag, mark_local_bound
 
 
@@ -236,11 +235,7 @@ class DeleteLoweringMixin:
                 self._unbind_module_global(target.ident)
                 continue
             if isinstance(target, Subscript):
-                native_slice = (
-                    isinstance(target.idx, Slice)
-                    and isinstance(target.obj.ty, (ListType, ByteArrayType, ClassType, DynType))
-                )
-                if live_import_expr_binding(self, target.obj) or native_slice:
+                if live_import_expr_binding(self, target.obj) or isinstance(target.idx, Slice):
                     # Bounds can call back, collect or raise. Keep the receiver
                     # and every evaluated bound rooted until deletion finishes.
                     roots = [self._emit_slot_call_operand(target.obj, "delete.receiver")]
@@ -268,94 +263,26 @@ class DeleteLoweringMixin:
                     continue
                 if self._emit_native_os_environ_delitem(target):
                     continue
-                if isinstance(target.idx, Slice):
-                    obj = self._emit_expr(target.obj)
-                    obj_ty = target.obj.ty
-                    if obj not in self._cpy_values:
-                        raise NotImplementedError(
-                            f"Layer 1 slice delete on type "
-                            f"{type(obj_ty).__name__} not supported"
-                        )
-
-                    obj_cpy = self.builder.call(
-                        self.runtime["py_cpy_from_pcc_obj"],
-                        [obj],
-                        name=self._fresh("cpy.del.obj"),
-                    )
-                    slice_fn = self._load_cpython_builtin("slice")
-
-                    def _as_cpy(e):
-                        if e is None:
-                            gv = declare_runtime_global(
-                                self.module,
-                                "py_None",
-                            )
-                            none = self.builder.load(gv, name="none")
-                            return self.builder.call(
-                                self.runtime["py_cpy_from_pcc_obj"],
-                                [none],
-                                name=self._fresh("cpy.none"),
-                            )
-                        v = self._emit_expr(e)
-                        obj_v = marshal.marshal_to_object(
-                            self.builder,
-                            self.module,
-                            self.runtime,
-                            v,
-                            e.ty,
-                        )
-                        return self.builder.call(
-                            self.runtime["py_cpy_from_pcc_obj"],
-                            [obj_v],
-                            name=self._fresh("cpy.slice.arg"),
-                        )
-
-                    lo_cpy = _as_cpy(target.idx.lo)
-                    hi_cpy = _as_cpy(target.idx.hi)
-                    step_cpy = _as_cpy(target.idx.step)
-                    slice_obj = self.builder.call(
-                        self.runtime["py_cpy_call3"],
-                        [slice_fn, lo_cpy, hi_cpy, step_cpy],
-                        name=self._fresh("cpy.slice"),
-                    )
-                    delitem_gv = self._cstr_global(
-                        "__delitem__",
-                        ".cpy.attr.__delitem__",
-                    )
-                    delitem_fn = self.builder.call(
-                        self.runtime["py_cpy_getattr"],
-                        [obj_cpy, self._ptr_to_cstr(delitem_gv)],
-                        name=self._fresh("cpy.delitem.fn"),
-                    )
-                    self.builder.call(
-                        self.runtime["py_cpy_call1"],
-                        [delitem_fn, slice_obj],
-                        name=self._fresh("cpy.delitem"),
-                    )
-                    continue
                 obj = self._emit_expr(target.obj)
                 obj_ty = target.obj.ty
-                if isinstance(obj_ty, (DictType, ListType, ClassType, DynType)):
-                    idx_obj = self._emit_subscript_key_object(target.idx)
-                    release_on_error = []
-                    if self._owned_release_needed(idx_obj, target.idx):
-                        release_on_error.append(idx_obj)
-                    if self._owned_release_needed(obj, target.obj):
-                        release_on_error.append(obj)
-                    self.builder.call(
-                        self.runtime["py_obj_delete_subscript"],
-                        [obj, idx_obj],
-                    )
-                    self._emit_post_call_err_check(
-                        target.span, release_on_error=tuple(release_on_error)
-                    )
-                    self._gc_release_if_owned(idx_obj, target.idx)
-                    self._gc_release_if_owned(obj, target.obj)
-                    continue
-                raise NotImplementedError(
-                    f"Layer 1 'del' on subscript with container type "
-                    f"{type(obj_ty).__name__} not yet wired"
+                if isinstance(obj_ty, (IntType, FloatType, BoolType)):
+                    obj = marshal.marshal_to_object(self.builder, self.module, self.runtime, obj, obj_ty)
+                idx_obj = self._emit_subscript_key_object(target.idx)
+                release_on_error = []
+                if self._owned_release_needed(idx_obj, target.idx):
+                    release_on_error.append(idx_obj)
+                if self._owned_release_needed(obj, target.obj):
+                    release_on_error.append(obj)
+                self.builder.call(
+                    self.runtime["py_obj_delete_subscript"],
+                    [obj, idx_obj],
                 )
+                self._emit_post_call_err_check(
+                    target.span, release_on_error=tuple(release_on_error)
+                )
+                self._gc_release_if_owned(idx_obj, target.idx)
+                self._gc_release_if_owned(obj, target.obj)
+                continue
             if isinstance(target, Attr):
                 if live_import_expr_binding(self, target.obj):
                     receiver = self._emit_slot_call_operand(target.obj, "import.delete.receiver")

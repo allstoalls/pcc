@@ -61,6 +61,14 @@ def py_gc_is_tracked(o) -> i64:
     return 0
 
 
+@c_abi_export("py_gc_is_finalized")
+def py_gc_is_finalized(o) -> i64:
+    """Whether a collection has run the object's finalizer."""
+    if ptr_is_null(o) or is_tagged_int(o):
+        return 0
+    return 1 if (load_i32(o, 12) & 4) != 0 else 0
+
+
 @c_abi_export("py_gc_get_count")
 def py_gc_get_count(generation: i64) -> i64:
     if generation == 0:

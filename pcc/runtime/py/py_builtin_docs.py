@@ -8,6 +8,8 @@ of the classes, a class's own table its methods, and ``_special``
 the text of a special method that most of the types share.
 """
 
+__pcc_runtime_port__ = True
+
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr
 from pcc.unsafe import cstr, load_i8, null, ptr_add, ptr_is_null
 

@@ -25,6 +25,7 @@ PUBLIC_SYMBOLS = {
     "py_gc_disable",
     "py_gc_is_enabled",
     "py_gc_is_tracked",
+    "py_gc_is_finalized",
     "py_gc_get_count",
     "py_gc_get_stat",
     "pcc_gc_note_generation",

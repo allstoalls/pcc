@@ -29,7 +29,7 @@ from __future__ import annotations
 import time as _native_time
 import sys as _native_sys
 
-from pcc.extern import c_double, c_int, c_int64, c_obj, c_ptr, c_rawptr, c_str, c_void, extern
+from pcc.extern import c_double, c_int, c_int64, c_obj, c_rawptr, c_str, c_void, extern
 from pcc.unsafe import (
     clock_gettime as _clock_gettime, free, load_i32, load_i64, load_ptr, malloc, null, ptr_is_null,
     stack_alloc, store_i32, store_i64, store_ptr, strlen,

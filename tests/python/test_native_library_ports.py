@@ -198,7 +198,8 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
-              "enum_module", "functools_module", "operator_module", "time_module", "builtin_docs", "types_module",
+              "enum_module", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
+              "opcode_module", "types_module",
               "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
@@ -210,7 +211,7 @@ for _path in sorted(_FIXTURES.glob("library_*.py")):
 
 
 @pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data",
-                                  "gen_builtin_docs"))
+                                  "gen_builtin_docs", "gen_opcode_tables"))
 def test_generated_tables_are_current(name):
     checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
                              capture_output=True, text=True, timeout=300)

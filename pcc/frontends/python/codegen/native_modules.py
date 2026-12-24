@@ -3448,6 +3448,8 @@ class NativeModuleAliasMixin:
                     owned = self._emit_native_weakref_call(expr)
                 if owned is None and builtin_module == "shutil":
                     owned = self._emit_native_shutil_call(expr)
+                if owned is None and builtin_module == "gc":
+                    owned = self._emit_native_gc_call(expr)
                 if owned is not None:
                     return owned
         raw_export = None

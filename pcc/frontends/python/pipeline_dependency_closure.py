@@ -2785,8 +2785,8 @@ def _expand_recursive_stdlib(
                         ordered_srcs, ordered_mods, cur_src, source, import_name,
                     )):
                 continue
-            if (import_name == "threading" and import_name not in seen
-                    and _pipeline_import_policy.uses_only_native_threading(source)):
+            if (import_name in ("threading", "gc") and import_name not in seen
+                    and _pipeline_import_policy.uses_only_native_dispatch(source, import_name)):
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -2904,8 +2904,8 @@ def _expand_required_native_builtin_providers(
                     )
                 if projected[provider_name]:
                     continue
-            if (provider_name == "threading"
-                    and _pipeline_import_policy.uses_only_native_threading(source)):
+            if (provider_name in ("threading", "gc")
+                    and _pipeline_import_policy.uses_only_native_dispatch(source, provider_name)):
                 continue
             provider = component
             if provider is None:

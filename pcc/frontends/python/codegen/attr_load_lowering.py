@@ -1422,8 +1422,6 @@ class AttrLoadLoweringMixin:
                     return self._emit_str_literal(
                         PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
                     )
-                if builtin_module == "gc" and expr.name == "garbage":
-                    return self._emit_gc_garbage()
                 if builtin_module == "gc" and expr.name == "callbacks":
                     callbacks = self.builder.call(
                         self.runtime["py_gc_callbacks_list"],

@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListExpr, ListType, MemoryViewType, Name, NoneType, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
+from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, DictType, DynType, Expr, FloatType, IntType, ListExpr, ListType, Name, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
@@ -424,15 +424,12 @@ class SubscriptLoweringMixin:
                     store = "py_list_set_slice"
                 elif isinstance(obj_ty, ByteArrayType):
                     store = "py_bytearray_set_slice"
-                elif isinstance(obj_ty, (ClassType, DynType, MemoryViewType, NoneType)):
-                    # A NoneType operand is a field that starts as None;
-                    # what it holds now answers at run time.
-                    store = "py_obj_set_slice"
                 else:
-                    raise NotImplementedError(
-                        f"Layer 1 slice assignment on type "
-                        f"{type(obj_ty).__name__} not supported"
-                    )
+                    # The type of a field or name is its first value's; what
+                    # it holds now answers at run time, by a TypeError when
+                    # it has no item assignment.
+                    store = "py_obj_set_slice"
+                    obj = marshal.marshal_to_object(self.builder, self.module, self.runtime, obj, obj_ty)
                 bounds = [
                     (self._emit_slice_bound_object(bound), bound)
                     for bound in (idx_expr.lo, idx_expr.hi, idx_expr.step)
@@ -598,7 +595,10 @@ class SubscriptLoweringMixin:
         sl = expr.idx
         assert isinstance(sl, Slice)
         slice_log("emit obj begin")
-        obj = self._emit_expr(expr.obj)
+        if isinstance(expr.obj.ty, (BoolType, FloatType, IntType)):
+            obj = self._emit_as_object(expr.obj)
+        else:
+            obj = self._emit_expr(expr.obj)
         slice_log("emit obj end")
         if obj in self._cpy_values:
             live_owned = self._begin_cpy_operand_evaluation(obj)
@@ -739,16 +739,12 @@ class SubscriptLoweringMixin:
             helper = "py_str_slice"
         elif isinstance(obj_ty, (BytesType, ByteArrayType)):
             helper = "py_bytes_slice"
-        elif isinstance(obj_ty, (DynType, ClassType, MemoryViewType, NoneType)):
-            # py_obj_slice dispatches __getitem__(slice(...)) for user
-            # instances (ClassType / dyn instance). A NoneType operand is a
-            # field that starts as None and may since hold a list; a real
-            # None raises TypeError there, as in CPython.
-            helper = "py_obj_slice"
         else:
-            raise NotImplementedError(
-                f"Layer 1 slice on type {type(obj_ty).__name__} not supported"
-            )
+            # py_obj_slice dispatches __getitem__(slice(...)) for user
+            # instances. Another operand is a field or name whose type is its
+            # first value's and which may since hold a list; a value without
+            # items raises TypeError there, as in CPython.
+            helper = "py_obj_slice"
         slice_log("call begin")
         result = self.builder.call(
             self.runtime[helper],
