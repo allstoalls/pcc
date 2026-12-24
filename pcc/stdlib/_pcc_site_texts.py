@@ -1,7 +1,7 @@
 """The builtins ``copyright``, ``credits`` and ``license``, which CPython's
 site module adds. A compiled program has no license file of CPython beside it,
 so ``license`` names the address, as CPython's does without the file. Calling
-one of them prints the text; there is no pager."""
+one of them shows the text with the pager of _pyrepl, as CPython's does."""
 
 import sys
 

@@ -2673,7 +2673,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "asyncio.streams": ("asyncio.sslproto",),
     "asyncio.unix_events": ("asyncio.sslproto",),
     "base64": ("getopt", "io", "sys"),  # its command line
-    "builtins": ("_pcc_breakpoint",),
+    "builtins": ("_pcc_breakpoint", "_pyrepl", "pydoc"),
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
@@ -2708,13 +2708,17 @@ _UNLINKED_PROVIDER_EDGES = {
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "pkgutil": ("builtins", "inspect", "zipimport"),  # iter_modules; modules in a zip file
+    "pdb": ("pydoc",),  # its prompt has its own help
+    # The server for a browser, which its command line starts; the address of a source file.
+    "pydoc": ("email", "getopt", "http", "plistlib", "select", "threading", "urllib", "webbrowser"),
     "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
     "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
-    "_sitebuiltins": ("os", "pydoc"),  # license; help
+    "_sitebuiltins": ("_pyrepl", "os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "site": ("atexit", "readline", "rlcompleter", "textwrap"),  # the interactive prompt; its command line
+    # The interactive prompt; its command line.
+    "site": ("_pyrepl", "atexit", "pydoc", "readline", "rlcompleter", "textwrap"),
     # sys lists all modules.
     "sys": ("_imp", "_pcc_breakpoint", "_pcc_watch", "_sys_tools", "_sys_windows", "asyncio.sslproto"),
     "tarfile": ("argparse", "runpy"),  # its command line
@@ -2758,6 +2762,11 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("asyncio", "ssl", "asyncio.sslproto"),
     ("asyncio", "sslproto", "asyncio.sslproto"),
     ("asyncio", "start_tls", "asyncio.sslproto"),
+    ("builtins", ".copyright", "_pyrepl.pager"),
+    ("builtins", ".credits", "_pyrepl.pager"),
+    ("builtins", ".help", "pydoc"),
+    ("builtins", ".license", "_pyrepl.pager"),
+    ("code", "import", "pydoc"),  # help() at the prompt
     ("collections", "UserDict", "copy"),
     ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
     ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
@@ -2807,6 +2816,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("platform", ".uname", "subprocess"),
     ("pkgutil", "iter_modules", "inspect"),
     ("pkgutil", "walk_packages", "inspect"),
+    ("pydoc", ".html", "urllib.request"),
+    ("pydoc", ".HTMLDoc", "urllib.request"),
+    ("pydoc", ".writedoc", "urllib.request"),
+    ("pydoc", ".writedocs", "urllib.request"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2847,7 +2860,12 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("zipapp", ".main", "argparse"),
     ("zipfile", ".main", "argparse"),
     ("zipfile", ".main", "runpy"),
-) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
+) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES]) + tuple([
+    ("pydoc", name, target)
+    for name in (".browse", ".cli")
+    for target in ("email.message", "getopt", "http.server", "plistlib", "select", "threading",
+                   "urllib.request", "webbrowser")
+])
 
 
 # Modules that a provider imports by a name it computes.
@@ -2855,6 +2873,17 @@ _COMPUTED_PROVIDER_EDGES = {
     "dbm": ("dbm.dumb", "dbm.ndbm"),
     "importlib.resources": ("importlib.readers",),  # the reader of a loader, which it asks
 }
+
+
+# Library modules that are only text, much of it about code.
+_TEXT_PROVIDERS = ("pydoc_data.module_docs", "pydoc_data.topics")
+
+
+def _library_scan_text(module_name, source, imported):
+    """What of a library module's source the search for imports reads."""
+    if module_name in _TEXT_PROVIDERS:
+        return ""
+    return without_other_platforms_imports(source, imported)
 
 
 def _linked_provider_edges(module_name, names):
@@ -3014,7 +3043,7 @@ def _expand_recursive_stdlib(
         except OSError:
             continue
         if _native_stdlib_root_for_path(cur_src) is not None:
-            source = without_other_platforms_imports(source, cur_src != ordered_srcs[0])
+            source = _library_scan_text(cur_mod, source, cur_src != ordered_srcs[0])
             # Providers are ordinary packages too.  Pull their relative and
             # same-package imports after recursive stdlib admission; the first
             # relative-closure pass necessarily ran before these files were
@@ -3150,7 +3179,7 @@ def _expand_required_native_builtin_providers(
         except OSError:
             continue
         if _native_stdlib_root_for_path(src_path) is not None:
-            source = without_other_platforms_imports(source, src_path != ordered_srcs[0])
+            source = _library_scan_text(mod_name, source, src_path != ordered_srcs[0])
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if (_native_stdlib_root_for_path(local_src) is not None
                         and local_mod not in _UNLINKED_PROVIDER_EDGES.get(mod_name, ())):
