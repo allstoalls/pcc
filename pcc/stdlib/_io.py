@@ -12,7 +12,6 @@ argument checks, errors and raw reads of ``Modules/_io``. The runtime calls
 ``StringIO`` and ``BytesIO`` keep the written pieces and join them when the
 text is read, so a stream built by many writes costs linear time.
 """
-import builtins
 import sys
 from _thread import allocate_lock, get_ident
 from errno import EAGAIN as _would_block
@@ -22,8 +21,10 @@ from pcc.extern import c_int64, c_obj, extern
 
 DEFAULT_BUFFER_SIZE = 128 * 1024
 
-BlockingIOError = builtins.BlockingIOError
-open = builtins.open
+# The builtins themselves. Importing the builtins module for them would link
+# everything that it names, eval() and its parser included.
+BlockingIOError = BlockingIOError
+open = open
 
 # Files raise it in programs that never import io, so the runtime makes it.
 UnsupportedOperation = extern("py_file_unsupported_class", (), c_obj)()
@@ -36,7 +37,7 @@ This may perform extra validation beyond open(), but is otherwise interchangeabl
 with calling open(path, 'rb')."""
     if not isinstance(path, str):
         raise TypeError("open_code() argument 'path' must be str, not " + type(path).__name__)
-    return builtins.open(path, "rb")
+    return open(path, "rb")
 
 
 def text_encoding(encoding, stacklevel=2, /):
@@ -1307,7 +1308,7 @@ def _open_raw(file, mode, closefd, opener):
         raise ValueError("Cannot use closefd=False with file name")
     if "b" not in mode:
         mode += "b"
-    return builtins.open(file, mode, 0, None, None, None, closefd, opener)
+    return open(file, mode, 0, None, None, None, closefd, opener)
 
 
 # IncrementalNewlineDecoder.newlines for its seen-newline bits LF=1, CR=2,

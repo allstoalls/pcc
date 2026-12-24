@@ -399,7 +399,7 @@ def _readinto_view(file, view, once: int):
     total: int = 0
     received: int = 1
     while received > 0 and total < size:
-        if ((metadata & (_RAW | _STANDARD)) == 0 and size - total < _READ_AHEAD
+        if ((metadata & _RAW) == 0 and size - total < _READ_AHEAD
                 and pcc_file_ahead(file) == 0):
             received = pcc_file_fill(file, _READ_AHEAD)
             if received <= 0:

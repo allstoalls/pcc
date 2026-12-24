@@ -77,6 +77,7 @@ class FileRuntime(Runtime):
             'py_exc_matches':lambda error,cls:int(error.value[0]==cls.value),
             'mkstemps':self.ns['pcc_platform_mkstemp_suffix'],
             'open_file_flags':self.open_file_flags,
+            'isatty':lambda fd:int(os.isatty(fd)),
             'py_obj_special_call_slots':self.special_call,
         })
         self.load(ROOT/'pcc/runtime/py/freestanding_stdio.py')
@@ -341,6 +342,6 @@ def test_fdopen_reordered_binary_mode_and_context_identity(tmp_path):
     assert entry(captures,Obj('tuple',[])) is stream
     exit=runtime.ns['py_file_getattr'](stream,runtime.cstr('__exit__'))
     entry,captures=exit.value
-    assert entry(captures,Obj('tuple',[runtime.none]*3)) is runtime.false
+    assert entry(captures,Obj('tuple',[runtime.none]*3)) is runtime.none
     with pytest.raises(OSError):os.fstat(fd)
     assert not runtime.frames and not runtime.leases

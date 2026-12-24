@@ -1101,7 +1101,9 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
             return -1
     if policy < 0 or policy == 7:
         # A handler without native code runs in the linked codecs.
-        if ptr_is_null(_file_linked_opener(slots)) == 0:
+        opener = _file_linked_opener()
+        if ptr_is_null(opener) == 0:
+            py_decref(opener)
             return _file_open_linked(slots, mode, descriptor_mode, buffering, converted)
         if policy < 0:
             policy = 8
@@ -1174,16 +1176,14 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     return _file_adopt(slots, _FILE_RESULT)
 
 
-def _file_linked_opener(slots):
-    """``_io._open_text``, a NEW reference in TEMP, or NULL without an
-    exception when the program holds no ``_io``."""
+def _file_linked_opener():
+    """``_io._open_text``, a NEW reference, or NULL without an exception when
+    the program holds no ``_io``."""
     module = py_compiled_module_import_by_name(cstr("_io"))
     if ptr_is_null(module):
         return null()
     opener = py_obj_getattr(module, cstr("_open_text"))
     py_decref(module)
-    _file_drop(slots, _FILE_TEMP)
-    store_ptr(slots, _FILE_TEMP * _FILE_BYTES, opener)
     return opener
 
 
@@ -1191,7 +1191,7 @@ def _file_open_linked(slots, mode, descriptor_mode: int, buffering: int, convert
     """Open a text file whose codec or error handler only the linked library
     has. The pending error, if any, stands when there is no such library."""
     py_tls_exc_swap_slot(ptr_add(slots, _FILE_ERROR * _FILE_BYTES))
-    opener = _file_linked_opener(slots)
+    opener = _file_linked_opener()
     if py_err_occurred() != 0:
         return -1
     py_tls_exc_swap_slot(ptr_add(slots, _FILE_ERROR * _FILE_BYTES))
@@ -1216,9 +1216,11 @@ def _file_open_linked(slots, mode, descriptor_mode: int, buffering: int, convert
         descriptor_mode, -1 if buffering == 1 else buffering)
     py_decref(mode_text)
     if ptr_is_null(binary):
+        py_decref(opener)
         return -1
     arguments = py_tuple_new(6)
     if ptr_is_null(arguments):
+        py_decref(opener)
         py_decref(binary)
         return _file_error(19, cstr("cannot allocate file object"))
     lines: int = 1 if buffering == 1 else 0
@@ -1238,6 +1240,7 @@ def _file_open_linked(slots, mode, descriptor_mode: int, buffering: int, convert
     py_decref(line_buffering)
     py_decref(binary)
     result = py_obj_call(opener, arguments, null())
+    py_decref(opener)
     py_decref(arguments)
     _file_drop(slots, _FILE_RESULT)
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, result)
@@ -1377,11 +1380,8 @@ def _file_synchronize(file) -> int:
 
 def _file_reads_ahead(file) -> int:
     """Whether a binary file may take more from the stream than it was asked
-    for. A raw file may not, nor may a standard stream, which input() and
-    child processes share."""
-    if (load_i64(file, 32) & (_FILE_RAW | 255)) != 0:
-        return 0
-    return 1
+    for, which a raw file may not."""
+    return 1 if (load_i64(file, 32) & _FILE_RAW) == 0 else 0
 
 
 @c_abi_export("pcc_file_forget")
@@ -1881,7 +1881,8 @@ def _file_read_text(file, state, limit: int, line: int):
         width: int = end - position
         if width <= 0:
             continue
-        if used == 0 and (stop != 0 or limit >= 0 and characters >= limit):
+        if used == 0 and (stop != 0 or limit >= 0 and characters >= limit
+                          or end == length and load_i64(state, _FILE_EOF) != 0):
             _file_text_advance(state, end)
             return py_str_new(ptr_add(data, position), width)
         if used + width > capacity:

@@ -19,7 +19,7 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "nturl2path", "optparse", "quopri",
+    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "io", "nturl2path", "optparse", "quopri",
     "reprlib", "sched", "secrets", "weakref",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
@@ -192,7 +192,8 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 
 
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
-              "unicode_database", "weakref_references", "weakref_containers"):
+              "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
+              "io_file_codecs", "io_file_errors"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 
 
@@ -208,11 +209,12 @@ def test_generated_codec_and_character_tables_are_current(name):
 def test_library_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / (name + "_program.py")
     source.write_text(_PROGRAMS[name], encoding="utf-8")
-    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    expected = subprocess.run(
+        [sys.executable, str(source)], capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / (name + "_program")
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
 
 
