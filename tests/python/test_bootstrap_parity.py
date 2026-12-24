@@ -55,6 +55,61 @@ def test_cli_rejects_native_drift_and_broken_host(monkeypatch, tmp_path, differe
     assert calls[-1] == ("sync", "--help")
 
 
+def test_cli_failure_preserves_bounded_terminal_exception(monkeypatch, tmp_path):
+    compiler = tmp_path / "pcc1"
+    calls = []
+    traceback = (
+        b"Traceback (most recent call last):\n"
+        + b"  File \"compiler_worker.py\", line 42, in dispatch\n" * 200
+        + b"RuntimeError: actual terminal cause\n"
+    )
+
+    def observe(command, env):
+        native = command[0] == str(compiler)
+        args = tuple(command[1:] if native else command[3:])
+        calls.append(args)
+        status = dict(parity.CLI_CASES)[args]
+        if args == ("sync", "--help") and native:
+            return 1, b"partial help", traceback
+        return status, b"expected output", b""
+
+    monkeypatch.setattr(parity, "_run", observe)
+    with pytest.raises(ValueError, match="sync") as error:
+        parity._cli(compiler, {}, parity.native_environment({}, tmp_path))
+    message = str(error.value)
+    assert "actual terminal cause" in message
+    assert "Traceback (most recent call last)" in message
+    assert "partial help" in message
+    assert "expected output" in message
+    assert "truncated" in message
+    # Preserve the previous 640-character bound for each result, even for
+    # long escaped traceback output; command context is additional.
+    assert len(message.split("pcc0=", 1)[1].split(", pcc1=", 1)[0]) <= 640
+    assert len(message.split(", pcc1=", 1)[1]) <= 640
+    assert calls[-1] == ("sync", "--help")
+
+
+@pytest.mark.parametrize("stdout,stderr", [
+    (b"", b""),
+    (b"plain help", b"an error"),
+    (b"\x00" * 10000, b""),
+    (b"", b"\xff" * 10000 + b"last error"),
+    (b"\x00" * 10000, b"\xff" * 10000 + b"last error"),
+])
+def test_cli_failure_diagnostic_respects_escaped_output_budget(stdout, stderr):
+    message = parity._bounded_cli_result((96, stdout, stderr))
+    assert len(message) <= 640
+    assert message.startswith("rc=96, stdout=")
+    assert ", stderr=" in message
+    if len(stdout) < 20 and len(stderr) < 20:
+        assert repr(stdout) in message and repr(stderr) in message
+        assert "truncated" not in message
+    else:
+        assert "truncated" in message
+        if stderr:
+            assert "last error" in message
+
+
 def test_native_and_host_emit_and_run_the_same_c_inputs(monkeypatch, tmp_path):
     calls = []
 

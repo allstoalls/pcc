@@ -1,17 +1,29 @@
-"""Fail-closed specialization of the real described-layout visitor.
+"""Fail-closed specialization of the real FIXED described-layout operations.
 
 This is a deliberately narrow source bridge, not a general translation of
 all GC operations. It recognizes the actual descriptor validator, private
-binding and visitor, then projects the callback trace for validated immutable
-FIXED geometry (zero stride, repeat count and element-reference count). Under
-those premises total == fixed_refs and cursor < total excludes the repeated
+binding and visitor, then projects the validator, private metadata writes and
+callback trace within the FIXED domain (zero stride, repeat count and
+element-reference count). The specialization is not a rejection theorem for
+otherwise valid repeated descriptors. Header and offset reads are signed i64;
+the caller must provide readable immutable descriptor storage of the stated
+size and a readable private owner of the allocated extent. Signed comparisons
+are normalized to nonnegative naturals only after their actual reject guards.
+A successful validator supplies the exact aligned ordered fixed table; binding
+requires that result equal the allocated extent and fresh owner metadata.
+The missing flag is the nullness test of the very descriptor being bound;
+header fields and table reads are from that descriptor. The accepted binding
+uses the computed extent (not a caller-provided successful extent).
+For the visitor total == fixed_refs and cursor < total excludes the repeated
 branch. A positive remaining budget corresponds to examined < limit.
 
-Read is the immutable descriptor's aligned word read; offset values are
-nonnegative and within the owner by the validator premise. The callback
-must preserve descriptor metadata. The trace models address and role only;
-return/status, allocator publication, graph barriers, callback execution,
-interior-pointer representation and lifetime are NOT proved here.
+Read is the immutable descriptor's aligned word read, not an arbitrary
+mutable memory operation. The binding trace has ordered writes only; its
+caller must provide a private owner, and the trace does not prove memory
+accessibility, perpetual metadata immutability or publication. The callback
+must preserve descriptor metadata. The visitor trace models address and role
+only; graph barriers, callback execution, interior pointers, registered roots
+and lifetime are NOT proved here.
 
 Changing any executable statement or ABI constant fails extraction until the
 specialization is reviewed anew. Docstrings and formatting have no effect.
@@ -164,11 +176,51 @@ def _normalized(tree):
     return tree
 
 
+def _nat_expression(node):
+    """Translate bounded, recognized nonnegative arithmetic expressions."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        return str(node.value)
+    if isinstance(node, ast.Name):
+        return str(CONSTANTS.get(node.id, node.id))
+    if isinstance(node, ast.BinOp):
+        left, right = _nat_expression(node.left), _nat_expression(node.right)
+        if isinstance(node.op, (ast.Sub, ast.FloorDiv, ast.Mod)):
+            op = {ast.Sub: "monus", ast.FloorDiv: "div", ast.Mod: "mod"}[type(node.op)]
+            return f"{op}({left}, {right})"
+        if isinstance(node.op, (ast.Add, ast.Mult)):
+            return f"{left} {'+' if isinstance(node.op, ast.Add) else '*'} {right}"
+    raise ValueError("unsupported nonnegative expression")
+
+
+def _accepted_word_guard(guard):
+    # Each OR term rejects the slot; reverse each comparison and retain the
+    # evaluation order. The source lock is checked before this projection.
+    if not isinstance(guard, ast.BoolOp) or not isinstance(guard.op, ast.Or):
+        raise ValueError("unsupported fixed slot reject guard")
+    accepted = []
+    for clause in guard.values:
+        if not isinstance(clause, ast.Compare) or len(clause.ops) != 1:
+            raise ValueError("unsupported fixed slot comparison")
+        left, right = _nat_expression(clause.left), _nat_expression(clause.comparators[0])
+        op = clause.ops[0]
+        if isinstance(op, ast.Lt):
+            accepted.append(f"{right} <= {left}")
+        elif isinstance(op, ast.Gt):
+            accepted.append(f"{left} <= {right}")
+        elif isinstance(op, ast.NotEq):
+            accepted.append(f"{left} == {right}")
+        elif isinstance(op, ast.LtE):
+            accepted.append(f"{right} < {left}")
+        else:
+            raise ValueError("unsupported fixed slot comparison")
+    return accepted[0] + " and (" + accepted[1] + " and (" + " and ".join(accepted[2:]) + "))"
+
+
 def translate(source=SOURCE):
     tree = _normalized(ast.parse(Path(source).read_text(encoding="utf-8")))
     expected = _normalized(ast.parse(EXPECTED))
     if ast.dump(tree, include_attributes=False) != ast.dump(expected, include_attributes=False):
-        raise ValueError("unsupported described-layout source; review the fixed visitor specialization")
+        raise ValueError("unsupported described-layout source; review the fixed specialization")
     visitor, = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == "pcc_gc_described_visit_slots_slice"]
     loop, = [node for node in visitor.body if isinstance(node, ast.While)]
@@ -179,16 +231,42 @@ def translate(source=SOURCE):
     role = loop.body[2].value.args[2].value
     bound = ast.unparse(loop.test.values[0])
     next_cursor = ast.unparse(loop.body[3].value)
+    validator, = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "pcc_gc_described_extent"]
+    binder, = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+               and node.name == "pcc_gc_described_initialize_private"]
+    fixed_loop = next(node for node in validator.body if isinstance(node, ast.While))
+    available = next(node.value for node in validator.body if isinstance(node, ast.AnnAssign)
+                     and node.target.id == "available")
+    available_expr = _nat_expression(available)
+    validator_address = _nat_expression(fixed_loop.body[0].value.args[1])
+    validator_next = _nat_expression(fixed_loop.body[-1].value)
+    word_guard = _accepted_word_guard(fixed_loop.body[1].test)
+    previous_expr = next(node.value for node in validator.body if isinstance(node, ast.AnnAssign)
+                         and node.target.id == "previous")
+    # The recognized initial previous is _OBJECT_FIELDS_OFFSET - 8.
+    fixed_previous = CONSTANTS[previous_expr.left.id] - previous_expr.right.value
+    header = CONSTANTS["_DESC_HEADER_BYTES"]
+    payload = CONSTANTS["_OBJECT_FIELDS_OFFSET"]
+    version = CONSTANTS["_DESC_VERSION"]
+    repeat_offset = _nat_expression(binder.body[-3].value.args[1])
+    descriptor_offset = _nat_expression(binder.body[-2].value.args[1])
+    # Exact source recognition, plus the FIXED arithmetic specialization:
+    # the repeated branch has zero element count and zero repeat count.
+    # The resulting binder writes the validated repeat count before the link.
     return f'''\
-"""Fixed-only callback trace, extracted from the described-layout visitor.
+"""FIXED validator, private binding and callback trace from the described-layout source.
 
 Written by ``python -m pcc.proof.extract_described_fixed``. Do not edit.
 Premises and limits are in that extractor; this is not a GC lifetime proof.
 """
 from __future__ import annotations
-from pcc.proof.memory import At, Field, Slot
-from pcc.proof.prelude import Cons, List, Nil
-from pcc.proof.runtime import Fn, Nat, nonneg
+from dataclasses import dataclass
+from pcc.proof.memory import At, Cell, Count, Field, Link, Ptr, Slot, is_null
+from pcc.proof.division import div, mod
+from pcc.proof.integer import pos
+from pcc.proof.prelude import Cons, List, Nil, monus
+from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, nonneg, negsuc
 
 
 def fixed_visit(read: Fn[Nat, Nat], owner: Nat, total: Nat, cursor: Nat, budget: Nat) -> List[Slot]:
@@ -197,6 +275,74 @@ def fixed_visit(read: Fn[Nat, Nat], owner: Nat, total: Nat, cursor: Nat, budget:
             return Nil()
         case _:
             return Cons(Field(At(owner, read({address})), nonneg({role})), fixed_visit(read, owner, total, {next_cursor}, budget - 1)) if {bound} else Nil()
+
+
+def fixed_header_sizes(descriptor_bytes: Nat, prefix: Nat, fixed_refs: Nat) -> Bool:
+    available = {available_expr}
+    return {header} <= descriptor_bytes and (mod(descriptor_bytes, 8) == 0 and (
+        {payload} <= prefix and (fixed_refs <= available and (monus(available, fixed_refs) == 0 and
+            fixed_refs <= div(monus(prefix, {payload}), 8)))))
+
+
+def fixed_header_ok(missing: Bool, descriptor_bytes: Nat, version: Nat, prefix: Nat, stride: Nat,
+                    fixed_refs: Nat, element_refs: Nat, repeats: Nat) -> Bool:
+    return (not missing) and (version == {version} and (stride == 0 and (element_refs == 0 and (repeats == 0 and
+        fixed_header_sizes(descriptor_bytes, prefix, fixed_refs)))))
+
+
+def fixed_inputs_nonnegative(descriptor_bytes: Int, version: Int, prefix: Int, stride: Int,
+                            fixed_refs: Int, element_refs: Int, repeats: Int) -> Bool:
+    return nonneg(0) <= descriptor_bytes and (nonneg(0) <= version and (nonneg(0) <= prefix and (
+        nonneg(0) <= stride and (nonneg(0) <= fixed_refs and (nonneg(0) <= element_refs and nonneg(0) <= repeats)))))
+
+
+def fixed_word_nat_ok(prefix: Nat, previous: Nat, offset: Nat) -> Bool:
+    return {word_guard}
+
+
+def fixed_word_ok(prefix: Nat, previous: Nat, offset: Int) -> Bool:
+    return nonneg(0) <= offset and fixed_word_nat_ok(prefix, previous, pos(offset))
+
+
+def fixed_table_ok(read: Fn[Nat, Int], prefix: Nat, previous: Nat, index: Nat, count: Nat) -> Bool:
+    match count:
+        case 0:
+            return True
+        case _:
+            offset = read({validator_address})
+            return fixed_word_ok(prefix, previous, offset) and fixed_table_ok(read, prefix, pos(offset), {validator_next}, count - 1)
+
+
+def fixed_descriptor_ok(missing: Bool, descriptor_bytes: Int, version: Int, prefix: Int, stride: Int,
+                        fixed_refs: Int, element_refs: Int, repeats: Int, read: Fn[Nat, Int]) -> Bool:
+    return fixed_inputs_nonnegative(descriptor_bytes, version, prefix, stride, fixed_refs, element_refs, repeats) and (
+        fixed_header_ok(missing, pos(descriptor_bytes), pos(version), pos(prefix), pos(stride), pos(fixed_refs), pos(element_refs), pos(repeats)) and
+        fixed_table_ok(read, pos(prefix), {fixed_previous}, 0, pos(fixed_refs)))
+
+
+def fixed_extent_projection(missing: Bool, descriptor_bytes: Int, version: Int, prefix: Int, stride: Int,
+                            fixed_refs: Int, element_refs: Int, repeats: Int, read: Fn[Nat, Int]) -> Int:
+    return prefix if fixed_descriptor_ok(missing, descriptor_bytes, version, prefix, stride, fixed_refs, element_refs, repeats, read) else negsuc(0)
+
+
+class MetadataWrite(Data):
+    pass
+
+
+@dataclass(frozen=True)
+class Write(MetadataWrite):
+    offset: Nat
+    value: Cell
+
+
+def fixed_bind_ok(owner: Ptr, allocated: Int, validated: Int, current_descriptor: Ptr, current_repeats: Int) -> Bool:
+    return (not is_null(owner)) and (nonneg({payload}) <= allocated and (validated == allocated and
+        (is_null(current_descriptor) and current_repeats == nonneg(0))))
+
+
+def fixed_bind_trace(owner: Ptr, allocated: Int, validated: Int, current_descriptor: Ptr, current_repeats: Int,
+                     descriptor: Ptr) -> List[MetadataWrite]:
+    return Cons(Write({repeat_offset}, Count(nonneg(0))), Cons(Write({descriptor_offset}, Link(descriptor)), Nil())) if fixed_bind_ok(owner, allocated, validated, current_descriptor, current_repeats) else Nil()
 '''
 
 
