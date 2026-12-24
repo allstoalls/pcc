@@ -47,6 +47,7 @@ not rebuilding all of CPython.
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
 | `contextlib` | port | CPython 3.15.3's `Lib/contextlib.py`; its header lists the differences. A `with` over a generator with a static `@contextmanager` is lowered by the compiler |
 | `_pcc_breakpoint` | provider | `sys.breakpointhook` with `$PYTHONBREAKPOINT`; a program that names `breakpoint` holds it and `pdb` |
+| `_symtable` | port | The compiler's symbol tables for `symtable`, from `_pcc_symbols` |
 | `_pcc_async` | provider | Async generator objects and the builtins `aiter` and `anext`; the compiler adds it to programs that need it |
 | `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
 | `_pcc_frozendict` | provider | The builtin `frozendict` of CPython 3.15; the compiler adds it to programs that name it |

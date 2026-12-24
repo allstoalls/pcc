@@ -23,6 +23,7 @@ IMPORT = 128
 ANNOTATED = 256
 ITERATION = 512
 TYPE_PARAMETER = 1024
+COMPREHENSION_CELL = 2048
 BOUND = LOCAL | PARAMETER | IMPORT | TYPE_PARAMETER
 
 # Where a name lives.
@@ -47,6 +48,7 @@ class Block:
         self.kind = kind
         self.name = name
         self.node = node
+        self.place = node               # the statement or expression that has the line
         self.parent = parent
         self.private = private          # the class that mangles names here
         self.mangled_names = None       # if only some are mangled
@@ -321,6 +323,7 @@ class _Builder:
         inner = block.annotations
         if inner is None:
             inner = self.make("annotation", "__annotate__", block, block.private, ("annotations", id(block)))
+            inner.place = node
             self.enter(inner)
             self.format_parameter(node)
             block.annotations = inner
@@ -392,8 +395,7 @@ class _Builder:
         outer = self.block
         if node.type_params:
             self.type_parameters(node, outer)
-            if arguments.defaults:
-                self.define(".defaults", PARAMETER, node)
+            self.define(".defaults", PARAMETER, node)
             if any(value is not None for value in arguments.kw_defaults):
                 self.define(".kwdefaults", PARAMETER, node)
             for parameter in node.type_params:
@@ -414,6 +416,7 @@ class _Builder:
     def function_annotations(self, node, function):
         outer = self.block
         inner = self.make("annotation", "__annotate__", node.args, outer.private)
+        inner.place = node
         self.enter(inner)
         self.format_parameter(node)
         inner.where = function.name
@@ -809,40 +812,44 @@ class _Builder:
                 inner_bound |= bound
             inner_declared = declared
         inlined_cells = set()
+        inner_free = set()
         children = []
         for child in block.children:
             class_block = None
             if child.sees_class:
                 class_block = block if is_class else around
-            inner_free = self.analyze(
+            child_free = self.analyze(
                 child, set(inner_bound), set(inner_declared), set(type_names), class_block)
             if child.comprehension and not child.generator and not block.sees_class:
-                self.inline(block, child, inner_free, inlined_cells)
+                self.inline(block, child, child_free, inlined_cells)
                 child.inlined = True
                 children.extend(child.children)
             else:
                 children.append(child)
-            free |= inner_free
+            inner_free |= child_free
         block.children = children
         if is_class:
-            block.needs_class_cell = "__class__" in free
-            if "__classdict__" in free:
+            block.needs_class_cell = "__class__" in inner_free
+            if "__classdict__" in inner_free:
                 block.needs_class_dict = True
-            if "__conditional_annotations__" in free:
+            if "__conditional_annotations__" in inner_free:
                 block.conditional_annotations = True
-            free.difference_update(_CLASS_CELLS)
+            inner_free.difference_update(_CLASS_CELLS)
         elif block.is_function():
             for name in names:
-                if names[name] == LOCAL_NAME and (name in free or name in inlined_cells):
+                if names[name] == LOCAL_NAME and (name in inner_free or name in inlined_cells):
                     names[name] = CELL_NAME
-                    free.discard(name)
-        for name in free:
+                    inner_free.discard(name)
+        for name in inlined_cells:
+            block.symbols[name] |= COMPREHENSION_CELL
+        for name in inner_free:
             if name in names:
                 if is_class or block.sees_class:
-                    block.symbols[name] = block.symbols.get(name, 0) | FREE_IN_CLASS
+                    block.symbols[name] |= FREE_IN_CLASS
             elif bound is None or name in bound:
+                block.symbols[name] = 0
                 names[name] = FREE_NAME
-        return free
+        return free | inner_free
 
     def resolved(self, name, bound, around):
         if around is not None and name != "__classdict__":
@@ -864,7 +871,7 @@ class _Builder:
             if flags & PARAMETER:
                 continue
             where = child.names[name]
-            if where == CELL_NAME:
+            if where == CELL_NAME or flags & COMPREHENSION_CELL:
                 inlined_cells.add(name)
             if where == FREE_NAME and is_class and name in _CLASS_CELLS:
                 where = child.names[name] = UNBOUND_NAME
@@ -873,8 +880,11 @@ class _Builder:
             if name not in block.symbols:
                 block.symbols[name] = flags
                 block.names[name] = where
-            elif block.symbols[name] & BOUND and not is_class and not _free_inside(child, name):
-                child_free.discard(name)
+            elif not is_class:
+                if where == FREE_NAME and flags & USE:
+                    block.symbols[name] |= USE
+                if block.symbols[name] & BOUND and not _free_inside(child, name):
+                    child_free.discard(name)
 
 
 def _free_inside(block, name):

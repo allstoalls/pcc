@@ -46,6 +46,7 @@ so their `encodings.<name>` modules are not here.
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
+| `Lib/symtable.py` | 14889 | `a8a4cc5fd2486963d03eef78a0ff604afa24c9d722520aa983125029ce3fa4f0` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
 | `Lib/textwrap.py` | 19382 | `7f05d89c983f5aa8cefcff707a9cc561ed60c51fc8a68e2e3ab61cc6dfa84544` |
 | `Lib/timeit.py` | 14642 | `70b6223460556d89eb9455f8c79d8c8d3de993189f31e3e586621d4f7e2465a3` |
