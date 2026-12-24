@@ -335,7 +335,10 @@ class _Reader:
             parser.cursor.take()
             if not self._names_type():
                 return None
-            self._type_id()
+            try:
+                self._type_id()
+            except CppDiagnostic:
+                return None  # `(int(t.f()))` holds an expression, [dcl.ambig.res].
             if parser._peek().value != ")":
                 return None
         return self._parentheses(self._type_id)
@@ -449,6 +452,8 @@ class _Reader:
         operands = self._operands("{" if braces else "(", "}" if braces else ")")
         if not braces and len(operands) == 1:
             return self._conversion(target.value, operands[0], coord)
+        if not braces and not operands:
+            return _Node("conversion", coord, None, (target,), target.dependent, target.dependent)
         if not target.dependent:
             _unsupported(coord, "the symbol name of a signature with this conversion is not implemented")
         if braces:
@@ -493,7 +498,7 @@ class _Reader:
 
     def _call(self, node, coord):
         operands = self._operands("(", ")")
-        if node.parenthesized or not (node.dependent or node.kind == "name"
+        if node.parenthesized or not (node.dependent or node.kind in ("name", "object")
                                       and any(operand.typed for operand in operands)):
             # Overload resolution has already found the function in the template.
             _unsupported(coord, "the symbol name of a signature with this call is not implemented")
@@ -596,12 +601,12 @@ class _Reader:
         return self._constant(symbol, coord)
 
     def _constant(self, symbol, coord):
-        """An enumerator, a constant argument or a constant object of a namespace."""
+        """An enumerator, a constant argument or an object of a namespace."""
         fact = getattr(symbol, "constant_fact", None)
         if symbol.kind in ("enumerator", "template-constant") and fact is not None and fact.value is not None:
             value = int(fact.value)
             return _Node("literal", coord, (unqualified(symbol.dtype), "n" + str(-value) if value < 0 else str(value)))
-        if (symbol.kind == "value" and fact is not None and symbol.owner is not None
+        if (symbol.kind == "value" and symbol.owner is not None
                 and symbol.owner.kind in ("namespace", "global") and getattr(symbol, "class_owner", None) is None):
             return _Node("object", coord, (symbol.owner.namespace_path(), ("L" if symbol.internal_linkage else "")
                                            + str(len(symbol.name)) + symbol.name))

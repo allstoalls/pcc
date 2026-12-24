@@ -25,7 +25,7 @@ supposedly validated bodies.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import ClassDefinition, ClassType
+from pcc.frontends.cpp.classes import ClassType
 from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
@@ -36,7 +36,7 @@ from pcc.frontends.cpp.templates import (
 )
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, PointerType, ReferenceType, VolatileType, array_type,
-    contains_function, is_enum_type, qualify_const, qualify_volatile, unqualified,
+    contains_function, qualify_const, qualify_volatile, unqualified,
 )
 
 
@@ -59,28 +59,34 @@ class ClassTemplatePattern:
         self.name, self.parameters, self.scope = name, parameters, scope
         self.class_key, self.coord = class_key, coord
         self.qualified_name = scope.namespace_path() + (name,)
-        self.members = None
-        self.injected = InjectedClassPattern(self)
-        self.member_scope = None
-        self.member_symbols = []
-        self.methods = []
-        self.enums = []
-        self.constructors = Symbol(name, 'function', coord)
-        self.method_definition = None
-        self.base = None
-        self.nested_classes = []
+        # The parameters with the names that the definition gives them ([temp.param]/6).
+        self.body_parameters = parameters
         self.partial_patterns = []
-        self.aliases = []
-        self.static_constants = []
         # A trailing parameter pack: of types, or of constants of `pack_type`.
         self.variadic, self.pack_name, self.pack_type = False, None, None
         self.expansions = {}  # The definition for each number of elements.
         self.pack_elements = frozenset()  # The parameters of a partial specialization that a pack stands for.
         self.constant_redeclarations = []
         self.full_specialization = False
+        self.clear_definition()
+
+    def clear_definition(self):
+        """Forget the typed members, as before the definition."""
+        self.members = None
+        self.injected = InjectedClassPattern(self)
+        self.member_scope = None
+        self.member_symbols = []
+        self.methods = []
+        self.enums = []
+        self.constructors = Symbol(self.name, 'function', self.coord)
+        self.method_definition = None
+        self.base = None
+        self.nested_classes = []
+        self.aliases = []
+        self.static_constants = []
         # The tokens of a class body that each specialization binds.
         self.retained_body, self.definition_serial = None, 0
-        # Those of a class that has typed members too (retained_class_templates.binds_tokens).
+        # Those of a class whose definition was checked with typed members (parse_declaration).
         self.member_tokens = None
 
     @property
@@ -236,31 +242,6 @@ def trivial_pattern_element(element):
     return is_class_type(element) and trivial_special_members(element)
 
 
-def instantiate_nested_classes(parser, pattern, definition, instance, arguments):
-    """Build this specialization's member classes before its own members."""
-    definition.template_nested = {}
-    for nested in pattern.nested_classes:
-        dtype = ClassType(nested.name, pattern.qualified_name + (nested.name,), nested.coord,
-                          internal_linkage=instance.internal_linkage, declaration_scope=definition.scope)
-        dtype.is_union = nested.class_key == 'union'
-        # Itanium 5.1.2: a nested-name under this specialization.
-        dtype.enclosing_class = instance
-        dtype.c_tag = instance.c_tag + '_' + str(len(nested.name)) + nested.name
-        symbol = definition.scope.declare(Symbol(nested.name, 'type', nested.coord, dtype=dtype))
-        symbol.class_owner, symbol.access = instance, nested.access
-        definition.template_nested[nested] = dtype
-    for nested in pattern.nested_classes:
-        dtype = definition.template_nested[nested]
-        member_definition = ClassDefinition(dtype, definition.scope, nested.class_key)
-        member_definition.layout_types = parser.types
-        for name, member_type, at, access in nested.members:
-            member_type = substitute_member(member_type, arguments, instance, at, parser)
-            member_definition.set_access(access)
-            member_definition.add_member(Symbol(name, 'member', at, dtype=member_type))
-        member_definition.finish()
-        parser.class_template_declarations.append(member_definition.c_declaration(parser._scalar_type))
-
-
 def validate_type_default(dtype, index, coord):
     """A type default may refer only to earlier type parameters.
 
@@ -368,11 +349,26 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         return
     if pattern.members is not None:
         raise CppDiagnostic('cpp.class-redefinition', 'class template is already defined', name.coord)
-    pattern.class_key = keyword.value
+    pattern.class_key, pattern.body_parameters = keyword.value, parameters
     from pcc.frontends.cpp.retained_class_templates import belongs, retain
     if packs is not None or belongs(parser, pattern, partial):
         retain(parser, pattern, previous)
         return
+    start, halved = parser.cursor.position, parser.cursor.halved
+    try:
+        _parse_members(parser, pattern, previous, keyword, name, partial)
+    except CppDiagnostic as error:
+        if not error.code.startswith('cpp.unsupported'):
+            raise
+        # The definition uses a form that has no typed member. Each
+        # specialization binds the tokens anyway.
+        parser.cursor.position, parser.cursor.halved = start, halved
+        pattern.clear_definition()
+        retain(parser, pattern, previous)
+
+
+def _parse_members(parser, pattern, previous, keyword, name, partial):
+    """Check the definition ahead with typed members, which are no part of a specialization."""
     start = parser.cursor.position
     base = None
     if parser._peek().value == ':':
@@ -549,10 +545,9 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     pattern.class_key = keyword.value
     from pcc.frontends.cpp.class_template_members import bind_patterns
     bind_patterns(parser, pattern)
-    if not partial:
-        from pcc.frontends.cpp.sema import declaration_serial
-        pattern.member_tokens = tuple(parser.cursor.tokens[start:parser.cursor.position - 1])
-        pattern.definition_serial = declaration_serial()
+    from pcc.frontends.cpp.sema import declaration_serial
+    pattern.member_tokens = tuple(parser.cursor.tokens[start:parser.cursor.position - 1])
+    pattern.definition_serial = declaration_serial()
 
 
 def parse_alias_pattern(parser, owner, access):
@@ -852,74 +847,12 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
         raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
     dtype.layout_state = 'in-progress'
     outermost, parser.completing_class = not parser.completing_class, True
-    previous_specialization = getattr(parser, 'template_specialization', None)
     from pcc.frontends.cpp.constant_calls import resume, suspend
     evaluation = suspend(parser)
     try:
-        from pcc.frontends.cpp.retained_class_templates import binds_tokens, instantiate
-        if binds_tokens(pattern, arguments):
-            instantiate(parser, dtype, pattern, arguments, coord)
-            dtype.layout_state = 'complete'
-            return
-        definition = ClassDefinition(dtype, pattern.scope, pattern.class_key)
-        # A nondependent base specifier is shared by every specialization.
-        definition.base = pattern.base
-        if pattern.base is not None and dependent(pattern.base.dtype):
-            from pcc.frontends.cpp.inheritance import instantiate_base
-            definition.base = instantiate_base(parser, pattern.base, arguments, dtype)
-        definition.layout_types = parser.types
-        # Member-enumerator Patterns (in enumerators and array bounds) name
-        # this specialization's enumerators.
-        parser.template_specialization = dtype
-        from pcc.frontends.cpp.class_template_static_constants import declare_constants
-        declare_constants(parser, pattern, definition, arguments)
-        from pcc.frontends.cpp.class_template_enums import instantiate_enums
-        instantiate_enums(parser, pattern, definition, arguments)
-        instantiate_nested_classes(parser, pattern, definition, dtype, arguments)
-        for alias in pattern.aliases:
-            value = substitute_member(alias.dtype, arguments, dtype, alias.coord, parser)
-            if dependent(value):
-                unsupported(alias.coord, 'class template member alias remains dependent after substitution')
-            symbol = Symbol(alias.name, 'type', alias.coord, dtype=value)
-            symbol.class_owner, symbol.access = dtype, alias.access
-            definition.scope.declare(symbol)
-        for name, member_type, at, access, mutable in pattern.members:
-            template_id_member = getattr(unqualified(member_type), 'cpp_template_id_pattern', False) or array_type(
-                unqualified(member_type)) and contains_template_id_pattern(member_type)
-            member_type = substitute_member(member_type, arguments, dtype, at, parser)
-            plain = unqualified(member_type)
-            if isinstance(plain, ReferenceType) or contains_function(member_type):
-                unsupported(at, 'substituted reference/function members are not implemented')
-            if is_enum_type(plain) and not plain.complete:
-                raise CppDiagnostic('cpp.incomplete-enum', 'a member requires a complete enum type', at)
-            if not (isinstance(plain, PointerType) or isinstance(plain, ClassType) or array_type(plain) or is_enum_type(plain)
-                    or isinstance(plain, str) and (plain == 'nullptr' or parser.types.arithmetic_operand(plain))):
-                raise CppDiagnostic('cpp.invalid-object-type', 'class template member does not have an object type', at)
-            if isinstance(plain, ClassType) and plain is not dtype and not template_id_member and not (
-                    getattr(plain, 'enclosing_class', None) is dtype and trivial_pattern_element(plain)):
-                # A member class of this specialization whose special members
-                # are all trivial needs no construction or destruction.
-                unsupported(at, 'by-value class template subobjects are not implemented')
-            definition.set_access(access)
-            definition.add_member(Symbol(name, 'member', at, dtype=member_type), mutable)
-        from pcc.frontends.cpp.class_template_members import declare_instances
-        before = len(parser.class_template_declarations)
-        declare_instances(parser, pattern, definition, arguments)
-        definition.finish()
-        if any(array_type(member.dtype) for member in definition.members):
-            from pcc.frontends.cpp.size_queries import sizeof_type
-            sizeof_type(dtype, parser.types, coord)
-        tables = []
-        if definition.polymorphic:
-            # After every member declaration of this specialization: its own
-            # table holds each final overrider, so each is ODR-used.
-            from pcc.frontends.cpp.virtual_functions import complete_class
-            tables = complete_class(parser, definition, synthesize_constructors=False)
-            from pcc.frontends.cpp.class_template_members import request_table_bodies
-            request_table_bodies(parser, definition)
+        from pcc.frontends.cpp.retained_class_templates import instantiate
+        instantiate(parser, dtype, pattern, arguments, coord)
         dtype.layout_state = 'complete'
-        parser.class_template_declarations.insert(before, definition.c_declaration(parser._scalar_type))
-        parser.class_template_declarations.extend(tables)
     except BaseException as error:
         if dtype.definition is not None:
             dtype.definition.complete = False
@@ -932,7 +865,6 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
     finally:
         if outermost:
             parser.completing_class = False
-        parser.template_specialization = previous_specialization
         resume(parser, evaluation)
 
 

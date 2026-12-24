@@ -1,20 +1,18 @@
 """Class templates whose members are bound for each specialization.
 
-N4659 [temp.class], [temp.inst]/1-2, [temp.class.spec], [temp.expl.spec]. The
-typed Pattern lane of class_templates.py binds a class template once, at its
-definition. This lane keeps the tokens of the class body. Completing a
-specialization parses them as an ordinary class whose template parameters are
-declared as the argument types and constants. It owns the forms that the
-Pattern lane has no rules for: operators other than `[]` and `=`, member
-templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
-deleted members, defaulted destructors, template-ids with an expression over
-the parameters, members with reference parameters, friends, bodies with `try` or
-`throw`, subobjects whose type is a class template-id, uses of alias
-templates, non-type parameters of enumeration type, and partial or explicit
-specializations with storage or member functions.
+N4659 [temp.class], [temp.inst]/1-2, [temp.class.spec], [temp.expl.spec]. This
+lane keeps the tokens of the class body. Completing a specialization parses
+them as an ordinary class whose template parameters are declared as the
+argument types and constants.
+
+The typed Pattern lane of class_templates.py also binds the members of a
+primary template once, at its definition, where it has rules for them. That
+finds errors that depend on no parameter ([temp.res]/8) and gives constant
+evaluation and deduction the types of the members. A form without rules there
+is kept as tokens only, so an error in it shows in its first specialization.
 
 [temp.inst]/2: completing a class instantiates its member declarations. A
-member function body is bound when a use requests it, as for the Pattern lane.
+member function body is bound when a use requests it.
 
 Deferred binding must not change what a name means ([temp.nondep]/1), so
 ordinary lookup in namespaces sees only the declarations that precede the
@@ -258,8 +256,7 @@ def belongs(parser, pattern, partial):
         end += 1
     for at in range(index, end - 1):
         named = named_symbol(parser, at) if tokens[at + 1].value == "<" else None
-        if named is not None and (named.kind == "alias-template"
-                                  or getattr(named, "retained_variable", None) is not None):
+        if named is not None and named.kind in ("alias-template", "variable-template"):
             return True
     from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
@@ -417,7 +414,7 @@ class DeferredMember:
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol = self.pending.symbol
         if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
-                             unnamed_namespaces=not symbol.internal_linkage):
+                             unnamed_namespaces=False):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
@@ -563,44 +560,12 @@ def _member_class(parser, symbol):
     return False
 
 
-def binds_tokens(pattern, arguments):
-    """Whether the tokens of the definition form this specialization, not typed members.
-
-    A typed member has no rule for each type that an argument can be: a class
-    or an array as a value, a reference, a function type or an enumeration.
-    """
-    if pattern.retained_body is not None:
-        return True
-    if pattern.member_tokens is None:
-        return False
-    signatures = [dtype for record in pattern.methods
-                  for dtype in (record.symbol.dtype, *[dtype for _, dtype in record.parameters])]
-    return (any([_beyond_typed_member(dtype, arguments, True) for dtype in signatures])
-            or any([_beyond_typed_member(member[1], arguments, False) for member in pattern.members]))
-
-
-def _beyond_typed_member(dtype, arguments, signature):
-    from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.templates import TypeParameter
-    from pcc.frontends.cpp.types import ReferenceType, array_type, contains_function, pointer_type, unqualified
-    plain, value = unqualified(dtype), True
-    while array_type(plain) or pointer_type(plain) or isinstance(plain, ReferenceType):
-        value = value and array_type(plain)
-        plain = unqualified(plain.element if array_type(plain) else plain.referent
-                            if isinstance(plain, ReferenceType) else plain.pointee)
-    if not isinstance(plain, TypeParameter):
-        return signature and value and is_class_type(plain)
-    argument = unqualified(arguments[plain.index])
-    return (value and is_class_type(argument) or array_type(argument) or isinstance(argument, ReferenceType)
-            or contains_function(argument) or signature and is_enum_type(argument))
-
-
 def instantiate(parser, dtype, pattern, arguments, coord):
     """Complete the specialization `dtype` from the tokens of its definition."""
     from pcc.frontends.cpp.classes import _parse_class_definition, project_class_declarations
     from pcc.frontends.cpp.parser import CppToken
     from pcc.frontends.cpp.variadic_templates import bind_pack
-    parameters = parameter_scope(pattern.scope, pattern.parameters, arguments)
+    parameters = parameter_scope(pattern.scope, pattern.body_parameters, arguments)
     scope = Scope(parameters)
     # [temp.local]/1: the injected-class-name, which also names the template.
     injected = scope.declare(Symbol(pattern.name, "type", pattern.coord, dtype=dtype))

@@ -110,6 +110,16 @@ FORMS = [
      '_ZNK1h2CxIfE3mulIdEENS0_IDTmldtdefpT1rfp_EEERKT_'),
     ('template<class T>struct Cx{T r,i;Cx(T x,T y):r(x),i(y){}int v()const{return (int)r;}template<bool B,class V>auto sel(const Cx<V>&o)->Cx<decltype(i-o.i)>{return {r-o.r,i-o.i};}};', 'Cx<float>(1,2).sel<true>(Cx<double>(3,4)).v()',
      '_ZN1h2CxIfE3selILb1EdEENS0_IDTmidtdefpT1idtfp_1iEEERKNS0_IT0_EE'),
+    ('struct Ob{template<class T>int operator()(T t)const{return int(t);}};inline constexpr Ob ob{};template<class T>auto o1(T a)->decltype(h::ob(a)){return h::ob(a);}', 'o1(1L)',
+     '_ZN1h2o1IlEEDTclL_ZNS_2obEEfp_EET_'),
+    ('struct Ob{template<class T>int operator()(T t)const{return int(t);}};static constexpr Ob ob{};template<class T>auto o2(T a)->decltype(ob(a)+1){return ob(a);}', 'o2(1L)',
+     '_ZN1h2o2IlEEDTplclL_ZNS_L2obEEfp_ELi1EET_'),
+    ('template<class T>int take(T,Z){return 1;}template<class T>auto o3(T a)->decltype(take(a,Z())){return take(a,Z());}', 'o3(1L)',
+     '_ZN1h2o3IlEEDTcl4takefp_cvNS_1ZE_EEET_'),
+    ('template<class T>auto o4(T a)->decltype((bool(a+1))){return bool(a+1);}', 'o4(1L)',
+     '_ZN1h2o4IlEEDTcvbplfp_Li1EET_'),
+    ('template<class T>int take(T,int){return 1;}template<class T>auto o5(T a)->decltype(take(a,int())){return take(a,int());}', 'o5(1L)',
+     '_ZN1h2o5IlEEDTcl4takefp_cvi_EEET_'),
 ]
 
 

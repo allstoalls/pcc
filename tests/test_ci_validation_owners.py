@@ -27,11 +27,11 @@ CPP_DARWIN_FEATURES = {
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
     "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
     "class_parameters": 5, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
-    "class_temporaries": 10, "class_values": 18, "common_type": 1, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
+    "class_template_forms": 2, "class_temporaries": 10, "class_values": 18, "common_type": 1, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
     "constant_packs": 2, "constant_static_members": 4, "constexpr_member_functions": 14,
     "constructor_templates": 8, "conversion_functions": 13, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deleted_functions": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
-    "dependent_template_bases": 1, "dollar_identifiers": 1, "dynamic_initialization": 1,
+    "dependent_template_bases": 2, "dollar_identifiers": 1, "dynamic_initialization": 1,
     "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "exceptions": 36,
     "external_variable_templates": 3, "friend_functions": 2, "function_parameter_packs": 4,
     "function_pointers": 8, "function_template_arguments": 3, "function_template_definitions": 22,
@@ -50,9 +50,9 @@ CPP_DARWIN_FEATURES = {
     "specialization_bound_templates": 6, "static_cast_objects": 13, "static_class_arrays": 2,
     "static_tables_and_instantiations": 6, "static_variable_templates": 1, "std_function": 6,
     "tag_dispatch_templates": 2, "template_addresses": 3, "template_class_results": 7, "template_defaults": 2,
-    "template_parameter_bases": 19, "thread_local_scalars": 1, "three_way_comparison": 6, "tuple_header": 3,
+    "template_parameter_bases": 21, "thread_local_scalars": 1, "three_way_comparison": 6, "tuple_header": 3,
     "tuple_language_forms": 4, "type_traits": 7, "unit_local_classes": 8, "unordered_containers": 6,
-    "utility_header": 17, "variable_template_signatures": 1, "variant_header": 2}
+    "utility_header": 17, "variable_template_partials": 1, "variable_template_signatures": 1, "variant_header": 2}
 # Other shared modules with tests for a Darwin host or its tools, by tests/<name>.py: how many
 # tests macOS owns for each set of tools they take from PATH.
 SHARED_DARWIN_MODULES = {
@@ -396,9 +396,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 705 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 758 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 237
+    assert len(grouped_native) == 711 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 764 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 241
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

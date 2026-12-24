@@ -20,7 +20,7 @@ from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
 from pcc.frontends.cpp.types import (
     ConstType, PointerType, ReferenceType, array_type, contains_function,
-    is_enum_type, unqualified,
+    unqualified,
 )
 
 
@@ -135,15 +135,6 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         if is_class_type(dtype) and not left_out(parser, dtype, name.coord):
             _require_value_parameter(parser, owner, dtype, name.coord, used=not outside and parser._peek().value in (":", "{")
                                      and getattr(owner, "template_origin", None) is None or outside)
-        plain = unqualified(dtype)
-        pointee = plain
-        while isinstance(pointee, (PointerType, ReferenceType)):
-            pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType) else pointee.pointee)
-        if (is_class_type(pointee) and pointee.internal_linkage and not deleted
-                and not (static_definitions(owner) and static_definitions(pointee))):
-            raise CppDiagnostic("cpp.unsupported.class-linkage", "constructor signatures with internal-linkage class types require ABI support", name.coord)
-        if is_enum_type(pointee) and pointee.internal_linkage and not static_definitions(owner):
-            raise CppDiagnostic("cpp.unsupported.enum-linkage", "constructor signatures with internal-linkage enum types require ABI support", name.coord)
     defaulted = not deleted and parser._peek().value == "="
     if defaulted:
         if exception_specification is False:

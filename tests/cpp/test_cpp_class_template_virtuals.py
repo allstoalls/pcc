@@ -77,9 +77,6 @@ INVALID = {
          "int main(){D<1> d;return 0;}", "cpp.invalid-override"),
 }
 GAPS = {
-    "implicit-virtual-destructor":
-        ("struct B{B(){} virtual ~B(){}};template<int N> struct D:B{D(){}};int main(){D<1> d;return 0;}",
-         "cpp.unsupported.virtual-functions"),
     "virtual-operator":
         ("template<int N> struct D{D(){} virtual int operator[](int i){return i;}};int main(){D<1> d;return 0;}",
          "cpp.unsupported.virtual-functions"),

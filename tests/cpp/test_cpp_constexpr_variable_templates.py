@@ -86,9 +86,8 @@ def test_real_ice_and_variable_object_storage():
     names={node.name for node in ast.ext if getattr(node,"definition_linkage","")=="external_odr_data"}
     assert "_ZN6traits5int_vIiEE" in names
     assert "_ZN6traits5int_vIlEE" in names
-    # The trait class owns its individual bool member storage too.
-    assert "_ZN6traits8constantIbLb1EE5valueE" in names
-    assert "_ZN6traits8constantIbLb0EE5valueE" in names
+    # Nothing uses the member constants of the trait class as objects.
+    assert not any("8constant" in name for name in names)
 
 
 def test_unevaluated_specialization_does_not_emit_storage():

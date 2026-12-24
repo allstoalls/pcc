@@ -72,10 +72,6 @@ INVALID = (
     ('void-pointee-instantiation', 'template<class T>struct S{T*p;int f(){T*local=p;return*local;}};int g(S<void>*p){return p->f();}', 'cpp.invalid-dereference'),
 )
 GAPS = (
-    ('member-reference-local', 'template<class T>struct S{T*p;T f(){T&local=*p;return local;}};', 'cpp.unsupported.references'),
-    ('member-array-local', 'template<class T>struct S{int f(){int local[2]{};return local[0];}};', 'cpp.unsupported.array-templates'),
-    ('dependent-class-local', 'struct Tag{Tag(){}};template<class T>struct S{int f(){const T local;return 42;}};int g(S<Tag>*p){return p->f();}', 'cpp.unsupported.member-templates'),
-    ('callback-local', 'using Callback=int(int);template<class T>struct S{int f(){Callback*local=nullptr;return 0;}};', 'cpp.unsupported.function-pointers'),
     ('volatile-local', 'template<class T>struct S{int f(){volatile int local=0;return local;}};int g(S<int>*p){return p->f();}', 'cpp.unsupported.volatile'),
 )
 
@@ -88,6 +84,10 @@ def test_local_pointer_and_cv_constraints_keep_exact_failures(name, source, code
 
 
 CASES = (
+    ('reference-local', 'template<class T>struct S{T*p;T f(){T&local=*p;local+=2;return local;}};int cpp_test_entry(){int n=40;S<int>s{&n};return s.f();}'),
+    ('array-local', 'template<class T>struct S{T f(){T local[2]{40,2};return local[0]+local[1];}};int cpp_test_entry(){S<int>s;return s.f();}'),
+    ('dependent-class-local', 'struct Tag{int n;Tag():n(42){}};template<class T>struct S{int f(){const T local;return local.n;}};int cpp_test_entry(){S<Tag>s;return s.f();}'),
+    ('callback-local', 'using Callback=int(int);int twice(int n){return n*2;}template<class T>struct S{T f(){Callback*local=twice;return local(21);}};int cpp_test_entry(){S<int>s;return s.f();}'),
     ('exact-local-declaration-excerpts', OBSERVER + 'int cpp_test_entry(){int data[3]={17,25,0};Buffer<int>b{data,0};int*first=b.reserve(2);int*second=b.reserve(1);if(first!=&data[0]||second!=&data[2]||b._size!=3||b.growth(21)!=42)return 1;return first[0]+first[1];}'),
     ('local-pointer-mutation', 'template<class T>struct S{T*p;T f(){T*local=p;*local=42;return*local;}};int cpp_test_entry(){int n=0;S<int>s{&n};return s.f();}'),
     ('top-const-pointer-keeps-mutable-pointee', 'template<class T>struct S{T*p;T f(){T*const local=p;*local=42;return*local;}};int cpp_test_entry(){int n=0;S<int>s{&n};return s.f();}'),

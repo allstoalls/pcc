@@ -55,6 +55,19 @@ def class_expression(parser, owner, coord):
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member.value + "'",
                             member.coord)
     from pcc.frontends.cpp.members import call_static_member, is_static_group
+    if group.kind == "type" and is_enum_type(group.dtype) and _scope_separator(parser.cursor) is not None:
+        # [basic.lookup.qual]/1: an enumeration qualifies its enumerators.
+        if declaring is owner:
+            parser.scope.check_member_access(group, member.coord)
+        else:
+            require_member_access(parser.scope, group, owner, None, member.coord)
+        member = parser._identifier()
+        named = unqualified(group.dtype).scope.lookup_qualified(member.value, member.coord)
+        if named is None or named.kind != "enumerator":
+            raise CppDiagnostic("cpp.no-member", "the enumeration has no enumerator '" + member.value + "'", member.coord)
+        result = parser._enum_constant_expression(named.dtype, named.enum_value, member.coord)
+        result.decltype_entity = named.dtype
+        return result
     if group.kind == "enumerator":
         if declaring is owner:
             parser.scope.check_member_access(group, member.coord)

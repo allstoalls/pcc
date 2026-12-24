@@ -17,6 +17,9 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('virtual-function-of-a-dependent-base', 3, '''
+template<class T>struct A{virtual int f(){return 3;}};template<class T>struct B:A<T>{};int cpp_test_entry(){B<int> b;return b.f();}
+'''),
     ('bases', 1011348622, '''
 #include <type_traits>
 struct Base {};
@@ -93,7 +96,6 @@ INVALID = (
     ('template<class T>struct A;template<class T>struct B:A<T*>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.instantiation-depth'),
 )
 GAPS = (
-    ('template<class T>struct A{virtual int f(){return 3;}};template<class T>struct B:A<T>{};int run(){B<int> b;return b.f();}', 'cpp.unsupported.virtual-functions'),
     ('template<class T>struct A{static int f(){return 3;}};template<class T>struct B:A<T>{};int run(){return B<int>::f();}', 'cpp.unsupported.class-templates'),
     ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>,B{};int run(){return sizeof(X<D>);}', 'cpp.unsupported.base-classes'),
 )

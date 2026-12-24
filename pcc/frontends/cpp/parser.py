@@ -332,7 +332,6 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.internal-object-declaration",
                                     "undefined internal objects need ODR-use tracking", symbol.coord)
         from pcc.frontends.cpp.class_templates import ClassTemplatePattern, emit_instance
-        from pcc.frontends.cpp.class_template_members import MethodInstance, instantiate_body
         from pcc.frontends.cpp.retained_class_templates import DeferredMember, order_records
         from pcc.frontends.cpp.variable_templates import VariableTemplateInstance, finish_instance
         from pcc.frontends.cpp.explicit_specializations import ExplicitSpecialization, emit as emit_specialization
@@ -343,7 +342,6 @@ class CppParser:
         )
         instances = self.instance_registry.drain(
             lambda entry: emit_instance(self, entry) if isinstance(entry.context, ClassTemplatePattern)
-            else instantiate_body(self, entry.context) if isinstance(entry.context, MethodInstance)
             else finish_instance(entry.context) if isinstance(entry.context, VariableTemplateInstance)
             else emit_definition(self, entry.context) if isinstance(entry.context, DefaultedConstructorDefinition)
             else emit_defaulted_destructor(self, entry.context) if isinstance(entry.context, DefaultedDestructorDefinition)
@@ -1365,6 +1363,10 @@ class CppParser:
                                 "templates cannot have C language linkage", keyword.coord)
         from pcc.frontends.cpp.parameter_packs import ahead as pack_ahead, parse as parse_pack
         from pcc.frontends.cpp.template_defaults import has_default, retain_type
+        from pcc.frontends.cpp import variable_template_partials
+        variable = None if member_definition is not None else variable_template_partials.ahead(self)
+        if variable is not None:
+            return variable_template_partials.parse(self, variable)
         if pack_ahead(self):
             return parse_pack(self, member_definition)
         from pcc.frontends.cpp import partial_packs
@@ -1476,8 +1478,12 @@ class CppParser:
                         member_definition is None and not definition_ahead(self, parameters)):
                     raise CppDiagnostic("cpp.unsupported.template-default-arguments",
                                         "template defaults here require a free function template definition", keyword.coord)
-                self._function(template_parameters=tuple(parameters), declaration_scope=parent,
-                               member_definition=member_definition)
+                define = lambda: self._function(template_parameters=tuple(parameters), declaration_scope=parent,
+                                                member_definition=member_definition)
+                if member_definition is None and retained_variable_templates.constant_ahead(self, parent):
+                    retained_variable_templates.check_definition(self, tuple(parameters), parent, define)
+                else:
+                    define()
         finally:
             self.scope = parent
             self.parsing_template = False
@@ -1994,8 +2000,7 @@ class CppParser:
             if isinstance(pointee, ClassType) and pointee.internal_linkage and not (
                     unit_local and (static_definitions(pointee) or member_owner is not None
                                     and member_owner.dtype.closure is not None)):
-                raise CppDiagnostic("cpp.unsupported.class-linkage",
-                                    "function signatures involving internal-linkage class types are not implemented", name.coord)
+                internal_signature = True
             if is_enum_type(pointee) and pointee.internal_linkage and not unit_local:
                 raise CppDiagnostic("cpp.unsupported.enum-linkage",
                                     "function signatures involving internal-linkage enum types are not implemented", name.coord)

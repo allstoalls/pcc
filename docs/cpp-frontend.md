@@ -309,9 +309,11 @@ object. The last parameter of either kind can be a pack, as in
 `template<class T, class... A> constexpr bool v = ...;`.
 
 `template <> ... v<A> = ...;` replaces the initializer and
-may have another type. It must precede the first use. Members, partial
-specializations, explicit instantiation and an initializer that names its own
-specialization are diagnosed.
+may have another type. It must precede the first use. A `constexpr` variable
+template can also have partial specializations, with or without packs, which
+match and order like those of a class template (`variable_template_partials.py`,
+[tests](../tests/cpp/test_cpp_variable_template_partials.py)). Members, explicit
+instantiation and an initializer that names its own specialization are diagnosed.
 
 ### Type traits
 
@@ -355,19 +357,16 @@ then form the actual argument, and does not match if they form no type
 specializations match and one has such an argument, their order is diagnosed.
 
 A class template keeps its body tokens, and each specialization is parsed as an
-ordinary class (`retained_class_templates.py`), when it uses one of these forms:
-operators other than `[]` and `=`, member templates, `typedef`, `explicit` or
-`constexpr` members, deleted members, a defaulted destructor, member functions with
-reference parameters, a member whose type is a class template-id, a parameter of
-enumeration type, a `static_assert`, a template-id with an expression as its
-argument, or a partial or explicit specialization with members. A member body is
-bound when something uses it, so an error in an unused member is not reported.
-A class template or member template that is bound once is bound again from its
-tokens for an argument that the first binding does not cover, such as a class
-([tests](../tests/cpp/test_cpp_specialization_bodies.py)). `alignas` applies to
-data members, and `decltype(...)` can name a base class.
+ordinary class (`retained_class_templates.py`). The definition itself is also
+checked once for errors that do not depend on the parameters, as far as
+`class_templates.py` has rules for its members. A member body is bound when
+something uses it, so an error in an unused member is not reported. A member that
+is used and has no definition is an external reference, because another unit can
+instantiate it explicitly. `alignas` applies to data members, and `decltype(...)`
+can name a base class ([forms](../tests/cpp/test_cpp_class_template_forms.py),
+[bodies](../tests/cpp/test_cpp_specialization_bodies.py)).
 
-The base of such a class may be a template parameter, `typename T::type` or a
+The base of a class template may be a template parameter, `typename T::type` or a
 template-id of the parameters (`inheritance.py`). It is bound with the
 specialization, and unqualified names in the class do not look into it
 ([temp.dep]/3). Specializations may derive from other specializations of the
@@ -968,7 +967,8 @@ defined elsewhere, and `<sys/types.h>` on macOS arm64 are accepted.
 
 A class in an unnamed namespace can define its member functions, constructors
 and destructors in the class. They are internal functions, and so are
-specializations of templates for such a class. Its `static constexpr` members
+specializations of templates for such a class and functions of other classes with
+such a class in their signature. Its `static constexpr` members
 can also have class type, as in `static constexpr auto op = Or{};`. The
 [tests](../tests/cpp/test_cpp_unit_local_classes.py) check two such classes with
 one name. Classes of a function body still cannot have member functions.
