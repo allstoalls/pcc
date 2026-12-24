@@ -262,7 +262,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     if L.adds_to_docstring:
         flat = _with_docstring_binding(flat, filename, docstring)
     if L.lazy_imports.names:
-        flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
+        flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function, module_name, filename))
     module = pa.Module(
         module_name,
         drop_superseded_overloads(tuple(flat), L.overload_names, L.typing_aliases),

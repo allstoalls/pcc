@@ -264,14 +264,25 @@ class _Scope:
         return node
 
 
-def _getattr_source(imports: LazyImports, parameter: str) -> str:
+def _package_parts(module_name: str, filename: str) -> list:
+    """What the dots of a relative import in this module count from."""
+    parts = module_name.split(".")
+    return parts if filename.replace("\\", "/").split("/")[-1] == "__init__.py" else parts[:-1]
+
+
+def _getattr_source(imports: LazyImports, parameter: str, package: list) -> str:
     lines = ["def __getattr__(" + parameter + "):"]
     for name in imports.names:
         lines.append("    if " + parameter + " == " + repr(name) + ":")
         for module_name, level, attribute, alias in imports.sources[name]:
             text = "import " + (attribute or module_name)
             if attribute:
-                text = "from " + "." * level + module_name + " " + text
+                # The function belongs to no file, so its import has no dots.
+                source = "." * level + module_name
+                if 0 < level <= len(package):
+                    outer = package[:len(package) - level + 1]
+                    source = ".".join(outer + [module_name] if module_name else outer)
+                text = "from " + source + " " + text
             lines.append("        " + text + ((" as " + alias) if alias else ""))
         lines.append("        return " + name)
     lines.append("    raise AttributeError('module ' + repr(__name__) + ' has no attribute ' + repr("
@@ -279,7 +290,7 @@ def _getattr_source(imports: LazyImports, parameter: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def lower_lazy_imports(body, imports: LazyImports, lift) -> tuple:
+def lower_lazy_imports(body, imports: LazyImports, lift, module_name: str, filename: str) -> tuple:
     """``body`` with the names of ``imports`` imported by their readers.
     ``lift`` turns the source of a function into its definition."""
     body = tuple(body)
@@ -302,7 +313,8 @@ def lower_lazy_imports(body, imports: LazyImports, lift) -> tuple:
     for statement in rewritten:
         if isinstance(statement, pa.FuncDef) and statement.name == "__getattr__" and statement.args:
             own = statement
-    reader = lift(_getattr_source(kept, own.args[0].name if own is not None else "name"))
+    reader = lift(_getattr_source(kept, own.args[0].name if own is not None else "name",
+                                  _package_parts(module_name, filename)))
     for statement in rewritten:
         if statement is own:
             # The module's own function answers every other name.
