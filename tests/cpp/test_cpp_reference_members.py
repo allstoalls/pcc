@@ -147,7 +147,6 @@ INVALID = [
     ('template<class T>struct B{int x;B():x(1){}};struct D{int f()const{return B<int>::x;}};int main(){D d;return d.f();}', 'cpp.nonstatic-member-without-object'),
 ]
 GAPS = [
-    ('template<class T>struct S{T&r;const T&c;T k;S(T&x):r(x),c(x),k(x){}T sum()const{r=r+1;return r+c+k;}};template<class T>struct P{const T&t;explicit P(const T&x);T g()const{return t;}};template<class T>P<T>::P(const T&x):t(x){}int main(){int n=4;S<int> s(n);P<int> p(n);return s.sum()-14+p.g()-5;}', 'cpp.unsupported.class-templates'),
     ('struct S{int&&r;S(int&&x):r(static_cast<int&&>(x)){}};int main(){int a=1;S s(static_cast<int&&>(a));s.r=3;return a-3;}', 'cpp.unsupported.references'),
     ('int g;struct S{int&r=g;};int main(){S s;return s.r;}', 'cpp.unsupported.default-member-initializers'),
 ]

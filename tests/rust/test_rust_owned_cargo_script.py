@@ -9,6 +9,7 @@ from pcc.frontends.rust.cargo_package_sources import RootArchivePin
 from pcc.frontends.rust.cargo_owned_script import ScriptStageError,run_locked_leaf_script
 from scripts.ci_orjson_source_frontier import (
     PACKAGE_STORE,UPSTREAM_REVISION,UPSTREAM_TREE,UPSTREAM_TAR_SHA256,load_inputs,
+    authenticated_package_sources,default_library_plan,
 )
 from tests.rust.test_rust_locked_cargo_build import _reg,_store
 
@@ -88,3 +89,55 @@ def test_native_api_authenticates_archive_before_rust_or_machine_code(tmp_path):
     with pytest.raises(ScriptStageError) as e:
         run_locked_leaf_script(store,pin,'primary',original_files=files)
     assert e.value.stage==('source authentication' if _native else 'selection')
+
+
+def test_locked_script_compilation_uses_its_actual_selected_package_features(tmp_path):
+    source = '''
+fn main() {
+    #[cfg(feature = "default")] if true { println!("cargo:rustc-cfg=default_feature"); }
+    #[cfg(feature = "selected")] if true { println!("cargo:rustc-cfg=selected_feature"); }
+    #[cfg(feature = "inactive")] if true { println!("cargo:rustc-cfg=inactive_feature"); }
+    #[cfg(not(feature = "inactive"))] if true { println!("cargo:rustc-cfg=not_inactive_feature"); }
+}
+'''
+    store, pin, files = _store(tmp_path, "build='build.rs'\n[features]\ndefault=['selected']\nselected=[]\ninactive=[]\n",
+                               extra_root={'build.rs': _reg(source.encode())})
+    if not _native:
+        with pytest.raises(ScriptStageError, match="qualified static Linux"):
+            run_locked_leaf_script(store, pin, 'primary', original_files=files)
+        return
+    result = run_locked_leaf_script(store, pin, 'primary', original_files=files)
+    assert result.source_sha256 == hashlib.sha256(source.encode()).hexdigest()
+    assert result.package_namespace == 'target' and result.package_features == ('default', 'selected')
+    assert result.record()['package_features'] == ['default', 'selected']
+    assert result.returncode == 0 and result.stderr == b''
+    assert result.stdout == (b'cargo:rustc-cfg=default_feature\n'
+                             b'cargo:rustc-cfg=selected_feature\n'
+                             b'cargo:rustc-cfg=not_inactive_feature\n')
+
+def test_original_orjson_target_lexicon_leaf_passes_plan_bound_feature_predicates():
+    # The original pinned dependency needs cfg(feature="std") before its
+    # explicit alloc/std crate alias and generated host.rs handling.
+    _, originals = load_inputs()
+    closure = authenticated_package_sources(originals)
+    plan = default_library_plan(closure)
+    unit = next(unit for unit in plan.units
+                if unit.unit.label() == 'host/target-lexicon/compile-build-script')
+    package = closure.packages['target-lexicon']
+    assert unit.features == ('default',) and not unit.externs and not unit.prerequisites
+    assert unit.source_path == package.build_script == 'build.rs'
+    assert hashlib.sha256(package.files[unit.source_path]).hexdigest() == (
+        '678ba872ef2254e8901d6a00536f64d74d375d919f845113bd3ded709b6edb4a')
+    pin = RootArchivePin(UPSTREAM_REVISION, UPSTREAM_TREE, UPSTREAM_TAR_SHA256,
+                         'orjson-' + UPSTREAM_REVISION)
+    if not _native:
+        with pytest.raises(ScriptStageError, match="qualified static Linux"):
+            run_locked_leaf_script(PACKAGE_STORE, pin, 'target-lexicon',
+                                   namespace='host', original_files=originals)
+        return
+    # A new frontier, not a claim to compile/run the original dependency.
+    # The actual selected not(feature="std") branch still needs owned alloc.
+    with pytest.raises(ScriptStageError, match=r'build.rs: 14:14: external crate dependency loading') as caught:
+        run_locked_leaf_script(PACKAGE_STORE, pin, 'target-lexicon',
+                               namespace='host', original_files=originals)
+    assert caught.value.stage == 'owned Rust compilation'

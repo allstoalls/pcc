@@ -347,8 +347,8 @@ def expected_jobs(plan):
             and len(matrix) == len(DOMAINS) * len(LANES), "whole source plan is incomplete")
     jobs = {
         "Select exact-source validation obligations", "Reconcile every planned source-platform obligation",
-        "NumPy C/C++ host-PCC source frontier (not native pcc1)",
-        "orjson Rust/C host-PCC source frontier (not native pcc1)",
+        "NumPy stock source and generated inputs (not object or package qualification)",
+        "orjson Rust/C host-PCC source frontier (not native pcc1) - diagnostic only, not package qualification",
         "Validate one fixed-point owner and complete pytest selection",
         "macOS arm64 focused pcc0 native regressions", "macOS arm64 pcc0 float and class-doc regressions",
         "macOS arm64 pcc0 indexed-stage bridge gate", "Windows RSS publication with a held reader",

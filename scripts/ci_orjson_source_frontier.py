@@ -18,7 +18,9 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from scripts.ci_source_frontier_support import (
+    bounded_bytes,
     diagnostic_status,
+    input_path,
     load_source_lock,
     materialize_snapshot,
     run_ci,
@@ -139,6 +141,7 @@ def initial_report():
         "source_lock_sha256": LOCK_SHA256,
         "owner": "host-pcc0/owned-source-frontier; NOT native pcc1 or extension execution",
         "project_accepted": False,
+        "bounded_source_frontier": {"status": "UNRUN"},
         "complete_build_closure": False,
         "source_rewritten": False,
         "build_script_executed": False,
@@ -200,6 +203,88 @@ def initial_report():
             "reason": "retained prior reference is too old; no downgrade, provisioning or compiler invocation",
         },
     }
+
+
+def require_bounded_source_frontier(report, directory):
+    """Verify the exact implemented witness, not an incomplete package build.
+
+    A successful diagnostic run admits only the pinned, known Rust boundaries
+    below, or a genuinely advancing PASS. New diagnostics remain red. The C
+    object and authenticated package plan are required, not optional probes.
+    """
+    def require(condition, message):
+        if not condition:
+            raise ValueError(message)
+
+    require(report.get("terminal") is True and report.get("schema_version") == 2,
+            "incomplete source frontier receipt")
+    baseline = initial_report()
+    for key, value in baseline.items():
+        if value is False:
+            require(report.get(key) is False, "unexpected qualification claim: " + key)
+        if isinstance(value, dict) and value.get("status") == "UNRUN" and key not in {
+                "bounded_source_frontier", "source_integrity", "package_source_store", "locked_library_unit_plan"}:
+            require(report[key]["status"] == "UNRUN", "unexpected qualification stage: " + key)
+    require(set(report["five_gc"]["backends"]) == set(baseline["five_gc"]["backends"])
+            and all(row["status"] == "UNRUN" for row in report["five_gc"]["backends"].values()),
+            "unexpected extension lifecycle claim")
+    require(set(report["rust"]) == set(RUST_ROOTS)
+            and all(row["frontend_object"]["status"] == "UNRUN" for row in report["rust"].values()),
+            "unexpected Rust object claim")
+    lock, files = load_inputs()
+    integrity = report["source_integrity"]
+    require(report["project"] == lock["project"] and report["version"] == lock["version"]
+            and report["source_lock_sha256"] == LOCK_SHA256 and report["upstream_revision"] == UPSTREAM_REVISION
+            and report["inputs"] == lock["files"] and integrity == {
+                "status": "PASS", "scope": "identical before and after all attempted source stages",
+                "files": len(files), "bytes": sum(map(len, files.values())),
+            }, "pinned source integrity not established")
+    store, plan = report["package_source_store"], report["locked_library_unit_plan"]
+    require(store["status"] == "PASS" and store["scope"] == "all consumed archives identical before/after source stages"
+            and store["root_revision"] == UPSTREAM_REVISION and store["root_git_tree"] == UPSTREAM_TREE
+            and store["root"]["archive_sha256"] == UPSTREAM_TAR_SHA256
+            and len(store["registry"]) == 22
+            and store["cargo_lock_sha256"] == sha256(files["Cargo.lock"]), "authenticated package sources missing")
+    require(plan["status"] == "PASS" and plan["selection"] == {
+                "declared_build_host": TARGET, "explicit_target": TARGET, "profile": "release",
+                "command_kind": "library build", "dev_dependencies": False,
+            } and len(plan["units"]) == 26
+            and all(unit["status"] == "UNRUN" for unit in plan["units"])
+            and len(plan["direct_links_metadata_routes"]) == 1
+            and all(route["status"] == "UNRUN" and route["metadata_observed"] is False
+                    for route in plan["direct_links_metadata_routes"]), "locked library plan missing or falsely qualified")
+
+    known = {
+        ("src/lib.rs", "source_parse"): "src/lib.rs: 4:4: cfg_attr requires an actual source/options-bound CheckedRustSource configuration",
+        ("src/lib.rs", "public_frontend_admission"): "4:4: cfg_attr requires an actual source/options-bound CheckedRustSource configuration",
+        ("build.rs", "public_frontend_admission"): "5:25: unsupported Rust type 'pyo3_build_config'",
+    }
+    for source in RUST_ROOTS:
+        for phase in ("source_parse", "public_frontend_admission"):
+            row = report["rust"][source][phase]
+            require(row["status"] == "PASS" or (
+                (source, phase) in known and row["status"] == "UNSUPPORTED"
+                and row.get("exception") == "RustError" and row.get("diagnostic") == known[source, phase]
+            ), "unverified or new Rust diagnostic: " + source + " " + phase + ": " + str(row))
+
+    c_inputs = {name: files[name] for name in (C_UNIT, "include/yyjson/yyjson.h")}
+    verify_snapshot(directory / "source", c_inputs)
+    require(report["materialized_c_inputs"] == {name: sha256(data) for name, data in c_inputs.items()},
+            "materialized C source hash mismatch")
+    c = report["c_dependency"]
+    require(c["path"] == C_UNIT and all(c[phase]["status"] == "PASS" for phase in (
+        "preprocess", "source_parse", "frontend_object")), "required original C source witness not established")
+    pre = c["preprocess"]
+    require(pre["artifact"] == "yyjson.preprocessed.c"
+            and sha256(bounded_bytes(input_path(directory, pre["artifact"]), 8 * 1024 * 1024))
+            == pre["output_sha256"], "preprocessed C artifact hash mismatch")
+    from scripts.ci_orjson_c_object import MAX_OBJECT_BYTES, require_dependency_object
+    obj = c["frontend_object"]
+    require(obj["artifact"] == "yyjson.o" and obj["linked"] is False and obj["executed"] is False
+            and obj["owner"] == "host pcc0 public C evaluator, owned preprocessor/backend/direct object writer",
+            "invalid C object ownership claim")
+    witness = require_dependency_object(bounded_bytes(input_path(directory, obj["artifact"]), MAX_OBJECT_BYTES))
+    require(all(obj[key] == value for key, value in witness.items()), "C dependency ELF witness mismatch")
 
 
 def attempt(report, receipt, row, phase, operation, diagnostic_types):
@@ -386,12 +471,22 @@ def run_worker(directory):
             return 2
         report["package_source_store"]["scope"] = "all consumed archives identical before/after source stages"
     report["terminal"] = True
+    try:
+        require_bounded_source_frontier(report, directory)
+    except Exception as error:
+        report["bounded_source_frontier"] = {"status": "FAIL", "diagnostic": str(error)}
+        save(receipt, report)
+        return 1
+    report["bounded_source_frontier"] = {
+        "status": "PASS", "claim": "bounded source diagnostic acceptance only; NOT project acceptance",
+    }
     save(receipt, report)
-    return 1  # Later stages are UNRUN, never whole orjson acceptance.
+    return 0
 
 
 def main(argv=None):
-    return run_ci(ROOT, FIXTURE, Path(__file__).resolve(), initial_report, run_worker, argv)
+    return run_ci(ROOT, FIXTURE, Path(__file__).resolve(), initial_report, run_worker, argv,
+                  bounded_acceptance=require_bounded_source_frontier)
 
 
 if __name__ == "__main__":

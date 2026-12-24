@@ -178,28 +178,39 @@ def _names_type(parser, token, names):
 
 
 _SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",
-                         "default argument", "redeclaration", "array argument", "noexcept"))
+                         "default argument", "redeclaration", "array argument", "noexcept", "callback"))
 
 
 def _names_class(parser, index):
     """Whether the parameter that starts at `index` names a class."""
     from pcc.frontends.cpp.classes import is_class_type
+    symbol = _named_type(parser, index)
+    return symbol is not None and (symbol.kind == "class-template"
+                                   or symbol.kind == "type" and is_class_type(symbol.dtype))
+
+
+def _names_callback(parser, index):
+    """Whether the type that starts at `index` is an alias of a function or a pointer to one."""
+    symbol = _named_type(parser, index)
+    return symbol is not None and symbol.kind == "type" and contains_function(symbol.dtype)
+
+
+def _named_type(parser, index):
+    """The type or class template that the declaration at `index` starts with, unless it is a template parameter."""
     from pcc.frontends.cpp.parser import _KEYWORDS
     tokens = parser.cursor.tokens
     while tokens[index].value == "const":
         index += 1
     token = tokens[index]
     if token.value in _KEYWORDS or token.kind != "ID" and token.value not in (":", "::"):
-        return False
+        return None
     if token.kind == "ID":
         first = parser.scope.lookup(token.value)
         if first is not None and first.kind in ("template-type", "template-value"):
-            return False
+            return None
     with parser.cursor.tentative():
         parser.cursor.position = index
-        symbol = parser._type_symbol()
-    return symbol is not None and (symbol.kind == "class-template"
-                                   or symbol.kind == "type" and is_class_type(symbol.dtype))
+        return parser._type_symbol()
 
 
 def _type_end(tokens, index):
@@ -235,6 +246,11 @@ def _signature_ahead(parser, parameters):
     specifiers, depth, opening, closed = set(), 0, None, False
     if class_result_ahead(parser, index):
         specifiers.update(("class value", "class result"))
+    result = index
+    while tokens[result].value in ("static", "inline", "constexpr"):
+        result += 1
+    if _names_callback(parser, result):
+        specifiers.add("callback")
     list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
@@ -288,10 +304,15 @@ def _signature_ahead(parser, parameters):
         if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
                 names_alias(parser, tokens[index]) or retained_type_ahead(parser, index, parameters)):
             specifiers.add("typename")
-        if depth == 1 and not closed and value in ("(", ",") and _names_class(parser, index + 1):
-            specifiers.add("class value")
-            if not _type_end(tokens, index + 1).value in ("&", "&&", "*"):
-                specifiers.add("class object")
+        if depth == 1 and not closed and value in ("(", ","):
+            if _names_class(parser, index + 1):
+                specifiers.add("class value")
+                if not _type_end(tokens, index + 1).value in ("&", "&&", "*"):
+                    specifiers.add("class object")
+            elif _names_callback(parser, index + 1):
+                specifiers.add("callback")
+        if depth > 1 and value == "(" and tokens[index + 1].value == "*" and not closed:
+            specifiers.add("callback")
         index += 1
     if (opening is None or "[" in specifiers or "operator" not in specifiers and (
             tokens[opening - 1].kind != "ID" or tokens[opening - 2].value in (":", "::"))):
