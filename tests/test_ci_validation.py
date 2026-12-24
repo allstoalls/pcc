@@ -345,6 +345,47 @@ def test_dependent_call_reference_migration_preserves_original_rows(mutation):
         _assert_dependent_call_reference_migration(programs, execution, registry)
 
 
+def test_template_local_pointer_reference_gap_ledger_registers_only_real_rows(monkeypatch, tmp_path):
+    import runpy
+    from tests.cpp import test_cpp_template_local_pointers as ledger
+
+    module = "tests/cpp/test_cpp_template_local_pointer_execution.py"
+    gap_name = "test_remaining_template_local_pointer_gaps_are_cpp17_valid"
+    paired_name = "test_template_local_pointer_originals_match_cpp17"
+    registry = json.loads(run.REFERENCES.read_text())["functions"]
+    assert classify(module, gap_name, True, registry) == "reference"
+    assert classify(module, paired_name, True, registry) == "reference"
+    monkeypatch.setattr(ledger, "GAPS", ())
+    empty = runpy.run_path(str(ROOT / module))
+    assert gap_name not in empty
+    paired = {mark.name: mark for mark in empty[paired_name].pytestmark}
+    assert paired["parametrize"].args == ("name,units", ledger.PROGRAMS)
+    assert {"function-template-pointer-local", "function-template-cv-local", "volatile-local",
+            "reference-local", "array-local", "dependent-class-local", "callback-local"} <= set(dict(ledger.PROGRAMS))
+
+    # Adding a real gap must still register all rows and actually require a
+    # successful reference verdict; do not turn a nonempty ledger into a skip.
+    gaps = (("valid", "int accepted;", "test.gap"),
+            ("invalid", "int rejected = ;", "test.gap"))
+    monkeypatch.setattr(ledger, "GAPS", gaps)
+    check = runpy.run_path(str(ROOT / module))[gap_name]
+    marks = {mark.name: mark for mark in check.pytestmark}
+    assert "integration" in marks
+    assert marks["parametrize"].args == ("name,source,code", gaps)
+    assert marks["parametrize"].kwargs["ids"] == ["valid", "invalid"]
+    observed = []
+
+    def reference(directory, name, source):
+        observed.append((directory, name, source))
+        return SimpleNamespace(returncode=int(name == "invalid"), stderr="reference diagnostic")
+
+    monkeypatch.setitem(check.__globals__, "syntax_reference", reference)
+    check(*gaps[0], tmp_path)
+    with pytest.raises(AssertionError, match="reference diagnostic"):
+        check(*gaps[1], tmp_path)
+    assert observed == [(tmp_path, name, source) for name, source, _ in gaps]
+
+
 def row(module, index, *, group=(), selected=True, lane="ordinary"):
     return {"file": module, "canonical_nodeid": f"{module}::test_{index}", "nodeid": f"{module}::test_{index}",
             "function": f"test_{index}", "groups": list(group), "gates": [], "reference_activity": "fixture",
