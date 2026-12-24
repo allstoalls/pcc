@@ -123,17 +123,14 @@ INVALID = (
     ('struct A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } template <class T> int f(long *x) { return 2; } int g(long *p) { return f<A>(p); }', 'cpp.unsupported.template-ordering'),
     ('class A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.member-access'),
     ('struct A { typedef long type; }; template <class T> int f(T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.unsupported.dependent-lookup'),
-    ('struct A { typedef long type; }; template <class T> struct S { T::type *p; }; int g() { S<A> s; return 1; }', 'cpp.unsupported.dependent-lookup'),
+    ('struct A { typedef long type; }; template <class T> struct S { T::type *p; }; int g() { S<A> s; return 1; }', 'cpp.typename-required'),
     ('struct A { }; template <class T> struct S { typename T::type *p; }; int g() { S<A> s; return 1; }', 'cpp.no-member'),
     ('struct A { typedef long &type; }; template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.invalid-reference-type'),
     ('template <class T> struct buf { T *p; }; template <class T> int f(buf<T> *b) { return 1; } int g(buf<int> *b) { return f<long>(b); }', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('struct A { typedef long type; }; template <class T> struct S { typename T::type f(typename T::type x) { return x; } }; int g() { S<A> s; return s.f(2); }', 'cpp.unsupported.class-templates'),
-    ('struct A { struct In { int n; }; }; template <class T> struct S { typename T::In value; }; int g() { S<A> s; s.value.n = 3; return s.value.n; }', 'cpp.unsupported.class-templates'),
     ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; }', 'cpp.unsupported.class-templates'),
     ('struct A { struct B { typedef int type; }; }; template <class T> int f(typename T::B::type *x) { return *x; } int g(int *p) { return f<A>(p); }', 'cpp.unsupported.templates'),
-    ('template <class T> struct buf { T *p; }; template <class T> int f(buf<T> b) { return 1; } int g() { buf<int> b; return f(b); }', 'cpp.unsupported.class-value-abi'),
 )
 
 

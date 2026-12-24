@@ -237,6 +237,6 @@ def test_cpp_pointer_mangled_exports_match_explicit_gpp17_assembly(tmp_path, mon
         return {symbol.name for symbol in parse_relocatable(data).symbols
                 if symbol.binding == 1 and symbol.section_index and symbol.name.startswith("_Z")}
 
-    reference_exports = set(re.findall(r"^\s*\.globl\s+(_Z\w+)", output.read_text(), re.MULTILINE))
+    reference_exports = set(re.findall(r"^\s*\.globl\s+_?(_Z\w+)", output.read_text(), re.MULTILINE))
     assert reference_exports
     assert exports(owned.objects[0]) == reference_exports

@@ -41,6 +41,33 @@ def test_partial_cfg_never_guesses_unobserved_flags_even_under_not_or_short_circ
         compile_rust(s,edition=2024,cfg=TargetPlatformFacts(),target_triple=GNU)
 
 
+@pytest.mark.parametrize('features,expected', [
+    (('selected',), {'present'}), ((), {'absent'}),
+])
+def test_explicit_package_features_choose_membership_without_a_complete_cfg(features, expected):
+    source = ('#[cfg(feature="selected")] pub fn present()->u64{42} '
+              '#[cfg(not(feature="selected"))] pub fn absent()->u64{7}')
+    facts = TargetPlatformFacts(package_features=features)
+    assert set(compile_rust(source, cfg=facts, target_triple=GNU).symbols) == expected
+
+
+@pytest.mark.parametrize('predicate', [
+    'test', 'debug_assertions', 'panic="abort"', 'target_feature="avx512f"',
+    'target_pointer_width="64"', 'feature', 'unknown',
+    'any(feature="selected",unknown)', 'not(unknown)',
+])
+def test_package_feature_selection_does_not_guess_any_other_flag(predicate):
+    source = '#[cfg('+predicate+')] pub fn f()->u64{7}'
+    with pytest.raises(RustError, match='partial package-feature context'):
+        compile_rust(source, cfg=TargetPlatformFacts(package_features=('selected',)), target_triple=GNU)
+
+
+@pytest.mark.parametrize('bad', [['selected'], ('',), ('selected','selected'), (1,)])
+def test_partial_package_features_require_a_distinct_immutable_explicit_set(bad):
+    with pytest.raises(RustError, match='package_features'):
+        TargetPlatformFacts(package_features=bad)
+
+
 def test_explicit_complete_cfg_retains_ordinary_closed_world_behavior():
     s='#[cfg(not(feature="off"))] pub fn answer()->u64{42}'
     assert 'answer' in compile_rust(s,cfg=CfgOptions()).symbols

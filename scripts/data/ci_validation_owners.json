@@ -614,6 +614,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_callback_template_signatures.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deleters-and-steps]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_chrono_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[durations-points-and-clocks]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1161,6 +1168,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_constant_calls.py::test_programs_run_natively_with_owned_compile_assemble_and_link[explicit-specializations-define-inline-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_namespace_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[values-before-dynamic-initialization]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -1728,6 +1742,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_dependent_template_bases.py::test_programs_run_natively_with_owned_compile_assemble_and_link[virtual-function-of-a-dependent-base]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dependent_value_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[ranges-constants-and-defaults]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4982,6 +5003,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constexpr-constructors-at-run-time]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lists-and-delegation]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6257,6 +6285,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_rvalue_references.py::test_programs_run_natively_with_owned_compile_assemble_and_link[trivially-copied-class]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_scalar_list_initialization.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lists]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

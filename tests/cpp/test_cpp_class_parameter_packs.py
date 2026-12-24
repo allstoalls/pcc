@@ -197,7 +197,7 @@ GAPS = (
     ('struct O { template<class... A> struct In { static constexpr int n = sizeof...(A); }; }; int main() { return O::In<int>::n; }', 'cpp.unsupported.variadic-templates'),
     ('template<class... T> struct L {}; template<class T, class U> struct S; template<class... A, class... B> struct S<L<A...>, L<B...>>; int main() { return 0; }', 'cpp.unsupported.variadic-templates'),
     ('template<class T> struct D; template<class... A> struct D<int(A..., ...)> { static constexpr int n = 1; }; int main() { return D<int(int, ...)>::n; }', 'cpp.unsupported.variadic-functions'),
-    ('template<class... T> struct S { int m(); }; template<class... T> int S<T...>::m() { return sizeof...(T); } int main() { return S<int, char>().m(); }', 'cpp.unsupported.template-id-declarators'),
+    ('template<class... T> struct S { int m(); }; template<class... T> int S<T...>::m() { return sizeof...(T); } int main() { return S<int, char>().m(); }', 'cpp.unsupported.class-templates'),
 )
 HEAD = '''
 #include <utility>

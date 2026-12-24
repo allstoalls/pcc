@@ -9,6 +9,8 @@ features are outside-source --cfg inputs. Two configuration owners exist:
 * `OwnedRustConfiguration`, built by PCC from an explicit `CfgOptions`
   (rustc's --cfg, --test, -C debug-assertions and -C panic) and PCC's own
   explicitly selected record of each admitted target's built-in cfg set.
+  Its narrower TargetPlatformFacts form adds a closed unit's package feature
+  set only when explicitly supplied; all other configuration remains unknown.
   No host tool is asked;
   an unrecorded target, an unset option-dependent name and an unstable cfg
   are explicit errors, never guesses.
@@ -148,12 +150,23 @@ class CfgOptions:
 
 @dataclass(frozen=True)
 class TargetPlatformFacts:
-    """Only the invariant architecture, OS and byte order of an explicit target.
+    """Partial target/compile-unit facts, without a toolchain cfg snapshot.
 
-    Unlike CfgOptions this is an open world: a flag not provided by the
-    target (including features, profile and arbitrary --cfg) is unknown, not
-    evidence that its value is false. No toolchain-specific cfg snapshot.
+    Invariant architecture, OS and byte order are known. An optional closed
+    package feature set describes only one explicitly selected compilation
+    unit (before build-script output). None means its features are unknown;
+    an empty tuple means the unit selects none. Profile, CPU features and
+    arbitrary --cfg are still unknown, not evidence of absence.
     """
+
+    package_features: tuple[str, ...] | None = None
+
+    def __post_init__(self):
+        features = self.package_features
+        if features is not None and (type(features) is not tuple or
+                not all(type(name) is str and name for name in features) or
+                len(set(features)) != len(features)):
+            raise RustError('package_features must be a tuple of distinct nonempty feature names or None')
 
 
 _PLATFORM_KEYS = frozenset({'target_arch', 'target_os', 'target_endian'})
@@ -177,7 +190,8 @@ class OwnedRustConfiguration:
     def entries(self):
         options = self.options
         if type(options) is TargetPlatformFacts:
-            return frozenset(pair for pair in TARGET_CFG[self.target_triple] if pair[0] in _PLATFORM_KEYS)
+            platform = frozenset(pair for pair in TARGET_CFG[self.target_triple] if pair[0] in _PLATFORM_KEYS)
+            return platform | frozenset(('feature', name) for name in (options.package_features or ()))
         targets = _TARGET_CFG_PROFILES[options.target_cfg_profile]
         entries = set(targets[self.target_triple]) | set(options.entries())
         if options.test:
@@ -213,7 +227,13 @@ class OwnedRustConfiguration:
                 raise item.token.error(f'cfg({item.name}(..)) is experimental (rustc E0658)')
             raise item.token.error(f'invalid cfg predicate {item.name!r} (rustc E0537)')
         if type(self.options) is TargetPlatformFacts:
-            if item.form != 'value' or item.name not in _PLATFORM_KEYS:
+            known = _PLATFORM_KEYS
+            if self.options.package_features is not None:
+                known = known | {'feature'}
+            if item.form != 'value' or item.name not in known:
+                if self.options.package_features is not None:
+                    raise item.token.error(f'unsupported cfg {item.name!r} in a partial package-feature context; '
+                                           'profile, CPU feature and custom flags are unknown')
                 raise item.token.error(f'unsupported cfg {item.name!r} in a target-platform-only context; '
                                        'package, profile, CPU feature and custom flags are unknown')
             return (item.name, item.value) in self.entries

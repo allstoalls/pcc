@@ -660,6 +660,7 @@ def test_cpp_tinyxml2_upstream_tests_explicit_cpp17_reference_oracle(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "win32"))  # where the project watchdog runs
 def test_cpp_tinyxml2_upstream_tests_explicit_host_pcc_project(tmp_path):
     # Unchanged tinyxml2.cpp + xmltest.cpp and resources. A compiler diagnostic
     # is a failing project attempt, not an expected/xfail feature-frontier pass.
