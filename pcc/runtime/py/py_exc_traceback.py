@@ -155,6 +155,8 @@ pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void
 py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
 py_frame_top = extern("py_frame_top", (), c_ptr)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+py_module_namespace_of_file = extern("py_module_namespace_of_file", (c_ptr,), c_ptr)
 
 
 def _type_of(obj) -> int:
@@ -1216,10 +1218,20 @@ def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, caret
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
-    store_ptr(value, 0, py_dict_new())
+    # The record has no module: the namespace is the one of the file.
+    namespace = py_module_namespace_of_file(filename)
+    if ptr_is_null(namespace) == 0:
+        py_incref(namespace)
+        store_ptr(value, 0, namespace)
+    else:
+        store_ptr(value, 0, py_dict_new())
     if _tb_set_value(slots, _TB_FRAME, cstr("f_globals")) != 0:
         return -1
-    store_ptr(value, 0, py_dict_new())
+    if ptr_is_null(namespace) == 0 and strcmp(_tb_cstr_or(func_name, cstr("<module>")), cstr("<module>")) == 0:
+        py_incref(namespace)
+        store_ptr(value, 0, namespace)
+    else:
+        store_ptr(value, 0, py_dict_new())
     if _tb_set_value(slots, _TB_FRAME, cstr("f_locals")) != 0:
         return -1
     pcc_gc_store_root(value, global_load_ptr("py_None"))
