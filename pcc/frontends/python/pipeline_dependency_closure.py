@@ -2580,13 +2580,43 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 _UNLINKED_PROVIDER_EDGES = {
     "base64": ("getopt", "io", "sys"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
+    "gzip": ("argparse",),  # its command line
+    "importlib": ("builtins",),  # import_module of a computed name
+    "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
-    "weakref": ("atexit", "copy"),  # finalize; copy.deepcopy of a weak dictionary
+    "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
+    "tarfile": ("argparse",),  # its command line
+    "weakref": ("atexit", "copy"),
+    "zipapp": ("argparse",),  # its command line
+    "zipfile": ("argparse",),  # its command line
 }
+
+# (library module, a name that a program writes to reach the import, the module
+# imported): these edges of the table above come back when it does. A name
+# with a dot must be read from the module or imported from it; another counts
+# wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
+_NAMED_PROVIDER_EDGES = (
+    ("gzip", ".main", "argparse"),
+    ("importlib", "import_module", "builtins"),
+    ("shutil", "make_archive", "tarfile"),
+    ("shutil", "make_archive", "zipfile"),
+    ("shutil", "unpack_archive", "tarfile"),
+    ("shutil", "unpack_archive", "zipfile"),
+    ("shutil", "get_archive_formats", "tarfile"),
+    ("shutil", "get_unpack_formats", "tarfile"),
+    ("shutil", "register_unpack_format", "tarfile"),
+    ("shutil", "unregister_archive_format", "tarfile"),
+    ("shutil", "unregister_unpack_format", "tarfile"),
+    ("tarfile", ".main", "argparse"),
+    ("weakref", "finalize", "atexit"),
+    ("weakref", "__deepcopy__", "copy"),
+    ("zipapp", ".main", "argparse"),
+    ("zipfile", ".main", "argparse"),
+)
 
 
 def _linked_provider_edges(module_name, names):
@@ -2597,15 +2627,44 @@ def _linked_provider_edges(module_name, names):
 
 
 def _named_provider_edges(module_name, source):
-    """The modules that a use of weakref in ``source`` adds: whoever calls
-    copy.deepcopy links copy already."""
     found = []
-    if module_name not in ("weakref", "_weakref") and "weakref" in source and "weakref" in source.replace("__weakref__", ""):
-        if "finalize" in source:
-            found.append("atexit")
-        if "__deepcopy__" in source:
-            found.append("copy")
+    for provider, name, target in _NAMED_PROVIDER_EDGES:
+        # __weakref__ in __slots__ is not a use of the module.
+        if (module_name == provider or module_name.endswith("_" + provider)
+                or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
+                or provider not in source.replace("__weakref__", "")):
+            continue
+        if _reads_module_member(source, provider, name[1:]) if name[0] == "." else _has_word(source, name):
+            found.append(target)
     return found
+
+
+def _reads_module_member(source, module, name):
+    if _has_word(source, module + "." + name):
+        return True
+    if "import " + module + " as " in source and _has_word(source, "." + name):
+        return True
+    start = source.find("from " + module + " import ")
+    while start >= 0:
+        opening = start + len("from " + module + " import ")
+        closing = source.find(")" if source.startswith("(", opening) else "\n", opening)
+        names = source[opening:closing if closing >= 0 else len(source)]
+        if _has_word(names, name) or names.startswith("*"):
+            return True
+        start = source.find("from " + module + " import ", opening)
+    return False
+
+
+def _has_word(text, word):
+    """Whether ``text`` has ``word`` where no longer name continues it."""
+    at = text.find(word)
+    while at >= 0:
+        end = at + len(word)
+        if ((at == 0 or not (text[at - 1].isalnum() or text[at - 1] == "_") or word[0] == ".")
+                and (end == len(text) or not (text[end].isalnum() or text[end] == "_"))):
+            return True
+        at = text.find(word, end)
+    return False
 
 
 def _library_source(module_name):

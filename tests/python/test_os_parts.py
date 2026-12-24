@@ -46,7 +46,7 @@ def _held(source, tmp_path, target="arm64-apple-darwin"):
     ("from os import (path,\n    fwalk as walk,  # by descriptor\n)\n", {"_os_fwalk"}),
     ("from os import getcwd, P_NOWAITO\n", {"_posix_programs", "_os_programs"}),
     ("import posix\nprint(posix.sysconf('SC_ARG_MAX'))\n", {"_posix_system"}),
-    ("import shutil\nprint(shutil.os.EX_OK)\n", {"_posix_programs"}),
+    ("import shutil\nprint(shutil.os.EX_OK)\n", {"_posix_programs", "_posix_system", "pwd"}),
     ("import os\nif hasattr(os, 'getpgid'):\n    print(getattr(os, \"spawnlp\", None))\n",
      {"_posix_system", "_posix_programs", "_os_programs"}),
     ("import os\nPaths = list[os.PathLike[str]]\n", {"_os_generic"}),

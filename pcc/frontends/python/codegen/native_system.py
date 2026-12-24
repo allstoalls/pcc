@@ -435,53 +435,6 @@ class NativeSystemLoweringMixin:
         self.builder.position_at_end(ok_bb)
         return True
 
-    def _emit_native_shutil_call(self, expr: Call) -> Optional[ir.Value]:
-        attr = expr.func
-        assert isinstance(attr, Attr)
-        if (
-            not isinstance(attr.obj, Name)
-            or self._native_builtin_module_for_name(attr.obj.ident) != "shutil"
-        ):
-            return None
-        if attr.name == "rmtree" and 1 <= len(expr.args) <= 2:
-            ignore_errors = ir.Constant(_I32, 0)
-            if len(expr.args) == 2:
-                if expr.kwargs:
-                    return None
-                raw = self._emit_expr(expr.args[1])
-                ignore_errors = self.builder.zext(
-                    self._truthy(raw, expr.args[1].ty),
-                    _I32,
-                    name=self._fresh("shutil.rmtree.ignore_errors"),
-                )
-            elif expr.kwargs:
-                if len(expr.kwargs) != 1 or expr.kwargs[0][0] != "ignore_errors":
-                    return None
-                value_expr = expr.kwargs[0][1]
-                raw = self._emit_expr(value_expr)
-                ignore_errors = self.builder.zext(
-                    self._truthy(raw, value_expr.ty),
-                    _I32,
-                    name=self._fresh("shutil.rmtree.ignore_errors"),
-                )
-            result = self.builder.call(
-                self.runtime["py_shutil_rmtree"],
-                [self._emit_as_object(expr.args[0]), ignore_errors],
-                name=self._fresh("shutil.rmtree"),
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            self._note_never_gc_object(result)  # None
-            return result
-        if attr.name != "which" or len(expr.args) != 1:
-            return None
-        # which(cmd, mode=F_OK | X_OK, path=None): only ``path=`` is native;
-        # a missing path is None, which searches $PATH.
-        if any(key != "path" for key, _value in expr.kwargs):
-            return None
-        return self._emit_native_bound_runtime_call(
-            expr, "py_shutil_which_path", ("cmd", "path"), "shutil.which",
-        )
-
     def _emit_native_bound_runtime_call(self, expr: Call, runtime_name: str, params, label: str):
         """Call ``runtime_name`` on ``expr``'s arguments bound to ``params``,
         positional-or-keyword parameter names in order; one not passed is

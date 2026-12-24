@@ -250,7 +250,7 @@ def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
     assert {"builtins", "_pcc_eval"} <= set(closure[1])
 
 
-@pytest.mark.parametrize("module", ("io", "json", "operator", "os", "pathlib", "re", "zipfile"))
+@pytest.mark.parametrize("module", ("gzip", "io", "json", "operator", "os", "pathlib", "re", "shutil", "tarfile", "zipfile"))
 def test_library_modules_do_not_bring_the_compiler_for_a_builtin(tmp_path, module):
     """These modules name ``builtins`` for ``open`` or ``abs`` alone. The
     provider of that module holds eval(), and with it pcc's whole parser."""

@@ -20,9 +20,9 @@ _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "_weakrefset", "base64", "bz2", "codecs", "colorsys", "getopt", "graphlib", "gzip", "hmac", "io", "locale", "lzma", "nturl2path", "optparse",
-    "pty", "quopri", "reprlib", "sched", "secrets", "stat", "tty", "weakref",
+    "pty", "quopri", "reprlib", "sched", "secrets", "shutil", "stat", "tarfile", "tty", "weakref", "zipapp",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py"))) + tuple(sorted(
-    path.relative_to(_STDLIB).with_suffix("").as_posix() for path in (_STDLIB / "compression").rglob("*.py")))
+    path.relative_to(_STDLIB).with_suffix("").as_posix() for path in (*(_STDLIB / "compression").rglob("*.py"), *(_STDLIB / "zipfile").rglob("*.py"))))
 
 _PROGRAMS = {
     "random": r'''
@@ -198,7 +198,8 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
-              "zstd_module", "buffer_exporters"):
+              "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
+              "zipapp_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("file_control", "terminal_control", "posix_subprocess"):

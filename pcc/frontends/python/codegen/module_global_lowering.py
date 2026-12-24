@@ -328,7 +328,6 @@ class ModuleGlobalLoweringMixin:
                         "subprocess",
                         "tempfile",
                         "fileinput",
-                        "shutil",
                         "shlex",
                         "math",
                         "codecs",
