@@ -57,6 +57,17 @@ def test_a_call_that_needs_the_frame_is_refused(target, shape):
         emit_owned_object(str(countdown(target, 3, **shape)), target)
 
 
+@pytest.mark.parametrize("target", TARGETS)
+def test_the_name_of_the_callee_does_not_matter(target):
+    module = ir.Module(name="names")
+    module.triple = target
+    callee = ir.Function(module, ir.FunctionType(I64, [I64]), "user_continuation_of_step")
+    caller = ir.Function(module, ir.FunctionType(I64, [I64]), "caller")
+    builder = ir.IRBuilder(caller.append_basic_block("entry"))
+    builder.ret_tail_call(callee, [builder.add(caller.args[0], ir.Constant(I64, 1))])
+    assert emit_owned_object(str(module), target)
+
+
 def test_the_requirement_is_part_of_the_text():
     assert "musttail call i64" in str(countdown(DARWIN, 3))
 
