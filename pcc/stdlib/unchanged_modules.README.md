@@ -320,6 +320,11 @@ that imports it.
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
 | `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |
+| `Lib/curses/__init__.py` | 3470 | `4e236c4f25a5eab3d9e5b277dfa817cb2e67f1f093f3b24d4c70e255d5f0358c` |
+| `Lib/curses/ascii.py` | 2543 | `780dd8bbaf0ee7e832f164c1772953e694a9cd1031d1ab1471af65344d3645e6` |
+| `Lib/curses/has_key.py` | 5644 | `008211a5f708abb0d48311bc17942cba51b9655a94495ba99962f82d5c116eb6` |
+| `Lib/curses/panel.py` | 87 | `13ef404a30da1825a612ca3e453db88c305d45deef4441c4c9e2ef7ee0ef50c7` |
+| `Lib/curses/textpad.py` | 9337 | `a62185f0041a70132426f7d1a2660c1d1b76da2f314d644b310697182d06d343` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).

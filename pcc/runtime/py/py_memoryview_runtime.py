@@ -65,6 +65,7 @@ from pcc.unsafe import (
     global_load_ptr,
     global_store_ptr,
     i64_to_float,
+    int_to_ptr,
     is_tagged_int,
     load_f64,
     load_i8,
@@ -80,6 +81,7 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     stack_alloc,
     store_f32,
     store_f64,
@@ -166,6 +168,10 @@ _EXC_BUFFER_ERROR = 62
 _MAX_NDIM = 64
 _MAX_SSIZE = 9223372036854775807
 _WORD = 8
+# The object holds a format of up to seven characters. This bit, in the byte
+# after them, marks the address of a longer one.
+_FORMAT_BYTES = 7
+_LONG_FORMAT = 1 << 56
 
 # Format characters, by code point.
 _F_BOOL = 63         # ?
@@ -282,8 +288,16 @@ def _itemsize(view) -> int:
 
 
 def _format(view):
-    """The view's format string, a pointer into the object."""
+    """The view's format string: in the object, or a longer one's address
+    below the byte that then is not 0."""
+    if load_i8(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET + _FORMAT_BYTES) != 0:
+        return int_to_ptr(load_i64(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET) & (_LONG_FORMAT - 1))
     return ptr_add(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET)
+
+
+@c_abi_export("py_memoryview_format")
+def py_memoryview_format(view):
+    return _format(view)
 
 
 def _readonly(view) -> int:
@@ -324,10 +338,13 @@ def _new(base, ndim: int, itemsize: int, text, readonly: int):
     store_i32(view, PYMEMORYVIEWOBJECT_READONLY_OFFSET, readonly)
     store_i32(view, PYMEMORYVIEWOBJECT_NDIM_OFFSET, ndim)
     store_i64(view, PYMEMORYVIEWOBJECT_HASH_OFFSET, -1)
-    index: int = 0
-    while load_i8(text, index) != 0 and index < 7:
-        store_i8(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET + index, load_i8(text, index))
-        index = index + 1
+    if strlen(text) > _FORMAT_BYTES:
+        store_i64(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET, ptr_to_int(text) | _LONG_FORMAT)
+    else:
+        index: int = 0
+        while load_i8(text, index) != 0:
+            store_i8(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET + index, load_i8(text, index))
+            index = index + 1
     pcc_gc_store_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET), base)
     if _tag(base) == PY_TYPE_BYTEARRAY:
         py_bytearray_view_export(base, 1)
@@ -424,12 +441,27 @@ def py_memoryview_over_memory(owner, address, size: int, readonly: int):
     nor bytearray, keeps in place while the view holds it; NEW.
 
     ``.obj`` is the ``__pcc_exporter__`` of an owner that has one."""
-    view = _new(owner, 1, 1, cstr("B"), readonly)
+    shape = stack_alloc(8)
+    store_i64(shape, 0, size)
+    return py_memoryview_over_items(owner, address, cstr("B"), 1, readonly, 1, shape)
+
+
+@c_abi_export("py_memoryview_over_items")
+def py_memoryview_over_items(owner, address, text, itemsize: int, readonly: int, ndim: int, shape):
+    """The same for items in C order; ``shape`` has ``ndim`` words. The owner
+    also keeps the format ``text``."""
+    view = _new(owner, ndim, itemsize, text, readonly)
     if ptr_is_null(view) != 0:
         return null()
+    size: int = itemsize
+    dim: int = ndim - 1
+    while dim >= 0:
+        length: int = load_i64(shape, dim * _WORD)
+        store_i64(_shape(view), dim * _WORD, length)
+        store_i64(_strides(view), dim * _WORD, size)
+        size = size * length
+        dim = dim - 1
     store_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET, size)
-    store_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET, size)
-    store_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET + _WORD, 1)
     store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, address)
     return view
 
@@ -749,6 +781,20 @@ def _bare(text):
     return text
 
 
+def _item_code(text) -> int:
+    """The format character of ``text`` after any byte order."""
+    code: int = load_i8(text, 0)
+    if code == _F_NATIVE or code == 60 or code == 61 or code == 62 or code == 33:  # @ < = > !
+        return load_i8(text, 1)
+    return code
+
+
+def _is_compound(code: int) -> int:
+    """Whether no single item starts with ``code``: a byte order, a shape, or
+    the format of a pointer, a structure or a function."""
+    return 1 if code < 63 or code == 84 or code == 88 else 0
+
+
 def _format_size(text) -> int:
     """The item size of a native single-item format with an optional '@'; 0
     for any other text."""
@@ -863,16 +909,29 @@ def _load_real(data, code: int) -> float:
 
 
 def _unsupported(text):
-    message = stack_alloc(80)
-    at: int = _append(message, 0, cstr("memoryview: format "))
-    at = _append(message, at, text)
-    _append(message, at, cstr(" not supported"))
-    return _raise(_EXC_NOT_IMPLEMENTED, message)
+    message = malloc(strlen(text) + 48)
+    if ptr_is_null(message) != 0:
+        return _raise(_EXC_MEMORY_ERROR, cstr("memoryview: out of memory"))
+    if _is_compound(_code(text)) != 0:
+        _append(message, _append(message, 0, cstr("memoryview: unsupported format ")), text)
+    else:
+        at: int = _append(message, 0, cstr("memoryview: format "))
+        at = _append(message, at, text)
+        _append(message, at, cstr(" not supported"))
+    _raise(_EXC_NOT_IMPLEMENTED, message)
+    free(message)
+    return null()
 
 
 def _unpack(text, itemsize: int, data):
     """memoryobject.c unpack_single: the element at ``data``, NEW."""
     code: int = _code(text)
+    if _is_compound(code) != 0:
+        return _unsupported(text)
+    return _unpack_code(code, text, itemsize, data)
+
+
+def _unpack_code(code: int, text, itemsize: int, data):
     if code == _F_UBYTE:
         return tag_int(load_i8(data, 0) & 255)
     if code == _F_CHAR:
@@ -1013,6 +1072,9 @@ def _pack(text, itemsize: int, value, out) -> int:
     """memoryobject.c pack_single into the 16-byte buffer ``out``; -1 with
     the exception set. Conversion may run user code."""
     code: int = _code(text)
+    if _is_compound(code) != 0:
+        _unsupported(text)
+        return -1
     if code == _F_CHAR:
         held = value
         if _tag(value) != PY_TYPE_BYTES:
@@ -1426,7 +1488,7 @@ def py_memoryview_setitem(view, key, value) -> int:
 
 def _bitwise_comparable(text) -> int:
     """Formats whose equal elements have equal bytes, and only those."""
-    code: int = _code(text)
+    code: int = _item_code(text)
     if (code == _F_DOUBLE or code == _F_FLOAT or code == _F_HALF or code == _F_COMPLEX
             or code == _F_BOOL):
         return 0
@@ -1451,10 +1513,12 @@ def _equal_elements(left, right, left_data, right_data, bitwise: int) -> int:
     itemsize: int = load_i64(left, _REC_ITEMSIZE)
     if bitwise != 0:
         return _same_bytes(left_data, right_data, itemsize)
-    first = _unpack(load_ptr(left, _REC_FORMAT), itemsize, left_data)
+    text = load_ptr(left, _REC_FORMAT)
+    first = _unpack_code(_item_code(text), text, itemsize, left_data)
     if ptr_is_null(first) != 0:
         return -1
-    second = _unpack(load_ptr(right, _REC_FORMAT), load_i64(right, _REC_ITEMSIZE), right_data)
+    text = load_ptr(right, _REC_FORMAT)
+    second = _unpack_code(_item_code(text), text, load_i64(right, _REC_ITEMSIZE), right_data)
     if ptr_is_null(second) != 0:
         py_decref(first)
         return -1
@@ -1501,9 +1565,11 @@ def py_memoryview_equal(left, right) -> int:
         return 2
     if _same_shape(first, second) == 0:
         return 0
-    code: int = _code(load_ptr(first, _REC_FORMAT))
-    other: int = _code(load_ptr(second, _REC_FORMAT))
+    code: int = _item_code(load_ptr(first, _REC_FORMAT))
+    other: int = _item_code(load_ptr(second, _REC_FORMAT))
     if code == _F_UCS4 or code == _F_WCHAR or other == _F_UCS4 or other == _F_WCHAR:
+        return 0
+    if _is_compound(code) != 0 or _is_compound(other) != 0:
         return 0
     if load_i64(first, _REC_NBYTES) == 0:
         return 1
