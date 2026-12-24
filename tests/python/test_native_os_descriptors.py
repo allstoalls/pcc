@@ -114,6 +114,8 @@ def test_open_flags_that_differ_between_linux_machines():
     assert native_os_descriptor_constant("O_NOFOLLOW", "linux", "x86_64") == 0o400000
 
 
+# A Windows program keeps the runtime's own numbers, which are those of Linux.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_errno_names_match_this_platform():
     path = os.path.join(os.path.dirname(__file__), "..", "..", "pcc", "stdlib", "errno.py")
     names = {}

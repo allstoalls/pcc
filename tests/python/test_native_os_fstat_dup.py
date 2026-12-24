@@ -141,6 +141,7 @@ except TypeError as error:
 '''
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))  # O_DIRECTORY
 def test_native_fd_operations_match_cpython(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
