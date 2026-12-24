@@ -20,13 +20,13 @@ __all__ = (
 )
 
 import contextvars
+import socket
+import subprocess
 import sys
 import threading
 import warnings
 
 from pcc.extern import c_int64, extern
-
-from .constants import AF_UNSPEC, AI_PASSIVE, PIPE
 
 from . import format_helpers
 
@@ -360,8 +360,8 @@ class AbstractEventLoop:
 
     async def create_server(
             self, protocol_factory, host=None, port=None,
-            *, family=AF_UNSPEC,
-            flags=AI_PASSIVE, sock=None, backlog=100,
+            *, family=socket.AF_UNSPEC,
+            flags=socket.AI_PASSIVE, sock=None, backlog=100,
             ssl=None, reuse_address=None, reuse_port=None,
             keep_alive=None,
             ssl_handshake_timeout=None,
@@ -566,16 +566,16 @@ class AbstractEventLoop:
         raise NotImplementedError
 
     async def subprocess_shell(self, protocol_factory, cmd, *,
-                               stdin=PIPE,
-                               stdout=PIPE,
-                               stderr=PIPE,
+                               stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE,
                                **kwargs):
         raise NotImplementedError
 
     async def subprocess_exec(self, protocol_factory, *args,
-                              stdin=PIPE,
-                              stdout=PIPE,
-                              stderr=PIPE,
+                              stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE,
                               **kwargs):
         raise NotImplementedError
 

@@ -2921,7 +2921,7 @@
       "scope": "Connections opened with TLS and in-band client upgrades, with an explicit ASCII DNS identity, trusted roots, no ALPN and a pinned pcc-native-tls-v1 provider. The event loop owns its nonblocking socket. This row excludes TLS servers, client certificates and general SSL socket wrapping.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5d084eda08d33a0ca5ea36b055eb6b2ee5b2815808548eb04390c5ba2b853f01",
+        "source_revision": "sha256:ea5246e42c027768d16fff6198389273ebd081898676b546c75bfa4fac439c77",
         "sources": [
           {
             "path": "pcc/stdlib/ssl.py",
@@ -2929,7 +2929,7 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "e07b5afa5c51e1a0a580399262fa22074958c7fd78bb5b28c30002484588ae11"
+            "sha256": "b03bc6a37d46a038b62500b161e5e6668a9778f76b11585fea160e1e9d66f621"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
@@ -2956,7 +2956,7 @@
       "scope": "start_server, create_server, their Unix forms and server-side start_tls with one certificate chain and unencrypted key, required client certificates against a PEM file, and a pinned pcc-native-tls-v1 provider. A client that offers protocol names is served with http/1.1 or refused. This row excludes certificates chosen by server name and set_alpn_protocols.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5d084eda08d33a0ca5ea36b055eb6b2ee5b2815808548eb04390c5ba2b853f01",
+        "source_revision": "sha256:ea5246e42c027768d16fff6198389273ebd081898676b546c75bfa4fac439c77",
         "sources": [
           {
             "path": "pcc/stdlib/ssl.py",
@@ -2964,7 +2964,7 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "e07b5afa5c51e1a0a580399262fa22074958c7fd78bb5b28c30002484588ae11"
+            "sha256": "b03bc6a37d46a038b62500b161e5e6668a9778f76b11585fea160e1e9d66f621"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
@@ -2989,7 +2989,7 @@
       "scope": "Unverified or hostname-disabled clients, the certificate of a client, servers that ask for an optional client certificate, encrypted keys, and in-memory or directory CA sources.",
       "implementation": {
         "status": "explicitly_unimplemented",
-        "source_revision": "sha256:5d084eda08d33a0ca5ea36b055eb6b2ee5b2815808548eb04390c5ba2b853f01",
+        "source_revision": "sha256:ea5246e42c027768d16fff6198389273ebd081898676b546c75bfa4fac439c77",
         "sources": [
           {
             "path": "pcc/stdlib/ssl.py",
@@ -2997,7 +2997,7 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "e07b5afa5c51e1a0a580399262fa22074958c7fd78bb5b28c30002484588ae11"
+            "sha256": "b03bc6a37d46a038b62500b161e5e6668a9778f76b11585fea160e1e9d66f621"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
