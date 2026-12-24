@@ -4427,7 +4427,11 @@ def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         start = py_obj_getattr_default(receiver, cstr("__self_class__"))
         this = py_obj_getattr_default(receiver, cstr("__thisclass__"))
         obj = py_obj_getattr_default(receiver, cstr("__self__"))
-        result = py_super_getattr(start, this, obj, text)
+        if ptr_eq(start, global_load_ptr("py_None")) != 0:
+            # super(type), which is bound to no object.
+            _super_raise_missing(text)
+        else:
+            result = py_super_getattr(start, this, obj, text)
         py_decref(start)
         py_decref(this)
         py_decref(obj)
@@ -4436,9 +4440,56 @@ def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _super_object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # A call of the class through a variable: super.__new__(cls, type, obj).
+    count: int = py_tuple_len(args)
+    if count == 1:
+        py_raise_owned(py_exc_new(7, cstr("super(): no arguments")))
+        return null()
+    if count > 3:
+        py_raise_owned(py_exc_new(3, cstr("super() takes at most 2 arguments")))
+        return null()
+    from_cls = py_tuple_get(args, 1)
+    result = null()
+    if count == 3:
+        receiver = py_tuple_get(args, 2)
+        if ptr_eq(receiver, global_load_ptr("py_None")) != 0:
+            result = _super_unbound(from_cls)
+        else:
+            result = py_super_new(from_cls, receiver)
+        py_decref(receiver)
+    else:
+        result = _super_unbound(from_cls)
+    py_decref(from_cls)
+    return result
+
+
+def _super_unbound(from_cls):
+    """NEW ``super(from_cls)``, bound to no object."""
+    if not _ptr_is_class(from_cls):
+        return _super_raise_not_type(from_cls)
+    cls = py_builtin_type_for_tag(-3)
+    if ptr_is_null(cls) != 0:
+        return null()
+    made = py_instance_new(cls)
+    py_decref(cls)
+    if ptr_is_null(made) == 0:
+        none = global_load_ptr("py_None")
+        py_instance_setattr(made, cstr("__thisclass__"), from_cls)
+        py_instance_setattr(made, cstr("__self__"), none)
+        py_instance_setattr(made, cstr("__self_class__"), none)
+    return made
+
+
 @c_abi_export("py_super_type_init")
 def py_super_type_init(cls) -> None:
-    """Give the new ``super`` class its attribute lookup, before anyone sees it."""
+    """Give the new ``super`` class its attribute lookup and its constructor,
+    before anyone sees it."""
+    maker = py_func_new_bound(_super_object_new_entry, null(), cstr("__new__"), null())
+    if ptr_is_null(maker) == 0:
+        py_class_setattr_raw(cls, cstr("__new__"), maker)
+        py_class_add_method(cls, cstr("__new__"), maker)
+        py_decref(maker)
     entry = py_func_new_bound(
         _super_object_getattribute_entry, null(), cstr("__getattribute__"), null(),
     )
