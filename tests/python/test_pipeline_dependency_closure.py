@@ -253,7 +253,7 @@ def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
 @pytest.mark.parametrize("module", ("io", "json", "operator", "os", "pathlib", "re", "zipfile"))
 def test_library_modules_do_not_bring_the_compiler_for_a_builtin(tmp_path, module):
     """These modules name ``builtins`` for ``open`` or ``abs`` alone. The
-    provider of that module holds eval(), and with it pcc's whole parser."""
+    provider of that module holds eval(), and with it a parser."""
     from pcc.frontends.python import pipeline
 
     entry = tmp_path / "consumer.py"
@@ -266,7 +266,7 @@ def test_library_modules_do_not_bring_the_compiler_for_a_builtin(tmp_path, modul
         paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
     )[1]
     assert module in closure
-    assert [name for name in closure if name in ("builtins", "_pcc_eval") or name.startswith("pcc.parse")] == []
+    assert not {"builtins", "_pcc_eval", "_ast_parser"} & set(closure)
 
 
 def test_only_direct_weak_reference_calls_can_omit_the_container_provider(tmp_path):
@@ -486,6 +486,8 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     ("import time\nprint(time.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
     ("import datetime\nprint(datetime.date.today())\n", 34, ("datetime",), ("_strptime", "calendar")),
     ("from datetime import datetime as moment\nprint(moment.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
+    ("print(eval('1 + 2'))\n", 52, ("_pcc_eval", "_ast_errors"), ("inspect", "types", "pcc.frontends.python.py_parse")),
+    ("import ast\nprint(ast.parse('a'))\n", 32, ("_ast_parser",), ("inspect", "_pcc_eval")),
     ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
 ))
 def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):

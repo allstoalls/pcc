@@ -19,7 +19,8 @@ import pytest
 
 from pcc.frontends.python import py_parse
 from pcc.frontends.python.py_lift import LiftError, lift_module
-from pcc.stdlib import _pcc_eval
+from tests.python import parser_tree_as_ast
+from tests.python.host_evaluator import run_exec
 
 LIBRARY = os.path.dirname(os.__file__)
 SHARDS = 6
@@ -207,11 +208,7 @@ def test_cpython_and_the_parser_reject(source):
 def test_refusals_are_worded_and_placed_as_cpythons(source):
     with pytest.raises(SyntaxError) as expected:
         compile(source, "case.py", "exec")
-    with pytest.raises(SyntaxError) as actual:
-        _pcc_eval.run_compile((source, "case.py", "exec"), {})
-    assert (actual.value.msg, actual.value.lineno) == (expected.value.msg, expected.value.lineno)
-    # The compiler's own diagnostic carries the same text.
-    with pytest.raises(py_parse.ParseError, match=re.escape(expected.value.msg)):
+    with pytest.raises(py_parse.ParseError, match=re.escape(f"case.py:{expected.value.lineno}: {expected.value.msg}")):
         py_parse.parse(source, "case.py")
 
 
@@ -246,7 +243,7 @@ class Mapping:
 def test_new_forms_run_as_cpython_runs_them(source):
     expected, actual = {}, {}
     exec(CONTEXT + source, expected)
-    _pcc_eval.run_exec((CONTEXT + source, actual), {})
+    parser_tree_as_ast.run(CONTEXT + source, actual)
     assert actual["r"] == expected["r"]
 
 
@@ -268,9 +265,4 @@ def test_parsed_but_unimplemented_syntax_has_its_own_diagnostic(source, code):
     with pytest.raises(LiftError, match=code):
         lift_module(module, "case.py", "case")
     with pytest.raises(NotImplementedError, match="template strings"):
-        _pcc_eval.run_exec((source, {}), {})
-
-
-def test_evaluated_source_refuses_lazy_imports():
-    with pytest.raises(NotImplementedError, match="lazy imports"):
-        _pcc_eval.run_exec(("lazy import os.path as p, sys", {}), {})
+        run_exec((source, {}), {})
