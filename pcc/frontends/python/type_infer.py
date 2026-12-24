@@ -119,6 +119,8 @@ from pcc.frontends.python.py_ast import (
     While,
     With,
 )
+from pcc.frontends.python.field_stores import FieldStores
+from pcc.frontends.python.item_stores import binds_mixed_items, item_type, mixed_item_names
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, resolve_raw_pointer_annotation
 from pcc.frontends.python.type_parameter_names import TYPING_VALUE
@@ -1051,6 +1053,7 @@ class _InferCtx:
     _attribute_interceptors: Optional[set[str]]
     _store_interceptors: Optional[set[str]]
     _assigned_attribute_names: Optional[dict]
+    _field_stores: Optional[FieldStores]
     _class_block_names: Optional[dict]
     module_bound_builtin_names: frozenset
 
@@ -1174,7 +1177,7 @@ class _InferCtx:
         # dict binding for such a name must widen its value type to ``dyn``
         # (annotated bindings are the user's contract and stay untouched).
         # Set/restored per-FuncDef in ``_infer_funcdef``.
-        self.setdefault_none_widen_names: set = set()
+        self.mixed_item_names: set = set()
         # class name -> {field name -> T} for fields of this module's classes
         # whose schema is ``dyn`` while their annotation is ``T | None`` with
         # a class ``T``. Filled by ``_class_fields_from_def``.
@@ -1209,9 +1212,15 @@ class _InferCtx:
         self._attribute_interceptors = None
         self._store_interceptors = None
         self._assigned_attribute_names = None
+        self._field_stores = None
         self._class_block_names = None
 
     # -- helpers -----------------------------------------------------------
+
+    def field_stores(self) -> FieldStores:
+        if self._field_stores is None:
+            self._field_stores = FieldStores(self.module)
+        return self._field_stores
 
     def register_class_type(self, local_name: str, ty: ClassType) -> None:
         """Register a schema-bearing class type under local and stable names."""
@@ -5759,6 +5768,8 @@ def _class_fields_from_def(
     declared_object_fields: dict = {}
     constructor_none_fields: set[str] = set()
     constructor_value_fields: set[str] = set()
+    # Fields that an annotation declares. Every other type is inferred.
+    contract_fields: set[str] = set()
     for body_stmt in stmt.body:
         if trace_fields:
             print("FIELD body", stmt.name, type(body_stmt).__name__, getattr(body_stmt, "name", ""), file=sys.stderr)
@@ -5797,6 +5808,7 @@ def _class_fields_from_def(
                 if isinstance(target, Name):
                     target_ident = _name_ident(target)
                     if target_ident is not None:
+                        contract_fields.add(target_ident)
                         _append_field(fields, target_ident, field_ty)
         elif (
             isinstance(body_stmt, FuncDef) and body_stmt.args
@@ -5851,6 +5863,7 @@ def _class_fields_from_def(
                     if trace_fields:
                         print("FIELD target", body_stmt.name, target.name, file=sys.stderr)
                     if explicit_ty is not None:
+                        contract_fields.add(target.name)
                         _note_annotated_object_field(annotated_object_fields, target.name, explicit_ty)
                     if body_stmt.name == "__init__":
                         if isinstance(target_value, NoneLit):
@@ -5954,6 +5967,10 @@ def _class_fields_from_def(
         # class default. Keep None observable before the write and through
         # the class itself, regardless of where the method was declared.
         ctx.class_none_defaults[stmt.name] = class_none_defaults
+        for index, (name, ty) in enumerate(fields):
+            if (name not in contract_fields and is_python_scalar_annotation(ty)
+                    and not ctx.field_stores().keeps(stmt.name, name, ty)):
+                fields[index] = (name, TYPE_DYN)
         if class_none_defaults:
             for index, (name, ty) in enumerate(fields):
                 if (mangle_private_name(stmt.name, name) in class_none_defaults
@@ -6883,6 +6900,7 @@ def _bind_external_import_exports(
             cls_ty = _native_threading_class_type(attr_name)
             ctx.class_types[local_name] = cls_ty
             scope.update(local_name, cls_ty)
+            scope.class_objects.add(local_name)
             continue
         if info is None:
             # ``from package import child as alias`` also works when only
@@ -8218,18 +8236,21 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
 
     if (
         isinstance(ann_ty, DynType)
-        and isinstance(bind_ty, DictType)
-        and _typeconf_storage_class(bind_ty.value) != "object"
+        and isinstance(bind_ty, (DictType, ListType))
+        and _typeconf_storage_class(item_type(bind_ty)) != "object"
         and any(
             isinstance(tgt, Name)
-            and _name_ident(tgt) in ctx.setdefault_none_widen_names
+            and _name_ident(tgt) in ctx.mixed_item_names
             for tgt in stmt.targets
         )
     ):
-        # This local later receives a 1-arg ``setdefault`` (inserts None);
-        # an inferred native-scalar value type cannot represent that —
-        # ``is None`` on the stored slot would constant-fold to False.
-        bind_ty = replace(bind_ty, value=TYPE_DYN)
+        # This container gets an item of another type later (item_stores.py),
+        # or None from a 1-arg ``setdefault``. An inferred scalar item type
+        # cannot represent that: ``is None`` would constant-fold to False.
+        if isinstance(bind_ty, DictType):
+            bind_ty = replace(bind_ty, value=TYPE_DYN)
+        else:
+            bind_ty = replace(bind_ty, elem=TYPE_DYN)
         value = replace(value, ty=bind_ty)
 
     published_scope = scope is ctx.globals and stmt.annotation is None
@@ -9242,6 +9263,13 @@ def _method_override_preserves_object_abi(ty: Type) -> bool:
     )
 
 
+def _infer_function_body(ctx: _InferCtx, scope: _Scope, body) -> tuple[Stmt, ...]:
+    typed: list[Stmt] = []
+    for statement in body:
+        typed.append(_infer_stmt(ctx, scope, statement))
+    return tuple(typed)
+
+
 def _infer_funcdef(
     ctx: _InferCtx,
     scope: _Scope,
@@ -9336,15 +9364,22 @@ def _infer_funcdef(
         param_scope.define(fn.name, ft)
     scope.update(fn.name, ft)
 
-    saved_widen_names = ctx.setdefault_none_widen_names
-    ctx.setdefault_none_widen_names = _collect_setdefault_none_receivers(fn.body)
+    saved_widen_names = ctx.mixed_item_names
+    ctx.mixed_item_names = _collect_setdefault_none_receivers(fn.body)
     saved_field_read_locals = ctx.field_read_locals
     ctx.field_read_locals = _field_read_locals(fn)
-    new_body_items: list[Stmt] = []
-    for body_stmt in fn.body:
-        new_body_items.append(_infer_stmt(ctx, param_scope, body_stmt))
-    new_body = tuple(new_body_items)
-    ctx.setdefault_none_widen_names = saved_widen_names
+    entry_bindings = dict(param_scope.bindings)
+    entry_class_objects = set(param_scope.class_objects)
+    new_body = _infer_function_body(ctx, param_scope, fn.body)
+    mixed_items = mixed_item_names(new_body)
+    if not mixed_items <= ctx.mixed_item_names:
+        # The stores are known only now. Infer the body again with the wider
+        # item types, from the bindings it started with.
+        ctx.mixed_item_names = ctx.mixed_item_names | mixed_items
+        param_scope.bindings = entry_bindings
+        param_scope.class_objects = entry_class_objects
+        new_body = _infer_function_body(ctx, param_scope, fn.body)
+    ctx.mixed_item_names = saved_widen_names
     ctx.field_read_locals = saved_field_read_locals
 
     new_body = _contextualize_raw_int_returns(new_body, ret_ty)
@@ -10043,6 +10078,7 @@ def infer_module(
     unique_external_class_preload=None,
     contextual_host_params=None,
     own_exports=None,
+    mixed_items: frozenset = frozenset(),
 ) -> Module:
     """Run type inference over an entire module and return a new ``Module``.
 
@@ -10074,6 +10110,9 @@ def infer_module(
     ``own_exports`` is this module's own entry of that table. A computed
     top-level binding it publishes as an object keeps an object slot here
     instead of an unboxed bool/float one, so importers' reads agree.
+
+    ``mixed_items`` names the module's containers that get an item of another
+    type than their display shows (item_stores.py).
     """
 
     from pcc.frontends.python.async_context_lowering import lower_async_contexts
@@ -10086,12 +10125,24 @@ def infer_module(
         contextual_host_params=contextual_host_params,
         own_exports=own_exports,
     )
+    ctx.mixed_item_names = set(mixed_items)
     _prepopulate_module_scope(ctx, m)
     new_body = []
     for stmt in tuple(m.body):
         typed_stmt = _infer_stmt(ctx, ctx.globals, stmt)
         new_body.append(typed_stmt)
     new_body = tuple(new_body)
+    if not mixed_items:
+        mixed = mixed_item_names(new_body)
+        if binds_mixed_items(new_body, mixed):
+            # Any function can store in a container of the module, and every
+            # one reads it, so the wider item type holds from the start.
+            return infer_module(
+                m, external_exports=external_exports, derived_class_map=derived_class_map,
+                unique_external_class_preload=unique_external_class_preload,
+                contextual_host_params=contextual_host_params, own_exports=own_exports,
+                mixed_items=frozenset(mixed),
+            )
     if ctx.freestanding:
         _validate_freestanding_plain_int_stmts(new_body)
     else:

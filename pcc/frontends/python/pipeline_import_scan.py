@@ -665,6 +665,30 @@ def _source_uses_except_star(source: str) -> bool:
     return False
 
 
+def _source_uses_template_strings(source: str) -> bool:
+    """Whether ``source`` may hold a ``t"..."`` literal, whose object the
+    owned ``_templatelib`` makes."""
+    found = False
+    for quoted in ('t"', "t'", 'T"', "T'", 'tr"', "tr'", 'tR"', "tR'", 'Tr"', "Tr'", 'TR"', "TR'"):
+        start = source.find(quoted)
+        while start >= 0 and not found:
+            before = start
+            if len(quoted) == 2 and before > 0 and source[before - 1] in "rR":
+                before -= 1
+            # After a quote, a backslash or an option's dash it is text.
+            found = before == 0 or not (source[before - 1].isalnum() or source[before - 1] in "_\"'\\-")
+            start = source.find(quoted, start + 1)
+    if not found:
+        return False
+    # The masked text keeps the prefix of a literal and nothing of its inside.
+    for line in _source_import_discovery_text(source).splitlines():
+        for word in line.replace("(", " ").replace("[", " ").replace("{", " ").replace("=", " ").replace(
+                ",", " ").replace(":", " ").split():
+            if word.lower() in ("t", "rt", "tr"):
+                return True
+    return False
+
+
 def _renamed_import(source: str, start: int, end: int) -> bool:
     """Whether the name is imported from a module under another name, as in
     ``from re import compile as re_compile``."""
@@ -725,6 +749,7 @@ def _iter_source_import_specs_with_scope_state(
     ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
+    ``_templatelib`` for one that may hold a template string,
     ``_pcc_async`` for one that may hold an async generator and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
@@ -751,6 +776,8 @@ def _iter_source_import_specs_with_scope_state(
             out.append(PYTHON_BUILTIN_CLASSES[name])
     if _source_uses_except_star(source):
         out.append("_pcc_exception_groups")
+    if _source_uses_template_strings(source):
+        out.append("_templatelib")
     if _source_uses_async_generators(source):
         out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:

@@ -1165,7 +1165,11 @@ def _closed_world_raw_dotted_path(expr, aliases: dict):
 
 
 def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool) -> tuple:
-    """Return module attribute writes and whether any receiver changes class.
+    """Return module attribute writes and whether the exports need every body.
+
+    They do when a receiver changes its class, and when a constructor has a
+    number or bool parameter: whether a field that takes it keeps that type
+    depends on all other stores (field_stores.py).
 
     Cython's Pipeline runs ``Options.cimport_from_pyx = False`` on the module
     that ``from . import Options`` binds, and its CmdLine runs
@@ -1200,6 +1204,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
     aliases: dict = {}
     targets: list = []
     setattr_writes: list = []
+    needs_bodies = False
     pending = list(raw_mod.body)
     while pending:
         stmt = pending.pop()
@@ -1243,6 +1248,11 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             pending.extend(stmt.else_body)
             pending.extend(stmt.finally_body)
         elif stmt_type is _PPFuncDef or stmt_type is _PPClassDef:
+            if stmt_type is _PPFuncDef and stmt.name == "__init__":
+                for param in stmt.params:
+                    if (len(param) == 4 and type(param[2]) is _PPName
+                            and param[2].ident in ("int", "float", "bool", "complex")):
+                        needs_bodies = True
             pending.extend(stmt.body)
         elif stmt_type is _PPExpr:
             call = stmt.expr
@@ -1256,7 +1266,6 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
                     setattr_writes.append((call.args[0], text))
     writes: list = []
     object_writes: dict = {}
-    changes_class = False
     while targets:
         target = targets.pop()
         target_type = type(target)
@@ -1266,7 +1275,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             targets.append(target.value)
         elif target_type is _PPAttr:
             if target.name == "__class__":
-                changes_class = True
+                needs_bodies = True
             path = _closed_world_raw_dotted_path(target.obj, aliases)
             if path is not None:
                 writes.append((path, target.name))
@@ -1274,7 +1283,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
                 object_writes[target.name] = True
     for receiver, name in setattr_writes:
         if name == "__class__":
-            changes_class = True
+            needs_bodies = True
         path = _closed_world_raw_dotted_path(receiver, aliases)
         if path is not None:
             writes.append((path, name))
@@ -1282,7 +1291,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             object_writes[name] = True
     for name in object_writes:
         writes.append(("", name))
-    return writes, changes_class
+    return writes, needs_bodies
 
 
 def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:

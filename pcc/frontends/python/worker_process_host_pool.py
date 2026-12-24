@@ -32,6 +32,13 @@ def append_stage1_admission(path, line, *, os):
 
 def host_pool(specs, width, *, os, subprocess, sys, time):
     """CPython's standard process API implements the host platform boundary."""
+    if getattr(subprocess, "__name__", "") == "subprocess":
+        # The forking pool runs this loop itself, over its own Popen.
+        from pcc.frontends.python.worker_process_host_fork import try_pool
+
+        result = try_pool(specs, width)
+        if result is not None:
+            return result
     active = []
     next_index = 0
 
