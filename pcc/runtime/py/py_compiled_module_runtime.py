@@ -148,6 +148,12 @@ _WAITER_NEXT = 16
 # lookups into one hash plus (typically) one compare.  The linear `next`
 # chain is kept exactly as it was so registration order and any external
 # expectations are unchanged; the buckets are a pure index over it.
+# The program's module, for a program whose code can start it by itself:
+# the name of its namespace, its file, its code and what ``__name__`` is.
+define_global_ptr_null("pcc_main_module_storage")
+define_global_ptr_null("pcc_main_module_file")
+define_global_ptr_null("pcc_main_module_code")
+define_global_ptr_null("pcc_main_module_name")
 define_global_ptr_null("pcc_compiled_module_inits_index")
 
 
@@ -556,19 +562,83 @@ def _create_module_object(storage, name, slots) -> int:
     return 0
 
 
-@c_abi_export("py_main_module_publish")
-def py_main_module_publish(storage) -> int:
-    """Make the running program's module ``sys.modules["__main__"]``. Its
-    namespace has the name ``storage``. 0, or -1 with an exception."""
+def _publish_main_module(storage, name) -> int:
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
-    if _create_module_object(storage, cstr("__main__"), slots) == 0:
-        py_sys_modules_publish(cstr("__main__"), load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
+    if _create_module_object(storage, name, slots) == 0:
+        py_sys_modules_publish(name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
     py_sys_modules_owner_finish(slots)
     if py_err_occurred():
         return -1
     return 0
+
+
+@c_abi_export("py_main_module_publish")
+def py_main_module_publish(storage) -> int:
+    """Make the running program's module ``sys.modules["__main__"]``. Its
+    namespace has the name ``storage``. 0, or -1 with an exception."""
+    return _publish_main_module(storage, cstr("__main__"))
+
+
+@c_abi_export("py_main_module_register")
+def py_main_module_register(storage, file, code) -> None:
+    """Keep the function with the code of the program's module, which
+    ``main`` runs unless ``runpy.run_path`` has run it."""
+    global_store_ptr("pcc_main_module_storage", storage)
+    global_store_ptr("pcc_main_module_file", file)
+    global_store_ptr("pcc_main_module_code", code)
+    global_store_ptr("pcc_main_module_name", cstr("__main__"))
+
+
+@c_abi_export("py_main_module_start")
+def py_main_module_start() -> int:
+    """Run the program's module. 0, or -1 with an exception."""
+    code = global_load_ptr("pcc_main_module_code")
+    if ptr_is_null(code):
+        return 0
+    global_store_ptr("pcc_main_module_code", null())
+    if _publish_main_module(global_load_ptr("pcc_main_module_storage"), global_load_ptr("pcc_main_module_name")) != 0:
+        return -1
+    call_void_ptr0(code)
+    if py_err_occurred():
+        return -1
+    return 0
+
+
+@c_abi_export("py_main_module_name")
+def py_main_module_name():
+    """NEW str: the ``__name__`` that the program's module runs with."""
+    name = global_load_ptr("pcc_main_module_name")
+    return py_str_new(name, strlen(name))
+
+
+@c_abi_export("py_main_module_file")
+def py_main_module_file():
+    """NEW str: the program's source file while its module has not run, or
+    None."""
+    if ptr_is_null(global_load_ptr("pcc_main_module_code")):
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    file = global_load_ptr("pcc_main_module_file")
+    return py_str_new(file, strlen(file))
+
+
+@c_abi_export("py_main_module_run")
+def py_main_module_run(name):
+    """Run the program's module under the name ``name``, a str. A NEW
+    reference to its namespace, or NULL with an exception."""
+    text = _duplicate_cstr(py_str_utf8(name))
+    if ptr_is_null(text):
+        _raise_no_memory()
+        return null()
+    global_store_ptr("pcc_main_module_name", text)  # as long as the program
+    if py_main_module_start() != 0:
+        return null()
+    namespace = py_module_attrs_dict(global_load_ptr("pcc_main_module_storage"), 1)
+    py_incref(namespace)
+    return namespace
 
 
 @c_abi_export("py_main_module")

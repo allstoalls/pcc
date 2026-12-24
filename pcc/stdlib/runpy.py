@@ -5,6 +5,9 @@ module namespace instead of the native filesystem.
 
 This allows Python code to play nicely with non-filesystem based PEP 302
 importers when locating support scripts as well as when importing modules.
+
+CPython v3.15.3 ``Lib/runpy.py`` (Python Software Foundation License; notices
+in ``tokenize.LICENSE.txt``), with _run_program_file added.
 """
 # Written by Nick Coghlan <ncoghlan at gmail.com>
 #    to implement PEP 338 (Executing Modules as Scripts)
@@ -15,6 +18,8 @@ import importlib.machinery # importlib first so we can test #15386 via -m
 import importlib.util
 import io
 import os
+
+from pcc.extern import c_obj, c_ptr, extern
 
 __all__ = [
     "run_module", "run_path",
@@ -252,6 +257,23 @@ def _get_main_module_details(error=ImportError):
         sys.modules[main_name] = saved_main
 
 
+# pcc: a program's own file, before its module has run, is the module that
+# the program links. A child process of multiprocessing runs its parent's
+# program that way, under the name ``__mp_main__``.
+_program_file = extern("py_main_module_file", (), c_obj)
+_run_program = extern("py_main_module_run", (c_ptr,), c_obj)
+
+def _run_program_file(path_name, run_name):
+    saved_module = sys.modules.get(run_name)
+    with _ModifiedArgv0(path_name):
+        try:
+            return dict(_run_program(run_name))
+        finally:
+            if saved_module is not None:
+                sys.modules[run_name] = saved_module
+            else:
+                sys.modules.pop(run_name, None)
+
 def _get_code_from_file(fname, module):
     # Check for a compiled file first
     from pkgutil import read_code
@@ -281,6 +303,8 @@ def run_path(path_name, init_globals=None, run_name=None):
     """
     if run_name is None:
         run_name = "<run_path>"
+    if init_globals is None and os.path.abspath(os.fsdecode(path_name)) == _program_file():
+        return _run_program_file(os.fsdecode(path_name), run_name)
     pkg_name = run_name.rpartition(".")[0]
     from pkgutil import get_importer
     importer = get_importer(path_name)

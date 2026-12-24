@@ -1539,6 +1539,15 @@ int64_t   py_compiled_module_register_component(const char *module_name,
  * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
 int64_t   py_main_module_publish(const char *storage);
 PyObject *py_main_module(void);
+/* The same for a program that can run its module by itself, as
+ * multiprocessing's children do: main registers the module's code and starts
+ * it, unless py_main_module_run ran it under another __name__. file is None
+ * after that. */
+void      py_main_module_register(const char *storage, const char *file, void *code);
+int64_t   py_main_module_start(void);
+PyObject *py_main_module_name(void);
+PyObject *py_main_module_file(void);
+PyObject *py_main_module_run(PyObject *name);
 /* Raise ModuleNotFoundError for the module name. parent is NULL, or the
  * module that would hold it and is not a package. */
 void      py_raise_module_not_found(const char *name, const char *parent);

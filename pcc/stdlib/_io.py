@@ -2368,7 +2368,13 @@ BytesIO objects are not connected to a TTY-like device."""
 
     def close(self):
         """Disable all I/O operations."""
-        del self._buf[:]
+        try:
+            del self._buf[:]
+        except BufferError:
+            # In CPython the view of getbuffer() holds the object. Here it
+            # holds the bytes alone and can outlive the object.
+            if not getattr(self, "_finalizing", False):
+                raise
         self._closed = True
 
     def getvalue(self):

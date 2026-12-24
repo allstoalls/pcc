@@ -30,7 +30,7 @@ _UNCHANGED = (
     "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
     "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil", "platform", "poplib", "pprint",
     "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
-    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "runpy", "sched",
+    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched",
     "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket",
     "socketserver", "ssl", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
     "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
@@ -226,11 +226,11 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
-              "library_itertools", "warnings_module", "range_iterator_kinds",
+              "library_itertools", "warnings_module", "range_iterator_kinds", "bytes_io_views",
               "module_sys_attribute", "file_state_checks", "replaced_import_function"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener"):
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform == "darwin":
     _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")
