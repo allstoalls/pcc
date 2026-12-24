@@ -2086,12 +2086,13 @@ class CppParser:
                 and (not function_scope.namespace_path() or self.language_linkage == "C")):
             raise CppDiagnostic("cpp.main-language-linkage",
                                 "main cannot have a language linkage specification", name.coord)
-        # A deleted namespace function template participates in overload
-        # resolution; it has no executable body or linker definition.
+        # A deleted function template of a namespace or a class participates in
+        # overload resolution; it has no executable body or linker definition.
         # Other forms of '= ...' retain their original context-specific owner.
-        deleted_template = bool(template_parameters and member_owner is None
-                                and namespace_owner is None and declaration_scope is not None
-                                and declaration_scope.kind == "namespace" and self._peek().value == "="
+        deleted_template = bool(template_parameters
+                                and (retained and member_definition is not None if member_owner is not None
+                                     else namespace_owner is None and declaration_scope is not None
+                                     and declaration_scope.kind == "namespace") and self._peek().value == "="
                                 and self.cursor.tokens[self.cursor.position + 1].value == "delete")
         definition = self._peek().value == "{" or deleted_template
         from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, finish as finish_deleted
@@ -2321,6 +2322,10 @@ class CppParser:
             if deleted_template:
                 self._expect("=")
                 self._expect("delete")
+            if deleted_template and member_owner is not None:
+                from pcc.frontends.cpp.retained_member_templates import retain_deleted
+                retain_deleted(self, member_owner, symbol, parameter_symbols)
+                return None
                 self._expect(";")
                 from pcc.frontends.cpp.retained_templates import declare
                 declare(self, symbol)  # There is no body that a Pattern could hold.

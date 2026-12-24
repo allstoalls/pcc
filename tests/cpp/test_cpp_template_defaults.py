@@ -43,17 +43,29 @@ int cpp_test_entry() {
         + use(nullptr, nullptr, &x, &x) + sizeof(x.v) - 1;
 }
 '''),
-    ('names-are-bound-where-the-default-is-declared', 14, '''
+    ('names-are-bound-where-the-default-is-declared', 45, '''
 constexpr int pick(long) { return 4; }
 template <class T, int N = pick(sizeof(T))> struct Early { int v[N]; };
 constexpr int pick(unsigned long) { return 9; }
 template <class T, int N = pick(sizeof(T))> struct Late { char v[N]; };
 template <class A, class B = A *> struct Renamed;
 template <class X, class Y> struct Renamed { Y y; X x; };
+struct Later {
+    int n;
+    template <class C, class U = C> U add(C c) const;
+    template <class C, int N = sizeof(C)> int size(C c) const;
+    int use() const { return add(4); }
+};
+template <class C, class U> U Later::add(C c) const { return c + n; }
+template <class C, int N> int Later::size(C c) const { return c + N; }
+template <class X> struct Owner { template <class C, class U = C *> static U none(const C &); };
+template <class X> template <class C, class U> U Owner<X>::none(const C &) { return nullptr; }
 int cpp_test_entry() {
     int v = 1;
     Renamed<int> r; r.y = &v; r.x = 0;
-    return sizeof(Early<int>) / 4 + sizeof(Late<int>) + *r.y + r.x;
+    Later l{2};
+    int later = l.add(1) + int(l.add<long, char>(2)) + l.size(1) + l.size<char>(2) + l.size<char, 9>(1) + l.use();
+    return sizeof(Early<int>) / 4 + sizeof(Late<int>) + *r.y + r.x + later - (Owner<int>::none(1) != nullptr);
 }
 '''),
 )
@@ -63,6 +75,11 @@ VALID = (
     'static_assert(S<int>::v==1&&S<int*>::v==2,"");',
     'template<int A,bool=(A>1)> struct S{}; template<int A> struct S<A,true>{enum{v=7};}; static_assert(S<4>::v==7,"");',
     'template<class T,int N=sizeof(T)> using Array=T[N]; static_assert(sizeof(Array<int>)==16,"");',
+    'struct V{const short *data()const;}; template<class T> T *fake(); struct L{template<class C,class U=decltype(fake<C>()->data())> '
+    'static U f(const C &);}; template<class C,class U=decltype(fake<C>()->data())> struct S{U u;}; '
+    'static_assert(sizeof(S<V>)==sizeof(short*)&&sizeof(*L::f(V{}))==2,"");',
+    'struct L{template<class C,class U=C*> static U f(const C &);}; static_assert(sizeof(*L::f(1))==4,"");',
+    'template<class X> struct L{template<class C,class U=C> static U f(const C &);}; static_assert(sizeof(L<int>::f(1))==4,"");',
 )
 INVALID = (
     ('template<class T=int,int N> struct S;', 'cpp.invalid-template-default-order'),

@@ -645,7 +645,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             parameter, source = parameter.referent, ReferenceType(source)
         if not deduce_parameter(parameter, source, bindings, len(explicit)):
             return None
-    if function.retained_body is not None:
+    if function.retained_body is not None or getattr(function, "bind_default", None) is not None:
         from pcc.frontends.cpp.retained_templates import default_argument
         for parameter in function.template_parameters:
             if bindings[parameter.index] is None:

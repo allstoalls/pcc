@@ -257,8 +257,10 @@ collapse. `const T &&` is an ordinary rvalue reference.
 
 A default template argument of a class, alias or function template can depend
 on the parameters before it, as in `template <class T, class V = Plain<T>, bool =
-Small<V>()>` (`template_defaults.py`). It is bound for each template-id that omits
-the argument. The template-id itself must have no dependent arguments.
+Small<V>()>` or `class U = decltype(fake<T>()->data())` (`template_defaults.py`). It is
+bound for each template-id that omits the argument. The template-id itself must have no
+dependent arguments. A member template can use its defaults before it is defined. The
+declaration of another function template that has defaults must be its definition.
 
 The default argument of a function parameter is bound when a call of the
 specialization uses it, in the scope of its declaration. The parameters that
@@ -490,8 +492,8 @@ Overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
 
 `= delete` works for functions, members, constructors and destructors
 (`deleted_functions.py`). A deleted function takes part in overload resolution,
-and only a use of it is an error. Deleted function templates work only at
-namespace scope, and deleted virtual functions are diagnosed.
+and only a use of it is an error. A deleted function template can be a member or a
+constructor. Deleted virtual functions are diagnosed.
 
 A block may declare a function, as in `int f(int);`
 (`block_functions.py`). The declaration names a function of the enclosing

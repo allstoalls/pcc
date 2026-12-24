@@ -30,14 +30,18 @@ def ahead(parser, definition, parameters):
     from pcc.frontends.cpp.retained_templates import _signature_ahead, body_ahead
     from pcc.frontends.cpp.template_defaults import has_default
     index, specifiers = _signature_ahead(parser, parameters)
+    tokens = parser.cursor.tokens
+    if specifiers is not None and [token.value for token in tokens[index - 2:index + 1]] == ["=", "delete", ";"]:
+        return True
     instantiated = getattr(definition.dtype, "instantiation", None) is not None
-    if specifiers is None or parser.cursor.tokens[index].value != "{" and not (
-            instantiated and parser.cursor.tokens[index].value == ";"):
+    defaults = any(map(has_default, parameters))
+    if specifiers is None or tokens[index].value != "{" and not (
+            tokens[index].value == ";" and (instantiated or defaults)):
         return False
     return (instantiated
             or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
                                   "class object", "class result", "callback"})
-            or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
+            or defaults or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 
 
@@ -47,6 +51,16 @@ def retain(parser, definition, symbol, parameter_symbols, outside=False):
         raise CppDiagnostic("cpp.redefinition", "member template already defined", symbol.coord)
     symbol.defined = True
     retain_tokens(parser, definition, symbol, parameter_symbols, collect_body(parser))
+
+
+def retain_deleted(parser, definition, symbol, parameter_symbols):
+    """[dcl.fct.def.delete]: `= delete;` after a member template, which only overload resolution uses."""
+    if symbol.defined:
+        raise CppDiagnostic("cpp.redefinition", "member template already defined", symbol.coord)
+    for expected in ("=", "delete", ";"):
+        parser._expect(expected)
+    symbol.defined = True
+    retain_tokens(parser, definition, symbol, parameter_symbols, ())
 
 
 def retain_tokens(parser, definition, symbol, parameter_symbols, tokens):
