@@ -258,7 +258,7 @@ def _initial_config_vars():
         "py_version_short": version,
         "py_version_nodot": nodot,
         "py_version_nodot_plat": nodot,
-        "VERSION": version,
+        "VERSION": nodot if sys.platform == "win32" else version,
         "BINDIR": prefix + "/bin",
         "BINLIBDEST": libdest,
         "LIBDEST": libdest,
