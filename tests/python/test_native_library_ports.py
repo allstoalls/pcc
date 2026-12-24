@@ -18,7 +18,10 @@ import pytest
 
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
-_UNCHANGED = ("colorsys", "getopt", "graphlib", "nturl2path", "optparse", "quopri", "reprlib", "sched")
+_UNCHANGED = (
+    "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "nturl2path", "optparse", "quopri",
+    "reprlib", "sched", "secrets",
+) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
     "random": r'''
@@ -188,7 +191,8 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-_PROGRAMS["small_modules"] = (_FIXTURES / "small_library_modules.py").read_text(encoding="utf-8")
+for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module"):
+    _PROGRAMS[_name] = (_FIXTURES / (_name + ".py")).read_text(encoding="utf-8")
 
 
 @pytest.mark.integration
