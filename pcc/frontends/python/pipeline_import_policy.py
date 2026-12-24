@@ -105,6 +105,11 @@ def _field_discovery_classifier_is_original():
     return dataclasses_field_runtime_names is _FIELD_DISCOVERY_RUNTIME_NAMES
 
 
+# Answers of the two functions below that parse a whole source. A process
+# that compiles several programs asks about the same library modules again.
+_SOURCE_ANSWERS: dict = {}
+
+
 def native_projections_only(source: str, provider: str, library: bool = False) -> bool:
     """Prove that every use of the imported provider has a native owner.
 
@@ -118,6 +123,14 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     """
     if provider not in ("builtins", "weakref") or type(source) is not str or provider not in source:
         return False
+    key = (source, provider, library)
+    answer = _SOURCE_ANSWERS.get(key)
+    if answer is None:
+        answer = _SOURCE_ANSWERS[key] = _native_projections_only(source, provider, library)
+    return answer
+
+
+def _native_projections_only(source: str, provider: str, library: bool) -> bool:
     from pcc.frontends.python.py_ast import (
         Assign, Attr, Call, Compare, Import, ImportFrom, Name, Return, Type,
     )
@@ -239,6 +252,14 @@ def uses_only_native_dispatch(source: str, module_name: str) -> bool:
     """
     if type(source) is not str or module_name not in source:
         return False
+    key = (source, module_name, None)
+    answer = _SOURCE_ANSWERS.get(key)
+    if answer is None:
+        answer = _SOURCE_ANSWERS[key] = _uses_only_native_dispatch(source, module_name)
+    return answer
+
+
+def _uses_only_native_dispatch(source: str, module_name: str) -> bool:
     from pcc.frontends.python.py_ast import Attr, Call, Import, ImportFrom, Name, Type
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.py_lift import parse_and_lift

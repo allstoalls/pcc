@@ -1048,6 +1048,14 @@ def _host_find_spec_origin(mod_name: str) -> str:
     cached = _HOST_FIND_SPEC_ORIGIN_CACHE.get(cache_key)
     if cached is not None:
         return cached
+    parent = mod_name.rpartition(".")[0]
+    if parent and parent != "os":
+        # No module is below one that is a file, so ``warnings.warn`` needs no
+        # interpreter. (os puts os.path into sys.modules.)
+        parent_origin = _host_find_spec_origin(parent)
+        if parent_origin.endswith(".py") and os.path.basename(parent_origin) != "__init__.py":
+            _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = ""
+            return ""
     probe = (
         "import importlib.util,sys\n"
         "try:\n"
