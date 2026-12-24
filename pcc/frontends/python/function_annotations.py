@@ -191,7 +191,7 @@ def _annotating_decorator(node, name, lifter) -> list:
     for decorator in node.decorators:
         if isinstance(decorator, pp._Name) and decorator.ident in lifter.overload_names:
             return []
-        if _decorator_name(decorator) == "overload":
+        if _decorator_name(decorator) == "overload" and not lifter.keeps_overloads:
             return []
     if not entries or isinstance(last, pp._Name) and last.ident == ANNOTATED_PREFIX + key:
         return []

@@ -2607,7 +2607,8 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 _UNLINKED_PROVIDER_EDGES = {
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
-    "_typing": ("_pcc_eval", "annotationlib", "builtins"),  # ForwardRef.evaluate
+    # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
+    "_typing": ("_pcc_eval", "_pcc_type_alias", "annotationlib", "builtins"),
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
     "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
     "base64": ("getopt", "io", "sys"),  # its command line

@@ -148,6 +148,9 @@ class _Module:
     reads_annotations: bool = False
     # Whether it has a template string (py_lift imports their constructors).
     template_strings: bool = False
+    # Whether it names get_overloads or clear_overloads: then its functions
+    # decorated with typing.overload are defined and registered.
+    keeps_overloads: bool = False
 
 
 @dataclass
@@ -965,8 +968,9 @@ class Parser:
         level = 0
         if self.type_parameters:
             level = 2 if reads else 1
+        overloads = "get_overloads" in self.source or "clear_overloads" in self.source
         return _Module(body=stmts, type_parameters=level, reads_annotations=reads,
-                       template_strings=self.template_strings)
+                       template_strings=self.template_strings, keeps_overloads=overloads)
 
     # --------------------------------------------------- statements
 

@@ -262,15 +262,38 @@ def _type_check(arg, msg, allow_special_forms=False):
     return arg
 
 
-class TypeVar:
-    """Type variable (typing.TypeVar)."""
+_unread = object()
+
+
+class _ConstEvaluator:
+    """An evaluate function for a value that is known (constevaluator)."""
+
+    def __init__(self, value):
+        self._value = value
+
+    def __call__(self, format=1, /):
+        value = self._value
+        if format != 4:
+            return value
+        if type(value) is tuple:
+            return "(" + ", ".join([_type_repr(item) for item in value]) + ")"
+        return _type_repr(value)
+
+    def __repr__(self):
+        return "<constevaluator " + repr(self._value) + ">"
+
+
+class _TypeParameter:
+    """What TypeVar and ParamSpec share. The parameters of a type parameter
+    list have functions for what is evaluated when first read, by name in
+    ``_evaluators``."""
 
     _union_member = True
 
-    def __init__(self, name, *constraints, bound=None, covariant=False,
-                 contravariant=False, infer_variance=False, default=NoDefault):
+    def __init__(self, name, constraints, bound, covariant, contravariant, infer_variance, default, module):
+        kind = type(self).__name__
         if not isinstance(name, str):
-            raise TypeError("TypeVar() argument 'name' must be str, not " + type(name).__name__)
+            raise TypeError(kind + "() argument 'name' must be str, not " + type(name).__name__)
         if covariant and contravariant:
             raise ValueError("Bivariant types are not supported.")
         if infer_variance and (covariant or contravariant):
@@ -282,9 +305,11 @@ class TypeVar:
         if constraints and bound is not None:
             raise TypeError("Constraints cannot be combined with bound=...")
         self.__name__ = name
+        if module is not None:
+            self.__module__ = module
         self._bound = bound
         self._constraints = tuple(constraints)
-        self._later = {}
+        self._evaluators = {}
         self.__covariant__ = bool(covariant)
         self.__contravariant__ = bool(contravariant)
         self.__infer_variance__ = bool(infer_variance)
@@ -294,24 +319,21 @@ class TypeVar:
 
     @property
     def __bound__(self):
-        if "bound" in self._later:
-            self._bound = self._later["bound"]()
-            del self._later["bound"]
+        if self._bound is _unread:
+            self._bound = self._evaluators["bound"](1)
         return self._bound
 
     @property
-    def __constraints__(self):
-        if "constraints" in self._later:
-            self._constraints = tuple(self._later["constraints"]())
-            del self._later["constraints"]
-        return self._constraints
+    def __default__(self):
+        if self._default is _unread:
+            self._default = self._evaluators["default"](1)
+        return self._default
 
     @property
-    def __default__(self):
-        if "default" in self._later:
-            self._default = self._later["default"]()
-            del self._later["default"]
-        return self._default
+    def evaluate_default(self):
+        if "default" in self._evaluators:
+            return self._evaluators["default"]
+        return _ConstEvaluator(self._default)
 
     def __repr__(self):
         if self.__infer_variance__:
@@ -325,7 +347,7 @@ class TypeVar:
         return prefix + self.__name__
 
     def has_default(self):
-        return "default" in self._later or self._default is not NoDefault
+        return self._default is not NoDefault
 
     def __typing_subst__(self, arg):
         return _type_check(arg, "Parameters to generic types must be types.")
@@ -353,6 +375,33 @@ class TypeVar:
         return self.__name__
 
 
+class TypeVar(_TypeParameter):
+    """Type variable (typing.TypeVar). The compiler gives a call the name of
+    its module, which CPython takes from the calling frame."""
+
+    def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False,
+                 infer_variance=False, default=NoDefault, _module=None):
+        super().__init__(name, constraints, bound, covariant, contravariant, infer_variance, default, _module)
+
+    @property
+    def __constraints__(self):
+        if self._constraints is _unread:
+            self._constraints = self._evaluators["constraints"](1)
+        return self._constraints
+
+    @property
+    def evaluate_bound(self):
+        if "bound" in self._evaluators:
+            return self._evaluators["bound"]
+        return None if self._bound is None else _ConstEvaluator(self._bound)
+
+    @property
+    def evaluate_constraints(self):
+        if "constraints" in self._evaluators:
+            return self._evaluators["constraints"]
+        return _ConstEvaluator(self._constraints) if self._constraints else None
+
+
 TypeVar.__module__ = "typing"
 
 
@@ -361,12 +410,19 @@ def _type_parameter(name, bound, constraints, default):
     called when their attribute is first read, or None."""
     result = TypeVar(name, infer_variance=True)
     if bound is not None:
-        result._later["bound"] = bound
+        result._bound = _unread
+        result._evaluators["bound"] = bound
     if constraints is not None:
-        result._later["constraints"] = constraints
+        result._constraints = _unread
+        result._evaluators["constraints"] = constraints
+    return _with_default_evaluator(result, default)
+
+
+def _with_default_evaluator(parameter, default):
     if default is not None:
-        result._later["default"] = default
-    return result
+        parameter._default = _unread
+    parameter._evaluators["default"] = default
+    return parameter
 
 
 class TypeAliasType:
@@ -374,20 +430,26 @@ class TypeAliasType:
 
     _union_member = True
 
-    def __init__(self, name, value, *, type_params=()):
+    def __init__(self, name, value, *, type_params=(), qualname=None, _module=None):
         if not isinstance(name, str):
             raise TypeError("typealias() argument 'name' must be str, not " + type(name).__name__)
         self.__name__ = name
+        self.__qualname__ = name if qualname is None else qualname
         self.__type_params__ = tuple(type_params)
+        if _module is not None:
+            self.__module__ = _module
         self._value = value
-        self._later = None
+        self._evaluator = None
 
     @property
     def __value__(self):
-        if self._later is not None:
-            self._value = self._later()
-            self._later = None
+        if self._value is _unread:
+            self._value = self._evaluator(1)
         return self._value
+
+    @property
+    def evaluate_value(self):
+        return _ConstEvaluator(self._value) if self._evaluator is None else self._evaluator
 
     @property
     def __parameters__(self):
@@ -396,9 +458,8 @@ class TypeAliasType:
     def __getitem__(self, args):
         if not self.__type_params__:
             raise TypeError("Only generic type aliases are subscriptable")
-        if not isinstance(args, tuple):
-            args = (args,)
-        return _GenericAlias(self, args)
+        from _pcc_type_alias import GenericAlias
+        return GenericAlias(self, args)
 
     def __or__(self, other):
         return _union(self, other)
@@ -407,16 +468,15 @@ class TypeAliasType:
         return _union(other, self)
 
     def __repr__(self):
-        return self.__name__
+        return self.__qualname__
 
 
 TypeAliasType.__module__ = "typing"
 
 
-def _type_alias(name, later, type_params, module):
-    result = TypeAliasType(name, None, type_params=type_params)
-    result.__module__ = module
-    result._later = later
+def _type_alias(qualname, evaluator, type_params, module):
+    result = TypeAliasType(qualname.rpartition(".")[2], _unread, type_params=type_params, qualname=qualname, _module=module)
+    result._evaluator = evaluator
     return result
 
 
@@ -485,7 +545,8 @@ def _generic_class_getitem(cls, args):
         if not args:
             raise TypeError("Parameter list to " + cls.__qualname__ + "[...] cannot be empty")
         for p in args:
-            if not isinstance(p, TypeVar):
+            if not isinstance(p, _TypeParameter) and (
+                    getattr(p, "__typing_is_unpacked_typevartuple__", False) is not True):
                 raise TypeError("Parameters to " + cls.__name__ + "[...] must all be type variables "
                                 "or parameter specification variables.")
         if len(set(args)) != len(args):
