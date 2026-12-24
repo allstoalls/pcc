@@ -15,15 +15,14 @@ the types module, and every other form makes a _GenericAlias.
 """
 
 import sys
-import types
 
+import _pcc_type_alias
+from _pcc_type_alias import GenericAlias, Union
 from _typing import (
     ForwardRef, Generic, NoDefault, Protocol, TypeAliasType, TypeVar, _GenericAlias, _SpecialForm,
     _type_check, _type_convert, _type_repr, _union,
 )
 
-Union = types.UnionType
-GenericAlias = types.GenericAlias
 Text = str
 AnyStr = TypeVar("AnyStr", bytes, str)
 _ONE_TYPE = "Parameters to generic types must be types."
@@ -33,7 +32,7 @@ def _union_member(value):
     return _type_check(value, "Union[arg, ...]: each arg must be a type.")
 
 
-types._union_member = _union_member
+_pcc_type_alias._union_member = _union_member
 
 
 class _AnyMeta(type):
@@ -380,8 +379,34 @@ def _overload_dummy(*args, **kwds):
         "module should always be followed by an implementation that is not @overload-ed.")
 
 
+# {module: {qualname: {firstlineno: func}}}
+_overload_registry = {}
+
+
 def overload(func):
+    """Decorator for overloaded functions and methods. The compiler applies it
+    only in a module that names get_overloads or clear_overloads."""
+    # classmethod and staticmethod
+    f = getattr(func, "__func__", func)
+    try:
+        module = _overload_registry.setdefault(f.__module__, {})
+        module.setdefault(f.__qualname__, {})[f.__code__.co_firstlineno] = func
+    except AttributeError:
+        # Not a normal function; ignore.
+        pass
     return _overload_dummy
+
+
+def get_overloads(func):
+    """Return all defined overloads for *func* as a sequence."""
+    # classmethod and staticmethod
+    f = getattr(func, "__func__", func)
+    return list(_overload_registry.get(f.__module__, {}).get(f.__qualname__, {}).values())
+
+
+def clear_overloads():
+    """Clear all overloads in the registry."""
+    _overload_registry.clear()
 
 
 def disjoint_base(cls):

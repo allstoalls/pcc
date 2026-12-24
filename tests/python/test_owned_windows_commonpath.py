@@ -1,4 +1,4 @@
-"""Windows provider containment with explicit host models and owned IR.
+"""Windows path containment: pcc's ntpath on the host, and owned IR.
 
 The port model executes the existing lexical algorithm over synthetic memory;
 it is not Windows kernel execution or a GC/allocator ownership proof.
@@ -14,9 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.python.test_owned_path_basename import (
-    function_body, modeled_os,
-)
+from tests.python.test_owned_path_basename import function_body
+from tests.host_stdlib_ports import load_path_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,18 +50,12 @@ def outcome(call):
         return ("error", type(error))
 
 
-def modeled_windows_provider(*, native=True):
-    provider = modeled_os(ntpath, native=native)
-    provider._platform_name = "win32"
-    provider._path_commonpath = ntpath.commonpath
-    return provider
-
-
 @pytest.mark.parametrize("paths", CASES)
-@pytest.mark.parametrize("native", (False, True), ids=("host-provider", "modeled-owned-abi"))
-def test_commonpath_windows_provider_matches_lexical_oracle(paths, native):
-    provider = modeled_windows_provider(native=native)
-    assert outcome(lambda: provider.path.commonpath(paths)) == outcome(lambda: ntpath.commonpath(paths))
+def test_commonpath_of_ntpath_matches_lexical_oracle(paths):
+    module = load_path_module("ntpath")
+    assert outcome(lambda: module.commonpath(paths)) == outcome(lambda: ntpath.commonpath(paths))
+    encoded = [path.encode() for path in paths]
+    assert outcome(lambda: module.commonpath(encoded)) == outcome(lambda: ntpath.commonpath(encoded))
 
 
 def runtime_commonpath_model(paths, windows=1):
@@ -149,8 +142,9 @@ def test_posix_runtime_algorithm_matches_component_oracle(paths):
         lambda: posixpath.commonpath(paths))
 
 
-def test_windows_commonpath_adapts_iterables_path_protocol_and_errors():
-    provider = modeled_windows_provider()
+@pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
+def test_commonpath_takes_iterables_and_path_objects(oracle):
+    module = load_path_module(oracle.__name__)
     events = []
 
     class Item:
@@ -158,55 +152,36 @@ def test_windows_commonpath_adapts_iterables_path_protocol_and_errors():
             events.append("fspath")
             return "C:\\root\\child"
 
-    def helper(values):
-        assert type(values) is list
-        events.append(tuple(values))
-        return ntpath.commonpath(values)
-
-    provider._path_commonpath = helper
-    assert provider.path.commonpath(value for value in (Item(), "C:\\root")) == "C:\\root"
-    assert events == ["fspath", ("C:\\root\\child", "C:\\root")]
-    with pytest.raises(NotImplementedError, match="bytes paths"):
-        provider.path.commonpath([b"root"])
+    result = module.commonpath(value for value in (Item(), "C:\\root"))
+    assert result == oracle.commonpath(("C:\\root\\child", "C:\\root"))
+    assert events == ["fspath"]
     error = ValueError("original path error")
 
-    def fail(values):
-        raise error
+    class FailingItem:
+        def __fspath__(self):
+            raise error
 
-    provider._path_commonpath = fail
     with pytest.raises(ValueError) as caught:
-        provider.path.commonpath(["C:\\root"])
+        module.commonpath(["C:\\root", FailingItem()])
     assert caught.value is error
-    provider._path_commonpath = lambda values: None
-    with pytest.raises(MemoryError, match="commonpath result allocation failed"):
-        provider.path.commonpath(["C:\\root"])
+    for mixed in (["a", b"a"], [], ["/root", "relative"]):
+        with pytest.raises((TypeError, ValueError)) as expected:
+            oracle.commonpath(mixed)
+        with pytest.raises(expected.type) as caught:
+            module.commonpath(mixed)
+        assert str(caught.value) == str(expected.value)
 
 
-def test_posix_commonpath_uses_the_runtime_provider():
-    provider = modeled_windows_provider()
-    provider._platform_name = "linux"
-    calls = []
-
-    def runtime(values):
-        calls.append(tuple(values))
-        return posixpath.commonpath(values)
-
-    provider._path_commonpath = runtime
-    for paths in (("a/b/c", "a/b/d"), ("/root/a", "/root/b"),
-                  ("a\\b/x", "a\\b/y")):
-        assert provider.path.commonpath(paths) == posixpath.commonpath(paths)
-        assert calls.pop() == paths
-    with pytest.raises(ValueError, match="mix absolute and relative"):
-        provider.path.commonpath(["/root", "relative"])
-    with pytest.raises(ValueError, match="empty"):
-        provider.path.commonpath([])
+@pytest.mark.parametrize("paths", POSIX_CASES)
+def test_commonpath_of_posixpath_matches_lexical_oracle(paths):
+    module = load_path_module("posixpath")
+    assert outcome(lambda: module.commonpath(paths)) == outcome(lambda: posixpath.commonpath(paths))
 
 
 @pytest.mark.parametrize("escape", (False, True))
 def test_provenance_keeps_realpath_containment_strict(monkeypatch, escape):
     from pcc.tools import runtime_archive_provenance as provenance
 
-    provider = modeled_windows_provider()
     source = WINDOWS_ROOT + r"\py\py_os_path.py"
     outside = WINDOWS_ROOT + r"-other\py\py_os_path.py"
     calls = []
@@ -217,9 +192,8 @@ def test_provenance_keeps_realpath_containment_strict(monkeypatch, escape):
             return WINDOWS_ROOT
         return outside if escape else source
 
-    provider.path = SimpleNamespace(realpath=realpath, join=ntpath.join,
-                                    commonpath=provider.path.commonpath)
-    provider.sep = "\\"
+    provider = SimpleNamespace(sep="\\", path=SimpleNamespace(
+        realpath=realpath, join=ntpath.join, commonpath=load_path_module("ntpath").commonpath))
     monkeypatch.setattr(provenance, "os", provider)
     if escape:
         with pytest.raises(provenance.ProvenanceError, match="escapes runtime root"):
@@ -244,8 +218,8 @@ def test_provenance_commonpath_uses_compiled_provider(tmp_path):
                         '_LOGICAL_RUNTIME_ROOT = "pcc/runtime"\n'
                         + inspect.getsource(provenance._source_from_logical_path))
     paths = [str(consumer)] + [str(ROOT / "pcc/stdlib" / name)
-                              for name in ("os.py", "pathlib.py", "sys.py")]
-    names = ["provenance_route", "os", "pathlib", "sys"]
+                              for name in ("ntpath.py", "os.py", "pathlib/__init__.py", "sys.py")]
+    names = ["provenance_route", "ntpath", "os", "pathlib", "sys"]
     modules, exports, derived = build_closed_world_context(paths, names)
     emitted = {}
     for index in (0, 1):
@@ -268,8 +242,7 @@ def test_provenance_commonpath_uses_compiled_provider(tmp_path):
     assert "import.method.commonpath" in caller
     assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", caller)
     assert "@py_os_path_commonpath(" not in caller
-    wrapper = function_body(emitted["os"], "user_os__path_commonpath")
-    assert re.search(r"call ptr[^\n]*@py_os_path_commonpath\(", wrapper)
+    wrapper = function_body(emitted["ntpath"], "user_ntpath_commonpath")
     for body in (caller, wrapper):
         assert not re.search(r"call[^\n]*@py_cpy_", body)
         assert "strict.nolib.stub" not in body

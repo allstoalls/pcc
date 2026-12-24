@@ -89,18 +89,24 @@ def octets(data):
         raise TypeError("Strings must be encoded before hashing")
     try:
         view = memoryview(data)
-    except TypeError:
-        raise TypeError("object supporting the buffer API required") from None
+    except TypeError as error:
+        if str(error).startswith("memoryview: "):
+            raise TypeError("object supporting the buffer API required") from None
+        raise
     if view.ndim > 1:
         raise BufferError("Buffer must be single dimension")
     return view.tobytes()
 
 
+# An argument not passed; None is one that is no buffer.
+MISSING = object()
+
+
 def constructor_data(data, string):
     """The one argument given as ``data`` or, still, as ``string``."""
-    if string is None:
-        return b"" if data is None else octets(data)
-    if data is not None:
+    if string is MISSING:
+        return b"" if data is MISSING else octets(data)
+    if data is not MISSING:
         raise TypeError("'data' and 'string' are mutually exclusive and support for 'string' "
                         "keyword parameter is slated for removal in a future version.")
     warnings = _linked_module("warnings")
@@ -239,7 +245,7 @@ def requested_length(length):
     return length
 
 
-def start(cls, name, data, string=None):
+def start(cls, name, data, string=MISSING):
     """A new object of the hash class ``cls`` for the algorithm ``name``."""
     return object.__new__(cls)._start(ALGORITHMS[name], constructor_data(data, string))
 

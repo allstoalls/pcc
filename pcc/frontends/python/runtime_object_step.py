@@ -22,10 +22,17 @@ from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, is_x86
 _THREAD_KERNEL_MODULE = "freestanding_thread_kernel_pthread"
 _NO_IMPLICIT_POLL_MODULES = (
     _THREAD_KERNEL_MODULE, "freestanding_process_main", "freestanding_darwin_main",
-    "py_runtime_log", "py_tempfile", "py_os_mkdir",
+    "py_runtime_log", "py_file_open", "py_os_mkdir",
     "py_cleanup_runtime", "py_exc_traceback",
     "py_capi_method_entry", "py_list_native_entry",
     "freestanding_gc_pressure",
+    # A new process runs these between fork and exec, where a poll could wait
+    # for a collector that only the parent has.
+    "freestanding_posix_process", "freestanding_darwin_posix", "freestanding_linux_posix",
+    # A signal handler and a thread unknown to the runtime run these.
+    "freestanding_fault_report", "freestanding_posix_faults",
+    # The allocator calls this one under any lock.
+    "freestanding_memory_trace",
 )
 
 
@@ -216,7 +223,7 @@ def link_time_ir(ir_text: str, name: str, imports_definitions: bool, deferred: b
         if copies:
             return optimize_ir(imported, IMPORT_PASSES if deferred else _without_pass(IMPORT_PASSES, OUTLINE_PASS))
     if deferred:
-        return optimize_ir(ir_text, OUTLINE_PASS + ",dce")
+        return optimize_ir(ir_text, OUTLINE_PASS + ",share-tls-address,dce")
     return ir_text
 
 

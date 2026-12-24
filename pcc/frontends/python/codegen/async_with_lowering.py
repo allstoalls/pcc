@@ -63,8 +63,6 @@ class AsyncWithLoweringMixin:
             )
         if self._emit_native_file_with(stmt):
             return
-        if self._emit_native_tempdir_with(stmt):
-            return
         if self._emit_native_generator_context_with(stmt):
             return
         if self._emit_native_user_context_with(stmt):
@@ -453,7 +451,8 @@ class AsyncWithLoweringMixin:
                     name=self._fresh("with.exit"),
                 )
             else:
-                self.builder.call(self.runtime[cleanup_runtime], [context_value])
+                # What the exit could not write is an error of the statement.
+                self.builder.call(self.runtime[cleanup_runtime + "_checked"], [context_value])
             clear_context()
             self._emit_post_call_err_check()
         exit_entry = ("pcc.finally.call", exit_normal, prev_err_block, len(self._return_cleanup_roots))

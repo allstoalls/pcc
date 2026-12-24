@@ -15,6 +15,7 @@ later closes them the test flips to XPASS and forces the marker to be removed.
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import pytest
@@ -216,4 +217,5 @@ def test_secret_clearing_memset_s_is_bounded_by_smax(monkeypatch, tmp_path):
     assert "icmp u" in ir_text, ir_text
     assert "llvm.umin.i64" in ir_text or "memset_s.size" in ir_text, ir_text
     assert " i32 22" in ir_text or " i64 22" in ir_text, ir_text
-    assert "llvm.memset.p0.i64" in ir_text and "i1 true" in ir_text, ir_text
+    # The last operand marks the write volatile; pcc's own IR spells true as 1.
+    assert re.search(r"@llvm\.memset\.p0\.i64\([^\n]*, i1 (?:true|1)\)", ir_text), ir_text

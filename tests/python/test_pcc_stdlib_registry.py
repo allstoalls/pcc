@@ -53,7 +53,7 @@ def test_locator_supports_dotted_pcc_stdlib_packages():
 
     located = _locate_stdlib_module_source("urllib.parse")
     assert located is not None
-    assert located.endswith("pcc/stdlib/urllib/parse.py"), located
+    assert Path(located).as_posix().endswith("pcc/stdlib/urllib/parse.py"), located
 
 
 def test_locator_finds_py_stdlib_from_stage_binary_ancestor(tmp_path, monkeypatch):
@@ -178,7 +178,7 @@ def test_import_classifier_keeps_cpython_spelling_with_native_provider():
     ) == "native_user_module"
     assert _classify_python_import("os.path") == "builtin_native_dispatch"
     assert _classify_python_import("urllib.parse") == "native_stdlib"
-    assert _classify_python_import("tabnanny") == "cpython_fallback"
+    assert _classify_python_import("turtledemo") == "cpython_fallback"
 
 
 def test_locator_prefers_pcc_port_when_present(tmp_path):
@@ -205,11 +205,11 @@ def test_locator_falls_back_to_cpython(tmp_path):
     source path."""
     from pcc.frontends.python.pipeline import _locate_stdlib_module_source
 
-    assert not (_STDLIB_DIR / "tabnanny.py").exists()
-    located = _locate_stdlib_module_source("tabnanny")
+    assert not (_STDLIB_DIR / "turtledemo").exists()
+    located = _locate_stdlib_module_source("turtledemo")
     assert located is not None
-    # tabnanny has no pcc/stdlib port, so should resolve to CPython's
-    assert "pcc/stdlib/tabnanny.py" not in located.replace("\\", "/")
+    # turtledemo has no pcc/stdlib port, so should resolve to CPython's
+    assert "pcc/stdlib/turtledemo" not in located.replace("\\", "/")
 
 
 def test_pcc_port_with_recursive_compile(tmp_path):

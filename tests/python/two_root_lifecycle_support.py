@@ -110,6 +110,11 @@ def assert_compiler_two_root_error_edge(modules):
     Here the actual selected compiler must emit physical one-slot roots and
     the exact pending-error route to their cleanup and reverse retirement.
     """
+    from tests.python.indexed_raw_spool_support import RawTwoRootInput, verify_raw_two_root
+
+    if isinstance(modules, RawTwoRootInput):
+        return verify_raw_two_root(modules.spool, modules.marker, modules.opposite,
+                                   modules.source_sha256)
     if modules and any(isinstance(module, bytes) for module in modules):
         assert all(isinstance(module, bytes) for module in modules), "mixed executable IR representations"
         from tests.python.two_root_indexed_lifecycle_support import (

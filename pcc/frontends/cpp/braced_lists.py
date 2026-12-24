@@ -19,7 +19,9 @@ from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.initializers import ListInitializer, check_list_conversion, parse_initializer_list
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
-from pcc.frontends.cpp.types import ArrayType, PointerType, ReferenceType, array_type, function_type, unqualified
+from pcc.frontends.cpp.types import (
+    ArrayType, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified,
+)
 
 
 class BracedType:
@@ -104,6 +106,16 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
             return None
         destination = destination.referent
     dtype = unqualified(destination)
+    if initializer.designators is not None:
+        from pcc.frontends.cpp.designated_initializers import ordered
+        if not is_class_type(dtype) or not user_conversions:
+            return None
+        try:
+            initializer = ordered(initializer, dtype)
+        except CppDiagnostic as error:
+            if error.code != "cpp.invalid-designator":
+                raise
+            return None
     clauses = initializer.clauses
     element = list_element(dtype)
     if element is not None:
@@ -193,6 +205,8 @@ def compare(source, first, second, types):
     b = rank(source.initializer, second, types, excluded=source.excluded)
     if a != b:
         return -1 if a < b else 1
+    if source.initializer.designators is not None:
+        return 0
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
     if first_ref and second_ref and unqualified(first.referent) == unqualified(second.referent):
         return 0 if first.rvalue == second.rvalue else -1 if first.rvalue else 1
@@ -254,8 +268,10 @@ def initialized(parser, initializer, dtype, coord):
     from pcc.frontends.cpp.constants import converted_fact
     from pcc.frontends.cpp.initializers import _lower_scalar
     from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.designated_initializers import ordered
     dtype = unqualified(dtype)
     element = list_element(dtype)
+    initializer = ordered(initializer, dtype)
     clauses = initializer.clauses
     if element is not None and not _copies(clauses, dtype):
         return value(_backed(parser, dtype, element, clauses, coord), dtype, coord)
@@ -270,6 +286,55 @@ def initialized(parser, initializer, dtype, coord):
     if clauses:
         fact = converted_fact(parser._constant_fact(clauses[0]), dtype, parser.types, coord)
     return Expression(c_ast.Cast(typename, node, coord), dtype, constant_fact=fact)
+
+
+def scalar_value(parser, dtype, *, copied=False):
+    """The value that the list ahead gives a pointer, an enumeration or std::nullptr_t."""
+    from pcc.frontends.cpp.parser import Expression
+    dtype, coord = unqualified(dtype), parser._peek().coord
+    expression = parser._decay_array(scalar_element(parser, dtype, copied=copied))
+    fact = parser._constant_fact(expression) if is_enum_type(dtype) else None
+    return Expression(parser._convert(expression, dtype, coord), dtype, constant_fact=fact)
+
+
+def scalar_element(parser, dtype, *, copied=False):
+    """The element of the list ahead, which initializes a scalar, or a zero for `{}`.
+
+    [dcl.init.list]/3: `{}` value-initializes, and `{x}` converts x implicitly
+    without narrowing. /3.8: unless the list is `copied`, an integer converts
+    to an enumeration with a fixed underlying type.
+    """
+    from pcc.frontends.cpp.constants import converted_fact
+    from pcc.frontends.cpp.conversion_functions import converted
+    from pcc.frontends.cpp.function_pointers import select
+    from pcc.frontends.cpp.parser import Expression
+    dtype = unqualified(dtype)
+    coord = parser._expect("{").coord
+    if parser._accept("}"):
+        if is_enum_type(dtype):
+            return parser._enum_constant_expression(dtype, 0, coord)
+        return parser._literal("int", "0", "nullptr" if dtype == "nullptr" else "int", coord, 0)
+    if parser._peek().value == "{":
+        raise CppDiagnostic("cpp.invalid-scalar-initializer",
+                            "a scalar initializer list cannot contain another braced list", coord)
+    expression = select(parser, parser._expression(), dtype, coord)
+    expression = converted(parser, expression, dtype, coord, direct=not copied)
+    parser._require_value(expression)
+    if parser._accept(",") and parser._peek().value != "}":
+        raise CppDiagnostic("cpp.too-many-initializers", "a scalar takes at most one initializer", coord)
+    parser._expect("}")
+    if not is_enum_type(dtype):
+        check_list_conversion(expression, dtype, parser.types, coord)
+        return expression
+    if unqualified(expression.dtype) is dtype:
+        return expression
+    if copied or not dtype.fixed:
+        raise CppDiagnostic("cpp.invalid-conversion", "a value of another type does not initialize this enumeration",
+                            coord)
+    check_list_conversion(expression, dtype.underlying, parser.types, coord)
+    return Expression(parser._convert(expression, dtype, coord, force=True), dtype,
+                      constant_fact=converted_fact(parser._constant_fact(expression), dtype, parser.types, coord,
+                                                   allow_scoped=True))
 
 
 def _copies(clauses, dtype):

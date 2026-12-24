@@ -4,7 +4,8 @@ import hashlib
 import io
 import ntpath
 import os
-from pathlib import Path
+import shutil
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -188,13 +189,9 @@ def test_unknown_identity_does_not_poison_repaired_source(source, monkeypatch):
 
 
 @pytest.mark.parametrize("selection", ["source", "source-package", "repo", "repo-package", "both"])
-def test_selected_native_path_provider_hashes_relocated_source(source, tmp_path, monkeypatch, selection):
-    from pcc.stdlib.pathlib import Path as NativePath
-
+def test_selected_root_hashes_relocated_source(source, tmp_path, monkeypatch, selection):
     expected = _expected(source)
     _origins(monkeypatch, tmp_path / "missing-compiled-origin")
-    for module in (provenance, bootstrap_identity, backend_identity):
-        monkeypatch.setattr(module, "Path", NativePath)
     if selection.startswith("source") or selection == "both":
         monkeypatch.setenv("PCC_SOURCE_ROOT", str(source / "pcc" if selection == "source-package" else source))
     if selection.startswith("repo") or selection == "both":
@@ -202,20 +199,12 @@ def test_selected_native_path_provider_hashes_relocated_source(source, tmp_path,
     assert provenance.codegen_checksum() == expected
 
 
-@pytest.mark.parametrize("provider", ["host", "pcc"])
 @pytest.mark.parametrize("selection", ["source-alias", "package-alias", "repo-alias"])
-def test_symlink_aliases_select_one_codegen_root(source, tmp_path, monkeypatch, provider, selection):
-    from pcc.stdlib.pathlib import Path as NativePath
-
+def test_symlink_aliases_select_one_codegen_root(source, tmp_path, monkeypatch, selection):
     expected = _expected(source)
     alias = tmp_path / "source-alias"
     alias.symlink_to(source, target_is_directory=True)
     _origins(monkeypatch, tmp_path / "missing-compiled-origin")
-    if provider == "pcc":
-        # Interpret the actual selected Path provider; this is not native
-        # execution. Its POSIX resolve() only performs lexical normalization.
-        for module in (provenance, bootstrap_identity, backend_identity):
-            monkeypatch.setattr(module, "Path", NativePath)
     if selection == "repo-alias":
         monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
         monkeypatch.setenv("PCC_REPO_ROOT", str(alias))
@@ -257,17 +246,17 @@ def test_lexical_parent_is_normalized_before_path_resolution(source, tmp_path, m
 @pytest.mark.parametrize("selection", ("origin", "source", "source-package", "repo-package"))
 @pytest.mark.parametrize("crlf", (False, True), ids=("lf", "crlf"))
 def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, selection, crlf):
-    """Keep real os/pathlib provider bodies; model only Windows ABI and I/O.
+    """Keep pcc's own ntpath; model the Windows file system.
 
     This host check covers discovery, inventory and bytes. It is not native
     execution. The old dirname body failed before hashing with parents=['.'].
     """
-    from tests.python.test_owned_path_basename import load_provider, modeled_os
+    from tests.host_stdlib_ports import load_path_module
 
     windows_root = r"D:\a\pcc\pcc"
-    windows_os = modeled_os(ntpath)
-    windows_os.sep = "\\"
-    windows_os.environ = {}
+    # pcc's own ntpath, whose questions to the file system are answered below.
+    windows_path = load_path_module("ntpath")
+    windows_os = SimpleNamespace(path=windows_path, sep="\\", environ={}, fspath=os.fspath)
 
     def mapped(value):
         relative = ntpath.relpath(str(value), windows_root)
@@ -283,33 +272,50 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
     # normalized, so a CRLF checkout is another tree.
     expected = _expected(source, source_bytes)
 
-    windows_os._path_abspath = ntpath.normpath
-    windows_os._path_realpath = ntpath.normpath
-    windows_os._path_dirname = ntpath.dirname
-    windows_os._path_splitdrive = ntpath.splitdrive
-    windows_os._path_normcase = ntpath.normcase
-    windows_os._path_isfile = lambda value: mapped(value).is_file()
-    windows_os._path_isdir = lambda value: mapped(value).is_dir()
-    windows_os._os_listdir = lambda value: [path.name for path in mapped(value).iterdir()]
-    windows_os.listdir = windows_os._os_listdir
+    windows_path.abspath = ntpath.normpath
+    windows_path.realpath = ntpath.normpath
+    windows_path.exists = lambda value: mapped(value).exists()
+    windows_path.isfile = lambda value: mapped(value).is_file()
+    windows_path.isdir = lambda value: mapped(value).is_dir()
+    windows_os.listdir = lambda value: [path.name for path in mapped(value).iterdir()]
     windows_os.stat = lambda value: mapped(value).stat()
-    paths = load_provider("pcc/stdlib/pathlib.py", "checksum_windows_pathlib")
-    paths.os = windows_os
-    paths._op = windows_os.path
+
+    class WindowsPath(PureWindowsPath):
+        """What pathlib.Path is on Windows, over the modeled file system."""
+
+        def resolve(self, strict=False):
+            return type(self)(ntpath.normpath(str(self)))
+
+        absolute = resolve
+
+        def exists(self):
+            return mapped(self).exists()
+
+        def is_file(self):
+            return mapped(self).is_file()
+
+        def is_dir(self):
+            return mapped(self).is_dir()
+
+        def stat(self):
+            return mapped(self).stat()
+
+        def iterdir(self):
+            return iter([self / path.name for path in mapped(self).iterdir()])
+
+        def read_bytes(self):
+            return source_bytes(mapped(self))
 
     def read_windows(value, mode="r"):
         assert mode == "rb"
         return io.BytesIO(source_bytes(mapped(value)))
 
-    # The provider spells the builtin ``builtins.open`` because ``Path``
-    # defines ``open``; model the Windows read there.
-    paths.builtins = SimpleNamespace(open=read_windows)
     for module, relative in (
         (provenance, r"pcc\tools\runtime_archive_provenance.py"),
         (bootstrap_identity, r"pcc\driver\bootstrap_cache_identity.py"),
         (backend_identity, r"pcc\backend\self_backend_cache_identity.py"),
     ):
-        monkeypatch.setattr(module, "Path", paths.Path)
+        monkeypatch.setattr(module, "Path", WindowsPath)
         monkeypatch.setattr(module, "__file__", windows_root + "\\" + relative)
     monkeypatch.setattr(provenance, "os", windows_os)
     monkeypatch.setattr(bootstrap_identity, "os", windows_os)
@@ -408,3 +414,26 @@ def test_fresh_sources_and_installed_trees_leave_no_record(source, monkeypatch):
     # The sources were written just now: an equal timestamp could hide an edit.
     assert provenance.codegen_checksum() == _expected(source)
     assert not list(directory.iterdir())
+
+
+def test_an_installed_tree_keeps_its_record_in_the_users_cache(source, monkeypatch, tmp_path):
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
+    monkeypatch.setattr(bootstrap_identity, "_SETTLED_NS", -(10 ** 12))
+    cache = tmp_path / "user" / "module-objects"
+    scan = bootstrap_identity.runtime_compiler_files
+    scans = []
+    monkeypatch.setattr(bootstrap_identity, "runtime_compiler_files",
+                        lambda *args: scans.append(args) or scan(*args))
+    for expected_scans in (1, 1):
+        provenance._CODEGEN_CHECKSUM_CACHE.clear()
+        assert provenance.codegen_checksum(str(cache)) == _expected(source)
+        assert len(scans) == expected_scans
+    record, = cache.iterdir()
+    # Another installation has a record of its own.
+    other = tmp_path / "other"
+    shutil.copytree(source, other)
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(other))
+    (other / _MAKEFILE).write_text("other\n")
+    assert provenance.codegen_checksum(str(cache)) == _expected(other) != _expected(source)
+    assert record in cache.iterdir() and len(list(cache.iterdir())) == 2
+    assert not (source / "pcc/runtime/build_owned").exists()

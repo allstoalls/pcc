@@ -4,7 +4,7 @@
 // [cmp]: the comparison categories and the names that use them, for C++20 and
 // later. The comparison algorithms (std::strong_order and the others) and
 // std::three_way_comparable are not provided.
-#if __cplusplus >= 202002L
+#if __cplusplus >= 202002L && !defined(__PCC_CXX_NO_EXTERNAL_ODR)
 
 #include <type_traits>
 #include <utility>

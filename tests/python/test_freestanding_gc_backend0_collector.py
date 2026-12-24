@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python import pipeline
-from tests.owned_c_execution import run_assembler
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -225,7 +225,7 @@ def test_backend0_collector_compiles_as_strict_object(tmp_path: Path, emitter: s
         line.split()[-1].lstrip("_")
         for line in undefined.stdout.splitlines()
         if line.strip()
-    } == RAW_IMPORTS
+    } - COMPILER_SUPPORT == RAW_IMPORTS
 
     symbols = subprocess.run(
         ["nm", "-g", str(obj)],

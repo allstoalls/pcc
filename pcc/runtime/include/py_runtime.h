@@ -1056,6 +1056,7 @@ PyObject *py_memoryview_new(PyObject *o);
 int64_t py_text_codec_id(PyObject *encoding);
 int64_t py_text_decode_codec_id(PyObject *encoding);  /* bytes.decode's LookupError text */
 int64_t py_list_sort_keyed(PyObject *list, PyObject *key, int64_t reverse);  /* 0, or -1 with an exception */
+int64_t py_list_sort_by_keys(PyObject *values, PyObject *keys, int64_t reverse);  /* likewise; sorts values by the parallel keys */
 int64_t py_text_error_id(PyObject *errors);
 PyObject *py_text_encode_ids(PyObject *text, int64_t codec, int64_t errors);
 PyObject *py_text_decode(const char *data, int64_t count, int64_t codec, int64_t errors);
@@ -1132,6 +1133,9 @@ PyObject *py_str_utf8_encode(PyObject *s);
 PyObject *py_str_encode_with_encoding(PyObject *s, PyObject *encoding, PyObject *errors);
 PyObject *py_str_byte_slice_i64(PyObject *s, int64_t lo, int64_t hi);
 PyObject *py_str_concat(PyObject *a, PyObject *b);
+/* The parts of an f-string, three to six of them; NULL ends the list. */
+PyObject *py_str_concat_parts(PyObject *a, PyObject *b, PyObject *c,
+                              PyObject *d, PyObject *e, PyObject *f);
 PyObject *py_str_repeat(PyObject *s, PyObject *n);
 PyObject *py_str_slice(PyObject *s, PyObject *lo, PyObject *hi, PyObject *step);
 PyObject *py_str_index(PyObject *s, PyObject *i);    /* returns single-char str */
@@ -1527,20 +1531,73 @@ int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,
                                            void *init_fn);
+/* The same for a module of the pcc package that belongs to the library:
+ * importing it runs no initializer of the packages around it. */
+int64_t   py_compiled_module_register_component(const char *module_name,
+                                                void *init_fn);
 /* Make the program's module, whose namespace is named storage,
  * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
 int64_t   py_main_module_publish(const char *storage);
 PyObject *py_main_module(void);
+/* The same for a program that can run its module by itself, as
+ * multiprocessing's children do: main registers the module's code and starts
+ * it, unless py_main_module_run ran it under another __name__. file is None
+ * after that. */
+void      py_main_module_register(const char *storage, const char *file, void *code);
+int64_t   py_main_module_start(void);
+PyObject *py_main_module_name(void);
+PyObject *py_main_module_file(void);
+PyObject *py_main_module_run(PyObject *name);
 /* Raise ModuleNotFoundError for the module name. parent is NULL, or the
  * module that would hold it and is not a package. */
 void      py_raise_module_not_found(const char *name, const char *parent);
+/* An initializer asks first how it runs again: 0 not at all, 1 with the
+ * globals it has (importlib.reload), 2 without them; 3 asks for the module's
+ * source file, a constant C string or NULL. */
+int64_t   py_compiled_module_runs_again(const char *module_name);
+void      py_compiled_module_note_file(const char *module_name, const char *file);
+/* What an import statement gives. The finders of the import system answer
+ * once the program has started one (pcc/stdlib/_imp.py). */
 PyObject *py_compiled_module_import_by_name(const char *module_name);
+/* The module of this program with the name, past the import system. */
+PyObject *py_linked_module_import(const char *module_name);
+int64_t   py_import_system_start(PyObject *find_and_load);
+int64_t   py_import_system_started(void);
+/* 0 for a module the program does not have, 1 before its code ran, 2 after. */
+int64_t   py_linked_module_state(const char *module_name);
+PyObject *py_linked_module_names(void);
+PyObject *py_linked_module_file(const char *module_name);
+/* A new module object with the globals of a module whose code did not run
+ * yet, and the run of a linked module's code for a module object. */
+PyObject *py_linked_module_new(const char *module_name);
+int64_t   py_linked_module_exec(const char *module_name, PyObject *module, int64_t reload);
 /* Run the guarded top-init of each '.'-prefix parent package of module_name
  * (CPython imports parents before the child; in-progress parents return
  * early, keeping partial-module semantics). Returns 0, or -1 with an
  * exception set. */
 int py_compiled_module_ensure_parent_packages(const char *module_name);
 PyObject *py_builtin_import(PyObject *name, PyObject *fromlist);
+PyObject *py_builtin_import_call(PyObject *name, PyObject *globals, PyObject *locals,
+                                 PyObject *fromlist, PyObject *level);
+/* Import statements. ``importer`` is the module that runs one, ``name`` the
+ * module as written, ``absolute`` its whole name, ``fromlist`` the imported
+ * names on lines of their own or NULL. ``level`` counts the leading dots, plus
+ * 256 outside functions. py_import_replaced: NEW result of a replaced
+ * builtins.__import__, or NULL. py_import_unlinked: NEW module, for one that
+ * the program does not have; ``form`` is 0 for "import a.b", 1 for "import a.b
+ * as c", 2 for "from a.b import c". py_import_member: NEW value of that c. */
+int32_t py_import_set_original(PyObject *function);
+PyObject *py_import_replaced(const char *importer, const char *name,
+                             const char *fromlist, int64_t level);
+PyObject *py_import_unlinked(const char *importer, const char *name,
+                             const char *absolute, const char *fromlist,
+                             int64_t level, int64_t form);
+PyObject *py_import_member(PyObject *module, const char *name);
+/* The global __spec__ or __loader__ of a module, NEW: importing _imp, when the
+ * program has it, gives them to every module. py_import_attributes_missing
+ * does that import and returns whether the attribute is worth another look. */
+PyObject *py_module_import_attribute(const char *module_name, const char *name);
+int64_t py_import_attributes_missing(const char *name);
 PyObject *py_module_attr_value_or_default(PyObject **slot,
                                           PyObject *default_value);
 int64_t   py_module_attr_del(const char *module_name, const char *attr_name);
@@ -1550,6 +1607,9 @@ int64_t   py_module_attr_len(const char *module_name);
 int pcc_register_linked_extension(const char *module_name, PyObject *(*init_fn)(void));
 PyObject *py_native_extension_import(const char *module_name, const char *path);
 PyObject *py_native_extension_import_by_name(const char *module_name);
+/* The same without the import system, and the file that a name finds. */
+PyObject *py_native_extension_load(const char *module_name, const char *path);
+PyObject *py_native_extension_path(const char *module_name);
 
 /* ---- Native function objects -------------------------------------------- */
 /* A pcc-native function value. `entry` has ABI:
@@ -1626,8 +1686,6 @@ PyObject *py_func_call_kwargs(
     PyObject *args_tuple,
     PyObject *kwargs
 );
-PyObject *py_functools_partial(PyObject *fn, PyObject *bound_args);
-PyObject *py_functools_partial_kw(PyObject *fn, PyObject *bound_args, PyObject *bound_kwargs);
 PyObject *py_instance_bind_method(PyObject *method, PyObject *self, const char *name);
 /* Owned override result; NULL/no error means use default type construction. */
 PyObject *py_class_metaclass_call(PyObject *cls, PyObject *args, PyObject *kwargs);
@@ -1982,13 +2040,11 @@ PyObject *py_file_open(PyObject *path, PyObject *mode);
 PyObject *py_file_open_options(PyObject *path, PyObject *mode, PyObject *encoding,
                                PyObject *errors, PyObject *newline);
 PyObject *py_file_fdopen_function(void);
-PyObject *py_namedtempfile_function(void);
 PyObject *py_file_fspath(PyObject *path);
 PyObject *py_os_open_function(void);
 PyObject *py_os_close_function(void);
 PyObject *py_os_pwrite_function(void);
 PyObject *py_os_ftruncate_function(void);
-int64_t py_fcntl_getfl(int64_t fd, PyObject *keeper);
 PyObject *py_os_mkdir_function(void);
 PyObject *py_file_fdopen_options(PyObject *descriptor, PyObject *mode, PyObject *encoding,
                                 PyObject *errors, PyObject *newline, int64_t closefd,
@@ -2099,11 +2155,6 @@ PyObject *py_shlex_split(PyObject *text);
 PyObject *py_shutil_which(PyObject *name);
 PyObject *py_shutil_which_path(PyObject *name, PyObject *path);
 PyObject *py_shutil_rmtree(PyObject *path, int32_t ignore_errors);
-/* Canonical managed tempfile.TemporaryDirectory class, NEW reference. */
-PyObject *py_tempdir_type(void);
-PyObject *py_tempfile_mkdtemp_function(void);
-PyObject *py_tempdir_new(PyObject *prefix);
-void py_tempdir_cleanup(PyObject *path);
 PyObject *py_time_monotonic(void);
 PyObject *py_time_perf_counter(void);
 PyObject *py_time_time(void);
@@ -2136,7 +2187,6 @@ int       py_os_path_isabs(PyObject *path);
 int       py_os_path_isfile(PyObject *path);
 int       py_os_path_islink(PyObject *path);
 int       py_os_path_isdir(PyObject *path);
-PyObject *py_fcntl_flock(PyObject *fd, PyObject *operation, PyObject *keeper);
 PyObject *py_msvcrt_locking(PyObject *fd, PyObject *mode, PyObject *nbytes);
 PyObject *py_os_path_getmtime(PyObject *path);
 int64_t py_os_path_stat_fields(PyObject *path, void *output, int64_t operation);
@@ -2187,6 +2237,7 @@ PyObject   *py_os_makedirs(PyObject *path, int64_t mode, int32_t exist_ok);
 PyObject   *py_os_unlink(PyObject *path);
 PyObject   *py_os_rmdir(PyObject *path);
 PyObject   *py_os_replace(PyObject *source, PyObject *destination);
+PyObject   *py_os_rename(PyObject *source, PyObject *destination);
 PyObject   *py_os_chmod(PyObject *path, int64_t mode);
 PyObject   *py_os_fsync(int64_t fd);
 /* `os.access(path, mode)` — returns 1 (accessible) / 0 (not). */
@@ -2384,6 +2435,7 @@ void py_gc_enable(void);
 void py_gc_disable(void);
 int64_t py_gc_is_enabled(void);
 int64_t py_gc_is_tracked(PyObject *o);
+int64_t py_gc_is_finalized(PyObject *o);
 int64_t py_gc_get_count(int32_t generation);
 int64_t py_gc_get_threshold(int32_t generation);
 void py_gc_set_threshold(int32_t gen0, int32_t gen1, int32_t gen2);

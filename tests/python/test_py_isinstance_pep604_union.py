@@ -15,6 +15,7 @@ module.attr chain, type(None), or type(expr); got BinOp".
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -64,7 +65,7 @@ def _build_and_run(tmp_path: Path, name: str, source: str) -> str:
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout, (
         "pcc:\n" + run.stdout + "\ncpython:\n" + reference.stdout

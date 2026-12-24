@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 import textwrap
 from pathlib import Path
+
+from tests.owned_c_execution import run_c_build
 
 
 def test_pcc_log_file_records_alloc_and_gc_from_native_runtime(tmp_path, pcc_runtime_archive):
@@ -53,9 +54,7 @@ def test_pcc_log_file_records_alloc_and_gc_from_native_runtime(tmp_path, pcc_run
         "-o",
         str(exe),
     ]
-    if sys.platform.startswith("linux"):
-        cmd.insert(-2, "-ldl")
-    build = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    build = run_c_build(cmd, capture_output=True, text=True, timeout=30)
     assert build.returncode == 0, build.stderr
 
     env = os.environ.copy()

@@ -113,7 +113,7 @@ def _archive(root, *, threads, refcount="atomic", target=TARGET):
     archive = root / "libpy_runtime_pcc_py.a"
     archive.write_bytes(write_archive(members))
     Path(str(archive) + ".capi_syms").write_text(
-        "\n".join(sorted(symbols)) + "\n", encoding="ascii",
+        "\n".join(sorted(symbols)) + "\n", encoding="ascii", newline="\n",
     )
     provenance.assemble_runtime_archive_manifest(archive, objects, runtime_root=root)
     return archive
@@ -366,7 +366,7 @@ def test_integration_route_rejects_invalid_runtime_provenance(runtime_tree, monk
         payload[payload.index(b"\x7fELF") + 5] ^= 1
         archive.write_bytes(payload)
     elif defect == "changed-capi":
-        Path(str(archive) + ".capi_syms").write_text("PyOther\n", encoding="ascii")
+        Path(str(archive) + ".capi_syms").write_text("PyOther\n", encoding="ascii", newline="\n")
     elif defect == "missing-manifest":
         Path(str(archive) + ".provenance.json").unlink()
     elif defect == "unknown-current-codegen":

@@ -236,7 +236,7 @@ def test_context_real_frontend_failure_preserves_error_and_stops(
     source = (
         "def broken(:\n"
         if failure == "parse" else
-        "def broken[T](value: T):\n    return value\n"
+        "class Broken:\n    Item = int\n    type Alias = Item\n"
     )
     broken.write_text(source, encoding="utf-8")
     never = tmp_path / "never.py"
@@ -271,8 +271,7 @@ def test_context_real_frontend_failure_preserves_error_and_stops(
         assert isinstance(caught.value.__context__, py_parse.ParseError)
         assert str(caught.value.__context__) == original_message
     else:
-        assert isinstance(caught.value.__context__, py_lift.LiftError)
-        assert "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED" in str(caught.value.__context__)
+        assert "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED" in str(caught.value)
 
 
 @pytest.mark.parametrize("phase", ["finish", "export"])
@@ -290,8 +289,8 @@ def test_context_propagates_phase_failure_after_real_parse_and_lift(
     error = ValueError(phase + " failure after real parse and lift")
     original_finish = py_lift.finish_lifted_module
 
-    def fail_finish(module):
-        original_finish(module)
+    def fail_finish(module, *names):
+        original_finish(module, *names)
         # The first observed node is the raw module root. Its children may
         # be consumed by lifting; only the root's release order matters here.
         assert references and references[0]() is not None

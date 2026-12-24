@@ -6,14 +6,14 @@ import textwrap
 from pcc.frontends.python.pipeline import compile_python
 
 
-def test_recursive_guard_decorator_factory_compiles_no_libpython_self_backend(tmp_path):
+def test_decorator_named_recursive_guard_is_applied(tmp_path):
     src = tmp_path / "recursive_guard_decorator.py"
     src.write_text(
         textwrap.dedent(
             """
             def _recursive_guard(fillvalue="..."):
                 def decorating_function(f):
-                    return f
+                    return lambda value: f(value) + fillvalue
                 return decorating_function
 
             @_recursive_guard()
@@ -35,16 +35,22 @@ def test_recursive_guard_decorator_factory_compiles_no_libpython_self_backend(tm
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "value=7\n"
+    assert run.stdout == "value=7...\n"
 
 
-def test_errstate_style_decorator_factory_compiles_no_libpython_self_backend(tmp_path):
+def test_decorator_named_errstate_is_applied_to_a_method(tmp_path):
     src = tmp_path / "errstate_decorator.py"
     src.write_text(
         textwrap.dedent(
             """
             class Module:
-                pass
+                def errstate(self, **states):
+                    def decorate(function):
+                        def run(*args):
+                            print(sorted(states))
+                            return function(*args)
+                        return run
+                    return decorate
 
             np = Module()
 
@@ -68,4 +74,4 @@ def test_errstate_style_decorator_factory_compiles_no_libpython_self_backend(tmp
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "5\n"
+    assert run.stdout == "['invalid', 'over']\n5\n"

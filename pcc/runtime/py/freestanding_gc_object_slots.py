@@ -215,12 +215,16 @@ def _visit_core_container_slots(o, visitor, context) -> i64:
 def _visit_fixed_owner_slots(o, visitor, context) -> i64:
     tag: i64 = load_i32(o, abi_constant("object.header.type_tag_offset"))
     if tag == abi_constant("object.type.func"):
+        # The word at 40 is the static descriptor of the definition, no object.
         _visit_slot(o, 24, 1, visitor, context)
         _visit_slot(o, 32, 1, visitor, context)
-        _visit_slot(o, 40, 1, visitor, context)
         _visit_slot(o, 64, 1, visitor, context)
         _visit_slot(o, 80, 1, visitor, context)
         _visit_slot(o, 88, 1, visitor, context)
+        return 1
+    if tag == abi_constant("object.type.file"):
+        _visit_slot(o, 56, 1, visitor, context)
+        _visit_slot(o, 64, 1, visitor, context)
         return 1
     if tag == abi_constant("object.type.iter"):
         _visit_slot(o, 16, 1, visitor, context)
@@ -485,7 +489,6 @@ def _has_no_pointer_slots(o) -> i64:
         tag == abi_constant("object.type.complex")
         or tag == abi_constant("object.type.bytes")
         or tag == abi_constant("object.type.bytearray")
-        or tag == abi_constant("object.type.file")
         or tag == abi_constant("object.type.cpy_handle")
     ):
         return 1
@@ -597,8 +600,11 @@ def pcc_gc_visit_object_slots_slice(
         else:
             return 1
     elif tag == abi_constant("object.type.func"):
-        total = 6
+        total = 5
         family = 7
+    elif tag == abi_constant("object.type.file"):
+        total = 2
+        family = 23
     elif tag == abi_constant("object.type.iter"):
         total = 1
         if (load_i32(o, abi_constant("object.header.flags_offset")) & abi_constant("object.iter.watching_flags")) != 0:
@@ -739,10 +745,8 @@ def pcc_gc_visit_object_slots_slice(
             elif cursor == 1:
                 slot_offset = 32
             elif cursor == 2:
-                slot_offset = 40
-            elif cursor == 3:
                 slot_offset = 64
-            elif cursor == 4:
+            elif cursor == 3:
                 slot_offset = 80
             else:
                 slot_offset = 88
@@ -806,6 +810,8 @@ def pcc_gc_visit_object_slots_slice(
             slot_offset = abi_constant("object.staticmethod.func_offset")
         elif family == 17:
             slot_offset = 16
+        elif family == 23:
+            slot_offset = 56 + cursor * 8
         elif family == 18:
             slot_offset = 24 + cursor * 8
         elif family == 19:

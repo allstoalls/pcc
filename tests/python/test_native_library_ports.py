@@ -1,9 +1,9 @@
 """Library modules taken from CPython, compiled.
 
-The modules are CPython 3.15's own files; ``_csv``, which CPython
-writes in C, is a Python port. Each program prints the same under CPython
-and compiled with pcc's self backend. The port is also compared with
-CPython's ``_csv`` directly, over random dialects, lines and rows.
+The modules are CPython 3.15's own files; what CPython writes in C, such as
+``_csv`` or ``_lzma``, is a Python port. Each program prints the same under
+CPython and compiled with pcc's self backend. ``_csv`` is also compared with
+CPython's directly, over random dialects, lines and rows.
 """
 from __future__ import annotations
 
@@ -19,9 +19,29 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "nturl2path", "optparse", "quopri",
-    "reprlib", "sched", "secrets", "weakref",
-) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
+    "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support",
+    "_apple_support", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
+    "_opcode_metadata", "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio",
+    "_pylong", "_sitebuiltins", "_strptime", "_threading_local", "_weakrefset", "antigravity", "argparse",
+    "base64", "bz2", "cProfile", "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser",
+    "difflib", "dis", "filecmp", "fileinput", "fnmatch", "ftplib", "getopt", "getpass", "gettext", "glob",
+    "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__",
+    "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__",
+    "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
+    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil", "platform", "poplib", "pprint",
+    "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
+    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched",
+    "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket",
+    "socketserver", "ssl", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
+    "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
+    "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/request",
+    "urllib/response", "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser",
+    "wsgiref/__init__", "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types",
+    "wsgiref/util", "wsgiref/validate", "zipapp", "zipimport",
+) + tuple(sorted(
+    path.relative_to(_STDLIB).with_suffix("").as_posix()
+    for folder in ()
+    for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
     "random": r'''
@@ -37,6 +57,9 @@ try: r.setstate((3, (1,), None))
 except ValueError as e: print(e)
 print(random.randrange(0, 10 ** 30), random.getrandbits(0))
 print(random.SystemRandom().random() < 1)
+r = random.Random(5)
+for bits in (33, 64, 65, 96, 97): print(r.getrandbits(bits))
+data = r.randbytes(5 << 20); print(len(data), data[:8], data[-8:], sum(data))
 ''',
     "marshal": r'''
 import marshal, io
@@ -192,12 +215,33 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 
 
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
-              "unicode_database", "weakref_references", "weakref_containers"):
+              "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
+              "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
+              "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
+              "zipapp_module", "collections_module", "collections_abc_types", "contextlib_module", "copy_module", "enum_module",
+              "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
+              "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
+              "gc_module", "opcode_module", "string_module", "struct_complex_formats", "sys_tools", "template_strings",
+              "tracemalloc_module", "types_module",
+              "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
+              "descriptor_subclasses", "failed_name_members", "replaced_constructors",
+              "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
+              "library_itertools", "warnings_module", "range_iterator_kinds", "bytes_io_views",
+              "module_sys_attribute", "file_state_checks", "replaced_import_function"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+if sys.platform != "win32":
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):
+        _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+if sys.platform == "darwin":
+    _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")
+# One program for each module that is CPython's own file.
+for _path in sorted(_FIXTURES.glob("library_*.py")):
+    _PROGRAMS[_path.stem] = _path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))
-def test_generated_codec_and_character_tables_are_current(name):
+@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data",
+                                  "gen_builtin_docs", "gen_opcode_tables"))
+def test_generated_tables_are_current(name):
     checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
                              capture_output=True, text=True, timeout=300)
     assert checked.returncode == 0, checked.stdout + checked.stderr
@@ -208,11 +252,12 @@ def test_generated_codec_and_character_tables_are_current(name):
 def test_library_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / (name + "_program.py")
     source.write_text(_PROGRAMS[name], encoding="utf-8")
-    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    expected = subprocess.run(
+        [sys.executable, str(source)], capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / (name + "_program")
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
 
 

@@ -35,12 +35,15 @@ from pcc.backend.self_backend_indexed_emit import emit_indexed_module_file as _e
 from pcc.backend.self_backend_parse import parse_self_backend_target_triple as _parse_self_backend_target_triple_native
 from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple as _is_aarch64_darwin_triple_native
 from pcc.frontends.python.export_meta import encode_type
+from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.compile_cache import acquire_python_frontend_ir_cache, load_python_frontend_ir_cache, plan_python_frontend_ir_cache, publish_python_frontend_ir_cache, release_python_frontend_ir_cache, wait_python_frontend_ir_cache
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_CLASS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CLOSED_WORLD, PROBE_POLICY_CONTEXTUAL_MIXIN, PROBE_POLICY_STANDALONE, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
 from pcc.frontends.python.codegen.class_override_index import own_class_descendant_facts
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.port_abi_exports import PORT_ABI_NATIVE_EXPORTS
 from pcc.driver import paths as _pipeline_paths
+from pcc.frontends.python import module_lookup as _module_lookup
+from pcc.frontends.python import source_answers as _source_answers
 from pcc.frontends.python import pipeline_profile as _pipeline_profile
 from pcc.frontends.python import pipeline_modes as _pipeline_modes
 from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
@@ -71,6 +74,9 @@ from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_closed_world as _pipeline_closed_world
 from pcc.frontends.python import pipeline_import_policy as _pipeline_import_policy
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
+from pcc.frontends.python.provider_platform import (
+    restore_provider_platform, select_provider_platform, worker_platform_prefix,
+)
 from pcc.frontends.python import pipeline_dependency_closure as _pipeline_dependency_closure
 from pcc.frontends.python import pipeline_context as _pipeline_context
 from pcc.frontends.python import module_action_dag as _module_action_dag
@@ -600,6 +606,7 @@ _mark_closed_world_function_object_exports = _pipeline_closed_world._mark_closed
 _apply_closed_world_function_object_uses = _pipeline_closed_world._apply_closed_world_function_object_uses
 _closed_world_function_object_exports = _pipeline_closed_world._closed_world_function_object_exports
 _closed_world_boxed_int_functions = _pipeline_closed_world._closed_world_boxed_int_functions
+_closed_world_object_globals = _pipeline_closed_world._closed_world_object_globals
 _write_reexport_edges_wire = _pipeline_closed_world._write_reexport_edges_wire
 _read_reexport_edges_wire = _pipeline_closed_world._read_reexport_edges_wire
 _closed_world_shallow_func_body = _pipeline_closed_world._closed_world_shallow_func_body
@@ -2683,6 +2690,27 @@ def _lower_gpu_kernels_for_multi_module(
     return srcs, mods, tuple(object_inputs) + (str(metal_device_obj),)
 
 
+def _begin_discovery(ir_scaffold_mode: Optional[str]) -> bool:
+    """Keep what the passes that find a program's modules learn from the file
+    system and from each source, until ``_end_discovery``."""
+    if not _module_lookup.hold():
+        return False
+    try:
+        worker = _python_frontend_worker_command_prefix()
+        _source_answers.open_answers(
+            _resolve_ir_scaffold_mode(ir_scaffold_mode), worker[0] if worker else "",
+        )
+    except BaseException:
+        _module_lookup.release()
+        raise
+    return True
+
+
+def _end_discovery() -> None:
+    _module_lookup.release()
+    _source_answers.close_answers()
+
+
 def compile_python(
     src_path: str,
     out_path: str,
@@ -2748,7 +2776,10 @@ def compile_python(
         target_triple=target_triple,
         gpu_backend=gpu_backend,
     )
+    provider_platform = select_provider_platform(target_triple)
+    discovers = False
     try:
+        discovers = _begin_discovery(ir_scaffold_mode)
         _compile_python_routed(
             src_path,
             out_path,
@@ -2767,6 +2798,9 @@ def compile_python(
             profile=profile,
         )
     finally:
+        if discovers:
+            _end_discovery()
+        restore_provider_platform(provider_platform)
         _restore_direct_indexed_route(route)
 
 
@@ -2864,6 +2898,7 @@ def _compile_python_routed(
             object_inputs=object_inputs,
             profile=profile,
         )
+        _module_lookup.forget()
     direct_indexed_assembly = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
     ).strip().lower() in ("1", "true", "yes", "on")
@@ -3242,7 +3277,7 @@ def _python_frontend_worker_env_prefix() -> str:
     """Keep verbose worker timing separate from aggregate CLI profiling."""
     return _pipeline_frontend_workers.worker_env_prefix(
         timing_enabled=_python_frontend_worker_timing_enabled()
-    )
+    ) + worker_platform_prefix()
 
 
 def _python_frontend_ast_wire_enabled() -> bool:
@@ -3518,143 +3553,6 @@ _run_python_frontend_weighted_worker_commands = (
 )
 
 
-_PRELOAD_DELTA_MIN_ROOTS = 16
-_PRELOAD_DELTA_ROOTS_PER_CHUNK = 8
-_OWNED_PRELOAD_DELTA_EXPORT_WRITER = _write_native_exports_wire
-
-
-def _build_unique_external_class_preload_index(native_exports, work_dir=""):
-    """The per-root preload deltas in worker processes when workers exist.
-
-    The serial build rebuilt the preload once per sensitive root in the
-    coordinator (258 rebuilds, ~22 s of native Stage2).  The deltas depend
-    only on the exports, and ids are assigned in root order afterwards, so
-    the index is the serial one.  Worker files live under ``work_dir`` (the
-    frontend state directory); without one, or with
-    PCC_PRELOAD_DELTA_JOBS=1, the build stays serial.
-    """
-    from pcc.frontends.python.type_infer import build_unique_external_class_preload_index, preload_root_delta
-
-    prefix = _python_frontend_worker_command_prefix()
-    raw_jobs = str(os.environ.get("PCC_PRELOAD_DELTA_JOBS", "") or "").strip()
-    jobs = int(raw_jobs) if raw_jobs.isdigit() else min(_parallel_cpu_budget(), 6)
-    if (
-        jobs > 1
-        and len(prefix) == 1
-        and _is_native_worker_executable(prefix[0])
-    ):
-        frontend_width = str(os.environ.get(_PY_FRONTEND_JOBS_ENV, "") or "")
-        if _pipeline_frontend_workers.numeric_jobs_override(frontend_width):
-            try:
-                jobs = min(jobs, max(1, int(frontend_width)))
-            except ValueError:
-                jobs = 1
-    if not prefix or not work_dir or jobs <= 1:
-        return build_unique_external_class_preload_index(native_exports)
-
-    def root_deltas(roots, global_by_key):
-        # Budgeted workers use the shared measured admission loop after the
-        # export/roots inputs exist. Jobs is only its CPU ceiling. Keep the
-        # conservative legacy width when no byte budget was supplied.
-        selected_jobs = jobs
-        if (
-            len(roots) >= _PRELOAD_DELTA_MIN_ROOTS
-            and len(prefix) == 1
-            and _is_native_worker_executable(prefix[0])
-            and _pipeline_frontend_workers.worker_tree_budget_bytes(
-                os.environ.get(_pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, "")
-            ) <= 0
-        ):
-            try:
-                selected_jobs = _pipeline_frontend_workers.compiled_native_preload_jobs(jobs)
-            except _pipeline_frontend_workers.FrontendWorkerContractError:
-                # This algorithm already has an equivalent in-parent path.
-                # Failure to reserve a child does not forbid serial work.
-                selected_jobs = 1
-        if len(roots) < _PRELOAD_DELTA_MIN_ROOTS or selected_jobs <= 1:
-            deltas = {}
-            for root in roots:
-                deltas[root] = preload_root_delta(native_exports, root, global_by_key)
-            return deltas
-        return _preload_deltas_in_workers(
-            native_exports, roots, prefix, selected_jobs, work_dir,
-        )
-
-    return build_unique_external_class_preload_index(
-        native_exports, root_deltas=root_deltas,
-    )
-
-
-def _preload_deltas_in_workers(native_exports, roots, prefix, jobs, work_dir):
-    from pcc.frontends.python.preload_delta_worker import WORKER_ARG, read_result
-    from pcc.frontends.python.type_infer import (
-        _preload_worker_class_export_surface, preload_class_export_surface,
-    )
-    from pcc.frontends.python.worker_process_pool import ResourceObservationScope
-
-    # pcc1 compiles tempfile and shutil as CPython modules, so a function
-    # calling them becomes a raising no-libpython stub there; os only.
-    state = os.path.join(work_dir, "preload_deltas")
-    os.makedirs(state, exist_ok=True)
-    created = []
-    with ResourceObservationScope(state):
-        try:
-            exports_path = os.path.join(state, "exports.json")
-            created.append(exports_path)
-            # Only the owned private worker transport may omit class
-            # metadata not read by the preload resolver. Preserve the
-            # complete class records for alternate writer callbacks.
-            if _write_native_exports_wire is _OWNED_PRELOAD_DELTA_EXPORT_WRITER:
-                worker_exports = _preload_worker_class_export_surface(native_exports)
-            else:
-                worker_exports = preload_class_export_surface(native_exports)
-            _write_native_exports_wire(exports_path, worker_exports, {}, annotate_descendants=False)
-            worker_exports = None
-            width = max(1, min(jobs, len(roots)))
-            commands = []
-            outputs = []
-            # Changing concurrency must not change a task's retained delta heap.
-            # Contiguous fixed-size shards preserve root order on collection.
-            for start in range(0, len(roots), _PRELOAD_DELTA_ROOTS_PER_CHUNK):
-                index = start // _PRELOAD_DELTA_ROOTS_PER_CHUNK
-                chunk = roots[start:start + _PRELOAD_DELTA_ROOTS_PER_CHUNK]
-                roots_path = os.path.join(state, "roots_" + str(index) + ".txt")
-                out_path = os.path.join(state, "deltas_" + str(index) + ".json")
-                created.append(roots_path)
-                created.append(out_path)
-                created.append(out_path + ".partial")
-                created.append(out_path + ".rss")
-                created.append(out_path + ".rss.tmp")
-                created.append(out_path + ".rss.admission.tsv")
-                with open(roots_path, "w", encoding="utf-8") as stream:
-                    stream.write("\n".join(chunk) + "\n")
-                parts = [_shell_quote_arg(part) for part in prefix]
-                parts.append(_shell_quote_arg(WORKER_ARG))
-                parts.append(_shell_quote_arg(exports_path))
-                parts.append(_shell_quote_arg(roots_path))
-                parts.append(_shell_quote_arg(out_path))
-                commands.append(
-                    _python_frontend_worker_env_prefix() + " " + _join_strings(parts, " ")
-                )
-                outputs.append(out_path)
-            _run_python_frontend_worker_commands(commands, max_parallel=width)
-            deltas = {}
-            for out_path in outputs:
-                deltas.update(read_result(out_path))
-            for root in roots:
-                if root not in deltas:
-                    raise PyPipelineError("preload delta workers omitted root " + root)
-            return deltas
-        finally:
-            for path in created:
-                if os.path.isfile(path):
-                    os.unlink(path)
-            try:
-                os.rmdir(state)
-            except OSError:
-                pass
-
-
 def _build_python_frontend_shared_exports_parallel(
     tmp: str,
     src_paths,
@@ -3673,6 +3571,7 @@ def _build_python_frontend_shared_exports_parallel(
     profile: Optional[dict] = None,
     module_dependency_map=None,
     run_worker_manifest_in_process=None,
+    kept_exports=None,
 ) -> str:
     owned_summary_wire = (
         _closed_world_vthread_effect_export_surface is _OWNED_VTHREAD_EFFECT_EXPORT_SURFACE
@@ -3696,9 +3595,6 @@ def _build_python_frontend_shared_exports_parallel(
         ast_dir=ast_dir,
         profile=profile,
         module_dependency_map=module_dependency_map,
-        build_unique_class_preload_index=(
-            _build_unique_external_class_preload_index
-        ),
         contextual_host_for_module=contextual_host_for_module,
         build_contextual_host_export_surface=(
             _contextual_host_export_surface
@@ -3740,6 +3636,7 @@ def _build_python_frontend_shared_exports_parallel(
         profile_counter=_profile_counter,
         pipeline_error=PyPipelineError,
         run_worker_manifest_in_process=run_worker_manifest_in_process,
+        kept_exports=kept_exports,
     )
 
 
@@ -4159,7 +4056,10 @@ def compile_python_multi(
         target_triple=target_triple,
         gpu_backend=None,
     )
+    provider_platform = select_provider_platform(target_triple)
+    discovers = False
     try:
+        discovers = _begin_discovery(ir_scaffold_mode)
         _compile_python_multi_routed(
             src_paths,
             out_path,
@@ -4177,6 +4077,9 @@ def compile_python_multi(
             profile=profile,
         )
     finally:
+        if discovers:
+            _end_discovery()
+        restore_provider_platform(provider_platform)
         _restore_direct_indexed_route(route)
 
 
@@ -4226,6 +4129,7 @@ def _compile_python_multi_routed(
         profile=profile,
         entry_module=entry_module,
     )
+    set_program_modules(module_names)
     t = _profile_begin(profile)
     _validate_package_site_native_abi(src_paths)
     _profile_end(profile, "validate_package_site_abi", t)
@@ -4269,6 +4173,7 @@ def _compile_python_multi_routed(
     t = _profile_begin(profile)
     sibling_inits = _order_module_inits(src_paths, module_names, entry_module)
     _profile_end(profile, "order_module_inits", t)
+    _end_discovery()
     _coordinator_memory_phase("init-order-returned")
     _release_selfhost_coordinator_lexical_caches(
         src_paths, module_names, entry_module,
@@ -4510,6 +4415,7 @@ def _compile_python_multi_routed(
                 codegen._native_function_object_exports = (
                     _closed_world_function_object_exports(native_exports, mod_name)
                 )
+                codegen._own_object_globals = _closed_world_object_globals(native_exports, mod_name)
                 codegen._native_boxed_int_functions = _closed_world_boxed_int_functions(
                     native_exports, mod_name,
                 )
@@ -4893,7 +4799,8 @@ def _compile_python_multi_routed(
         t = _profile_begin(profile)
         for mod_name, text in module_ir_texts:
             safe = mod_name.replace(".", "_").replace("-", "_")
-            p = str(os.path.join(tmp, safe + ".ll"))
+            # Names that differ only in punctuation have one spelling here.
+            p = str(os.path.join(tmp, str(len(ll_paths)) + "_" + safe + ".ll"))
             text = str(text)
             if verbose:
                 _log(

@@ -16,6 +16,8 @@ import textwrap
 
 import pytest
 
+from tests.python.capi_extension_probe import NO_EXTENSION_LOADER
+
 EXTENSION = r"""
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -216,6 +218,7 @@ def _run_native(tmp_path, site, runtime):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
 def test_native_binary_prints_the_expected_lines(tmp_path, pcc_runtime_archive):
     from tests.python.test_pcc_native_extension_loader import _compile_extension
 

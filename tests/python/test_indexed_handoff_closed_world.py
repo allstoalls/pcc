@@ -19,20 +19,29 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = "pcc.frontends.python.pipeline_indexed_handoff"
 SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
-# warnings imports re, whose owned provider is CPython's re package over the
-# Python _sre engine; re brings functools, operator and the sys provider. Its
-# parser imports unicodedata for named escapes.
-RE_CLOSURE_MODULES = {
-    "re", "re._compiler", "re._parser", "re._constants", "re._casefix",
-    "_sre", "functools", "operator", "sys", "unicodedata", "_sitebuiltins",
-    "pcc.driver.python_target", "_pcc_audit",
+# warnings is CPython's _py_warnings over the _warnings port. It names re,
+# functools and inspect inside functions that no provider here calls, so none
+# of them is linked.
+WARNINGS_MODULES = {
+    "warnings", "_py_warnings", "_warnings", "_contextvars", "_thread", "linecache", "_pcc_type_alias",
+    # sys.implementation is built by the owned SimpleNamespace provider.
+    "sys", "_namespace", "_pcc_site", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
 }
+# What the first and the second need, functools and inspect with traceback,
+# is linked for a program that uses warnings.deprecated or runs coroutines.
+UNLINKED_IMPORT_FUNCTIONS = {
+    "user__py_warnings_deprecated___call__", "user__py_warnings__warn_unawaited_coroutine",
+}
+HASH_MODULES = {"hashlib", "_hashlib", "_blake2", "_hash_blocks"}
 # json.encoder writes a frozendict as an object.
 JSON_MODULES = {"json", "json.decoder", "json.encoder", "json.scanner", "_pcc_frozendict"}
-EXPECTED_CLOSURE_MODULES = {
-    PROVIDER, "hashlib", *JSON_MODULES, "os", "warnings", "types",
-    "pcc.stdlib._structseq", *RE_CLOSURE_MODULES,
+# os over the posix port, without the parts that a program links when it
+# spawns processes, walks by descriptor or expands a user's directory.
+OS_MODULES = {
+    "os", "posix", "_posix_darwin", "_posixcall", "_pcc_warn", "posixpath", "genericpath", "stat", "errno",
+    "pcc.stdlib._structseq",
 }
+EXPECTED_CLOSURE_MODULES = {PROVIDER, *HASH_MODULES, *JSON_MODULES, *OS_MODULES, *WARNINGS_MODULES}
 SECTION = re.compile(r"^; ---- module: ([A-Za-z_][\w.]*) ----$", re.M)
 DEFINITION = re.compile(r'^define[^\n]*@"?([A-Za-z_][\w.$]*)"?\(', re.M)
 CPY_CALL = re.compile(r'\b(?:call|invoke)\b[^\n]*@"?py_cpy_')
@@ -46,8 +55,8 @@ def _provider_source(name):
         return ROOT / "pcc/stdlib/_structseq.py"
     if name == "pcc.driver.python_target":
         return ROOT / "pcc/driver/python_target.py"
-    if name in {"re", "json"}:
-        return ROOT / "pcc/stdlib" / name / "__init__.py"
+    if name == "json":
+        return ROOT / "pcc/stdlib/json/__init__.py"
     return ROOT / "pcc/stdlib" / (name.replace(".", "/") + ".py")
 
 
@@ -71,6 +80,19 @@ def _function(text, symbol):
         symbol, "NotImplementedError fallback")
     assert re.search(r"\bcall\b", body), (symbol, "empty/return-only helper")
     return match
+
+
+def _check_namespace_provider_linkage(text, markers, names):
+    # The owned provider defines the class descriptor and real constructor;
+    # sys imports that identity rather than defining a competing class.
+    def module_text(name):
+        index = names.index(name)
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+        return text[markers[index].end():end]
+    namespace_text = module_text("_namespace")
+    assert re.search(r'^@"?\.class\._namespace\.SimpleNamespace"? = global ptr null$', namespace_text, re.M)
+    assert re.search(r'^@"?\.class\._namespace\.SimpleNamespace"? = external global ptr$', module_text("sys"), re.M)
+    _function(namespace_text, "user__namespace_SimpleNamespace___init__")
 
 
 def _check_body_guard(provider_text, symbol):
@@ -99,29 +121,41 @@ def test_handoff_owned_import_census_source_policy():
     """Source-only census catches imports inside every owned provider body."""
     expected_imports = {
         PROVIDER: {"hashlib", "json", "os"},
-        "hashlib": {"__future__", "pcc.extern", "pcc.unsafe"},
+        "hashlib": {"_blake2", "_hashlib"},
+        "_blake2": {"_hash_blocks"},
+        "_hashlib": {"_hash_blocks"},
+        "_hash_blocks": {"__future__", "pcc.extern"},
         # The package's own submodules are relative imports.
         "json": {".decoder", ".encoder", "warnings"},
         "json.decoder": {"json", "sys", "pcc.extern"},
         "json.encoder": {"sys", "pcc.extern"},
         "json.scanner": set(),
-        "_pcc_frozendict": {"pcc.extern", "types", "sys"},
-        "os": {"__future__", "os", "sys", "pcc.extern", "pcc.stdlib",
-               "pcc.unsafe", "warnings"},
-        "warnings": {"__future__", "re", "sys"},
+        "_pcc_frozendict": {"_pcc_type_alias", "pcc.extern", "sys"},
+        "os": {"_os_fwalk", "_os_generic", "_os_programs", "abc", "nt", "ntpath", "os.path", "pcc.extern",
+               "pcc.unsafe", "posix", "posixpath", "stat", "sys"},
+        "posix": {"_os_generic", "_posix_darwin", "_posix_linux", "_posix_programs", "_posix_system",
+                  "_posixcall", "pcc.extern", "pcc.stdlib", "pcc.unsafe", "sys"},
+        "_posix_darwin": {"_posixcall", "pcc.unsafe"},
+        "_posixcall": {"_pcc_warn", "pcc.extern", "pcc.unsafe", "sys"},
+        "_pcc_warn": {"pcc.extern", "pcc.unsafe", "sys"},
+        "posixpath": {"errno", "genericpath", "os", "posix", "pwd", "stat", "sys"},
+        "genericpath": {"_pcc_warn", "os", "stat"},
+        "stat": {"_stat"},
+        "errno": {"sys"},
+        "warnings": {"_py_warnings", "_warnings", "sys"},
+        "_py_warnings": {"_contextvars", "_thread", "builtins", "functools", "inspect", "linecache", "re",
+                         "sys", "traceback", "tracemalloc", "types"},
+        "_warnings": {"_contextvars", "_py_warnings", "_thread", "sys"},
+        "_contextvars": {"_thread", "pcc.extern"},
+        "_thread": {"pcc.extern", "sys"},
+        "linecache": {"pcc.extern", "sys"},
+        "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
-        "types": {"__future__", "sys", "pcc.extern"},
-        "re": {"_sre", "functools", "warnings", "._compiler", "._parser", "._constants"},
-        "re._compiler": {"_sre", "sys", "._parser", "._constants", "._casefix"},
-        "re._parser": {"unicodedata", "warnings", "._constants"},
-        "re._constants": {"_sre"},
-        "re._casefix": set(),
-        "unicodedata": {"__future__"},
-        "_sre": {"__future__", "operator", "pcc.extern", "re", "sys", "types"},
-        "functools": {"__future__", "pcc.virtual_thread", "threading", "types"},
-        "operator": {"__future__", "operator", "pcc.extern", "sys"},
-        "sys": {"__future__", "pcc.driver.python_target", "pcc.extern", "sys"},
-        "_sitebuiltins": {"sys"},
+        # sys.__getattr__ imports _sys_tools; no provider here reads one of its names.
+        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "_sys_tools", "_sys_windows", "pcc.driver.python_target", "pcc.extern", "sys"},
+        "_namespace": {"__future__", "pcc.extern"},
+        "_pcc_site": {"_sitebuiltins", "sys"},
+        "_sitebuiltins": {"os", "pydoc", "pydoc", "sys", "_pyrepl.pager"},
         "_pcc_audit": set(),
         "pcc.driver.python_target": set(),
     }
@@ -136,21 +170,36 @@ def test_handoff_owned_import_census_source_policy():
             if isinstance(node, ast.Import):
                 imports.update(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level:
-                assert name.split(".")[0] in {"re", "json"} and node.level == 1, (name, "review new relative provider import")
+                assert name.split(".")[0] == "json" and node.level == 1, (name, "review new relative provider import")
                 imports.update(["." + node.module] if node.module
                                else ("." + alias.name for alias in node.names))
             elif isinstance(node, ast.ImportFrom):
                 imports.add(node.module)
         assert imports == expected, (name, "review changed owned imports", imports)
-    fsync = next(node for node in trees["os"].body
-                 if isinstance(node, ast.FunctionDef) and node.name == "fsync")
-    assert any(isinstance(node, ast.Import) and any(alias.name == "warnings" for alias in node.names)
-               for node in ast.walk(fsync)), "owned os.fsync must retain its warnings provider edge"
+    # A bool as a descriptor warns (os.fsync), through the port's own module.
+    assert any(isinstance(node, ast.ImportFrom) and node.module == "_pcc_warn"
+               and [alias.name for alias in node.names] == ["warn"]
+               for node in trees["_posixcall"].body)
     # os.stat_result owns a tuple payload plus a hidden-field provider.
     # Keep the exact child import, not a broad approval of pcc.stdlib.
     assert any(isinstance(node, ast.ImportFrom) and node.module == "pcc.stdlib"
                and [alias.name for alias in node.names] == ["_structseq"]
-               for node in ast.walk(trees["os"]))
+               for node in ast.walk(trees["posix"]))
+    # sys constructs its implementation object from this provider, not a
+    # second private class or the broader types module. Bind the exact edge.
+    assert any(isinstance(node, ast.ImportFrom) and node.module == "_namespace"
+               and [(alias.name, alias.asname) for alias in node.names] == [("SimpleNamespace", "_SimpleNamespace")]
+               for node in trees["sys"].body)
+    assert any(isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id == "implementation" for target in node.targets)
+               and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+               and node.value.func.id == "_SimpleNamespace" for node in trees["sys"].body)
+    namespace_class, = [node for node in trees["_namespace"].body
+                        if isinstance(node, ast.ClassDef) and node.name == "SimpleNamespace"]
+    assert any(isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id == "__module__" for target in node.targets)
+               and isinstance(node.value, ast.Constant) and node.value.value == "types"
+               for node in namespace_class.body)
     # Both sys wrappers dispatch to the same implicit audit provider.
     assert {"audit", "addaudithook"} <= {
         node.func.attr for node in ast.walk(trees["sys"])
@@ -212,9 +261,9 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert {"hashlib", "json"}.isdisjoint(policy.NATIVE_BUILTIN_IMPORTS)
     sources = {PROVIDER: SOURCE, **{name: _provider_source(name)
                                   for name in sorted(imports)}}
-    # Whole provider closure includes os.fsync's warnings with its re, os.stat_result's
-    # hidden fields, and json's submodules.
-    for name in (*sorted(JSON_MODULES), "warnings", "pcc.stdlib._structseq", "types", *sorted(RE_CLOSURE_MODULES)):
+    # The whole closure includes os.stat_result's hidden fields, warnings and
+    # the modules of hashlib and json.
+    for name in sorted(EXPECTED_CLOSURE_MODULES - {PROVIDER}):
         sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES
     source_hashes = {name: _sha256(path.read_bytes()) for name, path in sources.items()}
@@ -258,10 +307,13 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         assert set(names) == set(sources), (
             "unexpected/missing owned provider", set(names) ^ set(sources))
         receipt["closure_modules"] = names
+        _check_namespace_provider_linkage(text, markers, names)
         # Reject native fallback stubs and executed CPython dependencies in
         # the entire closure. Legitimate provider exception branches remain
         # legal; NotImplementedError rejection is specific to helper bodies.
-        assert "strict.nolib.stub" not in text, "closure contains native fallback stub"
+        stubs = {definition.group(1) for definition in re.finditer(
+            DEFINITION.pattern + r"(?:(?!^\})[^\n]*\n)*?[^\n]*strict\.nolib\.stub", text, re.M)}
+        assert stubs == UNLINKED_IMPORT_FUNCTIONS, "closure contains native fallback stub"
         assert not CPY_CALL.search(text), "closure contains a CPython fallback call"
         receipt["phase"] = "owned-whole-output-verification"
         verified_names, definitions = verify_ir_bundle(text, target=target)

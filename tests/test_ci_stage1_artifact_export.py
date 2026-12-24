@@ -143,6 +143,7 @@ def _assert_unpublished(admitted):
     assert not list((root / "build").glob("stage1-export.*"))
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_export_preserves_exact_bytes_modes_receipts_and_whitelist(admitted, monkeypatch):
     from pcc.frontends.python.owned_runtime_build import runtime_build_config
 
@@ -197,6 +198,7 @@ def test_export_preserves_exact_bytes_modes_receipts_and_whitelist(admitted, mon
     assert all(original_read_bytes(path) == expected[name] for name, path in inputs.items())
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("receipt_index", (3, 4))
 @pytest.mark.parametrize("field,value", (("commit", "c" * 40), ("source_sha256", "d" * 64),
                                         ("clean_commit", False)))
@@ -229,6 +231,7 @@ def test_export_requires_terminal_stage1_pass(admitted, field, value):
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("member", ("pcc1", "runtime", "provenance", "capi", "stage", "shared") + AUXILIARY)
 def test_export_rejects_missing_whitelisted_files(admitted, member):
     _, runtime, compiler, stage, shared = admitted
@@ -241,6 +244,7 @@ def test_export_rejects_missing_whitelisted_files(admitted, member):
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("member", ("pcc1", "", ".provenance.json", ".capi_syms"))
 def test_export_rejects_changed_payload_hash_and_removes_partial_tar(admitted, member):
     path = admitted[2] if member == "pcc1" else Path(str(admitted[1]) + member)
@@ -251,6 +255,7 @@ def test_export_rejects_changed_payload_hash_and_removes_partial_tar(admitted, m
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("name", ("canary.py", "canary1", "canary1-run.log", "parity1.log"))
 def test_export_rejects_canary_bytes_that_differ_from_producer_hashes(admitted, name):
     path = admitted[2].parent / name
@@ -260,6 +265,7 @@ def test_export_rejects_canary_bytes_that_differ_from_producer_hashes(admitted, 
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_export_rechecks_log_bytes_after_capturing_their_manifest_hash(admitted, monkeypatch):
     path = admitted[2].parent / "stage1.log"
     path.write_bytes(b"original")
@@ -280,6 +286,7 @@ def test_export_rechecks_log_bytes_after_capturing_their_manifest_hash(admitted,
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("member", ("compiler", "runtime"))
 def test_export_rejects_disagreeing_receipt_hashes(admitted, member):
     path = admitted[4]
@@ -312,6 +319,7 @@ def test_export_rejects_a_runtime_other_than_the_admitted_path(admitted):
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("index", (2, 3, 4))
 def test_export_rejects_symlink_inputs(admitted, index):
     path = admitted[index]
@@ -323,6 +331,7 @@ def test_export_rejects_symlink_inputs(admitted, index):
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_export_rejects_nonexecutable_compiler_without_chmod(admitted):
     admitted[2].chmod(0o644)
     with pytest.raises(ValueError, match="not executable"):
@@ -331,6 +340,7 @@ def test_export_rejects_nonexecutable_compiler_without_chmod(admitted):
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_failed_tar_write_does_not_publish_any_bundle(admitted, monkeypatch):
     def failed(*args, **kwargs):
         raise OSError("fixture disk write failure")
@@ -351,6 +361,7 @@ def test_export_never_overwrites_an_existing_export(admitted):
     assert list(destination.iterdir()) == [existing]
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cli_uses_admission_arguments_and_reports_actual_fixture_size(admitted, monkeypatch, capsys):
     monkeypatch.setattr(exporter, "ROOT", admitted[0])
     monkeypatch.setattr(exporter.sys, "platform", "linux")
@@ -374,6 +385,7 @@ def test_cli_rejects_explicit_platform_different_from_native_host(admitted, monk
     _assert_unpublished(admitted)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, monkeypatch):
     """Run real producer/consumer orchestration with tiny, never-executed ELF.
 
@@ -504,6 +516,7 @@ def test_workflow_packages_stage1_without_another_native_build():
     assert "github.run_attempt" in workflow
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_export_rejects_stale_current_runtime_admission(admitted, monkeypatch):
     calls = []
     def stale(root, archive, target):
@@ -653,6 +666,7 @@ def test_windows_path_and_fd_mode_channels_roundtrip_without_rewriting(admitted,
     assert all((root / name).read_bytes() == data for name, data in originals.items())
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("platform_id", ("linux-x86_64", "windows-x86_64"))
 @pytest.mark.parametrize("change", ("mode", "mtime", "replacement", "size", "hash", "symlink"))
 def test_export_still_rejects_path_changes_before_packing(admitted, monkeypatch, platform_id, change):

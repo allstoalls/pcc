@@ -29,7 +29,7 @@ and the last ``raise`` adds neither a context nor a traceback entry.
 """
 from __future__ import annotations
 
-from pcc.frontends.python import py_parse as pp
+import pcc.frontends.python.py_parse as pp
 
 STAR_MODULE = "_pcc_exception_groups"
 

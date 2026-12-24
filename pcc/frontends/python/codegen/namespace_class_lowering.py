@@ -35,6 +35,7 @@ from pcc.frontends.python.class_body_statements import (
     run_function_declared_names,
 )
 from pcc.frontends.python.codegen.class_body_scope import class_nested_scope_env
+from pcc.frontends.python.codegen.code_descriptors import public_module_name
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
 from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
@@ -132,7 +133,9 @@ def _slots_need_namespace(cd, value) -> bool:
     names = slot_names_from_expr(value)
     if names is None:
         return True
-    bound = bound_namespace_names(without_slotted_fields(cd))
+    # ``length: int`` alone annotates the name and binds nothing.
+    bound = bound_namespace_names([statement for statement in without_slotted_fields(cd)
+                                   if not (isinstance(statement, Assign) and not statement.has_value)])
     for name in names:
         if name == "__dict__" or not name.isidentifier() or name in bound:
             return True
@@ -224,6 +227,11 @@ def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
         metaclass = lowering.classes.get(metaclass_name)
         if metaclass is None:
             return False
+        # An ordinary class can be supplied as the metaclass: unlike a
+        # type subclass, calling it may return an instance instead of a
+        # class. The real selector must also test conflicts with the bases.
+        if not lowering.class_derives_builtin_type(metaclass):
+            return True
         if _metaclass_has_hook(lowering, metaclass_name, ("__new__", "__prepare__")):
             return True
         return (metaclass.metaclass_name is not None
@@ -478,6 +486,9 @@ def emit_namespace_class(lowering, cd, info):
         arguments.append(cell)
         suffix = ()
     _runtime_call(parent, "py_metaclass_call", arguments, result, span, suffix)
+    if info.struct_sequence:
+        lowering.emit_struct_sequence_seal(
+            parent.builder.load(result, name=parent._fresh("structseq.class.current")))
     if defaults is not None:
         status = parent.builder.call(
             parent.runtime["py_class_write_namespace_slots"],
@@ -523,9 +534,7 @@ class _Body:
         parent = self.parent
         cd = self.cd
         span = cd.span
-        module_name = "__main__"
-        if parent._skip_program_main and parent.ast_module.name:
-            module_name = parent.ast_module.name
+        module_name = public_module_name(parent, int(span.line) if span is not None else 0)
         self.bind("__module__", _text(span, module_name), span)
         self.bind("__qualname__", _text(span, self.lowering._class_source_qualname(cd)), span)
         self.bind("__firstlineno__", IntLit(span, IntType(name="int"), self.info.firstlineno), span)
@@ -650,7 +659,8 @@ class _Body:
             self.cd, name, self.info.methods[name], definition, lowering._cname_ptr(name), wrapper or "method",
         )
         parent._publish_slot_call_owned(output, value, label="class method")
-        if wrapper:
+        # CPython's namespace holds the annotate function itself.
+        if wrapper and name != ANNOTATE_FUNCTION:
             wrapped = self.roots.hold(parent._new_slot_call_root("class.method.descriptor"))
             _runtime_call(parent, "py_" + wrapper + "_new", (output,), wrapped, definition.span)
             return wrapped

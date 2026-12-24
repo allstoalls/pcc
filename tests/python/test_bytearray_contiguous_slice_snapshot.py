@@ -114,7 +114,7 @@ def test_contiguous_growth_failure_does_not_write():
 def test_contiguous_bounds_and_legal_aliases_match_cpython():
     for lo, hi, form, data in (
         (None, None, "self", b"ABCD"),
-        (-(2**63), 2**63-1, "nested self-view", b"ABCD"),
+        (-(2**63), 2**63-1, "self-view", b"ABCD"),
         (1, -1, "distinct view", b"Z"),
         (-100, 100, "distinct mutable", b""),
         (3, 1, "frozen", b""),
@@ -123,11 +123,11 @@ def test_contiguous_bounds_and_legal_aliases_match_cpython():
         expected = bytearray(b"ABCD")
         model = _slice_model()
         target = _content(model.source, expected)
-        rhs = target if form in ("self", "nested self-view") else _content(
+        rhs = target if form in ("self", "self-view") else _content(
             model.new("rhs", 9 if form == "frozen" else 10), data)
-        oracle_rhs = expected if form in ("self", "nested self-view") else bytearray(data)
-        depth = {"nested self-view": 2, "distinct view": 1}.get(form, 0)
-        for _ in range(depth):
+        oracle_rhs = expected if form in ("self", "self-view") else bytearray(data)
+        # The base of a runtime view is always an exact leaf, never a view.
+        if form in ("self-view", "distinct view"):
             wrapped = model.new("view", 11)
             rhs[0].refs += 1
             wrapped[0].base = rhs

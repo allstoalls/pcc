@@ -1,10 +1,11 @@
-"""``C.__annotations__`` for the annotated names of a class statement.
+"""``__annotations__`` for the annotated names of a class or a module.
 
 A class keeps a function that evaluates its annotations when something first
 reads them (PEP 649; Language Reference 8.8), in the class's own scope. The
 lifter writes that function into the class body as a static method with
 CPython's name, ``__annotate_func__``, when the module mentions a reader of
-annotations (py_parse.reads_annotations). Other classes with annotations hold
+annotations (py_parse.reads_annotations). So does a module with annotated
+names of its own: there it is the global ``__annotate__``. Other classes with annotations hold
 ``NotImplemented`` there, so a read from another module says that they were
 not compiled (py_class_annotations.py). A protocol holds a tuple of the names:
 its annotated names are members (typing._get_protocol_attrs).
@@ -15,14 +16,17 @@ from __future__ import annotations
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import Assign, FuncDef, Name, StrLit, StrType, TupleExpr, TupleType
-from pcc.frontends.python.type_parameters import rename_reads
+from pcc.frontends.python.type_parameter_names import written_name
+from pcc.frontends.python.type_parameters import copied, rename_reads
 
 ANNOTATE_FUNCTION = "__annotate_func__"
 # CPython's set, in the class namespace, of the annotated statements that ran
 # among those that a compound statement of the body holds.
-_CONDITIONAL = "__conditional_annotations__"
+CONDITIONAL = "__conditional_annotations__"
 _CLASS_VALUE = "__pcc_class_value_"
 _RESULT = "__pcc_annotations"
+_FAKE_VALUE = "__pcc_fake_value_"
+_FAKE_NAMES = "__pcc_fake_names"
 
 
 def annotated_statements(body) -> list:
@@ -35,18 +39,25 @@ def annotated_statements(body) -> list:
 
 
 def note_conditional_annotations(body, line) -> None:
-    """Make each compound statement of the class body record in the namespace
-    which of its annotated statements ran. ``line`` is the class's: a body
-    runs in the order of its lines."""
+    """Make each compound statement of a class or module body record in the
+    namespace which of its annotated statements ran. ``line`` is the class's: a
+    body runs in the order of its lines."""
     out: list = []
     _collect(body, False, [0], out, True)
     if not out:
         return
-    at = 0
-    if body and isinstance(body[0], pp._Expr) and isinstance(body[0].expr, pp._Str):
-        at = 1
     made = pp._Call(func=_name("set", line), args=[], line=line)
-    body.insert(at, pp._Assign(target=_name(_CONDITIONAL, line), value=made, annotation=None, line=line))
+    body.insert(first_statement(body), _store(_name(CONDITIONAL, line), made, line))
+
+
+def first_statement(body) -> int:
+    """The index in a parsed body after its docstring and future imports."""
+    index = 0
+    if body and isinstance(body[0], pp._Expr) and isinstance(body[0].expr, pp._Str):
+        index = 1
+    while index < len(body) and isinstance(body[index], pp._ImportFrom) and body[index].module == "__future__":
+        index += 1
+    return index
 
 
 def _is_annotated(statement) -> bool:
@@ -83,7 +94,7 @@ def _collect(body, nested, count, out, note) -> None:
 
 
 def _note(order, line):
-    add = pp._Attr(obj=_name(_CONDITIONAL, line), name="add", line=line)
+    add = pp._Attr(obj=_name(CONDITIONAL, line), name="add", line=line)
     return pp._Expr(expr=pp._Call(func=add, args=[_number(order, line)], line=line), line=line)
 
 
@@ -95,49 +106,132 @@ def annotate_function(node, statements, bound, texts):
     texts, for a module with ``from __future__ import annotations``.
     """
     line = node.line
-    keys = []
-    values = []
-    conditional = False
+    keys = [mangle_private_name(node.name, statement.target.ident) for statement, _order in statements]
+    ran = pp._Attr(obj=_name("__class__", line), name=CONDITIONAL, line=line)
+    values = _annotation_values(statements, texts, line)
+    before = []
+    if texts is None:
+        before = with_fake_globals(
+            values, lambda name: _class_read(name, line) if name in bound else _name(name, line),
+            lambda shown: _returned(statements, keys, shown, ran, line), line)
+        for name in rename_reads(values, bound, _CLASS_VALUE):
+            before.append(_class_value(name, line))
+    return _annotate_definition(
+        ANNOTATE_FUNCTION, before + _returned(statements, keys, values, ran, line),
+        [_name("staticmethod", line)], line)
+
+
+def module_annotate_function(statements, texts):
+    """``__annotate__`` of a module for its annotated ``statements``."""
+    line = statements[0][0].line
+    keys = [statement.target.ident for statement, _order in statements]
+    ran = _name(CONDITIONAL, line)
+    values = _annotation_values(statements, texts, line)
+    before = []
+    if texts is None:
+        before = with_fake_globals(
+            values, lambda name: _name(name, line),
+            lambda shown: _returned(statements, keys, shown, ran, line), line)
+    return _annotate_definition("__annotate__", before + _returned(statements, keys, values, ran, line), [], line)
+
+
+def evaluate_function(name, value, reads, line):
+    """``def name(format=1)`` that returns ``value``, the bound, constraints or
+    default of a type parameter or the value of a ``type`` statement. With
+    ``reads`` it can give the source text too (annotationlib)."""
+    def build(shown):
+        return [pp._Return(value=shown[0], line=line)]
+
+    before = []
+    if reads:
+        before = with_fake_globals([value], lambda ident: _name(ident, line), build, line)
+    made = _annotate_definition(name, before + build([value]), [], line)
+    made.params = [("", "format", None, _number(1, line))]
+    return made
+
+
+def _annotation_values(statements, texts, line) -> list:
+    if texts is None:
+        return [statement.annotation for statement, _order in statements]
+    return [_text(text, line) for text in texts]
+
+
+def _annotate_definition(name, body, decorators, line):
+    # VALUE is 1; formats past VALUE_WITH_FAKE_GLOBALS (2) are not supported,
+    # as in CPython's own functions.
+    refuse = pp._If(
+        cond=pp._Compare(op=">", lhs=_name("format", line), rhs=_number(2, line), line=line),
+        body=[pp._Raise(exc=_name("NotImplementedError", line), cause=None, line=line)],
+        else_body=[], line=line,
+    )
+    return pp._FuncDef(
+        name=name, params=[("", "format", None, None)], body=[refuse] + body, line=line,
+        decorators=decorators, type_params=[],
+    )
+
+
+def _returned(statements, names, values, ran, line) -> list:
+    """The statements that return the ``values`` by name: of a statement in a
+    compound statement only if its number is in the set ``ran``."""
+    keys = [_text(name, line) for name in names]
+    if all(order < 0 for _statement, order in statements):
+        return [pp._Return(value=pp._Dict(keys=keys, values=values, line=line), line=line)]
+    out = [_store(_name(_RESULT, line), pp._Dict(keys=[], values=[], line=line), line)]
     index = 0
-    for statement, order in statements:
-        keys.append(_text(mangle_private_name(node.name, statement.target.ident), line))
-        values.append(statement.annotation if texts is None else _text(texts[index], line))
+    for _statement, order in statements:
+        item = pp._Subscript(obj=_name(_RESULT, line), idx=keys[index], line=line)
+        stored = _store(item, values[index], line)
         if order >= 0:
-            conditional = True
+            stored = pp._If(
+                cond=pp._Compare(op="in", lhs=_number(order, line), rhs=ran, line=line),
+                body=[stored], else_body=[], line=line,
+            )
+        out.append(stored)
         index += 1
-    body = [
-        # VALUE is 1; formats past VALUE_WITH_FAKE_GLOBALS (2) are not
-        # supported, as in CPython's own functions.
+    out.append(pp._Return(value=_name(_RESULT, line), line=line))
+    return out
+
+
+def with_fake_globals(values, value_of, build, line) -> list:
+    """The part of an annotate function that annotationlib calls for the
+    formats that need no value for each name (annotationlib._FakeGlobals).
+
+    It reads the names of ``values``, which nothing has renamed yet, into
+    variables of its own: ``value_of(name)`` is the expression of a name's
+    value, and annotationlib's object gives another for a name without one.
+    ``build`` makes the statements that return the annotations from the
+    renamed values.
+    """
+    names: dict = {}
+    renamed = copied(values, names)
+    read = rename_reads(renamed, list(names), _FAKE_VALUE)
+    if not read:
+        return []
+    source = _name(_FAKE_NAMES, line)
+    body = []
+    for name in read:
+        variable = _name(_FAKE_VALUE + name, line)
+        given = pp._Subscript(obj=source, idx=_text(written_name(name), line), line=line)
+        body.append(pp._If(
+            cond=pp._Attr(obj=_name("format", line), name="every", line=line),
+            body=[_store(variable, given, line)],
+            else_body=[pp._Try(
+                body=[_store(variable, value_of(name), line)],
+                handlers=[(_name("NameError", line), None, [_store(variable, given, line)])],
+                else_body=[], finally_body=[], line=line,
+            )],
+            line=line,
+        ))
+    return [
+        _store(source, pp._Call(
+            func=_name("getattr", line), args=[_name("format", line), _text("_pcc_names", line), pp._None(line=line)],
+            line=line,
+        ), line),
         pp._If(
-            cond=pp._Compare(op=">", lhs=_name("format", line), rhs=_number(2, line), line=line),
-            body=[pp._Raise(exc=_name("NotImplementedError", line), cause=None, line=line)],
-            else_body=[], line=line,
+            cond=pp._Compare(op="is not", lhs=source, rhs=pp._None(line=line), line=line),
+            body=body + build(renamed), else_body=[], line=line,
         ),
     ]
-    if texts is None:
-        for name in rename_reads(values, bound, _CLASS_VALUE):
-            body.append(_class_value(name, line))
-    if not conditional:
-        body.append(pp._Return(value=pp._Dict(keys=keys, values=values, line=line), line=line))
-    else:
-        body.append(_store(_name(_RESULT, line), pp._Dict(keys=[], values=[], line=line), line))
-        index = 0
-        for _statement, order in statements:
-            item = pp._Subscript(obj=_name(_RESULT, line), idx=keys[index], line=line)
-            stored = _store(item, values[index], line)
-            if order >= 0:
-                ran = pp._Attr(obj=_name("__class__", line), name=_CONDITIONAL, line=line)
-                stored = pp._If(
-                    cond=pp._Compare(op="in", lhs=_number(order, line), rhs=ran, line=line),
-                    body=[stored], else_body=[], line=line,
-                )
-            body.append(stored)
-            index += 1
-        body.append(pp._Return(value=_name(_RESULT, line), line=line))
-    return pp._FuncDef(
-        name=ANNOTATE_FUNCTION, params=[("", "format", None, None)],
-        body=body, line=line, decorators=[_name("staticmethod", line)], type_params=[],
-    )
 
 
 def lacks_annotate_function(body) -> bool:
@@ -164,17 +258,17 @@ def annotated_names(cd) -> TupleExpr:
 
 
 def _class_value(name, line):
+    return _store(_name(_CLASS_VALUE + name, line), _class_read(name, line), line)
+
+
+def _class_read(name, line):
     """What ``name`` means in the class's scope: its attribute, or else the
     name around the class."""
     attributes = pp._Attr(obj=_name("__class__", line), name="__dict__", line=line)
-    return _store(
-        _name(_CLASS_VALUE + name, line),
-        pp._Ternary(
-            cond=pp._Compare(op="in", lhs=_text(name, line), rhs=attributes, line=line),
-            then_expr=pp._Attr(obj=_name("__class__", line), name=name, line=line),
-            else_expr=_name(name, line), line=line,
-        ),
-        line,
+    return pp._Ternary(
+        cond=pp._Compare(op="in", lhs=_text(name, line), rhs=attributes, line=line),
+        then_expr=pp._Attr(obj=_name("__class__", line), name=name, line=line),
+        else_expr=_name(name, line), line=line,
     )
 
 

@@ -100,27 +100,9 @@ INVALID = (
 )
 STATIC_GAP = 'cpp.unsupported.static-initialization-analysis'
 DEFERRED = (
-    ('dynamic-call', 'int get(){return 42;}int f(){static int n=get();return n;}',
-     'cpp.unsupported.dynamic-initialization'),
-    ('mutable-local-is-not-a-constant', 'int f(){int seed=42;static int n=seed;return n;}',
-     'cpp.unsupported.dynamic-initialization'),
-    ('mutable-static-is-not-a-constant', 'int f(){static int seed=42;static int n=seed;return n;}',
-     'cpp.unsupported.dynamic-initialization'),
-    ('parameter-is-not-a-constant', 'int f(int seed){static int n=seed;return n;}',
-     'cpp.unsupported.dynamic-initialization'),
-    # Keep the preexisting inline-method original unchanged; only its precise
-    # capability diagnostic has changed in test_cpp_inline_methods.py.
-    ('inline-method-original', 'struct S{int f(){static int n=0;return n;}};', STATIC_GAP),
     ('inline-constructor', 'struct S{S(){static int n=0;}};int f(){S s;return 0;}', STATIC_GAP),
     ('inline-destructor', 'struct S{~S(){static int n=0;}};int f(){S s;return 0;}', STATIC_GAP),
     ('function-template', 'template<class T>int f(T x){static int n=0;return n;}', STATIC_GAP),
-    ('switch-before-first-label', 'int f(int n){switch(n){static int x=41;case 1:return ++x;}return 0;}', STATIC_GAP),
-    ('switch-between-labels', 'int f(int n){switch(n){case 1:static int x=41;case 2:return ++x;}return 0;}', STATIC_GAP),
-    ('switch-after-terminated-case', 'int f(int n){switch(n){case 1:return 1;static int x=42;case 2:return x;}return 0;}', STATIC_GAP),
-    ('switch-nested-static', 'int f(int n){switch(n){case 1:{static int x=42;return x;}}return 0;}', STATIC_GAP),
-    ('class-static', 'struct S{int n;};void f(){static S s{42};}', STATIC_GAP),
-    ('reference-static', 'int f(){int n=42;static int&r=n;return r;}', 'cpp.unsupported.references'),
-    ('list-static', 'void f(){static int n{42};}', STATIC_GAP),
     ('reordered-storage', 'void f(){int static n=42;}', 'cpp.unsupported.syntax'),
 )
 

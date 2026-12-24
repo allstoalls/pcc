@@ -1,11 +1,11 @@
 """typing's ParamSpec, TypeVarTuple, Unpack and Concatenate at run time."""
 
-import types
-
-from _typing import NoDefault, TypeVar, _GenericAlias, _SpecialForm, _type_check, _type_repr
+from _pcc_type_alias import GenericAlias
+from _typing import (
+    NoDefault, _ConstEvaluator, _GenericAlias, _SpecialForm, _TypeParameter, _type_check, _type_repr, _unread,
+    _with_default_evaluator,
+)
 from _typing_forms import _is_param_expr
-
-GenericAlias = types.GenericAlias
 
 
 class ParamSpecArgs:
@@ -38,15 +38,14 @@ class ParamSpecKwargs:
         return self.__origin__ == other.__origin__
 
 
-class ParamSpec(TypeVar):
+class ParamSpec(_TypeParameter):
     """Parameter specification variable (typing.ParamSpec)."""
 
     _is_param_expr = True
 
     def __init__(self, name, *, bound=None, covariant=False, contravariant=False,
-                 infer_variance=False, default=NoDefault):
-        super().__init__(name, bound=bound, covariant=covariant, contravariant=contravariant,
-                         infer_variance=infer_variance, default=default)
+                 infer_variance=False, default=NoDefault, _module=None):
+        super().__init__(name, (), bound, covariant, contravariant, infer_variance, default, _module)
 
     @property
     def args(self):
@@ -81,17 +80,32 @@ class TypeVarTuple:
     """Type variable tuple (typing.TypeVarTuple)."""
 
     def __init__(self, name, *, bound=None, covariant=False, contravariant=False,
-                 infer_variance=False, default=NoDefault):
+                 infer_variance=False, default=NoDefault, _module=None):
         if covariant and contravariant:
             raise ValueError("Bivariant types are not supported.")
         if infer_variance and (covariant or contravariant):
             raise ValueError("Variance cannot be specified with infer_variance.")
         self.__name__ = name
+        if _module is not None:
+            self.__module__ = _module
         self.__bound__ = bound
         self.__covariant__ = bool(covariant)
         self.__contravariant__ = bool(contravariant)
         self.__infer_variance__ = bool(infer_variance)
-        self.__default__ = default
+        self._default = default
+        self._evaluators = {}
+
+    @property
+    def __default__(self):
+        if self._default is _unread:
+            self._default = self._evaluators["default"](1)
+        return self._default
+
+    @property
+    def evaluate_default(self):
+        if "default" in self._evaluators:
+            return self._evaluators["default"]
+        return _ConstEvaluator(self._default)
 
     def __repr__(self):
         if self.__infer_variance__:
@@ -103,7 +117,7 @@ class TypeVarTuple:
         return "~" + self.__name__
 
     def has_default(self):
-        return self.__default__ is not NoDefault
+        return self._default is not NoDefault
 
     def __iter__(self):
         yield Unpack[self]
@@ -126,6 +140,13 @@ class TypeVarTuple:
         if not replacement and self.has_default():
             replacement = tuple(self.__default__)
         return args[:left] + (replacement,) + args[stop:]
+
+
+def _list_parameter(kind, name, default):
+    """``*name`` or ``**name`` of a type parameter list; ``default`` is a
+    function, called when __default__ is first read, or None."""
+    result = (ParamSpec if kind == "ParamSpec" else TypeVarTuple)(name, infer_variance=True)
+    return _with_default_evaluator(result, default)
 
 
 class _UnpackGenericAlias(_GenericAlias):

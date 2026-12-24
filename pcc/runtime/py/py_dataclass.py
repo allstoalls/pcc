@@ -18,12 +18,14 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    cstr, is_tagged_int, load_i8, load_i32, load_ptr, null, ptr_add, ptr_is_null, stack_alloc, strlen,
+    cstr, global_load_ptr, is_tagged_int, load_i8, load_i32, load_ptr, null, ptr_add, ptr_eq, ptr_is_null, stack_alloc, strlen,
 )
 
+pcc_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
@@ -41,6 +43,7 @@ py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 _TYPE_ERROR = 3  # PY_EXC_TYPEERROR
 
@@ -374,3 +377,46 @@ def py_dataclass_doc(cls):
         keyword = keyword + 1
     py_decref(fields)
     return _joined(result, _text(cstr(")")))
+
+
+@c_abi_export("pcc_dataclass_fields")
+def pcc_dataclass_fields(cls, stored, name, reader):
+    """NEW ``cls.__dataclass_fields__``, or ``cls.__dataclass_params__``, as
+    ``name``. The dataclasses module makes a compiled dataclass's objects from
+    its text when they are first read, with its function ``reader``, and keeps
+    them in the class. ``stored`` (NEW, or NULL) is what the class namespaces
+    hold: it answers for another class, for one whose objects are made, and
+    when the program does not have the module."""
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    spec = null()
+    while index < n_mro and ptr_is_null(spec) != 0:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * 8))
+        if ptr_is_null(stored) == 0 and pcc_class_own_member(owner, name) != 0:
+            return stored
+        spec = _own_text(owner, cstr("__pcc_dataclass_fields__"))
+        index = index + 1
+    if ptr_is_null(spec) != 0:
+        return stored
+    py_decref(spec)
+    module = py_linked_module_import(cstr("dataclasses"))
+    if ptr_is_null(module) != 0:
+        return stored
+    function = py_obj_getattr(module, reader)
+    py_decref(module)
+    found = null()
+    arguments = py_tuple_new(1)
+    if ptr_is_null(function) == 0 and ptr_is_null(arguments) == 0:
+        py_tuple_set_item(arguments, 0, cls)
+        found = py_obj_call(function, arguments, null())
+    if ptr_is_null(function) == 0:
+        py_decref(function)
+    if ptr_is_null(arguments) == 0:
+        py_decref(arguments)
+    if ptr_is_null(found) == 0 and ptr_eq(found, global_load_ptr("py_None")) != 0:
+        py_decref(found)
+        return stored
+    if ptr_is_null(stored) == 0:
+        py_decref(stored)
+    return found

@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler, run_c_build
 
@@ -26,6 +28,7 @@ def _compile_waitset_ir(tmp_path: Path) -> Path:
     return output
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_production_pcc_python_waitset_poll_and_kqueue(
     tmp_path: Path, pcc_runtime_archive: Path
 ) -> None:
@@ -173,6 +176,7 @@ int main(void) {
         assert "kqueue" not in run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_waitset_port_executes_after_self_backend_emission(tmp_path: Path) -> None:
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
@@ -201,6 +205,7 @@ def test_waitset_port_executes_after_self_backend_emission(tmp_path: Path) -> No
 
 /* The thread kernel is not linked: like an unregistered thread in the real
  * kernel, the live wait never enters the exited state here. */
+int32_t pcc_signal_pending = 0;
 int64_t pcc_thread_blocking_enter(void *frame) {
     (void)frame;
     return 0;
@@ -282,6 +287,7 @@ int main(void) {
     assert run.stdout == "self-waitset-ok\n"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_linux_waitset_ir_has_no_kqueue_imports(tmp_path: Path, monkeypatch) -> None:
     from pcc.backend.self_backend_dispatch import emit_self_asm
     from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin

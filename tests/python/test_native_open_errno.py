@@ -22,7 +22,7 @@ def test_open_errno_keeps_original_filename_and_args(number, tag, bytes_path):
     runtime = FileRuntime()
     filename = Obj("bytes", b"/missing/owned") if bytes_path else runtime.string("/missing/owned")
     runtime.errno = errno.EBADF
-    runtime.ns["open_file"] = lambda *_: -number
+    runtime.ns["open_file_flags"] = lambda *_: -number
     result = runtime.ns["py_file_open"](filename, runtime.string("r"))
     error = runtime.error
     assert result is None and error.value[0] == tag
@@ -37,7 +37,7 @@ def test_open_errno_keeps_original_filename_and_args(number, tag, bytes_path):
 def test_open_errno_metadata_failure_keeps_allocation_exception():
     runtime = FileRuntime()
     original = Obj("exception", (19, "metadata allocation"))
-    runtime.ns["open_file"] = lambda *_: -errno.ENOENT
+    runtime.ns["open_file_flags"] = lambda *_: -errno.ENOENT
 
     def fail_metadata(*_):
         runtime.error = original

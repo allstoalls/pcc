@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from pcc1_gate import find_current_pcc1, skip_or_fail_no_current_pcc1
 from pcc.backend.self_backend_dispatch import emit_self_asm
 from pcc.frontends.python.pipeline import compile_python
@@ -86,6 +88,7 @@ def test_i64x4_intrinsic_type_survives_closed_world_stub_exports() -> None:
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_unsafe_load_i64x4_is_an_unboxed_callsite_aggregate(tmp_path: Path) -> None:
     from pcc.frontends.python.pipeline_targets import host_target_triple
 

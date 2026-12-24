@@ -44,6 +44,15 @@ def used_objects(parser, declarations):
     return [item for item in parser.function_name_objects if item.name in used]
 
 
+def unqualified_name(function, token):
+    if getattr(function, "constructor", False) or getattr(function, "destructor", False):
+        return ("~" if getattr(function, "destructor", False) else "") + function.class_owner.name
+    if not isinstance(function.conversion_type or "", str) or function.name.startswith("<"):
+        raise CppDiagnostic("cpp.unsupported.function-names",
+                            "the name of this function is not implemented", token.coord)
+    return function.name
+
+
 def expression(parser, token):
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.templates import Pattern
@@ -53,12 +62,7 @@ def expression(parser, token):
         # GCC and Clang accept this with a warning, as an empty string.
         raise CppDiagnostic("cpp.unsupported.function-names",
                             "'" + token.value + "' is implemented only in a function body", token.coord)
-    name = function.name
-    if getattr(function, "constructor", False) or getattr(function, "destructor", False):
-        name = ("~" if getattr(function, "destructor", False) else "") + function.class_owner.name
-    elif not isinstance(function.conversion_type or "", str) or name.startswith("<"):
-        raise CppDiagnostic("cpp.unsupported.function-names",
-                            "the name of this function is not implemented", token.coord)
+    name = unqualified_name(function, token)
     if parser.template_function is None:
         return _array(parser, parser.function_names, function.serial, name, token.coord)
     dtype = ArrayType(qualify_const("char"), len(name.encode("utf-8")) + 1)

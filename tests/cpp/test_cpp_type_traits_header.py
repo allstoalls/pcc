@@ -50,7 +50,7 @@ using D=typename S<long,long>::type;
      "template<class U>struct S<int,U>{using type=char;};using A=typename S<int,int>::type;",
      "cpp.unsupported.class-templates"),
     ("template<class T>struct S{using type=int;};using A=typename S<int>::type;"
-     "template<>struct S<int>{using type=long;};", "cpp.unsupported.class-templates"),
+     "template<>struct S<int>{using type=long;};", "cpp.specialization-after-instantiation"),
 ))
 def test_explicit_specialization_admission_stays_closed(source, code):
     with pytest.raises(CppDiagnostic) as error:

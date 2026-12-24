@@ -548,7 +548,9 @@ def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel
                     if process.poll() is None:
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
-                        except ProcessLookupError:
+                        except (ProcessLookupError, PermissionError):
+                            # macOS refuses a group whose processes have all
+                            # ended; the wait below reports one that has not.
                             pass
             finally:
                 if process is not None:

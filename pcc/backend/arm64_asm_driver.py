@@ -510,6 +510,13 @@ class AArch64ModuleBuilder:
                     except (ValueError, OverflowError) as exc:
                         raise EncodeError(f"bad {directive} item {item!r}") from exc
                 return
+            if directive == ".byte":
+                # The emitters write static bytes as lines of integers.
+                try:
+                    self.current.append(bytes([int(item, 0) for item in rest.split(",")]))
+                    return
+                except ValueError:
+                    pass  # a negative or malformed item: below
             width = {
                 ".quad": 8, ".long": 4, ".short": 2, ".byte": 1,
             }[directive]
@@ -554,6 +561,9 @@ class AArch64ModuleBuilder:
         # a dot: ELF symbols carry no "_" prefix, so module globals such as
         # ``.modvar.<mod>.<name>`` reach this driver as dot-leading labels.
         if line.startswith(".") and not (line.endswith(":") and len(line.split()) == 1):
+            if line == ".text":
+                self._append_line(".section __TEXT,__text,regular,pure_instructions")
+                return
             raise EncodeError(f"directive {line.split()[0]!r} not proven")
 
         if line.endswith(":"):

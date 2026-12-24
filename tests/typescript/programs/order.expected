@@ -1,0 +1,15 @@
+1 1 2 2,3,4 3
+v,5,w,1 15 1
+15 used v,used
+3 1 7 6 2
+undefined undefined 0
+Cannot access 'inner' before initialization
+Cannot access 'b' before initialization
+1 2
+6
+1 6 5
+3 3
+Cannot set property v of #<Middle> which has only a getter
+2 middle base set 6
+true false 33 6 true true false
+x1null NaN 12 baNaNa 1

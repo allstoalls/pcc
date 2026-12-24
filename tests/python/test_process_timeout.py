@@ -485,3 +485,212 @@ def test_stderr_path_keeps_partial_output_and_the_timeout_note(tmp_path):
     assert text.startswith("partial — line\n")
     assert "[TIMEOUT] killed process group" in text
     assert result.stderr == text
+
+
+@pytest.mark.parametrize(("mode", "stream"), [
+    ("group", "stdout"), ("group", "stderr"),
+    ("tree", "stdout"), ("tree", "stderr"),
+    ("group-file", "stdout"),
+])
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("repeat_signal", [False, True], ids=["first-signal", "second-signal"])
+def test_signal_after_real_pipe_read_retains_consumed_chunk(
+    tmp_path, mode, stream, signum, repeat_signal,
+):
+    """Force a signal at the exact byte-consumption boundary, not by racing."""
+    import json
+
+    ready = tmp_path / "read-descendant.ready"
+    evidence = tmp_path / "tree-evidence"
+    stderr_file = tmp_path / "child.stderr"
+    descendant = textwrap.dedent(f"""
+        import signal
+        import time
+        from pathlib import Path
+
+        def terminate(signum, frame):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            print("READ_DESCENDANT_TERMINATED", flush=True)
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, terminate)
+        Path({str(ready)!r}).touch()
+        time.sleep(8)
+        raise SystemExit(73)
+    """)
+    child = tmp_path / "read-child.py"
+    child.write_text(textwrap.dedent(f"""
+        import os
+        import signal
+        import subprocess
+        import sys
+        import time
+        from pathlib import Path
+
+        descendant = subprocess.Popen([sys.executable, "-c", {descendant!r}],
+                                       start_new_session={mode == "tree"!r})
+
+        def terminate(signum, frame):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            status = descendant.wait(timeout=2)
+            print("READ_DESCENDANT_REAPED:" + str(status), flush=True)
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, terminate)
+        deadline = time.monotonic() + 5
+        while not Path({str(ready)!r}).exists():
+            if time.monotonic() >= deadline:
+                descendant.kill()
+                descendant.wait()
+                raise SystemExit(74)
+            time.sleep(0.01)
+        messages = [(1, {_STDOUT.encode("utf-8")!r}), (2, {_STDERR.encode("utf-8")!r})]
+        # The other stream has already been written when the signal read occurs.
+        if {stream == "stdout"!r}:
+            messages.reverse()
+        for fd, data in messages:
+            assert os.write(fd, data) == len(data)
+        time.sleep(8)
+        raise SystemExit(75)
+    """), encoding="utf-8")
+    marker = (_STDOUT if stream == "stdout" else _STDERR).encode("utf-8")
+    runner = textwrap.dedent(f"""
+        import os
+        import signal
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, {str(_ROOT)!r})
+        from tests.python.process_timeout import (
+            run_process_group_timeout, run_process_tree_timeout,
+        )
+
+        def previous_handler(signum, frame):
+            raise AssertionError("previous handler called inside helper")
+
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, previous_handler)
+
+        original_read = os.read
+        first = second = False
+
+        def read_then_signal(fd, size):
+            global first, second
+            data = original_read(fd, size)
+            if not first and {marker!r} in data:
+                first = True
+                print("SIGNAL_AFTER_CONSUMED_READ", file=sys.stderr, flush=True)
+                os.kill(os.getpid(), {int(signum)})
+            elif {repeat_signal!r} and first and not second and b"READ_DESCENDANT_TERMINATED" in data:
+                second = True
+                print("SECOND_SIGNAL_DURING_CLEANUP", file=sys.stderr, flush=True)
+                os.kill(os.getpid(), {int(signal.SIGINT if signum == signal.SIGTERM else signal.SIGTERM)})
+            return data
+
+        # No fabricated bytes or simulated exception: signal only after the
+        # kernel has returned the known bytes on the real captured pipe.
+        os.read = read_then_signal
+        try:
+            command = [sys.executable, {str(child)!r}]
+            if {mode == "tree"!r}:
+                run_process_tree_timeout(command, timeout=10, evidence=Path({str(evidence)!r}))
+            else:
+                run_process_group_timeout(
+                    command, timeout=10,
+                    stderr_path=Path({str(stderr_file)!r}) if {mode == "group-file"!r} else None,
+                )
+        finally:
+            os.read = original_read
+            assert signal.getsignal(signal.SIGINT) is previous_handler
+            assert signal.getsignal(signal.SIGTERM) is previous_handler
+            print("HANDLERS_RESTORED", file=sys.stderr, flush=True)
+        raise AssertionError("interruption returned normally")
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", runner],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+    )
+    if signum == signal.SIGINT:
+        assert result.returncode in (-signal.SIGINT, 128 + signal.SIGINT), result.stderr
+        assert "KeyboardInterrupt" in result.stderr
+    else:
+        assert result.returncode == 128 + signal.SIGTERM, result.stderr
+    assert result.stderr.count("SIGNAL_AFTER_CONSUMED_READ\n") == 1
+    assert result.stderr.count("SECOND_SIGNAL_DURING_CLEANUP\n") == int(repeat_signal)
+    assert result.stderr.count("HANDLERS_RESTORED\n") == 1
+    if mode == "tree":
+        stdout = (evidence / "stdout.log").read_text(encoding="utf-8")
+        stderr = (evidence / "stderr.log").read_text(encoding="utf-8")
+        receipt = json.loads((evidence / "result.json").read_text(encoding="utf-8"))
+        assert receipt["status"] == "FAILED"
+        assert receipt["error"].startswith("KeyboardInterrupt:" if signum == signal.SIGINT else "SystemExit:")
+        assert receipt["cleanup_errors"] == []
+        assert receipt["captured_bytes"] == {
+            "stdout": len(stdout.encode("utf-8")), "stderr": len(stderr.encode("utf-8")),
+        }
+    else:
+        assert result.stderr.count("[INTERRUPT] killed process group") == 1
+        stdout = result.stdout
+        stderr = (stderr_file.read_text(encoding="utf-8")
+                  if mode == "group-file" else result.stderr)
+    assert stdout.count(_STDOUT) == 1
+    assert stderr.count(_STDERR) == 1
+    assert stdout.count("READ_DESCENDANT_TERMINATED\n") == 1
+    assert stdout.count("READ_DESCENDANT_REAPED:0\n") == 1
+
+
+
+@pytest.mark.parametrize("returncode", [0, 7])
+@pytest.mark.parametrize("redirect", [False, True], ids=["both-pipes", "stderr-file"])
+def test_group_capture_multichunk_text_matches_subprocess(tmp_path, returncode, redirect):
+    # Cross the internal read size and split UTF-8 and CRLF across writes.
+    # Both streams contain invalid UTF-8; the helper must preserve replace
+    # and universal-newline semantics rather than independently decode chunks.
+    script = textwrap.dedent("""
+        import os, sys
+        for fd in (1, 2):
+            for data in (
+                b"x" * 32767 + b"\\xc3", b"\\xa9\\r", b"\\n",
+                b"\\xff\\r", b"y" * 100_000,
+            ):
+                while data:
+                    data = data[os.write(fd, data):]
+        sys.exit(int(sys.argv[1]))
+    """)
+    command = [sys.executable, "-c", script, str(returncode)]
+    reference = subprocess.run(
+        command, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=10,
+    )
+    actual = process_timeout.run_process_group_timeout(
+        command, timeout=10, stderr_path=tmp_path / "stderr" if redirect else None,
+    )
+    assert (actual.args, actual.returncode, actual.stdout, actual.stderr) == (
+        reference.args, returncode, reference.stdout, reference.stderr,
+    )
+    assert actual.stdout == actual.stderr == "x" * 32767 + "é\n�\n" + "y" * 100_000
+
+
+def test_group_capture_sigkill_keeps_output_after_pipes_close():
+    # The direct child closes both output pipes but remains alive and ignores
+    # TERM. Waiting for its exit must respect the same original deadline, and
+    # the TERM-to-KILL escalation has the existing two-second budget.
+    import time
+
+    script = textwrap.dedent("""
+        import os, signal, time
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.write(1, b"before-close-out")
+        os.write(2, b"before-close-err")
+        os.close(1)
+        os.close(2)
+        time.sleep(8)
+    """)
+    started = time.monotonic()
+    result = process_timeout.run_process_group_timeout(
+        [sys.executable, "-c", script], timeout=1,
+    )
+    assert time.monotonic() - started < 6
+    assert result.returncode == 124
+    assert result.stdout == "before-close-out"
+    assert result.stderr.startswith("before-close-err\n[TIMEOUT] killed process group")
+    assert result.stderr.endswith("after 1.0s\n")

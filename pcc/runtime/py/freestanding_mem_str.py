@@ -28,7 +28,7 @@ __pcc_freestanding__ = True
 
 @c_abi_export("memcpy")
 def pcc_memcpy(dst, src, size: i64) -> c_ptr:
-    # Eight bytes per iteration.  A byte-at-a-time copy left `memmove` as the
+    # Eight words per iteration, then one.  A byte-at-a-time copy left `memmove` as the
     # #2 leaf (562 of ~10000 samples) when pcc1 compiles a real module; every
     # string, list-grow and object copy in the runtime funnels through here.
     # The tail is one more word ending at `size` (it may overlap the last
@@ -39,6 +39,17 @@ def pcc_memcpy(dst, src, size: i64) -> c_ptr:
         last: i64 = load_i64(src, size - 8)
         index: i64 = 0
         limit: i64 = size - 8
+        blocks: i64 = limit - 56
+        while index < blocks:
+            store_i64(dst, index, load_i64(src, index))
+            store_i64(dst, index + 8, load_i64(src, index + 8))
+            store_i64(dst, index + 16, load_i64(src, index + 16))
+            store_i64(dst, index + 24, load_i64(src, index + 24))
+            store_i64(dst, index + 32, load_i64(src, index + 32))
+            store_i64(dst, index + 40, load_i64(src, index + 40))
+            store_i64(dst, index + 48, load_i64(src, index + 48))
+            store_i64(dst, index + 56, load_i64(src, index + 56))
+            index = index + 64
         while index < limit:
             store_i64(dst, index, load_i64(src, index))
             index = index + 8
@@ -63,12 +74,18 @@ def pcc_memcpy(dst, src, size: i64) -> c_ptr:
     return dst
 
 
+@c_abi_typed_export("mempcpy", "ptr", ("ptr", "ptr", "i64"))
+def pcc_mempcpy(dst, src, size: i64) -> c_ptr:
+    pcc_memcpy(dst, src, size)
+    return ptr_add(dst, size)
+
+
 @c_abi_export("memmove")
 def pcc_memmove(dst, src, size: i64) -> c_ptr:
     # Below 16 bytes every word is read before any is stored, so overlap in
     # either direction is safe. Longer copies run forward (dst below src, or
-    # disjoint) or backward, eight bytes at a time; the word the loop does
-    # not reach is read before the loop stores anything and stored last.
+    # disjoint) or backward, eight words at a time and then one; the word the
+    # loops do not reach is read before they store anything and stored last.
     if size < 16:
         if size >= 8:
             head: i64 = load_i64(src, 0)
@@ -99,14 +116,35 @@ def pcc_memmove(dst, src, size: i64) -> c_ptr:
         last: i64 = load_i64(src, size - 8)
         forward: i64 = 0
         forward_limit: i64 = size - 8
+        forward_blocks: i64 = forward_limit - 56
+        while forward < forward_blocks:
+            store_i64(dst, forward, load_i64(src, forward))
+            store_i64(dst, forward + 8, load_i64(src, forward + 8))
+            store_i64(dst, forward + 16, load_i64(src, forward + 16))
+            store_i64(dst, forward + 24, load_i64(src, forward + 24))
+            store_i64(dst, forward + 32, load_i64(src, forward + 32))
+            store_i64(dst, forward + 40, load_i64(src, forward + 40))
+            store_i64(dst, forward + 48, load_i64(src, forward + 48))
+            store_i64(dst, forward + 56, load_i64(src, forward + 56))
+            forward = forward + 64
         while forward < forward_limit:
             store_i64(dst, forward, load_i64(src, forward))
             forward = forward + 8
         store_i64(dst, size - 8, last)
         return dst
-    # Overlapping and dst > src: copy downward, still eight bytes at a time.
+    # Overlapping and dst > src: copy downward.
     first: i64 = load_i64(src, 0)
     back: i64 = size
+    while back > 64:
+        back = back - 64
+        store_i64(dst, back + 56, load_i64(src, back + 56))
+        store_i64(dst, back + 48, load_i64(src, back + 48))
+        store_i64(dst, back + 40, load_i64(src, back + 40))
+        store_i64(dst, back + 32, load_i64(src, back + 32))
+        store_i64(dst, back + 24, load_i64(src, back + 24))
+        store_i64(dst, back + 16, load_i64(src, back + 16))
+        store_i64(dst, back + 8, load_i64(src, back + 8))
+        store_i64(dst, back, load_i64(src, back))
     while back > 8:
         back = back - 8
         store_i64(dst, back, load_i64(src, back))
@@ -177,7 +215,32 @@ def pcc_explicit_bzero(dst, size: i64) -> None:
 
 @c_abi_export("memcmp")
 def pcc_memcmp(lhs, rhs, size: i64) -> i64:
+    # Four words at a time, then one, and a last one ending at the size. The
+    # byte loop finds the first difference inside the first unequal word, or
+    # compares fewer than eight bytes.
     i: i64 = 0
+    if size >= 8:
+        last: i64 = size - 8
+        blocks: i64 = size - 32
+        same: i64 = 1
+        while same != 0 and i <= blocks:
+            if ((load_i64(lhs, i) ^ load_i64(rhs, i))
+                    | (load_i64(lhs, i + 8) ^ load_i64(rhs, i + 8))
+                    | (load_i64(lhs, i + 16) ^ load_i64(rhs, i + 16))
+                    | (load_i64(lhs, i + 24) ^ load_i64(rhs, i + 24))) != 0:
+                same = 0
+            else:
+                i = i + 32
+        same = 1
+        while same != 0 and i < last:
+            if load_i64(lhs, i) != load_i64(rhs, i):
+                same = 0
+            else:
+                i = i + 8
+        if same != 0:
+            if load_i64(lhs, last) == load_i64(rhs, last):
+                return 0
+            i = last
     while i < size:
         a: i64 = load_i8(lhs, i) & 255
         b: i64 = load_i8(rhs, i) & 255

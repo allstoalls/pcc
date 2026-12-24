@@ -114,6 +114,13 @@ def contains_array(dtype):
             or isinstance(dtype, ReferenceType) and contains_array(dtype.referent))
 
 
+class PlaceholderType:
+    """`auto` or `decltype(auto)` as the result type of a function (deduced_results.py)."""
+
+    def __init__(self, exact):
+        self.exact = exact  # `decltype(auto)`
+
+
 class FunctionType:
     """Function type identity, independent of an entity's name linkage.
 
@@ -447,6 +454,8 @@ def _mangle_class(dtype, substitutions):
 def _mangle_type(dtype, substitutions):
     if dtype == "nullptr":
         return "Dn"
+    if isinstance(dtype, PlaceholderType):
+        return "Dc" if dtype.exact else "Da"
     if dtype in substitutions:
         return _substitution(substitutions.index(dtype))
     qualifiers = "" if isinstance(dtype, ArrayType) else qualifier_code(dtype)
@@ -494,12 +503,14 @@ OPERATOR_CODES = {
     "operator*=": (None, "mL"), "operator/=": (None, "dV"), "operator%=": (None, "rM"), "operator&=": (None, "aN"),
     "operator|=": (None, "oR"), "operator^=": (None, "eO"), "operator=": (None, "aS"), "operator[]": (None, "ix"),
     "operator()": ("cl", "cl"), "operator<<": (None, "ls"), "operator>>": (None, "rs"),
-    "operator->": ("pt", None), "operator<=>": (None, "ss"),
+    "operator->": ("pt", None), "operator<=>": (None, "ss"), "operator,": (None, "cm"),
 }
 
 
 def encoded_operator(name, operands):
     """The <operator-name> of an operator function that has this many operands."""
+    if name.startswith('operator""'):
+        return "li" + str(len(name) - len('operator""')) + name[len('operator""'):]
     codes = OPERATOR_CODES.get(name)
     return None if codes is None else codes[0 if operands < 2 else 1]
 
@@ -571,6 +582,8 @@ def scalar_mangling_code(name):
 class ArithmeticTypes:
     def __init__(self, target_triple=None):
         self.target_triple = c_target_triple(target_triple)
+        # Whether the unit needs the record of class_result_abi.c_declaration().
+        self.uses_result_register = False
 
     def width(self, name):
         name = unqualified(name)

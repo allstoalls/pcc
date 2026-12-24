@@ -72,13 +72,13 @@ NEGATIVE={
  'missing-primary':'template<class T> struct A<T,T>{};',
  'undeducible-nested':'template<class T> struct A{};template<class T,class U> struct A<T*>{};',
  'duplicate-nested':'template<class T>struct A{};template<class T>struct A<const T*>{};template<class U>struct A<const U*>{};',
- 'late-nested':'template<class T>struct A{}; A<const int*>* p; template<class U>struct A<const U*>{};',
+ 'late-nested':'template<class T>struct A{}; A<const int*> p; template<class U>struct A<const U*>{};',
  'duplicate-partial':'template<class T,class U> struct A{};template<class T> struct A<T,T>{};template<class U> struct A<U,U>{};',
  'overlap-not-ordered':'template<class T,class U> struct A{};template<class T> struct A<T,T>{using type=int;};template<class U> struct A<int,U>{using type=int;};using B=typename A<int,int>::type;',
  'private-member-alias':'template<class T> class A{using type=T;};using B=typename A<int>::type;',
  'not-type-member':'template<int N> struct A{enum{value=N};};using B=typename A<42>::value;',
  'missing-member':'template<class T> struct A{};using B=typename A<int>::type;',
- 'partial-after-use':'template<class T,class U> struct A{};A<int,int>* x;template<class T> struct A<T,T>{};',
+ 'partial-after-use':'template<class T,class U> struct A{};A<int,int> x;template<class T> struct A<T,T>{};',
 }
 
 @pytest.mark.parametrize('name',POSITIVE)

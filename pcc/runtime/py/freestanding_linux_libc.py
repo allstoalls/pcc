@@ -409,6 +409,88 @@ def recv_c(fd: i64, buffer: c_ptr, size: i64, flags: i64) -> i64:
     return result
 
 
+@c_abi_export("pcc_linux_c_result")
+def pcc_linux_c_result(result: i64) -> i64:
+    """A kernel result in the form of the C library: -1 and errno for a failure."""
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("bind", "i32", ("i32", "ptr", "u32"))
+def bind_c(fd: i64, address: c_ptr, length: i64) -> i64:
+    number: i64 = 200 if load_i8(target_platform_machine(), 0) == 97 else 49
+    return pcc_linux_c_result(syscall6(number, fd, address, length & 4294967295, 0, 0, 0))
+
+
+@c_abi_typed_export("listen", "i32", ("i32", "i32"))
+def listen_c(fd: i64, backlog: i64) -> i64:
+    number: i64 = 201 if load_i8(target_platform_machine(), 0) == 97 else 50
+    return pcc_linux_c_result(syscall6(number, fd, backlog, 0, 0, 0, 0))
+
+
+@c_abi_typed_export("accept", "i32", ("i32", "ptr", "ptr"))
+def accept_c(fd: i64, address: c_ptr, length: c_ptr) -> i64:
+    number: i64 = 202 if load_i8(target_platform_machine(), 0) == 97 else 43
+    return pcc_linux_c_result(syscall6(number, fd, address, length, 0, 0, 0))
+
+
+@c_abi_typed_export("getsockname", "i32", ("i32", "ptr", "ptr"))
+def getsockname_c(fd: i64, address: c_ptr, length: c_ptr) -> i64:
+    number: i64 = 204 if load_i8(target_platform_machine(), 0) == 97 else 51
+    return pcc_linux_c_result(syscall6(number, fd, address, length, 0, 0, 0))
+
+
+@c_abi_typed_export("getpeername", "i32", ("i32", "ptr", "ptr"))
+def getpeername_c(fd: i64, address: c_ptr, length: c_ptr) -> i64:
+    number: i64 = 205 if load_i8(target_platform_machine(), 0) == 97 else 52
+    return pcc_linux_c_result(syscall6(number, fd, address, length, 0, 0, 0))
+
+
+@c_abi_typed_export("shutdown", "i32", ("i32", "i32"))
+def shutdown_c(fd: i64, how: i64) -> i64:
+    number: i64 = 210 if load_i8(target_platform_machine(), 0) == 97 else 48
+    return pcc_linux_c_result(syscall6(number, fd, how, 0, 0, 0, 0))
+
+
+@c_abi_typed_export("setsockopt", "i32", ("i32", "i32", "i32", "ptr", "u32"))
+def setsockopt_c(fd: i64, level: i64, option: i64, value: c_ptr, length: i64) -> i64:
+    number: i64 = 208 if load_i8(target_platform_machine(), 0) == 97 else 54
+    return pcc_linux_c_result(syscall6(number, fd, level, option, value, length & 4294967295, 0))
+
+
+@c_abi_typed_export("getsockopt", "i32", ("i32", "i32", "i32", "ptr", "ptr"))
+def getsockopt_c(fd: i64, level: i64, option: i64, value: c_ptr, length: c_ptr) -> i64:
+    number: i64 = 209 if load_i8(target_platform_machine(), 0) == 97 else 55
+    return pcc_linux_c_result(syscall6(number, fd, level, option, value, length, 0))
+
+
+# Network byte order. Both supported Linux ABIs are little-endian.
+
+
+@c_abi_typed_export("htons", "u16", ("u16",))
+def htons_c(value: i64) -> i64:
+    return ((value & 255) << 8) | ((value >> 8) & 255)
+
+
+@c_abi_typed_export("ntohs", "u16", ("u16",))
+def ntohs_c(value: i64) -> i64:
+    return ((value & 255) << 8) | ((value >> 8) & 255)
+
+
+@c_abi_typed_export("htonl", "u32", ("u32",))
+def htonl_c(value: i64) -> i64:
+    low: i64 = ((value & 255) << 8) | ((value >> 8) & 255)
+    return (low << 16) | ((value >> 8) & 65280) | ((value >> 24) & 255)
+
+
+@c_abi_typed_export("ntohl", "u32", ("u32",))
+def ntohl_c(value: i64) -> i64:
+    low: i64 = ((value & 255) << 8) | ((value >> 8) & 255)
+    return (low << 16) | ((value >> 8) & 65280) | ((value >> 24) & 255)
+
+
 @c_abi_typed_export("pipe", "i32", ("ptr",))
 def pipe_c(output: c_ptr) -> i64:
     # AArch64 has no legacy pipe syscall. pipe2(..., 0) creates the ordinary

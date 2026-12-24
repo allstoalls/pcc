@@ -10,6 +10,7 @@ import pytest
 
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_INT
 from pcc.frontends.python.pipeline import compile_python
+from tests.python.missing_module_ir import missing_modules
 from tests.python.owned_regression_support import (
     assert_owned_program,
     explicit_owned_runtime,
@@ -350,7 +351,7 @@ def test_mixed_boxed_return_transfers_the_native_owner_and_raises_on_missing_imp
     return make(n)
 """)
     body = _body(text)
-    assert "@py_raise(ptr %exc.ModuleNotFoundError" in body
+    assert missing_modules(text, body) == ["compatibility_provider"]
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     # Follow the boxed result from its temporary root into the caller's return slot.
     assert re.search(
@@ -534,7 +535,7 @@ def probe(n: int) -> bool:
     return bool(value)
 """)
     wrapper = _body(text, "wrap")
-    assert "@py_raise(ptr %exc.ModuleNotFoundError" in wrapper
+    assert missing_modules(text, wrapper) == ["compatibility_provider"]
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
     assert "return.int.forwarded" not in wrapper
 

@@ -5,17 +5,24 @@ The compiler turns an ``async def`` that yields into a function returning an
 through to the caller, and what it yields arrives as a ``Yielded``.
 """
 
-from pcc.extern import c_int64, c_obj, c_ptr, extern
+from pcc.extern import c_int64, c_obj, c_ptr, c_void, extern
+
+# CPython has all of this in C, so between the body of a generator and the
+# coroutine that awaits it there is no frame.
+__pcc_recursion_counts__ = ()
 
 # (coroutine, None, the exception to raise where it is suspended)
 _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
+
+# (coroutine, the async generator whose body it runs)
+_show_as = extern("py_coroutine_show_as", (c_ptr, c_ptr), c_void)
 
 
 # Identifies the calling thread, or the calling virtual thread.
 _thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
 
 # Thread key -> (firstiter, finalizer), which the thread's running event loop
-# sets, as CPython's does with sys.set_asyncgen_hooks().
+# sets, as CPython's does with the hooks of asynchronous generators.
 _hooks = {}
 
 
@@ -54,6 +61,8 @@ def _error_of(kind, value):
 
 
 class async_generator:
+    __module__ = "builtins"
+
     def __init__(self, function, arguments, name):
         self._function = function
         self._arguments = arguments
@@ -64,8 +73,37 @@ class async_generator:
         self._hooked = False
         self._finalizer = None
         self.ag_running = False
+        self.ag_code = function.__code__
         self.__name__ = name
-        self.__qualname__ = name
+        self.__qualname__ = function.__qualname__
+
+    @property
+    def ag_frame(self):
+        if self._finished or self._closed:
+            return None
+        if self._body is not None:
+            return self._body.cr_frame
+        body = self._function(*self._arguments)
+        _show_as(body, self)
+        frame = body.cr_frame
+        body.close()
+        return frame
+
+    @property
+    def ag_await(self):
+        return None if self._body is None else self._body.cr_await
+
+    @property
+    def ag_suspended(self):
+        return self.ag_state == "AGEN_SUSPENDED"
+
+    @property
+    def ag_state(self):
+        if self.ag_running:
+            return "AGEN_RUNNING"
+        if self._finished or self._closed:
+            return "AGEN_CLOSED"
+        return "AGEN_CREATED" if self._body is None else "AGEN_SUSPENDED"
 
     def __repr__(self):
         return "<async_generator object " + self.__qualname__ + " at " + hex(id(self)) + ">"
@@ -108,6 +146,7 @@ class async_generator:
         # going away: another one takes the body over.
         heir = async_generator(self._function, self._arguments, self.__name__)
         heir._body = self._body
+        _show_as(heir._body, heir)
         heir._hooked = True
         self._body = None
         finalizer(heir)
@@ -127,6 +166,7 @@ class async_generator:
                 self._finish()
                 raise error
             self._body = self._function(*self._arguments)
+            _show_as(self._body, self)
         try:
             if error is None:
                 return self._body.send(value)
@@ -156,6 +196,8 @@ _CLOSED = 2
 class async_generator_asend:
     """What ``__anext__()`` and ``asend(value)`` return: an awaitable whose
     result is the next value the generator yields."""
+
+    __module__ = "builtins"
 
     def __init__(self, generator, value):
         self._generator = generator
@@ -214,6 +256,8 @@ class async_generator_asend:
 
 class async_generator_athrow:
     """What ``athrow(...)`` and ``aclose()`` return."""
+
+    __module__ = "builtins"
 
     def __init__(self, generator, error):
         self._generator = generator

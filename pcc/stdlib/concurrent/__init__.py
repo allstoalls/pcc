@@ -1,1 +1,1 @@
-"""The ``concurrent`` package; see ``concurrent.futures``."""
+# This directory is a Python package.

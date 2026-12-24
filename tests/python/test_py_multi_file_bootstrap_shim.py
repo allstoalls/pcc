@@ -167,6 +167,13 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.mkdtemp(prefix="pcc_bootstrap_shim_")
         self.addCleanup(shutil.rmtree, self.td, True)
+        # A cached object would start no worker.
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("PCC_SELF_BACKEND_OBJECT_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE_DIR",
+                     "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY"):
+            os.environ.pop(name, None)
 
     def _write(self, rel, source):
         dst = os.path.join(self.td, rel)

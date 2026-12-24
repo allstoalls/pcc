@@ -113,13 +113,12 @@ also check that `restrict` remains an ordinary C++ identifier. Restricted
 references and member function qualifiers remain outside this support.
 
 Named non-template records accept `alignas` on the class declaration.
-The strongest nonzero request up to 16 bytes applies to the complete
+The strongest nonzero request up to 4096 bytes applies to the complete
 record, including arrays and derived records with empty bases. The
 [layout tests](../tests/cpp/test_cpp_record_alignment.py) compare actual
 member addresses and array stride with a separate C++17 build. A request
-below the natural alignment is invalid (`cpp.invalid-alignment`). Larger
-requests still need extended storage support
-(`cpp.unsupported.extended-alignment`).
+below the natural alignment is invalid (`cpp.invalid-alignment`). `new` and
+`throw` of a class with an alignment above 16 bytes are diagnosed.
 
 Objects of block scope accept `alignas` with any power of two
 (`block_alignment.py`). The [tests](../tests/cpp/test_cpp_block_alignment.py)
@@ -131,7 +130,7 @@ owned statement-expression containing one converted RHS temporary and one LHS
 evaluation; C's existing assignment policy is unchanged. Assignment result
 values are supported, and an assignment to a scalar is an lvalue of its left
 operand. Compound assignment, pointer arithmetic/order, multilevel/function/member
-pointers, volatile access, references, arrays, pointer type-pattern/deduction
+pointers, references, arrays, pointer type-pattern/deduction
 overload sets were outside that pointer increment. Bounded complete-object
 construction and normal-exit destruction are now described below; allocation
 and unmodeled lifetime paths still fail explicitly. These increment boundaries
@@ -178,7 +177,7 @@ can instantiate the same function.
 
 Inline functions, functions that a class defines in its body and implicit
 instantiations are weak definitions. So is a member that is defined after its class
-and says `inline` in the class, at the definition or at both, except a virtual one
+and says `inline` in the class, at the definition or at both
 ([tests](../tests/cpp/test_cpp_inline_members_after_class.py)). A unit emits only those that it calls or
 whose address it needs, so a header adds no reference to what its unused inline
 functions call. An explicit instantiation is always emitted. A branch of an
@@ -214,7 +213,9 @@ specialization (`retained_templates.py`) when one of these holds:
 - it takes or returns a pointer, such as `T *` or `buffer<T> *`, or takes a
   reference other than `T&`, or takes a class by value
 - its signature names `typename T::type`, or has a trailing result type
-- it has a parameter of enumeration type or of function pointer type
+- it has a parameter of enumeration type, or a parameter or result of function pointer
+  type, also one named by an alias; so can a member template
+  ([tests](../tests/cpp/test_cpp_callback_template_signatures.py))
 - its body has a dependent cast, a variable template bound per specialization, a name such as `T::member`, `T{}`, a compiler
   builtin, a jump, `throw`, `try`, a class template-id, or a call `f<T>(x)` of another such template
 
@@ -291,7 +292,9 @@ diagnosed.
 
 `template <> R f<A>(P)` specializes a free function template explicitly
 (`explicit_specializations.py`). It must come before the first use of that
-specialization. Explicit specializations of members are diagnosed.
+specialization. One of a deleted template is an ordinary function, and one can be deleted
+itself ([tests](../tests/cpp/test_cpp_function_template_specializations.py)). Explicit
+specializations of members are diagnosed.
 
 ### Variable templates
 
@@ -309,9 +312,11 @@ object. The last parameter of either kind can be a pack, as in
 `template<class T, class... A> constexpr bool v = ...;`.
 
 `template <> ... v<A> = ...;` replaces the initializer and
-may have another type. It must precede the first use. Members, partial
-specializations, explicit instantiation and an initializer that names its own
-specialization are diagnosed.
+may have another type. It must precede the first use. A `constexpr` variable
+template can also have partial specializations, with or without packs, which
+match and order like those of a class template (`variable_template_partials.py`,
+[tests](../tests/cpp/test_cpp_variable_template_partials.py)). Members, explicit
+instantiation and an initializer that names its own specialization are diagnosed.
 
 ### Type traits
 
@@ -328,12 +333,18 @@ A class whose destructor, or every copy operation, is deleted is not trivially
 copyable, and one without a usable default constructor is not trivial
 ([class]/6). Some compilers count these classes as trivial.
 
-`<type_traits>` lacks `common_type`, `invoke_result`, `is_invocable`,
+`std::common_type` follows the type of a conditional expression and a program's
+specializations ([tests](../tests/cpp/test_cpp_common_type.py)). `<type_traits>`
+lacks
 `aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `<utility>` lacks `move_if_noexcept`.
+`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to members, and the type of
+a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noexcept`.
 
 ### Class templates and member templates bound per specialization
 
+A qualified name can declare a specialization or the definition of a class template in an
+enclosing namespace, as in `template<> struct std::hash<Key>`
+([tests](../tests/cpp/test_cpp_outer_specializations.py)).
 [Class partial specializations](../tests/cpp/test_cpp_compile_time_class_partials.py)
 can deduce a type through `const`, pointer and reference layers and compare
 repeated parameters by identity. For example, `const T*` wins over `T*`
@@ -352,20 +363,37 @@ then form the actual argument, and does not match if they form no type
 ([tests](../tests/cpp/test_cpp_nondeduced_specializations.py)). When two
 specializations match and one has such an argument, their order is diagnosed.
 
-A class template keeps its body tokens, and each specialization is parsed as an
-ordinary class (`retained_class_templates.py`), when it uses one of these forms:
-operators other than `[]` and `=`, member templates, `typedef`, `explicit` or
-`constexpr` members, deleted members, a defaulted destructor, member functions with
-reference parameters, a member whose type is a class template-id, a parameter of
-enumeration type, a `static_assert`, a template-id with an expression as its
-argument, or a partial or explicit specialization with members. A member body is
-bound when something uses it, so an error in an unused member is not reported.
-A class template or member template that is bound once is bound again from its
-tokens for an argument that the first binding does not cover, such as a class
-([tests](../tests/cpp/test_cpp_specialization_bodies.py)). `alignas` applies to
-data members, and `decltype(...)` can name a base class.
+The type of a constant parameter can depend on earlier parameters, as in
+`template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0>`
+([tests](../tests/cpp/test_cpp_dependent_value_parameters.py)). Class partial
+specializations that name such a parameter are diagnosed.
 
-The base of such a class may be a template parameter, `typename T::type` or a
+A class template keeps its body tokens, and each specialization is parsed as an
+ordinary class (`retained_class_templates.py`). The definition itself is also
+checked once for errors that do not depend on the parameters, as far as
+`class_templates.py` has rules for its members. A member body is bound when
+something uses it, so an error in an unused member is not reported. A member that
+is used and has no definition is an external reference, because another unit can
+instantiate it explicitly. `alignas` applies to data members and to the class, also
+in a partial specialization, and `decltype(...)` can name a base class ([forms](../tests/cpp/test_cpp_class_template_forms.py),
+[bodies](../tests/cpp/test_cpp_specialization_bodies.py)).
+
+Members can be defined after the class (`outside_members.py`): functions, constructors,
+destructors, conversion functions, member templates and static data members, also those
+of a partial specialization, and with other parameter names than the class has. The
+template keeps the tokens of the definition, and each specialization reads them when
+it is complete. The use of a member can come first. Each unit that uses a static data
+member has a weak definition of it, whose initializer must be constant. `template <>` before
+`int C<int>::f() { ... }` or `int C<int>::n = 2;` replaces one member of an implicit
+instantiation, and the members of an explicit specialization are defined without it.
+`template class C<int>;` emits every member that has a definition there, and
+`extern template class C<int>;` is accepted. A later declaration of a class template can
+add default template arguments. Diagnosed are a member of a class template with a pack, a member template with one, a
+member function defined as defaulted after its class, a constexpr one that the class only
+declares, and the mere declaration of an explicitly specialized member
+([tests](../tests/cpp/test_cpp_outside_members.py)).
+
+The base of a class template may be a template parameter, `typename T::type` or a
 template-id of the parameters (`inheritance.py`). It is bound with the
 specialization, and unqualified names in the class do not look into it
 ([temp.dep]/3). Specializations may derive from other specializations of the
@@ -375,7 +403,7 @@ same template. The compiler uses the host stack for them, and reports
 
 Member function templates are bound the same way if the class is, or if they
 are `constexpr`, have default arguments or use one of the forms listed for
-function templates (`retained_member_templates.py`). They must be defined inside the class, unless they have a pack.
+function templates (`retained_member_templates.py`).
 Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
 Partial ordering between member templates, and overload sets with an ellipsis,
 are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
@@ -394,8 +422,7 @@ The arguments of a specialization tell which lengths are possible, and each beco
 ordinary partial specialization. Between two that match, a parameter that is no pack is
 more specialized than an expansion ([temp.class.order]). `<utility>` builds
 `make_index_sequence` on these forms. Several bases `T...`, template-template parameters
-and member class templates with a pack are diagnosed, and so is a member of a class
-template that is defined outside its class
+and member class templates with a pack are diagnosed, and so is a member that is defined outside its class
 ([class pack tests](../tests/cpp/test_cpp_class_parameter_packs.py)).
 
 A function template, a member template or a constructor template can have packs of
@@ -406,9 +433,8 @@ parameters, `f(std::forward<A>(a)...)`, fold expressions, braced lists, template
 `sizeof...`. Overload resolution, partial ordering, explicit arguments and symbol names treat it as the
 one template that it is. It can be declared first and defined later, also outside its
 class. An expansion can name the pack of a class together with that of its member template, as in
-`g(T(u)...)`, and both must have the same length. Two function parameter packs in one function,
-and a pack in the type of a function pointer parameter are
-diagnosed; a template that is not implemented is diagnosed only where it is called
+`g(T(u)...)`, and both must have the same length. Two function parameter packs in one function
+are diagnosed; a template that is not implemented is diagnosed only where it is called
 ([pack tests](../tests/cpp/test_cpp_function_parameter_packs.py)).
 
 A class can declare or define friend functions and friend function templates, and name friend
@@ -442,7 +468,10 @@ call by name, such as `operator++()` in a member function, works too, also with
 the class as in `Base::operator=(other)`, which assigns the base subobject even
 when the assignment is implicit. `x = {...}` calls the `operator=` that takes
 the list, or assigns a new value of a scalar or aggregate type
-([tests](../tests/cpp/test_cpp_assignment_operands.py)).
+([tests](../tests/cpp/test_cpp_assignment_operands.py)). Members and other
+functions compete in one overload resolution. Operands without a class consider
+the functions with a parameter of their enumeration type
+([tests](../tests/cpp/test_cpp_enumeration_operators.py)).
 
 Member functions, operators and member templates can end in `&` or `&&`. The
 value category of the object then takes part in overload resolution, and the
@@ -454,7 +483,7 @@ For [member arrow](../tests/cpp/test_cpp_retained_class_templates.py),
 the receiver is evaluated once. Each selected non-static member supplies
 the next receiver until a pointer is reached. A repeated receiver type
 and value category diagnoses a cycle. Operator lookup follows the same
-single-base chain as ordinary members and respects hiding and access.
+rules as ordinary members and respects hiding and access.
 Overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
 
 ### Deleted functions, calls and allocation
@@ -539,7 +568,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 
 | Construction | Status | Boundary |
 | --- | --- | --- |
-| In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
+| In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. A constant object also needs a non-union class with integral fields, no base, virtual members or destructor, an empty body and a literal or by-value parameter for each field; any other one is diagnosed there. |
 | Internal `thread_local` objects | supported | A scalar, including a pointer or a floating value, with a constant initializer or none, or a `constinit` class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
 | General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies and separate `constexpr` declarations remain diagnosed under `cpp.unsupported.classes`. |
 
@@ -552,14 +581,16 @@ object's members are not modeled, so a function that reads them has no constant
 value ([member tests](../tests/cpp/test_cpp_constexpr_member_functions.py)).
 Recursion is evaluated up to 40 nested calls. An operand or branch that the
 evaluation does not reach is not evaluated. Loops, `switch`, assignment to
-objects, omitted default arguments and class or pointer operands have no modeled
-value, which a context that requires a constant reports. Explicit specializations
-of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
+objects and class or pointer operands have no modeled value, which a context that
+requires a constant reports. An omitted argument has the value of its default
+argument when that is an integral or enumeration constant. Explicit
+specializations of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
 compare values and rejections with a C++17 reference.
 
 A `volatile` type is a distinct template argument, partial specialization pattern
-and mangled name, and `sizeof` accepts it. Volatile objects and accesses have no
-lowering and stay under `cpp.unsupported.volatile`. Partial specializations also
+and mangled name. Every access to a volatile object of scalar type is one load or
+store of the output ([tests](../tests/cpp/test_cpp_volatile_objects.py)). Volatile class
+objects stay under `cpp.unsupported.volatile`. Partial specializations also
 match `T[]` and `T[N]`, and `char16_t` and `char32_t` are distinct types
 ([tests](../tests/cpp/test_cpp_qualified_template_types.py)).
 
@@ -586,7 +617,9 @@ never a static address constant. A block may declare a scalar or an array of
 scalars `thread_local` with a constant initializer
 ([block tests](../tests/cpp/test_cpp_block_thread_local.py)). The object of an
 inline function or a template specialization is one weak definition for all
-units. External TLS, thread-exit actions and
+units. A static data member can be `thread_local` in its class and its definition. It is
+accessed directly, not through the wrapper function that the C++ ABI has for other
+compilers. Other external TLS, thread-exit actions and
 unproved class initializers remain `explicitly_unimplemented` under
 `cpp.unsupported.static-class-lifetime` or
 `cpp.unsupported.static-initialization-analysis`.
@@ -602,11 +635,18 @@ status is 42. This probe covers only the state and guards.
 
 Pointers to functions are objects, members, array elements, parameters and
 results, also in tables at namespace scope (`function_pointers.py`). The target
-type selects one function of an overload set. No analysis assumes that a call
-through a pointer cannot throw. References to functions and functions with an
-ellipsis are diagnosed. In the type of a pointer to a function, classes by value work when they are passed as C
-aggregates, and empty classes in parameters, where they occupy nothing. In the templates that are bound per specialization, a pointer to
-function may also be a parameter or result if its type is not dependent.
+type selects one function of an overload set or one specialization of a function
+template, also as an argument of an overloaded function (`overload_sets.py`,
+[tests](../tests/cpp/test_cpp_overload_sets.py)). No analysis assumes that a call
+through a pointer cannot throw. Functions with an ellipsis are diagnosed. In the templates that
+are bound per specialization the type can be dependent, as in `R (*)(A...)`, and a call deduces it.
+A reference can refer to a function ([tests](../tests/cpp/test_cpp_function_references.py)), but it
+cannot be a member.
+
+Classes by value work in calls through pointers and through virtual functions. The caller then
+follows the convention that the types give: the address of the result object, and the address of an
+argument that is not passed as a C aggregate
+([tests](../tests/cpp/test_cpp_indirect_class_calls.py)). An incomplete class in the type is diagnosed.
 
 A pointer to a non-static member function has the layout that the Itanium C++
 ABI gives it on each target (`member_pointers.py`). `&C::f`, null values, tables
@@ -627,12 +667,18 @@ destructor, are diagnosed as unsupported.
 
 A complete nonempty class without a base, virtual function, destructor or copy
 constructor of its own is passed, returned, copied and assigned as the C
-aggregate of the same layout (`class_values.py`). Its other constructors do not
+aggregate of the same layout (`class_values.py`), also when a member is an empty
+class ([tests](../tests/cpp/test_cpp_aggregate_class_members.py)). Its other constructors do not
 change that, except on Windows, where the result of a function with such a class
 type is diagnosed. Unqualified calls with class arguments use argument-dependent
 lookup. A prvalue that needs an object gets a temporary. If the result could
 still refer to it, as in `make().begin()`, the temporary lives in the enclosing
-block. A conditional expression may select between such values.
+block.
+
+A conditional expression selects between objects, xvalues and class values of
+any kind. An operand of another type is converted to the class of the other one,
+and only the selected arm constructs the result object
+([tests](../tests/cpp/test_cpp_conditional_class_values.py)).
 
 A class with a destructor or copy constructor is returned in storage that the
 caller provides (`class_result_objects.py`). A local object that every `return`
@@ -659,7 +705,9 @@ A namespace object of a class with constructors or a destructor is constructed
 before `main`, in the order of the unit, and destroyed at exit in the reverse
 order, together with the functions given to `atexit`
 (`dynamic_initialization.py`). `T a(1);` is an object unless the clause can be a
-parameter list. Arrays of such classes, `constexpr` constructors that do not give
+parameter list. An object without a destructor that a `constexpr` constructor gives
+a constant value, as in `std::atomic<int> n{0};`, has that value before any of this
+code runs ([tests](../tests/cpp/test_cpp_constant_namespace_objects.py)). Arrays of such classes, `constexpr` constructors that do not give
 a constant, references, and an object declared right after the class body are
 diagnosed ([tests](../tests/cpp/test_cpp_namespace_class_objects.py)).
 
@@ -678,7 +726,7 @@ A data member can be an lvalue reference (`reference_members.py`). The C record
 holds the address of the referent. The member is bound by a mem-initializer or
 an aggregate list and keeps its referent when the object is copied. Each
 mem-initializer is a full-expression, so its temporaries are destroyed before
-the next one starts. Rvalue reference members, references to functions and
+the next one starts. Rvalue reference members, members that refer to functions and
 default member initializers of references are diagnosed
 ([tests](../tests/cpp/test_cpp_reference_members.py)).
 
@@ -697,10 +745,29 @@ An arithmetic argument bound to a const reference can supply a reference
 result in the same full-expression. The compiler reserves distinct local
 storage and evaluates the argument only when the call runs. The
 [selection tests](../tests/cpp/test_cpp_minmax.py) check nested calls,
-short-circuiting and the first argument's identity on ties. The owned
-`<algorithm>` provides the two-argument `std::min` and `std::max` templates.
-Constant evaluation of these calls, comparator overloads and initializer
-list overloads remain open.
+short-circuiting and the first argument's identity on ties. Constant evaluation
+of these calls remains open.
+
+`<algorithm>` has the C++17 algorithms, `std::shift_left`, `std::shift_right` and
+`std::lexicographical_compare_three_way`
+([tests](../tests/cpp/test_cpp_algorithm_header.py)). Objects are only moved, and
+the numbers of comparisons are within the bounds of the standard also for
+adversarial input. The algorithms that may allocate a buffer fall back to a
+slower form without it. The overloads with an execution policy are missing.
+Those that C++20 makes `constexpr` are declared so, but a constant expression
+cannot run their loops yet. `<numeric>` has the C++17 operations and
+`std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
+
+In C++20, `<ranges>`, `<iterator>` and `<algorithm>` have the parts of
+`std::ranges` that need no concepts (`__pcc_ranges.h`, `__pcc_ranges_algorithm.h`,
+[tests](../tests/cpp/test_cpp_ranges_header.py)): `begin`, `end`, `size`, `data`,
+`empty` and their variants, `iterator_t` and the related types,
+`enable_borrowed_range`, `dangling`, `borrowed_iterator_t`, `subrange`, `advance`,
+`distance`, `next`, `prev`, and the algorithms as function objects, with sentinels
+and projections. `<functional>` has `std::identity` and the comparisons of
+`std::ranges`. An overload takes part if the expressions that it evaluates are
+valid, so a type that only lacks an axiom of a concept is accepted. Views,
+adaptors, `sample`, `shuffle` and pointers to members as projections are missing.
 
 Aggregates may contain arrays of classes whose special members are trivial,
 with brace elision and string initialization, and so may local variables. An
@@ -730,11 +797,30 @@ Assignment evaluates its operands and copies nothing. Functions return an empty 
 copied from one. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
 
-A class template may derive from a template-id of its own parameters when its
-body is empty and each base is empty (`inheritance.py`). `std::is_base_of` is
-written that way over `__is_base_of(Base, Derived)`.
+A class can have several base classes and virtual ones (`base_graph.py`,
+`inheritance.py`). Their layout is that of the Itanium C++ ABI (`base_layout.py`),
+except that a virtual base without data has a table pointer of its own. A
+conversion adds the offset of the base and keeps a null pointer null; the place
+of a virtual base comes from the table of the object. Each base with virtual
+functions at another address has its own table, whose entries adjust the object
+address (`virtual_tables.py`). While a base is constructed or destroyed, the object
+has the tables of that base. Only the constructor of the complete object constructs
+the virtual bases. Two subobjects of one empty class that would share an address
+and covariant results that refer to a base at another address are diagnosed
+([tests](../tests/cpp/test_cpp_multiple_inheritance.py)).
 
-`static_cast` converts pointers and lvalues along a chain of base classes in
+`dynamic_cast` and `typeid` use the type records that handlers use
+(`type_information.py`). `std::type_info` has no virtual destructor, and both are
+diagnosed on Windows ([tests](../tests/cpp/test_cpp_dynamic_types.py)).
+
+`using Base::member;` in a class can change the access of the member, and the functions
+that it names join those of the class (`member_using.py`,
+[tests](../tests/cpp/test_cpp_member_using_declarations.py)).
+
+`object.C::member` and `object.C<T>::member` name data members, functions and templates
+of the class or of a base (`qualified_member_calls.py`).
+
+`static_cast` converts pointers and lvalues between a class and its bases in
 both directions, `void *` to an object pointer, and a class value to `void`
 (`static_casts.py`). `static_cast<T &&>` of an lvalue is an xvalue. References
 and parameters bind to its object, and `decltype` gives `T &&`
@@ -753,25 +839,58 @@ before the others ([over.match.list]). The array of such a list belongs to the
 enclosing block, or to the full-expression if its elements have destructors.
 Aggregates with a destructor, and list arguments that leave out the braces of a
 subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
+The conversions `T{}` and `T{x}` and the objects `T a{x};` and `T a = {x};`, also
+those with static storage and `static constexpr` members, take a pointer, an
+enumeration or an arithmetic type. An integer initializes an enumeration with a
+fixed underlying type directly, as in `std::byte{7}`, unless that narrows it
+([tests](../tests/cpp/test_cpp_scalar_list_initialization.py)). A `constexpr`
+local with an initializer in parentheses is diagnosed.
 
 Range-based `for` works for arrays, lists and classes with `begin` and `end`
 as members or as associated functions (`range_loops.py`). `auto` declares block
 objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
-(`placeholder_types.py`). Deduced return types and `decltype(auto)` are diagnosed
+(`placeholder_types.py`). Objects declared `decltype(auto)` are diagnosed
 ([loop tests](../tests/cpp/test_cpp_range_loops.py)).
+
+A function can leave its result type to its first `return` statement
+(`deduced_results.py`): `auto`, `auto &`, `const auto &`, `auto *` and
+`decltype(auto)`, in functions, members, templates and class templates. The body
+is bound once, when it is defined, or for a specialization when a call needs the
+type. A use before that is rejected, as are statements that give other types
+([deduced result tests](../tests/cpp/test_cpp_deduced_results.py)).
+
+The left operand of a comma can be any class value, and so can the right one. An
+operator function for the comma takes part if one is viable. One whose only
+parameters are enumerations is diagnosed
+([comma tests](../tests/cpp/test_cpp_comma_expressions.py)).
 
 Each lambda-expression in a function body defines a closure class
 (`closures.py`). Automatic objects, `this` and init-captures can be captured,
 by copy or by reference, and a capture default captures what the body names.
-The result type can be deduced. Closures can be template arguments, and a
-specialization for one is local to the unit. Generic lambdas, conversion to a
-function pointer, `*this` captures, copies of arrays or of classes that are not
-copied trivially, and lambdas outside functions are diagnosed
+Copies are constructed in the closure object, which then has the destructor and
+the copy and move constructors of a class with such members. The result type can
+be deduced. Closures can be template arguments, and a specialization for one is
+local to the unit. Generic lambdas, conversion to a function pointer, `*this`
+captures, copies of arrays, and lambdas outside functions are diagnosed
 ([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
+
+Local arrays, member arrays and `new T[n]` can have elements with constructors
+and a destructor (`class_arrays.py`). The elements are constructed in order, an
+exception destroys the complete ones in reverse, and the implicit copies and
+moves of a class copy its arrays element by element. `new T[n]` stores the number
+of elements where the platform's C++ ABI has it. Arrays of such elements with
+static storage duration and `new T[n][m]` are diagnosed
+([array tests](../tests/cpp/test_cpp_class_arrays.py)).
 
 An assignment to a class object evaluates its right operand first, also when
 it calls an operator function
 ([order tests](../tests/cpp/test_cpp_assignment_order.py)).
+
+A mem-initializer can be a braced list, for a member, a member array of scalars
+or the base. A constructor can delegate to another one of its class; an exception
+in its own body then destroys the object (`mem_initializers.py`). A `constexpr`
+constructor that delegates is diagnosed
+([mem-initializer tests](../tests/cpp/test_cpp_mem_initializers.py)).
 
 Parameters, results and locals can be rvalue references (`references.py`). They
 bind to an xvalue or to a temporary, which a local reference keeps for its
@@ -805,11 +924,13 @@ diagnosed.
 A block can declare `constexpr` and `static constexpr` objects of arithmetic,
 enumeration and pointer type with `=` (`block_constexpr.py`), and `static`
 objects of scalar type with a constant initializer or of trivial class type
-without one (`local_statics.py`). A `static const` integer, or an array of
-arithmetic elements, in an inline function or in a function template with
-external linkage is one weak object for all units, under its Itanium name.
-Other static objects of such functions, a second one with the same name, and
-static objects that need code are diagnosed.
+without one (`local_statics.py`). Any other object
+with static storage in a block is initialized when control first reaches it
+(`local_static_objects.py`, [tests](../tests/cpp/test_cpp_local_static_objects.py)): one thread
+does it while others wait, a later call tries again if it throws, and the destructor runs at
+exit. The guard variable follows the Itanium C++ ABI. All units share the object of an inline function
+or a template specialization, except in constructors and destructors, where it is diagnosed. So are a
+static reference to a temporary object, thread-local class objects, and such objects on Windows.
 
 An integer converts to a pointer with its value: a narrower signed operand is
 sign-extended first, so `(void *)-1` has every bit set.
@@ -822,14 +943,14 @@ eight bytes, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
 functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
 least as strong as the order the caller names. The operators of `std::atomic`,
-`atomic_flag`, floating-point and class types are diagnosed. `<array>` and `<functional>` provide the parts that the
-comments at the top of each header list.
+`atomic_flag`, floating-point and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
 
-`std::function` takes up to five parameters (`__pcc_function.h`). It holds a copy
-of its target on the heap. An empty one throws `std::bad_function_call`. Its
-constructor accepts every type, so overloads that differ only in the signature
-of a `std::function` parameter are ambiguous. `target` and `target_type` are not
-provided ([tests](../tests/cpp/test_cpp_std_function.py)).
+`<functional>` has `std::function` (`__pcc_function.h`), `std::invoke`, `reference_wrapper`,
+`not_fn`, the function objects with their transparent forms, and `std::hash` for the arithmetic
+types, enumerations and pointers ([tests](../tests/cpp/test_cpp_functional_header.py)).
+`std::function` keeps its target on the heap and takes any copyable object that it can call.
+`bind`, `mem_fn`, the searchers, `target_type` and calls through pointers to members are not
+provided.
 
 `<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
 `at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
@@ -864,36 +985,59 @@ caller's storage (`class_result_objects.py`), so a class like `std::vector` can 
 returned without a copy. Any other object is copied or moved before the local
 objects are destroyed.
 
+`using Base::Base;` makes the constructors of the direct base candidates for the derived
+class. The base gets the caller's arguments without another copy. Constructor templates
+are not inherited yet, and such a constructor has no constant evaluation
+([tests](../tests/cpp/test_cpp_inherited_constructors.py)).
+
+`delete` through a base with a virtual destructor calls the deleting destructor of the
+object, which frees the storage with its real size. A destructor can be pure. A program
+with such a class needs the global deallocation function
+([tests](../tests/cpp/test_cpp_deleting_destructors.py)).
+
+A member of a derived class can start in the tail padding of its base, as the
+Itanium C++ ABI and its arm64 variant for macOS lay it out. An assignment to a base
+copies its data alone ([tests](../tests/cpp/test_cpp_base_tail_padding.py)).
+
+The left operand of an assignment can be a class prvalue or xvalue, as in `f() = x`, and a
+member function template can take classes by value
+([tests](../tests/cpp/test_cpp_class_rvalue_receivers.py)).
+
 ### `<mutex>`, `<shared_mutex>`, `<vector>`, `<memory>` and `<complex>`
 
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
 arm64. Other targets are an `#error`. A lock that fails ends the program; it
-does not throw `std::system_error`. A static `std::mutex` is diagnosed, as are
-static smart pointers and a static `std::atomic` with a value: the standard gives
+does not throw `std::system_error`. A `std::mutex` at namespace scope is diagnosed, as are
+smart pointers and a `std::atomic` with a value there: the standard gives
 them their value before any code runs, which needs constant evaluation of their
 constructors. pcc's own Linux C library has no reader-writer locks, so a program that uses
 `std::shared_mutex` must link with the system's.
 
-`std::vector<T>` holds trivially copyable elements other than `bool`. It grows
-through `operator new`, which throws `std::bad_alloc` when that fails. It has the default,
-size and size-and-value constructors, iterators as pointers, element access,
-`reserve`, `resize`, `push_back`, `pop_back`, `clear`, copies and construction
-from a `std::initializer_list` or from two iterators, moves, `swap` and
-comparisons. Insertion, erasure and allocators are diagnosed.
+`std::vector<T>` and `std::vector<bool>` have the members of C++17, and
+`std::erase` and `std::erase_if` of C++20. An iterator of a vector is a pointer,
+except for `bool`. Elements move when their move constructor cannot throw, and an
+exception from a constructor of an element leaves no object behind. The only allocator
+is `std::allocator<T>`; another one is a failed static assertion. Deduction guides and
+constant evaluation of a vector are not implemented. On Windows a vector has no reverse
+iterators and no `bool` form ([tests](../tests/cpp/test_cpp_vector_header.py)).
 
 `<iterator>` has the tags, `iterator_traits`, `advance`, `distance`, `next`, `prev`,
-the reverse, move and back-insert iterators, and `begin`, `end`, `size`, `empty` and
-`data` for arrays and containers. `iterator_traits` of a type that is no iterator is
-empty. Stream iterators are not provided
+the reverse, move and insert iterators, and `begin`, `end`, their reverse and
+constant forms, `size`, `ssize`, `empty` and `data` for arrays and containers.
+`iterator_traits` of a type that is no iterator is empty. Stream iterators are not provided
 ([iterator tests](../tests/cpp/test_cpp_iterator_header.py)).
 
-`std::unique_ptr` owns single objects with the default deleter and moves.
-`std::shared_ptr` counts its owners with atomic operations. Its layout is not
-that of another standard library, so it lives in an inline namespace and cannot
-be passed to a unit that uses one. `make_unique` and `make_shared` take at most
-three arguments. `weak_ptr`, deleters, arrays and conversions between owners of
-different types are diagnosed.
+`<memory>` has `std::unique_ptr` for objects and arrays with any deleter, which
+takes no space if its class is empty, and `std::shared_ptr`, `std::weak_ptr`,
+`std::enable_shared_from_this`, `std::owner_less` and the pointer casts. Owners
+convert as the standard says, `make_shared` puts the object into the record that
+counts the owners, and the counts are atomic. The layout of `std::shared_ptr` is
+not that of another standard library, so it lives in an inline namespace and
+cannot be passed to a unit that uses one. `std::allocator_traits`,
+`std::pointer_traits`, an allocator for the record of `std::shared_ptr` and the
+atomic access functions are not provided
+([smart pointer tests](../tests/cpp/test_cpp_smart_pointers.py)).
 
 `std::complex` has its three specializations with the parts, assignment,
 addition, subtraction, comparison, `norm`, `conj` and products with real
@@ -923,9 +1067,8 @@ operators. A `constexpr` one also gives array bounds, template arguments,
 enumerators and case labels. An `explicit` one takes part in casts, direct
 initialization and, for `bool`, in conditions and logical operators. A
 conversion function to a class competes with the converting constructors of that
-class. Binding a non-const reference to the result, a class that is incomplete
-at the declaration, a conditional expression that converts a class operand,
-conversion function templates, and a built-in operator whose operand has several
+class. A function that gives a reference also binds a non-const reference. A class that is incomplete
+at the declaration, conversion function templates, and a built-in operator whose operand has several
 conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).
 
@@ -937,6 +1080,10 @@ category types, their conversions, `std::is_lt` and the other named functions,
 defaulted comparison, a category value in a constant expression, and the
 comparison algorithms and concepts are not implemented
 ([tests](../tests/cpp/test_cpp_three_way_comparison.py)).
+
+`<bit>` has the C++20 counts, powers of two, rotations, `std::endian` and
+`std::bit_cast`. A `std::bit_cast` has no value in a constant expression
+([tests](../tests/cpp/test_cpp_bit_header.py)).
 A `static constexpr` member of scalar type is used by value. The unit defines
 the object, as a weak definition, only if something needs its address. On
 Windows and for floating and function pointer constants that use is diagnosed. A class template member
@@ -950,16 +1097,35 @@ defined elsewhere, and `<sys/types.h>` on macOS arm64 are accepted.
 
 A class in an unnamed namespace can define its member functions, constructors
 and destructors in the class. They are internal functions, and so are
-specializations of templates for such a class. Its `static constexpr` members
+specializations of templates for such a class and functions of other classes with
+such a class in their signature. Its `static constexpr` members
 can also have class type, as in `static constexpr auto op = Or{};`. The
 [tests](../tests/cpp/test_cpp_unit_local_classes.py) check two such classes with
 one name. Classes of a function body still cannot have member functions.
 
 A default member initializer can be `= value`, `= {}` or `{...}`, also for
-arrays and for class members with a constructor. It is checked when the class is
-complete, and evaluated only by a constructor that does not initialize the
-member. An object of a class without a user-provided constructor whose members
-need it is still diagnosed.
+arrays and for class members. It is checked when the class is
+complete, and evaluated only by a constructor or an aggregate's list that does not
+initialize the member. One of class type, or one that makes class temporaries, is
+bound for each of them ([tests](../tests/cpp/test_cpp_default_member_initializer_classes.py)).
+An object of a class without a user-provided constructor whose members
+need it is initialized by its implicit default constructor. A static object with
+such an aggregate's list is diagnosed. A `static const` member of integral
+or enumeration type can have its constant in the class; it needs a definition only
+if its address is used ([tests](../tests/cpp/test_cpp_named_class_specializations.py)).
+
+A class template specialization that is only named, as in `using X = A<int>;`, gets
+its definition from the partial or explicit specialization that is known when a complete class
+is needed. A specialization that comes after the class was instantiated is an error.
+
+Wide strings and the characters `L'a'`, `u'a'` and `U'a'` are implemented
+([tests](../tests/cpp/test_cpp_wide_string_literals.py)), and `u8` before a literal in
+C++17. `u""`, `U""` and raw strings are not.
+
+User-defined literals call the literal operator that their suffix names, also in
+constant expressions (`user_literals.py`,
+[tests](../tests/cpp/test_cpp_user_defined_literals.py)). Literal operator
+templates and digit separators are missing.
 
 The result of `a = b` on arithmetic, enumeration and pointer objects is the
 lvalue `a`, so `(a = b) += c`, `&(a = b)` and `int &r = (a = b)` work.
@@ -971,14 +1137,30 @@ proven not to be constant, such as a call, runs before `main`, in the order of
 the definitions; one that pcc only fails to fold stays diagnosed. Dynamically
 initialized members of class templates are diagnosed.
 
+A reference at namespace scope binds to a constant address or runs its initializer before `main`
+(`static_references.py`, [tests](../tests/cpp/test_cpp_namespace_references.py)). One that would
+extend a temporary object, and `inline` and `constexpr` references, are diagnosed.
+
+The list of an aggregate whose members have constructors constructs them in place, in
+order (`aggregate_construction.py`, [tests](../tests/cpp/test_cpp_aggregate_construction.py)).
+The value is a class prvalue: it can be returned, passed, or initialize a member without a
+copy. A list can name the members, as in `{.first = 1}`, in every language mode
+(`designated_initializers.py`). Arrays of such elements, designators of members of an anonymous
+union, and reference members that would extend a temporary object are diagnosed.
+
+`__builtin_FILE`, `__builtin_LINE`, `__builtin_COLUMN` and `__builtin_FUNCTION` give the
+position of the call, which for a default argument is the call that uses it
+(`source_positions.py`, [tests](../tests/cpp/test_cpp_source_positions.py)).
+
 `return {...};` initializes an arithmetic, pointer or aggregate result.
 `__func__` is one array per function and per template instance. `$` may appear in
 identifiers. `NULL` is an integer zero as wide as a pointer.
 
 `T x{}` value-initializes an object whose class has a default constructor, also
-an `explicit` one. `reinterpret_cast` converts between pointers of any depth and
-does not cast away constness at any level. Arrays, references, functions and
-integers in it are diagnosed.
+an `explicit` one. `reinterpret_cast` converts between pointers of any depth,
+pointers and integers, and to a reference, and does not cast away constness at any level.
+`(T &)x` uses the same object too, but not where it would make a temporary one
+([tests](../tests/cpp/test_cpp_reference_casts.py)).
 
 `<cmath>` and `<math.h>` define `isnan`, `isinf` and `isfinite` for `float` and
 `double`, and for `long double` where it has the format of `double`. An overload
@@ -1034,7 +1216,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
-| Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
+| Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
@@ -1111,18 +1293,17 @@ addresses against an independent C++17 build.
 Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
 exercise construction from a C string, copy construction, reference assignment,
 virtual `what()` and normal cleanup. The message stays alive after the original
-buffer and exception go out of scope. Constructors from `std::string` remain open.
+buffer and exception go out of scope. The classes can also be constructed from a
+`std::string`.
 
 The AArch64 Linux ELF writer preserves weak definitions for functions and
-read-only objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
+objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
 check calls, stored addresses and strong overrides in both link orders,
-with and without an intermediate relocatable link. Writable weak objects
-outside thread-local storage remain unsupported on this path.
+with and without an intermediate relocatable link.
 
 The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
 ordinary construction, copying, assignment and virtual messages for
-`bad_cast` and `bad_typeid`. A reference or pointer may name `type_info`.
-Its layout and runtime type identification remain open.
+`bad_cast` and `bad_typeid`, and `type_info`, which refers to the record of a type.
 
 The [allocation exception tests](../tests/cpp/test_cpp_stdexcept.py) exercise
 `std::bad_alloc` and its derived class `std::bad_array_new_length` from
@@ -1132,37 +1313,19 @@ assignment to a base subobject checks access and constness. The
 `<stdexcept>` classes that accept a caller's message retain their own
 reference-counted storage.
 
-At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
-the three insertion operators from the pinned Highway `base.h` in isolation.
-The owned `<ostream>` and `<streambuf>` support narrow characters, strings,
-decimal integers, `bool`, and floating values and pointers in the default
-format, which the target's `snprintf` writes. Single-character output uses the put area first, then
-calls the virtual `overflow` with an unsigned character value. Block output
-and synchronization dispatch to `xsputn` and `sync`. The
-[dispatch tests](../tests/cpp/test_cpp_streambuf_dispatch.py) cover full
-buffers, embedded zeros, partial writes and derived overrides. The retained
-class template instantiator requests definitions for non-null table entries
-and records direct member calls for construction checks. Manipulators,
-locales, exception masks and a binary128 `long double` remain outside this
-subset.
-
-The [stream declaration tests](../tests/cpp/test_cpp_iosfwd.py) check
-`<iosfwd>` aliases on four targets. Including `<ostream>` later completes
-the same narrow stream and buffer types. The
-[string stream tests](../tests/cpp/test_cpp_string_streams.py) write through
-`ostringstream` and `stringbuf`, read embedded zeros and unsigned bytes and
-check the input position after growth. Buffers own their storage and
-respect the input and output bits of the initial open mode. The
-initially empty narrow streams return their contents from `str()` and still
-lack replacement of the contents, seeking, putback and moves. File streams, wide stream operations and
-position types also remain open.
-
-The owned [memory header](../pcc/frontends/cpp/include/memory) implements
-single-object `unique_ptr` with the default deleter. The
-[lifetime tests](../tests/cpp/test_cpp_unique_ptr.py) cover dereference,
-member access, boolean conversion, release, reset, member swap and destruction.
-Arrays, moves, custom deleters and shared ownership remain open.
-The shared and weak pointer templates currently support declarations only.
+The stream headers `<ios>`, `<streambuf>`, `<ostream>`, `<istream>`, `<iostream>`, `<sstream>`,
+`<fstream>` and `<iomanip>` have the classes, functions and manipulators of C++17 for `char` and
+`wchar_t`, except those that need a locale (`imbue`, `getloc`, `put_time`, `get_money` and
+the like), `iword`, `pword` and callbacks. Streams use the characters of the "C"
+locale. The C library formats and reads floating-point numbers. The standard streams write through
+those of `<stdio.h>` and have no buffer of their own, so both can be mixed. A wide character of a file or of
+`std::wcout` is one byte. There is no `long double` input or output on Linux arm64. On Windows the
+headers are not implemented, except `<iosfwd>`
+([tests](../tests/cpp/test_cpp_stream_headers.py)). Earlier tests cover
+[the inserters of Highway](../tests/cpp/test_cpp_ostream.py),
+[the calls of virtual buffer functions](../tests/cpp/test_cpp_streambuf_dispatch.py),
+[the declarations on four targets](../tests/cpp/test_cpp_iosfwd.py) and
+[string streams](../tests/cpp/test_cpp_string_streams.py).
 
 The owned [optional header](../pcc/frontends/cpp/include/optional) holds
 scalars, aggregates and classes, also move-only and const ones, with `nullopt`,
@@ -1179,24 +1342,30 @@ destructions and compare the results with a C++17 reference. Objects of both
 classes in constant expressions, `visit` with several variants, `std::hash` and
 deduction of `std::optional v(3)` are not implemented.
 
-The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
-and wide strings in independent, contiguous, null-terminated buffers.
-[String tests](../tests/cpp/test_cpp_string_storage.py) cover counted input,
-embedded zeros, copying, element and iterator access, swap, reserve and
-appending a range that aliases the old allocation, `find_last_of`, `substr`,
-`compare` and the comparison operators.
-The assignment operator
-captures its right operand before evaluating the destination. A reference
-keeps the source object live through the call. A pointer parameter receives
-the pointer value. Custom traits and allocators, static class lifetimes,
-checked access, and allocation failure exceptions remain open.
+`std::basic_string` (`__pcc_string.h`,
+[tests](../tests/cpp/test_cpp_string_class.py)) has the C++17 members, the
+operators, `std::erase` and `std::hash`, and keeps up to 15 `char`s without an
+allocation. An argument can be a part of the string that a call changes.
+`std::basic_string_view` (`__pcc_string_view.h`) is complete apart from its
+stream operator. `<string>` also has `std::stoi` to `std::stold`, for wide strings too,
+`std::to_string` and `std::to_wstring`
+([tests](../tests/cpp/test_cpp_string_conversions.py)), and the literals `""s`
+and `""sv` exist ([tests](../tests/cpp/test_cpp_string_literal_operators.py)). Missing
+are deduction guides, `u8string`, custom allocators, and all of it for
+Windows, where class results are not implemented.
 
-The [view tests](../tests/cpp/test_cpp_string_view.py) exercise C++17
-borrowed narrow and wide ranges, embedded zeros, removal at either end,
-single-character search and swapping. Views retain their original pointers.
-An identical type imported again by a later header remains visible from
-the template definition that first saw it. This subset excludes checked
-access, custom traits, comparisons and conversion from an owning string.
+`<system_error>` has the categories, codes, conditions and `system_error`. The constructor of
+`error_category` is not `constexpr`, since the class has virtual functions
+([tests](../tests/cpp/test_cpp_system_error_header.py)).
+
+`<ratio>` has the whole of [ratio]
+([tests](../tests/cpp/test_cpp_ratio_header.py)). `<chrono>` has the durations,
+`time_point`, the conversions with `floor`, `ceil`, `round` and `abs`, the literals and the
+three clocks of C++17, and the coarse durations and `sys_time` of C++20
+([tests](../tests/cpp/test_cpp_chrono_header.py)). `steady_clock` does not count
+the time that a Mac sleeps. A `constexpr` object of these classes is not
+implemented. Calendars, time zones, formatting, stream output and the other clocks of C++20 are
+missing. `<ctime>` also declares the POSIX functions of its C library.
 
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
@@ -1581,7 +1750,7 @@ An exception after successful base construction destroys the base.
 
 ### Implicit and defaulted virtual destructors
 
-For an ordinary class with a single polymorphic base, an inherited virtual
+For a class with a polymorphic base, an inherited virtual
 destructor introduces a public implicit final overrider when the class
 declares none (N4659 [class.dtor], [class.virtual]). An explicitly defaulted
 virtual destructor retains its declared access. Both forms occupy the
@@ -1591,9 +1760,7 @@ overriders, exception specifications and subobject access before requesting
 the deferred body. It destroys members in reverse order, then the base.
 
 The [inheritance tests](../tests/cpp/test_cpp_polymorphic_inheritance.py)
-check table contents and compare cleanup order with C++17. Polymorphic
-delete and implicit virtual destruction of class template
-specializations remain separate capabilities.
+check table contents and compare cleanup order with C++17.
 
 ### User-provided constructor exception specifications
 

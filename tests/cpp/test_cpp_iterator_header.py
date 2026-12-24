@@ -146,7 +146,7 @@ int cpp_test_entry() {
 }
 """,
 }
-HEADERS = ("iterator", "memory", "utility", "vector")
+HEADERS = ("algorithm", "iterator", "memory", "string", "utility", "vector")
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')
@@ -166,13 +166,13 @@ def test_reference_result(name, tmp_path):
 
 @pytest.mark.parametrize("target", ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin",
                                     "x86_64-pc-windows-msvc"))
-def test_headers_compile_for_each_target(target):
+@pytest.mark.parametrize("standard", ("c++17", "c++20"))
+def test_headers_compile_for_each_target(target, standard):
     source = "".join("#include <" + header + ">\n" for header in HEADERS)
-    CppParser(target).parse(preprocess_cpp(source, target_triple=target))
+    CppParser(target).parse(preprocess_cpp(source, target_triple=target, cpp_args=["-std=" + standard]))
 
 
 ERRORS = {
-    "stream-iterators": ("#include <iterator>\nstd::istream_iterator<int> i;", "cpp.not-a-type"),
     "address-of-a-value": ("#include <memory>\nconst int *p = std::addressof(3);", "cpp.use-of-deleted-function"),
     "vector-from-a-class-that-is-no-iterator": (
         "#include <vector>\nstruct S {}; int f() { S s; std::vector<int> v(s, s); return 0; }", "cpp.no-viable-overload"),
@@ -189,7 +189,7 @@ def test_errors(name):
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-@pytest.mark.parametrize("name", [name for name in ERRORS if name != "stream-iterators"])
+@pytest.mark.parametrize("name", ERRORS)
 def test_reference_rejects_the_same_sources(name, tmp_path):
     rejected, message = reference_rejects([("error.cpp", ERRORS[name][0])], tmp_path)
     assert rejected, message

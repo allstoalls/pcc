@@ -100,8 +100,8 @@ def _ids(owner, span):
     return result
 
 
-# Exact independently specified words for legal semantic-test inputs outside
-# assemble_text's proven subset. These are not a new text assembler fallback.
+# Exact independently specified words for legal semantic-test inputs. They do
+# not come from assemble_text, whose proven subset has no BFI.
 # Arm A64 BR: 0xD61F0000 | (Rn << 5).
 # Arm A64 BFI: BFM Xd, Xn, #(-lsb MOD 64), #(width - 1).
 # https://support.arm.com/documentation/ddi0602/latest/Base-Instructions/BR--Branch-to-register-
@@ -306,15 +306,18 @@ def test_condition_aliases_preserve_original_inverse_domain(monkeypatch, conditi
         f.close()
 
 
-@pytest.mark.parametrize("item,line,word", [
-    (I("br", R("x19")), "  br x19", 0xD61F0260),
+@pytest.mark.parametrize("item,line,word,assembled", [
+    (I("br", R("x19")), "  br x19", 0xD61F0260, True),
     (I("bfi", R("x9"), R("x10"), N(0), N(1)),
-     "  bfi x9, x10, #0, #1", 0xB3400149),
+     "  bfi x9, x10, #0, #1", 0xB3400149, False),
 ])
-def test_semantic_only_fixture_words_are_exact(item, line, word):
-    # This test repair does not extend the text assembler's proven subset.
-    with pytest.raises(enc.EncodeError, match="not in the proven subset"):
-        enc.assemble_text(line)
+def test_independent_fixture_words_are_exact(item, line, word, assembled):
+    if assembled:
+        # A tail call through a register needs br from the text assembler too.
+        assert enc.assemble_text(line).code == word.to_bytes(4, "little")
+    else:
+        with pytest.raises(enc.EncodeError, match="not in the proven subset"):
+            enc.assemble_text(line)
     f, s, source, lines = _fixture([item])
     try:
         rid, = _ids(f, source)

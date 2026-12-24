@@ -65,7 +65,7 @@ INVALID = (
 )
 
 
-DEFERRED = ("L'a'", "u'a'", "U'a'", "'ab'", "'é'", "'\\u0041'", "'\\q'", "'\\x100'")
+DEFERRED = ("'ab'", "'é'", "'\\u0041'", "'\\q'", "'\\x100'")
 
 
 @pytest.mark.parametrize("name,units", PROGRAMS, ids=[row[0] for row in PROGRAMS])

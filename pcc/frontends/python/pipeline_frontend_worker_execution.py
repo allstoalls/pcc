@@ -11,7 +11,9 @@ from pcc.frontends.python.compiled_module_imports import (
     compiled_module_import_targets_in_globals,
     missing_compiled_module_imports_message,
 )
-from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions
+from pcc.frontends.python.module_inputs import ProgramNames
+from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions, _closed_world_object_globals
+from pcc.frontends.python.pipeline_exports import module_export_view
 from pcc.frontends.python.pipeline_frontend_workers import small_program
 from pcc.frontends.python.worker_resource_plan import publish_worker_resource
 from pcc.frontends.python.pipeline_frontend_metadata_worker import (
@@ -313,6 +315,7 @@ def run_codegen_worker(
             raise _worker_failure("host codegen batch requires at most two lazy-AST assignments")
         unique_external_class_preload = None
         indexed_exports = False
+        program_names = module_names
         lazy_ast_dir = ""
         if exports_path:
             # One view of the exports whichever interpreter runs the worker:
@@ -337,6 +340,16 @@ def run_codegen_worker(
                     # A sparse singleton view has separate global-provider
                     # obligations and cannot silently become a full batch view.
                     raise _worker_failure("host codegen batch requires full-graph export input")
+                if indexed_exports:
+                    # What a module compiles to depends on the modules it
+                    # depends on, not on the rest of the program: inference
+                    # finds unique classes among those modules alone.
+                    native_exports, derived_class_map = module_export_view(
+                        native_exports, derived_class_map, root_module,
+                    )
+                    if root_module != entry_module:
+                        program_names = ProgramNames("program", module_names)
+                        sibling_inits = ProgramNames("inits", sibling_inits)
             else:
                 native_exports, derived_class_map = read_native_exports_wire(
                     exports_path
@@ -430,7 +443,7 @@ def run_codegen_worker(
             publish_worker_resource("ast:" + str(index))
             needs_native_extension_exports = module_imports_native_extension(
                 ast_module,
-                native_modules=module_names,
+                native_modules=program_names,
                 ir_scaffold_mode=ir_scaffold_mode,
             )
             external_for_this = {}
@@ -511,7 +524,9 @@ def run_codegen_worker(
                         break
                 codegen._skip_program_main = module_name != entry_module
                 codegen._sibling_module_inits = sibling_inits
-                codegen._program_module_names = set(module_names)
+                codegen._program_module_names = (
+                    program_names if isinstance(program_names, ProgramNames) else set(module_names)
+                )
                 if module_uses_default_native_exports(module_name):
                     codegen_exports = copy_native_module_exports(
                         codegen._native_module_exports
@@ -531,6 +546,7 @@ def run_codegen_worker(
                         module_name,
                     )
                 )
+                codegen._own_object_globals = _closed_world_object_globals(native_exports, module_name)
                 codegen._native_boxed_int_functions = _closed_world_boxed_int_functions(
                     native_exports, module_name,
                 )
@@ -1262,6 +1278,13 @@ def run_codegen_worker(
                 )
             if direct_path:
                 result_line += "\t" + direct_marker + "\t" + direct_path
+                if direct_marker == "PCO" and len(assigned_indices) == 1:
+                    from pcc.frontends.python import module_object_cache
+
+                    if module_object_cache.cache_directory():
+                        module_object_cache.write_worker_inputs(
+                            module_object_cache.inputs_path(ir_dir, index), native_exports,
+                        )
             if checkpoint_root:
                 _validate_stage1_checkpoint_module_context(manifest, checkpoint_graph, index)
                 if direct_marker != "PCO":

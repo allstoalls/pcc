@@ -1,11 +1,11 @@
 """Owned Linux sigaction adapter from the runtime's libc-shaped record."""
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_int32, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_ptr, c_void, extern
 from pcc.unsafe import (
     syscall6, target_platform_machine, stack_alloc, ptr_is_null, null,
     load_i8, load_i32, load_i64, load_ptr, store_i32, store_i64, store_ptr,
-    memset, global_addr,
+    memset, global_addr, int_to_ptr,
 )
 
 __pcc_freestanding__ = True
@@ -105,3 +105,21 @@ def sigaction(number: i64, action, old_action) -> i64:
         store_i32(old_action, 136, load_i64(previous, 8))
         store_ptr(old_action, 144, load_ptr(previous, 16))
     return 0
+
+
+@c_abi_typed_export("signal", "ptr", ("i32", "ptr"))
+def signal_c(number: i64, handler: c_ptr) -> c_ptr:
+    # BSD semantics, as glibc: the handler stays installed, its own signal is
+    # blocked while it runs, and interrupted calls restart.
+    action = stack_alloc(152)
+    previous = stack_alloc(152)
+    memset(action, 0, 152)
+    if number < 1 or number > 64:
+        set_errno(22)
+        return int_to_ptr(-1)
+    store_ptr(action, 0, handler)
+    store_i64(action, 8, 1 << (number - 1))
+    store_i32(action, 136, 268435456)
+    if sigaction(number, action, previous) != 0:
+        return int_to_ptr(-1)
+    return load_ptr(previous, 0)

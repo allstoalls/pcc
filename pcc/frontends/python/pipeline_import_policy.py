@@ -6,6 +6,8 @@ import analysis cannot silently drift apart.
 
 from __future__ import annotations
 
+from pcc.frontends.python import source_answers as _source_answers
+
 
 _STRING_CONSTANTS = frozenset({
     "ascii_lowercase", "ascii_uppercase", "ascii_letters", "digits", "hexdigits",
@@ -105,11 +107,16 @@ def _field_discovery_classifier_is_original():
     return dataclasses_field_runtime_names is _FIELD_DISCOVERY_RUNTIME_NAMES
 
 
+# Answers of the two functions below that parse a whole source. A process
+# that compiles several programs asks about the same library modules again.
+_SOURCE_ANSWERS: dict = {}
+
+
 def native_projections_only(source: str, provider: str, library: bool = False) -> bool:
     """Prove that every use of the imported provider has a native owner.
 
-    A module of the library (``library``) can use ``sys``: it does not reach
-    the provider through ``sys.modules``.
+    A module of the library (``library``) can use ``sys`` and the namespace of
+    another object: it does not reach the provider through them.
 
     The live namespace publishes eval and exec, which require the full source
     parser. A type value is already the runtime's canonical object. Direct
@@ -118,9 +125,21 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     """
     if provider not in ("builtins", "weakref") or type(source) is not str or provider not in source:
         return False
+    key = (source, provider, library)
+    answer = _SOURCE_ANSWERS.get(key)
+    if answer is None:
+        answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
+            "native " + provider + (" in the library" if library else ""), source,
+            lambda: _native_projections_only(source, provider, library),
+        )
+    return answer
+
+
+def _native_projections_only(source: str, provider: str, library: bool) -> bool:
     from pcc.frontends.python.py_ast import (
-        Assign, Attr, Call, Compare, Import, ImportFrom, Name, Return, Type,
+        Assign, Attr, Call, Compare, FuncDef, Import, ImportFrom, Name, Return, Type,
     )
+    from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.py_lift import parse_and_lift
 
@@ -134,6 +153,7 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     uses = 0
     direct_import = False
     dotted = False
+    own_namespace = False
     pending = [(statement, False) for statement in module.body]
     while pending:
         node, value_position = pending.pop()
@@ -143,6 +163,8 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
             for child in node:
                 pending.append((child, value_position))
             continue
+        if isinstance(node, FuncDef) and node.name.startswith(BUILTIN_HELPER_PREFIX):
+            continue  # the compiler's own, not of this source
         if isinstance(node, Import):
             for name, alias in node.names:
                 if name == provider:
@@ -168,7 +190,9 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
             provider, "__builtins__", "globals", "locals", "vars", "dir", "eval",
             "exec", "__import__", "importlib", "sys",
         ) and not (library and node.ident == "sys"):
-            return False
+            if not library or node.ident != "globals":
+                return False
+            own_namespace = True
         if provider == "weakref" and isinstance(node, Call):
             fn = node.func
             if (isinstance(fn, Attr) and isinstance(fn.obj, Name) and fn.obj.ident == provider):
@@ -185,7 +209,8 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
                 continue
         if isinstance(node, Attr):
             if node.name in ("__globals__", "__dict__", "modules", "globals", "locals", "vars",
-                             "dir", "eval", "exec", "__import__"):
+                             "dir", "eval", "exec", "__import__"
+                             ) and not (library and node.name in ("__globals__", "__dict__")):
                 return False
             if isinstance(node.obj, Name) and node.obj.ident == provider:
                 if provider != "builtins" or not value_position or node.name not in types:
@@ -202,27 +227,62 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
             pending.append((_py_ast_field_value(node, field, None), read))
     # Unaccounted spellings (including hidden bindings or string lookups)
     # are ambiguous. A bare module import still initializes its provider.
-    return (imports > 0 and direct_import == dotted
-            and source.count(provider) == imports + uses)
-
-
-def uses_only_native_threading(source: str) -> bool:
-    """Whether a module needs ``threading`` only for the runtime's own
-    synchronization objects, so that its import adds no compiled provider.
-
-    Every use is a call such as ``threading.Lock()``, an annotation, or a
-    name ``from threading import Lock`` binds.
-    """
-    if type(source) is not str or "threading" not in source:
+    # __weakref__ in __slots__ is not a use.
+    # globals() of a library module that binds names of the provider, not the
+    # provider, does not reach it.
+    if own_namespace and direct_import:
         return False
+    return (imports > 0 and direct_import == dotted
+            and source.replace("__weakref__", "").count(provider) == imports + uses)
+
+
+def native_gc_call(name: str, args, kwargs) -> bool:
+    """Whether the compiler lowers the call ``gc.name(...)`` itself. Any other
+    use of the module, and a call that must check its arguments, is the
+    provider's."""
+    if kwargs or not native_builtin_dispatch_owns("gc", name):
+        return False
+    if name == "collect":
+        return not args or (len(args) == 1 and type(args[0]).__name__ == "IntLit" and args[0].value in (0, 1, 2))
+    if name == "set_threshold":
+        return 1 <= len(args) <= 3 and all(
+            type(arg).__name__ == "IntLit" and 0 <= arg.value <= 2147483647 for arg in args)
+    return len(args) == (
+        1 if name in ("is_tracked", "is_finalized", "get_referents", "get_referrers", "immortalize") else 0)
+
+
+def uses_only_native_dispatch(source: str, module_name: str, imported: bool = False) -> bool:
+    """Whether a module needs ``threading`` or ``gc`` only for calls that the
+    compiler lowers itself, so that its import adds no compiled provider.
+
+    Every use is a call such as ``threading.Lock()``, ``gc.collect()`` or, of
+    a name that ``from threading import Lock`` binds, ``Lock()``, or it is an
+    annotation. Another module can import such a name from a module that is
+    ``imported`` itself, and gets the class.
+    """
+    if type(source) is not str or module_name not in source:
+        return False
+    imported = imported and module_name == "threading"
+    key = (source, module_name, imported)
+    answer = _SOURCE_ANSWERS.get(key)
+    if answer is None:
+        question = "native " + module_name + (" calls of a module" if imported else " calls")
+        answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
+            question, source, lambda: _uses_only_native_dispatch(source, module_name, imported),
+        )
+    return answer
+
+
+def _uses_only_native_dispatch(source: str, module_name: str, imported: bool) -> bool:
     from pcc.frontends.python.py_ast import Attr, Call, Import, ImportFrom, Name, Type
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.py_lift import parse_and_lift
 
     try:
-        module = parse_and_lift(source, "<threading-import-scan>", "<scan>")
+        module = parse_and_lift(source, "<native-import-scan>", "<scan>")
     except Exception:
         return False
+    in_gc = module_name == "gc"
     aliases = set()
     names = set()
     pending = list(module.body)
@@ -235,27 +295,49 @@ def uses_only_native_threading(source: str) -> bool:
             continue
         if isinstance(node, Import):
             for name, alias in node.names:
-                if name == "threading":
+                if name == module_name:
                     aliases.add(alias or name)
             continue
         if isinstance(node, ImportFrom):
-            if node.module == "threading" and not node.level:
-                for name, _alias in node.names:
-                    if name not in THREADING_DISPATCH_OWNED:
+            if node.module == module_name and not node.level:
+                for name, alias in node.names:
+                    # The arguments of a call through a gc name are not checked here.
+                    if in_gc or imported or name not in THREADING_DISPATCH_OWNED:
                         return False
+                    aliases.add(alias or name)
             continue
         if isinstance(node, Name):
             names.add(node.ident)
             continue
-        if (isinstance(node, Call) and isinstance(node.func, Attr)
-                and isinstance(node.func.obj, Name)
-                and node.func.name in THREADING_DISPATCH_OWNED):
+        if isinstance(node, Call) and isinstance(node.func, Name) and not in_gc and node.func.ident != "type":
+            # A call of a name is not a read of its value; type(lock) is one
+            # of the lock's class.
             pending.extend(node.args)
             pending.extend(value for _key, value in node.kwargs)
             continue
+        if isinstance(node, Attr) and node.name == "__class__" and not in_gc:
+            return False
+        if isinstance(node, Call) and isinstance(node.func, Attr):
+            owner = node.func.obj
+            name = node.func.name
+            if in_gc:
+                # gc.callbacks is the runtime's own list.
+                owned = (native_gc_call(name, node.args, node.kwargs)
+                         or (name in ("append", "remove") and isinstance(owner, Attr) and owner.name == "callbacks"
+                             and len(node.args) == 1 and not node.kwargs))
+                if owned and isinstance(owner, Attr) and owner.name == "callbacks":
+                    owner = owner.obj
+            else:
+                owned = name in THREADING_DISPATCH_OWNED
+            if owned and isinstance(owner, Name):
+                pending.extend(node.args)
+                pending.extend(value for _key, value in node.kwargs)
+                continue
         for field in _py_ast_field_names(node):
             if field not in ("span", "ty", "annotation", "return_ty"):
                 pending.append(_py_ast_field_value(node, field, None))
+    if not in_gc and "type" in names:
+        return False
     return aliases.isdisjoint(names)
 
 
@@ -287,16 +369,18 @@ PCC_OWNED_COMPONENT_IMPORT_PREFIXES: tuple[str, ...] = (
     "pcc.stdlib._structseq",
 )
 
-# The Python parser. The owned ``_pcc_eval`` module parses the source text a
-# program gives eval and exec with it; these modules import nothing else of
-# the compiler.
-PCC_OWNED_PARSER_MODULES: tuple[str, ...] = (
-    "pcc.frontends.python.py_parse",
-    "pcc.frontends.python.py_lex",
-    "pcc.frontends.python.unicode_identifiers",
-    "pcc.frontends.python._unicode_identifier_data",
-    "pcc.frontends.python.string_escapes",
-)
+
+def is_pcc_owned_component(mod_name: str) -> bool:
+    for prefix in PCC_OWNED_COMPONENT_IMPORT_PREFIXES:
+        if mod_name == prefix or mod_name.startswith(prefix + "."):
+            return True
+    return False
+
+
+def is_component_without_package(mod_name: str) -> bool:
+    """Whether the package around ``mod_name``, a component, is not one itself."""
+    return is_pcc_owned_component(mod_name) and not is_pcc_owned_component(mod_name.rpartition(".")[0])
+
 
 ANNOTATION_ONLY_IMPORT_MODULES = frozenset(
     {"llvmlite.binding", "llvmlite.ir"}
@@ -311,10 +395,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "os",
         "time",
         "string",
-        "platform",
-        "subprocess",
-        "tempfile",
-        "shutil",
         "shlex",
         "math",
         "gc",
@@ -331,9 +411,8 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
 )
 
 # Most builtin-native modules need no compiled provider because dedicated
-# lowering owns their values. platform's version functions and subprocess's
-# exception classes belong to their pcc-Python providers in the closed world,
-# and so do contextvars' `Context`/`copy_context`: dedicated lowering owns
+# lowering owns their values. contextvars' `Context`/`copy_context` belong to
+# its pcc-Python provider in the closed world: dedicated lowering owns
 # `ContextVar` only, so without a walked provider `copy_context()` resolved
 # through CPython and took every function that called it -- including
 # `asyncio.Task.__init__` -- down to a fail-closed no-libpython stub.
@@ -354,13 +433,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # Worker command construction needs those values in the native closure.
     # ``weakref``: builtin dispatch owns the call ``weakref.ref(...)``; every
     # value of the module, ``ref`` included, is CPython's own weakref.py's.
-    # ``shutil``: builtin dispatch owns rmtree and which, while the copy
-    # family (copyfileobj, copy2, copytree) and move are the provider's.
-    # Without it ``pcc.package`` install and uv.lock sync each lost whole
-    # functions to fail-closed no-libpython stubs.
-    # ``inspect``: builtin dispatch folds signature, getsource, getmro and
-    # the is* predicates where the target is known at compile time; module
-    # lookup, source files and currentframe are the provider's. PLY's lex
+    # ``inspect``: every function is the provider's. PLY's lex
     # and yacc validators call getmodule, getsourcefile and getsourcelines,
     # and value_model walks currentframe(), so each of those functions was
     # a fail-closed no-libpython stub.
@@ -377,8 +450,9 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # threading: builtin dispatch owns the locks, events, conditions and
     # semaphores; Thread, its subclasses and the module functions are the
     # provider's.
-    {"builtins", "copy", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "math", "time", "shlex", "weakref", "shutil", "inspect", "sys", "threading"}
+    # gc: builtin dispatch owns the calls that need no argument check.
+    {"builtins", "copy", "gc", "os", "contextvars", "contextlib", "functools", "string",
+     "math", "time", "shlex", "weakref", "inspect", "sys", "threading"}
 )
 
 
@@ -405,19 +479,16 @@ def owned_base_module(module_name: str) -> bool:
 
 
 def owned_base(module_name: str, name: str) -> bool:
-    """owned_base_module for one name: threading has a compiled provider, but
-    its locks, events, conditions and semaphores are runtime objects without
-    a class."""
+    """owned_base_module for one name: threading has a compiled provider with
+    the classes of its events, conditions and semaphores."""
     if module_name == "threading":
-        return name in THREADING_DISPATCH_OWNED
+        return name == "get_ident"
     return owned_base_module(module_name)
 
 
 # ``weakref.ref(...)`` called through the module. As a value, ``ref`` is the
 # class ReferenceType, which the provider binds; both make the same objects.
 _WEAKREF_DISPATCH_OWNED = frozenset({"ref"})
-
-_SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
 
 # The runtime's own synchronization objects.
 THREADING_DISPATCH_OWNED = frozenset(
@@ -427,14 +498,12 @@ THREADING_DISPATCH_OWNED = frozenset(
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
     """Whether builtin dispatch lowers ``module.attribute(...)`` although the
-    module also has a compiled provider binding.
-    shutil's runtime owns rmtree and which: the provider's own definitions
-    of them only route a first-class use back to that dispatch, so a call
-    reaching them would recurse."""
+    module also has a compiled provider binding."""
     if module_name == "weakref":
         return attribute in _WEAKREF_DISPATCH_OWNED
-    if module_name == "shutil":
-        return attribute in _SHUTIL_DISPATCH_OWNED
+    if module_name == "gc":
+        # gc.immortalize is pcc's own.
+        return attribute == "immortalize" or attribute in NATIVE_IMPORT_FROMS["gc"]
     return module_name == "threading" and attribute in THREADING_DISPATCH_OWNED
 
 
@@ -446,12 +515,20 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
     return module_name == "threading" and attribute in THREADING_DISPATCH_OWNED
 
 
+def native_import_binds_value(module_name: str) -> bool:
+    """Whether a name that builtin dispatch owns is also bound to its value
+    in the compiled provider: calls of it lower directly, and any other use
+    (``isinstance(x, Lock)``, another module's ``from here import Lock``)
+    reads the class."""
+    return module_name == "threading"
+
+
 # A shallow explicit multi-file compile normally admits every directly
 # imported pcc-owned provider.  Entries are needed here only when the module is
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"builtins", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "gc", "os", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "threading"}
 )
 
@@ -485,7 +562,6 @@ NATIVE_IMPORT_FROMS = {
             "time_ns",
         }
     ),
-    "functools": frozenset({"partial"}),
     "string": _STRING_CONSTANTS,
     "math": frozenset(
         {

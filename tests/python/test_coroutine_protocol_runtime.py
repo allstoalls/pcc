@@ -60,7 +60,7 @@ class Runtime:
             elif isinstance(node, ast.Assign) and any(isinstance(x, ast.Name) and x.id.startswith(('_CORO_', '_GEN_')) for x in node.targets):
                 selected.append(node)
         self.ns = dict(
-            PYOBJECTHEADER_FLAGS_OFFSET=12, PYOBJECTHEADER_TYPE_TAG_OFFSET=8,
+            PYOBJECTHEADER_FLAGS_OFFSET=12, PYOBJECTHEADER_TYPE_TAG_OFFSET=8, PYGENOBJECT_CODE_OFFSET=56,
             PY_TYPE_INT=1, PY_TYPE_COROUTINE=2, PY_TYPE_GEN=3, PY_TYPE_CLASS=4, PY_TYPE_TUPLE=5, PY_TYPE_EXC=6,
             null=lambda: None, ptr_is_null=lambda x: x is None, ptr_eq=lambda a,b: a is b,
             is_tagged_int=lambda x: type(x) is int, cstr=lambda x: x,
@@ -77,6 +77,8 @@ class Runtime:
             pcc_gc_take_slot=self.take_slot, pcc_platform_abort=lambda: pytest.fail('owner contract aborted'),
             py_tls_exc_swap_slot=self.swap, py_clear_exception=lambda: setattr(self,'error',None),
             py_current_exception=lambda: self.error, py_raise=lambda e: setattr(self,'error',e),
+            py_obj_raise_not_exception=lambda o: setattr(self,'error',TypeError(o)),
+            py_obj_raise_not_awaitable=lambda o: setattr(self,'error',TypeError(o)),
             py_raise_owned=lambda e: setattr(self,'error',e),
             py_exc_new=lambda tag,msg: exception_kinds[tag](msg or ''),
             py_exc_new_with_value=lambda tag,value: StopIteration(value),

@@ -1064,7 +1064,8 @@ class ExactIntLoweringMixin:
                 module_global = self._module_globals.get(expr.ident)
                 if (
                     module_global is not None
-                    and isinstance(module_global[1], IntType)
+                    # A name that a block of the module binds is stored as dyn.
+                    and isinstance(module_global[1], (IntType, DynType))
                     and isinstance(module_global[0].value_type, ir.PointerType)
                 ):
                     return True

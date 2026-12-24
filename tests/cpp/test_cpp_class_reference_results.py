@@ -106,13 +106,8 @@ INVALID = (
 )
 DEFERRED = (
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
-    ('template-class-reference-result', 'struct S{};template<class T>struct Box{S&get();};', 'cpp.unsupported.references'),
-    ('dependent-class-reference-result', 'struct S{};template<class T>struct Box{T*p;T&get(){return *p;}};'
-     'S&f(Box<S>*p){return p->get();}', 'cpp.unsupported.references'),
     ('ordinary-class-reference-call-in-template', 'struct S{};S&borrow(S*);S*address();'
      'template<class T>int f(T x){return sizeof(borrow(address()));}', 'cpp.unsupported.references'),
-    ('class-result-enumerator-is-not-static-proof', 'struct S{enum{N=42};};S&f(S*p){return *p;}'
-     'int g(S*p){static const int n=f(p).N;return n;}', 'cpp.unsupported.dynamic-initialization'),
 )
 
 

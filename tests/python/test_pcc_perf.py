@@ -58,6 +58,7 @@ def test_pairs_report_the_processor_time_of_a_request():
     assert (row["cpu_us_a"], row["cpu_us_b"]) == (32.0, 22.0)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_a_measured_child_reports_its_own_processor_time():
     process = PERF.MeasuredPopen(
         [sys.executable, "-c", "sum(i * i for i in range(300000))"],
@@ -782,6 +783,7 @@ def _profiled_run(tmp_path, *argv):
     return PERF.read_compile_samples(samples)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("argv", ((), ("hard-exit",)))
 def test_compile_sampler_counts_processor_time_not_waiting(tmp_path, argv):
     # A wall-clock sampler charges the sleep to `waiting`; CPU-time samples
@@ -965,6 +967,7 @@ def test_instruction_counter_backend_availability_is_explicit(monkeypatch, tmp_p
         PERF.counted_run(tmp_path / "native_stats", 10, 1, counter_backend="callgrind")
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_instr_cli_explicit_callgrind_and_hardware_defaults(monkeypatch, capsys):
     monkeypatch.setattr(PERF.sys, "platform", "linux")
     monkeypatch.setattr(PERF.shutil, "which", lambda name: "/test/" + name)
@@ -1074,6 +1077,7 @@ def test_callgrind_function_differential_reconciles_and_keeps_negative_cost(caps
         PERF.callgrind_function_difference(short, long, 9999, 12000, 10, 50)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_callgrind_function_attribution_uses_same_counted_runs(monkeypatch, tmp_path, capsys):
     from types import SimpleNamespace
 

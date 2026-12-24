@@ -28,7 +28,7 @@ from pcc.frontends.c.preprocessor_compat import (
 from pcc.driver.project import TranslationUnit
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 
-from ctypes import (
+lazy from ctypes import (
     CFUNCTYPE,
     c_float,
     c_double,
@@ -132,13 +132,11 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_gc_state",
     "freestanding_runtime_traps",
     "freestanding_process_main",
+    "freestanding_linux_static_loader",
 )
 def _optional_find_library(name):
-    """``ctypes.util.find_library`` when the host has it, else ``None``.
-
-    A compiled pcc1 has no ``ctypes.util``; the owned directory search above
-    covers the same ground, so its absence must not be an import error.
-    """
+    """``ctypes.util.find_library``, or ``None`` where ctypes cannot be
+    imported: the owned directory search above covers the same ground."""
     try:
         from ctypes.util import find_library
     except ImportError:
@@ -563,16 +561,57 @@ def _serialize_ir_type(ir_type):
 
 
 
+def _gnu_compat_query_spans(codestr):
+    """Type-query operand ranges must be resolved by the parser and C scope.
+
+    Preprocessed tokens include quoted literals; a quoted builtin name or
+    parenthesis must not change the protected range.
+    """
+    if "__builtin_types_compatible_p" not in codestr:
+        return []
+    from pcc.frontends.c.preprocessor import _CPP_TOKEN_RE
+
+    ranges = []
+    pending = False
+    depth = 0
+    start = 0
+    for match in _CPP_TOKEN_RE.finditer(codestr):
+        token = match.group(0)
+        if depth:
+            depth += (token == "(") - (token == ")")
+            if not depth:
+                ranges.append((start, match.end()))
+        elif pending and token == "(":
+            start = match.start()
+            depth = 1
+            pending = False
+        else:
+            pending = token == "__builtin_types_compatible_p"
+    if depth:
+        ranges.append((start, len(codestr)))  # Let the parser diagnose it.
+    return ranges
+
+
 def _normalize_simple_typeof_identifiers(codestr):
     var_types = {}
     typedef_aliases = set()
     normalized_lines = []
+    protected = _gnu_compat_query_spans(codestr)
+    span_index = 0
+    offset = 0
 
-    for raw_line in codestr.splitlines():
-        line = _TYPEOF_ID.sub(
-            lambda match: var_types.get(match.group(1), match.group(0)),
-            raw_line,
-        )
+    def replace_identifier(match):
+        nonlocal span_index
+        location = offset + match.start()
+        while span_index < len(protected) and protected[span_index][1] <= location:
+            span_index += 1
+        if span_index < len(protected) and protected[span_index][0] <= location:
+            return match.group(0)
+        return var_types.get(match.group(1), match.group(0))
+
+    for raw_line in codestr.splitlines(keepends=True):
+        line = _TYPEOF_ID.sub(replace_identifier, raw_line.rstrip("\r\n"))
+        offset += len(raw_line)
         normalized_lines.append(line)
         stripped = line.strip()
 
@@ -898,6 +937,9 @@ def _compile_preprocessed_translation_unit_artifact(
     if is_cpp_path(unit_name):
         from pcc.frontends.cpp import CppParser
         ast = CppParser(target_triple=selected_target).parse(codestr, unit_name)
+        if "volatile" in codestr:
+            from pcc.frontends.c.codegen.c_volatile import volatile_functions
+            volatile = volatile_functions(ast)
     else:
         from pcc.frontends.c.parse import make_c_parser
         ast = make_c_parser().parse(codestr)
@@ -964,10 +1006,9 @@ def _compile_parsed_translation_unit(
         pass_ctx.entry_roots.add(evaluation_entry)
 
     unwinding = getattr(ast, "unwinding", None)
+    pass_ctx.volatile_functions = set() if unwinding is None else unwinding.held_functions(ast)
     if volatile is not None:
-        pass_ctx.volatile_functions = volatile[0]
-    else:
-        pass_ctx.volatile_functions = set() if unwinding is None else unwinding.held_functions(ast)
+        pass_ctx.volatile_functions |= volatile[0]
 
     # HighTier: AST analysis passes (populate PassContext)
     ast = pass_pipeline.run_high_tier(ast, pass_ctx)

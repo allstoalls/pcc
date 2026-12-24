@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import module_bound_names, star_import_modules
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_global_slot,
     live_import_name_slot,
@@ -16,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     Arg,
     Assign,
     ExprStmt,
+    FuncDef,
     If,
     Pass,
     Attr,
@@ -48,7 +50,7 @@ from pcc.frontends.python.py_ast import (
     ValueArrayType,
 )
 from pcc.frontends.python.codegen.bootstrap_trace import bootstrap_trace_enabled
-from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_argument_returned_by_callee
+from pcc.frontends.python.codegen.raw_pointer_provenance import is_typing_cast, reject_raw_argument_returned_by_callee
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_is_gate_free,
@@ -56,6 +58,7 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_reads_stable_root,
     pin_rooted_direct_call_arguments,
 )
+from pcc.frontends.python.codegen.method_call_expression_lowering import _operands_can_lower_twice
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
 from pcc.frontends.python.codegen.builtin_exceptions import (
@@ -805,11 +808,23 @@ class CallExpressionLoweringMixin:
             self.builder.branch(continue_bb)
             self.builder.position_at_end(continue_bb)
 
+        bound_names = None
         for class_name, info in self.class_lowering.classes.items():
             if "." in class_name:
                 # The class of a base written ``module.Class``; the module
                 # binds no name to it.
                 continue
+            if info.owning_module is not None and info.owning_module != self.ast_module.name:
+                # Another module's class. Without an import of its name, the
+                # module only uses it, as in ``value = module.Class()``.
+                if bound_names is None:
+                    bound_names = module_bound_names(self.ast_module.body)
+                    for statement in self.ast_module.body:
+                        if isinstance(statement, FuncDef):
+                            # ``def RLock()`` next to ``_CRLock = _thread.RLock``.
+                            bound_names.discard(statement.name)
+                if class_name not in bound_names and not self._star_import_may_bind(class_name):
+                    continue
             if class_name.startswith("__pcc_"):
                 # The compiler's own (rebound_definitions).
                 continue
@@ -841,6 +856,15 @@ class CallExpressionLoweringMixin:
             globals_dict,
             name=self._fresh("globals.result.retain"),
         )
+
+    def _star_import_may_bind(self, name: str) -> bool:
+        exports = self._native_module_exports or {}
+        for module_name in star_import_modules(self.ast_module.body):
+            # A relative import has no name here; a module outside the program
+            # has no class.
+            if not module_name or name in exports.get(module_name, {}):
+                return True
+        return False
 
     def _function_arg_ir_type_or_none(self, fn, index: int, ir_arg):
         try:
@@ -965,38 +989,131 @@ class CallExpressionLoweringMixin:
             return None
         if class_name not in classes:
             return None
-        if self.class_lowering.receiver_can_be_subclass(class_name):
-            # The receiver can be an instance of a subclass, declared here or
-            # in another module, whose ``__class__`` is that subclass. Folding
-            # the construction to the hinted class made ``Sub().clone()``
-            # return a ``Base``.
-            # Read the class off the instance at runtime and call that --
-            # ``getattr(self, "__class__")`` already resolves correctly, so
-            # this stays libpython-free rather than falling through to a
-            # CPython call (which the strict no-libpython mode stubs out).
-            return self._emit_callable_attribute_call(
-                func.obj,
-                "__class__",
-                expr.args,
-                expr.kwargs,
-                expr.span,
+        # The receiver can be an instance of a subclass, declared in any
+        # module or function or made by ``type()``, and its ``__class__`` is
+        # that subclass: read the class off the instance and call it. This
+        # needs no libpython, which a CPython call would.
+        if (self._checked_class_call_fits(expr) and self._names_class(class_name)
+                and not getattr(classes[class_name], "valueclass", False)):
+            return self._emit_checked_class_call(
+                expr, classes[class_name],
+                Name(span=func.span, ty=DynType(name="dyn"), ident=class_name),
             )
-        return self._emit_call(
-            Call(
-                span=self._expr_span_or_none(expr),
-                ty=expr.ty,
-                func=Name(
-                    span=self._expr_span_or_none(func),
-                    ty=DynType(name="dyn"),
-                    ident=class_name,
-                ),
-                args=expr.args,
-                kwargs=expr.kwargs,
-                # ``**`` operands live in args; the constructor-unpack path
-                # needs the source interleaving with explicit keywords.
-                operand_order=expr.operand_order,
-            )
+        return self._emit_callable_attribute_call(
+            func.obj, "__class__", expr.args, expr.kwargs, expr.span,
         )
+
+    def _new_and_init_need_class_call(self, expr: Call, class_info) -> bool:
+        """Whether direct calls of both ``__new__`` and ``__init__`` could
+        differ from the runtime's call of the class.
+
+        They evaluate each operand twice, which a constant or a local does
+        not show: a local that another function assigns is a cell by now. And
+        they name the ``__init__`` of the class that is called, while
+        ``__new__`` may make an instance of a derived class with its own.
+        """
+        if (getattr(class_info, "valueclass", False) or self._freestanding_module
+                or self._runtime_port_module):
+            return False
+        for name in ("__new__", "__init__"):
+            if (self._resolve_method_mro(class_info.name, name) is None
+                    and name not in class_info.methods):
+                return False
+        if self.class_lowering.method_overridden_by_subclass(class_info, "__init__"):
+            return True
+        for operand in expr.args + tuple([value for _name, value in expr.kwargs]):
+            if isinstance(operand, (IntLit, FloatLit, BoolLit, NoneLit, StrLit)):
+                continue
+            if not isinstance(operand, Name) or operand.ident not in self.env:
+                return True
+        return False
+
+    def _checked_class_call_fits(self, expr: Call) -> bool:
+        """Whether the operands of ``expr`` may be lowered in both arms."""
+        return (not self._live_method_dispatch
+                and not getattr(self, "_generator_ctx_stack", ())
+                and _operands_can_lower_twice(
+                    expr.args + tuple(value for _name, value in expr.kwargs)))
+
+    def _emit_checked_class_call(self, expr: Call, class_info, exact_class: Expr) -> ir.Value:
+        """Call the class ``expr.func`` reads, most often that of ``class_info``.
+
+        One arm is the direct constructor call of that class, which
+        ``exact_class`` names. In the other the class is a subclass, declared
+        anywhere or made by ``type()``, and the runtime class call constructs.
+        The class is read once; each arm lowers the operands itself.
+        """
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        saved_exact = self._exact_class_call
+        sinks = self._slot_call_result_sinks
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if sink is None:
+            output = self._new_slot_call_root("ctor.checked.result")
+            roots.append(output)
+        placeholder = self._fresh(".checked.class")
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            receiver = self._emit_slot_call_operand(expr.func, "ctor.checked.class", True)
+            roots.append(receiver)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self.env[placeholder] = (receiver, _CSTR, DynType(name="dyn"))
+            bound = Name(span=expr.func.span, ty=DynType(name="dyn"), ident=placeholder)
+            exact = Call(span=expr.span, ty=expr.ty, func=exact_class, args=expr.args,
+                         kwargs=expr.kwargs, operand_order=expr.operand_order)
+            live = Call(span=expr.span, ty=expr.ty, func=bound, args=expr.args,
+                        kwargs=expr.kwargs, operand_order=expr.operand_order)
+            matches = self.builder.icmp_unsigned(
+                "==", self.builder.load(receiver, name=self._fresh("ctor.checked.receiver")),
+                self.builder.load(class_info.global_var, name=self._fresh("ctor.checked.own")),
+                name=self._fresh("ctor.checked.match"),
+            )
+            function = self.current_function
+            exact_bb = function.append_basic_block(self._fresh("ctor.checked.exact"))
+            live_bb = function.append_basic_block(self._fresh("ctor.checked.live"))
+            done_bb = function.append_basic_block(self._fresh("ctor.checked.done"))
+            self.builder.cbranch(matches, exact_bb, live_bb)
+
+            self.builder.position_at_end(exact_bb)
+            self._exact_class_call = exact
+            try:
+                value = self._emit_call(exact)
+            finally:
+                self._exact_class_call = saved_exact
+            self._publish_slot_call_owned(output, value, label="checked class call")
+            self.builder.branch(done_bb)
+
+            self.builder.position_at_end(live_bb)
+            # Calls in this arm's operands do not split again: lowering both
+            # of their arms would double at every level.
+            self._live_method_dispatch = True
+            sinks.append((live, output, False))
+            try:
+                self._emit_slot_call_object(live, "ctor.checked.live")
+            finally:
+                sinks.pop()
+                self._live_method_dispatch = False
+            self.builder.branch(done_bb)
+
+            self.builder.position_at_end(done_bb)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_note_published(output)
+            self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+            self.env.pop(placeholder, None)
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh("ctor.checked.output"))
+        result = self._take_slot_call_root(output)
+        self._note_owned_dynamic_call_value(result)
+        return result
 
     def _emit_range_object_call(self, expr: Call) -> ir.Value:
         """range(...) as a value: the range class called with the call's
@@ -1231,22 +1348,11 @@ class CallExpressionLoweringMixin:
         pcc_intrinsic = self._native_builtin_value_kind_for_expr(func_expr)
         if pcc_intrinsic in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
             return self._emit_slot_call_object(expr, pcc_intrinsic)
-        if pcc_intrinsic in ("tempfile.TemporaryDirectory", "tempfile.mkdtemp", "tempfile.NamedTemporaryFile"):
-            if self._native_module_attr_global_if_exists("tempfile", pcc_intrinsic.split(".")[1]) is None:
-                for option in ("tempdir", "template", "_get_candidate_names"):
-                    if self._native_module_attr_global_if_exists("tempfile", option) is not None:
-                        raise L1CodegenError("native " + pcc_intrinsic + " does not support tempfile." + option + " overrides")
-            return self._emit_slot_call_object(expr, pcc_intrinsic)
         if pcc_intrinsic == "pcc.guarded_i64_dot":
             return emit_guarded_i64_dot(self, expr)
         if pcc_intrinsic == "pcc.guarded_loop_counter":
             return emit_guarded_loop_counter(self, expr)
-        if (
-            (func_name == "cast")
-            or (
-                func_attr_name == "cast" and _call_name_ident(func_attr_obj) == "typing"
-            )
-        ) and len(expr.args) == 2:
+        if is_typing_cast(self, expr):
             source = expr.args[1]
             value = self._emit_expr(source)
             if not getattr(self, "_freestanding_module", False):
@@ -1451,17 +1557,21 @@ class CallExpressionLoweringMixin:
         # print() has a bespoke kwarg parser (sep=, end=) handled inline.
         if name == "print":
             self._emit_print_call(expr)
-            return ir.Constant(_I1, 0)
+            # A lambda's body has no inferred types: its value is the object.
+            return ir.Constant(_I1, 0) if isinstance(expr.ty, NoneType) else self._emit_none_literal()
         # A consumer's result slot belongs to the call as it was written.
         written = expr
         if name == "__import__" and expr.kwargs:
             expr = self._positional_dunder_import(expr)
         if name == "__import__" and len(expr.args) == 1 and not expr.kwargs:
+            asks_program = (isinstance(expr.args[0], StrLit)
+                            and self._import_resolves_at_run_time(expr.args[0].value.split("\x00", 1)[0]))
             imported = self._native_literal_dunder_import_module(expr)
-            if imported is not None:
+            if imported is not None and not (
+                    asks_program and imported in getattr(self, "_sibling_module_inits", ())):
                 return self._emit_native_module_placeholder(imported)
             # A compiled module imports at run time (the general form below).
-            if isinstance(expr.args[0], StrLit) and not self._dunder_import_runs_compiled_module(
+            if isinstance(expr.args[0], StrLit) and not asks_program and not self._dunder_import_runs_compiled_module(
                 expr.args[0].value
             ):
                 if expr.args[0].value == "":
@@ -1482,12 +1592,11 @@ class CallExpressionLoweringMixin:
                                       self._expr_span_or_none(expr))
                 return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:
-            if len(expr.args) == 5:
-                level = expr.args[4]
-                if not isinstance(level, IntLit) or level.value != 0:
-                    raise NotImplementedError(
-                        "Layer 1 builtin __import__() supports only absolute level 0"
-                    )
+            # Its globals tell a relative import its package, and a program with
+            # the module builtins may have replaced the function.
+            level = expr.args[4] if len(expr.args) == 5 else None
+            whole = ("builtins" in getattr(self, "_sibling_module_inits", ())
+                     or level is not None and not (isinstance(level, IntLit) and level.value == 0))
             sink = self._slot_call_result_sink(written)
             output = sink if sink is not None else self._new_slot_call_root("builtin.import.result")
             previous = self._current_try_err_block()
@@ -1504,18 +1613,25 @@ class CallExpressionLoweringMixin:
                     roots.append(slot)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
+                fromlist = None
                 if len(arguments) >= 4:
                     fromlist = arguments[3]
-                else:
+                elif not whole:
                     fromlist = self._emit_slot_call_operand(
                         NoneLit(span=expr.span, ty=NoneType(name="None")), "builtin.import.fromlist",
                     )
                     roots.append(fromlist)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_builtin_import", (arguments[0], fromlist), result_slot=output, span=expr.span,
-                )
+                if whole:
+                    self._slot_call_runtime_call(
+                        "py_builtin_import_call", tuple(arguments), result_slot=output, span=expr.span,
+                        suffix_args=(ir.Constant(_CSTR, None),) * (5 - len(arguments)),
+                    )
+                else:
+                    self._slot_call_runtime_call(
+                        "py_builtin_import", (arguments[0], fromlist), result_slot=output, span=expr.span,
+                    )
                 self._release_slot_call_roots(tuple(roots[1:] if sink is None else roots))
             finally:
                 self._try_err_block = previous
@@ -1558,10 +1674,8 @@ class CallExpressionLoweringMixin:
             return self._emit_walrus(expr)
         if name == "__pcc_kwargs_merge__":
             return self._emit_kwargs_merge(expr)
-        if name == "__pcc_fstring_concat" and len(expr.args) == 2 and not expr.kwargs:
-            # Two f-string parts, each a str or a str subclass: concatenate
-            # by value into an exact str, as CPython's BUILD_STRING does.
-            return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        if name == "__pcc_fstring_concat" and expr.builtin_callee:
+            return self._emit_fstring_concat(expr)
         if expr.builtin_callee and name == "__pcc_dataclass_repr__":
             return self._emit_owned_operand_runtime_call(expr, "py_dataclass_repr", 2)
         if expr.builtin_callee and name.startswith("__pcc_match_"):
@@ -1682,19 +1796,17 @@ class CallExpressionLoweringMixin:
         # Dataclass expansion carries its factory semantics explicitly. A
         # remaining ordinary field(...) call resolves the owned provider and
         # produces its FieldSpec object, including in a function default.
-        # A classmethod's receiver is a runtime class, possibly a subclass
-        # of the lexical owner. Defer construction to its callable binder
-        # unless the closed world has no subclass: then ``cls`` is the owner.
+        # A classmethod's receiver is a runtime class, possibly a subclass of
+        # the lexical owner. No export table shows that there is none: a
+        # function or ``type()`` can make one. Its callable binder constructs,
+        # except in the arm that found the receiver to be the owner.
         classmethod_receiver = (
             name == "cls"
             and "cls" in self.env
             and self.current_class is not None
             and self.current_method_kind == "classmethod"
         )
-        classmethod_constructor = (
-            classmethod_receiver
-            and self.class_lowering.subclass_possible(self.current_class.name)
-        )
+        classmethod_constructor = classmethod_receiver and self._exact_class_call is not expr
         if name in ("min", "max") and not expr.kwargs and len(expr.args) == 2:
             return self._emit_min_max_builtin(expr, name)
         if name in ("min", "max") and not expr.kwargs and len(expr.args) >= 3:
@@ -2383,10 +2495,8 @@ class CallExpressionLoweringMixin:
             # from them, so the runtime class call resolves both along the
             # MRO the statement built.
             constructor_unpacks = (
-                classmethod_constructor
-                or ordinary_constructor_binding
+                ordinary_constructor_binding
                 or self.class_lowering.class_has_closure_methods(class_name)
-                or self._slot_call_result_sink(expr) is not None
                 or getattr(class_info, "metaclass_name", None) is not None
                 or (class_info is not None
                     and self.class_lowering.may_have_unseen_metaclass(class_info))
@@ -2407,6 +2517,16 @@ class CallExpressionLoweringMixin:
                 # only the runtime class call builds.
                 or (class_info is not None
                     and self.class_lowering.class_derives_builtin_type(class_info))
+                or (class_info is not None
+                    and self._new_and_init_need_class_call(expr, class_info))
+            )
+            if (classmethod_constructor and not constructor_unpacks
+                    and not getattr(class_info, "valueclass", False)
+                    and self._checked_class_call_fits(expr)):
+                return self._emit_checked_class_call(expr, class_info, func_expr)
+            constructor_unpacks = (
+                constructor_unpacks or classmethod_constructor
+                or self._slot_call_result_sink(expr) is not None
             )
             constructor_meta_info = None
             if class_info is not None and not classmethod_constructor:
@@ -2438,8 +2558,10 @@ class CallExpressionLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 try:
+                    # A local of the class's own name hides it from the alias.
                     callable_expr = func_expr if classmethod_constructor else Name(
-                        span=span, ty=DynType(name="dyn"), ident=class_name,
+                        span=span, ty=DynType(name="dyn"),
+                        ident=name if self._local_hides_class(class_name) else class_name,
                     )
                     callable_root = self._emit_slot_call_operand(callable_expr, "ctor.unpack.class")
                     roots.append(callable_root)

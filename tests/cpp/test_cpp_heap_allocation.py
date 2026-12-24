@@ -108,12 +108,9 @@ def test_moved_allocation_originals_reach_the_allocation_functions():
 
 
 @pytest.mark.parametrize('source,code', (
-    ('struct B{B(){}virtual int g(){return 0;}};void f(B*p){delete p;}', 'cpp.unsupported.allocation'),
     ('struct S{static void*operator new(unsigned long);};void f(){new S;}', 'cpp.unsupported.class-allocation-functions'),
-    ('void f(int n){new int[n]();}', 'cpp.unsupported.allocation'),
     ('struct A{virtual void g()=0;};void f(){new A;}', 'cpp.abstract-class'),
     ('void f(){new void;}', 'cpp.invalid-new-type'),
-    ('struct S{S();~S();};void f(int n){new S[n];}', 'cpp.unsupported.class-array-lifetime'),
     ('void f(int n){new int[n][4];}', 'cpp.unsupported.array-new'),
 ))
 def test_unmodeled_or_invalid_allocation_is_explicit(source, code):

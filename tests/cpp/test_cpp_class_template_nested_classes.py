@@ -62,14 +62,11 @@ def test_each_specialization_owns_its_member_classes():
 
 
 @pytest.mark.parametrize('source,code', (
-    ('template<int N>struct M{struct S{int f();};};', 'cpp.unsupported.class-templates'),
-    ('struct B{};template<int N>struct M{struct S:B{int x;};};', 'cpp.unsupported.class-templates'),
     ('struct B{};template<int N>struct M{union U:B{int x;};};', 'cpp.invalid-union-base'),
     ('template<int N>struct M{struct S{S s;};};', 'cpp.incomplete-class'),
     ('template<int N>struct M{struct N{int x;};};', 'cpp.template-parameter-shadowing'),
     ('template<int N>struct M{struct M{int x;};};', 'cpp.class-name-member'),
     ('template<int N>struct M{struct S{int x;};struct S{int y;};};', 'cpp.redeclaration'),
-    ('template<int N>struct M{struct S{int x=1;};};', 'cpp.unsupported.class-templates'),
     ('struct C{C();int x;};template<int N>struct M{union U{C c;};U*p;};int f(){M<1> m;m.p=nullptr;return 0;}',
      'cpp.unsupported.unions'),
 ))

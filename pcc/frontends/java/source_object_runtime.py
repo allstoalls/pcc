@@ -14,6 +14,9 @@ from dataclasses import dataclass
 
 from pcc.frontends.platform_output import PlatformOutput
 from pcc.ir.compat import ir
+from pcc.ir.managed import (
+    DESCRIPTOR_VERSION, HEADER_BYTES, I1, I8, I16, I32, I64, NULL, POINTER, ManagedRuntime, word,
+)
 
 from .diagnostics import UnsupportedJava
 from .managed_objects import PRIMITIVE_SIZES
@@ -22,21 +25,12 @@ from .source_object_types import OBJECT, STRING, erased, is_array, is_class
 from .source_types import ArrayType, ClassType, descriptor
 
 
-I1, I8, I16, I32, I64 = (ir.IntType(width) for width in (1, 8, 16, 32, 64))
-POINTER = I8.as_pointer()
-NULL = ir.Constant(POINTER, None)
-DESCRIPTOR_VERSION = 1
-HEADER_BYTES = 48
 TYPE_WORD, COMPONENT_WORD, NAME_WORD, TABLE_WORD = (HEADER_BYTES + 8 * index for index in range(4))
 NOT_ARRAY, PRIMITIVE_COMPONENT = -1, -2
 FAILURES = {
     "allocation": b"pcc: Java allocation failed (OutOfMemoryError requires shared Java exception support)\n\0",
     "initialization": b"pcc: Java class initialization needs a registered carrier thread\n\0",
 }
-
-
-def word(value):
-    return ir.Constant(I64, value)
 
 
 def text_units(text):
@@ -57,13 +51,11 @@ class Layout:
     alignment: int
 
 
-class ObjectRuntime:
+class ObjectRuntime(ManagedRuntime):
     def __init__(self, lowerer):
+        super().__init__(lowerer.module, "__pcc_java_", FAILURES)
         self.lowerer = lowerer
         self.project = lowerer.project
-        self.module = lowerer.module
-        self.helpers = {}
-        self.failure_texts = {}
         self.layouts = {}
         self.types = []          # erased types by run-time type id
         self.type_numbers = {}
@@ -77,86 +69,8 @@ class ObjectRuntime:
         self.output = PlatformOutput(self.module, "__pcc_java_out", None)
         self.initializing = None
 
-    # Shared runtime calls ------------------------------------------------
-
     def external(self, name, result, arguments):
         return self.lowerer.arrays.external(name, result, arguments)
-
-    def constant(self, name, dtype, value, *, writable=False):
-        storage = ir.GlobalVariable(self.module, dtype, name)
-        storage.linkage = "private"
-        storage.global_constant = not writable
-        storage.initializer = value
-        return storage
-
-    def fatal(self, builder, reason):
-        if reason not in self.failure_texts:
-            text = FAILURES[reason]
-            dtype = ir.ArrayType(I8, len(text))
-            self.failure_texts[reason] = self.constant("__pcc_java_" + reason + "_failure", dtype,
-                                                       ir.Constant(dtype, bytearray(text)))
-        fatal = self.external("pcc_debug_fatal_py", ir.VoidType(), [POINTER])
-        builder.call(fatal, [builder.bitcast(self.failure_texts[reason], POINTER)])
-        builder.unreachable()
-
-    def helper(self, name, result, arguments, emit):
-        """An internal function emitted once, on its first use."""
-        if name not in self.helpers:
-            function = ir.Function(self.module, ir.FunctionType(result, arguments), "__pcc_java_" + name)
-            function.linkage = "internal"
-            self.helpers[name] = function
-            emit(function, ir.IRBuilder(function.append_basic_block("entry")))
-        return self.helpers[name]
-
-    def require(self, function, builder, status, reason="allocation"):
-        """Continue only when a runtime call returned status zero."""
-        failed, ready = function.append_basic_block("failed"), function.append_basic_block("ready")
-        builder.cbranch(builder.icmp_unsigned("!=", status, ir.Constant(I32, 0)), failed, ready)
-        builder.position_at_end(failed)
-        self.fatal(builder, reason)
-        builder.position_at_end(ready)
-
-    def owning_call(self, name, runtime, parameters):
-        """A helper returning the handle that a runtime call stores."""
-        def emit(function, builder):
-            slot = builder.alloca(POINTER)
-            builder.store(NULL, slot)
-            call = self.external(runtime, I32, [*parameters, POINTER.as_pointer()])
-            self.require(function, builder, builder.call(call, [*function.args, slot]))
-            builder.ret(builder.load(slot))
-        return self.helper(name, POINTER, parameters, emit)
-
-    def allocate(self, builder, storage, count):
-        function = self.owning_call("allocate", "pcc_rt_managed_alloc", [POINTER, I64])
-        return builder.call(function, [builder.bitcast(storage, POINTER), count])
-
-    def clone(self, builder, handle):
-        return builder.call(self.owning_call("clone", "pcc_rt_managed_clone", [POINTER]), [handle])
-
-    def load_reference(self, builder, handle, index):
-        function = self.owning_call("reference_load", "pcc_rt_managed_ref_load", [POINTER, I64])
-        return builder.call(function, [handle, index])
-
-    def store_reference(self, builder, handle, index, value):
-        def emit(function, inner):
-            call = self.external("pcc_rt_managed_ref_store", I32, [POINTER, I64, POINTER])
-            self.require(function, inner, inner.call(call, list(function.args)))
-            inner.ret_void()
-        function = self.helper("reference_store", ir.VoidType(), [POINTER, I64, POINTER], emit)
-        builder.call(function, [handle, index, value])
-
-    def drop(self, builder, handle):
-        builder.call(self.external("pcc_rt_managed_drop", ir.VoidType(), [POINTER]), [handle])
-
-    def payload(self, builder, handle):
-        return builder.call(self.external("pcc_rt_managed_data", POINTER, [POINTER]), [handle])
-
-    def element_count(self, builder, handle):
-        return builder.call(self.external("pcc_rt_managed_element_count", I64, [POINTER]), [handle])
-
-    def descriptor_word(self, builder, handle, offset, dtype=I64):
-        storage = builder.call(self.external("pcc_rt_managed_descriptor", POINTER, [POINTER]), [handle])
-        return builder.load(builder.bitcast(builder.gep(storage, [word(offset)]), dtype.as_pointer()))
 
     # Types ---------------------------------------------------------------
 
@@ -282,43 +196,6 @@ class ObjectRuntime:
             builder.ret(builder.icmp_unsigned("!=", value, ir.Constant(I8, 0)))
 
     # Data and strings ----------------------------------------------------
-
-    def move(self, builder, target, source, size):
-        """Overlapping byte copy: whole words, then the rest, in a safe order."""
-        def emit(function, b):
-            target, source, size = function.args
-            words = b.and_(size, word(-8))
-            index = b.alloca(I64)
-            forward, backward, done = (function.append_basic_block(name) for name in ("forward", "backward", "done"))
-            b.cbranch(b.icmp_unsigned("<=", b.ptrtoint(target, I64), b.ptrtoint(source, I64)), forward, backward)
-
-            def loop(width, start, limit, following):
-                """Copy units of `width` bytes; a negative step runs down to `limit`."""
-                check, body, after = (function.append_basic_block(name) for name in ("check", "copy", "next"))
-                b.store(start, index)
-                b.branch(check)
-                b.position_at_end(check)
-                current = b.load(index)
-                b.cbranch(b.icmp_signed("<" if following > 0 else ">", current, limit), body, after)
-                b.position_at_end(body)
-                at = current if following > 0 else b.sub(current, word(width))
-                lane = ir.IntType(8 * width).as_pointer()
-                b.store(b.load(b.bitcast(b.gep(source, [at]), lane)), b.bitcast(b.gep(target, [at]), lane))
-                b.store(b.add(current, word(following)), index)
-                b.branch(check)
-                b.position_at_end(after)
-
-            b.position_at_end(forward)
-            loop(8, word(0), words, 8)
-            loop(1, words, size, 1)
-            b.branch(done)
-            b.position_at_end(backward)
-            loop(1, size, words, -1)
-            loop(8, words, word(0), -8)
-            b.branch(done)
-            b.position_at_end(done)
-            b.ret_void()
-        builder.call(self.helper("move", ir.VoidType(), [POINTER, POINTER, I64], emit), [target, source, size])
 
     def primitive_data(self, component, values):
         """Constant component storage for a constant array initializer."""

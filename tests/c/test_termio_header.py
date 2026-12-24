@@ -38,7 +38,7 @@ CONSTANTS = {
     "IXON": 0x400, "IXANY": 0x800, "OPOST": 1, "ONLCR": 4,
     "CSIZE": 0x30, "CS8": 0x30, "ISIG": 1, "ICANON": 2,
     "ECHO": 8, "ECHOCTL": 0x200, "FLUSHO": 0x1000,
-    "_POSIX_VDISABLE": 0, "TCSANOW": 0, "TCSADRAIN": 1,
+    "TCSANOW": 0, "TCSADRAIN": 1,
     "TCOOFF": 0, "TCOON": 1,
 }
 LEGACY_CONSTANTS = {name: CONSTANTS[name] for name in (
@@ -226,6 +226,18 @@ def test_readline_actual_termio_include_branch(parser, target):
     assert source.count(READLINE_INCLUDE) == 1
     text = "#define TERMIO_TTY_DRIVER 1\n" + READLINE_INCLUDE + "\n" + BODY
     _assert_both(_parse(parser, text, target, CONSTANTS), target)
+
+
+@pytest.mark.parametrize("target", LINUX_TARGETS)
+def test_the_disabled_character_belongs_to_unistd_as_in_glibc(parser, target):
+    source = """
+#include <termio.h>
+#ifdef _POSIX_VDISABLE
+#error glibc's terminal headers do not define _POSIX_VDISABLE
+#endif
+#include <unistd.h>
+"""
+    _parse(parser, source, target, {"_POSIX_VDISABLE": 0})
 
 
 @pytest.mark.parametrize("target", OTHER_TARGETS)

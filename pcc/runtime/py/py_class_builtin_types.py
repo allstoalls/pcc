@@ -37,6 +37,7 @@ from pcc.unsafe import (
     atomic_rmw_i32,
     cstr,
     define_global_i32,
+    define_global_i64_array,
     function_addr,
     global_addr,
     global_load_ptr,
@@ -139,6 +140,9 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_str_member_call = extern("py_str_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
+py_str_member_receiver_call = extern("py_str_member_receiver_call", (c_int64, c_ptr, c_ptr), c_ptr)
+py_str_member_takes_receiver = extern("py_str_member_takes_receiver", (c_int64,), c_int64)
+py_func_set_vector_entry = extern("py_func_set_vector_entry", (c_ptr, c_ptr), c_void)
 py_str_member_name = extern("py_str_member_name", (c_int64,), c_ptr)
 py_str_member_signature = extern("py_str_member_signature", (c_int64,), c_ptr)
 py_str_member_is_slot = extern("py_str_member_is_slot", (c_int64,), c_int64)
@@ -148,6 +152,7 @@ py_bytes_member_signature = extern("py_bytes_member_signature", (c_int64,), c_pt
 py_bytes_member_is_slot = extern("py_bytes_member_is_slot", (c_int64,), c_int64)
 py_bytes_member_owned = extern("py_bytes_member_owned", (c_int64, c_int64), c_int64)
 py_bytes_member_binding = extern("py_bytes_member_binding", (c_int64,), c_int64)
+py_str_maketrans_member = extern("py_str_maketrans_member", (c_ptr,), c_ptr)
 py_bytes_maketrans_member = extern("py_bytes_maketrans_member", (c_ptr,), c_ptr)
 py_bytes_fromhex_member = extern("py_bytes_fromhex_member", (c_ptr, c_int64, c_ptr), c_ptr)
 py_number_member_call = extern("py_number_member_call", (c_int64, c_int64, c_ptr, c_ptr), c_ptr)
@@ -157,7 +162,7 @@ py_number_member_is_data = extern("py_number_member_is_data", (c_int64,), c_int6
 py_number_member_owned = extern("py_number_member_owned", (c_int64, c_int64), c_int64)
 py_number_member_is_slot = extern("py_number_member_is_slot", (c_int64,), c_int64)
 py_number_member_is_class = extern("py_number_member_is_class", (c_int64,), c_int64)
-py_number_class_member_call = extern("py_number_class_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
+py_number_class_member_call = extern("py_number_class_member_call", (c_int64, c_int64, c_ptr, c_ptr), c_ptr)
 py_builtin_type_construct = extern("py_builtin_type_construct", (c_int64, c_ptr, c_ptr), c_ptr)
 py_memoryview_member_call = extern("py_memoryview_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_memoryview_member_name = extern("py_memoryview_member_name", (c_int64,), c_ptr)
@@ -516,26 +521,29 @@ def _str_type_install_method(slots, tokens, operation: int) -> int:
 
 
 # The remaining str methods and the str special methods (py_str_accessors,
-# operations 5-65) share one entry. Each function carries its CPython
+# operations 5-66) share one entry. Each function carries its CPython
 # signature, so the native binder applies defaults and keywords before the
 # entry runs. A str subclass keeps the str type object in its MRO and its
 # value in the payload owner (py_str_payload), so the members reach its
 # instances as well.
 _STR_MEMBER_FIRST = 5
-_STR_MEMBER_LAST = 65
+_STR_MEMBER_LAST = 66
+_STR_MEMBER_MAKETRANS = 66
 _STR_TYPE_SIGNATURE = 4
 _STR_TYPE_WRAPPER = 5
 
 
 def _str_type_member_names():
     """Every str method the str type answers for an exact str receiver."""
-    return cstr(' count startswith endswith find __len__ upper lower capitalize swapcase title casefold strip lstrip rstrip split rsplit partition rpartition translate removeprefix removesuffix rjust ljust center zfill expandtabs join replace rfind index rindex encode splitlines isdigit isalpha isspace isalnum isupper islower isascii isidentifier isprintable isnumeric isdecimal istitle format format_map __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __format__ __getnewargs__ ')
+    return cstr(' count startswith endswith find __len__ upper lower capitalize swapcase title casefold strip lstrip rstrip split rsplit partition rpartition translate removeprefix removesuffix rjust ljust center zfill expandtabs join replace rfind index rindex encode splitlines isdigit isalpha isspace isalnum isupper islower isascii isidentifier isprintable isnumeric isdecimal istitle format format_map __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __format__ __getnewargs__ maketrans ')
 
 
 @c_abi_export("pcc_str_member_entry")
 def _str_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # Operation is an immediate tagged integer; read it before any safepoint.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
+    if operation == _STR_MEMBER_MAKETRANS:
+        return py_str_maketrans_member(args)
     receiver = py_tuple_get(args, 0)
     if ptr_is_null(receiver) != 0:
         return null()
@@ -552,6 +560,28 @@ def _str_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         result = py_str_member_call(operation, text, args)
         py_decref(text)
     py_decref(receiver)
+    return result
+
+
+# The vector descriptor {entry(frame), arity} of the members that the str
+# alone can call: map(str.strip, lines) makes no tuple and binds no defaults.
+define_global_i64_array("pcc_str_member_receiver_descriptor", 0, 1)
+
+
+@c_abi_export("pcc_str_member_receiver_entry")
+def _str_member_receiver_entry(frame: c_ptr) -> c_ptr:
+    """pcc_str_member_entry for one argument, from the caller's vector frame:
+    word 0 is the captures tuple and word 1 the receiver."""
+    operation: int = py_int_value_i64(load_ptr(load_ptr(frame, 0), PYTUPLEOBJECT_ITEMS_OFFSET))
+    receiver = load_ptr(frame, C_POINTER_SIZE)
+    text = py_str_payload(receiver)
+    if ptr_is_null(text) != 0:
+        _member_receiver_error(1, cstr("str"), py_str_member_name(operation), receiver)
+        return null()
+    # The receiver keeps its payload; hold it across allocating helpers.
+    py_incref(text)
+    result = py_str_member_receiver_call(operation, text, receiver)
+    py_decref(text)
     return result
 
 
@@ -577,15 +607,32 @@ def _str_type_install_member(slots, tokens, operation: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("string member allocation failed"))
-    if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), name,
-            ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
-        return -1
-    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-    before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
-    py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
-    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-    if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
-        return _special_error(cstr("string member table publication failed"))
+    if py_str_member_takes_receiver(operation) != 0:
+        descriptor = global_addr("pcc_str_member_receiver_descriptor")
+        store_ptr(descriptor, 0, function_addr("pcc_str_member_receiver_entry"))
+        py_func_set_vector_entry(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), descriptor)
+    if operation == _STR_MEMBER_MAKETRANS:
+        # A staticmethod is a namespace entry only.
+        store_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE,
+            py_staticmethod_new(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)))
+        if _special_adopt(slots, tokens, _NUMBER_TYPE_DESCRIPTOR) != 0:
+            return -1
+        if ptr_is_null(load_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE)) != 0:
+            return _special_error(cstr("string member descriptor allocation failed"))
+        if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), name,
+                ptr_add(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE), 0) != 0:
+            return -1
+        _special_drop(slots, tokens, _NUMBER_TYPE_DESCRIPTOR)
+    else:
+        if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), name,
+                ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
+            return -1
+        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+        before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
+        py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
+        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+        if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
+            return _special_error(cstr("string member table publication failed"))
     _special_drop(slots, tokens, _STR_TYPE_FUNCTION)
     _special_drop(slots, tokens, _STR_TYPE_WRAPPER)
     _special_drop(slots, tokens, _STR_TYPE_SIGNATURE)
@@ -800,16 +847,16 @@ def py_bytes_type_new(tag: int) -> c_ptr:
 # that type object in its MRO and its value in the appended payload owner
 # (py_number_payload), so the members reach its instances as well.
 _NUMBER_MEMBER_FIRST = 1
-_NUMBER_MEMBER_LAST = 62
+_NUMBER_MEMBER_LAST = 63
 _NUMBER_TYPE_DESCRIPTOR = 6
 
 
 def _number_type_member_names(tag: int):
     """Every attribute the int (or float) type answers for an exact receiver."""
     if tag == PY_TYPE_COMPLEX:
-        return cstr(' real imag conjugate __add__ __sub__ __mul__ __truediv__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __hash__ __repr__ __getnewargs__ __format__ __complex__ ')
+        return cstr(' real imag conjugate __add__ __sub__ __mul__ __truediv__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __hash__ __repr__ __getnewargs__ __format__ __complex__ from_number ')
     if tag == PY_TYPE_FLOAT:
-        return cstr(' real imag conjugate as_integer_ratio is_integer hex fromhex __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __round__ __format__ __new__ ')
+        return cstr(' real imag conjugate as_integer_ratio is_integer hex fromhex from_number __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __round__ __format__ __new__ ')
     return cstr(' real imag numerator denominator conjugate bit_length bit_count to_bytes from_bytes as_integer_ratio is_integer __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __and__ __or__ __xor__ __lshift__ __rshift__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __invert__ __index__ __round__ __format__ __new__ ')
 
 
@@ -865,7 +912,7 @@ def _number_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     result = null()
     if py_number_member_is_class(operation) != 0:
         # A classmethod: the receiver is the class the descriptor bound.
-        result = py_number_class_member_call(operation, receiver, args)
+        result = py_number_class_member_call(operation, owner, receiver, args)
     elif _number_member_receiver(receiver, owner) == 0:
         # A slot wrapper (int.__add__) "requires" its type; a method
         # descriptor (int.bit_length) "doesn't apply to" another.
@@ -1097,8 +1144,10 @@ def _member_capture_int(captures, index: int) -> int:
 @c_abi_export("py_native_member_is_static")
 def py_native_member_is_static(fn: c_ptr) -> int:
     """Whether the native member ``fn`` (py_native_member_owner) is the
-    function of a staticmethod, bytes.maketrans or bytearray.maketrans."""
-    if ptr_eq(load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_bytes_member_entry")) == 0:
+    function of a staticmethod, the maketrans of str, bytes or bytearray."""
+    entry = load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET)
+    text: int = ptr_eq(entry, function_addr("pcc_str_member_entry"))
+    if text == 0 and ptr_eq(entry, function_addr("pcc_bytes_member_entry")) == 0:
         return 0
     operation: int = 0
     pcc_py_gc_minor_graph_lock()
@@ -1107,6 +1156,8 @@ def py_native_member_is_static(fn: c_ptr) -> int:
         inner = pcc_gc_resolve_root_slot_unlocked(ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET), 0)
         operation = _member_capture_int(inner, 0)
     pcc_py_gc_minor_graph_unlock()
+    if text != 0:
+        return 1 if operation == _STR_MEMBER_MAKETRANS else 0
     return 1 if operation > 0 and py_bytes_member_binding(operation) == 2 else 0
 
 

@@ -6,7 +6,6 @@ import os
 import sys
 from typing import Optional
 
-from pcc.package.environment import package_site_roots
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, ClassType, Compare, Continue, Delete, DictExpr, DictType, DynType, ExceptHandler, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, FuncType, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Nonlocal, NoneLit, NoneType, Pass, Raise, Return, Slice, SourceSpan, Stmt, StrLit, StrType, Subscript, Try, TupleExpr, TupleType, Type, UnaryOp, ValueClassType, While, With
@@ -18,6 +17,8 @@ from pcc.frontends.python.codegen.layer1_support import (
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
 from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
+from pcc.frontends.python.module_inputs import ProgramNames, note_unrecorded_input, provides_module
+from pcc.frontends.python.pipeline_packages import resolve_pcc_native_extension_path
 from pcc.frontends.python.pipeline_import_policy import (
     PCC_OWNED_COMPONENT_IMPORT_PREFIXES,
     native_builtin_import_from_owns,
@@ -26,6 +27,7 @@ from pcc.frontends.python.pipeline_import_policy import (
 
 _Name = Name
 _CSTR = ir.IntType(8).as_pointer()
+_I64 = ir.IntType(64)
 
 
 def uses_static_sys_import(host, module_name, alias) -> bool:
@@ -36,7 +38,7 @@ def uses_static_sys_import(host, module_name, alias) -> bool:
     that slot so it reads the replacement instead.
     """
     return (module_name == "sys"
-            and not host._compile_time_import_name_is_assigned(alias or module_name))
+            and not host._imported_module_name_is_rebound(alias or module_name))
 
 
 def _program_leaves_out_compiler_module(host, module_name) -> bool:
@@ -74,6 +76,7 @@ def _compiler_module_source_path(module_name) -> str:
         _pcc_package_dir_candidates,
     )
 
+    note_unrecorded_input(module_name)
     relative = module_name[len("pcc"):].replace(".", "/")
     for package_dir in _pcc_package_dir_candidates():
         if os.path.basename(package_dir) != "pcc":
@@ -110,6 +113,7 @@ def _pcc_tree_lacks_module(host, module_name) -> bool:
         _pcc_package_dir_candidates,
     )
 
+    note_unrecorded_input(module_name)
     relative = module_name[len("pcc"):].replace(".", "/")
     located = False
     for package_dir in _pcc_package_dir_candidates():
@@ -196,7 +200,7 @@ def _emit_unprovided_import_from_error(host, module_name, names, span) -> None:
                 "ImportError",
                 "cannot import name " + repr(attr_name) + " from " + repr(module_name),
                 span,
-                module_name=module_name,
+                about=module_name,
             )
             return
     host._emit_unprovided_import_error(module_name, span)
@@ -210,13 +214,14 @@ def _program_has_module(host, module_name) -> bool:
             or owned_base_module(module_name)
             or host._resolve_pcc_native_extension_path(module_name) is not None):
         return True
-    below = module_name + "."
-    if (host.ast_module.name or "").startswith(below):
+    if (host.ast_module.name or "").startswith(module_name + "."):
         return True
     for modules in (host._program_module_names, getattr(host, "_sibling_module_inits", ())):
-        for name in modules or ():
-            if name == module_name or name.startswith(below):
+        if isinstance(modules, ProgramNames):
+            if modules.provides(module_name):
                 return True
+        elif provides_module(modules or (), module_name):
+            return True
     return False
 
 
@@ -274,7 +279,7 @@ def _import_from_error_block(host, module_root, module_name, attr_name, cleanup)
 
 def _emit_owned_import_roots(
     host, runtime_name, arguments, *, local_name=None, names=(), span=None,
-    from_module=None,
+    from_module=None, publish_as=None,
 ):
     """Own a NEW module through imports, member lookups and publication.
 
@@ -282,6 +287,7 @@ def _emit_owned_import_roots(
     receiver remains rooted through callbacks, and every error edge retires
     exactly the owners acquired before that edge.
     """
+    linked = getattr(host, "_sibling_module_inits", ())
     module_root = host._new_slot_call_root("import.module")
     previous = host._current_try_err_block()
     target = previous if previous is not None else host._ensure_fn_err_exit()
@@ -295,6 +301,14 @@ def _emit_owned_import_roots(
         )
         if local_name is not None:
             _bind_owned_import_root(host, local_name, module_root, span)
+        if publish_as is not None:
+            status = host._slot_call_runtime_call(
+                "py_module_attr_set", (module_root,),
+                suffix_args=(host._pooled_cstr_ptr(host.ast_module.name or "__main__", ".import.static.module"),
+                             host._attr_name_ptr(publish_as)),
+                argument_order=(1, 2, 0), span=span,
+            )
+            host._slot_call_check_status(status, "static import publication")
         for attr_name, as_name in names:
             if attr_name == "*":
                 destination = host._pooled_cstr_ptr(
@@ -313,8 +327,10 @@ def _emit_owned_import_roots(
                     host, module_root, from_module, attr_name, host._try_err_block,
                 )
             host._cpy_operand_cleanup_block = host._try_err_block
+            # The import system may find a submodule of that name.
             host._slot_call_runtime_call(
-                "py_obj_getattr", (module_root,), result_slot=value_root,
+                "py_import_member" if from_module is not None and "_imp" in linked else "py_obj_getattr",
+                (module_root,), result_slot=value_root,
                 suffix_args=(host._attr_name_ptr(attr_name),), span=span,
             )
             _bind_owned_import_root(host, as_name or attr_name, value_root, span)
@@ -532,11 +548,7 @@ class ImportLoweringMixin:
             "os",
             "time",
             "string",
-            "platform",
-            "subprocess",
-            "tempfile",
             "fileinput",
-            "shutil",
             "shlex",
             "math",
             "codecs",
@@ -784,48 +796,8 @@ class ImportLoweringMixin:
         # expression consumer must eventually release it.
         return self._mark_owned_cpy_value(mod_val)
 
-    def _native_extension_name_uses_cpython_abi(self, path: str) -> bool:
-        lower = os.path.basename(path).lower()
-        if ".cpython-" in lower or "-cpython-" in lower or "_cpython-" in lower:
-            return True
-        if ".abi3" in lower or "-abi3" in lower or "_abi3" in lower:
-            return True
-        first_cp = lower.find("-cp")
-        return first_cp >= 0 and lower.find("-cp", first_cp + 3) >= 0
-
     def _resolve_pcc_native_extension_path(self, module_name: str) -> Optional[str]:
-        rel = module_name.replace(".", os.sep)
-        suffixes = (".so", ".dylib", ".pyd", ".dll")
-        for site_root in package_site_roots():
-            if not site_root:
-                continue
-            base = os.path.join(site_root, rel)
-            for suffix in suffixes:
-                candidate = base + suffix
-                if os.path.isfile(
-                    candidate
-                ) and not self._native_extension_name_uses_cpython_abi(candidate):
-                    return os.path.abspath(candidate)
-            parent = os.path.dirname(base)
-            leaf = os.path.basename(base)
-            if not parent or not os.path.isdir(parent):
-                continue
-            try:
-                names = sorted(os.listdir(parent))
-            except OSError:
-                names = []
-            for name in names:
-                full = os.path.join(parent, name)
-                if not os.path.isfile(full):
-                    continue
-                if not name.startswith(leaf + "."):
-                    continue
-                if not name.lower().endswith(suffixes):
-                    continue
-                if self._native_extension_name_uses_cpython_abi(name):
-                    continue
-                return os.path.abspath(full)
-        return None
+        return resolve_pcc_native_extension_path(module_name)
 
     def _publish_module_scope_import_binding(
         self,
@@ -928,12 +900,14 @@ class ImportLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_compiled_module_ensure_initialized(self, module_name: str) -> None:
-        """Run a compiled sibling's guarded top-level initializer on import."""
+    def _emit_compiled_module_ensure_initialized(self, module_name: str, publish_as: Optional[str] = None) -> None:
+        """Run a compiled sibling's guarded top-level initializer on import.
+        ``publish_as`` is the name that the current module's namespace gets
+        for it, where compiled code reads the static alias."""
         mod_ptr = self._ptr_to_cstr(
             self._cstr_global(module_name, f".pcc.compiled.ensure.{module_name}")
         )
-        _emit_owned_import_roots(self, "py_compiled_module_import_by_name", (mod_ptr,))
+        _emit_owned_import_roots(self, "py_compiled_module_import_by_name", (mod_ptr,), publish_as=publish_as)
 
     def _emit_ir_scaffold_provider_init(self, import_module, names) -> None:
         """Run the IR provider's top-level init for an elided scaffold import.
@@ -1065,8 +1039,63 @@ class ImportLoweringMixin:
                 continue
             self._emit_compiled_module_import_from(module_name, [(attr_name, as_name)])
 
+    def _import_statement_arguments(self, module_name, names, level):
+        """The arguments ``importer, name, fromlist, level`` of
+        py_import_replaced and py_import_unlinked."""
+        fromlist = ir.Constant(_CSTR, None)
+        if names:
+            fromlist = self._pooled_cstr_ptr("\n".join([name for name, _alias in names]), ".import.fromlist")
+        if self.current_func_def is None:
+            level += 256
+        return (
+            self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".import.importer"),
+            self._pooled_cstr_ptr(module_name, ".import.name"),
+            fromlist,
+            ir.Constant(_I64, level),
+        )
+
+    def _emit_replaced_import(self, module_name, absolute, names, level, span) -> None:
+        """Call a replaced ``builtins.__import__`` for an import statement of
+        a module of the program. What it returns does not matter: the names of
+        such a module are bound by the compiler."""
+        linked = getattr(self, "_sibling_module_inits", ())
+        if ("builtins" not in linked or getattr(self, "_runtime_port_module", False)
+                or getattr(self, "_freestanding_module", False)):
+            return
+        if absolute.startswith("_pcc_"):  # how pcc compiles a language feature: no import in CPython
+            return
+        module = "os" if absolute == "os.path" else absolute
+        if module not in linked and self._resolve_pcc_native_extension_path(module) is None:
+            return
+        _emit_owned_import_roots(
+            self, "py_import_replaced", self._import_statement_arguments(module_name, names, level), span=span,
+        )
+
+    def _emit_run_time_import(self, module_name, as_name, span) -> None:
+        """``import module_name`` for a module that only the running program
+        may find (_import_resolves_at_run_time)."""
+        importer, name, fromlist, level = self._import_statement_arguments(module_name, (), 0)
+        form = 1 if as_name is not None and "." in module_name else 0
+        _emit_owned_import_roots(
+            self, "py_import_unlinked", (importer, name, name, fromlist, level, ir.Constant(_I64, form)),
+            local_name=as_name or module_name.split(".")[0], span=span,
+        )
+
+    def _emit_run_time_import_from(self, stmt, absolute, names) -> None:
+        importer, name, fromlist, level = self._import_statement_arguments(
+            _import_from_module_or_empty(stmt), names, _import_from_level_or_zero(stmt),
+        )
+        _emit_owned_import_roots(
+            self, "py_import_unlinked",
+            (importer, name, self._pooled_cstr_ptr(absolute, ".import.name"), fromlist, level,
+             ir.Constant(_I64, 2)),
+            names=names, span=stmt.span, from_module=absolute,
+        )
+
     def _emit_import(self, stmt: Import) -> None:
-        self._emit_import_unchecked(stmt)
+        for binding in stmt.names:
+            self._emit_replaced_import(binding[0], binding[0], (), 0, stmt.span)
+            self._emit_import_unchecked(Import(stmt.span, (binding,)))
         for module_name, alias in stmt.names:
             mark_local_bound(self, alias or module_name.split(".", 1)[0])
 
@@ -1126,6 +1155,9 @@ class ImportLoweringMixin:
                 # 'os.path'``.  ``pcc/frontends/c/ply/yacc.py`` is the site that blocked
                 # pcc1 from compiling C.
                 if _pcc_tree_lacks_module(self, mod_name):
+                    if self._import_resolves_at_run_time(mod_name):
+                        self._emit_run_time_import(mod_name, as_name, stmt.span)
+                        continue
                     self._emit_unprovided_import_error(mod_name, stmt.span)
                     return
                 builtin_module = mod_name.split(".")[0]
@@ -1136,7 +1168,7 @@ class ImportLoweringMixin:
                     and not self._imports_own_native_builtin(mod_name)
                 ):
                     if self.current_func_def is None and uses_static_sys_import(self, mod_name, as_name):
-                        self._emit_compiled_module_ensure_initialized(mod_name)
+                        self._emit_compiled_module_ensure_initialized(mod_name, as_name or mod_name)
                     else:
                         self._emit_compiled_module_import(mod_name, as_name or mod_name)
                 self._register_native_builtin_module_alias(
@@ -1186,6 +1218,9 @@ class ImportLoweringMixin:
                 continue
             if self._library_import_links_at_run_time(mod_name):
                 self._emit_library_link_time_import(mod_name, as_name)
+                continue
+            if self._import_resolves_at_run_time(mod_name):
+                self._emit_run_time_import(mod_name, as_name, stmt.span)
                 continue
             self._emit_unprovided_import_error(mod_name, stmt.span)
             return
@@ -1302,6 +1337,11 @@ class ImportLoweringMixin:
         return None
 
     def _emit_import_from(self, stmt: ImportFrom) -> None:
+        if stmt.names:
+            self._emit_replaced_import(
+                _import_from_module_or_empty(stmt), self._resolve_relative_import(stmt), stmt.names,
+                _import_from_level_or_zero(stmt), stmt.span,
+            )
         self._emit_import_from_unchecked(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name != "*":
@@ -1314,7 +1354,6 @@ class ImportLoweringMixin:
         case the names are compile-time markers and we register each
         one in a per-module registry without emitting any runtime IR."""
         import_module = _import_from_module_or_empty(stmt)
-        raw_import_module = import_module
         if self._is_extern_scaffold_import_module(import_module):
             self._register_extern_scaffold_imports(stmt)
             self._emit_ir_scaffold_provider_init(import_module, stmt.names)
@@ -1515,26 +1554,6 @@ class ImportLoweringMixin:
             if not remaining_names:
                 return
             stmt_names = remaining_names
-            if (
-                _import_from_level_or_zero(stmt) > 0
-                and raw_import_module == ""
-                and self._native_export_module_in_program(import_module)
-            ):
-                exports = native_table.get(import_module, {})
-                for attr_name, _as_name in stmt_names:
-                    if attr_name == "*":
-                        continue
-                    if attr_name in exports:
-                        continue
-                    self._emit_builtin_exception_and_branch(
-                        "ImportError",
-                        "cannot import name "
-                        + repr(attr_name)
-                        + " from "
-                        + repr(import_module),
-                        stmt.span,
-                    )
-                    return
             if self._has_native_import_from_targets(
                 stmt,
                 import_module,
@@ -1582,6 +1601,9 @@ class ImportLoweringMixin:
         if import_module == "sys" and not _import_from_level_or_zero(stmt):
             self._emit_native_sys_import_from(stmt, stmt_names)
             return
+        if self._import_resolves_at_run_time(import_module):
+            self._emit_run_time_import_from(stmt, import_module, stmt_names)
+            return
         _emit_unprovided_import_from_error(self, import_module, stmt_names, stmt.span)
 
     def _emit_native_sys_import_from(self, stmt, names) -> None:
@@ -1602,6 +1624,13 @@ class ImportLoweringMixin:
                 projection = ("source", override)
             elif attr_name != "*":
                 projection = self._native_sys_attribute_projection(attr_name)
+            if projection is None and attr_name != "*" and "sys" in getattr(self, "_sibling_module_inits", ()):
+                # sys.__getattr__ has the names of _sys_tools.
+                _emit_owned_import_roots(
+                    self, "py_compiled_module_import_by_name", (self._pooled_cstr_ptr("sys", ".import.sys"),),
+                    names=((attr_name, as_name),), span=stmt.span, from_module="sys",
+                )
+                continue
             if projection is None:
                 previous = self._current_try_err_block()
                 target = previous if previous is not None else self._ensure_fn_err_exit()

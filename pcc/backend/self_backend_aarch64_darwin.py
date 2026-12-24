@@ -89,9 +89,11 @@ from .self_backend_aarch64_darwin_symbols import (
 from .self_backend_aarch64_darwin_prologue import (
     emit_function_prologue as _prologue_emit_function_prologue,
 )
+from .self_backend_call_flags import CALL_FLAG_INDIRECT
 from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block,
     plan_aarch64_tail_calls,
+    require_planned_tail_calls,
 )
 from .self_backend_aarch64_frame import compact_aarch64_frame, try_remap_owned_stack_map_plan
 from .self_backend_aarch64_darwin_regalloc import (
@@ -1542,6 +1544,7 @@ def _emit_prepared_aarch64_darwin_lines_active(
             # consumer and discards any plan whose stack fallback was reused.
             _emit_trace("func begin " + str(func.name))
             plan_aarch64_tail_calls(func, stack_map_plans[func.name], enabled=optimize)
+            require_planned_tail_calls(func)
             if func.aarch64_tail_call_ids:
                 previous_plan = stack_map_plans[func.name]
                 if phase_timing is not None:
@@ -4028,7 +4031,8 @@ def _emit_indexed_terminator_core(
         if tail_call_id >= 0:
             tail_header: CompilerInt4 = kernel.call_header(tail_call_id)
             return _terms_emit_tail_epilogue(
-                func, asm_symbol_prevalidated(kernel.call_texts[tail_header.second], _MODULE_SYMBOLS),
+                func, None if tail_header.third & CALL_FLAG_INDIRECT
+                else asm_symbol_prevalidated(kernel.call_texts[tail_header.second], _MODULE_SYMBOLS),
             )
     if kind_id == PARSED_INSTRUCTION_KIND_RET:
         return _rets_emit_return_terminator_indexed(

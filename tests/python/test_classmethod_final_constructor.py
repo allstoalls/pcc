@@ -1,12 +1,11 @@
-"""``cls(...)`` constructs the lexical class when nothing can subclass it.
+"""``cls(...)`` and ``x.__class__(...)`` construct the receiver's class.
 
-A classmethod's ``cls`` is the receiver's runtime class, so construction
-normally goes through the runtime callable binder (an argument tuple, a
-keyword dict and ``py_obj_call_slots``). When the closed-world class graph
-has no subclass of the owner, ``cls`` can only be the owner itself and the
-call is an ordinary constructor call. ``Instruction.from_text`` in the IR
-mutator spent a fifth of a pcc1 pass phase in that binder. A compile with
-no closed world (one module, no export graph) keeps the runtime binder.
+That class is most often the lexical one, which then takes the ordinary
+constructor call: ``Instruction.from_text`` in the IR mutator spent a fifth of
+a pcc1 pass phase in the runtime callable binder (an argument tuple, a keyword
+dict and ``py_obj_call_slots``). It can also be a subclass that no export table
+shows, declared in a function or made by ``type()``: the compiler compares the
+class at run time and leaves every other class to the binder.
 """
 
 import os
@@ -29,6 +28,9 @@ SHAPES = '''class Final:
     @classmethod
     def parse(cls, text):
         return cls(text=text, size=len(text))
+
+    def again(self):
+        return self.__class__(self.text, size=self.size)
 
 
 class Base:
@@ -53,6 +55,26 @@ def main():
     child = Child.make(4)
     assert type(child) is Child and child.value == 4
     assert type(Base.make(5)) is Base
+    made = type("Made", (Final,), {})
+    parsed = made.parse("abcd")
+    assert type(parsed) is made and parsed.size == 4
+    assert type(parsed.again()) is made and parsed.again().text == "abcd"
+
+    class Local(Final):
+        def __init__(self, text, size=0):
+            super().__init__(text + "!", size)
+
+    local = Local.parse("ab")
+    assert type(local) is Local and (local.text, local.size) == ("ab!", 2)
+    assert type(local.again()) is Local and local.again().text == "ab!!"
+    assert type(Local("x").parse("yz")) is Local
+    assert type(item.again()) is Final and item.again().size == 3
+    try:
+        Final.parse(None)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("len(None)")
     print("CLASSMETHOD_FINAL_OK")
 
 
@@ -86,23 +108,17 @@ def _shapes_ir(tmp_path, closed_world):
     return str(codegen.generate(typed))
 
 
-def test_final_class_constructs_directly_and_subclassed_class_binds_at_runtime(tmp_path, monkeypatch):
+@pytest.mark.parametrize("closed_world", [True, False])
+def test_the_lexical_class_constructs_directly_and_any_other_binds_at_runtime(
+        tmp_path, monkeypatch, closed_world):
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    text = _shapes_ir(tmp_path, closed_world=True)
-    parse = _function_body(text, "Final_parse")
-    assert "ctor.unpack" not in parse
-    assert not re.search(r"@py_obj_call_slots\(", parse)
-    # Child, in the other module, derives from Base.
-    make = _function_body(text, "Base_make")
-    assert "ctor.unpack.call" in make
-    assert re.search(r"@py_obj_call_slots\(", make)
-
-
-def test_without_an_export_graph_every_classmethod_binds_at_runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    text = _shapes_ir(tmp_path, closed_world=False)
-    for suffix in ("Final_parse", "Base_make"):
-        assert "ctor.unpack.call" in _function_body(text, suffix)
+    text = _shapes_ir(tmp_path, closed_world)
+    for suffix in ("Final_parse", "Final_again", "Base_make"):
+        body = _function_body(text, suffix)
+        assert re.search(r"icmp eq ptr %ctor\.checked\.receiver\S*, %ctor\.checked\.own", body), suffix
+        owner = suffix.partition("_")[0]
+        assert len(re.findall(r"call [^\n]*@user_\w*" + owner + r"___init__\(", body)) == 1, suffix
+        assert len(re.findall(r"@py_obj_(?:vector)?call\w*\(", body)) == 1, suffix
 
 
 @pytest.mark.integration

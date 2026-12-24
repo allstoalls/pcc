@@ -45,7 +45,6 @@ def test_identity_reuse_preserves_distinct_equal_types_and_key_order(monkeypatch
     assert result == {
         "types": (type_infer.encode_type(first),),
         "keys": (("first", 0), ("alias", 0), ("equal", 0)),
-        "dependencies": (),
     }
     assert len(calls) == 2
     assert calls[0] is first and calls[1] is equal

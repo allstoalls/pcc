@@ -8,9 +8,9 @@ from pcc.proof.collector_batch import inside_array, length, next_size, past_arra
 from pcc.proof.collector_clear import Pays, drop, drop_append, joined, pays_first, pays_rest
 from pcc.proof.collector_disposal_source import collect_free_loop1
 from pcc.proof.collector_ground import first_or, last_or
-from pcc.proof.collector_hold import both_false, left_false
 from pcc.proof.collector_refinement import (
-    branch, differ, look, missed, otherwise, reads_count, reads_flags, reads_ptr, step, stores_count, true_is_false,
+    and_left_false, both_false, branch, differ, look, missed, otherwise, reads_count, reads_flags, reads_ptr, step, stores_count,
+    true_is_false,
 )
 from pcc.proof.collector_select import unmarked
 from pcc.proof.collector_worklist import beside, usable, usable_present, usable_same, usable_takes
@@ -485,7 +485,7 @@ def sweeps_left(
                 )),
                 lambda j: lambda e: trans(under_bag(j)(rises(j, n, e)), put_other(
                     m, y.bag, top + n * 8, Link(At(u, 0)), y.bag, top + j * 8,
-                    left_false(top + j * 8 == top + n * 8, y.bag == y.bag, spot_apart(top, j, n, below_not(j, n, e))),
+                    and_left_false(top + j * 8 == top + n * 8, y.bag == y.bag, spot_apart(top, j, n, below_not(j, n, e))),
                 )),
                 freed, NamedNext(trans(under_bag(n)(linear()), put_same(m, y.bag, top + n * 8, Link(At(u, 0)))), held),
             )
@@ -502,7 +502,7 @@ def sweeps_freed(
             return Sweeps(
                 after, ended, standing,
                 lambda j: lambda e: trans(under_desk(j)(rises(j, c, e)), aside(y.desk)(start + j * 8)(no_desk)(
-                    left_false(start + j * 8 == start + c * 8, y.desk == y.desk, spot_apart(start, j, c, below_not(j, c, e)))
+                    and_left_false(start + j * 8 == start + c * 8, y.desk == y.desk, spot_apart(start, j, c, below_not(j, c, e)))
                 )),
                 lambda j: lambda e: trans(under_bag(j)(e), aside(y.bag)(top + j * 8)(no_bag)(
                     and_no(top + j * 8 == start + c * 8, y.bag == y.desk, apart)
@@ -613,7 +613,7 @@ def entry_words(
                     y, off, off, counts, m, y.s.k.node(u), 0, Link(At(u, 0)), standing, object_only(y, off, y.s.k.node(u), objects, node),
                     both_false(
                         y.s.thing(y.s.k.node(u)) and 0 == 0, y.s.k.node(u) == y.desk or y.s.k.node(u) == y.bag,
-                        left_false(y.s.thing(y.s.k.node(u)), 0 == 0, node), away,
+                        and_left_false(y.s.thing(y.s.k.node(u)), 0 == 0, node), away,
                     ), owner,
                 )),
                 Both(
@@ -621,7 +621,7 @@ def entry_words(
                         y, off, off, counts, m, y.s.k.node(u), 16, State(g(u)), standing, object_only(y, off, y.s.k.node(u), objects, node),
                         both_false(
                             y.s.thing(y.s.k.node(u)) and 16 == 0, y.s.k.node(u) == y.desk or y.s.k.node(u) == y.bag,
-                            left_false(y.s.thing(y.s.k.node(u)), 16 == 0, node), away,
+                            and_left_false(y.s.thing(y.s.k.node(u)), 16 == 0, node), away,
                         ), state,
                     ),
                     firm(
@@ -747,7 +747,7 @@ def frees_batch(
                         spare + suc(length(rest)), y.s.w, m, x, i, total, At(y.desk, start), nonneg(c), At(y.bag, top), nonneg(n),
                         reads_ptr(m, At(x, 0), 0, Null(), firm(
                             y, off, off, counts, m, x, 0, Link(Null()), standing, object_only(y, off, x, objects, node), both_false(
-                                y.s.thing(x) and 0 == 0, x == y.desk or x == y.bag, left_false(y.s.thing(x), 0 == 0, node), away
+                                y.s.thing(x) and 0 == 0, x == y.desk or x == y.bag, and_left_false(y.s.thing(x), 0 == 0, node), away
                             ), empty,
                         )),
                     ),
@@ -804,7 +804,7 @@ def frees_batch(
                                     ), upper(j)(e)),
                                     lambda j: lambda e: trans(put_other(
                                         m, y.bag, top + n * 8, Link(At(u, 0)), y.bag, top + j * 8,
-                                        left_false(top + j * 8 == top + n * 8, y.bag == y.bag, spot_apart(top, j, n, above_not(n, j, e))),
+                                        and_left_false(top + j * 8 == top + n * 8, y.bag == y.bag, spot_apart(top, j, n, above_not(n, j, e))),
                                     ), bag_upper(j)(weaker(n, j, e))),
                                     objects, classes, room, space, no_desk, no_bag, apart, more, pays, next_size(i, total, length(rest), size),
                                     raised_low(i, c, low), both_up(i, n, bag_low),
@@ -872,7 +872,7 @@ def frees_batch(
                                     frees_batch(
                                         y, start, top, g, joins(off, u), end, drop(lambda v: every(v), counts, own), after, suc(i), total, suc(c),
                                         n, rest, later, left, others, spare, last,
-                                        lambda j: lambda e: trans(aside(y.desk)(start + j * 8)(no_desk)(left_false(
+                                        lambda j: lambda e: trans(aside(y.desk)(start + j * 8)(no_desk)(and_left_false(
                                             start + j * 8 == start + c * 8, y.desk == y.desk, spot_apart(start, j, c, above_not(c, j, e))
                                         )), upper(j)(weaker(c, j, e))),
                                         lambda j: lambda e: trans(aside(y.bag)(top + j * 8)(no_bag)(and_no(

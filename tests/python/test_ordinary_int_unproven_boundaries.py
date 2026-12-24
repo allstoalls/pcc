@@ -64,7 +64,6 @@ def test_external_callers_invalidate_module_local_integer_abi_proof(tmp_path):
 
 def test_eight_module_export_shards_preserve_provider_and_caller_abi(tmp_path, monkeypatch):
     from pcc.frontends.python import pipeline
-    from pcc.frontends.python.type_infer import build_unique_external_class_preload_index
 
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     for name in ("PCC_DIRECT_INDEXED_KERNEL_EMIT", "PCC_DIRECT_INDEXED_KERNEL_CAPTURE",
@@ -110,7 +109,6 @@ def test_eight_module_export_shards_preserve_provider_and_caller_abi(tmp_path, m
     wire = tmp_path / "exports.indexed"
     pipeline._write_native_exports_wire(
         str(wire), exports, {}, module_dependencies=dependencies,
-        unique_class_preload_index=build_unique_external_class_preload_index(exports),
     )
     for index in (8, 0):
         selected, _derived, _preload, indexed = pipeline._read_native_exports_wire_for_module(

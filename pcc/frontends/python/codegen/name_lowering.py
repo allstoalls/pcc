@@ -39,6 +39,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
+from pcc.frontends.python.codegen.code_descriptors import main_module_runs_by_name
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.cpy_import_state import live_import_name_slot
@@ -158,7 +159,7 @@ def check_class_bound(host, expr) -> None:
         host.builder.icmp_unsigned("==", current, ir.Constant(current.type, None)), unbound, bound)
     host.builder.position_at_end(unbound)
     host._emit_builtin_exception_and_branch(
-        "NameError", "name '" + expr.ident + "' is not defined", expr.span)
+        "NameError", "name '" + expr.ident + "' is not defined", expr.span, about=expr.ident)
     host.builder.position_at_end(bound)
 
 
@@ -816,6 +817,7 @@ class NameLoweringMixin:
             "NameError",
             "name '" + expr.ident + "' is not defined",
             getattr(expr, "span", None),
+            about=expr.ident,
         )
         self.builder.position_at_end(ok_bb)
 
@@ -964,7 +966,16 @@ class NameLoweringMixin:
             # own module name so ``if __name__ == "__main__":`` blocks
             # stay dead in them (they are only entry-skipped via
             # _skip_program_main, not omitted from codegen).
+            if (expr.ident in ("__name__", "__file__", "__package__", "__path__")
+                    and expr.ident in self._module_globals):
+                # The module binds the name again (``__name__ = "datetime"``).
+                return self._emit_owned_module_name_lookup(expr, builtin_fallback=False)
             if expr.ident == "__name__":
+                if main_module_runs_by_name(self):
+                    value = self.builder.call(self.runtime["py_main_module_name"], [], name=self._fresh("module.name"))
+                    self._note_owned_object_value(value)
+                    self._emit_post_call_err_check(expr.span)
+                    return value
                 if self._skip_program_main and self.ast_module.name:
                     return self._emit_str_literal(self.ast_module.name)
                 return self._emit_str_literal("__main__")
@@ -987,9 +998,16 @@ class NameLoweringMixin:
                         (self.ast_module.name or "pcc_py_module") + ".py"
                     )
                 return self._emit_str_literal(source_filename)
+            if expr.ident in ("__package__", "__spec__") and not self._skip_program_main:
+                return self._emit_none_literal()
+            if expr.ident in ("__spec__", "__loader__"):
+                return self._emit_owned_namespace_runtime_value(
+                    "py_module_import_attribute",
+                    (self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".import.importer"),
+                     self._attr_name_ptr(expr.ident)),
+                    expr,
+                )
             if expr.ident == "__package__":
-                if not self._skip_program_main:
-                    return self._emit_str_literal("")
                 module_name = self.ast_module.name or ""
                 source_filename = getattr(self, "_module_source_path", "") or ""
                 if source_filename == "":
@@ -1055,8 +1073,6 @@ class NameLoweringMixin:
                 return self._emit_abc_value(builtin_value, expr)
             if builtin_value in ("typing.Generic", "typing.Protocol", "typing.TypeVar"):
                 return self._emit_typing_runtime_value(builtin_value, expr)
-            if builtin_value == "tempfile.TemporaryDirectory":
-                return self._emit_owned_namespace_runtime_value("py_tempdir_type", (), expr)
             if builtin_value in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
                 provider = {"os.fdopen": "py_file_fdopen_function", "os.open": "py_os_open_function",
                             "os.close": "py_os_close_function", "os.mkdir": "py_os_mkdir_function",
@@ -1066,10 +1082,6 @@ class NameLoweringMixin:
                 flag = native_os_descriptor_constant(builtin_value[3:], self._target_sys_platform_text(), self._target_machine_text())
                 if flag is not None:
                     return self._emit_native_module_constant({"value_kind": "int", "value": flag})
-            if builtin_value == "tempfile.mkdtemp":
-                return self._emit_owned_namespace_runtime_value("py_tempfile_mkdtemp_function", (), expr)
-            if builtin_value == "tempfile.NamedTemporaryFile":
-                return self._emit_owned_namespace_runtime_value("py_namedtempfile_function", (), expr)
             if builtin_value == "os.name":
                 return self._emit_str_literal("nt" if self._target_sys_platform_text() == "win32" else "posix")
             if builtin_value == "os.sep":
@@ -1155,6 +1167,9 @@ class NameLoweringMixin:
             if star_val is not None:
                 self._note_owned_object_value(star_val)
                 return star_val
+            if expr.ident in self.functions and expr.ident in self._star_function_names:
+                # The object of the module that a star import took it from.
+                return self._emit_owned_module_name_lookup(expr)
             if (expr.ident in self.functions
                     and self._module_def_binds_decorated_value(expr.ident)):
                 # The decorators' result, as the definition bound it.

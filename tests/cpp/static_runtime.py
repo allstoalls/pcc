@@ -19,10 +19,24 @@ __attribute__((weak)) void *malloc(unsigned long size) {
 }
 __attribute__((weak)) void free(void *p) { (void)p; }
 __attribute__((weak)) void abort(void) { __builtin_trap(); }
+__attribute__((weak)) int sched_yield(void) { return 0; }
+__attribute__((weak)) int usleep(unsigned time) { (void)time; return 0; }
+__attribute__((weak)) int atexit(void (*f)(void)) { (void)f; return 0; }
 __attribute__((weak)) int strcmp(const char *a, const char *b) {
     while (*a && *a == *b) { ++a; ++b; }
     return (unsigned char)*a - (unsigned char)*b;
 }
+"""
+
+# The copies that the headers of the library make.
+MEMORY = """
+__attribute__((weak)) void *memmove(void *to, const void *from, unsigned long size) {
+    unsigned char *t = to; const unsigned char *f = from;
+    if (t < f) while (size) { *t = *f; ++t; ++f; --size; }
+    else while (size) { --size; t[size] = f[size]; }
+    return to;
+}
+__attribute__((weak)) void *memcpy(void *to, const void *from, unsigned long size) { return memmove(to, from, size); }
 """
 
 # The kernel leaves argc, argv, the environment and the auxiliary vector on the
@@ -70,6 +84,17 @@ def exception_objects(target):
 
 
 @functools.lru_cache(maxsize=None)
+def _memory_object(target):
+    return _compiled("cpp_test_memory.c", MEMORY, target)
+
+
+def memory_objects(target, ir_texts):
+    """The functions that copy memory, if a unit only declares them."""
+    lines = [line for ir_text in ir_texts for line in ir_text.splitlines() if line.startswith("declare ")]
+    return [_memory_object(target)] if any("@memcpy" in line or "@memmove" in line for line in lines) else []
+
+
+@functools.lru_cache(maxsize=None)
 def thread_storage_object(target):
     storage = X86_64_STORAGE if target.startswith("x86_64") else AARCH64_STORAGE
     return _compiled("cpp_test_thread_storage.c", THREAD_STORAGE.replace("STORAGE", storage), target)
@@ -77,7 +102,7 @@ def thread_storage_object(target):
 
 def runtime_objects(target, ir_texts):
     """The object files to link after those of the units."""
-    needed = any("@__pcc_cxx_" in ir_text or "@_ZSt7nothrow" in ir_text for ir_text in ir_texts)
+    needed = any("@__pcc_cxx_" in ir_text or "@_ZSt7nothrow" in ir_text or "@__cxa_guard_" in ir_text for ir_text in ir_texts)
     objects = list(exception_objects(target)) if needed else []
     if needed or any("thread_local" in ir_text for ir_text in ir_texts):
         objects.append(thread_storage_object(target))

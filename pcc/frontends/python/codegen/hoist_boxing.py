@@ -20,6 +20,7 @@ from pcc.frontends.python.py_ast import (
     Global,
     Nonlocal,
     DynType,
+    Expr,
     ExprStmt,
     For,
     FuncDef,
@@ -77,6 +78,48 @@ def local_method_capture_key(class_name, fd):
         return (class_name, fd.name, 0, 0)
     return (class_name, fd.name, span.line, span.col)
 
+
+def captured_cells(fd, names) -> tuple:
+    """Those of ``names``, variables that ``fd`` captures, that are cells: the
+    others are captured by value."""
+    found: list = []
+    _find_captured_cells(fd.body, tuple(names), found)
+    return tuple(name for name in names if name_in(found, name) or name == "__class__")
+
+
+def _find_captured_cells(node, names, found) -> None:
+    if not names or node is None or _is_scalar(node):
+        return
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            _find_captured_cells(item, names, found)
+        return
+    if isinstance(node, Nonlocal):
+        for name in node.names:
+            if name_in(names, name):
+                append_name_once(found, name)
+        return
+    if isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident == CELL_READ:
+        cell = node.args[0]
+        if isinstance(cell, Name) and name_in(names, cell.ident):
+            append_name_once(found, cell.ident)
+        return
+    if isinstance(node, FuncDef):
+        for arg in node.args:
+            _find_captured_cells(arg.default, names, found)
+        _find_captured_cells(node.decorators, names, found)
+        local = function_local_bindings(node)
+        _find_captured_cells(node.body, tuple(name for name in names if not name_in(local, name)), found)
+        return
+    if isinstance(node, Lambda):
+        for param in node.params:
+            _find_captured_cells(param.default, names, found)
+            names = tuple(name for name in names if name != param.name)
+        _find_captured_cells(node.body, names, found)
+        return
+    for field in _dataclass_field_names(node):
+        if field != "span" and field != "ty":
+            _find_captured_cells(_dataclass_field_value(node, field, None), names, found)
 
 
 def _cell_unbound(span):
@@ -221,8 +264,16 @@ def function_local_bindings(fd, expression_writes=None):
     return tuple(names)
 
 
+def _note_import_provider(providers, name, key):
+    keys = providers.get(name)
+    if keys is None:
+        providers[name] = [key]
+    else:
+        append_name_once(keys, key)
+
+
 def _collect_import_providers(node, providers, others):
-    """Split this owner's bindings into from-import providers and the rest.
+    """Split this owner's bindings into import providers and the rest.
 
     Mirrors ``collect_scope_bindings``: nested function, class and lambda
     bodies own their bindings, while their headers execute here.
@@ -255,13 +306,14 @@ def _collect_import_providers(node, providers, others):
         prefix = (str(getattr(node, "level", 0) or 0) + ":"
                   + str(getattr(node, "module", "") or "") + ":")
         for imported_name, bound_name in _import_names_from_stmt(node):
-            if imported_name == "*":
-                continue
-            keys = providers.get(bound_name)
-            if keys is None:
-                providers[bound_name] = [prefix + imported_name]
-            else:
-                append_name_once(keys, prefix + imported_name)
+            if imported_name != "*":
+                _note_import_provider(providers, bound_name, prefix + imported_name)
+        return
+    if isinstance(node, Import):
+        for mod_name, asname in node.names:
+            if mod_name:
+                _note_import_provider(providers, asname or mod_name.split(".", 1)[0],
+                                      mod_name if asname else mod_name.split(".", 1)[0])
         return
     if isinstance(node, (Assign, Delete)):
         for target in node.targets:
@@ -274,11 +326,6 @@ def _collect_import_providers(node, providers, others):
         for _, as_var in node.items:
             if as_var is not None:
                 _target_names(as_var, others)
-    elif isinstance(node, Import):
-        for mod_name, asname in node.names:
-            bound = asname or mod_name.split(".", 1)[0]
-            if bound:
-                append_name_once(others, bound)
     if isinstance(node, Try):
         for handler in node.handlers:
             handler_name = _dataclass_field_value(handler, "name", "")
@@ -294,15 +341,7 @@ def _collect_import_providers(node, providers, others):
                 _dataclass_field_value(node, field, None), providers, others)
 
 
-def function_import_conflict_names(fd):
-    """Names whose function-local from-imports need a runtime binding.
-
-    A from-import of a native sibling export is otherwise a static alias that
-    every later use resolves to, independent of control flow.  That is only
-    sound while each binding of the name in this function names one provider.
-    Another provider, any other binding, a parameter, or a global/nonlocal
-    declaration makes the executing binding the only correct source.
-    """
+def _function_import_providers(fd):
     providers = {}
     others = []
     for arg in fd.args:
@@ -311,11 +350,51 @@ def function_import_conflict_names(fd):
     for name in scope_declared_names(fd.body, True, True):
         append_name_once(others, name)
     _collect_import_providers(fd.body, providers, others)
+    return providers, others
+
+
+def function_binds_one_import(fd, name):
+    """Whether imports of one module or export alone bind ``name`` in ``fd``."""
+    providers, others = _function_import_providers(fd)
+    return len(providers.get(name, ())) == 1 and not name_in(others, name)
+
+
+def function_import_conflict_names(fd):
+    """Names whose function-local imports need a runtime binding.
+
+    A from-import of a native sibling export is otherwise a static alias that
+    every later use resolves to, independent of control flow.  That is only
+    sound while each binding of the name in this function names one provider.
+    Another provider, any other binding, a parameter, or a global/nonlocal
+    declaration makes the executing binding the only correct source.
+    """
+    providers, others = _function_import_providers(fd)
     conflicts = []
     for name, keys in providers.items():
         if len(keys) > 1 or name_in(others, name):
             append_name_once(conflicts, name)
     return tuple(conflicts)
+
+
+def module_import_conflict_names(statements):
+    """Names that imports of the module, in any function, take from different
+    providers. The static alias of such a name is the module's, so that the
+    functions would share one of the providers."""
+    providers = {}
+    pending = list(statements)
+    while pending:
+        node = pending.pop()
+        if node is None or _is_scalar(node) or isinstance(node, Expr):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+        elif _is_import_from_stmt(node) or isinstance(node, Import):
+            _collect_import_providers(node, providers, [])
+        else:
+            for field in _dataclass_field_names(node):
+                if field not in _CELL_SKIP_FIELDS:
+                    pending.append(_dataclass_field_value(node, field, None))
+    return frozenset(name for name, keys in providers.items() if len(keys) > 1)
 
 
 def stable_capture_parameters(body, param_names):

@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from pcc.stdlib.urllib import parse, request
+from pcc.stdlib import _pcc_url_client as request
+from pcc.stdlib.urllib import parse
 
 
 @pytest.mark.parametrize("url", [
@@ -68,15 +69,15 @@ def test_request_fails_closed_and_cleans_up(tmp_path, monkeypatch):
 
 
 _PROGRAM = """\
-import urllib.request
+import _pcc_url_client as request
 import urllib.parse
 import sys
 
 def fetch(url):
     clean, fragment = urllib.parse.urldefrag(url)
     print(urllib.parse.parse_qs(fragment).get("sha256"))
-    req = urllib.request.Request(clean, headers={"User-Agent": "pcc-owned-acquire/1", "Accept": "text/html"})
-    with urllib.request.urlopen(req, timeout=3) as response:
+    req = request.Request(clean, headers={"User-Agent": "pcc-owned-acquire/1", "Accept": "text/html"})
+    with request.urlopen(req, timeout=3) as response:
         print(response.read(2), response.read(), response.read(1))
 
 fetch(sys.argv[1])
@@ -111,6 +112,8 @@ def test_owned_urlopen_native_against_cpython(tmp_path, pcc_runtime_archive):
 
     program = tmp_path / "fetch.py"
     program.write_text(_PROGRAM)
+    counterpart = tmp_path / "cpython_fetch.py"
+    counterpart.write_text(_PROGRAM.replace("import _pcc_url_client as", "from urllib import"))
     exe = tmp_path / "fetch"
     compile_python(str(program), str(exe), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(pcc_runtime_archive))
@@ -121,7 +124,7 @@ def test_owned_urlopen_native_against_cpython(tmp_path, pcc_runtime_archive):
         args = [payload.as_uri() + "#sha256=a%2Bb&sha256=b", f"http://127.0.0.1:{server.server_port}/payload"]
         env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", TMPDIR=str(tmp_path))
         try:
-            reference = subprocess.run([sys.executable, str(program), *args], env=env,
+            reference = subprocess.run([sys.executable, str(counterpart), *args], env=env,
                                        capture_output=True, timeout=10)
             result = subprocess.run([str(exe), *args], env=dict(env, PATH=""),
                                     capture_output=True, timeout=10)

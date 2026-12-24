@@ -303,67 +303,6 @@ def _open_stream(should_close: c_ptr) -> int:
     return stream
 
 
-def _write_text(stream: int, text: c_ptr) -> None:
-    if ptr_is_null(text):
-        return
-    length: int = strlen(text)
-    offset: int = 0
-    while offset < length:
-        written: int = write(stream, ptr_add(text, offset), length - offset)
-        if written == -4:
-            continue
-        if written <= 0:
-            return
-        offset = offset + written
-
-
-def _write_i64(stream: int, value: int) -> None:
-    buffer = stack_alloc(32)
-    end: int = 31
-    store_i8(buffer, end, 0)
-    negative: int = 0
-    magnitude: int = value
-    if value < 0:
-        negative = 1
-        magnitude = 0 - value
-    if magnitude == 0:
-        end = end - 1
-        store_i8(buffer, end, 48)
-    while magnitude != 0:
-        end = end - 1
-        store_i8(buffer, end, 48 + unsigned_rem_i64(magnitude, 10))
-        magnitude = unsigned_div_i64(magnitude, 10)
-    if negative:
-        end = end - 1
-        store_i8(buffer, end, 45)
-    _write_text(stream, ptr_add(buffer, end))
-
-
-def _write_pointer(stream: int, value: c_ptr) -> None:
-    if ptr_is_null(value):
-        _write_text(stream, cstr("0x0"))
-        return
-    pointer_slot = stack_alloc(8)
-    store_ptr(pointer_slot, 0, value)
-    bits: int = load_i64(pointer_slot, 0)
-    buffer = stack_alloc(32)
-    end: int = 31
-    store_i8(buffer, end, 0)
-    while bits != 0:
-        digit: int = unsigned_rem_i64(bits, 16)
-        end = end - 1
-        if digit < 10:
-            store_i8(buffer, end, 48 + digit)
-        else:
-            store_i8(buffer, end, 87 + digit)
-        bits = unsigned_div_i64(bits, 16)
-    end = end - 1
-    store_i8(buffer, end, 120)
-    end = end - 1
-    store_i8(buffer, end, 48)
-    _write_text(stream, ptr_add(buffer, end))
-
-
 def _category_from_code(category: int) -> c_ptr:
     if category == 1:
         return cstr("alloc")
@@ -527,64 +466,6 @@ def _event_from_code(category: int, event: int) -> c_ptr:
     return cstr("event")
 
 
-def _write_event_unlocked(
-    category: c_ptr,
-    event: c_ptr,
-    value0: int,
-    value1: int,
-    pointer: c_ptr,
-    thread_id: int,
-) -> None:
-    # Caller owns only the log sink lock. All helpers below use raw stack,
-    # integer, clock and file primitives: no allocation or safepoint calls.
-    close_slot = stack_alloc(4)
-    stream = _open_stream(close_slot)
-    timestamp: int = unsigned_div_i64(pcc_runtime_now_us(), 1000000)
-    category_text = category
-    if ptr_is_null(category_text):
-        category_text = cstr("")
-    event_text = event
-    if ptr_is_null(event_text):
-        event_text = cstr("")
-    if load_i32(global_addr("pcc_log_json"), 0) != 0:
-        _write_text(stream, cstr("{\"schema\":\"pcc.diagnostics.runtime_log.v1\",\"ts\":"))
-        _write_i64(stream, timestamp)
-        _write_text(stream, cstr(",\"thread\":"))
-        _write_i64(stream, thread_id)
-        _write_text(stream, cstr(",\"category\":\""))
-        _write_text(stream, category_text)
-        _write_text(stream, cstr("\",\"event\":\""))
-        _write_text(stream, event_text)
-        _write_text(stream, cstr("\",\"value0\":"))
-        _write_i64(stream, value0)
-        _write_text(stream, cstr(",\"value1\":"))
-        _write_i64(stream, value1)
-        _write_text(stream, cstr(",\"ptr\":\""))
-        _write_pointer(stream, pointer)
-        _write_text(stream, cstr("\"}\n"))
-    else:
-        _write_text(stream, cstr("[pcc."))
-        if ptr_is_null(category):
-            _write_text(stream, cstr("log"))
-        else:
-            _write_text(stream, category)
-        _write_text(stream, cstr("] ts="))
-        _write_i64(stream, timestamp)
-        _write_text(stream, cstr(" thread="))
-        _write_i64(stream, thread_id)
-        _write_text(stream, cstr(" event="))
-        _write_text(stream, event_text)
-        _write_text(stream, cstr(" value0="))
-        _write_i64(stream, value0)
-        _write_text(stream, cstr(" value1="))
-        _write_i64(stream, value1)
-        _write_text(stream, cstr(" ptr="))
-        _write_pointer(stream, pointer)
-        _write_text(stream, cstr("\n"))
-    if load_i32(close_slot, 0) != 0:
-        close(stream)
-
-
 def _note_thread_trace_drop_count(count: int) -> None:
     # Loss is explicit when recursive diagnostics or sink contention would
     # otherwise make tracing itself wait on the runtime it is diagnosing.
@@ -658,19 +539,21 @@ def _append_trace_pointer(buffer: c_ptr, offset: int, limit: int, value: c_ptr) 
     return _append_trace_text(buffer, offset, limit, ptr_add(digits, end))
 
 
-def _append_thread_record(
-    buffer: c_ptr, offset: int, limit: int, event: int,
+def _append_record(
+    buffer: c_ptr, offset: int, limit: int, category: c_ptr, event: c_ptr,
     value0: int, value1: int, pointer: c_ptr, thread_id: int,
 ) -> int:
+    """Append one event as a line. The new length, or -1 if it does not fit."""
     timestamp: int = unsigned_div_i64(pcc_runtime_now_us(), 1000000)
-    event_text = _event_from_code(9, event)
     if load_i32(global_addr("pcc_log_json"), 0) != 0:
         offset = _append_trace_text(buffer, offset, limit, cstr("{\"schema\":\"pcc.diagnostics.runtime_log.v1\",\"ts\":"))
         offset = _append_trace_i64(buffer, offset, limit, timestamp)
         offset = _append_trace_text(buffer, offset, limit, cstr(",\"thread\":"))
         offset = _append_trace_i64(buffer, offset, limit, thread_id)
-        offset = _append_trace_text(buffer, offset, limit, cstr(",\"category\":\"thread\",\"event\":\""))
-        offset = _append_trace_text(buffer, offset, limit, event_text)
+        offset = _append_trace_text(buffer, offset, limit, cstr(",\"category\":\""))
+        offset = _append_trace_text(buffer, offset, limit, category)
+        offset = _append_trace_text(buffer, offset, limit, cstr("\",\"event\":\""))
+        offset = _append_trace_text(buffer, offset, limit, event)
         offset = _append_trace_text(buffer, offset, limit, cstr("\",\"value0\":"))
         offset = _append_trace_i64(buffer, offset, limit, value0)
         offset = _append_trace_text(buffer, offset, limit, cstr(",\"value1\":"))
@@ -678,12 +561,16 @@ def _append_thread_record(
         offset = _append_trace_text(buffer, offset, limit, cstr(",\"ptr\":\""))
         offset = _append_trace_pointer(buffer, offset, limit, pointer)
         return _append_trace_text(buffer, offset, limit, cstr("\"}\n"))
-    offset = _append_trace_text(buffer, offset, limit, cstr("[pcc.thread] ts="))
+    offset = _append_trace_text(buffer, offset, limit, cstr("[pcc."))
+    if load_i8(category, 0) == 0:
+        category = cstr("log")
+    offset = _append_trace_text(buffer, offset, limit, category)
+    offset = _append_trace_text(buffer, offset, limit, cstr("] ts="))
     offset = _append_trace_i64(buffer, offset, limit, timestamp)
     offset = _append_trace_text(buffer, offset, limit, cstr(" thread="))
     offset = _append_trace_i64(buffer, offset, limit, thread_id)
     offset = _append_trace_text(buffer, offset, limit, cstr(" event="))
-    offset = _append_trace_text(buffer, offset, limit, event_text)
+    offset = _append_trace_text(buffer, offset, limit, event)
     offset = _append_trace_text(buffer, offset, limit, cstr(" value0="))
     offset = _append_trace_i64(buffer, offset, limit, value0)
     offset = _append_trace_text(buffer, offset, limit, cstr(" value1="))
@@ -705,6 +592,29 @@ def _write_trace_bytes(stream: int, buffer: c_ptr, length: int) -> int:
     return 1
 
 
+def _write_event_unlocked(
+    category: c_ptr, event: c_ptr, value0: int, value1: int, pointer: c_ptr, thread_id: int,
+) -> None:
+    # Caller owns only the log sink lock. The helpers use raw stack, integer,
+    # clock and file primitives: no allocation or safepoint calls. One write
+    # per event keeps a traced program usable, and the lines of processes
+    # that append to one file whole.
+    if ptr_is_null(category):
+        category = cstr("")
+    if ptr_is_null(event):
+        event = cstr("")
+    buffer = stack_alloc(512)
+    length: int = _append_record(buffer, 0, 512, category, event, value0, value1, pointer, thread_id)
+    if length < 0:
+        length = _append_record(
+            buffer, 0, 512, cstr("log"), cstr("event_name_too_long"), value0, value1, pointer, thread_id)
+    close_slot = stack_alloc(4)
+    stream = _open_stream(close_slot)
+    _write_trace_bytes(stream, buffer, length)
+    if load_i32(close_slot, 0) != 0:
+        close(stream)
+
+
 def _write_thread_batch_unlocked(
     thread_id: int, first_event: int, second_event: int,
     value0: int, value1: int, pointer: c_ptr,
@@ -718,20 +628,20 @@ def _write_thread_batch_unlocked(
     capacity: int = 1536
     buffer = stack_alloc(1536)
     count: int = 1
-    offset: int = _append_thread_record(
-        buffer, 0, capacity, first_event, value0, value1, pointer, thread_id
+    offset: int = _append_record(
+        buffer, 0, capacity, cstr("thread"), _event_from_code(9, first_event), value0, value1, pointer, thread_id
     )
     if second_event != 0:
         count = 2
-        offset = _append_thread_record(
-            buffer, offset, capacity, second_event, value0, value1, pointer, thread_id
+        offset = _append_record(
+            buffer, offset, capacity, cstr("thread"), _event_from_code(9, second_event), value0, value1, pointer, thread_id
         )
     dropped: int = atomic_rmw_i64(
         "xchg", global_addr("pcc_log_thread_trace_dropped"), 0, 0, "acq_rel"
     )
     if dropped > 0:
-        offset = _append_thread_record(
-            buffer, offset, capacity, 24, dropped, 0, null(), thread_id
+        offset = _append_record(
+            buffer, offset, capacity, cstr("thread"), _event_from_code(9, 24), dropped, 0, null(), thread_id
         )
     if offset < 0:
         _note_thread_trace_drop_count(count + dropped)

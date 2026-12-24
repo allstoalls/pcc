@@ -203,7 +203,8 @@ def test_inherited_new_program_reaches_owned_emitter(tmp_path, monkeypatch,
     ir_path = tmp_path / "inherited_new.ll"
     source.write_text(source_text)
     compile_python(str(source), str(ir_path), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     text = ir_path.read_text()
     assert "@user_inherited_new_main(" in text
     assert "@py_obj_load_method" in text

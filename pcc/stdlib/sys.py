@@ -4,15 +4,18 @@ codegen/attr_load_lowering.py answers the common names (``argv``, ``path``,
 ``platform``, ...) itself; a program that uses another one, or the module as
 a value, has this module (pipeline_import_scan.sys_import_needs_module).
 
-Names of the bytecode interpreter's machinery are missing, so that a program
-cannot rely on them: import hooks (``meta_path``, ``path_hooks``), remote
-execution and the memory allocator's statistics.
+_sys_tools has the names that few programs use, and _imp gives ``meta_path``,
+``path_hooks`` and ``path_importer_cache`` to a program that names one of
+them. Those of the bytecode interpreter's machinery are missing, so that a
+program cannot rely on them: the frames and exceptions of other threads, and
+the memory allocator's statistics.
 """
 
 from __future__ import annotations
 
 import sys as _native_sys
 
+from _namespace import SimpleNamespace as _SimpleNamespace
 from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
 
@@ -30,6 +33,10 @@ _digits_limit = extern("py_int_max_str_digits", (), c_int64)
 _digits_set_limit = extern("py_int_set_max_str_digits", (c_int64,), None)
 
 _NO_DEFAULT = object()
+
+# CPython's sys is C code: none of its functions counts toward the recursion
+# limit or has a frame.
+__pcc_recursion_counts__ = ()
 
 # Use the compiler's kernel-backed argv projection to construct real pcc
 # strings. Publishing this module must not expose raw extern ``char *`` values
@@ -113,7 +120,7 @@ del _class, _name
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
 version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
-version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
 # A program has no interpreter options; these are the defaults.
 flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((
@@ -176,14 +183,6 @@ builtin_module_names = tuple("""
 """.split())
 
 
-class _Implementation:
-    def __init__(self) -> None:
-        self.name = "pcc"
-        self.version = version_info
-        self.hexversion = hexversion
-        self.cache_tag = None
-
-
 # A local import or a module passed as an argument reads these fields
 # through the live object. Use the same runtime values as direct sys reads.
 modules = _native_sys.modules
@@ -209,7 +208,8 @@ hexversion: int = (
     | 0xF0
 )
 maxsize: int = 9223372036854775807
-implementation = _Implementation()
+implementation = _SimpleNamespace(
+    name="pcc", cache_tag=None, version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
 prefix = _native_sys.prefix
 base_prefix = _native_sys.base_prefix
 exec_prefix = prefix
@@ -226,7 +226,7 @@ def getfilesystemencoding() -> str:
 
 
 def getfilesystemencodeerrors() -> str:
-    return "surrogateescape"
+    return "surrogatepass" if _native_sys.platform == "win32" else "surrogateescape"
 
 
 def intern(value, /) -> str:
@@ -243,14 +243,14 @@ def intern(value, /) -> str:
 def _getframe(depth=0, /):
     """The frame ``depth`` activations below the caller."""
     # len(range()) reads depth as an index and a negative one as 0, as
-    # CPython does. One more activation is this function's own.
-    return _native_sys._getframe(len(range(depth)) + 1)
+    # CPython does.
+    return _native_sys._getframe(len(range(depth)))
 
 
 def _getframemodulename(depth=0):
     """The name of the module the frame ``depth`` runs in, or None."""
     try:
-        frame = _native_sys._getframe(len(range(depth)) + 1)
+        frame = _native_sys._getframe(len(range(depth)))
     except ValueError:
         return None
     return frame.f_globals.get("__name__")
@@ -348,11 +348,22 @@ def _report_unraisable(error, message, object):
     try:
         hook(_UnraisableHookArgs((type(error), error, error.__traceback__, message, object)))
     except BaseException as failed:
-        failed.__traceback__ = failed.__traceback__.tb_next  # without this frame
+        frames = failed.__traceback__
+        while frames is not None and frames.tb_frame.f_code.co_name == "_report_unraisable":
+            frames = frames.tb_next
+        failed.__traceback__ = frames
         __unraisablehook__(_UnraisableHookArgs(
             (type(failed), failed, failed.__traceback__, "Exception ignored in sys.unraisablehook", hook)))
 
 
+def breakpointhook(*args, **kws):
+    """The builtin that starts a debugger calls this function."""
+    import _pcc_breakpoint
+
+    return _pcc_breakpoint.call(args, kws)
+
+
+__breakpointhook__ = breakpointhook
 __displayhook__ = displayhook
 __excepthook__ = excepthook
 __unraisablehook__ = unraisablehook
@@ -390,24 +401,57 @@ def set_int_max_str_digits(maxdigits):
     _digits_set_limit(limit)
 
 
+# Compiled code has no events; source that exec() runs has them in _pcc_watch.
+
+
 def gettrace():
-    return None
+    """Return the global debug tracing function set with sys.settrace.
+
+    See the debugger chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        return None
+    return _pcc_watch.gettrace()
 
 
 def getprofile():
-    return None
+    """Return the profiling function set with sys.setprofile.
+
+    See the profiler chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        return None
+    return _pcc_watch.getprofile()
 
 
 def settrace(function, /):
-    """Compiled code has no trace events: only None, which stops them, works."""
-    if function is not None:
-        raise NotImplementedError("sys.settrace: compiled code has no trace events")
+    """Set the global debug tracing function.
+
+    It will be called on each function call.  See the debugger chapter
+    in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        if function is not None:
+            raise NotImplementedError("sys.settrace: compiled code has no events") from None
+        return
+    _pcc_watch.settrace(function)
 
 
 def setprofile(function, /):
-    """Compiled code has no profile events: only None, which stops them, works."""
-    if function is not None:
-        raise NotImplementedError("sys.setprofile: compiled code has no profile events")
+    """Set the profiling function.
+
+    It will be called on each function call and return.  See the profiler
+    chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        if function is not None:
+            raise NotImplementedError("sys.setprofile: compiled code has no events") from None
+        return
+    _pcc_watch.setprofile(function)
 
 
 def exception():
@@ -459,3 +503,29 @@ def setrecursionlimit(limit, /) -> None:
     _recursion_set_c(value)
     if _error_pending():
         raise
+
+
+_IMPORT_SYSTEM_NAMES = ("meta_path", "path_hooks", "path_importer_cache")
+
+
+def __getattr__(name):
+    """A name of _sys_tools, or of the import system, which only a program
+    that writes the name links (pipeline_dependency_closure.py)."""
+    try:
+        if name in _IMPORT_SYSTEM_NAMES:
+            import _imp  # its start sets them
+
+            return globals()[name]
+        if name == "monitoring" or name == "call_tracing":
+            import _pcc_watch
+            return getattr(_pcc_watch, name)
+        if not name.startswith("__"):
+            import _sys_tools
+            if name in _sys_tools._SYS_NAMES:
+                return getattr(_sys_tools, name)
+    except ImportError:
+        pass
+    if name == "getwindowsversion" and platform == "win32":
+        import _sys_windows
+        return _sys_windows.getwindowsversion
+    raise AttributeError("module 'sys' has no attribute " + repr(name))

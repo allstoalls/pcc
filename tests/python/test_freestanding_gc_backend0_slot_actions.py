@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python import pipeline
-from tests.owned_c_execution import run_assembler
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -117,7 +117,7 @@ def test_backend0_slot_actions_have_exact_raw_object_closure(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking"}
+    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking"}
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

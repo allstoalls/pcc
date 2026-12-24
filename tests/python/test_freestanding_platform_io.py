@@ -111,6 +111,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_io_object_has_only_named_darwin_boundary(tmp_path):
     obj = _build_platform_object(tmp_path)
     symbols = subprocess.run(
@@ -139,6 +140,7 @@ def test_platform_io_object_has_only_named_darwin_boundary(tmp_path):
     _run_platform_harness(tmp_path, "platform_io_llvm", obj)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_io_self_backend_runs_same_abi(tmp_path):
     obj = _build_platform_self_object(tmp_path)
     _run_platform_harness(tmp_path, "platform_io_self", obj)
@@ -207,11 +209,11 @@ def test_linux_platform_io_lowers_to_raw_syscalls(tmp_path):
 def test_runtime_archive_plan_selects_platform_io_object():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(

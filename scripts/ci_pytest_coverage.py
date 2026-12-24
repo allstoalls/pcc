@@ -29,7 +29,7 @@ from scripts.ci_validation_owners import COMPLETE_PYTEST_PLATFORMS, read_manifes
 PLATFORMS = ("macos-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64")
 METAL = "needs a physical Metal GPU, which no hosted runner has"
 STAGE2 = "needs a Stage2 compiler; the bootstrap owner of the integration group builds and checks it"
-MESON = "needs NumPy's Meson build tree; the NumPy source frontier job owns it"
+MESON = "needs a configured NumPy Meson build tree; neither NumPy frontier job builds or qualifies it"
 SPEEDUP = "compares wall-clock times, so it needs a quiet multicore host"
 # Each key is the start of a node name, up to a complete test name.
 NOT_RUN_IN_CI = {

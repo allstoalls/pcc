@@ -44,11 +44,16 @@ def valueclass(cls):
     The frontend recognizes the decorator spelling and emits the aggregate
     projection.  Importing the public host oracle here would pull all of
     ``pcc.value_model`` into the self-host compiler closure.
+
+    The frontend rejects a store to a field of a value class, so the host
+    record omits the check: a frozen dataclass constructs through one
+    object.__setattr__ call per field, about a tenth of a codegen worker.
+    Equality, hash and repr are those of the frozen form.
     """
 
     from dataclasses import dataclass
 
-    result = dataclass(frozen=True)(cls)
+    result = dataclass(slots=True, unsafe_hash=True)(cls)
     result.__pcc_valueclass__ = True
     return result
 

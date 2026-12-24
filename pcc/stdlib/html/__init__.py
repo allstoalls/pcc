@@ -2,7 +2,8 @@
 General functions for HTML manipulation.
 """
 
-from .entities import html5 as _html5
+import re as _re
+from html.entities import html5 as _html5
 
 
 __all__ = ['escape', 'unescape']
@@ -88,6 +89,7 @@ _invalid_codepoints = {
 
 
 def _replace_charref(s):
+    s = s.group(1)
     if s[0] == '#':
         # numeric charref
         if s[1] in 'xX':
@@ -113,54 +115,18 @@ def _replace_charref(s):
             return '&' + s
 
 
-def _charref_end(s, i, attribute=False):
-    """Scan one HTML reference after its ampersand, without a regex engine."""
-    n = len(s)
-    j = i
-    if j < n and s[j] == '#':
-        j += 1
-        digits = '0123456789'
-        if j < n and s[j] in 'xX':
-            j += 1
-            digits = '0123456789abcdefABCDEF'
-        first = j
-        while j < n and s[j] in digits:
-            j += 1
-        if j == first:
-            return i
-    elif attribute:
-        if j >= n or not ('a' <= s[j] <= 'z' or 'A' <= s[j] <= 'Z'):
-            return i
-        j += 1
-        while j < n and ('a' <= s[j] <= 'z' or 'A' <= s[j] <= 'Z' or '0' <= s[j] <= '9'):
-            j += 1
-    else:
-        while j < n and j - i < 32 and s[j] not in '\t\n\f <&#;':
-            j += 1
-        if j == i:
-            return i
-    if j < n and (s[j] == ';' or (attribute and s[j] == '=')):
-        j += 1
-    return j
-
+_charref = _re.compile(r'&(#[0-9]+;?'
+                       r'|#[xX][0-9a-fA-F]+;?'
+                       r'|[^\t\n\f <&#;]{1,32};?)')
 
 def unescape(s):
-    """Convert HTML5 named and numeric references, including invalid values."""
+    """
+    Convert all named and numeric character references (e.g. &gt;, &#62;,
+    &x3e;) in the string s to the corresponding unicode characters.
+    This function uses the rules defined by the HTML 5 standard
+    for both valid and invalid character references, and the list of
+    HTML 5 named character references defined in html.entities.html5.
+    """
     if '&' not in s:
         return s
-    pieces = []
-    i = 0
-    while i < len(s):
-        amp = s.find('&', i)
-        if amp < 0:
-            pieces.append(s[i:])
-            break
-        pieces.append(s[i:amp])
-        end = _charref_end(s, amp + 1)
-        if end == amp + 1:
-            pieces.append('&')
-            i = amp + 1
-        else:
-            pieces.append(_replace_charref(s[amp + 1:end]))
-            i = end
-    return ''.join(pieces)
+    return _charref.sub(_replace_charref, s)

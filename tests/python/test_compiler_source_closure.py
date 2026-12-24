@@ -88,7 +88,7 @@ def _tree(root: Path, sources: dict[str, str]) -> SourceTree:
     for relative, text in sources.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
     return SourceTree(str(root))
 
 
@@ -110,6 +110,8 @@ if os.name: from pcc.inline import value
 from .relative import thing
 from . import sibling
 from pcc.package import submodule, attribute
+lazy import pcc.lazy_module
+lazy from pcc.lazy_owner import value
 # from pcc.commented import x
 
 
@@ -123,19 +125,20 @@ def late():
     command = ["python", "-m", "pcc.command"]
     child = "import sys\\nfrom pcc.child import run\\nrun()"
     second = "import sys\\nimport pcc.child_line"
+    refused = "lazy from ... import * is not allowed"
     return "from pcc.quoted import run"
 ''',
         "pcc/package/__init__.py": "",
         "pcc/package/submodule.py": "",
         **{f"pcc/{name}.py": "" for name in (
             "plain", "many", "inline", "relative", "sibling", "function", "dynamic", "wrapped", "dunder",
-            "command", "child", "child_line", "quoted", "prose", "commented", "unused")},
+            "command", "child", "child_line", "lazy_module", "lazy_owner", "quoted", "prose", "commented", "unused")},
     })
     closure = import_closure(tree, ["pcc.a"])
     assert set(closure) == {"pcc/__init__.py", "pcc/a.py", "pcc/package/__init__.py", "pcc/package/submodule.py"} | {
         f"pcc/{name}.py" for name in (
             "plain", "many", "inline", "relative", "sibling", "function", "dynamic", "wrapped", "dunder",
-            "command", "child", "child_line", "quoted")}
+            "command", "child", "child_line", "lazy_module", "lazy_owner", "quoted")}
 
 
 def test_a_computed_import_makes_every_module_relevant(tmp_path):

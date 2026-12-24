@@ -32,7 +32,7 @@ from scripts.ci_stage1_bundle import (
 from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
 )
-from scripts.ci_pytest_shards import ShardCollection, parse_shard, shard_files
+from scripts.ci_pytest_shards import DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard, shard_files
 from scripts.ci_test_temp import fixture_directory
 
 STAGE_GATE_SETTINGS = ("PCC_PYTHON_IR_PASSES", "PCC_PY_FRONTEND_IR_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE")
@@ -87,7 +87,12 @@ def _save_inventory(path, value):
             temporary.unlink()
 
 
-def marker_command(directory, marker, partition="all"):
+def worker_count(platform_id, partition="all"):
+    """The pytest workers of one job. The owners of single tests keep the default."""
+    return DEFAULT_WORKERS if partition in OWNERS else WORKERS.get(platform_id, DEFAULT_WORKERS)
+
+
+def marker_command(directory, marker, partition="all", workers=DEFAULT_WORKERS):
     require(marker in TIMEOUTS, "unsupported marker expression")
     require(partition in PARTITIONS and (partition == "all" or marker == "integration"), "invalid marker partition")
     paths = {"bootstrap": list(BOOTSTRAP_NODES), "pressure": [PRESSURE_MODULE]}.get(partition, ["tests"])
@@ -95,18 +100,19 @@ def marker_command(directory, marker, partition="all"):
     stop = ["-x"] if partition in OWNERS else []
     # The bootstrap owner's stage logs are uploaded from its report directory.
     fixtures = directory / "tmp" if partition == "bootstrap" else fixture_directory(directory)
-    return [sys.executable, "-m", "pytest", *stop, "-vv", "--tb=short",
+    width = [] if workers == DEFAULT_WORKERS else ["-n", str(workers)]
+    return [sys.executable, "-m", "pytest", *stop, "-vv", "--tb=short", *width,
             "-p", "scripts.pytest_live_report", "--pcc-live-report", str(directory / "live.jsonl"),
             "-p", "scripts.ci_pytest_markers", "--junitxml", str(directory / "junit.xml"),
             "--basetemp", str(fixtures), "-m", marker, *paths]
 
 
-def execution_command(directory, marker, partition="all"):
+def execution_command(directory, marker, partition="all", platform_id=None):
     if partition == "pressure":
         require(marker == "integration", "the pressure owner requires integration")
         return [sys.executable, str(ROOT / "scripts/ci_pytest_markers.py"),
                 "--pressure-owner", str(directory / "pressure")]
-    return marker_command(directory, marker, partition)
+    return marker_command(directory, marker, partition, worker_count(platform_id, partition))
 
 
 def watchdog_command(directory, marker, platform_id=None, *, partition="all"):
@@ -121,13 +127,13 @@ def watchdog_command(directory, marker, platform_id=None, *, partition="all"):
             "--result", str(directory / "result.json"), "--samples", str(directory / "samples.tsv"),
             "--stdout", str(directory / "target.stdout"), "--stderr", str(directory / "target.stderr"),
             "--cwd", str(ROOT), "--timeout", str(TIMEOUTS[marker]), *options, "--no-performance-lock",
-            "--", *execution_command(directory, marker, partition)]
+            "--", *execution_command(directory, marker, partition, platform_id)]
 
 
 def run_guarded(directory, marker, env, platform_id, *, partition="all"):
     """Use the existing native Windows Job Object or POSIX tree watchdog."""
     timeout = TIMEOUTS[marker]
-    command = execution_command(directory, marker, partition)
+    command = execution_command(directory, marker, partition, platform_id)
     if platform_id == "windows-x86_64":
         from scripts.platform_process_watchdog import run
         from scripts.ci_windows_test_temp import TEMP_ENV, owner
@@ -291,9 +297,9 @@ def pytest_configure(config):
     config.pluginmanager.register(Inventory(), "pcc-complete-marker-inventory")
 
 
-def summarize(directory, marker, partition="all", shard=""):
+def summarize(directory, marker, partition="all", shard="", workers=DEFAULT_WORKERS):
     inventories = [json.loads(path.read_text()) for path in sorted(directory.glob("inventory-gw*.json"))]
-    require(len(inventories) == 6, "all six worker inventories are required")
+    require(len(inventories) == workers, "all worker inventories are required")
     first = inventories[0]
     require(all(row == first for row in inventories), "worker selection differs")
     if partition != "all":
@@ -303,7 +309,7 @@ def summarize(directory, marker, partition="all", shard=""):
         require((expected, selected, transferred) == (first["expected"], first["selected"], first["transferred"]),
                 "partition inventory changed")
     configuration = json.loads((directory / "configuration.json").read_text())
-    require(configuration == {"marker": marker, "workers": 6, "dist": "loadgroup",
+    require(configuration == {"marker": marker, "workers": workers, "dist": "loadgroup",
                               **({"partition": partition} if partition != "all" else {}),
                               **({"shard": shard} if shard else {})}
             and first.get("shard", "") == shard
@@ -580,7 +586,7 @@ def run(args):
             reports = directory / "pressure"
             reports.mkdir()
             env = pressure_test_environment(reports, env)
-        save(directory / "command.json", {"argv": execution_command(directory, args.marker, partition),
+        save(directory / "command.json", {"argv": execution_command(directory, args.marker, partition, args.platform),
                                           "timeout": TIMEOUTS[args.marker], "outer_performance_lock": False})
         started = time.monotonic()
         try:
@@ -592,7 +598,8 @@ def run(args):
         if partition == "pressure":
             require(json.loads((reports / "receipt.json").read_text())["status"] == "PASS",
                     "the pressure owner did not finish its own checks")
-        receipt.update(summarize(reports, args.marker, partition, shard))
+        receipt.update(summarize(reports, args.marker, partition, shard,
+                                 worker_count(args.platform, partition)))
         # A shard may record tests that this host cannot run. The coverage job
         # (ci_pytest_coverage.py) then requires each of them to pass elsewhere.
         require(receipt["status"] == "PASS" or shard and receipt["status"] == "PASS_WITH_GAPS",

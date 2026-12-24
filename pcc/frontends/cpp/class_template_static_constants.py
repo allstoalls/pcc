@@ -14,7 +14,6 @@ static members remain explicit capability boundaries.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.static_data_members import constant_value, has_inline_definitions
 from pcc.frontends.cpp.templates import Pattern, TypeParameter
@@ -54,25 +53,6 @@ def parse_static_constant(parser, owner, access):
     symbol.template_static_initializer = expression
     owner.member_scope.declare(symbol)
     owner.static_constants.append(symbol)
-
-
-def declare_constants(parser, owner, definition, arguments):
-    from pcc.frontends.cpp.class_templates import substitute_member
-    dtype = definition.dtype
-    definition.template_static_constants = {}
-    for pattern in owner.static_constants:
-        concrete = substitute_member(pattern.dtype, arguments, dtype, pattern.coord, parser)
-        if not parser.types.integral(unqualified(concrete)):
-            unsupported(pattern.coord, "substituted static constexpr member is not an integral scalar")
-        symbol = Symbol(pattern.name, "value", pattern.coord, dtype=concrete)
-        symbol.class_owner, symbol.access = dtype, pattern.access
-        symbol.c_name = mangle_member(dtype, pattern.name, ())[:-1]
-        symbol.static_data_member = True
-        symbol.template_static_constant = True
-        symbol.template_static_initializer = pattern.template_static_initializer
-        symbol.template_static_bindings = arguments
-        definition.scope.declare(symbol)
-        definition.template_static_constants[pattern] = symbol
 
 
 def materialize(parser, symbol, coord):

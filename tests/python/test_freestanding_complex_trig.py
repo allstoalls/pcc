@@ -15,6 +15,7 @@ import pytest
 from pcc.backend.elf_x86_64 import emit_relocatable, link_static_executable, parse_relocatable
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.x86_64_asm_driver import assemble_file
+from tests.python.math_flags import fixed_flags
 from tests.owned_runtime_c_fixture import runtime_ir
 from tests.python.test_freestanding_inverse_trig import TARGETS,_numeric,_owned_c,_stock_template
 
@@ -210,7 +211,7 @@ def test_complex_trig_native_reference_and_all_stock_links(tmp_path,monkeypatch)
         maximum=0
         for (a,b,mode),(wr,wi,er,ef),(gr,gi,ar,af) in zip(rows,reference,actual):
             context=(name,hex(a),hex(b),hex(mode),hex(wr),hex(wi),hex(gr),hex(gi),er,ar,ef,af)
-            assert er==ar and (ef&0x1d)==(af&0x1d),context
+            assert er==ar and fixed_flags(ef,wr,wi)==fixed_flags(af,wr,wi),context
             for wanted,got in ((wr,gr),(wi,gi)):
                 if math.isnan(_float(wanted)):
                     assert math.isnan(_float(got)) and got&0x8000000000000,context

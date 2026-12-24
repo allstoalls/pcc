@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
 
 from pcc.frontends.python.worker_resource_plan import publish_worker_resource
 from pcc.frontends.python.pipeline_profile import _stream_timing_enabled
+
+# Beside the lifted modules, for a program that replaces definitions.
+_REPLACED_DEFINITIONS = "replaced_definitions.json"
 
 
 def run_export_worker(
@@ -79,6 +83,21 @@ def _retain_stage2_export_result(module_name: str, result_path: str) -> None:
         return
 
 
+def write_replaced_definitions(ast_dir, replaced) -> None:
+    """Tell the export workers which definitions other modules assign."""
+    with open(os.path.join(ast_dir, _REPLACED_DEFINITIONS), "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(replaced))
+
+
+def read_replaced_definitions(ast_dir) -> dict:
+    """What write_replaced_definitions left for the workers, if anything."""
+    file_path = os.path.join(ast_dir, _REPLACED_DEFINITIONS)
+    if not ast_dir or not os.path.exists(file_path):
+        return {}
+    with open(file_path, "r", encoding="utf-8") as stream:
+        return json.loads(stream.read())
+
+
 def _run_export_worker(
     manifest,
     *,
@@ -110,7 +129,10 @@ def _run_export_worker(
     for index in assigned_indices:
         subset_srcs.append(src_paths[index])
         subset_names.append(module_names[index])
-    scalar_global_writes = {}
+    global_writes = {}
+    program_sources = {}
+    for index in range(len(module_names)):
+        program_sources[module_names[index]] = src_paths[index]
     parsed_modules, native_exports, _derived_class_map = build_closed_world_context(
         subset_srcs,
         subset_names,
@@ -118,7 +140,9 @@ def _run_export_worker(
         lift_indices=None,
         merge_exports=False,
         allow_local_int_abi_proofs=len(module_names) == 1,
-        scalar_global_writes_out=scalar_global_writes,
+        global_writes_out=global_writes,
+        program_sources=program_sources,
+        replaced_names=read_replaced_definitions(ast_dir),
     )
     if ast_dir:
         if worker_timing:
@@ -194,7 +218,7 @@ def _run_export_worker(
         edges_path,
         edges,
         module_dependencies=module_dependencies,
-        scalar_global_writes=scalar_global_writes,
+        global_writes=global_writes,
     )
     if worker_timing:
         profile_end(None, "export_worker_reexport_wire", phase_started)
@@ -304,10 +328,12 @@ def _publish_worker_failure(exc, result_path, safe_exception_text, write_worker_
             write_worker_error(result_path, message)
         except Exception:
             pass
-    try:
-        sys.stderr.write("pcc frontend worker failed: " + message + "\n")
-    except Exception:
-        pass
+    # A machine-readable report is all that a driver writes to standard error.
+    if os.environ.get("PCC_DIAGNOSTIC_FORMAT", "text") == "text":
+        try:
+            sys.stderr.write("pcc frontend worker failed: " + message + "\n")
+        except Exception:
+            pass
     # Land the failure on disk too.  The stderr line above and the result
     # file both travel back through machinery that has already been
     # observed to lose the text entirely under pcc1, and the caller then

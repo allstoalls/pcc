@@ -257,6 +257,8 @@ UNSUPPORTED = [
         '(*int)', '*int | *[2]int', 'interface{~int}',
     )],
     ('generic-boundaries', source('type Box[T any] struct{Value T}')),
+    # Go 1.27 methods may declare type parameters, as math/rand/v2 does.
+    ('generic-boundaries', source('type Box struct{Value int};func(b *Box)Pick[T any](x T)T{return x}')),
     ('generic-boundaries', source(IDENTITY, 'x:=3;_=Identity(&x)')),
     ('generic-boundaries', source('func F[T any](p *T){}')),
     # The identical former [2]T original is retained as a positive control in

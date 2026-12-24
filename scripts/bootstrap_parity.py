@@ -45,14 +45,44 @@ def _run(command, environment, timeout=30):
             completed.stderr.replace(b"\r\n", b"\n"))
 
 
+_CLI_RESULT_LIMIT = 640
+
+
+def _bounded_stream(data: bytes, limit: int) -> str:
+    # Bound work before repr: escaped binary bytes may be four characters
+    # each, and an unsuccessful compiler can produce arbitrarily long output.
+    prefix = repr(data[:limit])
+    if len(data) <= limit and len(prefix) <= limit:
+        return prefix
+    marker = "...<truncated>..."
+    if limit <= len(marker):
+        return repr(data[-limit:])[-limit:]
+    head = (limit - len(marker)) // 4
+    tail = limit - len(marker) - head
+    return prefix[:head] + marker + repr(data[-tail:])[-tail:]
+
+
+def _bounded_cli_result(result) -> str:
+    status, stdout, stderr = result
+    prefix = f"rc={status}, stdout="
+    divider = ", stderr="
+    available = _CLI_RESULT_LIMIT - len(prefix) - len(divider)
+    # Prioritize the traceback tail but retain stdout context. Reuse space
+    # from a short/empty stream rather than truncating the other needlessly.
+    out = _bounded_stream(stdout, available // 3)
+    err = _bounded_stream(stderr, available - len(out))
+    out = _bounded_stream(stdout, available - len(err))
+    return prefix + out + divider + err
+
+
 def _cli(compiler, host, native):
     for args, status in CLI_CASES:
         expected = _run([sys.executable, "-m", "pcc", *args], host)
         actual = _run([str(compiler), *args], native)
         if expected[0] != status or not (expected[1] or expected[2]) or actual != expected:
             raise ValueError(
-                f"CLI {args!r} differs, pcc0={str(expected)[:640]}, "
-                f"{compiler.name}={str(actual)[:640]}"
+                f"CLI {args!r} differs, pcc0={_bounded_cli_result(expected)}, "
+                f"{compiler.name}={_bounded_cli_result(actual)}"
             )
     print(f"stage parity: {len(CLI_CASES)} command results match pcc0")
 

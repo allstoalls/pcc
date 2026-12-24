@@ -36,6 +36,17 @@ exclude = ["projects/", "c_tests/", "tests/"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["pcc", "utils"]
+# Only the hook's verified payload owns these wheel member names. The tracked
+# source C-API inventory can be older than the selected target runtime, and
+# Hatch does not replace an in-tree file merely because force_include maps a
+# different in-tree staging file to the same destination.
+exclude = [
+    "/pcc/runtime/libpy_runtime_pcc_py.a",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.capi_syms",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.target",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.wheel",
+]
 # Make sure non-.py files needed by the runtime build / lazy first-run
 # rebuild are part of the wheel. hatchling auto-includes the package
 # directory tree, but we list these explicitly so future moves don't
@@ -77,8 +88,11 @@ go-reference = "resource-exclusion-only"
 
 # C++ reference executables use per-test directories. Keep them serial
 # without forcing every module using the reference compiler into one batch.
+# The Mach-O cases compile into per-test directories too. As one batch their
+# 696 cases reached the 90-second guard on macOS at 80%.
 [tool.pcc-ci.group_policy.cpp]
 cpp-darwin-native = "resource-exclusion-only"
+cpp-darwin-owned = "resource-exclusion-only"
 
 # Rust reference tools share a scheduling key and immutable tool receipts.
 # The individual modules own their inputs and temporary outputs.
@@ -180,6 +194,9 @@ files = [
     "tests/cpp/test_cpp_wchar_type.py",
     "tests/go/test_go_cli_program.py",
     "tests/go/test_go_statements.py",
+    # Five parsers of the whole Go standard library beside six pytest workers
+    # reached 1,106,190,336 bytes in run 51513415898.
+    "tests/go/test_syntax_corpus.py",
     "tests/integration/test_native_file_locking.py",
     "tests/integration/test_native_path_metadata.py",
     "tests/integration/test_pcc1_release_features.py",

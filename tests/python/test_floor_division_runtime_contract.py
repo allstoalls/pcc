@@ -48,9 +48,11 @@ class FloorMemory(NumericMemory):
             floor_c=lambda value: float(math.floor(value)),
             _both_tagged=lambda a, b: type(a) is int and type(b) is int,
             py_int_from_i64=self.result,
-            py_bigint_from_any=lambda value: self.allocate(self.integer(value)),
-            malloc=lambda size: self.allocate(None),
-            free=self.free,
+            _VIEW_BYTES=32, _VIEW_PAIR_BYTES=64,
+            # Operands are read in place; only divmod's results are scratch.
+            py_bigint_view=lambda value, scratch: {'value': self.integer(value)},
+            ptr_add=lambda pointer, offset: pointer,
+            store_ptr=lambda slot, offset, value: slot.__setitem__('value', value),
             load_ptr=lambda slot, offset: slot['value'],
             py_bigint_divmod=self.divmod,
             _wrap_bigint=self.wrap,
@@ -67,8 +69,8 @@ class FloorMemory(NumericMemory):
                 'py_NotImplemented': NotImplemented,
             }[name],
         )
-        functions(RUNTIME / 'py_int_ops.py', {'py_int_floordiv'}, self.environment)
-        functions(RUNTIME / 'py_protocol_runtime.py', {'py_user_binop_dispatch', 'py_obj_floordiv', '_float_div_mod'}, self.environment)
+        functions(RUNTIME / 'py_int_ops.py', {'py_int_floordiv', '_bigint_floor'}, self.environment)
+        functions(RUNTIME / 'py_protocol_runtime.py', {'py_user_binop_dispatch', '_has_class_operators', 'py_obj_floordiv', '_float_div_mod'}, self.environment)
         self.environment['_type_of'] = self.type_of
 
     def binary_type_error(self, prefix, left, right):
@@ -101,8 +103,9 @@ class FloorMemory(NumericMemory):
         if b['value'] == 0:
             return -1
         quotient, remainder = divmod(a['value'], b['value'])
-        q['value'] = self.allocate(quotient)
-        r['value'] = self.allocate(remainder)
+        for slot, value in ((q, quotient), (r, remainder)):
+            if slot is not None:
+                slot['value'] = self.allocate(value)
         return 0
 
     def result(self, value):

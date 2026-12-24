@@ -16,6 +16,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCLASSOBJECT_NAME_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -23,7 +24,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_FUNC_ASYNC,
     PY_FLAG_FUNC_AUTO_PARK,
     PY_FLAG_FUNC_CONTINUATION_FACTORY,
-    PY_FLAG_FUNC_TRANSPARENT_CALL,
+    PY_FLAG_FUNC_NATIVE_MEMBER, PY_FLAG_FUNC_TRANSPARENT_CALL,
     PY_FLAG_FUNC_YIELDS,
     PY_TYPE_DICT,
     PY_TYPE_FUNC,
@@ -53,7 +54,6 @@ from pcc.unsafe import (
     store_i64,
     cstr,
     global_load_ptr,
-    global_store_ptr,
     ptr_add,
     is_tagged_int,
     int_to_ptr,
@@ -92,15 +92,18 @@ py_obj_abs = extern("py_obj_abs", (c_ptr,), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
-py_frame_code_find = extern("py_frame_code_find", (c_ptr, c_ptr), c_ptr)
-# Frame descriptor fields; see py_recursion_runtime's PCC_FRAME_DESC_*.
-_FRAME_DESC_QUALNAME = 16
-_FRAME_DESC_FILENAME = 24
-_FRAME_DESC_FIRSTLINENO = 32
+py_code_class = extern("py_code_class", (), c_ptr)
+py_func_definition_code = extern("py_func_definition_code", (c_ptr,), c_ptr)
+# The function's word for the descriptor of its definition, and that one's
+# words; see py_code_object's CODE_*.
+_FUNC_DEFINITION_OFFSET = 40
+_CODE_QUALNAME = 16
+_CODE_PUBLIC_MODULE = 48
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
@@ -152,6 +155,8 @@ py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 py_native_member_is_slot = extern("py_native_member_is_slot", (c_ptr,), c_int64)
 py_native_member_is_static = extern("py_native_member_is_static", (c_ptr,), c_int64)
 py_member_owner_name = extern("py_member_owner_name", (c_ptr,), c_ptr)
+py_member_owner = extern("py_member_owner", (c_ptr,), c_ptr)
+py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 
 # Private frame layout for callable metadata initialization.
@@ -223,10 +228,16 @@ def _func_metadata_set_text(
 
 
 @c_abi_export("py_func_init_metadata_slots")
-def py_func_init_metadata_slots(
-    callable_slot: c_ptr, module_name: c_ptr, qualname: c_ptr,
-) -> int:
-    """Borrow an authoritative callable slot; initialize namespace metadata."""
+def py_func_init_metadata_slots(callable_slot: c_ptr, definition: c_ptr) -> int:
+    """Borrow an authoritative callable slot; record the static descriptor of
+    its definition (py_code_object) and the names that come from it."""
+    if ptr_is_null(definition) != 0:
+        return _func_init_metadata(callable_slot, definition, null(), null())
+    return _func_init_metadata(callable_slot, definition, load_ptr(definition, _CODE_PUBLIC_MODULE), load_ptr(definition, _CODE_QUALNAME))
+
+
+@c_abi_export("py_func_init_metadata_names")
+def _func_init_metadata(callable_slot: c_ptr, definition: c_ptr, module_name: c_ptr, qualname: c_ptr) -> int:
     if py_err_occurred() != 0:
         return -1
     if ptr_is_null(callable_slot) != 0 or ptr_is_null(module_name) != 0:
@@ -274,15 +285,16 @@ def py_func_init_metadata_slots(
                 cstr("function metadata"), cstr("metadata owner is not a function")
             )
         else:
+            store_ptr(function, _FUNC_DEFINITION_OFFSET, definition)
             status = _func_metadata_set_text(slots, tokens, cstr("__module__"), module_name)
-            if status == 0 and ptr_is_null(qualname) == 0:
+            if status == 0:
                 status = _func_metadata_set_text(slots, tokens, cstr("__qualname__"), qualname)
     _func_metadata_close(slots, tokens, handles, registered)
     return status
 
 
 py_func_new_named_raw = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_func_init_metadata_slots_raw = extern("py_func_init_metadata_slots", (c_ptr, c_ptr, c_ptr), c_int64)
+py_func_init_metadata_names = extern("py_func_init_metadata_names", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 
 # Fixed construction frame; expression evaluation remains in the caller.
 _FUNC_CONSTRUCTION_CAPTURES_SLOT = 0
@@ -405,15 +417,15 @@ py_static_aggregate_build = extern("py_static_aggregate_build", (c_ptr,), c_ptr)
 
 @c_abi_export("py_func_new_static_def")
 def py_func_new_static_def(
-    entry: c_ptr, name: c_ptr, signature_desc: c_ptr, module_name: c_ptr,
-    qualname: c_ptr, doc: c_ptr, role: int, cache: c_ptr, output_slot: c_ptr,
+    entry: c_ptr, name: c_ptr, signature_desc: c_ptr, definition: c_ptr,
+    doc: c_ptr, role: int, cache: c_ptr, output_slot: c_ptr,
 ) -> int:
     """Construct a capture-free callable from static data in one call.
 
     The same steps, roots and order the general inline route emits around
     ``py_func_new_signature_slots``: an empty captures tuple, the signature
     built from ``signature_desc`` (a static aggregate descriptor), the
-    callable, its ``__module__``/``__qualname__`` metadata, then ``__doc__``,
+    callable, the metadata of its ``definition``, then ``__doc__``,
     the compiler role flag and the definition cache under one publication
     lease. ``doc`` is null or an immortal static str; ``role`` is 0,
     PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY or
@@ -466,7 +478,7 @@ def py_func_new_static_def(
     _func_construction_close(slots, tokens, handles, registered)
     if status != 0 or py_err_occurred() != 0:
         return -1
-    if py_func_init_metadata_slots(output_slot, module_name, qualname) != 0 or py_err_occurred() != 0:
+    if py_func_init_metadata_slots(output_slot, definition) != 0 or py_err_occurred() != 0:
         return -1
     if ptr_is_null(doc) == 0:
         token = pcc_gc_foreign_lease_acquire(output_slot)
@@ -519,11 +531,6 @@ define_global_ptr_null("pcc_builtin_function_cache")
 define_global_i64("pcc_builtin_function_cache_mutex_bits", 0)
 define_global_i32("pcc_builtin_function_cache_registered", 0)
 
-py_class_new_builtin = extern(
-    "py_class_new_builtin",
-    (c_ptr, c_ptr, c_int32, c_ptr, c_int32),
-    c_ptr,
-)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_func_new_bound_raw = extern(
     "py_func_new_bound",
@@ -712,48 +719,6 @@ def _code_set_owned_attr(code, name, value) -> int:
     return rc
 
 
-def _func_metadata_text(func, key_text):
-    """A borrowed UTF-8 view of the function's str attribute, or NULL."""
-    attrs = pcc_gc_load_ptr(func, ptr_add(func, 88))
-    if ptr_is_null(attrs):
-        return null()
-    key = py_str_new(key_text, strlen(key_text))
-    if ptr_is_null(key):
-        py_clear_exception()
-        return null()
-    value = py_dict_get(attrs, key)
-    py_decref(key)
-    if ptr_is_null(value):
-        return null()
-    text = null()
-    if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-        text = py_str_utf8(value)
-    # The attributes dict keeps the str alive.
-    py_decref(value)
-    return text
-
-
-def _code_set_location(code, func, name) -> int:
-    """co_filename, co_firstlineno and co_qualname from the definition's
-    frame descriptor, found by the function's __module__ and __qualname__.
-    A function without one (a lambda, a compiler helper) keeps the code
-    object without them; only an allocation failure is an error."""
-    module_name = _func_metadata_text(func, cstr("__module__"))
-    qualname = _func_metadata_text(func, cstr("__qualname__"))
-    if ptr_is_null(qualname):
-        qualname = name
-    desc = py_frame_code_find(module_name, qualname)
-    if ptr_is_null(desc):
-        return 0
-    filename = load_ptr(desc, _FRAME_DESC_FILENAME)
-    if _code_set_owned_attr(code, cstr("co_filename"), py_str_new(filename, strlen(filename))) != 0:
-        return -1
-    if _code_set_owned_attr(code, cstr("co_firstlineno"), py_int_from_i64(load_i64(desc, _FRAME_DESC_FIRSTLINENO))) != 0:
-        return -1
-    qualname = load_ptr(desc, _FRAME_DESC_QUALNAME)
-    return _code_set_owned_attr(code, cstr("co_qualname"), py_str_new(qualname, strlen(qualname)))
-
-
 def _code_kind_flags(func) -> int:
     """What calling the function makes: CO_GENERATOR (0x20), CO_COROUTINE
     (0x80), CO_ASYNC_GENERATOR (0x200), or 0 for the result itself."""
@@ -849,15 +814,12 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
             i += 1
         group += 1
 
-    code_class = global_load_ptr("py_func_code_class_cache")
+    code_class = py_code_class()
     if ptr_is_null(code_class):
-        code_class = py_class_new_builtin(cstr("code"), null(), 0, null(), 0)
-        if ptr_is_null(code_class):
-            py_decref(varnames)
-            py_decref(names)
-            py_decref(kinds)
-            return -1
-        global_store_ptr("py_func_code_class_cache", code_class)
+        py_decref(varnames)
+        py_decref(names)
+        py_decref(kinds)
+        return -1
     code = py_instance_new(code_class)
     if ptr_is_null(code):
         py_decref(varnames)
@@ -910,16 +872,26 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
         py_decref(names)
         py_decref(kinds)
         return -1
-    if _code_set_location(code, func, name) != 0:
-        py_decref(code)
-        py_decref(names)
-        py_decref(kinds)
-        return -1
-    rc: int = py_obj_setattr(func, cstr("__code__"), code)
-    py_decref(code)
     py_decref(names)
     py_decref(kinds)
-    return rc
+    # The function has no definition, so ``func.__code__ = code`` would be
+    # refused: its code object is one of its own members.
+    members = pcc_gc_load_ptr(func, ptr_add(func, 88))
+    if ptr_is_null(members):
+        members = py_dict_new()
+        if ptr_is_null(members):
+            py_decref(code)
+            return -1
+        pcc_gc_store_ptr(func, ptr_add(func, 88), members)
+        py_decref(members)
+    key = py_str_new(cstr("__code__"), 8)
+    if ptr_is_null(key):
+        py_decref(code)
+        return -1
+    py_dict_set(members, key, code)
+    py_decref(key)
+    py_decref(code)
+    return -1 if py_err_occurred() != 0 else 0
 
 
 def _signature_from_captures(captures, out_actual_slot):
@@ -948,6 +920,9 @@ def py_func_get_code_metadata(func):
         return null()
     if load_i32(func, 8) != PY_TYPE_FUNC:
         return null()
+    code = py_func_definition_code(func)
+    if ptr_is_null(code) == 0 or py_err_occurred() != 0:
+        return code
     captures = pcc_gc_load_ptr(func, ptr_add(func, 64))
     if _is_tuple(captures) == 0 or py_tuple_len(captures) != 2:
         return null()
@@ -1191,6 +1166,7 @@ def py_func_redefine(func, defaults):
     if ptr_is_null(made) != 0:
         return null()
     store_ptr(made, _FUNC_VECTOR_DESCRIPTOR_OFFSET, load_ptr(func, _FUNC_VECTOR_DESCRIPTOR_OFFSET))
+    store_ptr(made, _FUNC_DEFINITION_OFFSET, load_ptr(func, _FUNC_DEFINITION_OFFSET))
     roles: int = load_i32(func, PYOBJECTHEADER_FLAGS_OFFSET) & (
         PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY
         | PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS)
@@ -1658,9 +1634,12 @@ def _member_owner_text(owner, bound):
 
 
 def _member_described(owner_text, name, tail):
-    """NEW ``owner.name() tail``; both strs owned."""
-    text = _sig_cat(owner_text, _sig_lit(cstr(".")))
-    text = _sig_cat(text, _sig_lit(name))
+    """NEW ``owner.name() tail``; both strs owned. A function of builtins has
+    no owner: NULL."""
+    if ptr_is_null(owner_text) != 0:
+        text = _sig_lit(name)
+    else:
+        text = _sig_cat(_sig_cat(owner_text, _sig_lit(cstr("."))), _sig_lit(name))
     text = _sig_cat(text, _sig_lit(cstr("() ")))
     return _sig_cat(text, tail)
 
@@ -1684,6 +1663,23 @@ def _member_unbound(owner, name):
     text = _sig_cat(text, _sig_lit(cstr(".")))
     text = _sig_cat(text, _sig_lit(name))
     return _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() needs an argument"))))
+
+
+def _member_called_unbound(fn) -> int:
+    """1 with the TypeError for a builtin type's method called without its
+    object ("unbound method dict.get() needs an argument"); 0 for any other
+    function."""
+    if (load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_NATIVE_MEMBER) == 0:
+        return 0
+    kind: int = py_func_type_tag(fn)
+    owner = py_member_owner(fn)
+    if ptr_is_null(owner) != 0 or (kind != -7 and kind != -9):
+        return 0
+    if kind == -7:
+        py_slot_wrapper_arity_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), load_ptr(fn, 72), -1, 0, 0)
+    else:
+        _member_unbound(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), load_ptr(fn, 72))
+    return 1
 
 
 @c_abi_export("py_member_arity_error")
@@ -1731,6 +1727,23 @@ def py_slot_wrapper_arity_error(owner, name, given: int, minimum: int, maximum: 
     return _sig_raise_text(_sig_cat(text, _sig_int(given)))
 
 
+def _published_owner_text(fn):
+    """NEW name of the module of a published builtin function, as a message
+    writes it: NULL for a function of builtins."""
+    module = py_obj_getattr(fn, cstr("__module__"))
+    text = null() if ptr_is_null(module) else py_str_utf8(py_str_payload(module))
+    if ptr_is_null(text) != 0:
+        if ptr_is_null(module) == 0:
+            py_decref(module)
+        else:
+            py_clear_exception()
+        return null()
+    if strcmp(text, cstr("builtins")) == 0:
+        py_decref(module)
+        return null()
+    return module
+
+
 def _member_positional_error(owner_text, name, given: int, minimum: int, maximum: int):
     if maximum == 0:
         return _sig_raise_text(_member_described(owner_text, name,
@@ -1738,7 +1751,8 @@ def _member_positional_error(owner_text, name, given: int, minimum: int, maximum
     if minimum == 1 and maximum == 1:
         return _sig_raise_text(_member_described(owner_text, name,
             _sig_cat(_sig_lit(cstr("takes exactly one argument")), _member_given(given))))
-    py_decref(owner_text)
+    if ptr_is_null(owner_text) == 0:
+        py_decref(owner_text)
     bound: int = maximum
     text = _sig_cat(_sig_lit(name), _sig_lit(cstr(" expected ")))
     if given < minimum:
@@ -1756,9 +1770,9 @@ def _member_no_keywords(owner_text, name):
     return _sig_raise_text(_member_described(owner_text, name, _sig_lit(cstr("takes no keyword arguments"))))
 
 
-def _member_keyword_capable(kinds, names, key, n: int) -> int:
-    """Whether ``key`` names a formal after the receiver that a keyword can bind."""
-    index: int = 1
+def _member_keyword_capable(kinds, names, key, n: int, first: int) -> int:
+    """Whether ``key`` names a formal from ``first`` on that a keyword can bind."""
+    index: int = first
     while index < n:
         kind: int = _sig_kind(kinds, index)
         if kind == 0 or kind == 2:
@@ -1773,8 +1787,9 @@ def _member_keyword_capable(kinds, names, key, n: int) -> int:
 
 
 def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int, kwargs,
-                           nkwargs: int, npos: int, nposonly: int, nrequired: int, nkwonly: int):
-    """_PyArg_UnpackKeywords' TypeError for ``name()``, checked in its order."""
+                           nkwargs: int, npos: int, nposonly: int, nrequired: int, nkwonly: int, first: int):
+    """_PyArg_UnpackKeywords' TypeError for ``name()``, whose own formals begin
+    at ``first``, checked in its order."""
     prefix = _sig_cat(_sig_lit(name), _sig_lit(cstr("() ")))
     maximum: int = npos + nkwonly
     if given + nkwargs > maximum:
@@ -1803,9 +1818,9 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
         return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _member_given(given))))
     # A required keyword-capable formal that neither a position nor a
     # keyword supplied, then a formal given both ways, then an unknown key.
-    index: int = 1
+    index: int = first
     while index < n:
-        position: int = index - 1
+        position: int = index - first
         kind: int = _sig_kind(kinds, index)
         if (kind == 0 or kind == 2) and position >= given and _sig_has_default(has_defaults, index) == 0:
             formal = py_tuple_get(names, index)
@@ -1820,9 +1835,9 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
                 return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _sig_lit(cstr(")")))))
             py_decref(formal)
         index = index + 1
-    index = 1
+    index = first
     while index < n and nkwargs != 0:
-        position = index - 1
+        position = index - first
         if _sig_kind(kinds, index) == 0 and position < given:
             formal = py_tuple_get(names, index)
             if ptr_is_null(formal) == 0 and py_dict_contains(kwargs, formal) != 0:
@@ -1851,7 +1866,7 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
                 py_decref(keys)
                 py_decref(prefix)
                 return _func_type_error(cstr("keywords must be strings"))
-            if _member_keyword_capable(kinds, names, key, n) == 0:
+            if _member_keyword_capable(kinds, names, key, n, first) == 0:
                 tail = _sig_cat(_sig_lit(cstr("got an unexpected keyword argument ")), _sig_quoted(key))
                 py_decref(key)
                 py_decref(keys)
@@ -1884,7 +1899,7 @@ def _member_keywords_rejected(fn, nargs: int) -> int:
     name = load_ptr(fn, 72)
     if ptr_is_null(owner) or ptr_is_null(name):
         return 0
-    if nargs < 1:
+    if nargs < 1 and py_native_member_is_static(fn) == 0:
         _member_unbound(owner, name)
     else:
         _member_no_keywords(_sig_lit(owner), name)
@@ -1892,14 +1907,16 @@ def _member_keywords_rejected(fn, nargs: int) -> int:
 
 
 def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
-    """Raise a native type member's argument TypeError (CPython's wording)
-    for ``nargs`` positional arguments, the receiver first, and ``kwargs``
+    """Raise the argument TypeError (CPython's wording) of a native type's
+    member or of a published builtin function, which has no receiver, for ``nargs`` positional arguments, the receiver first, and ``kwargs``
     that did not bind to ``sig``; ``bound`` is the bound method object the
     call came through, or NULL. 1 when raised; 0 for any other function and
     for a variadic signature, which keeps the generic diagnostic.
     """
     owner = py_native_member_owner(fn)
-    if ptr_is_null(owner):
+    # PY_FLAG_FUNC_BUILTIN
+    published: int = 1 if ptr_is_null(owner) and (load_i32(fn, 12) & 536870912) != 0 else 0
+    if ptr_is_null(owner) and published == 0:
         return 0
     name = load_ptr(fn, 72)
     if ptr_is_null(name):
@@ -1918,7 +1935,7 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
     nkwonly: int = 0
     variadic: int = 0
     # A staticmethod has no receiver: its first formal counts too.
-    first: int = 0 if py_native_member_is_static(fn) != 0 else 1
+    first: int = 0 if published != 0 or py_native_member_is_static(fn) != 0 else 1
     index: int = first
     while index < n:
         kind: int = _sig_kind(kinds, index)
@@ -1943,7 +1960,12 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
     if _kwargs_empty(kwargs) == 0:
         nkwargs = py_dict_len(kwargs)
     given: int = nargs - first
-    if py_native_member_is_slot(fn) != 0:
+    if published != 0 and nkeyword == 0:
+        if nkwargs != 0:
+            _member_no_keywords(_published_owner_text(fn), name)
+        else:
+            _member_positional_error(_published_owner_text(fn), name, given, nrequired, npos)
+    elif published == 0 and py_native_member_is_slot(fn) != 0:
         if given >= 0 and nkwargs != 0:
             text = _sig_cat(_sig_lit(cstr("wrapper ")), _sig_lit(name))
             _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() takes no keyword arguments"))))
@@ -1957,7 +1979,7 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
         _member_positional_error(_member_owner_text(owner, bound), name, given, nrequired, npos)
     else:
         _member_keywords_error(name, names, kinds, has_defaults, n, given, kwargs,
-                               nkwargs, npos, nposonly, nrequired, nkwonly)
+                               nkwargs, npos, nposonly, nrequired, nkwonly, first)
     _cleanup_signature_parts(names, kinds, has_defaults, null())
     return 1
 
@@ -2155,6 +2177,12 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
                 py_decref(formal)
             i = i + 1
         count: int = py_list_len(missing)
+        if count > 0 and pass_kind == 0 and nargs == 0 and _member_called_unbound(fn) != 0:
+            py_decref(missing)
+            if ptr_is_null(kw_keys) == 0:
+                py_decref(kw_keys)
+            _cleanup_signature_parts(names, kinds, has_defaults, null())
+            return null()
         if count > 0:
             tail = _sig_lit(cstr("missing "))
             tail = _sig_cat(tail, _sig_int(count))
@@ -2703,6 +2731,15 @@ def _bind_signature_no_kwargs(sig, args_tuple, fn):
 
 @c_abi_export("py_func_new_bound")
 def py_func_new_bound(entry, captures_tuple, name, self_obj):
+    """A NEW function of the runtime's own: a method bound to ``self_obj``, or
+    the unbound method of a builtin type when that is NULL."""
+    fn = _func_new(entry, captures_tuple, name, self_obj)
+    if ptr_is_null(fn) == 0 and ptr_is_null(self_obj) != 0:
+        atomic_rmw_i32("or", fn, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FUNC_NATIVE_MEMBER, "relaxed")
+    return fn
+
+
+def _func_new(entry, captures_tuple, name, self_obj):
     if ptr_is_null(entry):
         return null()
     fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)
@@ -2734,7 +2771,7 @@ def py_func_new_bound(entry, captures_tuple, name, self_obj):
 
 @c_abi_export("py_func_new_named")
 def py_func_new_named(entry, captures_tuple, name):
-    return py_func_new_bound(entry, captures_tuple, name, null())
+    return _func_new(entry, captures_tuple, name, null())
 
 
 @c_abi_export("py_func_new")
@@ -2932,6 +2969,30 @@ def _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out):
             entry_name,
             cstr("compiled native function returned NULL without exception")
         )
+    return result
+
+
+@c_abi_export("py_func_vector_tuple_entry")
+def py_func_vector_tuple_entry(entry, captures, args, count: i64):
+    """Enter the vector body ``entry`` with the bound argument tuple ``args``.
+
+    The adapter of a function whose body reads a vector frame. The caller
+    owns ``captures`` and ``args`` for the whole call.
+    """
+    n: int = int(count)
+    if n < 0 or n > _VECTOR_FRAME_MAX_ARGS or py_tuple_len(args) != n:
+        return _func_type_error(cstr("function argument binding failed"))
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    memset(frame, 0, _VECTOR_FRAME_BYTES)
+    pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, captures)
+    index: int = 0
+    while index < n:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE,
+                  _tuple_borrow_known(args, index))
+        index = index + 1
+    result = call_ptr1(entry, frame)
+    pcc_gc_frame_leave(frame)
     return result
 
 
@@ -3165,7 +3226,7 @@ def py_builtin_function_publish_in(candidate, module, name, key):
     mutex = _builtin_function_cache_begin(slots, key)
     if ptr_is_null(mutex) or ptr_is_null(load_ptr(slots, 24)) == 0 or py_err_occurred() != 0:
         return _builtin_value_finish(slots, 24)
-    if py_func_init_metadata_slots_raw(ptr_add(slots, 16), module, name) != 0:
+    if py_func_init_metadata_names(ptr_add(slots, 16), null(), module, name) != 0:
         return _builtin_value_finish(slots, 24)
     token: int = pcc_gc_foreign_lease_acquire(ptr_add(slots, 16))
     if token < 0:
@@ -3609,149 +3670,6 @@ def py_func_call(callable_obj, args_tuple):
     return py_func_call_kwargs(callable_obj, args_tuple, null())
 
 
-def _partial_entry_build(slots, has_kwargs: int) -> None:
-    # slots: output0, captures8, call args16, function24, bound32,
-    # kwargs40, full args48, current item56, preserved error64.
-    fn = py_tuple_get(load_ptr(slots, 8), 0)
-    store_ptr(slots, 24, fn)
-    if ptr_is_null(fn):
-        return
-    bound = py_tuple_get(load_ptr(slots, 8), 1)
-    store_ptr(slots, 32, bound)
-    if ptr_is_null(bound):
-        return
-    if has_kwargs:
-        kwargs = py_tuple_get(load_ptr(slots, 8), 2)
-        store_ptr(slots, 40, kwargs)
-        if ptr_is_null(kwargs):
-            return
-    nb: int = py_tuple_len(load_ptr(slots, 32))
-    na: int = py_tuple_len(load_ptr(slots, 16))
-    full = py_tuple_new(nb + na)
-    store_ptr(slots, 48, full)
-    if ptr_is_null(full):
-        return
-    i: int = 0
-    while i < nb + na:
-        if i < nb:
-            item = py_tuple_get(load_ptr(slots, 32), i)
-        else:
-            item = py_tuple_get(load_ptr(slots, 16), i - nb)
-        store_ptr(slots, 56, item)
-        if ptr_is_null(item):
-            return
-        py_tuple_set_item(load_ptr(slots, 48), i, load_ptr(slots, 56))
-        _func_clear_call_root(slots, 56)
-        i = i + 1
-    result = py_obj_call_forward(load_ptr(slots, 24), load_ptr(slots, 48), load_ptr(slots, 40))
-    store_ptr(slots, 0, result)
-
-
-def _partial_entry(captures, args, has_kwargs: int):
-    slots = stack_alloc(88)
-    memset(slots, 0, 88)
-    pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
-    pcc_gc_store_root(ptr_add(slots, 8), captures)
-    pcc_gc_store_root(ptr_add(slots, 16), args)
-    _partial_entry_build(slots, has_kwargs)
-    if ptr_is_null(load_ptr(slots, 0)):
-        _func_keep_call_error(slots, 64)
-    _func_clear_call_root(slots, 56)
-    _func_clear_call_root(slots, 48)
-    _func_clear_call_root(slots, 40)
-    _func_clear_call_root(slots, 32)
-    _func_clear_call_root(slots, 24)
-    _func_clear_call_root(slots, 16)
-    _func_clear_call_root(slots, 8)
-    error = load_ptr(slots, 64)
-    if ptr_is_null(error) == 0:
-        py_raise(error)
-        _func_clear_call_root(slots, 64)
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_slot(slots)
-
-
-def _pcc_partial_entry(captures, args):
-    return _partial_entry(captures, args, 0)
-
-
-def _pcc_partial_kw_entry(captures, args):
-    return _partial_entry(captures, args, 1)
-
-
-@c_abi_export("py_functools_partial")
-def py_functools_partial(fn, bound_args):
-    if ptr_is_null(fn):
-        return null()
-    bound = bound_args
-    made_bound: int = 0
-    if ptr_is_null(bound):
-        bound = py_tuple_new(0)
-        made_bound = 1
-    if ptr_is_null(bound):
-        return null()
-    captures = py_tuple_new(2)
-    if ptr_is_null(captures):
-        if made_bound != 0:
-            py_decref(bound)
-        return null()
-    py_tuple_set_item(captures, 0, fn)
-    py_tuple_set_item(captures, 1, bound)
-    p = py_func_new_bound_raw(_pcc_partial_entry, captures, cstr("partial"), null())
-    if ptr_is_null(p) == 0:
-        atomic_rmw_i32("or", p, 12, PY_FLAG_FUNC_TRANSPARENT_CALL, "relaxed")
-    py_decref(captures)
-    if made_bound != 0:
-        py_decref(bound)
-    return p
-
-
-@c_abi_export("py_functools_partial_kw")
-def py_functools_partial_kw(fn, bound_args, bound_kwargs):
-    if ptr_is_null(fn):
-        return null()
-    bound = bound_args
-    made_bound: int = 0
-    if ptr_is_null(bound):
-        bound = py_tuple_new(0)
-        made_bound = 1
-    if ptr_is_null(bound):
-        return null()
-    kwargs = bound_kwargs
-    made_kwargs: int = 0
-    if ptr_is_null(kwargs):
-        kwargs = py_dict_new()
-        made_kwargs = 1
-    if ptr_is_null(kwargs):
-        if made_bound != 0:
-            py_decref(bound)
-        return null()
-    captures = py_tuple_new(3)
-    if ptr_is_null(captures):
-        if made_bound != 0:
-            py_decref(bound)
-        if made_kwargs != 0:
-            py_decref(kwargs)
-        return null()
-    py_tuple_set_item(captures, 0, fn)
-    py_tuple_set_item(captures, 1, bound)
-    py_tuple_set_item(captures, 2, kwargs)
-    p = py_func_new_bound_raw(
-        _pcc_partial_kw_entry,
-        captures,
-        cstr("partial"),
-        null(),
-    )
-    if ptr_is_null(p) == 0:
-        atomic_rmw_i32("or", p, 12, PY_FLAG_FUNC_TRANSPARENT_CALL, "relaxed")
-    py_decref(captures)
-    if made_bound != 0:
-        py_decref(bound)
-    if made_kwargs != 0:
-        py_decref(kwargs)
-    return p
-
-
 def _update_wrapper_copy_attr(wrapper, wrapped, name) -> int:
     value = py_obj_getattr(wrapped, name)
     if ptr_is_null(value):
@@ -3802,7 +3720,6 @@ def py_functools_update_wrapper(wrapper, wrapped):
 def py_dealloc_func(o) -> None:
     capi_self = pcc_gc_load_ptr(o, ptr_add(o, 24))
     capi_module = pcc_gc_load_ptr(o, ptr_add(o, 32))
-    capi_weakreflist = pcc_gc_load_ptr(o, ptr_add(o, 40))
     captures = pcc_gc_load_ptr(o, ptr_add(o, 64))
     self_obj = pcc_gc_load_ptr(o, ptr_add(o, 80))
     attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
@@ -3810,8 +3727,6 @@ def py_dealloc_func(o) -> None:
         py_decref(capi_self)
     if ptr_is_null(capi_module) == 0:
         py_decref(capi_module)
-    if ptr_is_null(capi_weakreflist) == 0:
-        py_decref(capi_weakreflist)
     py_decref(captures)
     if ptr_is_null(self_obj) == 0:
         py_decref(self_obj)

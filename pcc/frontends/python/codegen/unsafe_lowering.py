@@ -44,6 +44,7 @@ UNSAFE_INTRINSICS = frozenset(
         "define_global_ptr_null",
         "define_thread_local_ptr_null",
         "define_thread_local_i32",
+        "define_thread_local_i64_block",
         "define_global_ptr_to_global",
         "define_global_cstr",
         "define_global_ptr_array",
@@ -62,9 +63,11 @@ UNSAFE_INTRINSICS = frozenset(
         "logical_shift_right_i64",
         "logical_shift_left_i64",
         "sha256_compress_block",
+        "unsigned_mul_high_i64",
         "unsigned_div_i64",
         "unsigned_rem_i64",
         "unsigned_greater_i64",
+        "unsigned_less_i64",
         "mul_overflow_i64",
         "float_to_i64",
         "i64_to_float",
@@ -139,6 +142,7 @@ UNSAFE_INTRINSICS = frozenset(
         "open_file_flags",
         "mkdir_at",
         "rename_file",
+        "rename_new_file",
         "chmod_file",
         "utime_file",
         "symlink_file",
@@ -162,6 +166,10 @@ UNSAFE_INTRINSICS = frozenset(
         "eventfd_create",
         "socket_send",
         "socket_recv",
+        "socket_sendto",
+        "socket_recvfrom",
+        "write_no_sigpipe",
+        "pidfd_open",
         "socket_accept",
         "socket_shutdown",
         "socket_sockname",
@@ -189,6 +197,7 @@ UNSAFE_INTRINSICS = frozenset(
         "getenv",
         "setenv",
         "unsetenv",
+        "publish_environ",
         "access",
         "stat_kind",
         "lstat_kind",
@@ -261,7 +270,6 @@ UNSAFE_INTRINSICS = frozenset(
         "atomic_clear",
         "windows_full_path", "windows_real_path",
         "windows_socket_poll_many",
-        "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
         "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
         "syscall6",
         "linux_set_thread_pointer",
@@ -311,9 +319,11 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'logical_shift_right_i64',
         'logical_shift_left_i64',
         'sha256_compress_block',
+        'unsigned_mul_high_i64',
         'unsigned_div_i64',
         'unsigned_rem_i64',
         'unsigned_greater_i64',
+        'unsigned_less_i64',
         'mul_overflow_i64',
         'float_to_i64',
         'i64_to_float',
@@ -420,6 +430,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'open_file_flags',
         'mkdir_at',
         'rename_file',
+        'rename_new_file',
         'chmod_file',
         'utime_file',
         'symlink_file',
@@ -447,6 +458,10 @@ _UNSAFE_INTRINSIC_FAMILIES = (
     (
         'socket_send',
         'socket_recv',
+        'socket_sendto',
+        'socket_recvfrom',
+        'write_no_sigpipe',
+        'pidfd_open',
         'socket_accept',
         'socket_shutdown',
         'socket_sockname',
@@ -486,6 +501,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'setenv',
         'unsetenv',
         'initial_environ',
+        'publish_environ',
         'access',
         'stat_kind',
         'lstat_kind',
@@ -1129,6 +1145,13 @@ class UnsafeIntrinsicMixin:
             name = self._unsafe_symbol_literal_arg(expr.args[0])
             value = self._unsafe_const_i64_arg(expr.args[1])
             gv = self._define_global(name, _I32, ir.Constant(_I32, value))
+            gv.storage_class = self._unsafe_tls_storage_class()
+            return True
+        if intrinsic == "define_thread_local_i64_block":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            name = self._unsafe_symbol_literal_arg(expr.args[0])
+            block_ty = ir.ArrayType(_I64, self._unsafe_const_i64_arg(expr.args[1]))
+            gv = self._define_global(name, block_ty, ir.Constant(block_ty, None))
             gv.storage_class = self._unsafe_tls_storage_class()
             return True
         if intrinsic == "define_global_ptr_to_global":
@@ -1831,21 +1854,13 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_i64_arg(expr.args[1]),
                 self._unsafe_i64_arg(expr.args[2]),
             ])
-        if intrinsic in ("windows_full_path", "windows_real_path"):
-            self._unsafe_expect_arity(intrinsic, expr, 3)
-            if self._target_sys_platform_text() != "win32":
-                return ir.Constant(_CSTR, None)
-            symbol = "pcc_win_full_path" if intrinsic == "windows_full_path" else "pcc_win_realpath"
-            function = self._declare_external_function(symbol, _CSTR, [_CSTR, _CSTR, _I64])
-            return self.builder.call(function, [self._unsafe_ptr_arg(expr.args[0]),
-                self._unsafe_ptr_arg(expr.args[1]), self._unsafe_i64_arg(expr.args[2])])
-        count = 2 if intrinsic == "windows_tempdir_create" else 1
-        self._unsafe_expect_arity(intrinsic, expr, count)
+        self._unsafe_expect_arity(intrinsic, expr, 3)
         if self._target_sys_platform_text() != "win32":
-            return ir.Constant(_I64, -38)
-        symbol = "pcc_win_" + intrinsic[len("windows_"):]
-        function = self._declare_external_function(symbol, _I64, [_CSTR] * count)
-        return self.builder.call(function, [self._unsafe_ptr_arg(arg) for arg in expr.args])
+            return ir.Constant(_CSTR, None)
+        symbol = "pcc_win_full_path" if intrinsic == "windows_full_path" else "pcc_win_realpath"
+        function = self._declare_external_function(symbol, _CSTR, [_CSTR, _CSTR, _I64])
+        return self.builder.call(function, [self._unsafe_ptr_arg(expr.args[0]),
+            self._unsafe_ptr_arg(expr.args[1]), self._unsafe_i64_arg(expr.args[2])])
 
     def _emit_unsafe_intrinsic_call(
         self,
@@ -1864,10 +1879,7 @@ class UnsafeIntrinsicMixin:
             function = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), signature.as_pointer())
             self.builder.call(function, [self._unsafe_i32_arg(expr.args[1])])
             return self._unsafe_void_result()
-        if intrinsic in (
-            "windows_socket_poll_many", "windows_full_path", "windows_real_path",
-            "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
-        ):
+        if intrinsic in ("windows_socket_poll_many", "windows_full_path", "windows_real_path"):
             return self._emit_unsafe_windows_only(intrinsic, expr)
         if intrinsic in ("directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close"):
             from pcc.frontends.python.codegen.platform_directory import emit as emit_directory
@@ -2067,6 +2079,13 @@ class UnsafeIntrinsicMixin:
             return self.builder.call(
                 compress, arguments, name=self._fresh("unsafe.sha256"),
             )
+        if intrinsic == "unsigned_mul_high_i64":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            return self.builder.umulh(
+                self._unsafe_i64_arg(expr.args[0]),
+                self._unsafe_i64_arg(expr.args[1]),
+                name=self._fresh("unsafe.umulh.i64"),
+            )
         if intrinsic in ("unsigned_div_i64", "unsigned_rem_i64"):
             self._unsafe_expect_arity(intrinsic, expr, 2)
             value = self._unsafe_i64_arg(expr.args[0])
@@ -2090,6 +2109,15 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_i64_arg(expr.args[1]),
                 name=self._fresh("unsafe.ugt.i64"),
             )
+        if intrinsic == "unsigned_less_i64":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            below = self.builder.icmp_unsigned(
+                "<",
+                self._unsafe_i64_arg(expr.args[0]),
+                self._unsafe_i64_arg(expr.args[1]),
+                name=self._fresh("unsafe.ult.i64"),
+            )
+            return self.builder.zext(below, _I64, name=self._fresh("unsafe.ult.word"))
         if intrinsic == "mul_overflow_i64":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             pair_type = ir.LiteralStructType([_I64, ir.IntType(1)])
@@ -3550,6 +3578,10 @@ class UnsafeIntrinsicMixin:
             raise NotImplementedError(
                 "pcc.unsafe.open_file supports Darwin libSystem and Linux x86_64 raw syscalls"
             )
+        if intrinsic == "rename_new_file":
+            # Windows is selected above through windows_platform.
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            return ir.Constant(_I64, -38)
         if intrinsic == "rename_file":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             source = self._unsafe_ptr_arg(expr.args[0])
@@ -4205,11 +4237,114 @@ class UnsafeIntrinsicMixin:
             "pcc.unsafe internal intrinsic family mismatch"
         )
 
+    def _emit_unsafe_write_no_sigpipe(self, expr: Call) -> ir.Value:
+        self._unsafe_expect_arity("write_no_sigpipe", expr, 3)
+        fd = self._unsafe_i64_arg(expr.args[0])
+        buffer = self._unsafe_ptr_arg(expr.args[1])
+        size = self._unsafe_i64_arg(expr.args[2])
+        platform_name = self._target_sys_platform_text()
+        if platform_name == "darwin":
+            raw = self.builder.call(
+                self._declare_external_function("write", _I64, [_I32, _CSTR, _I64]),
+                [self.builder.trunc(fd, _I32), buffer, size],
+                name=self._fresh("unsafe.write_no_sigpipe.i64"),
+            )
+            return self._unsafe_darwin_errno_result(raw, "write_no_sigpipe")
+        if platform_name != "linux":
+            raise NotImplementedError(
+                "pcc.unsafe.write_no_sigpipe supports Darwin libSystem and Linux raw syscalls"
+            )
+        # Block SIGPIPE in this thread, write, take the signal that a write
+        # without a reader left pending, and restore the mask.
+        zero = ir.Constant(_I64, 0)
+        mask_bytes = ir.Constant(_I64, 8)
+        slots = [
+            self._alloca_in_entry(_I64, name=self._fresh("unsafe.write_no_sigpipe." + name))
+            for name in ("signals", "previous")
+        ]
+        no_wait = self._alloca_in_entry(
+            ir.ArrayType(_I64, 2), name=self._fresh("unsafe.write_no_sigpipe.no_wait")
+        )
+        self.builder.store(ir.Constant(_I64, 1 << 12), slots[0])
+        self.builder.store(zero, self.builder.gep(no_wait, [zero, zero]))
+        self.builder.store(zero, self.builder.gep(no_wait, [zero, ir.Constant(_I64, 1)]))
+        signals = self.builder.ptrtoint(slots[0], _I64)
+        previous = self.builder.ptrtoint(slots[1], _I64)
+        self._unsafe_redirect_linux(14, [zero, signals, previous, mask_bytes])
+        result = self._unsafe_redirect_linux(
+            1, [fd, self.builder.ptrtoint(buffer, _I64), size],
+            name=self._fresh("unsafe.write_no_sigpipe.syscall"),
+        )
+        done = self._unsafe_redirect_open(
+            self.builder.icmp_signed("==", result, ir.Constant(_I64, -32)),
+            "unsafe.write_no_sigpipe.broken",
+        )
+        self._unsafe_redirect_linux(
+            128, [signals, zero, self.builder.ptrtoint(no_wait, _I64), mask_bytes]
+        )
+        self._unsafe_redirect_close(done)
+        self._unsafe_redirect_linux(14, [ir.Constant(_I64, 2), previous, zero, mask_bytes])
+        return result
+
     def _emit_unsafe_socket_io_poll(
         self,
         intrinsic: str,
         expr: Call,
     ) -> ir.Value:
+        if intrinsic == "pidfd_open":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            if self._target_sys_platform_text() != "linux":
+                return ir.Constant(_I64, -38)
+            return self._unsafe_redirect_linux(
+                434,
+                [self._unsafe_i64_arg(expr.args[0]), self._unsafe_i64_arg(expr.args[1])],
+                name=self._fresh("unsafe.pidfd_open.syscall"),
+            )
+        if intrinsic == "write_no_sigpipe":
+            return self._emit_unsafe_write_no_sigpipe(expr)
+        if intrinsic in ("socket_sendto", "socket_recvfrom"):
+            self._unsafe_expect_arity(intrinsic, expr, 6)
+            sends = intrinsic == "socket_sendto"
+            fd = self._unsafe_i64_arg(expr.args[0])
+            buffer = self._unsafe_ptr_arg(expr.args[1])
+            size = self._unsafe_i64_arg(expr.args[2])
+            flags = self._unsafe_i64_arg(expr.args[3])
+            address = self._unsafe_ptr_arg(expr.args[4])
+            length = (self._unsafe_i64_arg if sends else self._unsafe_ptr_arg)(expr.args[5])
+            platform_name = self._target_sys_platform_text()
+            if platform_name == "darwin":
+                raw = self.builder.call(
+                    self._declare_external_function(
+                        "sendto" if sends else "recvfrom", _I64,
+                        [_I32, _CSTR, _I64, _I32, _CSTR, _I32 if sends else _CSTR],
+                    ),
+                    [
+                        self.builder.trunc(fd, _I32),
+                        buffer,
+                        size,
+                        self.builder.trunc(flags, _I32),
+                        address,
+                        self.builder.trunc(length, _I32) if sends else length,
+                    ],
+                    name=self._fresh("unsafe." + intrinsic + ".i64"),
+                )
+                return self._unsafe_darwin_errno_result(raw, intrinsic)
+            if platform_name == "linux":
+                return self._unsafe_redirect_linux(
+                    44 if sends else 45,
+                    [
+                        fd,
+                        self.builder.ptrtoint(buffer, _I64),
+                        size,
+                        flags,
+                        self.builder.ptrtoint(address, _I64),
+                        length if sends else self.builder.ptrtoint(length, _I64),
+                    ],
+                    name=self._fresh("unsafe." + intrinsic + ".syscall"),
+                )
+            raise NotImplementedError(
+                "pcc.unsafe." + intrinsic + " supports Darwin libSystem and Linux raw syscalls"
+            )
         if intrinsic in ("socket_send", "socket_recv"):
             self._unsafe_expect_arity(intrinsic, expr, 4)
             fd = self._unsafe_i64_arg(expr.args[0])
@@ -5602,8 +5737,9 @@ class UnsafeIntrinsicMixin:
             padded[3], padded[4], padded[5], name=name,
         )
 
-    def _unsafe_redirect_require(self, result, exit_block) -> None:
+    def _unsafe_redirect_require(self, result, failure, exit_block) -> None:
         # Any failure before execve ends the child like exec failure.
+        self.builder.store(result, failure)
         next_block = self.current_function.append_basic_block(
             self._fresh("unsafe.spawn_redirect.step")
         )
@@ -5620,7 +5756,7 @@ class UnsafeIntrinsicMixin:
         Like subprocess's default, the child stays in the parent's process
         group. A negative descriptor leaves that stream inherited.
         """
-        self._unsafe_expect_arity("spawn_process_redirect", expr, 7)
+        self._unsafe_expect_arity("spawn_process_redirect", expr, 9)
         path = self._unsafe_ptr_arg(expr.args[0])
         argv = self._unsafe_ptr_arg(expr.args[1])
         envp = self._unsafe_ptr_arg(expr.args[2])
@@ -5630,6 +5766,8 @@ class UnsafeIntrinsicMixin:
             self._unsafe_i64_arg(expr.args[5]),
             self._unsafe_i64_arg(expr.args[6]),
         ]
+        flags = self._unsafe_i64_arg(expr.args[7])
+        error_fd = self._unsafe_i64_arg(expr.args[8])
         zero = ir.Constant(_I64, 0)
         has_cwd = self.builder.icmp_unsigned(
             "!=", self.builder.ptrtoint(cwd, _I64), zero,
@@ -5653,7 +5791,19 @@ class UnsafeIntrinsicMixin:
             spawn_fn = self._declare_external_function(
                 "posix_spawn", _I32, [_CSTR, _CSTR, _CSTR, _CSTR, _CSTR, _CSTR]
             )
+            attributes_init_fn = self._declare_external_function(
+                "posix_spawnattr_init", _I32, [_CSTR]
+            )
+            attributes_destroy_fn = self._declare_external_function(
+                "posix_spawnattr_destroy", _I32, [_CSTR]
+            )
+            setflags_fn = self._declare_external_function(
+                "posix_spawnattr_setflags", _I32, [_CSTR, _I16]
+            )
             pid_slot = self.builder.alloca(_I32, name=self._fresh("unsafe.spawn_redirect.pid"))
+            attributes_slot = self.builder.alloca(
+                _CSTR, name=self._fresh("unsafe.spawn_redirect.attributes")
+            )
             actions_slot = self.builder.alloca(_CSTR, name=self._fresh("unsafe.spawn_redirect.actions"))
             status = self.builder.alloca(_I32, name=self._fresh("unsafe.spawn_redirect.status"))
             self.builder.store(ir.Constant(_I32, 0), pid_slot)
@@ -5670,7 +5820,17 @@ class UnsafeIntrinsicMixin:
             self.builder.store(self.builder.call(chdir_fn, [actions, cwd]), status)
             self._unsafe_redirect_close(done)
             target = 0
+            # A child that keeps only its standard streams keeps an inherited
+            # one through a copy to itself.
+            only_streams = self.builder.icmp_signed(
+                "!=", self.builder.and_(flags, ir.Constant(_I64, 2)), zero
+            )
             for stream in streams:
+                stream = self.builder.select(
+                    self.builder.and_(only_streams, self.builder.icmp_signed("<", stream, zero)),
+                    ir.Constant(_I64, target),
+                    stream,
+                )
                 ready = self.builder.icmp_signed(
                     "==", self.builder.load(status), ir.Constant(_I32, 0)
                 )
@@ -5687,18 +5847,32 @@ class UnsafeIntrinsicMixin:
                 )
                 self._unsafe_redirect_close(done)
                 target = target + 1
+            attributes = self.builder.bitcast(attributes_slot, _CSTR)
+            self.builder.store(ir.Constant(_CSTR, None), attributes_slot)
+            done = self._unsafe_redirect_open(
+                self.builder.icmp_signed("==", self.builder.load(status), ir.Constant(_I32, 0)),
+                "unsafe.spawn_redirect.attributes",
+            )
+            self.builder.store(self.builder.call(attributes_init_fn, [attributes]), status)
+            self._unsafe_redirect_close(done)
             done = self._unsafe_redirect_open(
                 self.builder.icmp_signed("==", self.builder.load(status), ir.Constant(_I32, 0)),
                 "unsafe.spawn_redirect.spawn",
             )
+            # POSIX_SPAWN_SETSID and POSIX_SPAWN_CLOEXEC_DEFAULT.
+            bits = self.builder.or_(
+                self.builder.mul(self.builder.and_(flags, ir.Constant(_I64, 1)), ir.Constant(_I64, 0x400)),
+                self.builder.mul(self.builder.and_(flags, ir.Constant(_I64, 2)), ir.Constant(_I64, 0x2000)),
+            )
+            self.builder.call(setflags_fn, [attributes, self.builder.trunc(bits, _I16)])
             self.builder.store(
                 self.builder.call(
                     spawn_fn,
-                    [self.builder.bitcast(pid_slot, _CSTR), path, actions,
-                     ir.Constant(_CSTR, None), argv, envp],
+                    [self.builder.bitcast(pid_slot, _CSTR), path, actions, attributes, argv, envp],
                 ),
                 status,
             )
+            self.builder.call(attributes_destroy_fn, [attributes])
             self._unsafe_redirect_close(done)
             done = self._unsafe_redirect_open(initialized, "unsafe.spawn_redirect.destroy")
             self.builder.call(destroy_fn, [actions])
@@ -5711,6 +5885,7 @@ class UnsafeIntrinsicMixin:
                 name=self._fresh("unsafe.spawn_redirect.result"),
             )
         if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            failure = self.builder.alloca(_I64, name=self._fresh("unsafe.spawn_redirect.failure"))
             pid = self._unsafe_redirect_linux(57, [], name=self._fresh("unsafe.spawn_redirect.fork"))
             child_block = self.current_function.append_basic_block(
                 self._fresh("unsafe.spawn_redirect.child")
@@ -5725,8 +5900,14 @@ class UnsafeIntrinsicMixin:
             self.builder.position_at_end(child_block)
             done = self._unsafe_redirect_open(has_cwd, "unsafe.spawn_redirect.chdir")
             self._unsafe_redirect_require(
-                self._unsafe_redirect_linux(80, [self.builder.ptrtoint(cwd, _I64)]), exit_block,
+                self._unsafe_redirect_linux(80, [self.builder.ptrtoint(cwd, _I64)]), failure, exit_block,
             )
+            self._unsafe_redirect_close(done)
+            done = self._unsafe_redirect_open(
+                self.builder.icmp_signed("!=", self.builder.and_(flags, ir.Constant(_I64, 1)), zero),
+                "unsafe.spawn_redirect.session",
+            )
+            self._unsafe_redirect_linux(112, [])  # setsid
             self._unsafe_redirect_close(done)
             target = 0
             for stream in streams:
@@ -5735,22 +5916,42 @@ class UnsafeIntrinsicMixin:
                 )
                 standard = ir.Constant(_I64, target)
                 self._unsafe_redirect_require(
-                    self._unsafe_redirect_linux(33, [stream, standard]), exit_block,
+                    self._unsafe_redirect_linux(33, [stream, standard]), failure, exit_block,
                 )
                 # The copy must survive execve: clear FD_CLOEXEC (F_SETFD).
                 self._unsafe_redirect_require(
                     self._unsafe_redirect_linux(72, [standard, ir.Constant(_I64, 2), zero]),
-                    exit_block,
+                    failure, exit_block,
                 )
                 self._unsafe_redirect_close(done)
                 target = target + 1
-            self._unsafe_redirect_linux(59, [
-                self.builder.ptrtoint(path, _I64),
-                self.builder.ptrtoint(argv, _I64),
-                self.builder.ptrtoint(envp, _I64),
+            done = self._unsafe_redirect_open(
+                self.builder.icmp_signed("!=", self.builder.and_(flags, ir.Constant(_I64, 2)), zero),
+                "unsafe.spawn_redirect.close",
+            )
+            # close_range(3, UINT_MAX, CLOSE_RANGE_CLOEXEC). Kernels before
+            # 5.11 refuse it; the runtime's descriptors close on exec anyway.
+            self._unsafe_redirect_linux(436, [
+                ir.Constant(_I64, 3), ir.Constant(_I64, 0xFFFFFFFF), ir.Constant(_I64, 4),
             ])
+            self._unsafe_redirect_close(done)
+            self.builder.store(
+                self._unsafe_redirect_linux(59, [
+                    self.builder.ptrtoint(path, _I64),
+                    self.builder.ptrtoint(argv, _I64),
+                    self.builder.ptrtoint(envp, _I64),
+                ]),
+                failure,
+            )
             self.builder.branch(exit_block)
             self.builder.position_at_end(exit_block)
+            done = self._unsafe_redirect_open(
+                self.builder.icmp_signed(">=", error_fd, zero), "unsafe.spawn_redirect.report",
+            )
+            self._unsafe_redirect_linux(1, [
+                error_fd, self.builder.ptrtoint(failure, _I64), ir.Constant(_I64, 8),
+            ])
+            self._unsafe_redirect_close(done)
             self._unsafe_redirect_linux(231, [ir.Constant(_I64, 127)])
             self.builder.unreachable()
             self.builder.position_at_end(parent_block)
@@ -6276,6 +6477,12 @@ class UnsafeIntrinsicMixin:
                 _I64,
                 name=self._fresh("unsafe.unsetenv"),
             )
+        if intrinsic == "publish_environ":
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            entries = self._unsafe_ptr_arg(expr.args[0])
+            if self._target_sys_platform_text() == "darwin":
+                self.builder.store(entries, self._declare_external_global("environ", _CSTR))
+            return self._unsafe_void_result()
         if intrinsic == "initial_environ":
             self._unsafe_expect_arity(intrinsic, expr, 0)
             platform_name = self._target_sys_platform_text()

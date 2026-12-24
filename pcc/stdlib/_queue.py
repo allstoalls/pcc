@@ -8,7 +8,7 @@ its own item. ``put`` never waits.
 
 import threading
 from collections import deque
-from types import GenericAlias
+from _pcc_type_alias import GenericAlias
 
 __all__ = ["Empty", "SimpleQueue"]
 

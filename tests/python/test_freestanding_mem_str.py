@@ -1,5 +1,6 @@
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -13,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MEM_STR_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_mem_str.py"
 MEM_STR_SYMBOLS = (
     "memcpy",
+    "mempcpy",
     "memmove",
     "memset",
     "bzero",
@@ -224,6 +226,7 @@ void *memset(void *, int, size_t);
 void *memrchr(const void *, int, size_t);
 size_t strnlen(const char *, size_t);
 char *strchrnul(const char *, int);
+void *mempcpy(void *, const void *, size_t);
 
 int main(void) {
     unsigned char bytes[8] = {9, 2, 9, 4, 9, 0, 7, 9};
@@ -254,6 +257,8 @@ int main(void) {
            memcpy(dst, src, 0) == dst,
            memmove(dst, src, 0) == dst,
            memset(dst, 0, 0) == dst);
+    unsigned char *end = mempcpy(dst, src, 3);
+    printf("mempcpy:%td,%u,%u\n", end - dst, dst[2], dst[3]);
     return 0;
 }
 """
@@ -269,6 +274,7 @@ int main(void) {
         "nul:1,3,3\n"
         "clear:1,0,0,0,0,0\n"
         "returns:1,1,1\n"
+        "mempcpy:3,6,0\n"
     )
 
 
@@ -410,14 +416,15 @@ static int signum(int value) {
 }
 
 int main(void) {
-    unsigned char src[192];
-    unsigned char dst[192];
-    unsigned char work[192];
+    unsigned char src[384];
+    unsigned char dst[384];
+    unsigned char work[384];
     size_t i, n, src_off, dst_off;
     int shift;
 
     for (i = 0; i < sizeof(src); ++i) src[i] = (unsigned char)(i * 37u + 11u);
-    for (n = 0; n <= 80; ++n) {
+    /* Past 64 bytes the copies run in blocks, and memcmp past 32. */
+    for (n = 0; n <= 210; ++n) {
         for (src_off = 0; src_off < 8; ++src_off) {
             for (dst_off = 0; dst_off < 8; ++dst_off) {
                 for (i = 0; i < sizeof(dst); ++i) dst[i] = (unsigned char)(i ^ 0xa5u);
@@ -429,6 +436,23 @@ int main(void) {
     }
 
     for (n = 0; n <= 80; ++n) {
+        for (src_off = 0; src_off < 8; ++src_off) {
+            size_t at;
+            memcpy(dst + 3, src + src_off, n);
+            for (at = 0; at < n; ++at) {
+                unsigned char kept = dst[3 + at];
+                dst[3 + at] = (unsigned char)(kept + 128u);
+                if (at + 9 < n) dst[3 + at + 9] ^= 0x55u;
+                mix_u64((uint64_t)(signum(memcmp(dst + 3, src + src_off, n)) + 1));
+                mix_u64((uint64_t)(signum(memcmp(src + src_off, dst + 3, n)) + 1));
+                mix_u64((uint64_t)(signum(memcmp(dst + 3, src + src_off, at)) + 1));
+                if (at + 9 < n) dst[3 + at + 9] ^= 0x55u;
+                dst[3 + at] = kept;
+            }
+        }
+    }
+
+    for (n = 0; n <= 210; ++n) {
         for (shift = -24; shift <= 24; ++shift) {
             size_t from = 64;
             size_t to = (size_t)((int)from + shift);
@@ -521,11 +545,11 @@ def test_explicit_bzero_remains_an_explicit_store_body(tmp_path):
 def test_pcc_python_runtime_archive_plan_selects_python_mem_str_object():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

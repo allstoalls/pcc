@@ -1,7 +1,9 @@
 """Compiler version decisions and runtime introspection share one target."""
 
+import importlib
 import os
 import subprocess
+import sys as host_sys
 
 import pytest
 
@@ -9,8 +11,11 @@ from pcc.driver import python_target
 from pcc.frontends.python.codegen.control_flow_lowering import ControlFlowLoweringMixin
 from pcc.frontends.python.codegen.native_system import NativeSystemLoweringMixin
 from pcc.frontends.python.parser import parse
-from pcc.stdlib import platform, sys, sysconfig
 from tests.python.python_target_canary import PYTHON_TARGET_SOURCE, PYTHON_TARGET_STDOUT
+
+# pcc's sys takes SimpleNamespace from pcc's own module, which the host lacks.
+host_sys.modules.setdefault("_namespace", importlib.import_module("pcc.stdlib._namespace"))
+platform, sys, sysconfig = (importlib.import_module("pcc.stdlib." + name) for name in ("platform", "sys", "sysconfig"))
 
 
 class VersionEmitter(NativeSystemLoweringMixin):
@@ -75,7 +80,7 @@ def test_version_literals_emission_and_provider_agree():
         sys.version_info.minor,
         sys.version_info.micro,
     ) == target
-    assert sys.version == "3.15.3 (pcc self-host)"
+    assert sys.version == "3.15.3 (pcc self-host) [pcc]"
     assert platform.python_version() == "3.15.3"
     assert platform.python_version_tuple() == ("3", "15", "3")
 

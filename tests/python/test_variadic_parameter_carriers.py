@@ -1,15 +1,12 @@
 """Python variadic element annotations must not replace their body carriers."""
 from __future__ import annotations
 
-from dataclasses import replace
-from pathlib import Path
 import re
 
 import pytest
 
 from pcc.frontends.python.parser import parse
 from pcc.frontends.python.py_ast import (
-    ClassDef,
     DictType,
     DynType,
     For,
@@ -154,18 +151,25 @@ def keyword():
         assert "@user_binding_target(" not in body
 
 
-def test_original_os_join_body_indexes_and_slices_the_tuple():
-    root = Path(__file__).resolve().parents[2]
-    module = parse_and_lift((root / "pcc/stdlib/os.py").read_text(), "os.py", "binding")
-    owner = next(stmt for stmt in module.body if isinstance(stmt, ClassDef) and stmt.name == "_path")
-    method = next(stmt for stmt in owner.body if isinstance(stmt, FuncDef) and stmt.name == "join")
-    function = replace(method, name="probe", decorators=(), is_method=False)
-    module = infer_module(replace(module, body=(function,)))
+_JOIN = """from os import fspath
+
+def probe(*parts: str) -> str:
+    out = fspath(parts[0])
+    for part in parts[1:]:
+        p = fspath(part)
+        if not out or p.startswith("/"):
+            out = p
+        else:
+            out = out + "/" + p
+    return out
+"""
+
+
+def test_a_join_over_path_objects_indexes_and_slices_the_tuple():
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
-    codegen = L1CodeGen(module, ir_scaffold_mode="on")
-    text = str(codegen.generate(module))
-    body = _function(text)
-    # os.path.join takes any path-like part, so the index is the general one.
+
+    module = infer_module(parse_and_lift(_JOIN, "join.py", "binding"))
+    body = _function(str(L1CodeGen(module, ir_scaffold_mode="on").generate(module)))
     assert "@py_obj_subscript(" in body
     assert "@py_tuple_slice(" in body
     assert "@py_str_index(" not in body

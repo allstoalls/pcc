@@ -9,7 +9,10 @@ import pytest
 
 from pcc.runtime.freestanding_abi_spec import ABI_SPEC
 from pcc.runtime.py import py_abi_constants as abi
-from tests.python.test_owned_tempfile_provider import Obj, Ptr, Runtime
+from tests.python.owned_runtime_model import Obj, Ptr, Runtime
+
+# The model's descriptor calls are the host's fcntl and POSIX open flags.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -47,6 +50,9 @@ class FileRuntime(Runtime):
             'define_global_ptr_to_global':lambda a,b:self.global_store(a,self.global_addr(b)),
             'atomic_cas_i32':self.cas,'atomic_store_i32':lambda p,n,v,*_:self.write(p,n,v),
             'fd_control':self.fd_control,'seek_file':self.seek,'close':self.close,
+            'fstat_fields':self.fstat_fields,
+            # No model file has attributes of its own.
+            'pcc_file_dict_value':lambda file,name:None,
             'read':self.read_fd,'write':self.write_fd,
             'pcc_errno_set':lambda value:setattr(self,'errno',value),
             'pcc_errno_get':lambda:self.errno,'pcc_errno_message_into':self.errno_message,
@@ -75,14 +81,19 @@ class FileRuntime(Runtime):
             'py_builtin_callable':lambda obj:self.true if isinstance(obj,Obj) and obj.kind in ('func','class') else self.false,
             'py_exc_builtin_class':lambda tag:Obj('class',tag),
             'py_exc_matches':lambda error,cls:int(error.value[0]==cls.value),
-            'mkstemps':self.ns['pcc_platform_mkstemp_suffix'],
             'open_file_flags':self.open_file_flags,
+            'isatty':lambda fd:int(os.isatty(fd)),
             'py_obj_special_call_slots':self.special_call,
+            'py_obj_special_state':lambda obj,name:int(
+                self.raw(name).decode() in getattr(getattr(obj,'cls',None),'attrs',{})),
+            'py_type_builtin':lambda obj:Obj('class',{'str':str,'float':float,'none':type(None)}.get(obj.kind,object)),
         })
         self.load(ROOT/'pcc/runtime/py/freestanding_stdio.py')
         self.load(ROOT/'pcc/runtime/py/py_file.py')
         self.load_selected(ROOT/'pcc/runtime/py/freestanding_errno.py',
                            {'pcc_errno_exception_kind'})
+        self.load_selected(ROOT/'pcc/runtime/py/py_os_mkdir.py',
+                           {'_os_append','_mkdir_error','py_os_fspath'})
         self.install_integer_runtime()
 
     def load_selected(self, path, names, constants=()):
@@ -101,6 +112,7 @@ class FileRuntime(Runtime):
         self.ns.update({
             'untag_int':lambda value:value,
             'pcc_capi_is_cext_type_tag':lambda tag:0,
+            'py_number_payload':lambda obj:None,  # no instance here holds a number
             'pcc_gc_note_slot_write_barrier':lambda *args:None,
             'py_runtime_error_if_unset':self.error_if_unset,
             # The index protocol's TypeErrors name the operand types
@@ -113,7 +125,7 @@ class FileRuntime(Runtime):
         self.load_selected(ROOT/'pcc/runtime/py/py_int_convert.py',
             {'_set_overflow','_load_u32','py_int_to_i64'})
         self.load_selected(ROOT/'pcc/runtime/py/py_protocol_runtime.py',
-            {'_index_slot_error','_index_slot_open','_index_slot_copy','_index_slot_adopt',
+            {'_int_subclass_value','_index_slot_error','_index_slot_open','_index_slot_copy','_index_slot_adopt',
              '_index_slot_close','_index_slot_dispatch','_index_slot_checked',
              'py_index_i64_checked_slots'}, ('_INDEX_',))
 
@@ -234,6 +246,12 @@ class FileRuntime(Runtime):
         try:return fcntl.fcntl(fd,command,value)
         except OSError as error:return -error.errno
 
+    def fstat_fields(self,fd,fields):
+        try:mode=os.fstat(fd).st_mode
+        except OSError as error:return -error.errno
+        self.write(fields,0,mode)
+        return 0
+
     def seek(self,fd,offset,whence):
         try:return os.lseek(fd,offset,whence)
         except OSError as error:return -error.errno
@@ -257,6 +275,7 @@ class FileRuntime(Runtime):
         return self.ns['_fdopen_entry'](None,args)
 
 
+@POSIX_HOST
 def test_fdopen_adopts_without_truncation_and_closes_once(tmp_path):
     runtime=FileRuntime();path=tmp_path/'file';path.write_bytes(b'keep')
     fd=os.open(path,os.O_RDWR)
@@ -273,6 +292,7 @@ def test_fdopen_adopts_without_truncation_and_closes_once(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_fdopen_borrowed_descriptor_and_append(tmp_path):
     runtime=FileRuntime();path=tmp_path/'file';path.write_bytes(b'keep')
     fd=os.open(path,os.O_RDWR)
@@ -285,6 +305,7 @@ def test_fdopen_borrowed_descriptor_and_append(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_fdopen_invalid_descriptor_preserves_errno():
     runtime=FileRuntime()
     assert runtime.fdopen(999999) is None
@@ -292,6 +313,7 @@ def test_fdopen_invalid_descriptor_preserves_errno():
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_errno_metadata_failure_preserves_allocation_exception():
     runtime=FileRuntime();error=Obj('exception',(19,'metadata allocation'))
     def fail_metadata(*args):runtime.error=error;return -1
@@ -320,6 +342,7 @@ def test_fdopen_signature_is_canonical_and_contains_forwarded_options():
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_dynamic_file_methods_publish_before_releasing_captures(tmp_path):
     runtime=FileRuntime();path=tmp_path/'file';fd=os.open(path,os.O_CREAT|os.O_RDWR,0o600)
     stream=runtime.fdopen(fd)
@@ -333,6 +356,7 @@ def test_dynamic_file_methods_publish_before_releasing_captures(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_fdopen_reordered_binary_mode_and_context_identity(tmp_path):
     runtime=FileRuntime();fd=os.open(tmp_path/'file',os.O_CREAT|os.O_RDWR,0o600)
     stream=runtime.fdopen(fd,'br+')
@@ -341,6 +365,6 @@ def test_fdopen_reordered_binary_mode_and_context_identity(tmp_path):
     assert entry(captures,Obj('tuple',[])) is stream
     exit=runtime.ns['py_file_getattr'](stream,runtime.cstr('__exit__'))
     entry,captures=exit.value
-    assert entry(captures,Obj('tuple',[runtime.none]*3)) is runtime.false
+    assert entry(captures,Obj('tuple',[runtime.none]*3)) is runtime.none
     with pytest.raises(OSError):os.fstat(fd)
     assert not runtime.frames and not runtime.leases

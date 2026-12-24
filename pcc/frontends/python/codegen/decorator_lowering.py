@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Assign, Attr, Call, Name, StrLit, TupleExpr
+from pcc.frontends.python.pipeline_exports import module_import_origins
 
 
 _NOOP_DECORATOR_QUALIFIED = frozenset(
@@ -30,8 +31,6 @@ _NOOP_DECORATOR_BARE = frozenset(
         "abstractmethod",
         "fixture",
         "parametrize",
-        "_recursive_guard",
-        "recursive_guard",
     }
 )
 
@@ -67,8 +66,6 @@ def lowered_at_declaration(name: str) -> bool:
         or name.endswith("transparent_call")
         or name in _NOOP_DECORATOR_QUALIFIED
         or ("." not in name and name in _NOOP_DECORATOR_BARE)
-        or name == "errstate"
-        or name.endswith(".errstate")
     )
 
 
@@ -223,15 +220,9 @@ class DecoratorLoweringMixin:
                     and self._decorator_root_name(dec) not in self.functions)
         if qn in _NOOP_DECORATOR_QUALIFIED:
             return True
-        if qn == "errstate" or qn.endswith(".errstate"):
+        if "." not in qn and qn in _NOOP_DECORATOR_BARE and qn not in self.functions:
             return True
-        if "." not in qn and qn in _NOOP_DECORATOR_BARE:
-            return True
-        if self._decorator_is_runtime_partial_factory(dec):
-            return False
-        if self._decorator_is_external_metadata_factory(dec):
-            return True
-        return False
+        return self._decorator_returns_its_argument(dec)
 
     def _decorator_is_user_factory_call(self, dec) -> bool:
         """``@factory(...)`` where ``factory`` is a module-level function.
@@ -299,8 +290,7 @@ class DecoratorLoweringMixin:
 
         Package dispatch layers commonly bind a decorator factory with
         ``factory = functools.partial(...)`` and then use ``@factory(...)``.
-        Unlike imported metadata-only factories, that call has Python-visible
-        semantics: it can replace the decorated function.  Recognize the
+        That call can replace the decorated function.  Recognize the
         generic assignment shape so call lowering executes both factory calls.
         """
         if not isinstance(dec, Call):
@@ -317,72 +307,20 @@ class DecoratorLoweringMixin:
             value = stmt.value
             if not isinstance(value, Call):
                 return False
+            origins = module_import_origins(self.ast_module.body)
             partial_func = value.func
-            if isinstance(partial_func, Attr):
-                if partial_func.name != "partial":
-                    return False
-                partial_obj = partial_func.obj
-                return bool(
-                    isinstance(partial_obj, Name)
-                    and self._native_builtin_module_for_name(partial_obj.ident)
-                    == "functools"
-                )
-            if isinstance(partial_func, Name):
-                return bool(
-                    getattr(self, "_native_builtin_value_aliases", {}).get(
-                        partial_func.ident
-                    )
-                    == "functools.partial"
-                )
-            return False
+            if isinstance(partial_func, Attr) and isinstance(partial_func.obj, Name):
+                return partial_func.name == "partial" and origins.get(partial_func.obj.ident) == ("functools", "")
+            return (isinstance(partial_func, Name)
+                    and origins.get(partial_func.ident) == ("functools", "partial"))
         return False
 
-    def _decorator_is_external_metadata_factory(self, dec) -> bool:
-        """Treat imported decorator factories as compile-time metadata.
-
-        A common package pattern is ``@imported_factory(...metadata...)`` where
-        the wrapper only affects CPython dispatch/reflection. pcc cannot execute
-        arbitrary import-time decorator factories during native declaration, but
-        it can still compile the underlying function body. Keep this limited to
-        decorators whose root name came from another module; a same-module
-        decorator remains semantic user code and is not ignored.
-
-        Two shapes qualify: call-shaped ``@imported_factory(...)`` (any
-        imported-name table), and bare ``@imported_name``.  A bare native
-        sibling qualifies only when closed-world export analysis proved the
-        function returns its first argument unchanged; otherwise it remains a
-        semantic decorator.  CPython-imported bare decorators retain the
-        existing metadata treatment.
-        """
-        if isinstance(dec, Name):
-            ident = dec.ident
-            if ident in getattr(self, "functions", {}):
-                return bool(
-                    getattr(self, "_cross_module_identity_decorators", {}).get(
-                        ident,
-                        False,
-                    )
-                )
-            return False
-        if not isinstance(dec, Call):
-            return False
-        root = self._decorator_root_name(dec.func)
-        if root is None:
-            return False
-        if root in getattr(self, "_cross_module_func_defs", {}):
-            return True
-        if (
-            root in getattr(self, "_module_globals", {})
-            and root not in getattr(self, "functions", {})
-        ):
-            return True
-        if root in getattr(self, "_native_module_aliases", {}):
-            return True
-        if root in getattr(self, "_native_builtin_module_aliases", {}):
-            return True
-        if root in getattr(self, "_native_builtin_value_aliases", {}):
-            return True
-        return False
+    def _decorator_returns_its_argument(self, dec) -> bool:
+        """Whether ``dec`` names an imported function whose only act is to
+        return its first argument (_closed_world_is_identity_decorator), so
+        that the definition can bind its function without the call."""
+        return (isinstance(dec, Name) and dec.ident in self.functions
+                and bool(self._cross_module_identity_decorators.get(dec.ident, False)))
 
     def _decorator_repr(self, dec) -> str:
         qn = self._decorator_qualname(dec)

@@ -142,7 +142,9 @@ WORKER_SITECUSTOMIZE = '''\
 import os
 import sys
 
-if "--pcc-python-multi-codegen-worker" in sys.argv:
+# A worker is its own interpreter or a fork of the server.
+if ("--pcc-python-multi-codegen-worker" in sys.argv
+        or "pcc.frontends.python.worker_process_fork_server" in sys.orig_argv):
     from pcc.frontends.python.codegen import layer1
     from pcc.ir.compat import ir
 

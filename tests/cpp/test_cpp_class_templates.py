@@ -87,7 +87,6 @@ def test_template_prefix_substitution_is_not_a_spelling_alias():
     ('template<class T>struct Box{T* value;}; using R=int&; int f(){Box<R>b{nullptr};return 42;}','cpp.invalid-reference-type'),
     ('template<class T>struct Box{const T** value;};using R=int&;int f(){Box<R>b{nullptr};return 42;}','cpp.invalid-reference-type'),
     ('template<class T>struct Box{void value;};','cpp.invalid-object-type'),
-    ('template<class T>struct Box{Missing value;};','cpp.unsupported.syntax'),
     ('template<class T>struct Box{T value;};Box<void>b;','cpp.invalid-object-type'),
     ('template<class T>struct Box{Box value;};Box<int>b;','cpp.incomplete-class'),
     ('template<class T>struct Box;Box<int>b;','cpp.incomplete-class'),
@@ -102,7 +101,6 @@ def test_template_prefix_substitution_is_not_a_spelling_alias():
     ('template<unsigned N>struct Box{};Box<-1>b;','cpp.narrowing-template-argument'),
     ('int n=2;template<int N>struct Box{};Box<n>b;','cpp.nonconstant-template-argument'),
     ('template<class T>struct Box{T f(){return missing();}};','cpp.undeclared'),
-    ('template<class T>struct Box{T value=42;};','cpp.unsupported.class-templates'),
     ('template<class T>struct Box{};template<class T>struct Box{};','cpp.class-redefinition'),
     ('template<class T>struct Box{};Box b;','cpp.unsupported.class-templates'),
 ),ids=lambda item:item if item.startswith('cpp.') else None)

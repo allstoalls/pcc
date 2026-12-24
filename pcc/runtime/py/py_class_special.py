@@ -258,6 +258,7 @@ _is_c_object = extern("pcc_class_is_c_object", (c_ptr,), c_int64)
 _object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 _names_contain = extern("pcc_class_names_contain", (c_ptr, c_ptr), c_int64)
 _builtin_base_names = extern("pcc_class_builtin_base_names", (c_ptr,), c_ptr)
+_builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
 _builtin_namespace_slot = extern("pcc_class_builtin_namespace_slot", (c_int64,), c_ptr)
 _container_namespace_index = extern("pcc_class_container_namespace_index", (c_ptr,), c_int64)
 _member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
@@ -355,7 +356,6 @@ def _special_close(slots, tokens, handles, count: int, suspended: int) -> None:
         pcc_gc_unregister_continuation_root_node(node)
 
 
-@c_abi_export("pcc_class_special_name_equal")
 def _special_name_private(key) -> int:
     """1 for the str ``__pcc_...``."""
     if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
@@ -370,6 +370,7 @@ def _special_name_private(key) -> int:
                  and load_i8(key, PYSTROBJECT_DATA_OFFSET + 5) == 95) else 0
 
 
+@c_abi_export("pcc_class_special_name_equal")
 def _special_name_equal(key, name, length: int) -> int:
     if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
         return 0
@@ -414,6 +415,10 @@ def _special_lookup_locked(cls, name, record, start_index: int = 0):
     # The native namespaces of dict, list and set answer at their positions in
     # the MROs of their subclasses.
     dict_base = _class_dict_base(cls)
+    # Exact dict participates in reflected binary/rich-comparison dispatch
+    # too; its namespace is published before entering the locked lookup.
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0:
+        dict_base = cls
     container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
     index: int = start_index
     while index < count:
@@ -787,7 +792,7 @@ def _plain_class_init_lookup(cls):
             if (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
                 return null()
         index = index + 1
-    if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0:
+    if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
         return null()
     init = py_class_lookup(cls, cstr("__init__"))
     if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:
@@ -1044,6 +1049,15 @@ _SPECIAL_DELATTR = 14
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
+
+
+@c_abi_export("py_class_special_thread_exit")
+def py_class_special_thread_exit() -> None:
+    """Free the method tables of a thread that ends."""
+    free(global_load_ptr("py_plain_class_init_table"))
+    global_store_ptr("py_plain_class_init_table", null())
+    free(global_load_ptr("py_attr_special_method_table"))
+    global_store_ptr("py_attr_special_method_table", null())
 
 
 @c_abi_export("pcc_class_special_method_name")
@@ -2087,7 +2101,7 @@ def _dir_type_names(type_name):
         return cstr(' __class_getitem__ __doc__ __iter__ __new__ __next__ __reduce__ ')
     if _names_contain(cstr(' reversed '), type_name) != 0:
         return cstr(' __doc__ __iter__ __length_hint__ __new__ __next__ __reduce__ __setstate__ ')
-    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator '), type_name) != 0:
+    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator longrange_iterator '), type_name) != 0:
         return cstr(' __doc__ __iter__ __length_hint__ __next__ __reduce__ __setstate__ ')
     if _names_contain(cstr(' memory_iterator '), type_name) != 0:
         return cstr(' __doc__ __iter__ __next__ ')
@@ -2103,6 +2117,16 @@ def _dir_type_names(type_name):
         return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __getnewargs__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __sizeof__ copy fromkeys get items keys values ')
     if _names_contain(cstr(' mappingproxy '), type_name) != 0:
         return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __ior__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __str__ copy get items keys values ')
+    if _names_contain(cstr(' TextIOWrapper '), type_name) != 0:
+        return cstr(' _CHUNK_SIZE __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ _checkClosed _checkReadable _checkSeekable _checkWritable _finalizing buffer close closed detach encoding errors fileno flush isatty line_buffering mode name newlines read readable readline readlines reconfigure seek seekable tell truncate writable write write_through writelines ')
+    if _names_contain(cstr(' BufferedReader '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ __sizeof__ _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing close closed detach fileno flush isatty mode name peek raw read read1 readable readinto readinto1 readline readlines seek seekable tell truncate writable write writelines ')
+    if _names_contain(cstr(' BufferedWriter '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ __sizeof__ _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing close closed detach fileno flush isatty mode name raw read read1 readable readinto readinto1 readline readlines seek seekable tell truncate writable write writelines ')
+    if _names_contain(cstr(' BufferedRandom '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ __sizeof__ _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing close closed detach fileno flush isatty mode name peek raw read read1 readable readinto readinto1 readline readlines seek seekable tell truncate writable write writelines ')
+    if _names_contain(cstr(' FileIO '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __new__ __next__ __repr__ _blksize _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing _isatty_open_only close closed closefd fileno flush isatty mode read readable readall readinto readline readlines seek seekable tell truncate writable write writelines ')
     if _names_contain(cstr(' cell '), type_name) != 0:
         return cstr(' __doc__ __eq__ __ge__ __gt__ __hash__ __le__ __lt__ __ne__ __new__ __repr__ cell_contents ')
     return null()
@@ -2520,14 +2544,15 @@ def _special_resolve_type(slots, tokens, receiver_index: int, class_index: int) 
     elif _special_native_instance(receiver):
         owner_source = ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET)
     elif ptr_is_null(receiver) == 0:
-        # tuple, int, bool and float answer from their type objects'
-        # namespaces, so an int beside an int subclass instance (or a float
-        # beside an int subclass's NotImplemented) reaches its own method.
+        # Exact tuple, int, bool, float and dict answer from their canonical
+        # namespaces. In particular a dict must get its own method's chance
+        # after a dict subclass returns NotImplemented.
         builtin_tag: int = PY_TYPE_INT
         if is_tagged_int(receiver) == 0:
             builtin_tag = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if (builtin_tag == PY_TYPE_TUPLE or builtin_tag == PY_TYPE_INT
-                or builtin_tag == PY_TYPE_BOOL or builtin_tag == PY_TYPE_FLOAT):
+                or builtin_tag == PY_TYPE_BOOL or builtin_tag == PY_TYPE_FLOAT
+                or builtin_tag == PY_TYPE_DICT):
             # Canonical builtin initialization can allocate. The receiver has
             # its own counted lease before this class owner is requested.
             store_ptr(slots, class_index * C_POINTER_SIZE,
@@ -2536,6 +2561,11 @@ def _special_resolve_type(slots, tokens, receiver_index: int, class_index: int) 
                 return -1
             if ptr_is_null(load_ptr(slots, class_index * C_POINTER_SIZE)) != 0:
                 return _special_error(cstr("canonical builtin type is unavailable"))
+            # Dict methods live in its native namespace, not cls.attrs.
+            # Publish it with the existing namespace owner while both the
+            # receiver and class slots are held, before any locked lookup.
+            if builtin_tag == PY_TYPE_DICT and ptr_is_null(_builtin_namespace(2)) != 0:
+                return _special_error(cstr("canonical dict namespace is unavailable"))
             return 0
     if ptr_is_null(owner_source) == 0:
         return _special_copy(slots, tokens, class_index, owner_source, 1)

@@ -1,7 +1,7 @@
 """Actual positional provider bodies over the existing bounded file ABI model.
 
-Host syscall oracles and an immutable-buffer model isolate protocol ordering,
-errors, descriptor lifetime and rooted syscall payloads. Emitted execution is
+Host syscall oracles and a buffer-export model isolate protocol ordering,
+errors, descriptor lifetime and the memory a syscall reads. Emitted execution is
 separately required; these models are not native or moving-GC qualification.
 """
 import os
@@ -11,20 +11,24 @@ import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_owned_fdopen_provider import FileRuntime
-from tests.python.test_owned_tempfile_provider import Obj
+from tests.python.owned_runtime_model import Obj
+
+# The model's calls are the host's os.pwrite and fcntl.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 
 class PositionalRuntime(FileRuntime):
     def __init__(self):
         super().__init__()
         self.calls = []
-        self.snapshots = []
+        self.buffers = []
         self.interrupts = 0
         self.short = None
         self.safepoints = 0
         self.ns.update(pcc_platform_pwrite=self.pwrite,
                        pcc_platform_ftruncate=self.ftruncate,
-                       py_bytes_from_obj=self.snapshot,
+                       PyObject_GetBuffer=self.get_buffer,
+                       PyBuffer_Release=self.release_buffer,
                        pcc_thread_safepoint=self.safepoint)
 
     def read(self, value, offset):
@@ -33,24 +37,35 @@ class PositionalRuntime(FileRuntime):
             if value.kind == 'memoryview': return abi.PY_TYPE_MEMORYVIEW
         return super().read(value, offset)
 
-    def snapshot(self, value):
-        assert self.frames and value.pins == 0
-        assert value.kind == 'bytes'
-        out = value
-        self.snapshots.append(out)
-        return out
+    def get_buffer(self, value, view, flags):
+        assert self.frames and flags == 0
+        owner = value
+        while isinstance(owner, Obj) and owner.kind == 'memoryview':
+            owner = owner.value
+        if not isinstance(owner, Obj) or owner.kind not in ('bytes', 'bytearray'):
+            self.error = Obj('exception', (3, "a bytes-like object is required"))
+            return -1
+        memory = self.alloc(len(owner.value))
+        # A bytearray's export is its own memory; a write to it shows.
+        memory.memory.data = owner.value if owner.kind == 'bytearray' else bytearray(owner.value)
+        self.write(view, 0, memory)
+        self.write(view, 16, len(owner.value))
+        owner.pins += 1
+        self.buffers.append((view, owner))
+        return 0
+
+    def release_buffer(self, view):
+        held, owner = self.buffers.pop()
+        assert held is view
+        owner.pins -= 1
 
     def safepoint(self):
         self.safepoints += 1
-        assert self.frames
-        snapshot = self.read(self.frames[-1], self.ns["_OS_POSITIONAL_SNAPSHOT"] * 8)
-        if snapshot is not None:
-            assert snapshot is self.snapshots[-1]
+        assert self.frames and all(owner.pins == 1 for _, owner in self.buffers)
 
     def pwrite(self, fd, payload, length, offset):
         assert self.frames
-        rooted = self.read(self.frames[-1], self.ns["_OS_POSITIONAL_SNAPSHOT"] * 8)
-        assert rooted is self.snapshots[-1]
+        assert [owner.pins for _, owner in self.buffers] == [1]
         data = self.raw_count(payload, length)
         self.calls.append(('pwrite', fd, data, offset))
         if self.interrupts:
@@ -83,11 +98,11 @@ class PositionalRuntime(FileRuntime):
             None, Obj('tuple', [self.box(arg) for arg in args]))
 
     def clean(self):
-        assert not self.frames and not self.leases
-        assert all(snapshot.pins == 0 for snapshot in self.snapshots)
+        assert not self.frames and not self.leases and not self.buffers
 
 
-def test_positional_provider_exact_bytes_cursor_and_snapshot_lifetime(tmp_path):
+@POSIX_HOST
+def test_positional_provider_exact_bytes_and_cursor(tmp_path):
     runtime = PositionalRuntime()
     argument = runtime.box(b'XYZ')
     path = tmp_path / 'owned'
@@ -107,6 +122,7 @@ def test_positional_provider_exact_bytes_cursor_and_snapshot_lifetime(tmp_path):
     runtime.clean()
 
 
+@POSIX_HOST
 def test_positional_provider_eintr_retries_and_short_success_is_observable(tmp_path):
     runtime = PositionalRuntime()
     runtime.interrupts = 2
@@ -144,7 +160,8 @@ def test_positional_provider_invalid_buffer_precedes_offset_callback():
     runtime.clean()
 
 
-def test_positional_provider_index_order_snapshot_and_original_callback_error(tmp_path):
+@POSIX_HOST
+def test_positional_provider_index_order_and_original_callback_error(tmp_path):
     runtime = PositionalRuntime()
     events = []
     data = b'abc'
@@ -164,6 +181,7 @@ def test_positional_provider_index_order_snapshot_and_original_callback_error(tm
     runtime.clean()
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('kind', ['pwrite', 'ftruncate'])
 def test_positional_provider_error_metadata_and_descriptor_survive(tmp_path, kind):
     runtime = PositionalRuntime()
@@ -178,6 +196,7 @@ def test_positional_provider_error_metadata_and_descriptor_survive(tmp_path, kin
     runtime.clean()
 
 
+@POSIX_HOST
 def test_file_flush_error_is_reported_before_publication(tmp_path):
     runtime = PositionalRuntime()
     descriptor = os.open(tmp_path / 'flush', os.O_RDWR | os.O_CREAT, 0o600)
@@ -195,81 +214,94 @@ def test_file_flush_error_is_reported_before_publication(tmp_path):
         os.close(descriptor)
 
 
-def _owned_fcntl(runtime):
-    import ast
-    import operator
-    import sys
-    root = Path(__file__).resolve().parents[2]
-    runtime.load(root / 'pcc/runtime/py/py_file_lock.py')
-    source = root / 'pcc/stdlib/fcntl.py'
-    functions = [node for node in ast.parse(source.read_text()).body
-                 if isinstance(node, ast.FunctionDef) and node.name == 'fcntl']
-    namespace = {'operator': operator, 'sys': sys, 'F_GETFL': 3,
-                 '_native_getfl': runtime.ns['py_fcntl_getfl']}
-    exec(compile(ast.Module(functions, type_ignores=[]), str(source), 'exec'), namespace)
-    return namespace['fcntl']
+def _owned_fcntl(call):
+    """pcc's fcntl module over ``call`` in the place of the system calls."""
+    from tests.host_stdlib_ports import load_call_port
+
+    module = load_call_port('fcntl')
+    module._k.call_blocking = call
+    return module
 
 
-def test_actual_getfl_provider_preserves_append_cursor_and_owner(tmp_path):
-    runtime = PositionalRuntime()
-    query = _owned_fcntl(runtime)
+@pytest.mark.pcc_gate(probe=lambda: os.name == 'posix')
+def test_actual_getfl_provider_preserves_append_and_cursor(tmp_path):
+    import fcntl
+
+    def call(number, descriptor, command, argument, *rest):
+        assert number == 72
+        return fcntl.fcntl(descriptor, command, argument)
     descriptor = os.open(tmp_path / 'flags', os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
     owner = Obj('file-wrapper')
     owner.fileno = lambda: descriptor
-    # stdlib wrapper uses ordinary Python fileno; the runtime models the owner.
     try:
         os.lseek(descriptor, 3, os.SEEK_SET)
-        original = runtime.ns['fd_control']
-        def observed(fd, command, arg):
-            assert any(runtime.read(slot, 0) is owner for slot in runtime.handles.values())
-            return original(fd, command, arg)
-        runtime.ns['fd_control'] = observed
-        assert query(owner, 3) & os.O_APPEND
+        assert _owned_fcntl(call).fcntl(owner, 3) & os.O_APPEND
         assert os.lseek(descriptor, 0, os.SEEK_CUR) == 3
         assert os.fstat(descriptor).st_size == 0
     finally:
         os.close(descriptor)
-    runtime.clean()
-    assert not runtime.handles
 
 
-def test_getfl_unsupported_command_and_invalid_descriptor_precede_query():
-    runtime = PositionalRuntime()
-    query = _owned_fcntl(runtime)
-    runtime.ns['fd_control'] = lambda *args: pytest.fail('invalid query reached syscall')
-    with pytest.raises(NotImplementedError, match='only F_GETFL'): query(0, 4)
-    with pytest.raises(NotImplementedError, match='buffer'): query(0, 3, b'')
-    with pytest.raises(ValueError): query(-1, 3)
-    with pytest.raises(OverflowError): query(1 << 100, 3)
-    with pytest.raises(TypeError): query(0, '3')
-    runtime.clean()
+@pytest.mark.pcc_gate(probe=lambda: os.name == 'posix')
+def test_fcntl_checks_its_arguments_before_the_call():
+    import fcntl
+
+    owned = _owned_fcntl(lambda *args: pytest.fail('invalid query reached syscall'))
+    for arguments in ((-1, 3), (1 << 100, 3), (0, '3'), (0, 3, 1.5), (0, 3, None), ('x', 3), (0, 1 << 40)):
+        errors = []
+        for module in (owned, fcntl):
+            with pytest.raises((TypeError, ValueError, OverflowError)) as error:
+                module.fcntl(*arguments)
+            errors.append((error.type, str(error.value)))
+        assert errors[0] == errors[1], arguments
 
 
-def test_getfl_eintr_then_errno_preserves_owner_and_error():
-    runtime = PositionalRuntime()
-    query = _owned_fcntl(runtime)
+@pytest.mark.pcc_gate(probe=lambda: os.name == 'posix')
+def test_fcntl_repeats_an_interrupted_call_and_raises_its_errno():
     attempts = []
-    def failed(fd, command, arg):
-        attempts.append(fd)
+
+    def failed(number, descriptor, *rest):
+        attempts.append(descriptor)
         return -4 if len(attempts) == 1 else -9
-    runtime.ns['fd_control'] = failed
-    with pytest.raises(OSError) as error: query(12345, 3)
+    owned = _owned_fcntl(failed)
+    owned._k.check_signals = lambda: None
+    owned._k.message = os.strerror
+    with pytest.raises(OSError) as error:
+        owned.fcntl(12345, 3)
     assert error.value.errno == 9 and attempts == [12345, 12345]
-    runtime.clean()
-    assert not runtime.handles
 
 
-@pytest.mark.parametrize('kind', ['bytearray', 'memoryview'])
-def test_mutable_buffer_export_gap_is_explicit_before_offset_callback(kind):
+@pytest.mark.parametrize('view', [False, True])
+def test_mutable_buffer_stays_exported_while_the_offset_is_read(tmp_path, view):
+    """The offset's __index__ runs after the buffer is taken: it may change the
+    bytes that are written, and may not resize the bytearray."""
     runtime = PositionalRuntime()
-    value = Obj('bytearray', bytearray(b'abc'))
-    if kind == 'memoryview': value = Obj('memoryview', value)
-    events = []
-    offset = runtime.index_object(0, callback=lambda: events.append('offset'))
-    assert runtime.invoke('pwrite', -1, value, offset) is None
-    assert runtime.error.value[0] == 11
-    assert 'buffer' in runtime.error.value[1]
-    assert events == [] and runtime.calls == []
+    data = Obj('bytearray', bytearray(b'abc'))
+    held = []
+
+    def callback():
+        held.append(data.pins)
+        data.value[0] = ord('X')
+
+    with (tmp_path / 'mutable').open('w+b', buffering=0) as stream:
+        offset = runtime.index_object(1, callback=callback)
+        value = Obj('memoryview', data) if view else data
+        assert runtime.invoke('pwrite', stream.fileno(), value, offset) == 3
+        stream.seek(0)
+        assert stream.read() == b'\0Xbc'
+
+        class Offset:
+            def __index__(self):
+                expected[0] = ord('X')
+                with pytest.raises(BufferError):
+                    expected.append(1)
+                return 1
+
+        expected = bytearray(b'abc')
+        assert os.pwrite(stream.fileno(), memoryview(expected) if view else expected, Offset()) == 3
+        stream.seek(0)
+        assert stream.read() == b'\0Xbc'
+    assert held == [1] and data.pins == 0 and runtime.error is None
     runtime.clean()
 
 

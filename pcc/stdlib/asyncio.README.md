@@ -6,9 +6,9 @@ that module and the Python source disagree (an error's text, `InvalidStateError`
 for an exception that is no exception), this package follows the C module,
 because that is what a program sees.
 
-`base_futures`, `base_tasks`, `exceptions`, `locks`, `mixins`, `protocols`,
-`queues`, `staggered`, `taskgroups`, `threads`, `timeouts` and `transports` are
-unchanged. Differences in the others:
+`base_futures`, `base_tasks`, `constants`, `exceptions`, `locks`, `mixins`,
+`protocols`, `queues`, `staggered`, `taskgroups`, `threads`, `timeouts`,
+`transports` and `trsock` are unchanged. Differences in the others:
 
 - The loop waits with `pcc/runtime/py/py_asyncio_io_runtime.py` (kqueue, epoll
   or WSAPoll) instead of `selectors`. Every loop has a notifier of its own, so
@@ -17,13 +17,13 @@ unchanged. Differences in the others:
   interface; it is an extension of pcc.
 - pcc has no global interpreter lock. What other threads schedule goes through
   a list with a lock, and the running loop of each thread is kept per thread.
-- `_sockets.py` is the loop's socket class, because `socket.py` has none yet.
-  It resolves numeric addresses and the names of the system's host table; there
-  is no DNS client.
-- TLS needs a provider library (see `ssl.py`), which works on the connected
-  socket itself. `sslproto.TLSTransport` does what `SSLProtocol` and its
-  transport do together, for clients. `sslproto.SSLProtocol` raises
-  `NotImplementedError`: there is no TLS over other transports.
+- `ssl` and `sslproto` are imported by the first use of TLS, because `import
+  ssl` takes as long as the rest of the package. `sslproto` itself is
+  CPython's but for its logger.
+- The loop learns of a child's end from the kernel (`EVFILT_PROC` or a pidfd)
+  or, without either, looks every few milliseconds. `preexec_fn` needs a process
+  with one thread, as `os.fork()` does, so it fails once the default executor
+  has run. Windows has no child processes and pipes here yet.
 - `../_pcc_vthread_loop.py` has the loop that runs in a virtual thread, an
   extension of pcc; see `docs/virtual-threads.md`. `events.py`, `runners.py`
   and `tasks.py` keep the running loop, the current task and the current
@@ -39,10 +39,8 @@ unchanged. Differences in the others:
   `cr_frame`, so `repr(task)` names the coroutine without its line, and
   `Task.get_stack()` is empty for a suspended task.
 
-Absent: subprocesses and pipes, datagram endpoints, `sendfile`, `getnameinfo`,
-`sock_recvfrom`, `sock_recvfrom_into`, `sock_sendto`, the call graph functions
-of `graph.py`, `python -m asyncio` and the Windows proactor loop. The loop's
-methods among them raise `NotImplementedError`, as in `AbstractEventLoop`.
+Absent: the call graph functions of `graph.py`, `python -m asyncio` and the
+Windows proactor loop.
 
 Upstream SHA-256:
 
@@ -51,6 +49,7 @@ Upstream SHA-256:
 | `Lib/asyncio/__init__.py` | 2413 | `8148552daea881e3b33639d6e9bdab0da2021367ab694ee0604431c33c16983f` |
 | `Lib/asyncio/base_events.py` | 82209 | `1b53c48cedae399a85fefdc4672f2176a64e0961f3d4f8127333aa6c2d83c395` |
 | `Lib/asyncio/base_futures.py` | 1974 | `2f3798c4b82f5ac77647908b157c924f734f36871d98970e72849ea9a9a07856` |
+| `Lib/asyncio/base_subprocess.py` | 10352 | `23578fd6d8647243b791583ef0c1bc997c3eef34250719e2544b04b82ff67aac` |
 | `Lib/asyncio/base_tasks.py` | 2835 | `ef4d4340b9d0cfbc1d31f35cf6860015ffbc641ad27dfb9c2de86586c0b5a80e` |
 | `Lib/asyncio/constants.py` | 1413 | `873fc2f9e66313c3c19c337269e704f204b59f9e91d6ecbec59f68335484d338` |
 | `Lib/asyncio/coroutines.py` | 3657 | `c5b8563c88e343f3076630aa6545fc77c548ceefb76936a360d7895c13691753` |
@@ -67,6 +66,7 @@ Upstream SHA-256:
 | `Lib/asyncio/sslproto.py` | 34011 | `909f6cc3604bc4a56e545fe213788c7b30cc392c228c81bb37aa6c26d1737d13` |
 | `Lib/asyncio/staggered.py` | 7271 | `43f4094830e6cfcf43e7aee410676f2aca6a4fd8e88e5b5355f7f07b291d1d35` |
 | `Lib/asyncio/streams.py` | 28730 | `5c28e21deeeb5004673c3b9df284f1d44eabc760eb0c64e05828b273d244b05a` |
+| `Lib/asyncio/subprocess.py` | 7811 | `ef851a80b151523692059852cd6dbda0bec1e3929674356efc219583ec27c339` |
 | `Lib/asyncio/taskgroups.py` | 12499 | `af4dd9657a16874b90e6822205c947c78443b3c836110e5ed5a5459b2e58c2ef` |
 | `Lib/asyncio/tasks.py` | 41180 | `13e92605362d5fe04c98ef51f8cbebc85fc463206a22cce42a566d51a1cea949` |
 | `Lib/asyncio/threads.py` | 794 | `95877db9bf2c36ce9e630780ae145627f1401b95a9e8ee101b018df2898e8072` |
@@ -79,4 +79,5 @@ The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
 
 `tests/python/test_native_asyncio_package.py` runs a program for each part under
-CPython and as a native program.
+CPython and as a native program; `test_native_asyncio_network.py` does so for
+sockets and child processes and `test_native_asyncio_tls.py` for TLS.

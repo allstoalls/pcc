@@ -17,27 +17,23 @@ import pytest
 
 from tests.python.owned_regression_support import explicit_owned_runtime
 from tests.python.process_timeout import run_process_group_timeout
-from tests.python.test_owned_os_path_provider import load_provider
+from tests.host_stdlib_ports import load_path_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def provider_with_lexists(native):
-    provider = load_provider(native=native)
-    # Explicit host ABI model, not an owned-runtime implementation witness.
-    provider._path_lexists_result = os.path.lexists
-    return provider
+_MODULES = pytest.mark.parametrize("name", ("posixpath", "ntpath"))
 
 
-@pytest.mark.parametrize("native", (False, True), ids=("host", "modeled-owned-abi"))
-def test_lexists_regular_directory_missing_and_pathlike(tmp_path, native):
-    provider = provider_with_lexists(native)
+@_MODULES
+def test_lexists_regular_directory_missing_and_pathlike(tmp_path, name):
+    module = load_path_module(name)
     regular = tmp_path / "regular"
     regular.write_bytes(b"content")
     for path, expected in ((regular, True), (tmp_path, True), (tmp_path / "missing", False)):
-        assert provider.path.lexists(str(path)) is expected
-        assert provider.path.lexists(os.fsencode(path)) is expected
+        assert module.lexists(str(path)) is expected
+        assert module.lexists(os.fsencode(path)) is expected
         calls = []
 
         class PathArg:
@@ -45,39 +41,39 @@ def test_lexists_regular_directory_missing_and_pathlike(tmp_path, native):
                 calls.append("fspath")
                 return str(path)
 
-        assert provider.path.lexists(PathArg()) is expected
+        assert module.lexists(PathArg()) is expected
         assert calls == ["fspath"]
 
 
-@pytest.mark.parametrize("native", (False, True), ids=("host", "modeled-owned-abi"))
-def test_lexists_observes_live_and_broken_symlinks(tmp_path, native):
-    provider = provider_with_lexists(native)
+@_MODULES
+def test_lexists_observes_live_and_broken_symlinks(tmp_path, name):
+    module = load_path_module(name)
     regular = tmp_path / "regular"
     regular.write_bytes(b"unchanged")
     live = tmp_path / "live"
     broken = tmp_path / "broken"
     live.symlink_to(regular)
     broken.symlink_to(tmp_path / "absent")
-    assert provider.path.lexists(live) is True
-    assert provider.path.lexists(broken) is True
-    assert os.path.exists(broken) is False
+    assert module.lexists(live) is True
+    assert module.lexists(broken) is True
+    assert module.exists(broken) is False
     assert regular.read_bytes() == b"unchanged"
 
 
-@pytest.mark.parametrize("native", (False, True), ids=("host", "modeled-owned-abi"))
-def test_lexists_path_protocol_and_predicate_errors(tmp_path, native):
-    provider = provider_with_lexists(native)
-    assert provider.path.lexists("bad\0path") is False
+@_MODULES
+def test_lexists_path_protocol_and_predicate_errors(name):
+    module = load_path_module(name)
+    assert module.lexists("bad\0path") is False
     for value in (None, 7, object()):
         with pytest.raises(TypeError):
-            provider.path.lexists(value)
+            module.lexists(value)
 
     class InvalidPath:
         def __fspath__(self):
             return 7
 
     with pytest.raises(TypeError):
-        provider.path.lexists(InvalidPath())
+        module.lexists(InvalidPath())
     failure = RuntimeError("path callback failure")
 
     class RaisedPath:
@@ -85,27 +81,10 @@ def test_lexists_path_protocol_and_predicate_errors(tmp_path, native):
             raise failure
 
     with pytest.raises(RuntimeError) as captured:
-        provider.path.lexists(RaisedPath())
+        module.lexists(RaisedPath())
     assert captured.value is failure
     for failure in (OSError(5, "metadata unavailable"), ValueError("bad path")):
-        assert provider.path.lexists(RaisedPath()) is False
-
-
-def test_lexists_owned_wrapper_preserves_bool_error_and_null_contract():
-    provider = provider_with_lexists(True)
-    operand = object()
-    seen = []
-    provider._path_lexists_result = lambda value: seen.append(value) or True
-    assert provider.path.lexists(operand) is True
-    assert seen == [operand]
-    failure = TypeError("original path exception")
-    provider._path_lexists_result = lambda value: failure
-    with pytest.raises(TypeError) as captured:
-        provider.path.lexists(operand)
-    assert captured.value is failure
-    provider._path_lexists_result = lambda value: None
-    with pytest.raises(RuntimeError, match="NULL without an exception"):
-        provider.path.lexists(operand)
+        assert module.lexists(RaisedPath()) is False
 
 
 def test_lexists_runtime_query_uses_no_follow_record_not_access():

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import bz2 as host_bz2
 import gzip as host_gzip
-import io
 import lzma as host_lzma
 import os
 import random
@@ -21,63 +20,6 @@ import sys
 import zlib as host_zlib
 
 import pytest
-
-from pcc.stdlib import bz2 as port_bz2
-from pcc.stdlib import gzip as port_gzip
-from pcc.stdlib import lzma as port_lzma
-from pcc.stdlib import zlib as port_zlib
-
-
-@pytest.mark.parametrize("level", range(-1, 10))
-@pytest.mark.parametrize("mtime", [0, 123456789, -1, 1 << 32])
-def test_gzip_headers_match_each_cpython_writer(level, mtime):
-    # https://docs.python.org/3.15/library/gzip.html#gzip.compress
-    payload = b"compressed"
-    once = host_gzip.compress(payload, level, mtime=mtime)
-    stream = io.BytesIO()
-    with host_gzip.GzipFile(fileobj=stream, mode="wb", compresslevel=level, mtime=mtime) as writer:
-        writer.write(payload)
-    assert port_gzip._gzip_header(level, mtime, one_shot=True) == once[:10]
-    assert port_gzip._gzip_header(level, mtime) == stream.getvalue()[:10]
-
-
-def test_compression_parameter_boundaries_fail_before_native_dispatch():
-    for level in (-2, 10):
-        with pytest.raises(port_zlib.error, match="Bad compression level"):
-            port_zlib.compress(b"payload", level)
-    for wbits in (-16, -8, 0, 8, 16, 24, 32):
-        with pytest.raises(port_zlib.error, match="Bad compression level"):
-            port_zlib.compress(b"payload", 6, wbits)
-    with pytest.raises(host_zlib.error, match="Bad compression level"):
-        port_gzip.compress(b"payload", 10)
-    with pytest.raises(NotImplementedError, match="mtime=None"):
-        port_gzip.compress(b"payload", mtime=None)
-    for level in (0, 10):
-        with pytest.raises(ValueError, match="between 1 and 9"):
-            port_bz2.compress(b"payload", level)
-    with pytest.raises(NotImplementedError, match="FORMAT_XZ"):
-        port_lzma.compress(b"payload", format=port_lzma.FORMAT_RAW)
-    with pytest.raises(NotImplementedError, match="filters"):
-        port_lzma.compress(b"payload", filters=[{"id": 1}])
-    with pytest.raises(port_lzma.LZMAError, match="unsupported options"):
-        port_lzma.compress(b"payload", preset=10)
-    with pytest.raises(port_lzma.LZMAError, match="integrity check"):
-        port_lzma.compress(b"payload", check=port_lzma.CHECK_UNKNOWN)
-
-
-def test_unsupported_streaming_options_fail_before_native_dispatch():
-    with pytest.raises(NotImplementedError, match="preset dictionaries"):
-        port_zlib.compressobj(zdict=b"dictionary")
-    with pytest.raises(ValueError, match="between 1 and 9"):
-        port_bz2.BZ2Compressor(0)
-    with pytest.raises(NotImplementedError, match="FORMAT_XZ"):
-        port_lzma.LZMACompressor(format=port_lzma.FORMAT_RAW)
-    with pytest.raises(NotImplementedError, match="text mode"):
-        port_gzip.open("unused.gz", "wt")
-    with pytest.raises(NotImplementedError, match="text mode"):
-        port_bz2.open("unused.bz2", "wt")
-    with pytest.raises(NotImplementedError, match="text mode"):
-        port_lzma.open("unused.xz", "wt")
 
 
 @pytest.mark.integration

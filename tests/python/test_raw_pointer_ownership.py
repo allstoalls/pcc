@@ -9,7 +9,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.export_meta import decode_type, encode_type
-from pcc.frontends.python.py_ast import ClassType, FuncDef, IntType, RawPointerType
+from pcc.frontends.python.py_ast import ClassType, DynType, FuncDef, IntType, RawPointerType
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 
@@ -94,8 +94,10 @@ def invoke(value: {marker}) -> {marker}:
 ], ids=["user-name", "shadowed-import", "distinct-alias"])
 def test_user_class_pointer_spelling_stays_managed(prefix, marker):
     fn = _functions(_infer(prefix + f"def echo(value: {marker}) -> {marker}:\n    return value\n"))["echo"]
-    assert isinstance(fn.return_ty, ClassType)
-    assert isinstance(fn.args[0].annotation, ClassType)
+    # A name that the module binds twice is an object of either binding.
+    managed = DynType if "import c_ptr as Handle" in prefix and marker == "Handle" else ClassType
+    assert isinstance(fn.return_ty, managed)
+    assert isinstance(fn.args[0].annotation, managed)
 
 
 def test_raw_pointer_export_wire_roundtrip():
@@ -564,6 +566,7 @@ def run_maybe(flag: bool):
         assert not re.search(r"call[^\n]*@pcc_gc_(?!safepoint)", body), body
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_runtime_library_keeps_unrooted_pointer_parameters(tmp_path, monkeypatch):
     # The runtime library suppresses implicit roots, so an unannotated pointer
     # parameter there is already an unmanaged view and stays accepted.

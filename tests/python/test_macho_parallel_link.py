@@ -24,6 +24,10 @@ from pcc.backend.macho_parallel import (
 )
 from pcc.backend.native_object import NativeObject
 
+# The positional writer needs os.pwrite, which Windows does not have, and the
+# tests read its descriptors with fcntl.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 _RET = b"\xc0\x03\x5f\xd6"
 _BL_PLACEHOLDER = b"\x00\x00\x00\x94"
@@ -108,6 +112,7 @@ def test_parallel_archive_inspection_preserves_file_order(
     assert first[1].defines == frozenset({"_helper"})
 
 
+@POSIX_HOST
 def test_disjoint_regions_patch_a_file_backed_mapping(
     tmp_path: Path,
 ) -> None:
@@ -206,6 +211,7 @@ def test_parallel_output_rejects_overlap_and_out_of_bounds() -> None:
         ], jobs=4)
 
 
+@POSIX_HOST
 def test_mmap_layout_failure_does_not_resize_or_patch_the_file(
     tmp_path: Path,
 ) -> None:
@@ -274,6 +280,7 @@ def test_duplicate_definition_diagnostic_is_worker_count_independent(
             link_executable([duplicate, duplicate])
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("jobs", [1, 4])
 def test_positional_writer_preserves_seed_gaps_cursor_and_descriptor(tmp_path, jobs):
     import os
@@ -300,6 +307,7 @@ def test_positional_writer_preserves_seed_gaps_cursor_and_descriptor(tmp_path, j
         assert not stream.closed and os.fstat(descriptor).st_size == 0
 
 
+@POSIX_HOST
 def test_positional_writer_rejects_actual_append_flag_before_mutation(tmp_path):
     import os
     from pcc.backend.macho_parallel import write_file_output
@@ -320,6 +328,7 @@ def test_positional_writer_rejects_actual_append_flag_before_mutation(tmp_path):
     assert path.read_bytes() == b"original"
 
 
+@POSIX_HOST
 def test_positional_writer_invalid_configuration_precedes_io(tmp_path, monkeypatch):
     from pcc.backend.macho_parallel import write_file_output
 
@@ -333,6 +342,7 @@ def test_positional_writer_invalid_configuration_precedes_io(tmp_path, monkeypat
     assert path.read_bytes() == b"original"
 
 
+@POSIX_HOST
 def test_positional_writer_retries_short_writes_and_bounds_payload(tmp_path, monkeypatch):
     import os
     from pcc.backend import macho_parallel
@@ -356,6 +366,7 @@ def test_positional_writer_retries_short_writes_and_bounds_payload(tmp_path, mon
     assert writes == [(2, 8), (5, 5), (8, 2)]
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("count", [0, -1, 100])
 def test_positional_writer_rejects_invalid_write_progress(tmp_path, monkeypatch, count):
     from pcc.backend import macho_parallel
@@ -368,6 +379,7 @@ def test_positional_writer_rejects_invalid_write_progress(tmp_path, monkeypatch,
         assert not stream.closed and stream.tell() == 0
 
 
+@POSIX_HOST
 def test_positional_writer_has_real_bounded_parallel_workers(tmp_path, monkeypatch):
     import os
     import threading
@@ -398,6 +410,7 @@ def test_positional_writer_has_real_bounded_parallel_workers(tmp_path, monkeypat
     assert sorted(calls) == [(index * chunk, chunk) for index in range(4)]
 
 
+@POSIX_HOST
 def test_positional_writer_reports_lowest_failed_region_after_join(tmp_path, monkeypatch):
     import threading
     from pcc.backend import macho_parallel
@@ -424,6 +437,7 @@ def test_positional_writer_reports_lowest_failed_region_after_join(tmp_path, mon
         assert stream.tell() == 0 and not stream.closed
 
 
+@POSIX_HOST
 def test_positional_writer_does_not_read_or_materialize_existing_image(tmp_path):
     from pcc.backend.macho_parallel import write_file_output
 

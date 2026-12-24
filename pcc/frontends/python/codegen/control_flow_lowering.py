@@ -32,6 +32,7 @@ from pcc.frontends.python.py_ast import (
     TupleExpr,
     While,
     With,
+    Subscript,
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_alias_lowering import (
@@ -204,6 +205,7 @@ class ControlFlowLoweringMixin:
                 and isinstance(lhs.obj, Attr) and lhs.obj.name == "implementation"
                 and isinstance(lhs.obj.obj, Name)
                 and self._native_builtin_module_for_name(lhs.obj.obj.ident) == "sys"
+                and not self._sys_attribute_is_assigned("implementation")
                 and isinstance(expr.rhs, StrLit)
             ):
                 equal = expr.rhs.value == "pcc"
@@ -287,17 +289,15 @@ class ControlFlowLoweringMixin:
             self._emit_post_call_err_check(None)
             return self.builder.trunc(truth, _I1, name=self._fresh("cond.rooted.i1"))
         expected = self._expected_scalar_type(cond_expr)
-        if isinstance(expected, IntType) and isinstance(cond_expr, Attr):
-            if self._receiver_class_is_proven(cond_expr.obj):
-                # None in a declared int field already reads as zero.
-                expected = None
         if expected is not None and not isinstance(expected, BoolType):
             # Any object can be here, and a test takes any object. A bool
             # lane already holds the truth of what arrived.
             return self._emit_operand_truth(cond_expr, "expected.test")
-        if (isinstance(cond_expr, Call) and self._call_is_int_builtin(cond_expr)
+        if ((isinstance(cond_expr, (Attr, Subscript))
+             or isinstance(cond_expr, Call) and self._call_is_int_builtin(cond_expr))
                 and self._int_expr_needs_exact_object_boundary(cond_expr)):
-            # The int need not fit a machine integer.
+            # An int read from an object, or converted from one, need not fit
+            # a machine integer, and an item or a field can be another object.
             return self._emit_operand_truth(cond_expr, "exact.test")
         value = self._emit_expr(cond_expr)
         if value in self._cpy_values:

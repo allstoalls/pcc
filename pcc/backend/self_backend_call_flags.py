@@ -11,6 +11,8 @@ CALL_FLAG_LLVM_INTRINSIC = 16
 CALL_FLAG_EXCEPTION_POLL = 32
 CALL_FLAG_CONTINUATION = 64
 CALL_FLAG_LOOP_SAFEPOINT = 128
+# `musttail call`: the call leaves the frame, or the function is refused.
+CALL_FLAG_REQUIRED_TAIL = 256
 
 CALL_FLAG_FRAME_PROTOCOL = CALL_FLAG_FRAME_ENTER | CALL_FLAG_FRAME_LEAVE
 
@@ -50,7 +52,8 @@ _PYTHON_FREE_CALLEES = frozenset((
     "py_int_cmp", "py_int_compare", "py_int_f64_cmp", "py_int_from_i64", "py_int_from_cstr",
     "py_int_to_i64", "py_int_to_i64_lane", "py_int_to_i64_checked", "py_int_value_i64",
     "py_bool_from_bit", "py_float_from_f64", "py_float_value_of",
-    "py_str_new", "py_str_len", "py_str_byte_len", "py_str_eq", "py_str_concat", "py_str_check",
+    "py_str_new", "py_str_len", "py_str_byte_len", "py_str_eq", "py_str_concat", "py_str_concat_parts",
+    "py_str_check",
     "py_str_char_at_byte", "py_str_codepoint_at", "py_str_startswith", "py_str_endswith",
     "py_tuple_new", "py_tuple_set_item", "py_tuple_get", "py_tuple_get_known", "py_tuple_len",
     "py_tuple_from_owned_roots", "py_tuple_from_static_items",
@@ -121,6 +124,7 @@ __all__ = [
     "CALL_FLAG_INDIRECT",
     "CALL_FLAG_LLVM_INTRINSIC",
     "CALL_FLAG_LOOP_SAFEPOINT",
+    "CALL_FLAG_REQUIRED_TAIL",
     "CALL_FLAG_STACKMAP_SKIP",
     "CALL_FLAG_VARARG",
     "callee_may_run_python",

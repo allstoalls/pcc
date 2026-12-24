@@ -27,6 +27,11 @@ class of ``enum``, or by nothing but the statement of an enum class. A class
 over any other base is one too when its body binds an ``auto()`` of ``enum``.
 An enum base from another module is not visible here; ``enum`` then takes the
 members from the finished namespace.
+
+``@_simple_enum(IntEnum, boundary=KEEP)`` over a class without bases, which
+the library uses to create an enum quickly, states the same class as
+``class Name(IntEnum, boundary=KEEP)``. Its methods must be compiled for that
+class: the plain class has another layout. So the statement takes that form.
 """
 
 from dataclasses import replace
@@ -39,6 +44,7 @@ from pcc.frontends.python.vthread_scope_lowering import _after_preamble, _map_ch
 _RECORD = "_pcc_members_"
 _RECORD_CLASS = "_Members"
 _HIDDEN = "__pcc_enum$" + _RECORD_CLASS
+_SIMPLE = "_simple_enum"
 _BASES = ("Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum")
 
 # What a name of a scope denotes, when that is known.
@@ -101,7 +107,7 @@ def _enum_imports(statements):
         if isinstance(stmt, pa.ImportFrom):
             if stmt.level == 0 and stmt.module == "enum":
                 for name, alias in stmt.names:
-                    if name in _BASES or name == "auto":
+                    if name in _BASES or name in ("auto", _SIMPLE):
                         found.append((alias or name, name))
         elif isinstance(stmt, pa.Import):
             for name, alias in stmt.names:
@@ -110,17 +116,46 @@ def _enum_imports(statements):
     return found
 
 
-def _is_auto(expr, names) -> bool:
+def _calls_enum(expr, names, function: str) -> bool:
+    """Whether ``expr`` calls the function or class ``function`` of ``enum``."""
     if not isinstance(expr, pa.Call):
         return False
     func = expr.func
     if isinstance(func, pa.Name):
-        return names.get(func.ident) == "auto"
-    return (isinstance(func, pa.Attr) and func.name == "auto" and isinstance(func.obj, pa.Name)
+        return names.get(func.ident) == function
+    return (isinstance(func, pa.Attr) and func.name == function and isinstance(func.obj, pa.Name)
             and names.get(func.obj.ident) == _MODULE)
 
 
+def _is_auto(expr, names) -> bool:
+    return _calls_enum(expr, names, "auto")
+
+
+def _is_simple_enum(stmt, names) -> bool:
+    """Whether ``_simple_enum(base)`` is what first decorates a plain class."""
+    if stmt.bases or stmt.keywords or not stmt.decorators:
+        return False
+    decorator = stmt.decorators[-1]
+    return _calls_enum(decorator, names, _SIMPLE) and len(decorator.args) == 1
+
+
+def _with_enum_base(stmt, names):
+    """``stmt``, or the statement of the class ``_simple_enum`` makes of it."""
+    if not _is_simple_enum(stmt, names):
+        return stmt
+    decorator = stmt.decorators[-1]
+    keywords = tuple([(name, value) for name, value in decorator.kwargs if name == "boundary"])
+    body = stmt.body
+    if not (body and isinstance(body[0], pa.ExprStmt) and isinstance(body[0].expr, pa.StrLit)):
+        body = (pa.Assign(stmt.span, (pa.Name(stmt.span, _dyn(), "__doc__"),),
+                          _text(stmt.span, "An enumeration.")),) + body
+    return _py_ast_node_replace(stmt, {
+        "bases": decorator.args, "keywords": keywords, "decorators": stmt.decorators[:-1], "body": body})
+
+
 def _is_enum_class(stmt, names) -> bool:
+    if _is_simple_enum(stmt, names):
+        return True
     if not stmt.bases:
         return False
     base = stmt.bases[-1]
@@ -224,6 +259,8 @@ class _EnumClasses:
                     return _py_ast_node_replace(stmt, {"body": body})
             return stmt
         self.changed = True
+        stmt = _with_enum_base(_py_ast_node_replace(stmt, {"body": body}), names)
+        body = stmt.body
         base = stmt.bases[-1]
         arguments = (base,)
         keywords = []

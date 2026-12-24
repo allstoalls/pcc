@@ -1,0 +1,264 @@
+"""TypeScript source as PCC IR, through the shared functional layer.
+
+`compile_source` parses the text, removes the types, binds the names and
+lowers the module and the routines of the runtime that it needs. Nothing here
+checks types: a program means what JavaScript gives it after its types are
+removed. What cannot be compiled is a SourceError at its position.
+"""
+from pcc.ir.functional import Call, Global, If, Int, Lambda, Make, Program, Special, Switch, Text, Var, compile_program
+
+from ..source_tree import Position
+from . import builtins, runtime, tree
+from .blocks import CELL, FUNCTION, KEY, MISSING, NOTHING, SYMBOL, UNDEFINED, UNREADY, Block, text_of
+from .class_lowering import ClassLowering
+from .modules import load_files
+from .names import unsupported
+from .resolution_statements import resolve, resolve_files
+from .runtime_lowering import RuntimeLowering
+from .statement_lowering import Frame
+from .statements import parse_source
+
+
+def text_hash(data):
+    """The number by which `known_key` finds the name of a property."""
+    value = 0
+    for byte in data:
+        value = value * 31 + byte & 0x3fffffff
+    return value
+
+
+class ProgramTerms:
+    """The definitions of one program: its own, and those of the runtime that it needs."""
+
+    def __init__(self, defined, catches):
+        self.defined = defined
+        self.catches = catches  # Errors are values that a handler gets.
+        self.codes = {}        # Binding of a known function inside of another -> the term that names its code
+        self.names = {}        # Binding at the top of the module -> the name of its global
+        self.keys = {}         # name of a property -> its number
+        self.iterates = False  # The program mentions `Symbol.iterator`.
+        self.infos = {}        # (name, length) of a function -> its number
+        self.privates = {}     # number of a private name -> its spelling
+        self.definitions = []  # Of the module being lowered.
+        self.library = []      # Values of the standard library.
+        self.known = set()     # Names of routines and values that are defined or will be.
+        self.pending = []      # Routines to lower.
+        self.routines = []
+        self.classes = {}
+        self.serial = 0
+
+    def define(self, name, term):
+        self.definitions.append((name, term))
+
+    def global_name(self, binding):
+        if binding not in self.names:
+            self.serial += 1
+            self.names[binding] = f"{binding.name}.global{self.serial}"
+        return self.names[binding]
+
+    def code(self, binding):
+        """The code of a known function."""
+        if binding.outermost:
+            return Global(self.global_name(binding) + ".code")
+        return self.codes[binding]
+
+    def key(self, name):
+        return self.keys.setdefault(name, len(self.keys))
+
+    def info(self, name, length):
+        """Name and `length` of a function in one integer."""
+        return self.infos.setdefault((name, length), len(self.infos)) * 256 + min(length, 255)
+
+    # The runtime.
+
+    def need(self, name):
+        if name not in self.known:
+            self.known.add(name)
+            if name == "identity_counter":
+                self.library.append((name, Make(CELL, (Int(0),))))
+            elif name not in runtime.GENERATED:
+                self.pending.append(name)
+
+    def library_function(self, path):
+        """The function object of a function or method of the standard library."""
+        if path not in self.known:
+            self.known.add(path)
+            routine, kind, length = builtins.function(path)
+            self.need(routine)
+            info = self.info(path[path.index("["):] if "[" in path else path.split(".")[-1], length)
+            self.library.append((path, Make(FUNCTION, (Global(routine), Int(kind), Int(info), UNDEFINED))))
+        return path
+
+    def library_class(self, name):
+        """A class of the standard library that is written in TypeScript."""
+        if name not in self.classes:
+            module = resolve(parse_source(runtime.class_source(name), f"<{name}>"))
+            saved, self.definitions = self.definitions, []
+            # The parent of another error class comes first.
+            lowering = ModuleLowering(self, library=True)
+            lowering.begin_module(module)
+            lowering.run_module(module)
+            binding = next(binding for binding in module.bindings if binding.name == name)
+            self.classes[name] = self.global_name(binding)
+            self.library += self.definitions
+            self.definitions = saved
+        return self.classes[name]
+
+    def finish(self):
+        """Lower the routines in demand, until the tables of names need no further one."""
+        while True:
+            while self.pending:
+                name = self.pending.pop()
+                function = runtime.routine(name)
+                self.routines.append((name, RuntimeLowering(self).routine(function)))
+            sizes = len(self.keys), len(self.infos), len(self.library)
+            tables = self.tables()
+            if not self.pending and sizes == (len(self.keys), len(self.infos), len(self.library)):
+                return [*self.routines, *tables, *self.library, *self.definitions]
+
+    # Tables that depend on the names in the program.
+
+    def tables(self):
+        result = [
+            ("key_text", Lambda(("id",), Switch(Var("id"), tuple(
+                (("int", number), text_of(name)) for name, number in self.keys.items()), text_of("")))),
+            ("known_key", self.known_key()),
+            ("function_name", Lambda(("id",), Switch(Var("id"), tuple(
+                (("int", number), text_of(name)) for (name, _), number in self.infos.items()), text_of("")))),
+            ("constructor_key", Special(KEY, self.keys["constructor"]) if "constructor" in self.keys else MISSING),
+            ("private_name", Lambda(("id",), Switch(Var("id"), tuple(
+                (("int", number), text_of(name)) for number, name in self.privates.items()), text_of("")))),
+        ]
+        for kind, members in builtins.MEMBERS.items():
+            name = kind + "_member"
+            cases = []
+            if name in self.known:
+                for member in list(self.keys):
+                    if member in members:
+                        path = f"{builtins.PROTOTYPES[kind]}.prototype.{member}"
+                        cases.append((("special", KEY, self.keys[member]), Global(self.library_function(path))))
+                if self.iterates and kind in builtins.ITERATION:
+                    path = self.library_function(builtins.ITERATION[kind])
+                    cases.append((("special", SYMBOL, 0), Global(path)))
+            # The other names that JavaScript defines here must not look undefined.
+            missing = " ".join(item for item in builtins.STANDARD_MEMBERS[kind] if item not in members)
+            self.need("absent_member")
+            result.append((name, Lambda(("key",), Switch(Var("key"), tuple(cases), self.call(
+                "absent_member", Var("key"), text_of(f" {missing} "), text_of(builtins.PROTOTYPES[kind]))))))
+        return result
+
+    def call(self, name, *arguments):
+        self.need(name)
+        return Call(Global(name), arguments)
+
+    def known_key(self):
+        """(hash, text) -> the constant of a name in the program, or the text itself."""
+        groups = {}
+        for name, number in self.keys.items():
+            data = text_of(name).data
+            groups.setdefault(text_hash(data), []).append((data, number))
+        if "constructor" not in self.keys:
+            # A name that the program computes. The prototypes have no such property yet.
+            groups.setdefault(text_hash(text_of("constructor").data), []).append((text_of("constructor").data, None))
+        cases = []
+        for value, group in groups.items():
+            term = Var("text")
+            for data, number in group:
+                key = Special(KEY, number) if number is not None else self.call(
+                    "unsupported", text_of("computed-constructor: the computed name 'constructor'"))
+                term = If(self.call("text_equal", Var("text"), Text(data)), key, term)
+            cases.append((("int", value), term))
+        return Lambda(("hash", "text"), Switch(Var("hash"), tuple(cases), Var("text")))
+
+
+class ModuleLowering(ClassLowering):
+    """The top level of a file, whose variables are globals of the layer."""
+
+    def __init__(self, program, library=False):
+        self.program = program
+        self.library = library
+        self.block, self.names, self.this, self.home = Block(), {}, NOTHING, None
+        self.frame, self.landings, self.around, self.ends_function = Frame(), {}, frozenset(), False
+        self.celled = frozenset()
+        self.initialize = None
+
+    # Names of the layer are unique in the whole program, so library classes can share its counter.
+
+    @property
+    def serial(self):
+        return self.program.serial
+
+    @serial.setter
+    def serial(self, value):
+        self.program.serial = value
+
+    def begin_module(self, module):
+        """What exists before any statement runs: cells, and the functions of the file."""
+        for binding in module.bindings:
+            storage = self.storage(binding)
+            if storage == "global cell":
+                first = UNDEFINED if binding.kind == "var" else UNREADY
+                self.program.define(self.program.global_name(binding), Make(CELL, (first,)))
+            elif binding.kind == "var":
+                self.program.define(self.program.global_name(binding), UNDEFINED)
+        for statement in module.statements:
+            if isinstance(statement, tree.Functions):
+                self.statement(statement)
+                self.cut(None)
+
+    def run_module(self, module):
+        for statement in module.statements:
+            if not isinstance(statement, tree.Functions):
+                self.statement(statement)
+                self.cut(None)
+
+    def cut(self, name, term=None):
+        """End a definition here and begin another one."""
+        if name is not None or self.block.steps or self.block.last is not None:
+            self.program.define(name, self.block.close(UNDEFINED if term is None else term))
+        self.block = Block()
+
+    def store(self, binding, value):
+        if binding.outermost and self.storage(binding) == "global value":
+            self.cut(self.program.global_name(binding), self.plain(value).term)
+        else:
+            super().store(binding, value)
+
+    def run_functions(self, node):
+        if not node.functions[0][0].outermost:
+            super().run_functions(node)
+            return
+        for binding, function in node.functions:
+            if not self.is_known(binding):
+                self.store(binding, self.function_value(function))
+                continue
+            code = self.program.code(binding)
+            self.program.define(code.name, self.code(function))
+            if binding.valued or binding.checked:
+                self.store(binding, self.function_object(code, function))
+
+
+def lower_source(text, filename, load=None):
+    """The Program of a source text."""
+    modules, defined, catches = resolve_files(load_files(text, filename, load))
+    program = ProgramTerms(defined, catches)
+    if catches:
+        program.need("uncaught")
+    lowerings = [(ModuleLowering(program), module) for module in modules]
+    for lowering, module in lowerings:
+        lowering.begin_module(module)
+    for lowering, module in lowerings:
+        lowering.run_module(module)
+    return Program(tuple(program.finish()), failure_status=1, uncaught="uncaught" if catches else None)
+
+
+def compile_source(text, filename, target, load=None):
+    """The IR module of a TypeScript file for a target triple. Its entry is `run`.
+
+    `load(name, filename)` gives the (text, filename) of a file that another one imports, or None. Such a
+    function is `modules.read_import`, which reads files. Without one an import of a value is an error.
+    """
+    try:
+        return compile_program(lower_source(text, filename, load), target, name=filename)
+    except RecursionError:
+        raise unsupported(Position(filename, 1, 1), "nesting-depth", "a program nested this deeply") from None

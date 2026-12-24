@@ -207,6 +207,9 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "file_flock": ("flock", "__error"),
         "socket_send": ("send", "__error"),
         "socket_recv": ("recv", "__error"),
+        "socket_sendto": ("sendto", "__error"),
+        "socket_recvfrom": ("recvfrom", "__error"),
+        "write_no_sigpipe": ("write", "__error"),
         "socket_accept": ("accept", "__error"),
         "socket_shutdown": ("shutdown", "__error"),
         "socket_sockname": ("getsockname", "__error"),
@@ -260,6 +263,9 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
             "posix_spawn_file_actions_adddup2",
             "posix_spawn_file_actions_destroy",
             "posix_spawn_file_actions_init",
+            "posix_spawnattr_destroy",
+            "posix_spawnattr_init",
+            "posix_spawnattr_setflags",
         ),
         "dynamic_library_open": ("dlopen",),
         "dynamic_library_open_global": ("dlopen",),
@@ -312,6 +318,8 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         symbol = ("pcc_platform_" if intrinsic in ("getenv", "setenv", "unsetenv") else "pcc_win_") + intrinsic
         if intrinsic == "dynamic_library_open_global":
             symbol = "pcc_win_dynamic_library_open"
+        elif intrinsic == "write_no_sigpipe":
+            symbol = "pcc_win_write"
         boundary_by_intrinsic[intrinsic] = boundary_by_intrinsic.get(intrinsic, ()) + (symbol,)
     from pcc.frontends.python.codegen.kernel_intrinsics import boundary_symbols as kernel_boundary_symbols
     boundary_by_intrinsic.update(kernel_boundary_symbols())
@@ -325,9 +333,6 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "windows_full_path": ("pcc_win_full_path",),
         "windows_real_path": ("pcc_win_realpath",),
         "windows_socket_poll_many": ("pcc_win_socket_poll_many",),
-        "windows_tempdir_create": ("pcc_win_tempdir_create",),
-        "windows_tempdir_remove_owned": ("pcc_win_tempdir_remove_owned",),
-        "windows_tempdir_close_owned": ("pcc_win_tempdir_close_owned",),
     })
     imported = []
     collecting = False
@@ -474,7 +479,11 @@ def source_call_arguments(source: str, call_start: int) -> tuple[list[str], int]
 def freestanding_module_scope_extern_bindings(
     source: str,
 ) -> list[tuple[str, str, str]]:
-    """Return literal ``(symbol, compact-params, return-name)`` bindings."""
+    """Return literal ``(symbol, compact-params, return-name)`` bindings.
+
+    The parameters of a binding with ``variadic=True`` end with `` variadic``,
+    so that only a table entry which says the same admits it.
+    """
     module_source = "\n".join(
         raw_line if at_module_scope else ""
         for raw_line, at_module_scope in _source_module_scope_lines(source)
@@ -495,7 +504,8 @@ def freestanding_module_scope_extern_bindings(
         if not binding_name.isidentifier():
             continue
         args, cursor = source_call_arguments(module_source, cursor)
-        if len(args) != 3:
+        variadic = len(args) == 4 and "".join(args[3].split()) == "variadic=True"
+        if len(args) != 3 and not variadic:
             continue
         symbol_literal = args[0].strip()
         if len(symbol_literal) < 2:
@@ -507,7 +517,11 @@ def freestanding_module_scope_extern_bindings(
         if "\\" in symbol:
             continue
         bindings.append(
-            (symbol, "".join(args[1].split()), args[2].strip())
+            (
+                symbol,
+                "".join(args[1].split()) + (" variadic" if variadic else ""),
+                args[2].strip(),
+            )
         )
     return bindings
 

@@ -485,6 +485,18 @@ class MethodCallExpressionLoweringMixin:
             )
         return None if name is None else self._emit_may_park_value_call(expr, name)
 
+    def _maybe_emit_unproven_may_park_call(self, expr: Call) -> Optional[ir.Value]:
+        """Call a method of an object of unknown class so that a parking
+        method parks this resumable function, not its carrier."""
+        from pcc.frontends.python.codegen.generator_lowering import (
+            _spill_function, looked_up_parking_method_key,
+        )
+        context = _spill_function(self)
+        if context is None or self._expr_looks_cpython(expr.func.obj):
+            return None
+        name = looked_up_parking_method_key(self, expr, context[0], context[1])
+        return None if name is None else self._emit_may_park_value_call(expr, name)
+
     def _emit_closure_method_call(self, obj_expr, attr_name, args, kwargs, span, call_expr):
         """Call a function-local class closure method through its function object.
 
@@ -1062,8 +1074,9 @@ class MethodCallExpressionLoweringMixin:
             )
         return True
 
-    def _maybe_emit_checked_method_call(self, expr: Call, owner, allow_direct=True):
-        """Call a method whose receiver class is a hint, not a proof.
+    def _maybe_emit_checked_method_call(self, expr: Call, owner, allow_direct=True, open_class=False):
+        """Call a method whose receiver class is a hint, not a proof, or an
+        ``open_class`` that a class made at run time can derive from.
 
         Compare the live method with the hinted class's published native
         entry. A match calls that body directly. Any other receiver (an
@@ -1080,7 +1093,7 @@ class MethodCallExpressionLoweringMixin:
         operands = expr.args + tuple(value for _, value in expr.kwargs)
         kind = owner.method_kinds.get(attr.name, "instance")
         if (fn is None or fd is None or owner.valueclass
-                or self._receiver_class_is_proven(attr.obj)
+                or not open_class and self._receiver_class_is_proven(attr.obj)
                 or self._resumable_may_park_method(owner, attr.name)
                 or self._expr_looks_cpython(attr.obj)
                 or self._expr_returns_unsafe_raw_pointer(attr.obj)
@@ -1424,7 +1437,7 @@ class MethodCallExpressionLoweringMixin:
         ):
             # The new instance can immediately become a method receiver.
             # Publish it before checking errors or retiring the class operand.
-            return self._emit_owned_operand_runtime_call(expr, "py_instance_new", 1)
+            return self._emit_owned_operand_runtime_call(expr, "py_object_new", 1)
         if (
             attr.name == "__new__"
             and _method_is_name(attr.obj)
@@ -1476,17 +1489,33 @@ class MethodCallExpressionLoweringMixin:
             if scaffold_value is not None:
                 return scaffold_value
 
+        # Before the class of the compiled provider: its methods wrap the
+        # runtime's calls, which find an instance of a subclass themselves
+        # and which can park a virtual thread here.
+        native_threading_method = self._maybe_emit_threading_instance_method(expr)
+        if native_threading_method is not None:
+            return native_threading_method
+
         # Decide from signature/receiver metadata before loading a receiver
         # or evaluating any call operand. Descriptor binding remains a runtime
         # getattr of the original receiver, so static/class/unbound methods
         # keep their Python behavior on the shared signature-binding path.
         class_object = self._class_object_hint_for_expr(attr.obj)
         receiver_class = class_object or self._class_hint_for_expr(attr.obj)
+        if receiver_class is None and attr.name in self._vthread_may_park_method_names:
+            parked = self._maybe_emit_unproven_may_park_call(expr)
+            if parked is not None:
+                return parked
         if receiver_class is not None:
             binding_owner = self._resolve_method_mro(receiver_class, attr.name)
             binding_fd = self._native_class_method_def(binding_owner, attr.name)
             if binding_owner is not None and not binding_owner.valueclass:
                 kind = binding_owner.method_kinds.get(attr.name, "instance")
+                if kind == "property_getter":
+                    # The call applies to what the getter returns.
+                    return self._emit_callable_attribute_call(
+                        attr.obj, attr.name, expr.args, expr.kwargs, expr.span, call_expr=expr,
+                    )
                 bound_receiver = kind == "classmethod" or kind != "static" and class_object is None
                 # An instance's __getattribute__ runs before argument
                 # evaluation, even when its target method has a proven direct
@@ -1495,7 +1524,7 @@ class MethodCallExpressionLoweringMixin:
                 attribute_hook = class_object is None and (
                     self._resolve_method_mro(receiver_class, "__getattribute__") is not None
                     or (receiver_info is not None
-                        and self.class_lowering.method_overridden_by_subclass(
+                        and self.class_lowering.method_overridden_in_program(
                             receiver_info, "__getattribute__"
                         ))
                 )
@@ -1549,14 +1578,15 @@ class MethodCallExpressionLoweringMixin:
                         )
                 # A class hint is not a proof about the live receiver.
                 overridden = receiver_info is not None and (
-                    self.class_lowering.method_overridden_by_subclass(receiver_info, attr.name))
+                    self.class_lowering.method_overridden_in_program(receiver_info, attr.name))
                 if (class_object is None and receiver_info is not None
                         and not (isinstance(attr.obj, Name)
                                  and self._name_holds_class_object(attr.obj.ident))
                         and (not overridden or binding_owner.owning_module
                              and binding_owner.owning_module != self.ast_module.name)):
                     checked = self._maybe_emit_checked_method_call(
-                        expr, binding_owner, allow_direct=not overridden)
+                        expr, binding_owner, allow_direct=not overridden,
+                        open_class=self.class_lowering.class_open_at_run_time(receiver_info))
                     if checked is not None:
                         return checked
                 if self._ordinary_call_needs_runtime_binding(
@@ -1666,15 +1696,9 @@ class MethodCallExpressionLoweringMixin:
             # Keep the receiver owned through close and publish its actual
             # return value before checking errors or retiring that owner.
             return self._emit_owned_unary_runtime_call(expr, "py_coroutine_close")
-        native_threading_method = self._maybe_emit_threading_instance_method(expr)
-        if native_threading_method is not None:
-            return native_threading_method
         builtin_type_call = self._maybe_emit_builtin_type_method(expr)
         if builtin_type_call is not None:
             return builtin_type_call
-        native_inspect_call = self._maybe_emit_native_inspect_call(expr)
-        if native_inspect_call is not None:
-            return native_inspect_call
         # A lexically proven virtual-thread builtin must lower to the native
         # scheduler even when its public Python facade is a compiled sibling.
         # That facade deliberately traps on host-only execution; generic
@@ -1712,15 +1736,6 @@ class MethodCallExpressionLoweringMixin:
         native_threading_call = self._emit_native_threading_call(expr)
         if native_threading_call is not None:
             return native_threading_call
-        native_subprocess_call = self._emit_native_subprocess_call(expr)
-        if native_subprocess_call is not None:
-            return native_subprocess_call
-        native_shutil_call = self._emit_native_shutil_call(expr)
-        if native_shutil_call is not None:
-            return native_shutil_call
-        native_tempfile_call = self._emit_native_tempfile_call(expr)
-        if native_tempfile_call is not None:
-            return native_tempfile_call
         native_shlex_call = self._emit_native_shlex_call(expr)
         if native_shlex_call is not None:
             return native_shlex_call
@@ -1805,6 +1820,9 @@ class MethodCallExpressionLoweringMixin:
                         return result
                 if builtin_module == "builtins" and self._builtin_function_wrapper(attr.name) is not None:
                     return self._emit_slot_call_object(expr, "builtins." + attr.name + ".call")
+                if self._native_export_module_in_program(builtin_module):
+                    # A callable that the module holds as a value: sys.__excepthook__(...).
+                    return self._emit_slot_call_object(expr, builtin_module + "." + attr.name + ".call")
                 return self._emit_cpy_method_call_src(
                     self._emit_cpython_module_value(builtin_module),
                     attr.name,
@@ -2076,6 +2094,9 @@ class MethodCallExpressionLoweringMixin:
                 if from_class is not None
                 else None
             )
+            if parent_info is not None and parent_info.method_kinds.get(attr.name) == "property_getter":
+                # The call applies to what the inherited getter returns.
+                return self._emit_dynamic_super_call(expr, attr.name, from_class, super_args)
             if parent_info is not None:
                 current_method_kind = (
                     getattr(self, "current_method_kind", None) or "instance"
@@ -2493,11 +2514,7 @@ class MethodCallExpressionLoweringMixin:
                     meta_info = self.class_lowering.classes.get(metaclass_name)
                     if meta_info is not None and attr.name in meta_info.methods:
                         info = meta_info
-                        call_receiver = self.builder.load(
-                            class_info.global_var,
-                            name=self._fresh(".meta.cls.recv"),
-                        )
-                        self._note_global_backed_value(call_receiver, class_info.global_var)
+                        call_receiver = self._emit_class_receiver(class_info)
             if info is not None:
                 kind = info.method_kinds.get(attr.name, "instance")
                 if kind == "static":
@@ -2514,11 +2531,7 @@ class MethodCallExpressionLoweringMixin:
                     if call_receiver is not None:
                         cls_ptr = call_receiver
                     else:
-                        cls_ptr = self.builder.load(
-                            class_info.global_var,
-                            name=self._fresh(".cls.recv"),
-                        )
-                        self._note_global_backed_value(cls_ptr, class_info.global_var)
+                        cls_ptr = self._emit_class_receiver(class_info)
                     method_fn = info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
@@ -2601,11 +2614,7 @@ class MethodCallExpressionLoweringMixin:
                                 park_expr=expr,
                             )
                         if kind == "classmethod":
-                            cls_ptr = self.builder.load(
-                                info.global_var,
-                                name=self._fresh(".cls.recv"),
-                            )
-                            self._note_global_backed_value(cls_ptr, info.global_var)
+                            cls_ptr = self._emit_class_receiver(info)
                             return self._emit_direct_method_call(
                                 method_fn,
                                 cls_ptr,
@@ -2686,9 +2695,7 @@ class MethodCallExpressionLoweringMixin:
                             self._gc_release(obj_val)
                         receiver_expr = None
                         bound_info = info if receiver_info is None else receiver_info
-                        obj_val = self.builder.load(
-                            bound_info.global_var, name=self._fresh(".cls.recv")
-                        )
+                        obj_val = self._emit_class_receiver(bound_info)
                     method_fn = info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
@@ -2767,9 +2774,7 @@ class MethodCallExpressionLoweringMixin:
                         self._gc_release(obj_val)
                     receiver_expr = None
                     bound_info = info if receiver_info is None else receiver_info
-                    obj_val = self.builder.load(
-                        bound_info.global_var, name=self._fresh(".cls.recv")
-                    )
+                    obj_val = self._emit_class_receiver(bound_info)
                 method_fn = info.methods[attr.name]
                 return self._emit_direct_method_call(
                     method_fn,
@@ -2930,11 +2935,7 @@ class MethodCallExpressionLoweringMixin:
                         if self._method_receiver_is_owned(attr.obj, obj_val):
                             self._gc_release(obj_val)
                         receiver_expr = None
-                        obj_val = self.builder.load(
-                            candidate_info.global_var,
-                            name=self._fresh(".cls.recv"),
-                        )
-                        self._note_global_backed_value(obj_val, candidate_info.global_var)
+                        obj_val = self._emit_class_receiver(candidate_info)
                     method_fn = candidate_info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,

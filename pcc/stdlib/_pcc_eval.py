@@ -1,656 +1,660 @@
-"""The builtins ``eval`` and ``exec`` of a compiled program.
+"""The builtins ``compile``, ``eval`` and ``exec`` of a compiled program.
 
-A native program holds no bytecode interpreter. Source text that only exists at
-run time is parsed here with pcc's own Python parser and interpreted by walking
-the parser's tree. Compiled extensions can use the same parser and retain
-the analyzed tree across calls to PyEval_EvalCode.
+A native program holds no bytecode interpreter. Source text that only exists
+at run time is parsed here into an ``ast`` tree (:mod:`_ast_parser`), compiled
+into instruction lists (:mod:`_pcc_symbols`, :mod:`_pcc_compile`) and run by
+the small stack machine of this module. A code object keeps its instructions,
+so running it again does not parse again. Compiled extensions reach the same
+code through Py_CompileString and PyEval_EvalCode.
 
 The compile, eval and exec wrappers call ``run_compile``, ``run_eval`` and
-``run_exec`` with the builtins' arguments. ``run_source_file``
-runs a module's source file for a source loader's ``exec_module``. Names resolve as in
+``run_exec`` with the builtins' arguments. ``run_source_file`` runs a module's
+source file for a source loader's ``exec_module``. Names resolve as in
 CPython: the source is module-level code, whose names are looked up in
 ``locals``, then ``globals``, then ``__builtins__``; a function, lambda or
 generator expression in it sees only ``globals`` and its enclosing functions.
 
+For direct calls without explicit namespaces the compiler supplies the module
+dictionary and, in an optimized function, a fresh locals snapshot. A call of
+``eval``, ``exec``, ``locals`` and the like through a value uses the frame of
+the source that makes it. Compiled code has no such frame: an indirect eval
+there can still evaluate closed expressions, but name access and nested scopes
+need the caller's real namespace.
+
+Running code links a record of its frame between those of the compiled
+functions (:mod:`_pcc_frames`), so that ``sys._getframe`` and tracebacks show
+the source's frames and none of this module's. An instruction with a negative
+number is one that a trace function or sys.monitoring waits for (:mod:`_pcc_watch`).
+
 Not supported, each with a NotImplementedError before any of the source runs:
-generator and async functions, type parameters and ``type`` statements. A call
-of ``super`` raises one when it runs. Annotations are accepted and dropped.
-The compiled representation carries source metadata and no bytecode.
-For direct calls without explicit namespaces the compiler supplies the
-module dictionary and, in an optimized function, a fresh locals snapshot.
-An indirect eval without a caller namespace can still evaluate closed
-expressions. Name access and nested scopes need the caller's real namespace.
+template strings, ``compile`` of an ``ast`` tree, the mode "func_type", type
+comments, optimized trees and trees of an older Python. A frame has no
+``f_generator``, the ``gi_frame`` of a generator that waits has only its code
+and first line, and a generator that another one delegates to with ``yield
+from`` has the ``f_back`` of its own caller. The flags that ``compile``,
+``eval`` and ``exec`` inherit are those of a source that calls them, not of
+compiled code.
 """
 
 from __future__ import annotations
 
-import importlib
 import operator
 import os
 import sys
 
-from pcc.frontends.python.py_lex import LexError
-from pcc.frontends.python.py_parse import (
-    ParseError, Parser, _Assert, _Assign, _Attr, _AugAssign, _Await, _BinOp,
-    _Bool, _BoolOp, _Break, _Bytes, _Call, _ClassDef, _Comp, _Compare,
-    _ComplexNum, _Continue, _Del, _Dict, _Expr, _For, _FString,
-    _FStringFormat, _FStringText, _FuncDef, _Global, _If, _Import,
-    _ImportFrom, _Lambda, _List, _Name, _None, _Nonlocal, _Num, _Pass, _Raise,
-    _Return, _Set, _Slice, _Starred, _Str, _Subscript, _Ternary, _Try, _TString,
-    _Tuple, _TypeAlias, _UnaryOp, _While, _With, _Yield,
+import _pcc_frames as _frames
+import _weakref
+from _pcc_compile import UNBOUND as _UNBOUND
+from _pcc_compile import Code as _Code
+from _pcc_compile import compile_tree as _compile_tree
+from _pcc_frames import described as _described
+from pcc.extern import c_obj, c_str, extern
+
+_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
+
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = (
+    "function", "_build_class", "_generate", "_generate_async", "_await", "eval_code", "_handle", "resolve",
+    "_evaluate_arguments", "_add_leaves",
 )
-from pcc.frontends.python.string_escapes import decode_escapes
 
 _FILENAME = "<string>"
+_NATIVE = sys.implementation.name == "pcc"
+
+# Flags of compile().
+_ONLY_AST = 0x400
+_OPTIMIZED_AST = 0x8000
+_FUTURE_FLAGS = 0x1fe0000
+
+_VARARGS = 4
+_VARKEYWORDS = 8
+_GENERATOR = 0x20
+_COROUTINE = 0x80
+_ASYNC_GENERATOR = 0x200
+
+# What the machine answers where it stops before the end of the code.
+_YIELD = object()
+_DELEGATE = object()
+_AWAIT = object()
+_END_HANDLER = object()
+_RERAISE = object()
+_NEW_ERROR = object()
+
+_END = object()
 
 
-# ------------------------------------------------------------------ source
+# ------------------------------------------------------------------ operators
 
 
-def _error_details(text, line, column, filename):
-    """The second argument of a SyntaxError: file, line, 1-based column, text."""
-    lines = text.split("\n")
-    shown = lines[line - 1] if 0 < line <= len(lines) else ""
-    return (filename, line, column, shown, line, column)
+def _binary(kind, left, right):
+    if kind == 0:
+        return left + right
+    if kind == 1:
+        return left - right
+    if kind == 2:
+        return left * right
+    if kind == 3:
+        return left / right
+    if kind == 4:
+        return left // right
+    if kind == 5:
+        return left % right
+    if kind == 6:
+        return left ** right
+    if kind == 7:
+        return left & right
+    if kind == 8:
+        return left | right
+    if kind == 9:
+        return left ^ right
+    if kind == 10:
+        return left << right
+    if kind == 11:
+        return left >> right
+    return left @ right
 
 
-def _syntax_error(message, text, line, column, filename):
-    return SyntaxError(message, _error_details(text, line, column, filename))
-
-
-def _indentation_error(message, text, line, column, filename):
-    return IndentationError(message, _error_details(text, line, column, filename))
-
-
-def _source_text(source, name):
-    if isinstance(source, str):
-        text = source
-    elif isinstance(source, (bytes, bytearray, memoryview)):
-        text = _decode_source(bytes(source))
-    elif name == "compile":
-        raise TypeError("compile() arg 1 must be a string, bytes or AST object")
+def _augmented(kind, value, operand):
+    if kind == 0:
+        value += operand
+    elif kind == 1:
+        value -= operand
+    elif kind == 2:
+        value *= operand
+    elif kind == 3:
+        value /= operand
+    elif kind == 4:
+        value //= operand
+    elif kind == 5:
+        value %= operand
+    elif kind == 6:
+        value **= operand
+    elif kind == 7:
+        value &= operand
+    elif kind == 8:
+        value |= operand
+    elif kind == 9:
+        value ^= operand
+    elif kind == 10:
+        value <<= operand
+    elif kind == 11:
+        value >>= operand
     else:
-        raise TypeError(name + "() arg 1 must be a string, bytes or code object")
-    if "\0" in text:
-        raise SyntaxError("source code string cannot contain null bytes")
-    if "\r" in text:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-    return text
+        value @= operand
+    return value
 
 
-_CLOSERS = {")": "(", "]": "[", "}": "{"}
+def _compare(kind, left, right):
+    if kind == 0:
+        return left < right
+    if kind == 1:
+        return left > right
+    if kind == 2:
+        return left == right
+    if kind == 3:
+        return left != right
+    if kind == 4:
+        return left <= right
+    if kind == 5:
+        return left >= right
+    if kind == 6:
+        return left in right
+    if kind == 7:
+        return left not in right
+    if kind == 8:
+        return left is right
+    return left is not right
 
 
-def _bracket_failure(tokens, text, filename):
-    """The SyntaxError for an unmatched bracket of ``tokens``, or None."""
-    opened = []
-    for token in tokens:
-        if token.kind != "OP":
-            continue
-        if token.text == "(" or token.text == "[" or token.text == "{":
-            opened.append(token)
-        elif token.text in _CLOSERS:
-            if not opened:
-                return _syntax_error(
-                    "unmatched '" + token.text + "'", text, token.line, token.col, filename)
-            opener = opened.pop()
-            if opener.text != _CLOSERS[token.text]:
-                message = ("closing parenthesis '" + token.text + "' does not match "
-                           "opening parenthesis '" + opener.text + "'")
-                if opener.line != token.line:
-                    message += " on line " + str(opener.line)
-                return _syntax_error(message, text, token.line, token.col, filename)
-    if opened:
-        opener = opened[-1]
-        return _syntax_error(
-            "'" + opener.text + "' was never closed", text, opener.line, opener.col, filename)
+def _type_name(value):
+    return type(value).__name__
+
+
+# ------------------------------------------------------------------ frames
+
+
+class _Frame:
+    """One run of a code object."""
+
+    def __init__(self, code, global_names, local_names, builtin_names, fast):
+        self.code = code
+        self.global_names = global_names
+        self.local_names = local_names      # None in a function
+        self.builtin_names = builtin_names
+        self.fast = fast                    # the slots, see _pcc_compile
+        self.stack = []
+        self.pc = 0                         # of the next instruction
+        self.blocks = None                  # (handler, stack height, level)
+        self.handled = None                 # the errors of the active handlers
+        self.value = None                   # what a yield or await gives out
+        self.again = None                   # (error, traceback) of a bare raise
+        # For _pcc_frames.
+        self.record = 0                     # the runtime's, while the frame runs
+        self.is_suspended = False
+        self.view = None                    # what a traceback or a debugger needs
+
+    @property
+    def shown(self):
+        """The frame object; the runtime asks for it by this name."""
+        return _frames.shown(self)
+
+    def traced(self, pc):
+        return _frames.traced(self, pc)
+
+
+# The version of the events that sys.settrace and sys.monitoring ask for: see
+# _pcc_watch. Code that has some of them is of no version.
+_version: int = 0
+
+
+def watched(version: int):
+    global _version
+    _version = version
+
+
+def _step(frame, pc):
+    import _pcc_watch
+
+    return _pcc_watch.step(frame, pc)
+
+
+def _begin(frame, event, error=None):
+    import _pcc_watch
+
+    _pcc_watch.begin(frame, event, error)
+
+
+def _raised(frame, error, is_new):
+    import _pcc_watch
+
+    _pcc_watch.raised(frame, error, is_new)
+    if not frame.code._guarded:
+        _pcc_watch.unwound(frame, error)
+
+
+def _left_handler(frame, error):
+    import _pcc_watch
+
+    _pcc_watch.left(frame, error)
+
+
+def _handled(frame, error, target):
+    import _pcc_watch
+
+    _pcc_watch.handled(frame, error, target)
+
+
+def _unwound(frame, error):
+    if frame.code._version != _version:
+        import _pcc_watch
+
+        _pcc_watch.unwound(frame, error)
+
+
+def _delegated(frame, is_await):
+    """What a frame with events waits for instead of ``frame.value``."""
+    import _pcc_watch
+
+    value = frame.value
+    if not hasattr(value, "send"):
+        if not hasattr(type(value), "__await__" if is_await else "__iter__"):
+            return value        # an error, soon
+        value = type(value).__await__(value) if is_await else iter(value)
+    value = _pcc_watch.delegated(frame, value)
+    return _Iterated(value) if is_await else value
+
+
+def _run(frame: _Frame, level):
+    """Run ``frame`` until it returns or yields. ``level`` counts the handlers
+    around: each runs inside a real ``except`` clause, so that sys.exc_info(),
+    a bare ``raise`` and ``__context__`` are those of the handled error."""
+    handled = frame.handled
+    while True:
+        try:
+            if len(handled) <= level:
+                return _execute(frame)
+            result = _handle(frame, handled[level], level + 1)
+            if result is _END_HANDLER:
+                del handled[level:]
+            elif result is not _NEW_ERROR:
+                return result
+        except BaseException as error:
+            if not _unwind(frame, level, error):
+                del handled[level:]
+                if not level:
+                    _unwound(frame, error)
+                raise
+
+
+def _linked(active, error):
+    """The error in the context chain of ``active`` that has ``error`` for its
+    context, or None. Raising ``error`` would cut the chain there."""
+    slow = active
+    moves = False
+    while active is not None:
+        context = active.__context__
+        if context is error:
+            return active
+        active = context
+        if active is slow:
+            return None             # the chain is a circle
+        if moves:
+            slow = slow.__context__
+        moves = not moves
     return None
 
 
-def _lexer_failure(message, text, filename):
-    # The lexer's messages start with "<file>:<line>:".
-    line = 1
-    fields = message.split(":")
-    if len(fields) > 1 and fields[1].isdigit():
-        line = int(fields[1])
-    if "inconsistent indentation" in message:
-        return _indentation_error(
-            "unindent does not match any outer indentation level", text, line, 1, filename)
-    if "unterminated triple-quoted" in message:
-        return _syntax_error("unterminated triple-quoted string literal (detected at line "
-                             + str(line) + ")", text, line, 1, filename)
-    if "unterminated string" in message:
-        return _syntax_error("unterminated string literal (detected at line "
-                             + str(line) + ")", text, line, 1, filename)
-    return _syntax_error("invalid syntax", text, line, 1, filename)
+def _before(error):
+    """What raising ``error`` changes, for ``_after``. Entering a handler
+    changes neither the error nor any chain."""
+    active = sys.exception()
+    link = None if active is None or active is error else _linked(active, error)
+    # Natively the functions of this module are in no traceback.
+    return error.__context__, None if _NATIVE else error.__traceback__, link
 
 
-def _parser_failure(message, parser, text, filename):
-    failure = _bracket_failure(parser.tokens, text, filename)
-    if failure is not None:
-        return failure
-    if parser.refusal is not None:
-        refused, line, column = parser.refusal
-        return _syntax_error(refused, text, line, column + 1, filename)
-    token = parser._peek()
-    if token.kind == "INDENT":
-        return _indentation_error("unexpected indent", text, token.line, token.col, filename)
-    if "expected INDENT" in message:
-        return _indentation_error(
-            "expected an indented block", text, token.line, token.col, filename)
-    return _syntax_error("invalid syntax", text, token.line, token.col, filename)
+def _after(error, saved):
+    context, traceback, link = saved
+    if link is not None:
+        link.__context__ = error
+    error.__context__ = context
+    if not _NATIVE:
+        error.__traceback__ = traceback
 
 
-def _expression_tree(parser, text, filename):
-    """The expression list that is all of ``text``."""
-    parser._skip_newlines()
-    first = parser._peek()
-    if first.kind == "EOF":
-        raise _syntax_error("invalid syntax", text, 0, 0, filename)
-    item = parser._parse_list_item()
-    token = parser._peek()
-    if token.kind == "OP" and token.text == ",":
-        items = [item]
-        while parser._accept("OP", ",") is not None:
-            token = parser._peek()
-            if token.kind == "NEWLINE" or token.kind == "EOF":
-                break
-            items.append(parser._parse_list_item())
-        item = _Tuple(elems=items, line=first.line)
-    elif type(item) is _Starred or first.text == "yield" or (
-            type(item) is _Assign and first.kind == "NAME"):
-        raise _syntax_error("invalid syntax", text, first.line, first.col, filename)
-    parser._skip_newlines()
-    token = parser._peek()
-    if token.kind != "EOF":
-        failure = _bracket_failure(parser.tokens, text, filename)
-        if failure is None:
-            failure = _syntax_error("invalid syntax", text, token.line, token.col, filename)
-        raise failure
-    return item
-
-
-def _parsed(text, expression, filename=_FILENAME):
-    parser = None
-    failure = None
+def _handle(frame: _Frame, error, level):
+    saved = _before(error)
     try:
-        parser = Parser(text, _FILENAME)
-        if expression:
-            return _expression_tree(parser, text, filename)
-        return parser.parse_module().body
-    except (ParseError, LexError) as error:
-        if parser is None:
-            failure = _lexer_failure(str(error), text, filename)
-        else:
-            failure = _parser_failure(str(error), parser, text, filename)
-    raise failure
+        raise error
+    except BaseException:
+        _after(error, saved)
+        result = _run(frame, level)
+        if result is _RERAISE:
+            raise
+        return result
 
 
-# ---------------------------------------------------------------- analysis
+def _delegate_inside(frame):
+    """``yield from`` in a handler, whose error the other generator sees."""
+    error = frame.handled[-1]
+    saved = _before(error)
+    try:
+        raise error
+    except BaseException:
+        _after(error, saved)
+        return (yield from frame.value)
 
 
-class _Names:
-    """The names of one block: the module-level source, a function or lambda, a
-    class body or a comprehension."""
-
-    def __init__(self, kind, owner):
-        self.kind = kind
-        self.owner = owner  # the _Names of the enclosing block
-        self.bound = set()
-        self.used = set()
-        self.globals = set()
-        self.nonlocals = set()
-        self.parameters = set()
-        self.qualname = ""
-        # The class whose body this block is in: it mangles private names.
-        self.class_name = "" if owner is None else owner.class_name
-        self.loops = 0
-        self.local_names = None
-
-    def locals(self):
-        """The names a call of this function binds. Complete, and so only
-        asked for, once the whole source is analysed."""
-        if self.local_names is None:
-            self.local_names = self.bound - self.globals - self.nonlocals
-        return self.local_names
+async def _await_inside(frame):
+    error = frame.handled[-1]
+    saved = _before(error)
+    try:
+        raise error
+    except BaseException:
+        _after(error, saved)
+        return await frame.value
 
 
-def _mangled(class_name, name):
-    """``name`` in the body of a class (Language Reference 6.2.1)."""
-    if not class_name or not name.startswith("__") or name.endswith("__"):
-        return name
-    owner = class_name.lstrip("_")
-    if not owner or "." in name:
-        return name
-    return "_" + owner + name
+def _unwind(frame: _Frame, level, error):
+    """Go to the handler for ``error`` that was set up at ``level``."""
+    if frame.code._version != _version and len(frame.handled) > level:
+        _left_handler(frame, error)
+    blocks = frame.blocks
+    while blocks and blocks[-1][2] > level:
+        blocks.pop()
+    if not blocks or blocks[-1][2] < level:
+        return False
+    if frame.again is not None:
+        if not _NATIVE and frame.again[0] is error:
+            # A bare raise leaves the traceback alone.
+            error.__traceback__ = frame.again[1]
+        frame.again = None
+    target, height, _ = blocks.pop()
+    del frame.stack[height:]
+    frame.stack.append(error)
+    if frame.code._version != _version:
+        _handled(frame, error, target)
+    frame.pc = target
+    frame.handled[level:] = [error]
+    return True
 
 
-class _Analysis:
-    """Checks a parsed tree and collects its blocks before any of it runs.
+def _caught(frame, error, is_thrown):
+    """Go to the handler for an error that a generator is resumed with.
+    ``is_thrown`` is false for one that an awaited object raised."""
+    frame.is_suspended = False
+    if frame.code._version != _version and (is_thrown or _frames.view(frame).is_thrown):
+        _begin(frame, 14, error)
+    _frames.trace(error, frame)
+    if frame.code._version != _version:
+        _raised(frame, error, True)
+    if frame.blocks is None:
+        return False
+    if is_thrown and frame.handled:
+        active = frame.handled[-1]
+        if active is not error:
+            link = _linked(active, error)
+            if link is not None:
+                link.__context__ = None
+            error.__context__ = active
+    level = len(frame.handled)
+    while level >= 0:
+        if _unwind(frame, level, error):
+            return True
+        level -= 1
+    _unwound(frame, error)
+    return False
 
-    Private names are mangled in the tree. ``blocks`` and ``constants`` are
-    keyed by the ``id`` of a node, so the tree must outlive them.
-    """
 
-    def __init__(self, text, filename=_FILENAME):
-        self.filename = filename
-        self.text = text
-        self.blocks = {}
-        self.constants = {}
-        self.unresolved = []
-        self.has_dispatch = False
+def _start(frame: _Frame):
+    code: _Code = frame.code
+    _frames.enter(frame)
+    try:
+        if code._version != _version:
+            _begin(frame, 0)
+        if not code._guarded:
+            return _execute(frame)
+        frame.blocks = []
+        frame.handled = []
+        return _run(frame, 0)
+    finally:
+        _frames.leave(frame)
 
-    def fail(self, node, message):
-        line = getattr(node, "line", 1)
-        column = getattr(node, "col", 0) + 1
-        raise _syntax_error(message, self.text, line, column, self.filename)
 
-    def unsupported(self, what):
-        raise NotImplementedError(
-            "eval() and exec() do not support " + what + " yet")
-
-    # ------------------------------------------------------- statements
-
-    def block(self, body, names):
-        for statement in body:
-            self.statement(statement, names)
-
-    def statement(self, node, names):
-        kind = type(node)
-        if kind is _Expr:
-            self.expression(node.expr, names)
-        elif kind is _Assign:
-            self.assignment(node, names)
-        elif kind is _AugAssign:
-            self.target(node.target, names)
-            self.expression(node.value, names)
-        elif kind is _If:
-            self.expression(node.cond, names)
-            self.block(node.body, names)
-            self.block(node.else_body, names)
-        elif kind is _For:
-            if node.is_async:
-                self.unsupported("async code")
-            self.expression(node.iter, names)
-            self.target(node.target, names)
-            self.loop(node.body, names)
-            self.block(node.else_body, names)
-        elif kind is _While:
-            self.expression(node.cond, names)
-            self.loop(node.body, names)
-            self.block(node.else_body, names)
-        elif kind is _Return:
-            if names.kind != "function":
-                self.fail(node, "'return' outside function")
-            self.expression(node.value, names)
-        elif kind is _FuncDef:
-            self.function(node, names)
-        elif kind is _ClassDef:
-            self.class_body(node, names)
-        elif kind is _Import or kind is _ImportFrom:
-            if node.is_lazy:
-                self.unsupported("lazy imports")
-            self.imports(node, names)
-        elif kind is _Try:
-            self.try_statement(node, names)
-        elif kind is _With:
-            if node.is_async:
-                self.unsupported("async code")
-            for index in range(len(node.items)):
-                context, alias = node.items[index]
-                self.expression(context, names)
-                if type(alias) is _Attr:
-                    self.target(alias, names)
-                elif alias is not None:
-                    alias = _mangled(names.class_name, alias)
-                    node.items[index] = (context, alias)
-                    names.bound.add(alias)
-            self.block(node.body, names)
-        elif kind is _Raise:
-            self.expression(node.exc, names)
-            self.expression(node.cause, names)
-        elif kind is _Assert:
-            self.expression(node.test, names)
-            self.expression(node.msg, names)
-        elif kind is _Del:
-            for target in node.targets:
-                self.target(target, names)
-        elif kind is _Break:
-            if names.loops == 0:
-                self.fail(node, "'break' outside loop")
-        elif kind is _Continue:
-            if names.loops == 0:
-                self.fail(node, "'continue' not properly in loop")
-        elif kind is _Global or kind is _Nonlocal:
-            self.declaration(node, names)
-        elif kind is _TypeAlias:
-            self.unsupported("type statements")
-        elif kind is not _Pass:
-            self.unsupported("the statement " + kind.__name__)
-
-    def loop(self, body, names):
-        names.loops += 1
-        self.block(body, names)
-        names.loops -= 1
-
-    def try_statement(self, node, names):
-        self.block(node.body, names)
-        for index in range(len(node.handlers)):
-            exception_type, alias, body = node.handlers[index]
-            self.expression(exception_type, names)
-            if alias is not None:
-                alias = _mangled(names.class_name, alias)
-                node.handlers[index] = (exception_type, alias, body)
-                names.bound.add(alias)
-            self.block(body, names)
-        self.block(node.else_body, names)
-        self.block(node.finally_body, names)
-
-    def assignment(self, node, names):
-        if node.annotation is not None:
-            self.target(node.target, names)
-            if node.has_value:
-                self.expression(node.value, names)
-            return
-        parts = _assignment_parts(node)
-        self.expression(parts[-1], names)
-        for target in parts[:-1]:
-            self.target(target, names)
-
-    def target(self, node, names):
-        """Record the names a target binds. The parser refused every other
-        kind of expression."""
-        kind = type(node)
-        if kind is _Name:
-            node.ident = _mangled(names.class_name, node.ident)
-            names.bound.add(node.ident)
-        elif kind is _Attr:
-            self.expression(node.obj, names)
-            node.name = _mangled(names.class_name, node.name)
-        elif kind is _Subscript:
-            self.expression(node.obj, names)
-            self.expression(node.idx, names)
-        elif kind is _Starred:
-            self.target(node.value, names)
-        else:
-            for item in node.elems:
-                self.target(item, names)
-
-    def declaration(self, node, names):
-        is_global = type(node) is _Global
-        word = "global" if is_global else "nonlocal"
-        if not is_global and names.kind == "module":
-            self.fail(node, "nonlocal declaration not allowed at module level")
-        for index in range(len(node.names)):
-            name = _mangled(names.class_name, node.names[index])
-            if name in names.parameters:
-                self.fail(node, "name '" + name + "' is parameter and " + word)
-            if name in names.used:
-                self.fail(node, "name '" + name + "' is used prior to " + word
-                          + " declaration")
-            if name in names.bound:
-                self.fail(node, "name '" + name + "' is assigned to before " + word
-                          + " declaration")
-            if is_global:
-                names.globals.add(name)
+def _execute(frame: _Frame):
+    """Run instructions up to a return, a yield, the end of a handler or an
+    error. The numbers are those of the names in _pcc_compile. An operation
+    that ends a statement leaves no object in the variables of this function,
+    which would keep it alive."""
+    code: _Code = frame.code
+    ops: list[int] = code._ops
+    args: list[int] = code._args
+    consts: list = code._consts
+    names: list = code._names
+    fast: list = frame.fast
+    stack: list = frame.stack
+    global_names: dict = frame.global_names
+    local_names = frame.local_names
+    plain_globals: bool = type(global_names) is dict
+    plain_locals: bool = type(local_names) is dict
+    pc: int = frame.pc
+    try:
+        while True:
+            op: int = ops[pc]
+            if op < 0:
+                op = _step(frame, pc)
+                if op == 0:
+                    pc = frame.view.next
+                    continue
+                pc = frame.pc - 1
+            arg: int = args[pc]
+            pc += 1
+            frame.pc = pc
+            if op == 1:  # LOAD_FAST
+                value = fast[arg]
+                if value is _UNBOUND:
+                    raise _unbound_local(code._slot_names[arg])
+                stack.append(value)
+            elif op == 2:  # LOAD_CONST
+                stack.append(consts[arg])
+            elif op == 3:  # LOAD_GLOBAL
+                value = global_names.get(names[arg], _END) if plain_globals else _END
+                if value is _END or type(value) is _LazyImport:
+                    value = _global(frame, names[arg])
+                stack.append(value)
+            elif op == 4:  # LOAD_NAME
+                if plain_locals:
+                    value = local_names.get(names[arg], _END)
+                else:
+                    value = _mapped(local_names, names[arg])
+                if value is _END or type(value) is _LazyImport:
+                    value = _global(frame, names[arg], True)
+                stack.append(value)
+            elif op == 5:  # STORE_FAST
+                value = None
+                fast[arg] = stack.pop()
+            elif op == 6:  # STORE_NAME
+                value = None
+                local_names[names[arg]] = stack.pop()
+            elif op == 7:  # LOAD_ATTR
+                stack[-1] = getattr(stack[-1], names[arg])
+            elif op == 8:  # CALL
+                if arg == 1:
+                    value = stack.pop()
+                    stack[-1] = stack[-1](value)
+                elif arg == 0:
+                    stack[-1] = stack[-1]()
+                elif arg == 2:
+                    value = stack.pop()
+                    first = stack.pop()
+                    stack[-1] = stack[-1](first, value)
+                    first = None
+                else:
+                    values = stack[-arg:]
+                    del stack[-arg:]
+                    stack[-1] = stack[-1](*values)
+                    values = None
+            elif op == 9:  # BINARY
+                value = stack.pop()
+                stack[-1] = _binary(arg, stack[-1], value)
+            elif op == 10:  # COMPARE
+                value = stack.pop()
+                stack[-1] = _compare(arg, stack[-1], value)
+            elif op == 11:  # JUMP_IF_FALSE
+                if not stack.pop():
+                    pc = arg
+            elif op == 12:  # JUMP_IF_TRUE
+                if stack.pop():
+                    pc = arg
+            elif op == 13:  # JUMP
+                pc = arg
+            elif op == 14:  # FOR_ITER
+                value = next(stack[-1], _END)
+                if value is _END:
+                    stack.pop()
+                    pc = arg
+                else:
+                    stack.append(value)
+            elif op == 15:  # GET_ITER
+                stack[-1] = iter(stack[-1])
+            elif op == 16:  # POP
+                value = None
+                stack.pop()
+            elif op == 17:  # SUBSCRIPT
+                value = stack.pop()
+                stack[-1] = stack[-1][value]
+            elif op == 18:  # RETURN
+                return stack.pop()
+            elif op == 19:  # LOAD_DEREF
+                value = fast[arg][0]
+                if value is _UNBOUND:
+                    raise _unbound_cell(code, arg)
+                stack.append(value)
+            elif op == 20:  # STORE_DEREF
+                value = None
+                fast[arg][0] = stack.pop()
+            elif op == 21:  # STORE_ATTR
+                value = stack.pop()
+                setattr(value, names[arg], stack.pop())
+                value = None
+            elif op == 22:  # STORE_SUBSCRIPT
+                key = stack.pop()
+                value = stack.pop()
+                value[key] = stack.pop()
+                value = key = None
+            elif op == 23:  # IN_PLACE
+                value = stack.pop()
+                stack.append(_augmented(arg, stack.pop(), value))
+            elif op == 24:  # BUILD_TUPLE
+                if arg < 0:
+                    stack[-1] = tuple(stack[-1])
+                elif arg == 0:
+                    stack.append(())
+                else:
+                    values = stack[-arg:]
+                    del stack[-arg:]
+                    stack.append(tuple(values))
+                    values = None
+            elif op == 25:  # BUILD_LIST
+                if arg == 0:
+                    stack.append([])
+                else:
+                    values = stack[-arg:]
+                    del stack[-arg:]
+                    stack.append(values)
+                    values = None
+            elif op == 26:  # CALL_KEYWORDS
+                count, keywords = code._data[arg]
+                named = {}
+                values = stack[-len(keywords):]
+                del stack[-len(keywords):]
+                for index in range(len(keywords)):
+                    named[keywords[index]] = values[index]
+                values = []
+                if count:
+                    values = stack[-count:]
+                    del stack[-count:]
+                stack[-1] = stack[-1](*values, **named)
+                values = named = None
+            elif op == 27:  # DUP
+                if arg:
+                    stack.append(stack[-2])
+                    stack.append(stack[-2])
+                else:
+                    stack.append(stack[-1])
+            elif op == 28:  # UNPACK
+                value = stack.pop()
+                values = _unpacked(value, arg)
+                values.reverse()
+                stack.extend(values)
+                values = None
+            elif op == 29:  # SWAP
+                value = stack[-1]
+                stack[-1] = stack[-2]
+                stack[-2] = value
+            elif op == 30:  # ROT_THREE
+                stack.insert(len(stack) - 3, stack.pop())
+            elif op == 31:  # FALSE_OR_POP
+                if stack[-1]:
+                    stack.pop()
+                else:
+                    pc = arg
+            elif op == 32:  # TRUE_OR_POP
+                if stack[-1]:
+                    pc = arg
+                else:
+                    stack.pop()
+            elif op == 33:  # LIST_APPEND
+                value = stack.pop()
+                stack[-1 - arg].append(value)
+            elif op == 34:  # SETUP
+                frame.blocks.append((arg, len(stack), len(frame.handled)))
+            elif op == 35:  # POP_BLOCK
+                frame.blocks.pop()
+            elif op == 36 or op == 37 or op == 38:  # YIELD, AWAIT, DELEGATE
+                frame.value = stack.pop()
+                frame.is_suspended = True
+                return _YIELD if op == 36 else _AWAIT if op == 37 else _DELEGATE
+            elif op == 39:  # RERAISE
+                return _RERAISE
+            elif op == 40:  # END_HANDLER
+                return _END_HANDLER
+            elif op == 41:  # CALL_FRAME
+                values = []
+                if arg:
+                    values = stack[-arg:]
+                    del stack[-arg:]
+                stack[-1] = _call_in_frame(frame, stack[-1], values)
+                values = None
+            elif op == 42:  # JUMP_IF_NONE
+                if stack.pop() is None:
+                    pc = arg
+            elif op == 43:  # END_ASYNC_FOR
+                if not isinstance(stack[-1], StopAsyncIteration):
+                    return _RERAISE
+                del stack[-2:]
+                return _END_HANDLER
+            elif op == 44:  # SETUP_WITH
+                frame.blocks.append((arg, len(stack) - 1, len(frame.handled)))
+            elif op == 45:  # NOP
+                pass
             else:
-                names.nonlocals.add(name)
-                self.unresolved.append((node, names, name))
-
-    def imports(self, node, names):
-        if type(node) is _Import:
-            for module_name, alias in node.names:
-                bound = alias if alias is not None else module_name.split(".")[0]
-                names.bound.add(_mangled(names.class_name, bound))
-            return
-        for name, alias in node.names:
-            if name != "*":
-                names.bound.add(_mangled(names.class_name, alias or name))
-            elif names.kind != "module":
-                self.fail(node, "import * only allowed at module level")
-
-    def qualified(self, names, name):
-        if names.kind == "comprehension":
-            names = names.owner
-        if names.kind == "module" or name in names.globals:
-            return name
-        if names.kind == "class":
-            return names.qualname + "." + name
-        return names.qualname + ".<locals>." + name
-
-    def function(self, node, names):
-        if node.is_async:
-            self.unsupported("async code")
-        if node.type_params:
-            self.unsupported("type parameters")
-        for decorator in node.decorators or ():
-            self.expression(decorator, names)
-        inner = self.parameters(node, names, node.name)
-        node.name = _mangled(names.class_name, node.name)
-        names.bound.add(node.name)
-        self.block(node.body, inner)
-
-    def parameters(self, node, names, name):
-        """The block of function or lambda ``node``, with its parameters."""
-        inner = _Names("function", names)
-        inner.qualname = self.qualified(names, name)
-        self.blocks[id(node)] = inner
-        for index in range(len(node.params)):
-            kind, parameter, annotation, default = node.params[index]
-            self.expression(default, names)
-            if not parameter:
-                continue
-            parameter = _mangled(inner.class_name, parameter)
-            node.params[index] = (kind, parameter, annotation, default)
-            if parameter in inner.parameters:
-                self.fail(node, "duplicate parameter '" + parameter
-                          + "' in function definition")
-            inner.parameters.add(parameter)
-            inner.bound.add(parameter)
-        return inner
-
-    def class_body(self, node, names):
-        if node.type_params:
-            self.unsupported("type parameters")
-        for decorator in node.decorators or ():
-            self.expression(decorator, names)
-        self.arguments(node.bases, names)
-        inner = _Names("class", names)
-        inner.class_name = node.name
-        inner.qualname = self.qualified(names, node.name)
-        self.blocks[id(node)] = inner
-        node.name = _mangled(names.class_name, node.name)
-        names.bound.add(node.name)
-        self.block(node.body, inner)
-
-    def finish(self):
-        """Check the nonlocal names, now that every block is complete."""
-        for node, names, name in self.unresolved:
-            outer = names.owner
-            while outer is not None:
-                if outer.kind == "function" and name in outer.locals():
-                    break
-                outer = outer.owner
-            if outer is None:
-                self.fail(node, "no binding for nonlocal '" + name + "' found")
-
-    # ------------------------------------------------------ expressions
-
-    def expression(self, node, names):
-        if node is None:
-            return
-        kind = type(node)
-        if kind is _Name:
-            node.ident = _mangled(names.class_name, node.ident)
-            names.used.add(node.ident)
-        elif kind is _Str or kind is _Bytes or kind is _Num or kind is _ComplexNum:
-            self.constants[id(node)] = self.constant(node)
-        elif kind is _Attr:
-            self.has_dispatch = True
-            self.expression(node.obj, names)
-            node.name = _mangled(names.class_name, node.name)
-        elif kind is _Call:
-            self.has_dispatch = True
-            self.expression(node.func, names)
-            self.arguments(node.args, names)
-        elif kind is _BinOp or kind is _Compare:
-            self.expression(node.lhs, names)
-            self.expression(node.rhs, names)
-        elif kind is _BoolOp:
-            previous = None
-            for value in node.values:
-                if previous is not None and _continues_chain(previous, value):
-                    self.expression(value.rhs, names)
-                else:
-                    self.expression(value, names)
-                previous = value
-        elif kind is _UnaryOp:
-            self.expression(node.operand, names)
-        elif kind is _Subscript:
-            self.expression(node.obj, names)
-            self.expression(node.idx, names)
-        elif kind is _Slice:
-            self.expression(node.lo, names)
-            self.expression(node.hi, names)
-            self.expression(node.step, names)
-        elif kind is _Tuple or kind is _List or kind is _Set:
-            for item in node.elems:
-                if type(item) is _Starred:
-                    self.expression(item.value, names)
-                else:
-                    self.expression(item, names)
-        elif kind is _Dict:
-            for index in range(len(node.keys)):
-                self.expression(node.keys[index], names)
-                self.expression(node.values[index], names)
-        elif kind is _Ternary:
-            self.expression(node.cond, names)
-            self.expression(node.then_expr, names)
-            self.expression(node.else_expr, names)
-        elif kind is _TString:
-            self.unsupported("template strings")
-        elif kind is _FString:
-            for part in node.parts:
-                if type(part) is _FStringText:
-                    self.constants[id(part)] = (
-                        part.text if part.is_raw else decode_escapes(part.text))
-                else:
-                    self.expression(part, names)
-        elif kind is _FStringFormat:
-            self.formatted_field(node, names)
-        elif kind is _Lambda:
-            inner = self.parameters(node, names, "<lambda>")
-            self.expression(node.body, inner)
-        elif kind is _Comp:
-            self.comprehension(node, names)
-        elif kind is _Assign:
-            self.named_expression(node, names)
-        elif kind is _Starred:
-            self.fail(node, "can't use starred expression here")
-        elif kind is _Yield:
-            if names.kind != "function":
-                self.fail(node, "'yield' outside function")
-            self.unsupported("generator functions")
-        elif kind is _Await:
-            if names.kind != "function":
-                self.fail(node, "'await' outside function")
-            self.unsupported("async code")
-        elif kind is not _None and kind is not _Bool:
-            self.unsupported("the expression " + kind.__name__)
-
-    def constant(self, node):
-        kind = type(node)
-        if kind is _Num:
-            text = node.text
-            if not node.is_int:
-                return float(text)
-            if len(text) > 1 and text[0] == "0" and text.isdigit():
-                if text.strip("0"):
-                    self.fail(node, "leading zeros in decimal integer literals are "
-                              "not permitted; use an 0o prefix for octal integers")
-                return 0
-            return int(text, 0)
-        if kind is _ComplexNum:
-            return complex(0.0, float(node.text))
-        pieces = []
-        for body, is_raw in node.parts:
-            pieces.append(body if is_raw else decode_escapes(body, kind is _Bytes))
-        text = "".join(pieces)
-        if kind is _Bytes:
-            return text.encode("latin-1")
-        return text
-
-    def named_expression(self, node, names):
-        self.expression(node.value, names)
-        target = node.target
-        target.ident = _mangled(names.class_name, target.ident)
-        owner = names
-        while owner.kind == "comprehension":
-            if target.ident in owner.bound:
-                self.fail(node, "assignment expression cannot rebind comprehension "
-                          "iteration variable '" + target.ident + "'")
-            owner = owner.owner
-        if owner is not names and owner.kind == "class":
-            self.fail(node, "assignment expression within a comprehension cannot be "
-                      "used in a class body")
-        owner.bound.add(target.ident)
-        if owner is not names and owner.kind == "module":
-            # The compiler makes such a name global in the whole block.
-            owner.globals.add(target.ident)
-
-    def arguments(self, arguments, names):
-        for argument in arguments:
-            if type(argument) is tuple:
-                self.expression(argument[2], names)
-            elif type(argument) is _Starred:
-                self.expression(argument.value, names)
-            else:
-                self.expression(argument, names)
-
-    def comprehension(self, node, names):
-        inner = _Names("comprehension", names)
-        self.blocks[id(node)] = inner
-        for index in range(len(node.generators)):
-            target, iterable, conditions = node.generators[index]
-            self.expression(iterable, names if index == 0 else inner)
-            self.target(target, inner)
-            for condition in conditions:
-                self.expression(condition, inner)
-        if node.kind == "dict":
-            self.expression(node.elt[0], inner)
-            self.expression(node.elt[1], inner)
-        else:
-            self.expression(node.elt, inner)
-        for name in inner.used:
-            if name not in inner.bound:
-                names.used.add(name)
-
-    def formatted_field(self, node, names):
-        self.expression(node.expr, names)
-        if type(node.spec) is _FString:
-            self.expression(node.spec, names)
+                value = _OPERATIONS[op - 50](frame, stack, arg)
+                if value is not None:
+                    return value
+    except BaseException as error:
+        if frame.again is None:
+            _frames.trace(error, frame)
+        if code._version != _version:
+            _raised(frame, error, frame.again is None)
+        raise
 
 
-def _assignment_parts(node):
-    """The targets and then the value of ``a = b = value``, in source order."""
-    if type(node) is not _Assign or node.annotation is not None:
-        return [node]
-    return _assignment_parts(node.target) + _assignment_parts(node.value)
-
-
-def _continues_chain(previous, value):
-    """Whether two ``and`` operands are neighbours in one comparison chain. The
-    parser gives ``a < b < c`` as ``a < b and b < c`` with one node for ``b``,
-    which is evaluated once."""
-    return (type(previous) is _Compare and type(value) is _Compare
-            and value.lhs is previous.rhs)
-
-
-# ------------------------------------------------------------------ scopes
+# ------------------------------------------------------------------ names
 
 
 def _not_defined(name):
-    return NameError("name '" + name + "' is not defined")
+    return NameError("name '" + name + "' is not defined", name=name)
 
 
 def _unbound_local(name):
@@ -658,292 +662,293 @@ def _unbound_local(name):
                              + "' where it is not associated with a value")
 
 
-def _unbound_free(name):
+def _unbound_cell(code, slot):
+    name = code._slot_names[slot]
+    if slot < code._size - len(code._freevars):
+        return _unbound_local(name)
     return NameError("cannot access free variable '" + name
                      + "' where it is not associated with a value in enclosing scope")
 
 
-class _ModuleScope:
-    """Module-level code over the dictionaries given to eval or exec."""
-
-    kind = "module"
-
-    def __init__(self, names, global_names, local_names):
-        self.names = names
-        self.global_names = global_names
-        self.local_names = local_names
-        self.module = self
-        self.parent = None
-
-    def load(self, name):
-        if self.local_names is not self.global_names and name not in self.names.globals:
-            try:
-                return self.local_names[name]
-            except KeyError:
-                pass
-        return self.load_global(name)
-
-    def load_free(self, name):
-        """``name`` as a function or class defined in this block sees it."""
-        return self.load_global(name)
-
-    def load_global(self, name):
-        try:
-            return self.global_names[name]
-        except KeyError:
-            pass
-        builtins = self.global_names.get("__builtins__", _BUILTINS)
-        if isinstance(builtins, dict):
-            try:
-                return builtins[name]
-            except KeyError:
-                pass
-        elif builtins is not None and hasattr(builtins, name):
-            return getattr(builtins, name)
-        raise _not_defined(name)
-
-    def store(self, name, value):
-        if name in self.names.globals:
-            self.global_names[name] = value
-        else:
-            self.local_names[name] = value
-
-    def store_global(self, name, value):
-        self.global_names[name] = value
-
-    def delete(self, name):
-        if name in self.names.globals:
-            self.delete_global(name)
-            return
-        try:
-            del self.local_names[name]
-        except KeyError:
-            raise _not_defined(name) from None
-
-    def delete_global(self, name):
-        try:
-            del self.global_names[name]
-        except KeyError:
-            raise _not_defined(name) from None
-
-    def snapshot(self):
-        return self.local_names
+def _mapped(mapping, name):
+    try:
+        return mapping[name]
+    except KeyError:
+        return _END
 
 
-class _FunctionScope:
-    """One call of an interpreted function or lambda."""
-
-    kind = "function"
-
-    def __init__(self, names, parent):
-        self.names = names
-        self.parent = parent
-        self.module = parent.module
-        self.values = {}
-        self.local_names = names.locals()
-
-    def load(self, name):
-        if name in self.local_names:
-            if name in self.values:
-                return self.values[name]
-            raise _unbound_local(name)
-        if name in self.names.globals:
-            return self.module.load_global(name)
-        return self.parent.load_free(name)
-
-    def load_free(self, name):
-        if name in self.local_names:
-            if name in self.values:
-                return self.values[name]
-            raise _unbound_free(name)
-        if name in self.names.globals:
-            return self.module.load_global(name)
-        return self.parent.load_free(name)
-
-    def binder(self, name):
-        """The enclosing function scope that binds ``name``, or None."""
-        scope = self.parent
-        while scope is not None:
-            if scope.kind == "function" and name in scope.local_names:
-                return scope
-            scope = scope.parent
-        return None
-
-    def store(self, name, value):
-        if name in self.names.globals:
-            self.module.store_global(name, value)
-        elif name in self.names.nonlocals:
-            self.binder(name).values[name] = value
-        else:
-            self.values[name] = value
-
-    def delete(self, name):
-        if name in self.names.globals:
-            self.module.delete_global(name)
-        elif name in self.names.nonlocals:
-            values = self.binder(name).values
-            if name not in values:
-                raise _unbound_free(name)
-            del values[name]
-        elif name in self.values:
-            del self.values[name]
-        else:
-            raise _unbound_local(name)
-
-    def snapshot(self):
-        out = {}
-        for name in self.values:
-            out[name] = self.values[name]
-        for name in self.names.used:
-            if name in self.local_names or name in self.names.globals:
-                continue
-            scope = self.binder(name)
-            if scope is not None and name in scope.values:
-                out[name] = scope.values[name]
-        return out
+def _direct(names, name):
+    """An item of a globals mapping without the methods of a dict subclass."""
+    if isinstance(names, dict):
+        return dict.get(names, name, _END)
+    return _mapped(names, name)
 
 
-class _ClassScope:
-    """The namespace that a class body fills."""
-
-    kind = "class"
-
-    def __init__(self, names, parent, namespace):
-        self.names = names
-        self.parent = parent
-        self.module = parent.module
-        self.namespace = namespace
-        # The class, once it exists: __class__ in its methods.
-        self.created = None
-
-    def load(self, name):
-        if name in self.names.globals:
-            return self.module.load_global(name)
-        if name not in self.names.nonlocals:
-            try:
-                return self.namespace[name]
-            except KeyError:
-                pass
-        return self.parent.load_free(name)
-
-    def load_free(self, name):
-        if name == "__class__" and self.created is not None:
-            return self.created
-        return self.parent.load_free(name)
-
-    def store(self, name, value):
-        if name in self.names.globals:
-            self.module.store_global(name, value)
-        else:
-            self.namespace[name] = value
-
-    def delete(self, name):
-        if name in self.names.globals:
-            self.module.delete_global(name)
-            return
-        try:
-            del self.namespace[name]
-        except KeyError:
-            raise _not_defined(name) from None
-
-    def snapshot(self):
-        return self.namespace
+def _global(frame, name, direct=False):
+    """The value of a name in the globals or the builtins."""
+    names = frame.global_names
+    value = _direct(names, name) if direct else _mapped(names, name)
+    if value is _END:
+        value = _mapped(frame.builtin_names, name)
+        if value is _END:
+            if frame.builtin_names is _default_names[0]:
+                value = _rare_builtin(name)
+            if value is _END:
+                raise _not_defined(name)
+    elif type(value) is _LazyImport:
+        value = value.resolve()
+        _set_global(names, name, value)
+    return value
 
 
-class _ComprehensionScope:
-    """The iteration variables of a comprehension, over the block it is in.
 
-    A list, set or dict comprehension runs inside its block and sees that
-    block's names. A generator expression is a function of its own, so it sees
-    what a nested function would: it is ``isolated``, and so is a comprehension
-    in a class body, whose names no nested block sees.
-    """
-
-    kind = "comprehension"
-
-    def __init__(self, names, parent, isolated):
-        self.names = names
-        self.parent = parent
-        self.module = parent.module
-        self.isolated = isolated or parent.kind == "class"
-        self.values = {}
-
-    def load(self, name):
-        if name in self.names.bound:
-            if name in self.values:
-                return self.values[name]
-            raise _unbound_local(name)
-        if self.isolated:
-            return self.parent.load_free(name)
-        return self.parent.load(name)
-
-    def load_free(self, name):
-        if name in self.names.bound:
-            if name in self.values:
-                return self.values[name]
-            raise _unbound_free(name)
-        return self.parent.load_free(name)
-
-    def store(self, name, value):
-        self.values[name] = value
-
-    def store_named(self, name, value):
-        """``name := value``, which binds in the block around the
-        comprehension."""
-        scope = self.parent
-        while scope.kind == "comprehension":
-            scope = scope.parent
-        scope.store(name, value)
-
-    def snapshot(self):
-        out = {}
-        if not self.isolated:
-            outer = self.parent.snapshot()
-            for name in outer:
-                out[name] = outer[name]
-        for name in self.values:
-            out[name] = self.values[name]
-        return out
+def _snapshot(frame):
+    """What locals() gives."""
+    if frame.local_names is None or _frames.hides(frame):
+        return _frames.variables(frame)
+    return frame.local_names
 
 
-# ------------------------------------------------------------- interpreter
+# ------------------------------------------------------------------ builtins that read their caller
 
 
-class _Returned:
-    def __init__(self, value):
-        self.value = value
+def _call_in_frame(frame, function, args):
+    kind = _readers.get(id(function))
+    if kind is None:
+        return function(*args)
+    return _read(frame, kind, function, args, {})
 
 
-_BREAK = object()
-_CONTINUE = object()
+def _read(frame, kind, function, args, kwargs):
+    """Call a builtin that looks at the block which calls it."""
+    count = len(args)
+    if kind == "super":
+        if count or kwargs:
+            return function(*args, **kwargs) if not _NATIVE else _super(*args)
+        return _super_of(frame)
+    if kind == "globals" or kind == "locals":
+        if kwargs:
+            raise TypeError(kind + "() takes no keyword arguments")
+        if count:
+            raise TypeError(kind + "() takes no arguments (" + str(count) + " given)")
+        return frame.global_names if kind == "globals" else _snapshot(frame)
+    if kind == "vars" or kind == "dir":
+        if count or kwargs:
+            return function(*args, **kwargs)
+        names = _snapshot(frame)
+        return names if kind == "vars" else sorted(names.keys())
+    if kind == "_getframe":
+        return getframe(*args)
+    if kind == "type":
+        return _made_type(frame, function, args, kwargs)
+    inherited = frame.code._flags & _FUTURE_FLAGS
+    if kind == "compile":
+        return run_compile(args, kwargs, inherited)
+    keywords = ("globals", "locals") if kind == "eval" else ("globals", "locals", "closure")
+    values = _bound_arguments(kind, args, kwargs, keywords)
+    if values[1] is None:
+        values[1] = frame.global_names
+        if values[2] is None:
+            values[2] = _snapshot(frame)
+    return _evaluate_arguments(kind, values, inherited)
+
+
+def _made_type(frame, function, args, kwargs):
+    """type() with a namespace takes the module from its caller."""
+    if len(args) == 3 and isinstance(args[2], dict) and "__module__" not in args[2]:
+        module = _direct(frame.global_names, "__name__")
+        if module is not _END:
+            names = dict(args[2])
+            names["__module__"] = module
+            return function(args[0], args[1], names, **kwargs)
+    return function(*args, **kwargs)
+
+
+def _super_of(frame):
+    """super() without arguments: the class of the method and its first one."""
+    code = frame.code
+    if not code._argcount:
+        raise RuntimeError("super(): no arguments")
+    first = frame.fast[0]
+    if 0 in code._cells and first is not _UNBOUND:
+        first = first[0]
+    if first is _UNBOUND:
+        raise RuntimeError("super(): arg[0] deleted")
+    if "__class__" not in code._freevars:
+        raise RuntimeError("super(): __class__ cell not found")
+    slot = code._size - len(code._freevars) + code._freevars.index("__class__")
+    owner = frame.fast[slot][0]
+    if owner is _UNBOUND:
+        raise RuntimeError("super(): empty __class__ cell")
+    return super(owner, first)
+
+
+def getframe(depth=0, /):
+    """The callable exposed through the sys module to C extensions."""
+    return _frames.at(max(0, operator.index(depth)))
+
+
+# ------------------------------------------------------------------ functions
 
 
 class _Function:
-    """What a call of an interpreted ``def`` or ``lambda`` needs."""
+    """What a call of an interpreted function needs."""
 
-    def __init__(self, node, names, defaults, scope, is_lambda):
-        self.qualname = names.qualname
-        self.positional = []
-        self.positional_only = 0
-        self.keyword_only = []
-        self.rest = None
-        self.keywords = None
-        for kind, parameter, _annotation, _default in node.params:
-            if kind == "pos" or kind == "pos_only":
-                self.positional.append(parameter)
-                if kind == "pos_only":
-                    self.positional_only += 1
-            elif kind == "kw_only":
-                self.keyword_only.append(parameter)
-            elif kind == "*args":
-                self.rest = parameter
-            elif kind == "**kwargs":
-                self.keywords = parameter
-        self.defaults = defaults
-        self.names = names
-        self.scope = scope
-        self.body = node.body
-        self.is_lambda = is_lambda
+    def __init__(self, code, frame, cells):
+        self.code = code
+        self.global_names = frame.global_names
+        self.builtin_names = frame.builtin_names
+        self.cells = cells
+        # The parameters that a plain call fills, or -1 if there are others.
+        self.count = code._argcount
+        if code._kwonly or code._flags & (_VARARGS | _VARKEYWORDS):
+            self.count = -1
+        self.blank = [_UNBOUND] * (code._size - len(cells) - code._parameters)
+        self.reference = None
+
+
+def _entered(record: _Function, args, kwargs):
+    """The frame of a call."""
+    code: _Code = record.code
+    if len(args) == record.count and not kwargs:
+        fast = list(args)
+    else:
+        fast = _bound(record.reference(), code, args, kwargs)
+    fast.extend(record.blank)
+    for slot in code._cells:
+        fast[slot] = [fast[slot]]
+    fast.extend(record.cells)
+    return _Frame(code, record.global_names, None, record.builtin_names, fast)
+
+
+def _plain_function(record):
+    def function(*args, **kwargs):
+        return _start(_entered(record, args, kwargs))
+    return function
+
+
+def _generator_function(record):
+    def function(*args, **kwargs):
+        return _described(_generate(_entered(record, args, kwargs)), record.code)
+    return function
+
+
+def _coroutine_function(record):
+    def function(*args, **kwargs):
+        return _described(_await(_entered(record, args, kwargs)), record.code)
+    return function
+
+
+def _async_generator_function(record):
+    def function(*args, **kwargs):
+        return _frames.described_async(_generate_async(_entered(record, args, kwargs)), record.code)
+    return function
+
+
+def _generate(frame):
+    result = _start(frame)
+    while True:
+        try:
+            if result is _YIELD:
+                sent = yield frame.value
+            elif result is _DELEGATE:
+                if frame.code._version != _version:
+                    frame.value = _delegated(frame, False)
+                sent = yield from _delegate_inside(frame) if frame.handled else frame.value
+            else:
+                return result
+            frame.stack.append(sent)
+            if result is _YIELD and frame.code._version != _version:
+                _frames.view(frame).is_resumed = True
+        except BaseException as error:
+            if not _caught(frame, error, result is _YIELD):
+                raise
+        result = _resume(frame)
+
+
+async def _await(frame):
+    result = _start(frame)
+    while result is _AWAIT:
+        try:
+            if frame.code._version != _version:
+                frame.value = _delegated(frame, True)
+            frame.stack.append(await (_await_inside(frame) if frame.handled else frame.value))
+        except BaseException as error:
+            if not _caught(frame, error, False):
+                raise
+        result = _resume(frame)
+    return result
+
+
+async def _generate_async(frame):
+    result = _start(frame)
+    while True:
+        try:
+            if result is _AWAIT:
+                if frame.code._version != _version:
+                    frame.value = _delegated(frame, True)
+                sent = await (_await_inside(frame) if frame.handled else frame.value)
+            elif result is _YIELD:
+                sent = yield frame.value
+            else:
+                return
+            frame.stack.append(sent)
+            if result is _YIELD and frame.code._version != _version:
+                _frames.view(frame).is_resumed = True
+        except BaseException as error:
+            if not _caught(frame, error, result is _YIELD):
+                raise
+        result = _resume(frame)
+
+
+def _resume(frame: _Frame):
+    frame.value = None
+    frame.is_suspended = False
+    _frames.enter(frame)
+    try:
+        if frame.code._version != _version:
+            _begin(frame, 1)
+        return _execute(frame) if frame.blocks is None else _run(frame, 0)
+    finally:
+        _frames.leave(frame)
+
+
+def _introduce(function, record):
+    code = record.code
+    record.reference = _weakref.ref(function)
+    _frames.show_code(function, code)
+    function.__name__ = code._name
+    function.__qualname__ = code._qualname
+    function.__module__ = record.global_names.get("__name__")
+
+
+def _make_function(frame, stack, arg):
+    code = frame.code
+    place, flags, count = code._data[arg]
+    code = code._consts[place]
+    cells = []
+    if count:
+        cells = stack[-count:]
+        del stack[-count:]
+    record = _Function(code, frame, cells)
+    kind = code._flags & (_GENERATOR | _COROUTINE | _ASYNC_GENERATOR)
+    if not kind:
+        function = _plain_function(record)
+    elif kind == _GENERATOR:
+        function = _generator_function(record)
+    elif kind == _COROUTINE:
+        function = _coroutine_function(record)
+    else:
+        function = _async_generator_function(record)
+    _introduce(function, record)
+    function.__doc__ = code._consts[0] if code._flags & 0x4000000 else None
+    if flags & 4:
+        function.__annotate__ = stack.pop()
+    if flags & 2:
+        function.__kwdefaults__ = stack.pop()
+    if flags & 1:
+        function.__defaults__ = stack.pop()
+    stack.append(function)
 
 
 def _listed(names):
@@ -957,178 +962,244 @@ def _listed(names):
 
 def _missing(function, kind, names):
     plural = "" if len(names) == 1 else "s"
-    return TypeError(
-        function.qualname + "() missing " + str(len(names)) + " required " + kind
-        + " argument" + plural + ": " + _listed(names))
+    return TypeError(function.__qualname__ + "() missing " + str(len(names)) + " required " + kind
+                     + " argument" + plural + ": " + _listed(names))
 
 
-def _too_many(function, given, values):
-    required = 0
-    for name in function.positional:
-        if name not in function.defaults:
-            required += 1
-    count = len(function.positional)
+def _too_many(function, code, given, fast):
+    count = code._argcount
+    required = count - len(function.__defaults__ or ())
     if required < count:
-        expected = "from " + str(required) + " to " + str(count)
+        expected = "from " + str(max(required, 0)) + " to " + str(count)
         plural = "s"
     else:
         expected = str(count)
         plural = "" if count == 1 else "s"
     named = 0
-    for name in function.keyword_only:
-        if name in values:
+    for index in range(count, count + code._kwonly):
+        if fast[index] is not _UNBOUND:
             named += 1
     detail = ""
     if named:
-        detail = (" positional argument" + ("" if given == 1 else "s") + " (and "
-                  + str(named) + " keyword-only argument"
-                  + ("" if named == 1 else "s") + ")")
+        detail = (" positional argument" + ("" if given == 1 else "s") + " (and " + str(named)
+                  + " keyword-only argument" + ("" if named == 1 else "s") + ")")
     verb = " was given" if given == 1 and not named else " were given"
-    return TypeError(
-        function.qualname + "() takes " + expected + " positional argument" + plural
-        + " but " + str(given) + detail + verb)
+    return TypeError(function.__qualname__ + "() takes " + expected + " positional argument" + plural
+                     + " but " + str(given) + detail + verb)
 
 
-def _bind_arguments(function, arguments, keywords, values):
-    """Fill ``values`` as CPython binds a call, with its error messages."""
-    positional = function.positional
+def _bound(function, code, arguments, keywords):
+    """The parameters' slots for a call, or CPython's error."""
+    names = code._varnames
+    count = code._argcount
+    total = count + code._kwonly
     given = len(arguments)
-    count = len(positional)
-    for index in range(min(given, count)):
-        values[positional[index]] = arguments[index]
-    if function.rest is not None:
-        values[function.rest] = tuple(arguments[count:])
-    extra = {}
-    misplaced = []
+    fast = list(arguments[:count])
+    fast.extend([_UNBOUND] * (total - len(fast)))
+    if code._flags & _VARARGS:
+        fast.append(tuple(arguments[count:]))
+    extra = None
+    if code._flags & _VARKEYWORDS:
+        extra = {}
+        fast.append(extra)
     for name in keywords:
-        value = keywords[name]
-        if name in positional and positional.index(name) >= function.positional_only:
-            if name in values:
-                raise TypeError(function.qualname
-                                + "() got multiple values for argument '" + name + "'")
-            values[name] = value
-        elif name in function.keyword_only:
-            values[name] = value
-        elif function.keywords is not None:
-            extra[name] = value
-        elif name in positional:
-            misplaced.append(name)
+        slot = -1
+        for index in range(code._posonly, total):
+            if names[index] == name:
+                slot = index
+                break
+        if slot < 0:
+            if extra is None:
+                raise _unexpected(function, code, name, keywords)
+            extra[name] = keywords[name]
+        elif fast[slot] is not _UNBOUND:
+            raise TypeError(function.__qualname__ + "() got multiple values for argument '" + name + "'")
         else:
-            raise TypeError(function.qualname
-                            + "() got an unexpected keyword argument '" + name + "'")
-    if misplaced:
-        raise TypeError(
-            function.qualname + "() got some positional-only arguments passed as "
-            "keyword arguments: '" + ", ".join(misplaced) + "'")
-    if function.keywords is not None:
-        values[function.keywords] = extra
-    if given > count and function.rest is None:
-        raise _too_many(function, given, values)
-    for kind, names in (("positional", positional), ("keyword-only", function.keyword_only)):
+            fast[slot] = keywords[name]
+    if given > count and not code._flags & _VARARGS:
+        raise _too_many(function, code, given, fast)
+    if given < count:
+        defaults = function.__defaults__ or ()
+        first = count - len(defaults)
         missing = []
-        for name in names:
-            if name in values:
-                continue
-            if name in function.defaults:
-                values[name] = function.defaults[name]
-            else:
-                missing.append(name)
+        for index in range(given, count):
+            if fast[index] is _UNBOUND:
+                if index >= first:
+                    fast[index] = defaults[index - first]
+                else:
+                    missing.append(names[index])
         if missing:
-            raise _missing(function, kind, missing)
+            raise _missing(function, "positional", missing)
+    if total > count:
+        defaults = function.__kwdefaults__ or {}
+        missing = []
+        for index in range(count, total):
+            if fast[index] is _UNBOUND:
+                if names[index] in defaults:
+                    fast[index] = defaults[names[index]]
+                else:
+                    missing.append(names[index])
+        if missing:
+            raise _missing(function, "keyword-only", missing)
+    return fast
 
 
-def _binary(operator, left, right):
-    if operator == "+":
-        return left + right
-    if operator == "-":
-        return left - right
-    if operator == "*":
-        return left * right
-    if operator == "/":
-        return left / right
-    if operator == "%":
-        return left % right
-    if operator == "//":
-        return left // right
-    if operator == "**":
-        return left ** right
-    if operator == "&":
-        return left & right
-    if operator == "|":
-        return left | right
-    if operator == "^":
-        return left ^ right
-    if operator == "<<":
-        return left << right
-    if operator == ">>":
-        return left >> right
-    if operator == "@":
-        return left @ right
-    raise SystemError("unknown binary operator " + operator)
+def _unexpected(function, code, name, keywords):
+    misplaced = [known for known in code._varnames[:code._posonly] if known in keywords]
+    if misplaced:
+        return TypeError(function.__qualname__ + "() got some positional-only arguments passed as "
+                         "keyword arguments: '" + ", ".join(misplaced) + "'")
+    message = function.__qualname__ + "() got an unexpected keyword argument '" + name + "'"
+    closest = _closest(name, code._varnames[code._posonly:code._argcount + code._kwonly])
+    if closest is not None:
+        message += ". Did you mean '" + closest + "'?"
+    return TypeError(message)
 
 
-def _augmented(operator, value, operand):
-    if operator == "+=":
-        value += operand
-    elif operator == "-=":
-        value -= operand
-    elif operator == "*=":
-        value *= operand
-    elif operator == "/=":
-        value /= operand
-    elif operator == "%=":
-        value %= operand
-    elif operator == "//=":
-        value //= operand
-    elif operator == "**=":
-        value **= operand
-    elif operator == "&=":
-        value &= operand
-    elif operator == "|=":
-        value |= operand
-    elif operator == "^=":
-        value ^= operand
-    elif operator == "<<=":
-        value <<= operand
-    elif operator == ">>=":
-        value >>= operand
-    elif operator == "@=":
-        value @= operand
-    else:
-        raise SystemError("unknown augmented assignment " + operator)
-    return value
+def _closest(wrong, names):
+    """The name that CPython suggests for ``wrong``."""
+    best = None
+    limit = -1
+    if len(names) > 750 or len(wrong) > 40:
+        return None
+    for name in names:
+        most = (len(wrong) + len(name) + 3) * 2 // 6
+        if limit >= 0:
+            most = min(most, limit - 1)
+        distance = _distance(wrong, name, most)
+        if name != wrong and distance <= most and (limit < 0 or distance < limit):
+            best = name
+            limit = distance
+    return best
 
 
-def _compare(operator, left, right):
-    if operator == "==":
-        return left == right
-    if operator == "in":
-        return left in right
-    if operator == "is":
-        return left is right
-    if operator == "!=":
-        return left != right
-    if operator == "<":
-        return left < right
-    if operator == ">":
-        return left > right
-    if operator == "<=":
-        return left <= right
-    if operator == ">=":
-        return left >= right
-    if operator == "not in":
-        return left not in right
-    if operator == "is not":
-        return left is not right
-    raise SystemError("unknown comparison " + operator)
+def _distance(first, second, most):
+    """The edits between two names; a changed letter case costs half."""
+    if first == second:
+        return 0
+    row = [2 * index for index in range(len(second) + 1)]
+    for left in range(len(first)):
+        diagonal = row[0]
+        row[0] = 2 * (left + 1)
+        lowest = row[0]
+        for right in range(len(second)):
+            cost = 0
+            if first[left] != second[right]:
+                cost = 1 if first[left].lower() == second[right].lower() else 2
+            value = min(diagonal + cost, row[right] + 2, row[right + 1] + 2)
+            diagonal = row[right + 1]
+            row[right + 1] = value
+            lowest = min(lowest, value)
+        if lowest > most:
+            return most + 1
+    return row[-1]
 
 
-def _type_name(value):
-    return type(value).__name__
+# ------------------------------------------------------------------ the other operations
+
+
+def _match_error(frame, stack, arg):
+    expected = stack.pop()
+    error = stack[-1]
+    if type(error) is expected:
+        stack.append(True)
+        return
+    choices = expected if isinstance(expected, tuple) else (expected,)
+    for choice in choices:
+        if not _is_error_class(choice):
+            raise TypeError("catching classes that do not inherit from BaseException is not allowed")
+    stack.append(_is_caught(error, choices))
+
+
+def _is_error_class(value):
+    return isinstance(value, type) and issubclass(value, BaseException)
+
+
+def _is_caught(error, choices):
+    bases = type(error).__mro__
+    for choice in choices:
+        if choice in bases:
+            return True
+    return False
+
+
+def _build_dict(frame, stack, arg):
+    found = {}
+    if arg:
+        values = stack[-2 * arg:]
+        del stack[-2 * arg:]
+        for index in range(arg):
+            found[values[2 * index]] = values[2 * index + 1]
+    stack.append(found)
+
+
+def _build_set(frame, stack, arg):
+    found = set()
+    if arg:
+        values = stack[-arg:]
+        del stack[-arg:]
+        for value in values:
+            found.add(value)
+    stack.append(found)
+
+
+def _map_add(frame, stack, arg):
+    value = stack.pop()
+    key = stack.pop()
+    stack[-1 - arg][key] = value
+
+
+def _set_add(frame, stack, arg):
+    value = stack.pop()
+    stack[-1 - arg].add(value)
+
+
+def _list_extend(frame, stack, arg):
+    value = stack.pop()
+    try:
+        iterator = iter(value)
+    except TypeError:
+        kind = type(value)
+        if hasattr(kind, "__iter__") or hasattr(kind, "__getitem__"):
+            raise
+        iterator = None
+    if iterator is None:
+        raise TypeError("Value after * must be an iterable, not " + _type_name(value))
+    stack[-1 - arg].extend(iterator)
+
+
+def _set_update(frame, stack, arg):
+    value = stack.pop()
+    stack[-1 - arg].update(value)
+
+
+def _dict_update(frame, stack, arg):
+    mapping = stack.pop()
+    if not hasattr(mapping, "keys"):
+        raise TypeError("'" + _type_name(mapping) + "' object is not a mapping")
+    stack[-1 - arg].update(mapping)
+
+
+def _dict_merge(frame, stack, arg):
+    """Add the ``**`` argument of a call. Below it are the function, the list
+    of positional arguments and the dictionary of the others."""
+    mapping = stack.pop()
+    if not hasattr(mapping, "keys"):
+        raise TypeError("Value after ** must be a mapping, not " + _type_name(mapping))
+    found = stack[-1]
+    for name in mapping.keys():
+        if name in found:
+            if not isinstance(name, str):
+                raise TypeError("keywords must be strings")
+            raise TypeError(_callable_text(stack[-3]) + " got multiple values for keyword argument '"
+                            + name + "'")
+        found[name] = mapping[name]
 
 
 def _callable_text(function):
     """How CPython names a callable in the errors of its arguments."""
+    if type(function) is tuple:
+        return "__build_class__()"
     qualname = getattr(function, "__qualname__", None)
     if qualname is None:
         return str(function)
@@ -1138,853 +1209,1005 @@ def _callable_text(function):
     return str(module) + "." + qualname + "()"
 
 
-def _not_iterable(value):
-    return TypeError("Value after * must be an iterable, not " + _type_name(value))
+def _call_unpacked(frame, stack, arg):
+    keywords = stack.pop()
+    values = stack.pop()
+    for name in keywords:
+        if not isinstance(name, str):
+            raise TypeError("keywords must be strings")
+    stack[-1] = stack[-1](*values, **keywords)
 
 
-class _Interpreter:
-    def __init__(self, analysis, tree):
-        self.blocks = analysis.blocks
-        self.constants = analysis.constants
-        # The analysis keys its results by the identity of the tree's nodes.
-        self.tree = tree
-        self.frame = None
+def _load_cell(frame, stack, arg):
+    stack.append(frame.fast[arg])
 
-    # ------------------------------------------------------- statements
 
-    def run(self, body, scope):
-        """Run statements. Returns None at the end of the block, else what left
-        it: _BREAK, _CONTINUE or a _Returned."""
-        for statement in body:
-            signal = self.statement(statement, scope)
-            if signal is not None:
-                return signal
-        return None
+def _make_cell(frame, stack, arg):
+    frame.fast[arg] = [_UNBOUND]
 
-    def statement(self, node, scope):
-        kind = type(node)
-        if kind is _Expr:
-            self.value(node.expr, scope)
-        elif kind is _Assign:
-            self.assign_statement(node, scope)
-        elif kind is _If:
-            if self.value(node.cond, scope):
-                return self.run(node.body, scope)
-            return self.run(node.else_body, scope)
-        elif kind is _Return:
-            return _Returned(self.value(node.value, scope))
-        elif kind is _For:
-            return self.for_statement(node, scope)
-        elif kind is _FuncDef:
-            self.function_statement(node, scope)
-        elif kind is _AugAssign:
-            self.augmented_assignment(node, scope)
-        elif kind is _Import:
-            self.import_statement(node, scope)
-        elif kind is _ImportFrom:
-            self.import_from(node, scope)
-        elif kind is _Assert:
-            if not self.value(node.test, scope):
-                if node.msg is None:
-                    raise AssertionError()
-                raise AssertionError(self.value(node.msg, scope))
-        elif kind is _While:
-            return self.while_statement(node, scope)
-        elif kind is _Try:
-            return self.try_statement(node, scope)
-        elif kind is _With:
-            return self.with_statement(node, 0, scope)
-        elif kind is _Raise:
-            self.raise_statement(node, scope)
-        elif kind is _ClassDef:
-            self.class_statement(node, scope)
-        elif kind is _Del:
-            for target in node.targets:
-                self.delete(target, scope)
-        elif kind is _Break:
-            return _BREAK
-        elif kind is _Continue:
-            return _CONTINUE
-        return None
 
-    def assign_statement(self, node, scope):
-        if node.annotation is not None:
-            if node.has_value:
-                self.assign(node.target, self.value(node.value, scope), scope)
-            return
-        parts = _assignment_parts(node)
-        value = self.value(parts[-1], scope)
-        for target in parts[:-1]:
-            self.assign(target, value, scope)
+def _clear_fast(frame, stack, arg):
+    fast = frame.fast
+    for slot in frame.code._data[arg]:
+        fast[slot] = _UNBOUND
 
-    def assign(self, target, value, scope):
-        kind = type(target)
-        if kind is _Name:
-            scope.store(target.ident, value)
-        elif kind is _Attr:
-            setattr(self.value(target.obj, scope), target.name, value)
-        elif kind is _Subscript:
-            container = self.value(target.obj, scope)
-            container[self.value(target.idx, scope)] = value
-        else:
-            self.unpack(target.elems, value, scope)
 
-    def unpack(self, targets, value, scope):
-        try:
-            iterator = iter(value)
-        except TypeError:
-            raise TypeError("cannot unpack non-iterable " + _type_name(value)
-                            + " object") from None
-        count = len(targets)
-        starred = -1
-        for index in range(count):
-            if type(targets[index]) is _Starred:
-                starred = index
-        items = []
-        if starred < 0:
-            for item in iterator:
-                if len(items) == count:
-                    message = "too many values to unpack (expected " + str(count)
-                    if isinstance(value, (list, tuple, dict)):
-                        message += ", got " + str(len(value))
-                    raise ValueError(message + ")")
-                items.append(item)
-            if len(items) < count:
-                raise ValueError("not enough values to unpack (expected " + str(count)
-                                 + ", got " + str(len(items)) + ")")
-        else:
-            everything = list(iterator)
-            if len(everything) < count - 1:
-                raise ValueError(
-                    "not enough values to unpack (expected at least " + str(count - 1)
-                    + ", got " + str(len(everything)) + ")")
-            stop = len(everything) - (count - starred - 1)
-            items = everything[:starred]
-            items.append(everything[starred:stop])
-            items.extend(everything[stop:])
-        for index in range(count):
-            target = targets[index]
-            if index == starred:
-                target = target.value
-            self.assign(target, items[index], scope)
+def _unary(frame, stack, arg):
+    value = stack.pop()
+    stack.append(-value if arg == 0 else not value if arg == 1 else ~value if arg == 2 else +value)
 
-    def augmented_assignment(self, node, scope):
-        target = node.target
-        kind = type(target)
-        if kind is _Name:
-            old = scope.load(target.ident)
-            scope.store(target.ident,
-                        _augmented(node.op, old, self.value(node.value, scope)))
-        elif kind is _Attr:
-            owner = self.value(target.obj, scope)
-            old = getattr(owner, target.name)
-            setattr(owner, target.name,
-                    _augmented(node.op, old, self.value(node.value, scope)))
-        else:
-            container = self.value(target.obj, scope)
-            key = self.value(target.idx, scope)
-            old = container[key]
-            container[key] = _augmented(node.op, old, self.value(node.value, scope))
 
-    def delete(self, target, scope):
-        kind = type(target)
-        if kind is _Name:
-            scope.delete(target.ident)
-        elif kind is _Attr:
-            delattr(self.value(target.obj, scope), target.name)
-        elif kind is _Subscript:
-            container = self.value(target.obj, scope)
-            del container[self.value(target.idx, scope)]
-        else:
-            for item in target.elems:
-                self.delete(item, scope)
+def _convert(frame, stack, arg):
+    value = stack[-1]
+    stack[-1] = repr(value) if arg == 114 else str(value) if arg == 115 else ascii(value)
 
-    def for_statement(self, node, scope):
-        for item in self.value(node.iter, scope):
-            self.assign(node.target, item, scope)
-            signal = self.run(node.body, scope)
-            if signal is None or signal is _CONTINUE:
-                continue
-            if signal is _BREAK:
-                return None
-            return signal
-        return self.run(node.else_body, scope)
 
-    def while_statement(self, node, scope):
-        while self.value(node.cond, scope):
-            signal = self.run(node.body, scope)
-            if signal is None or signal is _CONTINUE:
-                continue
-            if signal is _BREAK:
-                return None
-            return signal
-        return self.run(node.else_body, scope)
+def _format(frame, stack, arg):
+    specification = stack.pop() if arg else ""
+    value = stack.pop()
+    if specification or type(value) is not str:
+        value = format(value, specification)
+    stack.append(value)
 
-    def try_statement(self, node, scope):
-        if not node.finally_body:
-            return self.guarded(node, scope)
-        try:
-            signal = self.guarded(node, scope)
-        except BaseException:
-            final = self.run(node.finally_body, scope)
-            if final is None:
-                raise
-            # ``return``, ``break`` or ``continue`` in a finally clause
-            # discards the exception.
-            return final
-        final = self.run(node.finally_body, scope)
-        if final is not None:
-            return final
-        return signal
 
-    def guarded(self, node, scope):
-        if not node.handlers:
-            return self.run(node.body, scope)
-        try:
-            signal = self.run(node.body, scope)
-        except BaseException as error:
-            for exception_type, alias, body in node.handlers:
-                if exception_type is not None and not self.matches(
-                        error, self.value(exception_type, scope)):
-                    continue
-                if alias is None:
-                    return self.run(body, scope)
-                scope.store(alias, error)
-                try:
-                    return self.run(body, scope)
-                finally:
-                    # The name is unbound when its handler ends, whether or not
-                    # the handler deleted it.
-                    scope.store(alias, None)
-                    scope.delete(alias)
+def _join(frame, stack, arg):
+    if not arg:
+        stack.append("")
+        return
+    values = stack[-arg:]
+    del stack[-arg:]
+    stack.append("".join(values))
+
+
+def _build_slice(frame, stack, arg):
+    step = stack.pop()
+    stop = stack.pop()
+    stack.append(slice(stack.pop(), stop, step))
+
+
+def _iterated(value):
+    try:
+        return iter(value)
+    except TypeError:
+        kind = type(value)
+        if hasattr(kind, "__iter__") or hasattr(kind, "__getitem__"):
             raise
-        if signal is not None:
-            return signal
-        return self.run(node.else_body, scope)
+    raise TypeError("cannot unpack non-iterable " + _type_name(value) + " object")
 
-    def matches(self, error, expected):
-        choices = expected if isinstance(expected, tuple) else (expected,)
-        for choice in choices:
-            if not (isinstance(choice, type) and issubclass(choice, BaseException)):
-                raise TypeError("catching classes that do not inherit from "
-                                "BaseException is not allowed")
-        for choice in choices:
-            if isinstance(error, choice):
-                return True
-        return False
 
-    def with_statement(self, node, index, scope):
-        if index == len(node.items):
-            return self.run(node.body, scope)
-        context, alias = node.items[index]
-        with self.value(context, scope) as value:
-            if type(alias) is _Attr:
-                self.assign(alias, value, scope)
-            elif alias is not None:
-                scope.store(alias, value)
-            return self.with_statement(node, index + 1, scope)
-        return None
+def _unpacked(value, count):
+    if type(value) is tuple and len(value) == count:
+        return list(value)
+    iterator = _iterated(value)
+    found = []
+    for item in iterator:
+        if len(found) == count:
+            message = "too many values to unpack (expected " + str(count)
+            if type(value) is list or type(value) is tuple or type(value) is dict:
+                message += ", got " + str(len(value))
+            raise ValueError(message + ")")
+        found.append(item)
+    if len(found) < count:
+        raise ValueError("not enough values to unpack (expected " + str(count) + ", got "
+                         + str(len(found)) + ")")
+    return found
 
-    def raise_statement(self, node, scope):
-        if node.exc is None:
-            error = sys.exc_info()[1]
-            if error is None:
-                raise RuntimeError("No active exception to reraise")
-            raise error
-        error = self.value(node.exc, scope)
-        if node.cause is None:
-            raise error
-        raise error from self.value(node.cause, scope)
 
-    # ---------------------------------------------------------- imports
-
-    def import_statement(self, node, scope):
-        for module_name, alias in node.names:
-            module = importlib.import_module(module_name)
-            if alias is None:
-                alias = module_name.split(".")[0]
-                if alias != module_name:
-                    module = importlib.import_module(alias)
-            scope.store(_mangled(scope.names.class_name, alias), module)
-
-    def import_from(self, node, scope):
-        module_name = node.module
-        if node.level:
-            module_name = self.absolute_name(node, scope)
-        module = importlib.import_module(module_name)
-        for name, alias in node.names:
-            if name == "*":
-                self.import_star(module, scope)
-            else:
-                scope.store(_mangled(scope.names.class_name, alias or name),
-                            self.imported(module, module_name, name))
-
-    def imported(self, module, module_name, name):
-        if hasattr(module, name):
-            return getattr(module, name)
-        try:
-            return importlib.import_module(module_name + "." + name)
-        except ModuleNotFoundError:
-            pass
-        where = getattr(module, "__file__", None) or "unknown location"
-        raise ImportError("cannot import name " + repr(name) + " from "
-                          + repr(module_name) + " (" + str(where) + ")")
-
-    def absolute_name(self, node, scope):
-        global_names = scope.module.global_names
-        package = global_names.get("__package__")
-        if package is None:
-            if "__name__" not in global_names:
-                raise KeyError("'__name__' not in globals")
-            package = global_names["__name__"]
-            if "__path__" not in global_names:
-                package = package.rpartition(".")[0]
-        if not package:
-            raise ImportError("attempted relative import with no known parent package")
-        parts = package.split(".")
-        if node.level > len(parts):
-            raise ImportError("attempted relative import beyond top-level package")
-        base = ".".join(parts[:len(parts) - node.level + 1])
-        return base + "." + node.module if node.module else base
-
-    def import_star(self, module, scope):
-        exported = getattr(module, "__all__", None)
-        if exported is None:
-            exported = [name for name in dir(module) if not name.startswith("_")]
-        for name in exported:
-            scope.store(name, getattr(module, name))
-
-    # ----------------------------------------------- functions, classes
-
-    def make_function(self, node, name, scope, is_lambda):
-        names = self.blocks[id(node)]
-        defaults = {}
-        for _kind, parameter, _annotation, default in node.params:
-            if default is not None:
-                defaults[parameter] = self.value(default, scope)
-        record = _Function(node, names, defaults, scope, is_lambda)
-        interpreter = self
-
-        def function(*args, **kwargs):
-            return interpreter.call_function(record, args, kwargs)
-
-        function.__name__ = name
-        function.__qualname__ = names.qualname
-        function.__module__ = scope.module.global_names.get("__name__", "builtins")
-        function.__doc__ = None if is_lambda else self.docstring(node.body)
-        return function
-
-    def docstring(self, body):
-        if body and type(body[0]) is _Expr and type(body[0].expr) is _Str:
-            return self.constants[id(body[0].expr)]
-        return None
-
-    def call_function(self, record, args, kwargs):
-        scope = _FunctionScope(record.names, record.scope)
-        _bind_arguments(record, args, kwargs, scope.values)
-        if record.is_lambda:
-            return self.value(record.body, scope)
-        signal = self.run(record.body, scope)
-        if signal is None:
-            return None
-        return signal.value
-
-    def function_statement(self, node, scope):
-        decorators = [self.value(item, scope) for item in node.decorators or ()]
-        name = self.blocks[id(node)].qualname.rpartition(".")[2]
-        result = self.make_function(node, name, scope, False)
-        for decorator in reversed(decorators):
-            result = decorator(result)
-        scope.store(node.name, result)
-
-    def class_statement(self, node, scope):
-        decorators = [self.value(item, scope) for item in node.decorators or ()]
-        names = self.blocks[id(node)]
-        bases, keywords = self.arguments(None, node.bases, scope)
-        metaclass = keywords.pop("metaclass", type)
-        if isinstance(metaclass, type):
-            for base in bases:
-                if issubclass(type(base), metaclass):
-                    metaclass = type(base)
-        name = names.class_name
-        namespace = {}
-        if metaclass is not type and hasattr(metaclass, "__prepare__"):
-            namespace = metaclass.__prepare__(name, tuple(bases), **keywords)
-        namespace["__module__"] = scope.module.global_names.get("__name__", "builtins")
-        namespace["__qualname__"] = names.qualname
-        documentation = self.docstring(node.body)
-        if documentation is not None:
-            namespace["__doc__"] = documentation
-        inner = _ClassScope(names, scope, namespace)
-        self.run(node.body, inner)
-        result = metaclass(name, tuple(bases), namespace, **keywords)
-        inner.created = result
-        for decorator in reversed(decorators):
-            result = decorator(result)
-        scope.store(node.name, result)
-
-    # ------------------------------------------------------ expressions
-
-    def value(self, node, scope):
-        kind = type(node)
-        if kind is _Name:
-            if node.ident == "...":
-                return Ellipsis
-            return scope.load(node.ident)
-        if kind is _Str or kind is _Num or kind is _Bytes or kind is _ComplexNum:
-            return self.constants[id(node)]
-        if kind is _Attr:
-            return getattr(self.value(node.obj, scope), node.name)
-        if kind is _Call:
-            return self.call(node, scope)
-        if kind is _Compare:
-            left = self.value(node.lhs, scope)
-            return _compare(node.op, left, self.value(node.rhs, scope))
-        if kind is _BinOp:
-            left = self.value(node.lhs, scope)
-            return _binary(node.op, left, self.value(node.rhs, scope))
-        if kind is _BoolOp:
-            return self.boolean(node, scope)
-        if kind is _Ternary:
-            if self.value(node.cond, scope):
-                return self.value(node.then_expr, scope)
-            return self.value(node.else_expr, scope)
-        if kind is _Subscript:
-            container = self.value(node.obj, scope)
-            return container[self.value(node.idx, scope)]
-        if kind is _Tuple:
-            return tuple(self.items(node.elems, scope))
-        if kind is _List:
-            return self.items(node.elems, scope)
-        if kind is _Bool:
-            return node.value
-        if kind is _None or node is None:
-            return None
-        if kind is _UnaryOp:
-            return self.unary(node, scope)
-        if kind is _FString:
-            return self.formatted_string(node, scope)
-        if kind is _FStringFormat:
-            return self.formatted_field(node, scope)
-        if kind is _Dict:
-            return self.dictionary(node, scope)
-        if kind is _Set:
-            return set(self.items(node.elems, scope))
-        if kind is _Slice:
-            low = self.value(node.lo, scope)
-            high = self.value(node.hi, scope)
-            return slice(low, high, self.value(node.step, scope))
-        if kind is _Comp:
-            return self.comprehension(node, scope)
-        if kind is _Lambda:
-            return self.make_function(node, "<lambda>", scope, True)
-        if kind is _Assign:
-            value = self.value(node.value, scope)
-            if scope.kind == "comprehension":
-                scope.store_named(node.target.ident, value)
-            else:
-                scope.store(node.target.ident, value)
-            return value
-        raise SystemError("unknown expression " + kind.__name__)
-
-    def items(self, nodes, scope):
-        out = []
-        for node in nodes:
-            if type(node) is not _Starred:
-                out.append(self.value(node, scope))
-                continue
-            value = self.value(node.value, scope)
-            try:
-                iterator = iter(value)
-            except TypeError:
-                raise _not_iterable(value) from None
-            out.extend(iterator)
-        return out
-
-    def dictionary(self, node, scope):
-        out = {}
-        for index in range(len(node.keys)):
-            key = node.keys[index]
-            if key is None:
-                mapping = self.value(node.values[index], scope)
-                if not hasattr(mapping, "keys"):
-                    raise TypeError("'" + _type_name(mapping)
-                                    + "' object is not a mapping")
-                out.update(mapping)
-            else:
-                name = self.value(key, scope)
-                out[name] = self.value(node.values[index], scope)
-        return out
-
-    def unary(self, node, scope):
-        value = self.value(node.operand, scope)
-        if node.op == "not":
-            return not value
-        if node.op == "-":
-            return -value
-        if node.op == "+":
-            return +value
-        return ~value
-
-    def boolean(self, node, scope):
-        stops_on = node.op == "or"
-        result = None
-        previous = None
-        shared = None
-        last = len(node.values) - 1
-        for index in range(len(node.values)):
-            value = node.values[index]
-            if type(value) is _Compare:
-                if previous is not None and _continues_chain(previous, value):
-                    left = shared
-                else:
-                    left = self.value(value.lhs, scope)
-                shared = self.value(value.rhs, scope)
-                result = _compare(value.op, left, shared)
-            else:
-                result = self.value(value, scope)
-            if index == last or bool(result) == stops_on:
+def _unpack_star(frame, stack, arg):
+    before, after = frame.code._data[arg]
+    iterator = iter(_iterated(stack.pop()))
+    values = []
+    if before:
+        for value in iterator:
+            values.append(value)
+            if len(values) == before:
                 break
-            previous = value
-        return result
+    rest = list(iterator) if len(values) == before else []
+    stop = len(rest) - after
+    if len(values) < before or stop < 0:
+        raise ValueError("not enough values to unpack (expected at least " + str(before + after)
+                         + ", got " + str(len(values) + len(rest)) + ")")
+    values.append(rest[:stop])
+    values.extend(rest[stop:])
+    values.reverse()
+    stack.extend(values)
 
-    def formatted_string(self, node, scope):
-        pieces = []
-        for part in node.parts:
-            if type(part) is _FStringText:
-                pieces.append(self.constants[id(part)])
-            elif type(part) is _FStringFormat:
-                pieces.append(self.formatted_field(part, scope))
+
+def _raise(frame, stack, arg):
+    if arg == 0:
+        error = sys.exception()
+        if error is not None:
+            frame.again = (error, None if _NATIVE else error.__traceback__)
+        raise
+    if arg == 1:
+        raise stack.pop()
+    if arg == 2:
+        cause = stack.pop()
+        raise stack.pop() from cause
+    # What is left of a group after the except* clauses.
+    error = stack.pop()
+    context = error.__context__
+    frame.again = (error, None if _NATIVE else error.__traceback__)
+    try:
+        raise error
+    except BaseException:
+        error.__context__ = context
+        raise
+
+
+def _delete_fast(frame, stack, arg):
+    if frame.fast[arg] is _UNBOUND:
+        raise _unbound_local(frame.code._slot_names[arg])
+    frame.fast[arg] = _UNBOUND
+
+
+def _delete_name(frame, stack, arg):
+    name = frame.code._names[arg]
+    try:
+        del frame.local_names[name]
+        return
+    except Exception:
+        pass
+    raise _not_defined(name)
+
+
+def _delete_global(frame, stack, arg):
+    name = frame.code._names[arg]
+    names = frame.global_names
+    if not isinstance(names, dict):
+        raise TypeError("frozendict object does not support item deletion")
+    # A subclass has no say here, as in CPython.
+    if not dict.__contains__(names, name):
+        raise _not_defined(name)
+    dict.__delitem__(names, name)
+
+
+def _delete_deref(frame, stack, arg):
+    if frame.fast[arg][0] is _UNBOUND:
+        raise _unbound_cell(frame.code, arg)
+    frame.fast[arg][0] = _UNBOUND
+
+
+def _delete_attr(frame, stack, arg):
+    delattr(stack.pop(), frame.code._names[arg])
+
+
+def _delete_subscript(frame, stack, arg):
+    key = stack.pop()
+    del stack.pop()[key]
+
+
+def _store_global(frame, stack, arg):
+    _set_global(frame.global_names, frame.code._names[arg], stack.pop())
+
+
+def _set_global(names, name, value):
+    if type(names) is dict:
+        names[name] = value
+    elif isinstance(names, dict):
+        dict.__setitem__(names, name, value)
+    else:
+        raise TypeError("frozendict object does not support item assignment")
+
+
+def _print(frame, stack, arg):
+    hook = getattr(sys, "displayhook", None)
+    if hook is None:
+        raise RuntimeError("lost sys.displayhook")
+    hook(stack.pop())
+
+
+def _load_class_deref(frame, stack, arg):
+    """A free variable in a class body or an annotation of one; the class's
+    names are on the stack."""
+    value = _mapped(stack.pop(), frame.code._slot_names[arg])
+    if value is _END:
+        value = frame.fast[arg][0]
+        if value is _UNBOUND:
+            raise _unbound_cell(frame.code, arg)
+    stack.append(value)
+
+
+def _load_class_global(frame, stack, arg):
+    name = frame.code._names[arg]
+    value = _mapped(stack.pop(), name)
+    stack.append(_global(frame, name) if value is _END else value)
+
+
+def _load_locals(frame, stack, arg):
+    stack.append(frame.local_names)
+
+
+def _assertion_error(frame, stack, arg):
+    stack.append(AssertionError)
+
+
+def _setup_annotations(frame, stack, arg):
+    if _mapped(frame.local_names, "__annotations__") is _END:
+        frame.local_names["__annotations__"] = {}
+
+
+def _bind_reader(frame, stack, arg):
+    """A builtin that reads its caller, used as a value: a function of this
+    module finds the caller itself."""
+    function = stack[-1]
+    kind = _readers.get(id(function))
+    if kind is None or kind == "super" or (_NATIVE and kind != "type"):
+        return
+
+    def reader(*args, **kwargs):
+        return _read(_caller(kind), kind, function, args, kwargs)
+
+    reader.__name__ = reader.__qualname__ = kind
+    reader.__module__ = "sys" if kind == "_getframe" else "builtins"
+    stack[-1] = reader
+
+
+# ------------------------------------------------------------------ imports
+
+
+def _import_name(frame, stack, arg):
+    name, names, level = frame.code._data[arg]
+    function = _mapped(frame.builtin_names, "__import__")
+    if function is _END:
+        raise ImportError("__import__ not found")
+    if name == "__future__" and not level:
+        # A program holds the modules that its own statements name.
+        import __future__
+    stack.append(function(name, frame.global_names, frame.local_names, names, level))
+
+
+def _import_from(frame, stack, arg):
+    stack.append(_imported(stack[-1], frame.code._data[arg]))
+
+
+def _imported(module, name):
+    """What ``from module import name`` binds."""
+    try:
+        return getattr(module, name)
+    except AttributeError:
+        pass
+    owner = getattr(module, "__name__", None)
+    if isinstance(owner, str):
+        value = sys.modules.get(owner + "." + name)
+        if value is not None:
+            return value
+    shown = owner if isinstance(owner, str) else "<unknown module name>"
+    where = getattr(module, "__file__", None)
+    message = "cannot import name " + repr(name) + " from "
+    if where is not None and getattr(getattr(module, "__spec__", None), "_initializing", False):
+        message += "partially initialized module " + repr(shown) + " (most likely due to a circular import)"
+    else:
+        message += repr(shown)
+    message += " (" + ("unknown location" if where is None else str(where)) + ")"
+    error = ImportError(message, name=shown, path=where)
+    error.name_from = name
+    raise error
+
+
+class _LazyImport:
+    """What a name of ``lazy import`` holds until source reads the name."""
+
+    def __init__(self, function, global_names, module, names, level, keeps_package):
+        self.function = function
+        self.global_names = global_names
+        self.module = module
+        self.names = names
+        self.level = level
+        self.keeps_package = keeps_package  # whether "a.b" gives a
+        shown = module
+        if level:
+            package = global_names.get("__package__") or global_names.get("__name__") or ""
+            for _ in range(level - 1):
+                package = package.rpartition(".")[0]
+            shown = package + "." + module if module else package
+        self.path = shown
+        self.name = shown if names is None else shown + "." + names[0]
+
+    def __repr__(self):
+        return "<lazy_import '" + self.name + "'>"
+
+    def resolve(self):
+        try:
+            value = self.function(self.module, self.global_names, None, self.names, self.level)
+            if self.names is not None:
+                return _imported(value, self.names[0])
+            if not self.keeps_package:
+                for part in self.module.split(".")[1:]:
+                    value = _imported(value, part)
+            return value
+        except BaseException as error:
+            cause = ImportError("lazy import of '" + self.name + "' raised an exception during resolution")
+            raise error from cause
+
+
+def _lazy_import(frame, stack, arg):
+    module, names, level, keeps_package = frame.code._data[arg]
+    if frame.local_names is not frame.global_names:
+        raise SyntaxError("'lazy import' is only allowed at module level")
+    function = _mapped(frame.builtin_names, "__import__")
+    if function is _END:
+        raise ImportError("__import__ not found")
+    value = _LazyImport(function, frame.global_names, module, names, level, keeps_package)
+    if names is not None:
+        # The name of a module that is there already needs no waiting.
+        loaded = sys.modules.get(value.path)
+        value = getattr(loaded, "__dict__", {}).get(names[0], value)
+    stack.append(value)
+
+
+def _import_star(frame, stack, arg):
+    module = stack.pop()
+    exported = getattr(module, "__all__", None)
+    names = exported
+    if exported is None:
+        names = getattr(module, "__dict__", None)
+        if names is None:
+            raise ImportError("from-import-* object has no __dict__ and no __all__")
+        names = list(names)
+    for name in names:
+        if not isinstance(name, str):
+            raise TypeError(("Item in " if exported is not None else "Key in ") + str(module.__name__)
+                            + (".__all__" if exported is not None else ".__dict__")
+                            + " must be str, not " + _type_name(name))
+        if exported is None and name[:1] == "_":
+            continue
+        frame.local_names[name] = getattr(module, name)
+
+
+# ------------------------------------------------------------------ with statements
+
+
+def _special(value, name):
+    """A special method, looked up on the type, or None."""
+    kind = type(value)
+    for base in kind.__mro__:
+        found = base.__dict__.get(name, _END)
+        if found is not _END:
+            bind = getattr(type(found), "__get__", None)
+            return found if bind is None else bind(found, value, kind)
+    # A type of the runtime may show no such item.
+    return getattr(value, name) if hasattr(kind, name) else None
+
+
+def _enter_with(frame, stack, arg):
+    context = stack.pop()
+    leave = _special(context, "__exit__")
+    enter = _special(context, "__enter__")
+    if leave is None or enter is None:
+        raise _no_context(context, "the context manager protocol (missed "
+                          + ("__exit__" if leave is None else "__enter__") + " method)",
+                          "the asynchronous context manager protocol", "async with",
+                          "__aenter__", "__aexit__")
+    stack.append(leave)
+    stack.append(enter())
+
+
+def _no_context(context, missing, other, statement, enter, leave):
+    message = "'" + _type_name(context) + "' object does not support " + missing
+    if hasattr(type(context), enter) and hasattr(type(context), leave):
+        message += " but it supports " + other + ". Did you mean to use '" + statement + "'?"
+    return TypeError(message)
+
+
+def _exit_with(frame, stack, arg):
+    stack.append(stack.pop()(None, None, None))
+
+
+def _exit_error(frame, stack, arg):
+    error = stack[-1]
+    stack.append(stack[-2](type(error), error, error.__traceback__))
+
+
+def _enter_async(frame, stack, arg):
+    context = stack.pop()
+    leave = _special(context, "__aexit__")
+    enter = _special(context, "__aenter__")
+    if leave is None or enter is None:
+        raise _no_context(context, "the asynchronous context manager protocol (missed "
+                          + ("__aexit__" if leave is None else "__aenter__") + " method)",
+                          "the context manager protocol", "with", "__enter__", "__exit__")
+    stack.append(leave)
+    stack.append(_awaitable(enter(), "__aenter__"))
+
+
+def _awaitable(value, method):
+    """The result of a method of an ``async with``, if it can be awaited."""
+    kind = type(value)
+    if not hasattr(kind, "__await__") and kind.__name__ not in ("coroutine", "generator"):
+        raise TypeError("'async with' received an object from " + method
+                        + " that does not implement __await__: " + kind.__name__)
+    return value
+
+
+def _exit_async(frame, stack, arg):
+    _exit_with(frame, stack, arg)
+    stack[-1] = _awaitable(stack[-1], "__aexit__")
+
+
+def _exit_async_error(frame, stack, arg):
+    _exit_error(frame, stack, arg)
+    stack[-1] = _awaitable(stack[-1], "__aexit__")
+
+
+class _Iterated:
+    """Awaits an iterator that ``__await__`` gave before."""
+
+    def __init__(self, iterator):
+        self.iterator = iterator
+
+    def __await__(self):
+        return self.iterator
+
+
+def _get_aiter(frame, stack, arg):
+    value = stack.pop()
+    start = _special(value, "__aiter__")
+    if start is None:
+        raise TypeError("'async for' requires an object with __aiter__ method, got " + _type_name(value))
+    iterator = start()
+    if not hasattr(type(iterator), "__anext__"):
+        raise TypeError("'async for' received an object from __aiter__ that does not implement __anext__: "
+                        + _type_name(iterator))
+    stack.append(iterator)
+
+
+def _get_anext(frame, stack, arg):
+    value = _special(stack[-1], "__anext__")()
+    kind = type(value)
+    if kind.__name__ not in ("coroutine", "generator", "async_generator_asend"):
+        try:
+            iterator = kind.__await__(value)
+            iter(iterator)
+        except Exception as error:
+            raise TypeError("'async for' received an invalid object from __anext__: "
+                            + kind.__name__) from error
+        value = _Iterated(iterator)
+    stack.append(value)
+
+
+# ------------------------------------------------------------------ classes
+
+
+class _HostCell:
+    """A cell of the reference interpreter, whose type.__new__ fills no list."""
+
+    def __init__(self):
+        import types
+
+        self.cell = types.CellType()
+
+    def __getitem__(self, index):
+        try:
+            return self.cell.cell_contents
+        except ValueError:
+            return _UNBOUND
+
+    def __setitem__(self, index, value):
+        self.cell.cell_contents = value
+
+
+def _resolved_bases(bases):
+    """The bases after ``__mro_entries__``."""
+    found = []
+    for base in bases:
+        entries = None if isinstance(base, type) else getattr(base, "__mro_entries__", None)
+        if entries is None:
+            found.append(base)
+            continue
+        replaced = entries(tuple(bases))
+        if not isinstance(replaced, tuple):
+            raise TypeError("__mro_entries__ must return a tuple")
+        found.extend(replaced)
+    return tuple(found)
+
+
+def _metaclass(kind, bases):
+    """The most derived metaclass of ``kind`` and those of the bases."""
+    for base in bases:
+        other = type(base)
+        if issubclass(kind, other):
+            continue
+        if not issubclass(other, kind):
+            raise TypeError("metaclass conflict: the metaclass of a derived class must be a (non-strict) "
+                            "subclass of the metaclasses of all its bases")
+        kind = other
+    return kind
+
+
+def _body_function(frame, code, cells):
+    """The body of a class as a function, for the events of its statement."""
+    record = _Function(code, frame, cells)
+    function = _plain_function(record)
+    _introduce(function, record)
+    return function
+
+
+def _build_class(frame, stack, arg):
+    place, name = frame.code._data[arg]
+    code = frame.code._consts[place]
+    keywords = stack.pop()
+    original = tuple(stack.pop())
+    cells = stack.pop()
+    known = _builtins()
+    hook = _mapped(frame.builtin_names, "__build_class__")
+    if hook is _END:
+        if frame.builtin_names is not known:
+            raise NameError("__build_class__ not found")
+    elif hook is not known.get("__build_class__"):
+        raise NotImplementedError("class statements do not call a replaced __build_class__ yet")
+    for key in keywords:
+        if not isinstance(key, str):
+            raise TypeError("keywords must be strings")
+    bases = _resolved_bases(original)
+    if "metaclass" in keywords:
+        kind = keywords.pop("metaclass")
+    else:
+        kind = type(bases[0]) if bases else type
+    if isinstance(kind, type):
+        kind = _metaclass(kind, bases)
+    names = {}
+    prepare = None if kind is type else getattr(kind, "__prepare__", None)
+    if prepare is not None:
+        names = prepare(name, bases, **keywords)
+        if not _is_mapping(names):
+            raise TypeError((kind.__name__ if isinstance(kind, type) else "<metaclass>")
+                            + ".__prepare__() must return a mapping, not " + _type_name(names))
+    fast = [_UNBOUND] * (code._size - len(cells))
+    for slot in code._cells:
+        fast[slot] = [_UNBOUND]
+        if not _NATIVE and code._slot_names[slot] in ("__class__", "__classdict__"):
+            fast[slot] = _HostCell()
+    fast.extend(cells)
+    cell, names_cell = _start(_Frame(code, frame.global_names, names, frame.builtin_names, fast))
+    if bases != original:
+        names["__orig_bases__"] = original
+    if names_cell is not None and kind is not type:
+        names["__classdictcell__"] = names_cell if _NATIVE else names_cell.cell
+    if cell is not None:
+        names["__classcell__"] = cell if _NATIVE else cell.cell
+    result = kind(name, bases, names, **keywords)
+    if isinstance(result, type):
+        if names_cell is not None:
+            if "__classdictcell__" in result.__dict__:
+                type.__delattr__(result, "__classdictcell__")
+            names_cell[0] = result.__dict__
+        if cell is not None:
+            _check_class_cell(cell[0], name, result)
+    stack.append(result)
+
+
+def _check_class_cell(found, name, result):
+    if found is _UNBOUND:
+        raise RuntimeError("__class__ not set defining " + repr(name) + " as " + repr(result)
+                           + ". Was __classcell__ propagated to type.__new__?")
+    if found is not result:
+        raise TypeError("__class__ set to " + repr(found) + " defining " + repr(name) + " as " + repr(result))
+
+
+# ------------------------------------------------------------------ match
+
+
+def _match_sequence(frame, stack, arg):
+    match stack.pop():
+        case [*_]:
+            stack.append(True)
+        case _:
+            stack.append(False)
+
+
+def _match_mapping(frame, stack, arg):
+    match stack.pop():
+        case {}:
+            stack.append(True)
+        case _:
+            stack.append(False)
+
+
+def _length(frame, stack, arg):
+    stack.append(len(stack.pop()))
+
+
+def _match_keys(frame, stack, arg):
+    keys = stack.pop()
+    read = stack.pop().get
+    seen = set()
+    found = []
+    for key in keys:
+        if key in seen:
+            raise ValueError("mapping pattern checks duplicate key (" + repr(key) + ")")
+        seen.add(key)
+        value = read(key, _END)
+        if value is _END:
+            stack.append(None)
+            return
+        found.append(value)
+    stack.append(tuple(found))
+
+
+def _match_rest(frame, stack, arg):
+    keys = stack.pop()
+    rest = dict(stack.pop())
+    for key in keys:
+        del rest[key]
+    stack.append(rest)
+
+
+_MATCHES_ITSELF = (bool, bytearray, bytes, dict, float, frozenset, int, list, set, str, tuple)
+
+
+def _match_class(frame, stack, arg):
+    count, names = frame.code._data[arg]
+    kind = stack.pop()
+    subject = stack.pop()
+    if not isinstance(kind, type):
+        raise TypeError("class pattern must refer to a class")
+    if not isinstance(subject, kind):
+        stack.append(None)
+        return
+    found = []
+    seen = set()
+    if count:
+        positional = getattr(kind, "__match_args__", None)
+        itself = False
+        if positional is None:
+            positional = ()
+            for base in kind.__mro__:
+                if base in _MATCHES_ITSELF or _is_frozendict(base):
+                    itself = True
+        elif not isinstance(positional, tuple):
+            raise TypeError(kind.__name__ + ".__match_args__ must be a tuple (got "
+                            + _type_name(positional) + ")")
+        allowed = 1 if itself else len(positional)
+        if allowed < count:
+            raise TypeError(kind.__name__ + "() accepts " + str(allowed) + " positional sub-pattern"
+                            + ("" if allowed == 1 else "s") + " (" + str(count) + " given)")
+        if itself:
+            found.append(subject)
+        else:
+            for name in positional[:count]:
+                if not isinstance(name, str):
+                    raise TypeError("__match_args__ elements must be strings (got " + _type_name(name) + ")")
+            names = positional[:count] + names
+    for name in names:
+        if name in seen:
+            raise TypeError(kind.__name__ + "() got multiple sub-patterns for attribute " + repr(name))
+        seen.add(name)
+        value = getattr(subject, name, _END)
+        if value is _END:
+            stack.append(None)
+            return
+        found.append(value)
+    stack.append(tuple(found))
+
+
+# ------------------------------------------------------------------ except*
+
+
+def _match_group(frame, stack, arg):
+    """Split the errors that are left by a clause's type."""
+    expected = stack.pop()
+    rest = stack.pop()
+    choices = expected if isinstance(expected, tuple) else (expected,)
+    for choice in choices:
+        if not _is_error_class(choice):
+            raise TypeError("catching classes that do not inherit from BaseException is not allowed")
+    groups = _groups()
+    for choice in choices:
+        if issubclass(choice, groups):
+            raise TypeError("catching ExceptionGroup with except* is not allowed. Use except instead.")
+    matched = None
+    if rest is not None:
+        if _is_caught(rest, choices):
+            matched = rest
+            rest = None
+            if not isinstance(matched, groups):
+                traceback = matched.__traceback__
+                matched = groups("", (matched,))
+                matched.__traceback__ = traceback
+        elif isinstance(rest, groups):
+            pair = rest.split(expected)
+            if not isinstance(pair, tuple):
+                raise TypeError(_type_name(rest) + ".split must return a tuple, not " + _type_name(pair))
+            if len(pair) < 2:
+                raise TypeError(_type_name(rest) + ".split must return a 2-tuple, got tuple of size "
+                                + str(len(pair)))
+            matched = pair[0]
+            rest = pair[1]
+    stack.append(rest)
+    stack.append(matched)
+    if matched is None:
+        return None
+    # The clause handles the part that matched.
+    frame.handled[-1] = matched
+    return _NEW_ERROR
+
+
+def _collect_group(frame, stack, arg):
+    """What an except* statement raises in the end, or None."""
+    rest = stack.pop()
+    found = stack.pop()
+    original = stack.pop()
+    if rest is not None:
+        found.append(rest)
+    groups = _groups()
+    result = None
+    if found and not isinstance(original, groups):
+        result = found[0]
+    elif found:
+        raised = []
+        kept = set()
+        for error in found:
+            if _same_origin(error, original):
+                _add_leaves(error, groups, kept)
             else:
-                pieces.append(format(self.value(part, scope), ""))
-        return "".join(pieces)
-
-    def formatted_field(self, node, scope):
-        value = self.value(node.expr, scope)
-        if node.conversion == "r":
-            value = repr(value)
-        elif node.conversion == "s":
-            value = str(value)
-        elif node.conversion == "a":
-            value = ascii(value)
-        specification = node.spec
-        if specification is None:
-            specification = ""
-        elif type(specification) is _FString:
-            specification = self.formatted_string(specification, scope)
-        return format(value, specification)
-
-    # ------------------------------------------------------------ calls
-
-    def arguments(self, function, nodes, scope):
-        """The positional and keyword arguments ``nodes`` give ``function``."""
-        positional = []
-        keywords = {}
-        for node in nodes:
-            if type(node) is tuple:
-                keywords[node[1]] = self.value(node[2], scope)
-            elif type(node) is not _Starred:
-                positional.append(self.value(node, scope))
-            elif not node.is_kw:
-                value = self.value(node.value, scope)
-                try:
-                    iterator = iter(value)
-                except TypeError:
-                    raise _not_iterable(value) from None
-                positional.extend(iterator)
-            else:
-                mapping = self.value(node.value, scope)
-                if not hasattr(mapping, "keys"):
-                    raise TypeError("Value after ** must be a mapping, not "
-                                    + _type_name(mapping))
-                for name in mapping.keys():
-                    if not isinstance(name, str):
-                        raise TypeError("keywords must be strings")
-                    if name in keywords:
-                        raise TypeError(
-                            _callable_text(function) + " got multiple values for "
-                            "keyword argument '" + name + "'")
-                    keywords[name] = mapping[name]
-        return positional, keywords
-
-    def call(self, node, scope):
-        function = self.value(node.func, scope)
-        positional, keywords = self.arguments(function, node.args, scope)
-        if (self.frame is not None and function is getframe
-                and not keywords and len(positional) <= 1 and scope.kind == "module"):
-            frame = self.frame
-            frame.f_lineno = frame.f_code.co_firstlineno + node.line - 1
-            depth = operator.index(positional[0]) if positional else 0
-            while depth > 0:
-                frame = frame.f_back
-                if frame is None:
-                    raise ValueError("call stack is not deep enough")
-                depth -= 1
-            return frame
-        if not node.args:
-            # The builtins that read the calling block.
-            if function is _globals:
-                return scope.module.global_names
-            if function is _locals or function is _vars:
-                return scope.snapshot()
-            if function is _dir:
-                return sorted(scope.snapshot())
-        elif len(positional) == 1 and not keywords:
-            if function is _eval:
-                return _evaluate(positional[0], scope.module.global_names,
-                                 scope.snapshot())
-            if function is _exec:
-                return _execute(positional[0], scope.module.global_names,
-                                scope.snapshot())
-        if keywords:
-            return function(*positional, **keywords)
-        return function(*positional)
-
-    # --------------------------------------------------- comprehensions
-
-    def comprehension(self, node, scope):
-        # The first iterable is evaluated in the enclosing block, at once.
-        first = iter(self.value(node.generators[0][1], scope))
-        inner = _ComprehensionScope(self.blocks[id(node)], scope, node.kind == "gen")
-        items = self.generate(node, first, inner)
-        if node.kind == "gen":
-            return items
-        if node.kind == "list":
-            return list(items)
-        if node.kind == "set":
-            return set(items)
-        mapping = {}
-        for key, value in items:
-            mapping[key] = value
-        return mapping
-
-    def generate(self, node, first, scope):
-        for _ in self.clause(node.generators, 0, first, scope):
-            if node.kind == "dict":
-                key = self.value(node.elt[0], scope)
-                yield key, self.value(node.elt[1], scope)
-            else:
-                yield self.value(node.elt, scope)
-
-    def clause(self, generators, index, iterable, scope):
-        """Bind the iteration variables of ``generators[index:]``, yielding
-        once for each combination their conditions accept."""
-        target, _iterable, conditions = generators[index]
-        for item in iterable:
-            self.assign(target, item, scope)
-            wanted = True
-            for condition in conditions:
-                if not self.value(condition, scope):
-                    wanted = False
-                    break
-            if not wanted:
-                continue
-            if index + 1 == len(generators):
-                yield None
-            else:
-                inner = self.value(generators[index + 1][1], scope)
-                yield from self.clause(generators, index + 1, inner, scope)
+                raised.append(error)
+        if kept:
+            part = _with_leaves(original, groups, kept)
+            if part is not None:
+                raised.append(part)
+        if len(raised) == 1:
+            result = raised[0]
+        elif raised:
+            result = groups("", raised)
+    stack.append(result)
 
 
-# ---------------------------------------------------------------- builtins
-#
-# ``__builtins__`` of evaluated source. A builtin that reads the calling block
-# is handled where it is called (_Interpreter.call); one that pcc has no
-# function object for is a function here.
+def _same_origin(first, second):
+    return (getattr(first, "__notes__", None) is getattr(second, "__notes__", None)
+            and first.__traceback__ is second.__traceback__
+            and first.__cause__ is second.__cause__
+            and first.__context__ is second.__context__)
 
 
-def _calling_block(name, args):
-    if args:
-        raise TypeError(name + "() takes no arguments (" + str(len(args)) + " given)")
-    raise NotImplementedError(name + "() is only supported as a direct call")
+def _add_leaves(error, groups, found):
+    if isinstance(error, groups):
+        for item in error.exceptions:
+            _add_leaves(item, groups, found)
+    else:
+        found.add(id(error))
 
 
-def _globals(*args):
-    _calling_block("globals", args)
+def _with_leaves(group, groups, kept):
+    return group.subgroup(lambda error: not isinstance(error, groups) and id(error) in kept)
 
 
-def _locals(*args):
-    _calling_block("locals", args)
+def _groups():
+    return _rare_builtin("BaseExceptionGroup")
+
+
+# ------------------------------------------------------------------ annotations and type parameters
+
+
+def _fake_globals(frame, stack, arg):
+    """An annotation function gives no text and no forward references."""
+    if frame.fast[0] > 2:
+        raise NotImplementedError
+
+
+def _make_type_parameter(frame, stack, arg):
+    import _pcc_type_parameters
+
+    kind, bounded, has_default = frame.code._data[arg]
+    default = stack.pop() if has_default else None
+    bound = stack.pop() if bounded else None
+    stack[-1] = _pcc_type_parameters.parameter(
+        kind, stack[-1], bound if bounded == 1 else None, bound if bounded == 2 else None, default)
+
+
+def _make_type_alias(frame, stack, arg):
+    import _pcc_type_parameters
+
+    value = stack.pop()
+    parameters = stack.pop()
+    stack[-1] = _pcc_type_parameters.alias(
+        stack[-1], parameters, value, frame.global_names.get("__name__"))
+
+
+def _set_type_parameters(frame, stack, arg):
+    function = stack.pop()
+    function.__type_params__ = stack[-1]
+    stack[-1] = function
+
+
+def _generic_base(frame, stack, arg):
+    import _pcc_type_parameters
+
+    stack[-1] = _pcc_type_parameters.generic(stack[-1])
+
+
+_OPERATIONS = [
+    _match_error, _build_dict, _build_set, _map_add, _set_add, _list_extend, _set_update, _dict_update,
+    _dict_merge, _call_unpacked, _make_function, _load_cell, _make_cell, _clear_fast, _unary, _format,
+    _join, _build_slice, _unpack_star, _raise, _delete_fast, _delete_name, _delete_global, _delete_deref,
+    _delete_attr, _delete_subscript, _store_global, _import_name, _import_from, _import_star, _enter_with,
+    _exit_with, _exit_error, _print, _load_class_deref, _load_class_global, _load_locals, _build_class,
+    _assertion_error, _setup_annotations, _get_aiter, _get_anext, _enter_async, _exit_async, _exit_async_error,
+    _match_sequence, _match_mapping, _match_keys, _match_class, _length, _match_rest, _match_group,
+    _collect_group, _make_type_parameter, _make_type_alias, _set_type_parameters, _generic_base, _fake_globals,
+    _bind_reader, _lazy_import, _convert,
+]
+
+
+# ------------------------------------------------------------------ builtins
+
+
+def _caller(name):
+    frame = _frames.active()
+    if frame is None:
+        raise NotImplementedError(name + "() of compiled code is only supported as a direct call")
+    return frame
+
+
+def _globals():
+    return _caller("globals").global_names
+
+
+def _locals():
+    return _snapshot(_caller("locals"))
 
 
 def _vars(*args):
     if len(args) > 1:
         raise TypeError("vars expected at most 1 argument, got " + str(len(args)))
-    if not args:
-        _calling_block("vars", args)
-    return vars(args[0])
+    return vars(args[0]) if args else _snapshot(_caller("vars"))
 
 
 def _dir(*args):
     if len(args) > 1:
         raise TypeError("dir expected at most 1 argument, got " + str(len(args)))
-    if not args:
-        _calling_block("dir", args)
-    return dir(args[0])
+    return dir(args[0]) if args else sorted(_snapshot(_caller("dir")).keys())
 
 
 def _super(*args):
-    raise NotImplementedError("super() in evaluated source is not supported yet")
+    if not args:
+        return _super_of(_caller("super"))
+    if len(args) != 2:
+        raise NotImplementedError("super() takes a class and an object here")
+    return super(args[0], args[1])
 
 
 def _compile(*args, **kwargs):
-    return run_compile(args, kwargs)
+    frame = _frames.active()
+    if frame is None:
+        return run_compile(args, kwargs)
+    return _read(frame, "compile", None, args, kwargs)
 
 
 def _eval(*args, **kwargs):
-    return run_eval(args, kwargs)
+    frame = _frames.active()
+    if frame is None:
+        return run_eval(args, kwargs)
+    return _read(frame, "eval", None, args, kwargs)
 
 
 def _exec(*args, **kwargs):
-    return run_exec(args, kwargs)
+    frame = _frames.active()
+    if frame is None:
+        return run_exec(args, kwargs)
+    return _read(frame, "exec", None, args, kwargs)
 
 
-def _open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None,
-          closefd=True, opener=None):
-    if buffering != -1 or not closefd or opener is not None:
-        raise NotImplementedError(
-            "open() in evaluated source takes no buffering, closefd or opener")
-    return open(file, mode, encoding=encoding, errors=errors, newline=newline)
+_globals.__name__ = _globals.__qualname__ = "globals"
+_locals.__name__ = _locals.__qualname__ = "locals"
+_vars.__name__ = _vars.__qualname__ = "vars"
+_dir.__name__ = _dir.__qualname__ = "dir"
+_compile.__name__ = _compile.__qualname__ = "compile"
+_eval.__name__ = _eval.__qualname__ = "eval"
+_exec.__name__ = _exec.__qualname__ = "exec"
+if _NATIVE:
+    _publish_builtin(_globals, "builtins", "globals", "source.globals")
+    _publish_builtin(_locals, "builtins", "locals", "source.locals")
+    _publish_builtin(_vars, "builtins", "vars", "source.vars")
+    _publish_builtin(_dir, "builtins", "dir", "source.dir")
+    _publish_builtin(_compile, "builtins", "compile", "source.compile")
+    _publish_builtin(_eval, "builtins", "eval", "source.eval")
+    _publish_builtin(_exec, "builtins", "exec", "source.exec")
 
 
-def _import(name, globals=None, locals=None, fromlist=(), level=0):
-    if level:
-        raise NotImplementedError("__import__() in evaluated source takes no level")
-    module = importlib.import_module(name)
-    if fromlist or "." not in name:
-        return module
-    return importlib.import_module(name.split(".")[0])
+# The builtins of the source, once it needs them.
+_default_names = [None]
+# id(function) -> name, for the builtins that read their caller.
+_readers = {}
 
 
-_BUILTINS = {
-    "__debug__": True, "__import__": _import, "__name__": "builtins",
-    "None": None, "True": True, "False": False, "Ellipsis": Ellipsis,
-    "NotImplemented": NotImplemented,
-    "abs": abs, "all": all, "any": any, "ascii": ascii, "bin": bin, "bool": bool,
-    "bytearray": bytearray, "bytes": bytes, "callable": callable, "chr": chr,
-    "classmethod": classmethod, "compile": _compile, "complex": complex, "delattr": delattr,
-    "dict": dict, "dir": _dir, "divmod": divmod, "enumerate": enumerate,
-    "eval": _eval, "exec": _exec, "filter": filter, "float": float,
-    "format": format, "frozenset": frozenset, "getattr": getattr,
-    "globals": _globals, "hasattr": hasattr, "hash": hash, "hex": hex, "id": id,
-    "input": input, "int": int, "isinstance": isinstance, "issubclass": issubclass,
-    "iter": iter, "len": len, "list": list, "locals": _locals, "map": map,
-    "max": max, "memoryview": memoryview, "min": min, "next": next,
-    "object": object, "oct": oct, "open": _open, "ord": ord, "pow": pow,
-    "print": print, "property": property, "range": range, "repr": repr,
-    "reversed": reversed, "round": round, "set": set, "setattr": setattr,
-    "slice": slice, "sorted": sorted, "staticmethod": staticmethod, "str": str,
-    "sum": sum, "super": _super, "tuple": tuple, "type": type, "vars": _vars,
-    "zip": zip,
-    "ArithmeticError": ArithmeticError, "AssertionError": AssertionError,
-    "AttributeError": AttributeError, "BaseException": BaseException,
-    "BlockingIOError": BlockingIOError, "BrokenPipeError": BrokenPipeError,
-    "BufferError": BufferError, "BytesWarning": BytesWarning,
-    "ChildProcessError": ChildProcessError,
-    "ConnectionAbortedError": ConnectionAbortedError,
-    "ConnectionError": ConnectionError,
-    "ConnectionRefusedError": ConnectionRefusedError,
-    "ConnectionResetError": ConnectionResetError,
-    "DeprecationWarning": DeprecationWarning, "EOFError": EOFError,
-    "EncodingWarning": EncodingWarning, "EnvironmentError": OSError,
-    "Exception": Exception, "FileExistsError": FileExistsError,
-    "FileNotFoundError": FileNotFoundError,
-    "FloatingPointError": FloatingPointError, "FutureWarning": FutureWarning,
-    "GeneratorExit": GeneratorExit, "IOError": OSError, "ImportError": ImportError,
-    "ImportWarning": ImportWarning, "IndentationError": IndentationError,
-    "IndexError": IndexError, "InterruptedError": InterruptedError,
-    "IsADirectoryError": IsADirectoryError, "KeyError": KeyError,
-    "KeyboardInterrupt": KeyboardInterrupt, "LookupError": LookupError,
-    "MemoryError": MemoryError, "ModuleNotFoundError": ModuleNotFoundError,
-    "NameError": NameError, "NotADirectoryError": NotADirectoryError,
-    "NotImplementedError": NotImplementedError, "OSError": OSError,
-    "OverflowError": OverflowError,
-    "PendingDeprecationWarning": PendingDeprecationWarning,
-    "PermissionError": PermissionError, "ProcessLookupError": ProcessLookupError,
-    "RecursionError": RecursionError, "ReferenceError": ReferenceError,
-    "ResourceWarning": ResourceWarning, "RuntimeError": RuntimeError,
-    "RuntimeWarning": RuntimeWarning, "StopAsyncIteration": StopAsyncIteration,
-    "StopIteration": StopIteration, "SyntaxError": SyntaxError,
-    "SyntaxWarning": SyntaxWarning, "SystemError": SystemError,
-    "SystemExit": SystemExit, "TabError": TabError, "TimeoutError": TimeoutError,
-    "TypeError": TypeError, "UnboundLocalError": UnboundLocalError,
-    "UnicodeDecodeError": UnicodeDecodeError,
-    "UnicodeEncodeError": UnicodeEncodeError, "UnicodeError": UnicodeError,
-    "UnicodeTranslateError": UnicodeTranslateError,
-    "UnicodeWarning": UnicodeWarning, "UserWarning": UserWarning,
-    "ValueError": ValueError, "Warning": Warning,
-    "ZeroDivisionError": ZeroDivisionError,
-}
+def _builtins():
+    names = _default_names[0]
+    if names is None:
+        import builtins
+
+        names = builtins.__dict__
+        own = {"globals": _globals, "locals": _locals, "vars": _vars, "dir": _dir, "super": _super,
+               "compile": _compile, "eval": _eval, "exec": _exec}
+        if _NATIVE:
+            for name in own:
+                names.setdefault(name, own[name])
+        else:
+            for name in own:
+                _readers[id(names[name])] = name
+            names = dict(names)
+            for name in ("compile", "eval", "exec"):
+                names[name] = own[name]
+        for name in own:
+            _readers[id(names[name])] = name
+        _readers[id(type)] = "type"
+        _readers[id(getframe)] = "_getframe"
+        _readers[id(_system_getframe)] = "_getframe"
+        _default_names[0] = names
+    return names
 
 
-# ------------------------------------------------------------- entry points
+_system_getframe = sys._getframe
 
 
-def _compile_block(text, filename, expression):
-    tree = _parsed(text, expression, filename)
-    analysis = _Analysis(text, filename)
-    names = _Names("module", None)
-    if expression:
-        analysis.expression(tree, names)
+def _rare_builtin(name):
+    """A builtin that is written in Python and imported when source names it."""
+    names = _builtins()
+    if name in names:
+        return names[name]
+    if name == "BaseExceptionGroup" or name == "ExceptionGroup":
+        import _pcc_exception_groups
+
+        value = getattr(_pcc_exception_groups, name)
+    elif name == "aiter":
+        value = aiter
+    elif name == "anext":
+        value = anext
+    elif name == "_IncompleteInputError":
+        import _pcc_incomplete
+
+        value = _pcc_incomplete._IncompleteInputError
     else:
-        analysis.block(tree, names)
-    analysis.finish()
-    return tree, analysis, names
+        return _END
+    names[name] = value
+    return value
 
 
-class _Code:
-    """Reusable module-level source and its analysis, independent of a namespace."""
+def _builtin_names(global_names):
+    """The builtins that source with these globals sees."""
+    names = _direct(global_names, "__builtins__")
+    if names is _END:
+        return _builtins()
+    if isinstance(names, type(sys)):
+        names = names.__dict__
+        if names is _builtins():
+            return names
+    return names
 
-    def __init__(self, block, expression, filename, name, qualname, first):
-        self._block = block
-        self._expression = expression
-        self._filename = filename
-        self._name = name
-        self._qualname = qualname
-        self._first = first
 
-    @property
-    def co_filename(self):
-        return self._filename
+# ------------------------------------------------------------------ entry points
 
-    @property
-    def co_name(self):
-        return self._name
 
-    @property
-    def co_qualname(self):
-        return self._qualname
+def _checked_source(source, name):
+    if isinstance(source, str):
+        return source
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        return bytes(source)
+    if name == "compile":
+        raise TypeError("compile() arg 1 must be a string, bytes or AST object")
+    raise TypeError(name + "() arg 1 must be a string, bytes or code object")
 
-    @property
-    def co_firstlineno(self):
-        return self._first
 
-    def replace(self, **changes):
-        for key in changes:
-            value = changes[key]
-            if key in ("co_filename", "co_name", "co_qualname"):
-                if not isinstance(value, str):
-                    raise TypeError("replace() argument '" + key + "' must be str, not "
-                                    + ("None" if value is None else type(value).__name__))
-            elif key != "co_firstlineno":
-                raise TypeError("replace() got an unexpected keyword argument '" + key + "'")
-        first = operator.index(changes.get("co_firstlineno", self._first))
-        if first < -2147483648 or first > 2147483647:
-            raise OverflowError("Python int too large to convert to C int")
-        if first < 0:
-            raise ValueError("co_firstlineno must be a positive integer")
-        return _Code(self._block, self._expression, changes.get("co_filename", self._filename),
-                     changes.get("co_name", self._name), changes.get("co_qualname", self._qualname), first)
+def _compiled(source, filename, mode, flags=0, optimize=-1, module=None):
+    from _ast_parser import give_warning, parse_source, place_of
+
+    def warn(message, node):
+        place = place_of(filename, node)
+        if give_warning(message, filename, place[1], module):
+            raise SyntaxError(message, place)
+
+    if optimize < 0:
+        optimize = sys.flags.optimize
+    tree = parse_source(source, filename, mode, flags, module)
+    return _compile_tree(tree, filename, flags, optimize, warn)
 
 
 def compile_string(source, filename, start):
-    """Compile file and expression inputs using the Python source parser."""
-    if start not in (257, 258):
-        raise NotImplementedError("only Py_file_input and Py_eval_input are supported")
-    expression = start == 258
-    text = _source_text(source, "compile")
-    block = _compile_block(text, filename, expression)
-    return _Code(block, expression, filename, "<module>", "<module>", 1)
+    """Py_CompileString: ``start`` is Py_single_input, Py_file_input or Py_eval_input."""
+    if start not in (256, 257, 258):
+        raise ValueError("compile_string() takes Py_single_input, Py_file_input or Py_eval_input")
+    mode = "single" if start == 256 else "exec" if start == 257 else "eval"
+    return _compiled(_checked_source(source, "compile"), filename, mode)
 
 
 _COMPILE_PARAMETERS = (
@@ -1999,8 +2222,9 @@ def _compile_int(value):
     return value
 
 
-def run_compile(args, kwargs):
-    """Bind CPython's compile arguments before parsing reusable source."""
+def run_compile(args, kwargs, inherited=0):
+    """Bind CPython's compile arguments before parsing. ``inherited`` are the
+    __future__ flags of the calling source."""
     count = len(args)
     total = count + len(kwargs)
     if total > 8:
@@ -2034,144 +2258,155 @@ def run_compile(args, kwargs):
         raise ValueError("embedded null character")
     flags = _compile_int(values[3])
     # The truth conversion can itself call user code or raise.
-    bool(values[4])
+    dont_inherit = bool(values[4])
     optimize = _compile_int(values[5])
     module = values[6]
     if module is not None and not isinstance(module, str):
         raise TypeError("compile() argument 'module' must be str or None, not " + _type_name(module))
-    _compile_int(values[7])
-    # CPython 3.15's compiler, future and obsolete flag bits. Distinguish
-    # invalid input from valid options the owned parser cannot implement.
+    feature_version = _compile_int(values[7])
     if flags & ~0x1fef610:
         raise ValueError("compile(): unrecognised flags")
     if optimize < -1 or optimize > 2:
         raise ValueError("compile(): invalid optimize value")
+    if not dont_inherit:
+        flags |= inherited
+    only_ast = bool(flags & _ONLY_AST)
     if mode == "func_type":
-        if not (flags & 0x400):
+        if not only_ast:
             raise ValueError("compile() mode 'func_type' requires flag PyCF_ONLY_AST")
-        raise NotImplementedError("compile() does not produce AST objects yet")
+        raise NotImplementedError("compile() does not support mode 'func_type' yet")
     if mode not in ("exec", "eval", "single"):
-        raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
-    if mode == "single":
-        raise NotImplementedError("compile() does not support interactive input yet")
-    if flags or optimize > 0 or module is not None:
-        raise NotImplementedError("compile() does not support flags, optimization or module names yet")
-    return compile_string(values[0], filename, 258 if mode == "eval" else 257)
+        raise ValueError("compile() mode must be 'exec', 'eval', 'single' or 'func_type'" if only_ast
+                         else "compile() mode must be 'exec', 'eval' or 'single'")
+    if flags & 0x1000:
+        raise NotImplementedError("compile() does not support type comments yet")
+    if flags & _OPTIMIZED_AST or (only_ast and 0 <= feature_version < 15):
+        raise NotImplementedError("compile() makes no optimized tree and none of an older Python yet")
+    source = _checked_source(values[0], "compile")
+    if only_ast:
+        from _ast_parser import parse_source
+
+        return parse_source(source, filename, mode, flags, module)
+    return _compiled(source, filename, mode, flags, optimize, module)
 
 
-def getframe(depth=0, /):
-    """The callable exposed through the sys module to C extensions."""
-    return sys._getframe(max(0, operator.index(depth)) + 1)
-
-
-class _FrameSnapshot:
-    """Host-side model for the writable frame snapshots of native programs."""
-
-
-def eval_code(code, global_names, local_names):
+def eval_code(code, global_names, local_names, closure=()):
+    """Run a code object: PyEval_EvalCode and what eval() and exec() do."""
     if type(code) is not _Code:
         raise TypeError("PyEval_EvalCode requires a code object")
-    if not isinstance(global_names, dict):
-        raise TypeError("globals must be a dict")
+    if not _is_globals(global_names):
+        raise TypeError("globals must be a dict or a frozendict")
     if local_names is None:
         local_names = global_names
     if not _is_mapping(local_names):
         raise TypeError("locals must be a mapping")
-    tree, analysis, names = code._block
-    scope = _ModuleScope(names, global_names, local_names)
-    interpreter = _Interpreter(analysis, tree)
-    if sys.implementation.name == "pcc":
-        # A fresh native snapshot is detached from the active stack. Its
-        # caller is already the caller of this evaluation, across the C ABI.
-        frame = sys._getframe()
+    fast = [_UNBOUND] * (code._size - len(code._freevars))
+    for slot in code._cells:
+        fast[slot] = [_UNBOUND]
+    fast.extend(closure)
+    if code._flags & 1:
+        local_names = None
+    frame = _Frame(code, global_names, local_names, _builtin_names(global_names), fast)
+    kind = code._flags & (_GENERATOR | _COROUTINE | _ASYNC_GENERATOR)
+    if kind == _COROUTINE:
+        return _described(_await(frame), code)
+    if kind == _GENERATOR:
+        return _described(_generate(frame), code)
+    if kind:
+        return _frames.described_async(_generate_async(frame), code)
+    return _start(frame)
+
+
+def _needs_globals(name):
+    raise NotImplementedError(
+        name + "() without a globals dictionary is not supported yet; "
+        "pass the namespaces")
+
+
+def _is_closed(code):
+    """Whether an expression can run without namespaces: it names nothing and
+    calls nothing that could look at its caller."""
+    return not code._names and not code._size and 60 not in code._ops and -60 not in code._ops
+
+
+def _evaluate(source, global_names, local_names, inherited=0):
+    return _evaluate_arguments("eval", [source, global_names, local_names, None], inherited)
+
+
+def _evaluate_arguments(name, values, inherited=0):
+    """Run the bound arguments of eval() or exec()."""
+    source, global_names, local_names, closure = values
+    if global_names is None:
+        frame = _frames.active()
+        if frame is not None:
+            global_names = frame.global_names
+            if local_names is None:
+                local_names = _snapshot(frame)
+    if name == "eval":
+        if local_names is not None and not _is_mapping(local_names):
+            raise TypeError("locals must be a mapping")
+        if global_names is not None and not _is_globals(global_names):
+            raise TypeError("globals must be a real dict or a frozendict; try eval(expr, {}, mapping)"
+                            if _is_mapping(global_names) else "globals must be a dict or a frozendict")
     else:
-        frame = _FrameSnapshot()
-        frame.f_back = sys._getframe(1)
-    frame.f_code = code
-    frame.f_globals = global_names
-    frame.f_locals = local_names
-    frame.f_lineno = code.co_firstlineno
-    frame.f_lasti = -1
-    interpreter.frame = frame
-    if code._expression:
-        return interpreter.value(tree, scope)
-    interpreter.run(tree, scope)
-    return None
-
-
-def _evaluate(source, global_names, local_names):
-    if global_names is not None and "__builtins__" not in global_names:
-        global_names["__builtins__"] = _BUILTINS
-    if type(source) is _Code:
         if global_names is None:
-            _needs_globals("eval")
-        return eval_code(source, global_names, local_names)
-    text = _source_text(source, "eval").lstrip(" \t")
-    tree, analysis, names = _compile_block(text, _FILENAME, True)
-    # A first-class eval may cross a call site that has no frame snapshot.
-    # Use the full analysis before executing even the first operand. A
-    # binding can write back, another block can capture the namespace, and
-    # a descriptor or call can dispatch to code that observes its caller.
-    # Leave absent namespaces absent. Never substitute an empty dictionary.
-    if global_names is None and (names.used or names.bound or analysis.blocks
-                                 or analysis.has_dispatch):
-        _needs_globals("eval")
-    scope = _ModuleScope(names, global_names, local_names)
-    return _Interpreter(analysis, tree).value(tree, scope)
-
-
-def _execute(source, global_names, local_names, filename=_FILENAME):
-    if "__builtins__" not in global_names:
-        global_names["__builtins__"] = _BUILTINS
+            _needs_globals("exec")
+        if not _is_globals(global_names):
+            raise TypeError("exec() globals must be a dict or a frozendict, not " + _type_name(global_names))
+        if local_names is not None and not _is_mapping(local_names):
+            raise TypeError("locals must be a mapping or None, not " + _type_name(local_names))
+    if type(global_names) is dict:
+        if "__builtins__" not in global_names:
+            global_names["__builtins__"] = _builtins()
+    elif isinstance(global_names, dict):
+        if not dict.__contains__(global_names, "__builtins__"):
+            _set_global(global_names, "__builtins__", _builtins())
+    elif global_names is not None and "__builtins__" not in global_names:
+        raise TypeError("cannot assign __builtins__ to frozendict globals")
+    cells = ()
     if type(source) is _Code:
-        eval_code(source, global_names, local_names)
-        return None
-    text = _source_text(source, "exec")
-    tree, analysis, names = _compile_block(text, filename, False)
-    scope = _ModuleScope(names, global_names, local_names)
-    _Interpreter(analysis, tree).run(tree, scope)
+        code = source
+        if name == "eval":
+            if code._freevars:
+                raise TypeError("code object passed to eval() may not contain free variables")
+        elif not code._freevars:
+            if closure is not None:
+                raise TypeError("cannot use a closure with this code object")
+        elif type(closure) is not tuple or len(closure) != len(code._freevars) or not _are_cells(closure):
+            raise TypeError("code object requires a closure of exactly length " + str(len(code._freevars)))
+        else:
+            cells = closure
+        if global_names is None:
+            _needs_globals(name)
+    else:
+        if closure is not None:
+            raise TypeError("closure can only be used when source is a code object")
+        source = _checked_source(source, name)
+        if name == "eval":
+            source = source.lstrip(" \t" if isinstance(source, str) else b" \t")
+        module = None if global_names is None else _direct(global_names, "__name__")
+        code = _compiled(source, _FILENAME, name, inherited,
+                         module=module if isinstance(module, str) else None)
+        if global_names is None:
+            if not _is_closed(code):
+                _needs_globals("eval")
+            global_names = {}
+    result = eval_code(code, global_names, local_names, cells)
+    return result if name == "eval" else None
 
 
-def _declared_encoding(source):
-    """The encoding a coding comment on one of the first two lines declares
-    (PEP 263), or None."""
-    lines = source.split(b"\n", 2)
-    for index in range(min(2, len(lines))):
-        line = lines[index].lstrip(b" \t\f")
-        if not line.startswith(b"#"):
-            if index == 0 and line.strip() == b"":
-                continue
-            return None
-        at = line.find(b"coding")
-        if at >= 0 and at + 6 < len(line) and line[at + 6:at + 7] in (b":", b"="):
-            rest = line[at + 7:].lstrip(b" \t")
-            end = 0
-            while end < len(rest) and (rest[end:end + 1].isalnum() or rest[end:end + 1] in (b"-", b"_", b".")):
-                end += 1
-            if end:
-                return rest[:end].decode("ascii")
-    return None
-
-
-def _decode_source(source):
-    """Apply the same encoding rules to byte strings and files."""
-    bom = source.startswith(b"\xef\xbb\xbf")
-    if bom:
-        source = source[3:]
-    encoding = _declared_encoding(source)
-    if bom and encoding is not None and encoding.lower().replace("_", "-") not in ("utf-8", "utf8"):
-        raise SyntaxError("encoding problem: " + encoding + " with BOM")
-    try:
-        return source.decode(encoding or "utf-8")
-    except LookupError:
-        raise SyntaxError("unknown encoding: " + encoding) from None
-    except UnicodeDecodeError as error:
-        raise SyntaxError("(unicode error) " + str(error)) from None
+def _are_cells(values):
+    for value in values:
+        if type(value) is not list:
+            return False
+    return True
 
 
 def run_source_file(source, filename, namespace):
     """Run the bytes of a module's source file in the module's namespace."""
-    _execute(_decode_source(source), namespace, namespace, filename)
+    if "__builtins__" not in namespace:
+        namespace["__builtins__"] = _builtins()
+    eval_code(_compiled(source, filename, "exec"), namespace, namespace)
 
 
 def _bound_arguments(name, args, kwargs, keywords):
@@ -2180,9 +2415,11 @@ def _bound_arguments(name, args, kwargs, keywords):
     count = len(args)
     if count < 1:
         raise TypeError(name + "() takes at least 1 positional argument (0 given)")
-    if count + len(kwargs) > 1 + len(keywords) or count > 3:
+    if count + len(kwargs) > 1 + len(keywords):
         raise TypeError(name + "() takes at most " + str(1 + len(keywords))
                         + " arguments (" + str(count + len(kwargs)) + " given)")
+    if count > 3:
+        raise TypeError(name + "() takes at most 3 positional arguments (" + str(count) + " given)")
     values = [args[0], None, None, None]
     for index in range(1, count):
         values[index] = args[index]
@@ -2199,42 +2436,28 @@ def _bound_arguments(name, args, kwargs, keywords):
 
 
 def _is_mapping(value):
+    """What CPython takes for a mapping: also a list, which then refuses names."""
+    return isinstance(value, dict) or hasattr(type(value), "__getitem__")
+
+
+def _is_frozendict(kind):
+    # The module of the type is not loaded in a program that does not name it.
+    return kind.__name__ == "frozendict" and kind.__module__ == "builtins"
+
+
+def _is_globals(value):
     if isinstance(value, dict):
         return True
-    return hasattr(value, "__getitem__") and hasattr(value, "keys")
-
-
-def _needs_globals(name):
-    raise NotImplementedError(
-        name + "() without a globals dictionary is not supported yet; "
-        "pass the namespaces")
+    for base in type(value).__mro__:
+        if _is_frozendict(base):
+            return True
+    return False
 
 
 def run_eval(args, kwargs):
-    source, global_names, local_names, _unused = _bound_arguments(
-        "eval", args, kwargs, ("globals", "locals"))
-    if local_names is not None and not _is_mapping(local_names):
-        raise TypeError("locals must be a mapping")
-    if global_names is not None and not isinstance(global_names, dict):
-        raise TypeError("globals must be a dict or a frozendict")
-    if local_names is None:
-        local_names = global_names
-    return _evaluate(source, global_names, local_names)
+    return _evaluate_arguments("eval", _bound_arguments("eval", args, kwargs, ("globals", "locals")))
 
 
 def run_exec(args, kwargs):
-    source, global_names, local_names, closure = _bound_arguments(
-        "exec", args, kwargs, ("globals", "locals", "closure"))
-    if global_names is None:
-        _needs_globals("exec")
-    if not isinstance(global_names, dict):
-        raise TypeError("exec() globals must be a dict or a frozendict, not "
-                        + _type_name(global_names))
-    if local_names is None:
-        local_names = global_names
-    elif not _is_mapping(local_names):
-        raise TypeError("locals must be a mapping or None, not "
-                        + _type_name(local_names))
-    if closure is not None:
-        raise TypeError("closure can only be used when source is a code object")
-    _execute(source, global_names, local_names)
+    _evaluate_arguments(
+        "exec", _bound_arguments("exec", args, kwargs, ("globals", "locals", "closure")))

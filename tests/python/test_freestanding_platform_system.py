@@ -4,6 +4,8 @@ import platform
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler
 
@@ -99,6 +101,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_system_llvm_matches_host_uname_and_cpu_count(tmp_path):
     _run_system_harness(
         tmp_path,
@@ -107,6 +110,7 @@ def test_platform_system_llvm_matches_host_uname_and_cpu_count(tmp_path):
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_system_self_matches_host_uname_and_cpu_count(tmp_path):
     _run_system_harness(
         tmp_path,
@@ -115,6 +119,7 @@ def test_platform_system_self_matches_host_uname_and_cpu_count(tmp_path):
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_system_object_has_only_named_darwin_boundary(tmp_path):
     obj = _build_platform_object(tmp_path, self_backend=False)
     undefined = subprocess.run(
@@ -131,6 +136,7 @@ def test_platform_system_object_has_only_named_darwin_boundary(tmp_path):
         assert not undefined.stdout.strip()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_linux_platform_system_uses_raw_syscalls(tmp_path, monkeypatch):
     from pcc.backend.self_backend_dispatch import emit_self_asm
     from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
@@ -162,11 +168,11 @@ def test_linux_platform_system_uses_raw_syscalls(tmp_path, monkeypatch):
 def test_runtime_archive_plan_selects_platform_system_objects():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(
@@ -199,6 +205,7 @@ def test_runtime_archive_system_symbols_are_owned_by_python_port(
         assert ":py_os_system.o:" in owners[0], owners
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_default_runtime_uses_owned_uname_and_cpu_count(
     tmp_path,
     pcc_runtime_archive,

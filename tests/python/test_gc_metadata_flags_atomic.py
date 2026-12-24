@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from tests.python.test_owned_tempfile_provider import Obj, Runtime
+from tests.python.owned_runtime_model import Obj, Runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc/runtime/py"

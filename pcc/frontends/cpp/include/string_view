@@ -1,71 +1,8 @@
-// C++17 [string.view]. Borrowed character range with default traits.
+// C++17 [string.view.synop].
 #ifndef _PCC_CXX_STRING_VIEW
 #define _PCC_CXX_STRING_VIEW
-#include <cstddef>
-#include <type_traits>
-namespace std {
-template<class CharT> struct char_traits;
-template<class CharT, class Traits = char_traits<CharT> >
-class basic_string_view {
-    static_assert(is_same<CharT, char>::value || is_same<CharT, wchar_t>::value,
-                  "unsupported string_view character type");
-    static_assert(is_same<Traits, char_traits<CharT> >::value, "custom string_view traits are not supported");
-    const CharT *__base;
-    size_t __count;
- public:
-    using traits_type = Traits;
-    using value_type = CharT;
-    using pointer = CharT *;
-    using const_pointer = const CharT *;
-    using reference = CharT &;
-    using const_reference = const CharT &;
-    using iterator = const CharT *;
-    using const_iterator = const CharT *;
-    using size_type = size_t;
-    using difference_type = ptrdiff_t;
-    static constexpr size_type npos = size_type(-1);
-
-    basic_string_view() : __base(nullptr), __count(0) {}
-    basic_string_view(const CharT *__s, size_type __n) : __base(__s), __count(__n) {}
-    basic_string_view(const CharT *__s) : __base(__s), __count(0) {
-        while (__s[__count]) ++__count;
-    }
-
-    const_pointer data() const { return __base; }
-    size_type size() const { return __count; }
-    size_type length() const { return __count; }
-    bool empty() const { return __count == 0; }
-    const_iterator begin() const { return __base; }
-    const_iterator cbegin() const { return begin(); }
-    const_iterator end() const {
-        if (__count == 0) return __base;
-        return __base + __count;
-    }
-    const_iterator cend() const { return end(); }
-    const_reference operator[](size_type __i) const { return __base[__i]; }
-    const_reference front() const { return *__base; }
-    const_reference back() const { return __base[__count - 1]; }
-
-    void remove_prefix(size_type __n) {
-        if (__n != 0) __base += __n;
-        __count -= __n;
-    }
-    void remove_suffix(size_type __n) { __count -= __n; }
-    void swap(basic_string_view &__other) {
-        const_pointer __saved = __base;
-        size_type __length = __count;
-        __base = __other.__base;
-        __count = __other.__count;
-        __other.__base = __saved;
-        __other.__count = __length;
-    }
-    size_type find(CharT __ch, size_type __pos = 0) const {
-        for (size_type __i = __pos; __i < __count; ++__i)
-            if (__base[__i] == __ch) return __i;
-        return npos;
-    }
-};
-using string_view = basic_string_view<char>;
-using wstring_view = basic_string_view<wchar_t>;
-}
+#include <__pcc_string_view.h>
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR // Without it, the inline functions of <stdexcept> have no definitions.
+#include <stdexcept>
+#endif
 #endif

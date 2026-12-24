@@ -1,18 +1,24 @@
-"""The Python parser behind :func:`ast.parse`.
+"""The Python parser behind :func:`ast.parse` and :func:`compile`.
 
 A recursive-descent parser over the tokens of :mod:`_tokenize`. It builds the
 node classes of :mod:`ast` with the fields and positions that CPython's parser
-gives them. Invalid source raises SyntaxError at the token where parsing
-stopped; CPython's specific messages are not reproduced.
+gives them. It reads one token ahead and stops at the first one it cannot use;
+:mod:`_ast_errors` then finds the message and place CPython reports.
 """
 from __future__ import annotations
 
 import ast
-from _tokenize import TokenizerIter
+import sys
+from _tokenize import EndOfSource, SourceTokens, invalid_escape
 from token import (
-    COMMENT, DEDENT, ENDMARKER, FSTRING_END, FSTRING_MIDDLE, FSTRING_START,
-    INDENT, NAME, NEWLINE, NL, NUMBER, OP, STRING, TSTRING_END,
-    TSTRING_MIDDLE, TSTRING_START,
+    DEDENT, ENDMARKER, FSTRING_END, FSTRING_MIDDLE, FSTRING_START, INDENT,
+    NAME, NEWLINE, NUMBER, OP, STRING, TSTRING_END, TSTRING_MIDDLE,
+    TSTRING_START,
+)
+
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = (
+    "primary", "statement", "parameters", "closed_pattern", "field", "store", "delete",
 )
 
 _KEYWORDS = frozenset((
@@ -22,10 +28,15 @@ _KEYWORDS = frozenset((
     "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ))
 
-_FUTURE_FEATURES = (
-    "nested_scopes", "generators", "division", "absolute_import",
-    "with_statement", "print_function", "unicode_literals",
-    "barry_as_FLUFL", "generator_stop", "annotations",
+# Flags of compile() that change the reading of the source.
+DONT_IMPLY_DEDENT = 0x200
+ALLOW_INCOMPLETE_INPUT = 0x4000
+BARRY_AS_BDFL = 0x400000
+FUTURE_ANNOTATIONS = 0x1000000
+
+_FUTURES = (
+    "nested_scopes", "generators", "division", "absolute_import", "with_statement",
+    "print_function", "unicode_literals", "generator_stop",
 )
 
 _BINARY_LEVELS = {
@@ -37,6 +48,7 @@ _BINARY_NODES = {
     ">>": ast.RShift, "+": ast.Add, "-": ast.Sub, "*": ast.Mult,
     "/": ast.Div, "//": ast.FloorDiv, "%": ast.Mod, "@": ast.MatMult,
 }
+_PREFIX_NODES = {"-": ast.USub, "+": ast.UAdd, "~": ast.Invert}
 _AUGMENTED_NODES = {
     "|=": ast.BitOr, "^=": ast.BitXor, "&=": ast.BitAnd, "<<=": ast.LShift,
     ">>=": ast.RShift, "+=": ast.Add, "-=": ast.Sub, "*=": ast.Mult,
@@ -45,7 +57,7 @@ _AUGMENTED_NODES = {
 }
 _COMPARE_NODES = {
     "==": ast.Eq, "!=": ast.NotEq, "<": ast.Lt, "<=": ast.LtE,
-    ">": ast.Gt, ">=": ast.GtE,
+    ">": ast.Gt, ">=": ast.GtE, "<>": ast.NotEq,
 }
 
 _SIMPLE_ESCAPES = {
@@ -78,38 +90,79 @@ def _split_lines(text):
 
 
 def _declared_encoding(source):
-    """The encoding named by a comment in the first two lines, or UTF-8."""
+    """The encoding named by a comment in the first two lines (PEP 263) and
+    the number of the line, or UTF-8 and 0."""
+    row = 0
     for line in source.split(b"\n", 2)[:2]:
+        row += 1
         text = line.decode("latin-1").strip(" \t\f\r")
         if not text.startswith("#"):
             if text:
                 break
             continue
         at = text.find("coding")
-        if at >= 0 and text[at + 6:at + 7] in (":", "="):
-            name = text[at + 7:].lstrip(" \t")
-            end = 0
-            while end < len(name) and (name[end].isalnum() or name[end] in "-_."):
-                end += 1
-            if end:
-                return name[:end]
-    return "utf-8"
+        while at >= 0:
+            if text[at + 6:at + 7] in (":", "="):
+                name = text[at + 7:].lstrip(" \t")
+                end = 0
+                while end < len(name) and (name[end].isascii() and name[end].isalnum() or name[end] in "-_."):
+                    end += 1
+                if end:
+                    known = name[:end].lower().replace("_", "-")
+                    if known == "utf-8" or known.startswith("utf-8-"):
+                        return "utf-8", 0
+                    for alias in ("latin-1", "iso-8859-1", "iso-latin-1"):
+                        if known == alias or known.startswith(alias + "-"):
+                            return "iso-8859-1", row
+                    return name[:end], row
+            at = text.find("coding", at + 6)
+    return "utf-8", 0
 
 
-def source_text(source):
+def _decoded(source, filename):
+    has_mark = source.startswith(b"\xef\xbb\xbf")
+    if has_mark:
+        source = source[3:]
+    encoding, row = _declared_encoding(source)
+    if has_mark and row:
+        line = source.split(b"\n", 2)[row - 1].decode("utf-8", "replace")
+        raise _unread("encoding problem: " + encoding + " with BOM", filename, row, 0, line, len(line))
+    try:
+        return source.decode(encoding)
+    except LookupError as error:
+        message = str(error)
+        if message.startswith("unknown encoding"):
+            message = "unknown encoding: " + encoding
+        row = 1
+    except UnicodeDecodeError as error:
+        message = str(error)
+        at = error.start
+    if row:
+        raise SyntaxError(message, (filename, 0, -1, None))
+    row = source.count(b"\n", 0, at) + 1
+    first = source.rfind(b"\n", 0, at) + 1
+    last = source.find(b"\n", at)
+    line = source[first:last if last >= 0 else len(source)].decode("utf-8", "replace")
+    column = len(source[first:at].decode("utf-8")) + 1
+    raise _unread(
+        "Non-UTF-8 code starting with '\\x" + format(source[at], "02x") + "' on line " + str(row)
+        + ", but no encoding declared; see https://peps.python.org/pep-0263/ for details",
+        filename, row, column, line, column)
+
+
+def _unread(message, filename, row, column, line, end):
+    """An error of the tokenizer's reader, which gets the file's name later."""
+    error = SyntaxError(message, (None, row, column, line, row, end))
+    error.filename = filename
+    return error
+
+
+def source_text(source, filename="<string>"):
+    """The text of a source with plain line ends."""
     if not isinstance(source, str):
-        source = bytes(source)
-        if source.startswith(b"\xef\xbb\xbf"):
-            source = source[3:]
-        encoding = _declared_encoding(source)
-        try:
-            source = source.decode(encoding)
-        except LookupError:
-            raise SyntaxError("unknown encoding: " + encoding)
-        except UnicodeDecodeError as error:
-            raise SyntaxError("(unicode error) " + str(error))
-    elif source.startswith("\ufeff"):
-        source = source[1:]
+        source = _decoded(bytes(source), filename)
+    elif not source.isascii():
+        source.encode("utf-8")          # fails for a lone surrogate
     if "\0" in source:
         raise SyntaxError("source code string cannot contain null bytes")
     if "\r" in source:
@@ -117,49 +170,163 @@ def source_text(source):
     return source
 
 
-class Parser:
-    def __init__(self, source, filename):
+def give_warning(message, filename, line, module=None):
+    """Issue a SyntaxWarning and tell whether the filters make it an error."""
+    warnings = sys.modules.get("warnings")
+    if warnings is not None:
+        try:
+            if module is None:
+                # An explicit None would suppress the warning.
+                warnings.warn_explicit(message, SyntaxWarning, filename, line)
+            else:
+                warnings.warn_explicit(message, SyntaxWarning, filename, line, module)
+        except SyntaxWarning:
+            return True
+    elif (message, filename, line) not in _given and sys.stderr is not None:
+        # A program without the module has no filters.
+        _given.append((message, filename, line))
+        sys.stderr.write(filename + ":" + str(line) + ": SyntaxWarning: " + message + "\n")
+    return False
+
+
+_given = []
+
+
+class _Warnings:
+    """The SyntaxWarnings of one source."""
+
+    def __init__(self, filename, module):
         self.filename = filename
+        self.module = module
+
+    def give(self, message, line):
+        return give_warning(message, self.filename, line, self.module)
+
+
+class _Rejected(Exception):
+    """The next token does not fit; ``_ast_errors`` finds out what is wrong."""
+
+
+class Parser:
+    keywords = _KEYWORDS
+
+    def __init__(self, source, filename, mode, flags=0, module=None):
+        self.filename = filename
+        self.single = mode == "single"
+        self.start_rule = {"exec": "file", "eval": "eval", "single": "interactive"}[mode]
+        self.allows_incomplete = bool(flags & ALLOW_INCOMPLETE_INPUT)
+        self.implies_dedent = not flags & DONT_IMPLY_DEDENT
         self.lines = _split_lines(source)
+        if mode == "exec" and self.lines and self.lines[-1][-1:] != "\n":
+            self.lines[-1] += "\n"
+        self.warnings = _Warnings(filename, module)
+        self.tokens = SourceTokens(_LineReader(self.lines).readline, filename, mode != "exec",
+                                   self.warnings.give)
+        self.flufl = bool(flags & BARRY_AS_BDFL)
+        self.tokens.flufl = self.flufl
+        # The tokens read so far; ``index`` is the next one to use.
         self.kinds = []
         self.texts = []
         self.starts = []
         self.ends = []
-        self.comments = []
         self.index = 0
+        self.started = False
+        # The tokenizer's error, after which there are no more tokens.
+        self.failure = None
+        self.failure_is_layout = False
+        # For the messages: the start of the present statement outside blocks,
+        # of the one before, and of the first one that has a "match (a)" which
+        # is an expression.
+        self.top_statement = 0
+        self.reading_from = 0
+        self.matching_from = -1
+        self.depth = 0                  # of blocks
         # The end of the last consumed token that is not layout.
         self.last_end = (1, 0)
-        try:
-            for kind, text, start, end, _ in TokenizerIter(
-                _LineReader(self.lines).readline, extra_tokens=True
-            ):
-                if kind == COMMENT:
-                    self.comments.append((start, end))
-                    continue
-                if kind == NL:
-                    continue
-                self.kinds.append(kind)
-                self.texts.append(text)
-                self.starts.append(start)
-                self.ends.append(end)
-        except SyntaxError as error:
-            error.filename = filename
-            raise
+        # The last token with a warning about an escape, and the error if the
+        # warning is one.
+        self.warned = -1
+        self.refusal = None
 
     # -- tokens ------------------------------------------------------------------
 
-    def fail(self, message="invalid syntax", at=None):
-        row, column = self.starts[self.index] if at is None else at
-        text = self.lines[row - 1] if 0 < row <= len(self.lines) else ""
-        raise SyntaxError(message, (self.filename, row, column + 1, text))
+    def fetch(self):
+        """Read the next token."""
+        if self.failure is not None:
+            raise self.failure
+        tokens = self.tokens
+        try:
+            kind, text, start, end = tokens.read()
+        except EndOfSource:
+            tokens.ended = True
+            self.failure_is_layout = True
+            self.failure = self.unclosed_error()
+            raise self.failure
+        except SyntaxError as error:
+            self.failure_is_layout = tokens.layout_failed
+            self.failure = error
+            raise
+        if kind == ENDMARKER and self.single and self.started:
+            # The end of the source ends a statement, and then its blocks.
+            kind = NEWLINE
+            self.started = False
+            if self.implies_dedent:
+                tokens.drop_indentation()
+        else:
+            self.started = True
+        self.kinds.append(kind)
+        self.texts.append(text)
+        self.starts.append(start)
+        self.ends.append(end)
+
+    def unclosed_error(self):
+        """The error for a source that ends too early."""
+        unclosed = self.tokens.unclosed()
+        row, column = self.tokens.place()
+        if unclosed is None:
+            return SyntaxError("unexpected EOF while parsing",
+                               (self.filename, row, column, self.shown_line(row, 0), row, -1))
+        opening, first_row, first_column = unclosed
+        return SyntaxError("'" + opening + "' was never closed", (
+            self.filename, first_row, first_column + 1, self.shown_line(first_row, 0), first_row, 0))
+
+    def shown_line(self, row, current):
+        """The text of an error in ``row``. The parser's last token ends in the
+        row ``current``, or the tokenizer is there if this is 0."""
+        if self.start_rule == "file" and self.filename[:1] != "<":
+            line = file_line(self.filename, row)
+            if line is not None:
+                return line
+        if not current and self.tokens.place()[0] <= row:
+            return self.tokens.shown_text()
+        if not 0 < row <= len(self.lines):
+            return ""
+        line = self.lines[row - 1]
+        return line if row == current or line[-1] != "\n" else line[:-1]
+
+    def fail(self):
+        raise _Rejected()
 
     def advance(self):
         index = self.index
         kind = self.kinds[index]
         if kind != NEWLINE and kind != INDENT and kind != DEDENT:
             self.last_end = self.ends[index]
-        self.index = index + 1
-        return self.texts[index]
+        index += 1
+        self.index = index
+        if index == len(self.kinds) and kind != ENDMARKER:
+            self.fetch()
+        return self.texts[index - 1]
+
+    def end_statement(self):
+        """Step over the newline of a statement. A single one is not followed
+        by another token: the parser must not see what comes after it."""
+        if self.kinds[self.index] != NEWLINE:
+            self.fail()
+        if self.single and self.depth == 0:
+            self.index += 1
+        else:
+            self.advance()
 
     def reset(self, state):
         self.index, self.last_end = state
@@ -175,7 +342,15 @@ class Parser:
 
     def next_is(self, kind, text):
         index = self.index + 1
-        return index < len(self.kinds) and self.kinds[index] == kind and self.texts[index] == text
+        if index == len(self.kinds):
+            self.fetch()
+        return self.kinds[index] == kind and self.texts[index] == text
+
+    def next_is_name(self):
+        index = self.index + 1
+        if index == len(self.kinds):
+            self.fetch()
+        return self.kinds[index] == NAME and self.texts[index] not in _KEYWORDS
 
     def take_op(self, text):
         if self.at_op(text):
@@ -191,7 +366,7 @@ class Parser:
 
     def expect_op(self, text):
         if not self.take_op(text):
-            self.fail("expected '" + text + "'" if text == ":" else "invalid syntax")
+            self.fail()
 
     def expect_word(self, word):
         if not self.take_word(word):
@@ -213,8 +388,8 @@ class Parser:
         import unicodedata
 
         name = unicodedata.normalize("NFKC", name)
-        if not name.isidentifier():
-            self.fail("invalid character in identifier")
+        if name in ("None", "True", "False"):
+            raise ValueError("identifier field can't represent '" + name + "' constant")
         return name
 
     def column(self, position):
@@ -238,7 +413,7 @@ class Parser:
     def field_text(self, start, end):
         """The source between two positions without its comments."""
         parts = []
-        for comment_start, comment_end in self.comments:
+        for comment_start, comment_end in self.tokens.comments:
             if start <= comment_start and comment_end <= end:
                 parts.append(self.text_between(start, comment_start))
                 start = comment_end
@@ -255,9 +430,17 @@ class Parser:
 
     # -- modules and blocks ------------------------------------------------------
 
+    def tree(self):
+        self.fetch()
+        if self.start_rule == "file":
+            return self.module()
+        return self.interactive() if self.single else self.expression_input()
+
     def module(self):
         body = []
         while self.kinds[self.index] != ENDMARKER:
+            self.reading_from = self.top_statement
+            self.top_statement = self.index
             self.statement(body)
         return ast.Module(body, [])
 
@@ -265,18 +448,22 @@ class Parser:
         body = []
         if self.kinds[self.index] == NEWLINE:
             start = self.starts[self.index]
-            self.advance()
+            self.index += 1
             body.append(self.place(ast.Pass(), start, start))
-        else:
-            self.statement(body)
-            while self.kinds[self.index] == NEWLINE:
-                self.advance()
-        if self.kinds[self.index] != ENDMARKER:
-            self.fail("multiple statements found while compiling a single statement")
+        elif self.statement(body):
+            self.end_statement()
         return ast.Interactive(body)
 
     def expression_input(self):
-        body = self.star_expressions()
+        start = self.starts[self.index]
+        body = self.expression()
+        if self.at_op(","):
+            items = [body]
+            while self.take_op(","):
+                if self.at_expression_end():
+                    break
+                items.append(self.expression())
+            body = self.place(ast.Tuple(items, ast.Load()), start)
         while self.kinds[self.index] == NEWLINE:
             self.advance()
         if self.kinds[self.index] != ENDMARKER:
@@ -286,20 +473,16 @@ class Parser:
     def block(self):
         self.expect_op(":")
         body = []
+        self.depth += 1
         if self.kinds[self.index] != NEWLINE:
             self.simple_statements(body)
-            return body
-        self.advance()
-        if self.kinds[self.index] != INDENT:
-            row, column = self.starts[self.index]
-            raise IndentationError(
-                "expected an indented block",
-                (self.filename, row, column + 1, self.lines[row - 1] if row <= len(self.lines) else ""),
-            )
-        self.advance()
-        while self.kinds[self.index] != DEDENT:
-            self.statement(body)
-        self.advance()
+        else:
+            self.advance()
+            self.expect_kind(INDENT)
+            while self.kinds[self.index] != DEDENT:
+                self.statement(body)
+            self.advance()
+        self.depth -= 1
         return body
 
     def simple_statements(self, body):
@@ -309,17 +492,13 @@ class Parser:
                 break
             if self.kinds[self.index] == NEWLINE:
                 break
-        self.expect_kind(NEWLINE)
+        self.end_statement()
 
     def statement(self, body):
-        """Parse one line of simple statements or one compound statement."""
+        """Parse one line of simple statements, or one compound statement and
+        return True."""
         index = self.index
         kind = self.kinds[index]
-        if kind == INDENT:
-            row, column = self.ends[index]
-            raise IndentationError(
-                "unexpected indent", (self.filename, row, column + 1, self.lines[row - 1])
-            )
         compound = None
         if kind == NAME:
             compound = self.compound_statement(self.texts[index])
@@ -327,8 +506,9 @@ class Parser:
             compound = self.decorated()
         if compound is None:
             self.simple_statements(body)
-        else:
-            body.append(compound)
+            return False
+        body.append(compound)
+        return True
 
     def compound_statement(self, word):
         start = self.starts[self.index]
@@ -352,19 +532,27 @@ class Parser:
         if word == "async":
             return self.async_statement(start, [])
         if word == "match":
-            return self.match_statement(start)
+            found = self.match_statement(start)
+            if found is None and self.matching_from < 0:
+                self.matching_from = self.top_statement
+            return found
         return None
 
     def else_block(self):
         return self.block() if self.take_word("else") else []
 
     def if_statement(self):
-        start = self.starts[self.index]
-        self.advance()
-        test = self.named_expression()
-        body = self.block()
-        orelse = [self.if_statement()] if self.at_word("elif") else self.else_block()
-        return self.place(ast.If(test, body, orelse), start)
+        parts = []
+        while not parts or self.at_word("elif"):
+            start = self.starts[self.index]
+            self.advance()
+            test = self.named_expression()
+            parts.append((start, test, self.block()))
+        orelse = self.else_block()
+        while parts:
+            start, test, body = parts.pop()
+            orelse = [self.place(ast.If(test, body, orelse), start)]
+        return orelse[0]
 
     def async_statement(self, start, decorators):
         self.advance()
@@ -418,7 +606,7 @@ class Parser:
                 items.append(self.with_item())
             if self.take_op(")") and self.at_op(":"):
                 return items
-        except SyntaxError:
+        except _Rejected:
             pass
         self.reset(state)
         return None
@@ -440,11 +628,11 @@ class Parser:
             self.advance()
             if self.at_op("*"):
                 if handlers and not star:
-                    self.fail("cannot have both 'except' and 'except*' on the same 'try'")
+                    self.fail()
                 self.advance()
                 star = True
             elif star:
-                self.fail("cannot have both 'except' and 'except*' on the same 'try'")
+                self.fail()
             kind = None
             name = None
             if not self.at_op(":"):
@@ -457,17 +645,15 @@ class Parser:
                             break
                         kinds.append(self.expression())
                     kind = self.place(ast.Tuple(kinds, ast.Load()), first)
-                    if self.at_word("as"):
-                        self.fail("multiple exception types must be parenthesized when using 'as'")
                 elif self.take_word("as"):
                     name = self.identifier()
             elif star:
-                self.fail("expected one or more exception types")
+                self.fail()
             handlers.append(self.place(ast.ExceptHandler(kind, name, self.block()), at))
         orelse = self.else_block() if handlers else []
         final = self.block() if self.take_word("finally") else []
         if not handlers and not final:
-            self.fail("expected 'except' or 'finally' block")
+            self.fail()
         if star:
             node = ast.TryStar(body, handlers, orelse, final)
         else:
@@ -514,7 +700,8 @@ class Parser:
         bases = []
         keywords = []
         if self.take_op("("):
-            self.arguments(bases, keywords)
+            if self.arguments(bases, keywords):
+                self.fail()
             self.expect_op(")")
         body = self.block()
         return self.place(
@@ -581,12 +768,12 @@ class Parser:
                 plain = []
             elif self.at_op("*"):
                 if after_star:
-                    self.fail("* argument may appear only once")
+                    self.fail()
                 self.advance()
                 after_star = True
                 if self.at_op(","):
                     if self.next_is(OP, closing) or self.next_is(OP, "**"):
-                        self.fail("named arguments must follow bare *")
+                        self.fail()
                 else:
                     vararg = self.parameter(annotated, True)
             else:
@@ -600,13 +787,13 @@ class Parser:
                     if default is not None:
                         defaults.append(default)
                     elif defaults:
-                        self.fail("parameter without a default follows parameter with a default")
+                        self.fail()
             if not self.take_op(","):
                 break
         if not self.at_op(closing):
             self.fail()
         if after_star and vararg is None and not keyword_only:
-            self.fail("named arguments must follow bare *")
+            self.fail()
         return ast.arguments(
             positional_only, plain, vararg, keyword_only, keyword_defaults, kwarg, defaults
         )
@@ -622,9 +809,8 @@ class Parser:
                 node = self.keyword_statement(word)
                 if node is not None:
                     return self.place(node, start)
-            elif word == "type" and self.kinds[index + 1] == NAME:
-                if self.texts[index + 1] not in _KEYWORDS:
-                    return self.type_alias(start)
+            elif word == "type" and self.next_is_name():
+                return self.type_alias(start)
             elif word == "lazy" and (self.next_is(NAME, "import") or self.next_is(NAME, "from")):
                 self.advance()
                 return self.place(self.import_statement(1), start)
@@ -686,15 +872,18 @@ class Parser:
         while self.at_op(".") or self.at_op("..."):
             level += len(self.advance())
         module = None
+        dots = self.last_end
+        start = self.starts[self.index]
         if not self.at_word("import"):
             module = self.dotted_name()
         elif not level:
             self.fail()
+        end = self.last_end
         self.expect_word("import")
         if self.at_op("*"):
-            start = self.starts[self.index]
+            star = self.starts[self.index]
             self.advance()
-            names = [self.place(ast.alias("*", None), start)]
+            names = [self.place(ast.alias("*", None), star)]
         else:
             parenthesized = self.take_op("(")
             names = [self.import_name(False)]
@@ -705,9 +894,17 @@ class Parser:
             if parenthesized:
                 self.expect_op(")")
         if module == "__future__" and not level:
+            if is_lazy:
+                self.fail()
             for item in names:
-                if item.name not in _FUTURE_FEATURES:
-                    self.fail("future feature " + item.name + " is not defined")
+                if item.name == "barry_as_FLUFL":
+                    self.flufl = True
+                    self.tokens.flufl = True
+        elif module == "lazy" and level and not is_lazy and start != dots:
+            shown = "." * level
+            self.warn_node("'from " + shown + " lazy import' is the same as 'from " + shown
+                           + "lazy import'; did you mean 'lazy from " + shown + " import'?",
+                           self.place(ast.Name(module, ast.Load()), start, end))
         return ast.ImportFrom(module, names, level, is_lazy)
 
     def dotted_name(self):
@@ -738,13 +935,14 @@ class Parser:
         value = self.right_side()
         if self.at_op("="):
             targets = []
-            while self.take_op("="):
+            while self.at_op("="):
                 targets.append(self.store(value))
+                self.advance()
                 value = self.right_side()
             return self.place(ast.Assign(targets, value, None), start)
         if self.at_op(":"):
             if not isinstance(value, (ast.Name, ast.Attribute, ast.Subscript)):
-                self.fail("only single target (not tuple) can be annotated")
+                self.fail()
             simple = 1 if isinstance(value, ast.Name) and not parenthesized else 0
             self.advance()
             target = self.store(value)
@@ -755,7 +953,7 @@ class Parser:
             operator = _AUGMENTED_NODES.get(self.texts[self.index])
             if operator is not None:
                 if not isinstance(value, (ast.Name, ast.Attribute, ast.Subscript)):
-                    self.fail("illegal expression for augmented assignment")
+                    self.fail()
                 self.advance()
                 target = self.store(value)
                 return self.place(ast.AugAssign(target, operator(), self.right_side()), start)
@@ -773,7 +971,7 @@ class Parser:
             for item in node.elts:
                 self.store(item)
         else:
-            self.fail("cannot assign to this expression", (node.lineno, node.col_offset))
+            self.fail()
         node.ctx = ast.Store()
         return node
 
@@ -782,7 +980,7 @@ class Parser:
             for item in node.elts:
                 self.delete(item)
         elif not isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)):
-            self.fail("cannot delete this expression", (node.lineno, node.col_offset))
+            self.fail()
         node.ctx = ast.Del()
         return node
 
@@ -860,16 +1058,32 @@ class Parser:
     def expression(self):
         start = self.starts[self.index]
         if self.at_word("lambda"):
-            self.advance()
-            arguments = self.parameters(":", False)
-            self.expect_op(":")
-            return self.place(ast.Lambda(arguments, self.expression()), start)
+            return self.chained_expression(start, None)
         value = self.disjunction()
         if self.at_word("if"):
-            self.advance()
-            test = self.disjunction()
-            self.expect_word("else")
-            return self.place(ast.IfExp(test, value, self.expression()), start)
+            return self.chained_expression(start, value)
+        return value
+
+    def chained_expression(self, start, value):
+        """Lambdas and conditional expressions, which end with an expression.
+        ``value`` is what stands before the first ``if``, or None."""
+        pending = []
+        while True:
+            if value is None and self.take_word("lambda"):
+                pending.append((start, self.parameters(":", False), None))
+                self.expect_op(":")
+            else:
+                if value is None:
+                    value = self.disjunction()
+                if not self.take_word("if"):
+                    break
+                pending.append((start, self.disjunction(), value))
+                self.expect_word("else")
+                value = None
+            start = self.starts[self.index]
+        while pending:
+            start, first, body = pending.pop()
+            value = self.place(ast.Lambda(first, value) if body is None else ast.IfExp(first, body, value), start)
         return value
 
     def disjunction(self):
@@ -893,11 +1107,16 @@ class Parser:
         return self.place(ast.BoolOp(ast.And(), values), start)
 
     def inversion(self):
-        if self.at_word("not"):
-            start = self.starts[self.index]
+        if not self.at_word("not"):
+            return self.comparison()
+        starts = []
+        while self.at_word("not"):
+            starts.append(self.starts[self.index])
             self.advance()
-            return self.place(ast.UnaryOp(ast.Not(), self.inversion()), start)
-        return self.comparison()
+        value = self.comparison()
+        while starts:
+            value = self.place(ast.UnaryOp(ast.Not(), value), starts.pop())
+        return value
 
     def comparison_operator(self):
         kind = self.kinds[self.index]
@@ -906,6 +1125,8 @@ class Parser:
             node = _COMPARE_NODES.get(text)
             if node is None:
                 return None
+            if text == "!=" and self.flufl:
+                self.fail()
             self.advance()
             return node()
         if kind != NAME:
@@ -952,21 +1173,36 @@ class Parser:
 
     def factor(self):
         start = self.starts[self.index]
-        if self.kinds[self.index] == OP:
-            text = self.texts[self.index]
+        if self.kinds[self.index] == OP and self.texts[self.index] in _PREFIX_NODES:
+            return self.chained_factor(start, None)
+        value = self.awaited()
+        if self.at_op("**"):
+            return self.chained_factor(start, value)
+        return value
+
+    def chained_factor(self, start, value):
+        """Signs and powers, which end with another factor. ``value`` is what
+        stands before the first ``**``, or None."""
+        pending = []
+        while True:
             operator = None
-            if text == "-":
-                operator = ast.USub()
-            elif text == "+":
-                operator = ast.UAdd()
-            elif text == "~":
-                operator = ast.Invert()
+            if value is None and self.kinds[self.index] == OP:
+                operator = _PREFIX_NODES.get(self.texts[self.index])
             if operator is not None:
                 self.advance()
-                return self.place(ast.UnaryOp(operator, self.factor()), start)
-        value = self.awaited()
-        if self.take_op("**"):
-            return self.place(ast.BinOp(value, ast.Pow(), self.factor()), start)
+                pending.append((start, operator, None))
+            else:
+                if value is None:
+                    value = self.awaited()
+                if not self.take_op("**"):
+                    break
+                pending.append((start, None, value))
+                value = None
+            start = self.starts[self.index]
+        while pending:
+            start, operator, left = pending.pop()
+            value = self.place(ast.BinOp(left, ast.Pow(), value) if operator is None
+                               else ast.UnaryOp(operator(), value), start)
         return value
 
     def awaited(self):
@@ -1026,13 +1262,11 @@ class Parser:
                 if self.at_comprehension():
                     value = self.place(ast.GeneratorExp(value, self.comprehensions()), start)
                     if arguments or keywords or not self.at_op(")"):
-                        self.fail("Generator expression must be parenthesized")
+                        self.fail()
                     arguments.append(value)
                     return True
-                if unpacked:
-                    self.fail("argument follows keyword argument unpacking")
-                if keywords and not starred:
-                    self.fail("positional argument follows keyword argument")
+                if unpacked or (keywords and not starred):
+                    self.fail()
                 arguments.append(value)
             if not self.take_op(","):
                 break
@@ -1054,10 +1288,13 @@ class Parser:
 
     def slice(self):
         start = self.starts[self.index]
+        if self.take_op("*"):
+            return self.place(ast.Starred(self.expression(), ast.Load()), start)
         lower = None
         if not self.at_op(":"):
-            lower = self.star_named_expression()
-            if not self.at_op(":") or isinstance(lower, (ast.Starred, ast.NamedExpr)):
+            opening = self.texts[self.index]
+            lower = self.named_expression()
+            if not self.at_op(":") or (isinstance(lower, ast.NamedExpr) and opening != "("):
                 return lower
         self.expect_op(":")
         upper = None
@@ -1089,8 +1326,12 @@ class Parser:
             self.advance()
             return self.place(ast.Constant(value, None), start)
         if kind == NUMBER:
+            try:
+                value = self.number(text)
+            except ValueError:
+                self.fail()             # a limit on the digits
             self.advance()
-            return self.place(ast.Constant(self.number(text, start), None), start)
+            return self.place(ast.Constant(value, None), start)
         if kind == STRING or kind == FSTRING_START or kind == TSTRING_START:
             return self.strings()
         if kind == OP:
@@ -1105,7 +1346,7 @@ class Parser:
                 return self.place(ast.Constant(..., None), start)
         self.fail()
 
-    def number(self, text, start):
+    def number(self, text):
         text = text.replace("_", "")
         radix = text[1:2]
         if text[0] == "0" and radix and radix in "xXoObB":
@@ -1114,11 +1355,6 @@ class Parser:
             return complex(0.0, float(text[:-1]))
         if "." in text or "e" in text or "E" in text:
             return float(text)
-        if text[0] == "0" and text.strip("0"):
-            self.fail(
-                "leading zeros in decimal integer literals are not permitted; "
-                "use an 0o prefix for octal integers", start
-            )
         return int(text)
 
     def at_comprehension(self):
@@ -1154,7 +1390,12 @@ class Parser:
             value = self.yield_expression()
             self.expect_op(")")
             return value
-        first = self.star_named_expression()
+        if self.at_op("*"):
+            at = self.starts[self.index]
+            self.advance()
+            first = self.place(ast.Starred(self.spread_operand(")"), ast.Load()), at)
+        else:
+            first = self.named_expression()
         if self.at_comprehension():
             generators = self.comprehensions()
             self.expect_op(")")
@@ -1164,9 +1405,23 @@ class Parser:
             self.expect_op(")")
             return self.place(ast.Tuple(items, ast.Load()), start)
         if isinstance(first, ast.Starred):
-            self.fail("cannot use starred expression here", start)
+            self.fail()
         self.expect_op(")")
         return first
+
+    def spread_operand(self, closing):
+        """What follows a star at the start of a display. Before a
+        comprehension it may be any expression."""
+        state = (self.index, self.last_end)
+        if not (self.at_word("not") or self.at_word("lambda")):
+            value = self.binary(1)
+            if self.at_op(",") or self.at_op(closing) or self.at_comprehension():
+                return value
+            self.reset(state)
+        value = self.expression()
+        if not self.at_comprehension():
+            self.fail()
+        return value
 
     def list_display(self, start):
         self.advance()
@@ -1189,14 +1444,16 @@ class Parser:
         values = []
         if self.take_op("**"):
             keys.append(None)
-            values.append(self.binary(1))
+            values.append(self.spread_operand("}"))
             if self.at_comprehension():
                 generators = self.comprehensions()
                 self.expect_op("}")
                 return self.place(ast.DictComp(values[0], None, generators), start)
         else:
+            opening = self.texts[self.index]
             first = self.star_named_expression()
-            if isinstance(first, (ast.Starred, ast.NamedExpr)) or not self.at_op(":"):
+            if not self.at_op(":") or isinstance(first, ast.Starred) or (
+                    isinstance(first, ast.NamedExpr) and opening != "("):
                 if self.at_comprehension():
                     generators = self.comprehensions()
                     self.expect_op("}")
@@ -1238,16 +1495,18 @@ class Parser:
             kind = self.kinds[self.index]
             if kind == STRING:
                 at = self.starts[self.index]
-                value, prefix = self.plain_string(self.advance(), at)
+                text = self.texts[self.index]
+                value = self.plain_string(text)
+                self.advance()
                 if is_bytes is not None and is_bytes != isinstance(value, bytes):
-                    self.fail("cannot mix bytes and nonbytes literals", start)
+                    self.fail()
                 is_bytes = isinstance(value, bytes)
                 plain = True
-                unicode_kind = "u" if prefix == "u" else None
+                unicode_kind = "u" if text[0] == "u" else None
                 pieces.append(self.place(ast.Constant(value, unicode_kind), at))
             elif kind == FSTRING_START or kind == TSTRING_START:
                 if is_bytes:
-                    self.fail("cannot mix bytes and nonbytes literals", start)
+                    self.fail()
                 is_bytes = False
                 if kind == FSTRING_START:
                     formatted = True
@@ -1260,7 +1519,7 @@ class Parser:
             else:
                 break
         if template and (formatted or plain):
-            self.fail("cannot mix t-string literals with string or bytes literals", start)
+            self.fail()
         if formatted or template:
             values = self.joined(pieces)
             node = ast.TemplateStr(values) if template else ast.JoinedStr(values)
@@ -1297,8 +1556,8 @@ class Parser:
             result.append(node)
         return result
 
-    def plain_string(self, text, start):
-        """The value of a string token and its lower-case prefix."""
+    def plain_string(self, text):
+        """The value of a string token."""
         length = 0
         while text[length] not in "'\"":
             length += 1
@@ -1307,29 +1566,30 @@ class Parser:
         body = text[length + width:len(text) - width]
         if "b" in prefix:
             if not body.isascii():
-                self.fail("bytes can only contain ASCII literal characters", start)
+                self.fail()
             if "r" not in prefix and "\\" in body:
-                return self.unescape(body, True, start).encode("latin-1"), prefix
-            return body.encode("ascii"), prefix
+                return self.unescape(body, True).encode("latin-1")
+            return body.encode("ascii")
         if "r" not in prefix and "\\" in body:
-            body = self.unescape(body, False, start)
-        return body, prefix
+            body = self.unescape(body, False)
+        return body
 
-    def unescape(self, body, is_bytes, start):
+    def unescape(self, body, is_bytes):
         parts = []
         position = 0
         length = len(body)
+        invalid = -1
         while True:
             backslash = body.find("\\", position)
             if backslash < 0:
                 parts.append(body[position:])
-                return "".join(parts)
+                break
             parts.append(body[position:backslash])
             position = backslash + 1
             if position == length:
                 # Only f-string text can end here: the brace after it is a field.
                 parts.append("\\")
-                return "".join(parts)
+                break
             letter = body[position]
             position += 1
             simple = _SIMPLE_ESCAPES.get(letter)
@@ -1340,48 +1600,95 @@ class Parser:
                 while end < position + 2 and end < length and "0" <= body[end] <= "7":
                     end += 1
                 value = int(body[position - 1:end], 8)
+                if value > 0xFF and invalid < 0:
+                    invalid = position - 1
                 parts.append(chr(value & 0xFF if is_bytes else value))
                 position = end
             elif letter == "x" or (not is_bytes and (letter == "u" or letter == "U")):
                 width = 2 if letter == "x" else 4 if letter == "u" else 8
                 digits = body[position:position + width]
                 if len(digits) != width or digits.strip("0123456789abcdefABCDEF"):
-                    self.fail("truncated \\" + letter + " escape", start)
+                    self.fail()
                 value = int(digits, 16)
                 if value > 0x10FFFF:
-                    self.fail("illegal Unicode character", start)
+                    self.fail()
                 parts.append(chr(value))
                 position += width
             elif letter == "N" and not is_bytes:
                 end = body.find("}", position)
                 if body[position:position + 1] != "{" or end < 0:
-                    self.fail("malformed \\N character escape", start)
+                    self.fail()
                 import unicodedata
 
                 try:
                     parts.append(unicodedata.lookup(body[position + 1:end]))
                 except KeyError:
-                    self.fail("unknown Unicode character name", start)
+                    self.fail()
                 position = end + 1
             else:
+                if invalid < 0 and letter < "\x80":
+                    invalid = position - 1
                 parts.append("\\" + letter)
+        if invalid >= 0:
+            self.warn_escape(body, invalid)
+        return "".join(parts)
+
+    def warn_node(self, message, node):
+        if self.warnings.give(message, node.lineno):
+            self.refusal = SyntaxError(message, place_of(self.filename, node))
+            raise self.refusal
+
+    def warn_escape(self, body, position):
+        """A SyntaxWarning for the escape at ``position`` of a literal, which
+        is the present token or a part of it."""
+        index = self.index
+        if index <= self.warned or (body[position] in "{}" and self.kinds[index] != STRING):
+            return
+        self.warned = index
+        row, column = self.starts[index]
+        if self.kinds[index] != STRING:
+            row = self.ends[index][0]
+        rows = body.count("\n", 0, position)
+        first = 0
+        if rows:
+            row += rows
+            column = 0
+            first = body.rfind("\n", 0, position) + 1
+        else:
+            for letter in self.texts[index]:
+                if letter not in "'\"":
+                    break
+                column += 1
+        # CPython counts ten characters for one that is not ASCII.
+        for letter in body[first:position]:
+            column += 1 if letter < "\x80" else 10
+        text = body[position:position + 3] if "0" <= body[position] <= "7" else body[position]
+        warning, mistake = invalid_escape(text)
+        if self.warnings.give(warning, row):
+            line = self.lines[row - 1] if row <= len(self.lines) else ""
+            self.refusal = SyntaxError(mistake, (
+                self.filename, row, min(column, len(line) + 1), line,
+                row, min(column + 2, len(line) + 1)))
+            raise self.refusal
 
     def string_parts(self, raw, template, ending):
         """The text and fields of an f-string or t-string up to its end, or of
         a format specification up to its closing brace."""
         parts = []
-        middle = TSTRING_MIDDLE if template else FSTRING_MIDDLE
         while True:
             kind = self.kinds[self.index]
             start = self.starts[self.index]
-            if kind == middle:
-                text = self.advance()
+            if kind == FSTRING_MIDDLE or kind == TSTRING_MIDDLE:
+                text = self.texts[self.index]
+                value = text
+                if not raw and "\\" in text:
+                    value = self.unescape(text, False)
+                self.advance()
                 end = self.last_end
                 if text and text[-1] in "{}" and self.starts[self.index] != end:
                     # A doubled brace: the token leaves out the second one.
                     end = (end[0], end[1] + 1)
-                if not raw and "\\" in text:
-                    text = self.unescape(text, False, start)
+                text = value
                 parts.append(self.place(ast.Constant(text, None), start, end))
             elif kind == OP and self.texts[self.index] == "{":
                 self.field(parts, raw, template, ending)
@@ -1404,16 +1711,16 @@ class Parser:
         conversion = -1
         if self.take_op("!"):
             if self.starts[self.index] != self.last_end:
-                self.fail("conversion type must come right after the exclamation mark")
+                self.fail()
             name = self.identifier()
             if name not in ("s", "r", "a"):
-                self.fail("invalid conversion character")
+                self.fail()
             conversion = ord(name)
         specification = None
         if self.at_op(":"):
             at = self.starts[self.index]
             self.advance()
-            pieces = self.string_parts(raw, template, ending)
+            pieces = self.string_parts(raw, False, ending)
             specification = self.place(ast.JoinedStr(self.joined(pieces)), at)
         elif debug and conversion < 0:
             conversion = ord("r")
@@ -1447,7 +1754,7 @@ class Parser:
                 subject = None
             if not (self.take_op(":") and self.kinds[self.index] == NEWLINE):
                 subject = None
-        except SyntaxError:
+        except _Rejected:
             subject = None
         if subject is None:
             self.reset(state)
@@ -1497,7 +1804,7 @@ class Parser:
         if self.take_word("as"):
             name = self.identifier()
             if name == "_":
-                self.fail("cannot use '_' as a target")
+                self.fail()
             return self.place(ast.MatchAs(first, name), start)
         return first
 
@@ -1547,18 +1854,18 @@ class Parser:
         kind = self.kinds[self.index]
         start = self.starts[self.index]
         if kind == STRING or kind == FSTRING_START or kind == TSTRING_START:
-            value = self.strings()
-            if not isinstance(value, ast.Constant):
-                self.fail("patterns may only match literals and attribute lookups", start)
-            return value
+            return self.strings()
         left = self.signed_number()
         if self.at_op("+") or self.at_op("-"):
+            number = left.operand if isinstance(left, ast.UnaryOp) else left
+            if isinstance(number.value, complex):
+                self.fail()
             operator = ast.Add() if self.advance() == "+" else ast.Sub()
             if self.kinds[self.index] != NUMBER:
                 self.fail()
             right = self.atom()
             if not isinstance(right.value, complex):
-                self.fail("imaginary number required in complex literal")
+                self.fail()
             return self.place(ast.BinOp(left, operator, right), start)
         return left
 
@@ -1587,6 +1894,8 @@ class Parser:
         while not self.at_op("}"):
             if self.take_op("**"):
                 rest = self.identifier()
+                if rest == "_":
+                    self.fail()
                 self.take_op(",")
                 break
             kind = self.kinds[self.index]
@@ -1618,7 +1927,7 @@ class Parser:
                 self.advance()
                 keyword_patterns.append(self.pattern())
             elif keywords:
-                self.fail("positional patterns follow keyword patterns")
+                self.fail()
             else:
                 patterns.append(self.pattern())
             if not self.take_op(","):
@@ -1627,12 +1936,82 @@ class Parser:
         return self.place(ast.MatchClass(name, patterns, keywords, keyword_patterns), start)
 
 
-def parse_source(source, filename, mode):
-    parser = Parser(source_text(source), filename)
-    if mode == "exec":
-        return parser.module()
-    if mode == "eval":
-        return parser.expression_input()
-    if mode == "single":
-        return parser.interactive()
-    raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
+def file_line(filename, row):
+    """A line of the file ``filename``, or None."""
+    try:
+        with open(filename, "rb") as handle:
+            source = handle.read()
+        return _split_lines(source_text(source))[row - 1]
+    except (OSError, SyntaxError, IndexError, ValueError):
+        return None
+
+
+def docstring(body):
+    """The docstring of a body, or None."""
+    if body and type(body[0]) is ast.Expr:
+        value = body[0].value
+        if type(value) is ast.Constant and isinstance(value.value, str):
+            return value.value
+    return None
+
+
+def future_flags(tree, filename):
+    """The flags of the __future__ imports of ``tree`` and the last import."""
+    flags = 0
+    last = None
+    body = tree.body if isinstance(tree, (ast.Module, ast.Interactive)) else ()
+    for index in range(0 if docstring(body) is None else 1, len(body)):
+        statement = body[index]
+        if type(statement) is not ast.ImportFrom or statement.level or statement.module != "__future__":
+            break
+        for alias in statement.names:
+            if alias.name == "annotations":
+                flags |= FUTURE_ANNOTATIONS
+            elif alias.name == "barry_as_FLUFL":
+                flags |= BARRY_AS_BDFL
+            elif alias.name == "braces":
+                raise placed_error("not a chance", filename, alias)
+            elif alias.name not in _FUTURES:
+                raise placed_error("future feature " + alias.name[:100] + " is not defined", filename, alias)
+        last = statement
+    return flags, last
+
+
+def place_of(filename, node):
+    """The place of an error in ``node`` for SyntaxError."""
+    line = None if filename[:1] == "<" else file_line(filename, node.lineno)
+    return (filename, node.lineno, node.col_offset + 1, line, node.end_lineno, node.end_col_offset + 1)
+
+
+def placed_error(message, filename, node):
+    """An error of the names, which has its place in attributes only."""
+    error = SyntaxError(message)
+    (error.filename, error.lineno, error.offset, error.text,
+     error.end_lineno, error.end_offset) = place_of(filename, node)
+    return error
+
+
+def parse_source(source, filename, mode, flags=0, module=None):
+    """The tree of a source. ``module`` is the module name for its warnings."""
+    parser = Parser(source_text(source, filename), filename, mode, flags, module)
+    try:
+        tree = parser.tree()
+    except (SyntaxError, _Rejected):
+        tree = None
+    if tree is None:
+        error = parser.refusal
+        if error is None:
+            from _ast_errors import explain
+
+            error = explain(parser)
+        # How the parser found it is not the program's business.
+        error.__context__ = None
+        raise error
+    if parser.single:
+        place = parser.tokens.place()
+        if not parser.tokens.rest_is_blank():
+            from _ast_errors import several_statements
+
+            raise several_statements(parser, place)
+    future_flags(tree, parser.filename)
+    return tree

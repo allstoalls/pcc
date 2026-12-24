@@ -333,7 +333,7 @@ def test_os_path_basename_accepts_sys_argv_subscript(mode):
     body = _function_body(ir, "f")
     assert body is not None
     assert "@py_os_path_basename" in body, body
-    assert "@py_program_argc" in body, body
+    assert "@py_sys_argv_list" in body, body
     assert "cpy.get.argv" not in body, body
     assert "cpy.fn.basename" not in body, body
     assert "cpy.get.path" not in body, body

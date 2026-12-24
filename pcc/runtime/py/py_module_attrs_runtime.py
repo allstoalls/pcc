@@ -4,7 +4,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_STR,
-    PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
@@ -84,6 +84,9 @@ pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 
 
 define_global_ptr_null("pcc_module_attrs_cache")
+# The namespace that py_module_namespace_of_file found last: the frames of a
+# traceback often follow one another in one file.
+define_global_ptr_null("pcc_module_of_file_last")
 # The name-key cache holds one pinned str per distinct name of at most
 # _NAME_CACHE_MAX_LENGTH bytes, found by the name's bytes. It was indexed by
 # the C string's address in a fixed 4096-slot table; compiled images keep a
@@ -688,6 +691,51 @@ def py_module_attrs_dict(module_name, create: int):
     if create != 0:
         return _module_ensure(module_name)
     return _module_find(module_name)
+
+
+def _file_of_namespace_is(namespace, key, filename) -> int:
+    found = py_dict_get(namespace, key)
+    if ptr_is_null(found):
+        return 0
+    same: int = 0
+    if is_tagged_int(found) == 0 and load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        text = py_str_utf8(found)
+        if not ptr_is_null(text) and strcmp(text, filename) == 0:
+            same = 1
+    py_decref(found)
+    return same
+
+
+@c_abi_export("py_module_namespace_of_file")
+def py_module_namespace_of_file(filename):
+    """The BORROWED namespace of the module whose ``__file__`` is ``filename``
+    (a C string), or NULL. Namespaces are pinned."""
+    cache = _module_cache(0)
+    if ptr_is_null(cache) or ptr_is_null(filename):
+        return null()
+    key = py_str_new(cstr("__file__"), 8)
+    if ptr_is_null(key):
+        return null()
+    last = global_load_ptr("pcc_module_of_file_last")
+    if not ptr_is_null(last) and _file_of_namespace_is(last, key, filename) != 0:
+        py_decref(key)
+        return last
+    result = null()
+    entries: int = py_dict_entries_used(cache)
+    index: int = 0
+    while index < entries and ptr_is_null(result):
+        name = py_dict_entry_key_at(cache, index)
+        if not ptr_is_null(name):
+            namespace = py_dict_get(cache, name)
+            py_decref(name)
+            if not ptr_is_null(namespace):
+                if _file_of_namespace_is(namespace, key, filename) != 0:
+                    result = namespace
+                    global_store_ptr("pcc_module_of_file_last", namespace)
+                py_decref(namespace)
+        index = index + 1
+    py_decref(key)
+    return result
 
 
 def _sys_stream_number(module_name, attr_name) -> int:

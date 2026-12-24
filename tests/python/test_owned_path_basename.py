@@ -1,17 +1,17 @@
-"""Owned basename adaptation and the real pathlib/archive identity route.
+"""basename of pcc's path modules and the archive's identity by its name.
 
-Windows cases use a lexical ABI oracle on the host. They do not claim execution
-on Windows; closed-world IR separately checks the compiled provider route.
+The host runs both path modules. That does not claim execution on Windows;
+closed-world IR separately checks the compiled provider route.
 """
 
-import importlib.util
 import ntpath
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import posixpath
 import re
-from types import SimpleNamespace
 
 import pytest
+
+from tests.host_stdlib_ports import load_path_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,35 +29,24 @@ PATHS = (
 )
 
 
-def load_provider(relative, name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+class WindowsPath(PureWindowsPath):
+    """What pathlib.Path is on Windows, for code that only resolves paths."""
 
-
-def modeled_os(oracle, *, native=True):
-    provider = load_provider("pcc/stdlib/os.py", "basename_os_provider")
-    provider._native_sys = SimpleNamespace(
-        implementation=SimpleNamespace(name="pcc" if native else "cpython"),
-    )
-    provider._native_os = SimpleNamespace(path=oracle)
-    provider._error_pending = lambda: False
-    provider.ptr_is_null = lambda value: value is None
-    provider._path_basename = oracle.basename
-    return provider
+    def resolve(self, strict=False):
+        return self
 
 
 @pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
-@pytest.mark.parametrize("native", (False, True), ids=("host-provider", "modeled-owned-abi"))
 @pytest.mark.parametrize("path", PATHS)
-def test_basename_matches_target_lexical_oracle(oracle, native, path):
-    provider = modeled_os(oracle, native=native)
-    assert provider.path.basename(path) == oracle.basename(path)
+def test_basename_matches_target_lexical_oracle(oracle, path):
+    module = load_path_module(oracle.__name__)
+    assert module.basename(path) == oracle.basename(path)
+    assert module.basename(path.encode()) == oracle.basename(path.encode())
 
 
-def test_basename_preserves_path_protocol_owner_and_error():
-    provider = modeled_os(ntpath)
+@pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
+def test_basename_converts_a_path_object_once(oracle):
+    module = load_path_module(oracle.__name__)
     events = []
 
     class PathValue:
@@ -68,37 +57,17 @@ def test_basename_preserves_path_protocol_owner_and_error():
         def __str__(self):
             raise AssertionError("unexpected stringification")
 
-    def helper(value):
-        events.append(value)
-        return ntpath.basename(value)
+    assert module.basename(PathValue()) == oracle.basename(WINDOWS_ARCHIVE)
+    assert events == ["fspath"]
+    failure = LookupError("original path failure")
 
-    provider._path_basename = helper
-    assert provider.path.basename(PathValue()) == ARCHIVE
-    assert events == ["fspath", WINDOWS_ARCHIVE]
-    failure = LookupError("original basename failure")
+    class FailingPath:
+        def __fspath__(self):
+            raise failure
 
-    def fail(value):
-        raise failure
-
-    provider._path_basename = fail
     with pytest.raises(LookupError) as caught:
-        provider.path.basename(WINDOWS_ARCHIVE)
+        module.basename(FailingPath())
     assert caught.value is failure
-    provider._path_basename = lambda value: None
-    with pytest.raises(MemoryError, match="basename result allocation failed"):
-        provider.path.basename(WINDOWS_ARCHIVE)
-    with pytest.raises(NotImplementedError, match="bytes paths"):
-        provider.path.basename(b"leaf.a")
-
-
-def test_host_basename_does_not_enter_owned_abi():
-    provider = modeled_os(posixpath, native=False)
-
-    def forbidden(value):
-        raise AssertionError("host call entered owned ABI")
-
-    provider._path_basename = forbidden
-    assert provider.path.basename(b"parent/leaf.a") == b"leaf.a"
 
 
 @pytest.mark.parametrize("spelling", (
@@ -108,10 +77,7 @@ def test_host_basename_does_not_enter_owned_abi():
 def test_real_path_name_keeps_archive_identity_strict(monkeypatch, spelling):
     from pcc.tools import runtime_archive_provenance as provenance
 
-    provider = modeled_os(ntpath)
-    paths = load_provider("pcc/stdlib/pathlib.py", "basename_pathlib_provider")
-    paths._op = provider.path
-    monkeypatch.setattr(provenance, "Path", paths.Path)
+    monkeypatch.setattr(provenance, "Path", WindowsPath)
     manifest = dict.fromkeys(provenance._MANIFEST_FIELDS)
     manifest.update(schema=provenance.MANIFEST_SCHEMA, archive=spelling,
                     policy=provenance.PRODUCTION_POLICY,
@@ -127,7 +93,7 @@ def test_real_path_name_keeps_archive_identity_strict(monkeypatch, spelling):
         raise ReachedMemberValidation()
 
     monkeypatch.setattr(provenance, "_extract_archive_members", extract)
-    assert paths.Path(WINDOWS_ARCHIVE).name == ARCHIVE
+    assert WindowsPath(WINDOWS_ARCHIVE).name == ARCHIVE
     if spelling == ARCHIVE:
         with pytest.raises(ReachedMemberValidation):
             provenance.verify_runtime_archive_manifest(
@@ -147,40 +113,36 @@ def function_body(text, symbol):
     return match.group()
 
 
-@pytest.mark.parametrize("target", (
-    "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
-))
-def test_path_name_uses_compiled_os_provider_and_owned_basename(tmp_path, target):
+def path_function_body(tmp_path, target, flavour, function):
+    """The IR of one function of a path module compiled in a closed world."""
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.type_infer import infer_module
     from tests.owned_ir_validation import verify_ir_text
 
-    paths = [str(ROOT / "pcc/stdlib" / name) for name in ("pathlib.py", "os.py", "sys.py")]
-    names = ["pathlib", "os", "sys"]
+    names = [flavour, "os", "sys"]
+    paths = [str(ROOT / "pcc/stdlib" / (name + ".py")) for name in names]
     modules, exports, derived = build_closed_world_context(paths, names)
-    emitted = {}
-    for index in (0, 1):
-        name = names[index]
-        external = {key: value for key, value in exports.items() if key != name}
-        module = infer_module(modules[index], external_exports=external, derived_class_map=derived)
-        generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        generator._target_triple = target
-        generator._prefer_native_callable_values = True
-        generator._skip_program_main = True
-        generator._sibling_module_inits = names
-        generator._native_module_exports = external
-        text = str(generator.generate())
-        (tmp_path / (name + ".ll")).write_text(text)
-        verify_ir_text(text)
-        emitted[name] = text
-    name_body = function_body(emitted["pathlib"], "user_pathlib_PurePath_name")
-    assert "@py_compiled_module_import_by_name(" in emitted["pathlib"]
-    assert re.search(r"call[^\n]*@py_(?:obj_load_method|obj_getattr|module_attr_get(?:_site)?)\(", name_body)
-    assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|loaded_method_owned_roots)\(", name_body)
-    assert "@py_os_path_basename(" not in name_body
-    basename = function_body(emitted["os"], "user_os__path_basename")
-    assert re.search(r"call ptr[^\n]*@py_os_path_basename\(", basename)
-    for body in (name_body, basename):
-        assert not re.search(r"call[^\n]*@py_cpy_", body)
-        assert "strict.nolib.stub" not in body
+    external = {key: value for key, value in exports.items() if key != flavour}
+    module = infer_module(modules[0], external_exports=external, derived_class_map=derived)
+    generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
+    generator._module_source_path = paths[0]
+    generator._target_triple = target
+    generator._prefer_native_callable_values = True
+    generator._skip_program_main = True
+    generator._sibling_module_inits = names
+    generator._native_module_exports = external
+    text = str(generator.generate())
+    (tmp_path / (flavour + ".ll")).write_text(text)
+    verify_ir_text(text)
+    return function_body(text, "user_" + flavour + "_" + function)
+
+
+@pytest.mark.parametrize("function", ("basename", "dirname"))
+@pytest.mark.parametrize("target,flavour", (
+    ("x86_64-unknown-linux-gnu", "posixpath"), ("x86_64-pc-windows-msvc", "ntpath"),
+))
+def test_path_functions_compile_without_cpython(tmp_path, target, flavour, function):
+    body = path_function_body(tmp_path, target, flavour, function)
+    assert not re.search(r"call[^\n]*@py_cpy_", body)
+    assert "strict.nolib.stub" not in body

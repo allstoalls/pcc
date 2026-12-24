@@ -36,6 +36,21 @@ def _lookup_method(cls, comparisons):
     return pa.FuncDef(span, "__new__", args, None, tuple(comparisons))
 
 
+def _copies(span, seen):
+    """Enum.__copy__ and __deepcopy__, which give the member itself, and
+    __reduce_ex__, which looks it up by its value."""
+    receiver = pa.Name(span, _DYN, "self")
+    value = pa.TupleExpr(span, _DYN, (pa.Attr(span, _DYN, receiver, "_value_"),))
+    looked_up = pa.TupleExpr(span, _DYN, (pa.Attr(span, _DYN, receiver, "__class__"), value))
+    methods = []
+    for name, parameters, result in (("__copy__", ("self",), receiver), ("__deepcopy__", ("self", "memo"), receiver),
+                                     ("__reduce_ex__", ("self", "protocol"), looked_up)):
+        if name not in seen:
+            args = tuple([pa.Arg(parameter, None, None, "pos") for parameter in parameters])
+            methods.append(pa.FuncDef(span, name, args, None, (pa.Return(span, result),)))
+    return methods
+
+
 def _member_property(span, name):
     field = pa.Attr(span, _DYN, pa.Name(span, _DYN, "self"), "_" + name + "_")
     args = (pa.Arg("self", None, None, "pos"),)
@@ -213,6 +228,7 @@ def _expand(cls, payload, meta_name, auto_names, modules, counts):
         if name not in seen:
             body.append(_member_text(cls, name, payload))
     span = cls.span
+    body.extend(_copies(span, seen))
     if payload == "object" and "__hash__" not in seen and "__eq__" not in seen:
         label = pa.Attr(span, _DYN, pa.Name(span, _DYN, "self"), "_name_")
         hashed = pa.Call(span, _DYN, pa.Name(span, _DYN, "hash"), (label,))
@@ -265,13 +281,29 @@ def _without_enum_import(stmt):
     return stmt
 
 
+def _imports_inspect(body) -> bool:
+    for stmt in body:
+        if isinstance(stmt, pa.ImportFrom):
+            if stmt.module == "inspect" and not stmt.level:
+                return True
+        elif isinstance(stmt, pa.Import):
+            for name, _alias in stmt.names:
+                if name == "inspect":
+                    return True
+    return False
+
+
 def lower_intenum_classes(module):
     """Expand the enums of a module that uses ``enum`` for nothing else.
 
     The module then needs no ``enum`` at run time and the import goes away. If
     a single enum is not one of literals, or the module names something else
-    of ``enum``, the module gets its classes from pcc/stdlib/enum.py.
+    of ``enum``, the module gets its classes from pcc/stdlib/enum.py. So does
+    one that imports ``inspect``, which shows how a class is made and has
+    ``enum`` in the program anyway.
     """
+    if _imports_inspect(module.body):
+        return module
     aliases = {}
     auto_names = set()
     modules = set()

@@ -94,6 +94,16 @@ def _configure_pcc_runtime_cache(
 ) -> tuple[Path, Path]:
     # Pin the supported mode so these tests reach cache/provenance validation.
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
+    # A job that selects a prebuilt runtime must not bypass the cache here.
+    monkeypatch.delenv("PCC_THREADED_RUNTIME_ARCHIVE", raising=False)
+    real_subprocess = runtime_build_cache.subprocess
+    real_admission = runtime_build_cache.require_native_provisioning_allowed
+
+    def admit_only_a_fake_build() -> None:
+        if runtime_build_cache.subprocess is real_subprocess:
+            real_admission()
+
+    monkeypatch.setattr(runtime_build_cache, "require_native_provisioning_allowed", admit_only_a_fake_build)
     source_runtime = tmp_path / "source" / "pcc" / "runtime"
     source_runtime.mkdir(parents=True)
     (source_runtime / "Makefile").write_text("all:\n\t@true\n", encoding="utf-8")
@@ -647,19 +657,21 @@ def test_pcc_runtime_cache_does_not_copy_an_old_archive_sidecar(
     runtime_build_cache.cached_pcc_python_runtime()
 
 
+@pytest.mark.parametrize("target", ("libpy_runtime_pcc_py.a", "custom-runtime.a"))
 @pytest.mark.parametrize("explicit", (False, True))
 def test_hatch_owned_runtime_selection_passes_only_dedicated_override(
-    tmp_path, monkeypatch, explicit,
+    tmp_path, monkeypatch, explicit, target,
 ):
     hatch_module = _load_hatch_build(monkeypatch)
     root = tmp_path / "source"
     runtime = root / "pcc" / "runtime"
     runtime.mkdir(parents=True)
-    archive = runtime / "libpy_runtime_pcc_py.a"
+    archive = runtime / target
     admitted = tmp_path / "admitted" / archive.name
     admitted.parent.mkdir()
     for suffix in ("", ".provenance.json", ".capi_syms"):
         Path(str(admitted) + suffix).write_text("admitted" + suffix)
+        Path(str(archive) + suffix).write_text("source" + suffix)
     hook = _new_build_hook(hatch_module, root)
     monkeypatch.setenv("PCC_RUNTIME_BUILD", "owned")
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(tmp_path / "unrelated"))
@@ -685,16 +697,24 @@ def test_hatch_owned_runtime_selection_passes_only_dedicated_override(
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(hatch_module.subprocess, "run", run)
 
-    assert hook._run_make(runtime, archive.name, "self")
+    staged = hook._run_make(runtime, archive.name, "self")
+    assert staged is not None and staged.parent != runtime
+    if target == "libpy_runtime_pcc_py.a":
+        assert staged.parent.parent == root / "build" / "pcc-runtime-wheel-stage"
+    else:
+        assert not staged.is_relative_to(root)
     assert len(calls) == 1
     assert calls[0][0] == str(runtime.resolve())
     assert calls[0][2] == {
         "packaged_archive": str(archive.resolve()),
         "explicit_archive": str(admitted.resolve()) if explicit else None,
     }
-    if explicit:
-        for suffix in ("", ".provenance.json", ".capi_syms"):
-            assert Path(str(archive) + suffix).read_bytes() == Path(str(admitted) + suffix).read_bytes()
+    selected = admitted if explicit else archive
+    for suffix in ("", ".provenance.json", ".capi_syms"):
+        assert Path(str(staged) + suffix).read_bytes() == Path(str(selected) + suffix).read_bytes()
+        assert Path(str(archive) + suffix).read_text() == "source" + suffix
+    hook.finalize("standard", {}, "test.whl")
+    assert not staged.parent.exists()
 
 
 def test_hatch_explicit_runtime_never_retries_after_selector_failure(
@@ -739,6 +759,11 @@ def test_hatch_explicit_runtime_copy_keeps_verified_wheel_stamps(
     admitted.parent.mkdir()
     for suffix in ("", ".provenance.json", ".capi_syms"):
         Path(str(archive) + suffix).rename(Path(str(admitted) + suffix))
+    tracked_inventory = capi_inventory_path_for_archive(archive)
+    tracked_inventory.write_bytes(b"source-only stale inventory\n")
+    archive.write_bytes(b"source-only wrong-target archive")
+    source_stamp = Path(str(archive) + ".target")
+    source_stamp.write_text("wrong-target\n")
     prebuilt = tmp_path / "pcc1"
     prebuilt.write_bytes(b"host-only test fixture")
     hook = _new_build_hook(hatch_module, root)
@@ -762,19 +787,75 @@ def test_hatch_explicit_runtime_copy_keeps_verified_wheel_stamps(
         exec(command[2], {})
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(hatch_module.subprocess, "run", run)
-    build_data = {}
-    hook.initialize("standard", build_data)
-    for suffix in ("", ".provenance.json", ".capi_syms"):
-        copied = Path(str(archive) + suffix)
-        assert copied.read_bytes() == Path(str(admitted) + suffix).read_bytes()
-        assert build_data["force_include"][str(copied)] == "pcc/runtime/" + copied.name
-    verify_runtime_archive_manifest(archive, runtime_root=runtime)
-    marker, = (Path(path) for path, name in build_data["force_include"].items()
-               if name == "pcc/runtime/" + archive.name + ".wheel")
-    installed_marker = Path(str(archive) + ".wheel")
-    installed_marker.write_bytes(marker.read_bytes())
+    # Keep two builds live at once: same source and admitted archive, different
+    # packaging lifetimes. One stage's validation and finalization cannot alter
+    # the other or the (potentially tracked) source inventory.
+    second = _new_build_hook(hatch_module, root)
+    monkeypatch.setattr(second, "_validate_prebuilt_pcc1", lambda _path: True)
+    staged_archives = []
     from pcc.frontends.python.pipeline_runtime_archive import wheel_stamp_matches
-    assert wheel_stamp_matches(str(archive), hook._archive_target_id())
+    for owner in (hook, second):
+        build_data = {}
+        owner.initialize("standard", build_data)
+        members = {name: Path(path) for path, name in build_data["force_include"].items()}
+        assert set(members) == {
+            "pcc/runtime/" + archive.name + suffix
+            for suffix in ("", ".provenance.json", ".capi_syms", ".target", ".wheel")
+        }
+        staged = members["pcc/runtime/" + archive.name]
+        assert staged.parent.parent == root / "build" / "pcc-runtime-wheel-stage"
+        for suffix in ("", ".provenance.json", ".capi_syms"):
+            copied = members["pcc/runtime/" + archive.name + suffix]
+            assert copied == Path(str(staged) + suffix)
+            assert copied.read_bytes() == Path(str(admitted) + suffix).read_bytes()
+        assert members["pcc/runtime/" + archive.name + ".wheel"] == Path(str(staged) + ".wheel")
+        verify_runtime_archive_manifest(staged, runtime_root=runtime)
+        assert wheel_stamp_matches(str(staged), owner._archive_target_id())
+        assert build_data["shared_scripts"] == {str(prebuilt): "pcc1.exe" if sys.platform == "win32" else "pcc1"}
+        staged_archives.append(staged)
+    first, other = staged_archives
+    assert first.parent != other.parent
+    capi_inventory_path_for_archive(first).write_bytes(b"damaged staged inventory\n")
+    assert not wheel_stamp_matches(str(first), hook._archive_target_id())
+    with pytest.raises(RuntimeError, match="C-API anchor inventory"):
+        hook._require_runtime_archive_manifest(first)
+    assert wheel_stamp_matches(str(other), second._archive_target_id())
+    hook.finalize("standard", {}, "first.whl")
+    assert not first.parent.exists() and other.is_file()
+    assert tracked_inventory.read_bytes() == b"source-only stale inventory\n"
+    assert archive.read_bytes() == b"source-only wrong-target archive"
+    assert source_stamp.read_text() == "wrong-target\n"
+    second.finalize("standard", {}, "second.whl")
+    assert not other.parent.exists()
+
+
+def test_hatch_self_compile_uses_its_staged_runtime(tmp_path, monkeypatch):
+    hatch_module = _load_hatch_build(monkeypatch)
+    root = tmp_path / "source"
+    runtime = root / "pcc" / "runtime"
+    runtime.mkdir(parents=True)
+    (root / "pcc" / "__main__.py").write_text("pass\n")
+    hook = _new_build_hook(hatch_module, root)
+    stage = hook._new_wheel_stage()
+    archive = stage / "libpy_runtime_pcc_py.a"
+    archive.write_bytes(b"staged archive fixture")
+    output = stage / ("pcc1.exe" if sys.platform == "win32" else "pcc1")
+    monkeypatch.setenv("PCC_RUNTIME_DIR", str(tmp_path / "unrelated-source"))
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(tmp_path / "unrelated.a"))
+
+    def run(command, **kwargs):
+        assert kwargs["env"]["PCC_RUNTIME_ARCHIVE"] == str(archive)
+        assert kwargs["env"]["PCC_RUNTIME_DIR"] == str(runtime)
+        assert Path(command[-1]) == output
+        output.write_bytes(b"compiler subprocess fixture")
+        output.chmod(0o755)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(hatch_module.subprocess, "run", run)
+    assert hook._run_pcc_self_compile(root, output, "self", runtime_archive=archive)
+    assert output.is_file()
+    hook.finalize("standard", {}, "test.whl")
+    assert not stage.exists()
 
 
 def test_hatch_freshness_requires_an_adjacent_manifest(
@@ -803,9 +884,10 @@ def test_hatch_self_build_failure_never_retries_an_external_backend(
 
     def build_runtime(_runtime, _target, backend, **kwargs):
         attempts.append(("runtime", backend))
-        return failed_phase != "runtime"
+        return archive if failed_phase != "runtime" else None
 
-    def build_compiler(_root, _output, backend):
+    def build_compiler(_root, _output, backend, *, runtime_archive):
+        assert runtime_archive == archive
         attempts.append(("compiler", backend))
         return False
 
@@ -861,7 +943,7 @@ def test_hatch_refuses_to_publish_after_make_without_valid_provenance(
     prebuilt.chmod(0o755)
     hook = _new_build_hook(hatch_module, root)
     monkeypatch.setattr(hook, "_discard_wrong_target_archives", lambda _root: None)
-    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: archive)
     monkeypatch.setattr(hook, "_archive_target_id", lambda: "test-target")
     monkeypatch.setattr(hook, "_validate_prebuilt_pcc1", lambda _path: True)
     monkeypatch.setenv("PCC_BUILD_PCC1", str(prebuilt))
@@ -890,7 +972,7 @@ def test_hatch_refuses_to_publish_after_make_without_capi_inventory(
     prebuilt.chmod(0o755)
     hook = _new_build_hook(hatch_module, root)
     monkeypatch.setattr(hook, "_discard_wrong_target_archives", lambda _root: None)
-    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: archive)
     monkeypatch.setattr(hook, "_archive_target_id", lambda: "test-target")
     monkeypatch.setattr(hook, "_validate_prebuilt_pcc1", lambda _path: True)
     monkeypatch.setenv("PCC_BUILD_PCC1", str(prebuilt))
@@ -919,7 +1001,7 @@ def test_hatch_force_includes_the_verified_manifest(
     prebuilt.chmod(0o755)
     hook = _new_build_hook(hatch_module, root)
     monkeypatch.setattr(hook, "_discard_wrong_target_archives", lambda _root: None)
-    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: archive)
     monkeypatch.setattr(hook, "_archive_target_id", lambda: "test-target")
     monkeypatch.setattr(hook, "_validate_prebuilt_pcc1", lambda _path: True)
     monkeypatch.setenv("PCC_BUILD_PCC1", str(prebuilt))
@@ -1008,8 +1090,7 @@ def test_hatch_forces_rebuild_for_untrusted_manifest(
 
     def fake_make(_runtime_dir, _target, _backend, *, force=False):
         forces.append(force)
-        _write_valid_runtime_archive(runtime_root, return_value=2)
-        return True
+        return _write_valid_runtime_archive(runtime_root, return_value=2)
 
     monkeypatch.setattr(hook, "_discard_wrong_target_archives", lambda _root: None)
     monkeypatch.setattr(hook, "_run_make", fake_make)

@@ -47,7 +47,7 @@ def _arm_variant(parser, coord):
     return False
 
 
-def _separator_at(tokens, index):
+def separator_at(tokens, index):
     """The number of tokens of the `::` at `index`, or 0."""
     if tokens[index].value == "::":
         return 1
@@ -58,9 +58,9 @@ def _separator_at(tokens, index):
     return 2 if adjacent else 0
 
 
-def _nested_name_end(tokens, index):
+def nested_name_end(tokens, index):
     """The index of the last `::` and that after it, of the nested-name at `index`."""
-    start = _separator_at(tokens, index)
+    start = separator_at(tokens, index)
     index += start
     found = None
     while tokens[index].kind == "ID":
@@ -75,7 +75,7 @@ def _nested_name_end(tokens, index):
                 index += 1
                 if depth <= 0:
                     break
-        length = _separator_at(tokens, index)
+        length = separator_at(tokens, index)
         if not length:
             break
         found = index, index + length
@@ -86,11 +86,11 @@ def _nested_name_end(tokens, index):
 def ahead(parser, index=None):
     """Whether `nested-name::*` starts at this token."""
     tokens = parser.cursor.tokens
-    end = _nested_name_end(tokens, parser.cursor.position if index is None else index)
+    end = nested_name_end(tokens, parser.cursor.position if index is None else index)
     return end is not None and tokens[end[1]].value == "*"
 
 
-def _naming_type(parser, end):
+def naming_type(parser, end):
     """The type before the last `::`, whose index is `end`; the cursor moves to it."""
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     cursor = parser.cursor
@@ -118,8 +118,8 @@ class OwnerReader:
     def take(self):
         parser = self.parser
         start = parser._peek()
-        end, after = _nested_name_end(parser.cursor.tokens, parser.cursor.position)
-        owner = _naming_type(parser, end)
+        end, after = nested_name_end(parser.cursor.tokens, parser.cursor.position)
+        owner = naming_type(parser, end)
         parser.cursor.position = after
         parser._expect("*")
         if not is_class_type(owner) and not (parser.partial_template_patterns and isinstance(owner, TypeParameter)):
@@ -160,7 +160,7 @@ def c_declaration(coord):
 def parse_address(parser, coord):
     """`&C::f` with the `&` consumed, if a non-static member function follows."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
-    end = _nested_name_end(tokens, start)
+    end = nested_name_end(tokens, start)
     if end is None or tokens[end[1]].kind != "ID" or tokens[end[1] + 1].value in (
             "(", "<", ".", "->", "[", "++", "--"):
         return None
@@ -168,7 +168,7 @@ def parse_address(parser, coord):
         return None
     try:
         with parser.cursor.tentative():
-            owner = _naming_type(parser, end[0])
+            owner = naming_type(parser, end[0])
     except CppDiagnostic:
         return None  # A namespace, or a name whose own parser explains the error.
     if not is_class_type(owner):
@@ -188,12 +188,13 @@ def parse_address(parser, coord):
         parser.scope.check_member_access(selected, member.coord)
     else:
         require_member_access(parser.scope, selected, owner, None, member.coord)
+    if selected.used_member is not None:
+        selected = selected.used_member
+        declaring = selected.class_owner
     if getattr(selected, "method_virtual", False):
         unsupported(member.coord, "the address of a virtual function is not implemented")
     if selected.variadic:
         unsupported(member.coord, "member functions with an ellipsis are not implemented here")
-    if getattr(selected, "class_result_abi", None) is not None:
-        unsupported(member.coord, "this class result requires its own call ABI")
     from pcc.frontends.cpp.function_pointers import require_class_operands
     require_class_operands(parser, (selected.dtype,) + selected.parameters, member.coord)
     _arm_variant(parser, member.coord)
@@ -389,6 +390,8 @@ def call(parser, expression, coord):
     ]
     from pcc.frontends.cpp.parser import Expression
     candidate = Symbol(callee, "function", coord, dtype=dtype.function.result, parameters=parameters)
+    from pcc.frontends.cpp.function_pointers import plan_result
+    plan_result(parser, candidate, coord)
     group = Symbol(callee, "function", coord)
     group.overloads = [candidate]
     self_argument = Expression(c_ast.ID(this, coord), this_type)

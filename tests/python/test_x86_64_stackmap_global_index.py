@@ -21,6 +21,8 @@ from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
 from tests.python.test_stackmap_global_index import source_text
 
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 TARGETS = ("x86_64-linux-gnu", "x86_64-pc-windows-msvc")
 BASELINE_PLANNER_AST_SHA256 = "b6158e0a1b8f7d34bb76b4bfa541b99c1e990fc587bca22d4ac009c7763cba9a"
@@ -32,6 +34,7 @@ BASELINE_PLANNER_UNPARSE_SHA256 = "edc2ef8324602596e51a8254588ecc2465d6570a02ef7
 @pytest.fixture(autouse=True)
 def fixed_emission_configuration(monkeypatch):
     monkeypatch.delenv("PCC_CODE_PROFILE", raising=False)
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
     monkeypatch.setenv("PCC_SELF_TARGET_PASSES", "none")
     monkeypatch.setenv("PCC_SELF_TARGET_PASS_TRANSPORT", "text")
 

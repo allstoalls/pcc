@@ -44,9 +44,7 @@ def _infer(tmp_path, annotation="Pair", import_type=False, mode="memory"):
     from pcc.frontends.python.pipeline_exports import (
         _read_native_exports_wire_for_module, _write_native_exports_wire,
     )
-    from pcc.frontends.python.type_infer import (
-        build_unique_external_class_preload_index, infer_module,
-    )
+    from pcc.frontends.python.type_infer import infer_module
 
     paths, names, parsed, exports, derived = _context(tmp_path, annotation, import_type)
     preload = None
@@ -55,7 +53,6 @@ def _infer(tmp_path, annotation="Pair", import_type=False, mode="memory"):
         _write_native_exports_wire(
             str(wire), exports, derived,
             module_dependencies=dict(_closed_world_module_dependencies(parsed, names, paths, names)),
-            unique_class_preload_index=build_unique_external_class_preload_index(exports),
         )
         exports, derived, preload, indexed = _read_native_exports_wire_for_module(str(wire), "consumer")
         assert indexed is True
@@ -114,7 +111,8 @@ def test_unresolved_local_annotation_compiles_direct_aggregate_storage(tmp_path,
     # The local keeps the aggregate: direct storage and field reads, never a
     # dynamic object attribute lookup.
     read = re.search(r"^define[^\n]*@user_consumer_read\(.*?^}", ir, re.M | re.S).group(0)
-    assert "%value.addr.2 = alloca { i64, i64 }" in read
-    assert re.search(r"getelementptr inbounds \{ i64, i64 \}, ptr %value\.addr\.2, i32 0, i32 0", read)
-    assert re.search(r"getelementptr inbounds \{ i64, i64 \}, ptr %value\.addr\.2, i32 0, i32 1", read)
+    storage = re.search(r"(%value\.addr\.\d+) = alloca \{ i64, i64 \}", read)
+    assert storage is not None
+    for field in (0, 1):
+        assert f"getelementptr inbounds {{ i64, i64 }}, ptr {storage[1]}, i32 0, i32 {field}\n" in read
     assert "@py_obj_getattr" not in read

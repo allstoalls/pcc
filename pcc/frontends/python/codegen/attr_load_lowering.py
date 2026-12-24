@@ -53,6 +53,7 @@ _SYS_STREAM_FDS = {
     "stdin": 0, "stdout": 1, "stderr": 2, "__stdin__": 3, "__stdout__": 4, "__stderr__": 5,
 }
 SYS_ASSIGNABLE_STREAMS = ("stdin", "stdout", "stderr")
+SYS_ASSIGNABLE_LISTS = ("path", "argv")
 _MATH_INF = 1e308 * 10.0
 _MATH_NAN = abs((1e308 * 10.0) * 0.0)
 
@@ -110,14 +111,14 @@ class AttrLoadLoweringMixin:
         if isinstance(expr.obj, Attr):
             if (module == "sys" and isinstance(expr.obj.obj, Name)
                     and expr.obj.name == "implementation"
-                    and self._native_module_attr_global_if_exists("sys", "implementation") is None):
+                    and not self._sys_attribute_is_assigned("implementation")):
                 if expr.name == "name":
                     return ("str", "pcc")
                 if expr.name == "cache_tag":
                     return ("none", None)
             if (module == "sys" and isinstance(expr.obj.obj, Name)
                     and expr.obj.name == "version_info"
-                    and self._native_module_attr_global_if_exists("sys", "version_info") is None):
+                    and not self._sys_attribute_is_assigned("version_info")):
                 versions = {"major": PYTHON_TARGET_MAJOR, "minor": PYTHON_TARGET_MINOR,
                             "micro": PYTHON_TARGET_MICRO}
                 if expr.name in versions:
@@ -147,8 +148,6 @@ class AttrLoadLoweringMixin:
             access = {"F_OK": 0, "X_OK": 1, "W_OK": 2, "R_OK": 4}
             if module == "os" and expr.name in access:
                 return ("int", access[expr.name])
-        if module == "tempfile" and expr.name == "TemporaryDirectory":
-            return ("runtime", "py_tempdir_type", ())
         if module == "os":
             provider = {"fdopen": "py_file_fdopen_function", "open": "py_os_open_function",
                         "close": "py_os_close_function", "mkdir": "py_os_mkdir_function",
@@ -162,17 +161,11 @@ class AttrLoadLoweringMixin:
                 if "os" in getattr(self, "_sibling_module_inits", ()):
                     return ("module", "os", expr.name)
                 return ("int", flag)
-        if module == "tempfile" and expr.name == "mkdtemp":
-            return ("runtime", "py_tempfile_mkdtemp_function", ())
-        if module == "tempfile" and expr.name == "NamedTemporaryFile":
-            return ("runtime", "py_namedtempfile_function", ())
         return None
 
     def _native_sys_attribute_projection(self, name):
         """How the native value of ``sys.<name>`` is produced (the
         projections _emit_slot_call_namespace_value takes), or None."""
-        if name == "argv":
-            return ("argv",)
         if name == "version_info":
             if "sys" in getattr(self, "_sibling_module_inits", ()) and self.ast_module.name != "sys":
                 return ("module", "sys", name)
@@ -182,11 +175,11 @@ class AttrLoadLoweringMixin:
         if name in ("prefix", "base_prefix"):
             return ("runtime", "py_sys_prefix_str", (ir.Constant(_I64, name == "base_prefix"),))
         calls = {"executable": "py_sys_executable_str", "platform": "py_sys_platform_str",
-                 "path": "py_sys_path_list", "modules": "py_sys_modules"}
+                 "argv": "py_sys_argv_list", "path": "py_sys_path_list", "modules": "py_sys_modules"}
         if name in calls:
             return ("runtime", calls[name], ())
         if name == "version":
-            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host)")
+            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]")
         if name == "byteorder":
             return ("str", "little")
         if name in ("maxunicode", "maxsize"):
@@ -196,7 +189,15 @@ class AttrLoadLoweringMixin:
         if (self.ast_module.name != "sys" and "sys" in getattr(self, "_sibling_module_inits", ())
                 and name in (self._native_module_exports or {}).get("sys", {})):
             return ("module", "sys", name)
+        if name == "__dict__" and "sys" in getattr(self, "_sibling_module_inits", ()):
+            return ("module_dict", "sys")
         return None
+
+    def _sys_attribute_is_assigned(self, name) -> bool:
+        """Whether the program assigns ``sys.<name>``."""
+        info = (self._native_module_exports or {}).get("sys", {}).get(name)
+        return (info is not None and bool(info.get("assigned_outside"))
+                or self._native_module_attr_global_if_exists("sys", name) is not None)
 
     def _sys_attribute_lives_on_module(self, name) -> bool:
         """Whether a write of ``sys.<name>`` belongs on the linked module
@@ -222,8 +223,6 @@ class AttrLoadLoweringMixin:
         kind = projection[0]
         if kind == "module":
             return self._emit_slot_call_module_value(projection[1], projection[2], span, label)
-        if kind == "argv":
-            return self._emit_slot_call_program_argv(span, label)
         if kind == "version_info":
             values = [IntLit(span=span, ty=IntType(name="int"), value=value)
                       for value in PYTHON_TARGET_VERSION_INFO + (0,)]
@@ -238,9 +237,10 @@ class AttrLoadLoweringMixin:
         if kind == "none":
             literal = NoneLit(span=span, ty=NoneType(name="None"))
             return self._emit_slot_call_operand(literal, label)
-        if kind in ("builtin_function", "sys_exit"):
+        if kind in ("builtin_function", "sys_exit", "module_dict"):
             # ``builtins.len`` is the same object as the builtin ``len``;
-            # ``sys.exit`` is one builtin function of module sys.
+            # ``sys.exit`` is one builtin function of module sys. A module's
+            # namespace dict is registered once and stays.
             output = self._new_slot_call_root(label)
             previous = self._current_try_err_block()
             target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -250,6 +250,13 @@ class AttrLoadLoweringMixin:
             try:
                 if kind == "sys_exit":
                     value = self._emit_sys_exit_value()
+                elif kind == "module_dict":
+                    value = self.builder.call(
+                        self.runtime["py_module_attrs_dict"],
+                        [self._pooled_cstr_ptr(projection[1], ".module.dict"), ir.Constant(_I64, 1)],
+                        name=self._fresh("module.dict"),
+                    )
+                    self.builder.call(self.runtime["py_incref"], [value])
                 else:
                     value = self._emit_builtin_function_value(
                         projection[1], self._builtin_function_wrapper(projection[1]),
@@ -1034,73 +1041,6 @@ class AttrLoadLoweringMixin:
                 )
                 self._gc_release(captures)
                 return fn_obj
-        if expr.name == "join" and isinstance(expr.obj.ty, StrType):
-            adapter_name = "__pcc_bound_str_join"
-            adapter = self.module.globals.get(adapter_name)
-            if not isinstance(adapter, ir.Function):
-                adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
-                adapter = ir.Function(self.module, adapter_ty, name=adapter_name)
-                adapter.linkage = "internal"
-                saved_builder = self.builder
-                self.builder = ir.IRBuilder(adapter.append_basic_block("entry"))
-                sep = self.builder.call(
-                    self.runtime["py_tuple_get"],
-                    [adapter.args[0], ir.Constant(_I64, 0)],
-                    name="str.join.sep",
-                )
-                argc = self.builder.call(
-                    self.runtime["py_tuple_len"],
-                    [adapter.args[1]],
-                    name="str.join.argc",
-                )
-                valid = self.builder.icmp_signed(
-                    "==",
-                    argc,
-                    ir.Constant(_I64, 1),
-                    name="str.join.arity.ok",
-                )
-                ok_bb = adapter.append_basic_block("arity.ok")
-                err_bb = adapter.append_basic_block("arity.err")
-                self.builder.cbranch(valid, ok_bb, err_bb)
-                self.builder.position_at_end(err_bb)
-                self._emit_native_builtin_callable_type_error(
-                    self.builder,
-                    "str.join() takes exactly one argument",
-                    "str_join",
-                    "arity",
-                )
-                self.builder.position_at_end(ok_bb)
-                iterable = self.builder.call(
-                    self.runtime["py_tuple_get"],
-                    [adapter.args[1], ir.Constant(_I64, 0)],
-                    name="str.join.iterable",
-                )
-                result = self.builder.call(
-                    self.runtime["py_str_join"],
-                    [sep, iterable],
-                    name="str.join.result",
-                )
-                self.builder.call(self.runtime["py_decref"], [iterable])
-                self.builder.call(self.runtime["py_decref"], [sep])
-                self.builder.ret(result)
-                self.builder = saved_builder
-            sep = self._emit_as_object(expr.obj)
-            captures = self.builder.call(
-                self.runtime["py_tuple_new"],
-                [ir.Constant(_I64, 1)],
-                name=self._fresh("str.join.captures"),
-            )
-            self.builder.call(
-                self.runtime["py_tuple_set_item"],
-                [captures, ir.Constant(_I64, 0), sep],
-            )
-            fn_obj = self.builder.call(
-                self.runtime["py_func_new_named"],
-                [adapter, captures, self._attr_name_ptr("str.join")],
-                name=self._fresh("str.join.bound"),
-            )
-            self._gc_release(captures)
-            return fn_obj
         if (
             isinstance(expr.obj, Attr)
             and isinstance(expr.obj.obj, Name)
@@ -1113,9 +1053,6 @@ class AttrLoadLoweringMixin:
         native_module_type_name = self._maybe_emit_native_module_type_name(expr)
         if native_module_type_name is not None:
             return native_module_type_name
-        pathlib_suffix_attr = self._emit_native_pathlib_suffix_attr(expr)
-        if pathlib_suffix_attr is not None:
-            return pathlib_suffix_attr
         if self._native_builtin_value_kind_for_expr(expr.obj) == "os.path":
             # Target OS path constants. These are
             # plain literals — emitting them natively keeps ``os.path.<const>``
@@ -1355,8 +1292,6 @@ class AttrLoadLoweringMixin:
                             "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
                             "\t\n\r\x0b\x0c"
                         )
-                if builtin_module == "sys" and expr.name == "argv":
-                    return self._emit_program_argv_list()
                 if builtin_module == "sys" and expr.name == "executable":
                     return self.builder.call(
                         self.runtime["py_sys_executable_str"],
@@ -1391,23 +1326,22 @@ class AttrLoadLoweringMixin:
                         [],
                         name=self._fresh("sys.platform"),
                     )
-                if builtin_module == "sys" and expr.name == "path":
-                    # The program's one ``sys.path`` list. It starts with
-                    # the folder of the script; the modules of a program
-                    # are linked into it and not searched for there.
+                if builtin_module == "sys" and expr.name in SYS_ASSIGNABLE_LISTS:
+                    # The program's one ``sys.path`` or ``sys.argv`` list.
+                    # The path starts with the folder of the script; the
+                    # modules of a program are linked into it and not
+                    # searched for there.
                     return self.builder.call(
-                        self.runtime["py_sys_path_list"],
+                        self.runtime["py_sys_" + expr.name + "_list"],
                         [],
-                        name=self._fresh("sys.path"),
+                        name=self._fresh("sys." + expr.name),
                     )
                 if builtin_module == "sys" and expr.name == "version_info":
                     return self._emit_sys_version_info_tuple()
                 if builtin_module == "sys" and expr.name == "version":
                     return self._emit_str_literal(
-                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
                     )
-                if builtin_module == "gc" and expr.name == "garbage":
-                    return self._emit_gc_garbage()
                 if builtin_module == "gc" and expr.name == "callbacks":
                     callbacks = self.builder.call(
                         self.runtime["py_gc_callbacks_list"],
@@ -1465,8 +1399,8 @@ class AttrLoadLoweringMixin:
                         expr.span,
                     )
                 if builtin_module == "sys" and builtin_module in getattr(self, "_sibling_module_inits", ()):
-                    slot = self._emit_slot_call_module_value("sys", expr.name, expr.span, "sys.attribute")
-                    return self._take_slot_call_root(slot)
+                    # sys.__getattr__ has the names of _sys_tools.
+                    return self._take_slot_call_root(self._emit_slot_call_attribute(expr, "sys.attribute"))
                 return self._emit_cpy_attr(
                     self._emit_cpython_module_value(builtin_module),
                     expr.name,
@@ -1657,7 +1591,8 @@ class AttrLoadLoweringMixin:
                         return self.class_lowering.emit_live_class_attribute(expr)
                     getter = info.properties[expr.name]
                     obj_val = self._emit_expr(expr.obj)
-                    if not self._property_accessor_takes_protocol_args(info, expr.name, "getter", getter):
+                    if (not self._property_accessor_takes_protocol_args(info, expr.name, "getter", getter)
+                            or self._answers_missing_attributes(hint)):
                         # The runtime property call binds the getter's
                         # other parameters; a field-slot read would bypass it.
                         return self._emit_runtime_attr_read(expr, obj_val, runtime_attr_name)
@@ -1793,7 +1728,8 @@ class AttrLoadLoweringMixin:
                 self_val = self.builder.load(
                     self.env["self"][0], name=self._fresh("self")
                 )
-                if not self._property_accessor_takes_protocol_args(info_p, expr.name, "getter", getter):
+                if (not self._property_accessor_takes_protocol_args(info_p, expr.name, "getter", getter)
+                        or self._answers_missing_attributes(receiver_info.name)):
                     return self._emit_runtime_attr_read(expr, self_val, runtime_attr_name)
                 return self.builder.call(
                     getter,

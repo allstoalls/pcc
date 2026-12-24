@@ -250,10 +250,10 @@ def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
     assert {"builtins", "_pcc_eval"} <= set(closure[1])
 
 
-@pytest.mark.parametrize("module", ("io", "json", "operator", "os", "pathlib", "re", "zipfile"))
+@pytest.mark.parametrize("module", ("gzip", "io", "json", "operator", "os", "pathlib", "re", "shutil", "tarfile", "zipfile"))
 def test_library_modules_do_not_bring_the_compiler_for_a_builtin(tmp_path, module):
     """These modules name ``builtins`` for ``open`` or ``abs`` alone. The
-    provider of that module holds eval(), and with it pcc's whole parser."""
+    provider of that module holds eval(), and with it a parser."""
     from pcc.frontends.python import pipeline
 
     entry = tmp_path / "consumer.py"
@@ -266,7 +266,7 @@ def test_library_modules_do_not_bring_the_compiler_for_a_builtin(tmp_path, modul
         paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
     )[1]
     assert module in closure
-    assert [name for name in closure if name in ("builtins", "_pcc_eval") or name.startswith("pcc.parse")] == []
+    assert not {"builtins", "_pcc_eval", "_ast_parser"} & set(closure)
 
 
 def test_only_direct_weak_reference_calls_can_omit_the_container_provider(tmp_path):
@@ -329,12 +329,42 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
 
     isolated = discover(tmp_path)
     assert {name for name, _ in isolated} == {
-        "program", "weakref", "_weakrefset", "types", "sys", "_sitebuiltins",
-        "_pcc_audit", "pcc.driver.python_target",
+        "program", "weakref", "_weakref", "_weakrefset", "itertools",
+        "_collections_abc", "collections", "collections.abc", "keyword", "_pcc_frozendict",
+        "types", "_types", "_pcc_async", "_pcc_type_alias", "_thread",
+        "sys", "_namespace", "_pcc_site", "_sitebuiltins", "_pcc_audit", "pcc.driver.python_target",
     }
     # The CI build directory sees the enclosing checkout. A package site
     # exposes the same sources without depending on host symlink privileges.
     assert discover(root) == isolated
+
+
+@pytest.mark.parametrize("text", (
+    "import pwd, os\n",  # from pcc.stdlib import _structseq
+    "import threading\nprint(eval(input()))\n",  # the parser's modules import each other
+    "import asyncio\n",
+))
+def test_library_modules_do_not_bring_in_a_visible_compiler(tmp_path, monkeypatch, text):
+    """A program inside the checkout compiled the package pcc with everything
+    its initializer imports, and importing os in a circle then failed."""
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    program = tmp_path / "prog.py"
+    program.write_text(text)
+
+    def discover(site):
+        monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+        paths, names = [str(program)], ["prog"]
+        for recursive in (False, True):  # a build resolves the closure's own sources again
+            paths, names = closure._prepare_multi_source_compile_closure(
+                paths, names, ir_scaffold_mode="on", recursive_stdlib=recursive, entry_module="prog")
+        return set(names)
+
+    isolated = discover(tmp_path)
+    assert "pcc" not in isolated
+    assert discover(Path(closure.__file__).resolve().parents[3]) == isolated
 
 
 @pytest.mark.parametrize("module", ("operator", "types", "copyreg"))
@@ -410,6 +440,8 @@ def test_program_below_a_checkout_does_not_compile_the_extern_declarations(tmp_p
     ("__import__('os' if name else 'sys')", True),
     ("__import__('os')", False),
     ("__import__(\"os.path\", None)", False),
+    ("__import__('encodings.' + name)", False),
+    ("__import__('' + name)", True),
     ("print('__import__(name)')", False),
 ))
 def test_an_import_by_a_computed_name_brings_the_builtins_module(tmp_path, call, expected):
@@ -442,5 +474,36 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     modules = closure._prepare_multi_source_compile_closure(
         [str(program)], ["prog"], ir_scaffold_mode="on", recursive_stdlib=True,
         entry_module="prog")[1]
-    assert {"prog", "time", "pcc.stdlib._structseq", "sys"} <= set(modules)
+    assert {"prog", "time", "pcc.stdlib._structseq"} <= set(modules)
     assert not {"pcc.extern", "types", "re", "os"} & set(modules)
+
+
+@pytest.mark.parametrize("text, limit, linked, absent", (
+    ("print(1)\n", 1, (), ()),
+    ("import sys\nprint(sys.argv)\n", 6, (), ("time",)),
+    ("import sys\nprint(sys.flags)\n", 6, ("sys",), ("time", "_strptime")),
+    ("import time\nprint(time.time())\n", 14, ("time",), ("_strptime", "calendar", "locale")),
+    ("import time\nprint(time.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
+    ("import datetime\nprint(datetime.date.today())\n", 34, ("datetime",), ("_strptime", "calendar")),
+    ("from datetime import datetime as moment\nprint(moment.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
+    ("print(eval('1 + 2'))\n", 56, ("_pcc_eval", "_ast_errors"), ("inspect", "types", "pcc.frontends.python.py_parse")),
+    ("import ast\nprint(ast.parse('a'))\n", 32, ("_ast_parser",), ("inspect", "_pcc_eval")),
+    ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
+))
+def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):
+    """sys lists "_strptime" among the names of all modules. That counted as a
+    use of time.strptime, and a program importing json linked 97 modules."""
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "prog.py"
+    entry.write_text(text, encoding="utf-8")
+    paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+        str(entry), "prog", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    names = pipeline._prepare_multi_source_compile_closure(
+        paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on", entry_module="prog",
+    )[1]
+    assert set(linked) <= set(names)
+    assert not set(absent) & set(names)
+    assert len(names) <= limit, sorted(names)

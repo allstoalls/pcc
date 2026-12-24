@@ -149,6 +149,19 @@ def _record_observed_ir_dump(dump, check, receipt, source, binary, archive, *, c
         emitted.sort()
         assert emitted, "MISSING: executable compiler produced no self-backend IR receipt"
         assert all(path.is_file() and not path.is_symlink() for path in emitted), "MALFORMED: dump file kind"
+        if receipt.get("indexed_retention_format") == "raw-spool-v1":
+            from tests.python.indexed_raw_spool_support import raw_spool_evidence
+
+            evidence["schema"] = "pcc.observed-executable-indexed-input.v2"
+            evidence["representation"] = "indexed-raw-spool"
+            assert completed, "MISSING: indexed compilation did not complete"
+            assert not selected_required, "raw spool requires complete two-root semantic verification"
+            evidence = raw_spool_evidence(dump, receipt, source, binary, archive,
+                                          _read_bounded_dump, check)
+            receipt["observed_ir_dump_sha256"] = evidence["observed_dump_sha256"]
+            receipt["executable_input_ir"] = evidence["observed_dump_sha256"]
+            receipt["executable_input_representation"] = "indexed-raw-spool-v1"
+            return
         if any(path.suffix == ".pidx" or path.name in ("invocation.json", "link.json")
                for path in emitted):
             from tests.python.indexed_receipt_support import (
@@ -322,7 +335,10 @@ def explicit_owned_runtime(request, monkeypatch):
 
 def _record_execution(directory, label, command, environment):
     start_ns = time.monotonic_ns()
-    result = run_process_group_timeout(command, env=environment, timeout=10)
+    # A traced program can write 200,000 log lines. Give that run room to
+    # finish without extending the normal hang watchdog for untraced runs.
+    timeout = 120 if environment.get("PCC_LOG") else 10
+    result = run_process_group_timeout(command, env=environment, timeout=timeout)
     end_ns = time.monotonic_ns()
     (directory / (label + ".stdout")).write_text(result.stdout)
     (directory / (label + ".stderr")).write_text(result.stderr)
@@ -366,8 +382,10 @@ def assert_owned_program(
     reference_arguments=(),
     emitted_ir_check=None,
     retain_dump_evidence=False,
+    raw_spool_marker=None,
 ):
     assert not retain_dump_evidence or emitted_ir_check is not None
+    assert raw_spool_marker is None or (emitted_ir_check is not None and not retain_dump_evidence)
     source, oracle = assert_reference_program(
         program, expected, directory, arguments=reference_arguments,
     )
@@ -406,6 +424,11 @@ def assert_owned_program(
                 patch.setenv("PCC_DEBUG_SELF_IR_DUMP_DIR", str(dump))
                 receipt["indexed_input_invocation"] = uuid.uuid4().hex
                 receipt["indexed_retention_format"] = "compressed-v2"
+                patch.delenv("PCC_DEBUG_SELF_IR_RECEIPT_MODE", raising=False)
+                if raw_spool_marker is not None:
+                    receipt["indexed_retention_format"] = "raw-spool-v1"
+                    receipt["indexed_stream_marker"] = raw_spool_marker
+                    patch.setenv("PCC_DEBUG_SELF_IR_RECEIPT_MODE", "raw-spool-v1")
                 patch.setenv("PCC_DEBUG_SELF_IR_INVOCATION", receipt["indexed_input_invocation"])
                 receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
             compiler_started = True

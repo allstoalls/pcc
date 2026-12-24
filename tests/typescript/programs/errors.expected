@@ -1,0 +1,32 @@
+ok 2 caught big 5
+t0efat1efat2efa end 3
+t0efat1ft2efa end 3
+t0efat1f end 1
+t0efat1 returned
+t0efat1cxft2efa end 3
+2 swallowed 1
+f1 TypeError c1 f2 outer2
+true false TypeError: Cannot read properties of null (reading 'x') undefined
+true false TypeError: Cannot read properties of null (reading 'x') undefined
+true false TypeError: five is not a function undefined
+true false TypeError: five.f is not a function undefined
+true false TypeError: five is not a constructor undefined
+true false TypeError: Cannot destructure property 'a' of 'nothing' as it is null. undefined
+true false TypeError: five is not iterable undefined
+true false TypeError: five is not iterable undefined
+true false TypeError: Reduce of empty array with no initial value undefined
+true false TypeError: number 5 is not a function undefined
+false true RangeError: Invalid count value: -1 undefined
+false true RangeError: Invalid array length undefined
+true false TypeError: Assignment to constant variable. undefined
+true false TypeError: Cannot assign to read only property 'a' of object '#<Object>' undefined
+true false TypeError: Cannot add property b, object is not extensible undefined
+false false ReferenceError: Cannot access 'later' before initialization undefined
+false false ReferenceError: Cannot access 'Later' before initialization undefined
+true false TypeError: Cannot use 'in' operator to search for 'a' in 5 undefined
+true false TypeError: Right-hand side of 'instanceof' is not an object undefined
+false false [object Object] 7
+false false in a callback undefined
+true true AppError app 42 AppError: app code,name
+two one
+bottom RangeError 50

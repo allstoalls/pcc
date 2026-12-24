@@ -80,7 +80,7 @@ def _store(parser, target, dtype, value, coord, statements):
         return
     if is_class_type(dtype) and isinstance(value, c_ast.InitList):
         definition = unqualified(dtype).definition
-        if definition.base is not None:
+        if definition.bases:
             raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
                                 "dynamic initialization of a base class is not implemented", coord)
         for member, element in zip(definition.members, value.exprs):
@@ -110,8 +110,10 @@ def define_object(parser, symbol, dtype):
     """Construct the namespace object `symbol` before main, from the initializer ahead."""
     from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.sema import Scope
+    from pcc.frontends.cpp.virtual_functions import require_concrete
     coord = symbol.coord
     _check_context(parser, coord)
+    require_concrete(dtype, coord)
     enclosing = parser.scope, parser.full_expression, parser.temporary_storage
     parser.scope, parser.full_expression, parser.temporary_storage = Scope(parser.scope), FullExpression(), []
     parser.lifetimes.enter()
@@ -165,7 +167,7 @@ def functions(parser):
     from pcc.frontends.c.parse import make_c_parser
     registered = parser.destroying_functions
     prototype = make_c_parser().parse("int atexit(void (*)(void));").ext if registered else []
-    return [*prototype, *registered, _constructor_function(parser)]
+    return [*prototype, *registered, *([_constructor_function(parser)] if parser.dynamic_initializers else [])]
 
 
 def _constructor_function(parser):

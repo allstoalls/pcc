@@ -129,31 +129,22 @@ def test_static_archive_debug_paths_do_not_count_as_runtime_libpython(tmp_path):
     assert root_report["links_libpython"] is False
 
 
-def test_bootstrap_native_artifact_scan_uses_small_tool_output(monkeypatch, tmp_path):
+@pytest.mark.parametrize("text, edge", [
+    (b"/usr/local/lib/libpython3.14.dylib", "libpython3.14"),
+    (b"@rpath/Python.framework/Versions/3.15/Python", "Python.framework"),
+    (b"python315.dll", "python315.dll"),
+    # pcc's own diagnostic, in every program it links, names no library.
+    (b"[pcc-native/no-libpython]", ""),
+    (b"mylibpython3", ""),
+])
+def test_bootstrap_scan_finds_the_libpython_edge_in_a_native_artifact(tmp_path, text, edge):
     from pcc.driver import cli_bootstrap
 
     artifact = tmp_path / "demo.so"
-    artifact.write_bytes(b"ELF\0" + (b"x" * 4_000_000))
-    commands: list[str] = []
+    artifact.write_bytes(b"ELF\0[pcc-native/no-libpython]\0" + b"\xff" * 4096 + text + b"\0rest")
 
-    def fake_command_output(command: str, label: str) -> str:
-        commands.append(command)
-        assert label == "linkage_scan"
-        return "/usr/local/lib/libpython3.14.dylib" if "strings -a" in command else ""
-
-    monkeypatch.setattr(
-        cli_bootstrap, "_native_command_output_line", fake_command_output
-    )
-
-    edge = cli_bootstrap._native_artifact_mentions_libpython(str(artifact))
-
-    # Host-parity spelling: the edge is the ``libpython\d+(\.\d+)*`` match
-    # (the old token-to-whitespace scan reported "libpython3.14.dylib" and
-    # also false-flagged digit-less mentions like pcc's own
-    # "[pcc-native/no-libpython]" diagnostic).
-    assert edge == "libpython3.14"
-    assert any("otool -L" in command for command in commands)
-    assert any("strings -a" in command for command in commands)
+    # The edge is the ``libpython\d+(\.\d+)*`` match, as linkage_report spells it.
+    assert cli_bootstrap._native_artifact_mentions_libpython(str(artifact)) == edge
 
 
 def test_linkage_report_blocks_libpython_under_every_abi_mode(tmp_path):

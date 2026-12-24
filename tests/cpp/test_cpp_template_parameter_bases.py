@@ -16,6 +16,12 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = [
+    ('member-initializer-and-constructor-of-a-template-base', 0, '''
+template<class T>struct B{T v;T w=3;B(T x):v(x){}T get()const{return v+w;}};struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};int cpp_test_entry(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}
+'''),
+    ('destructor-uses-a-namespace-object', 0, '''
+int n=0;template<class T>struct B{~B(){n+=sizeof(T);}virtual int f(){return 1;}};struct D:B<short>{int f()override{return 5;}~D(){n*=10;}};int cpp_test_entry(){{D d;B<short>&b=d;n=b.f();}return n-52;}
+'''),
     ('members-through-three-classes', 42, '''
 template<class T,class K>struct KL{using L=T;static constexpr int n(){return sizeof(K);}template<class D>T add(D d,T a)const{return a+d;}T sw(T a)const{return a*2;}};
 struct KV:public KL<unsigned long long,int>{static constexpr bool kv(){return true;}L twice(L a)const{return sw(a);}};
@@ -157,10 +163,6 @@ INVALID = [
     ('template<class T>struct B:B<T>{};int main(){B<int> b;return 3;}', 'cpp.incomplete-class'),
     ('template<class T>struct A;template<class T>struct B:A<T*>{};template<class T>struct A:B<T>{};int main(){B<int> b;return 3;}', 'cpp.unsupported.instantiation-depth'),
 ]
-GAPS = [
-    ('template<class T>struct B{T v;T w=3;B(T x):v(x){}T get()const{return v+w;}};struct D:B<int>{int z;D(int a):B<int>(a),z(a+1){}};int main(){D d(5);const B<int>&b=d;return d.get()+b.v+d.z-19+sizeof(D)-12;}', 'cpp.unsupported.class-templates'),
-    ('int n=0;template<class T>struct B{~B(){n+=sizeof(T);}virtual int f(){return 1;}};struct D:B<short>{int f()override{return 5;}~D(){n*=10;}};int main(){{D d;B<short>&b=d;n=b.f();}return n-52;}', 'cpp.unsupported.namespace-object-templates'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -188,16 +190,16 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source', [source for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
+def test_reference_compiler_agrees_on_validity(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
-    assert rejected is not valid, message
+    assert rejected, message

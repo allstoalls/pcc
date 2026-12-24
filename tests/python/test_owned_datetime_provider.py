@@ -4,12 +4,14 @@ import ast
 import datetime as host_datetime
 from pathlib import Path
 import re
+import sys
 import time as clock
 import tomllib as host_tomllib
 
 import pytest
 
 from pcc.stdlib import datetime as owned_datetime
+from pcc.stdlib import _strptime as owned_strptime
 from pcc.stdlib import tomllib as owned_tomllib
 from pcc.stdlib.tomllib import _re as owned_toml_re
 
@@ -56,7 +58,14 @@ def test_provider_imports_no_host_datetime_or_c_accelerator():
             imports.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             imports.add(node.module)
-    assert imports.isdisjoint({"datetime", "_datetime", "_pydatetime", "_strptime"})
+    assert imports.isdisjoint({"datetime", "_datetime", "_pydatetime"})
+    # _strptime is now an owned stdlib provider, not the host parser.
+    from pcc.frontends.python.pipeline_dependency_closure import _locate_native_stdlib_module_source
+
+    assert "_strptime" in imports
+    assert Path(_locate_native_stdlib_module_source("_strptime")).resolve() == (
+        Path(owned_datetime.__file__).with_name("_strptime.py").resolve()
+    ) == Path(owned_strptime.__file__).resolve()
     assert owned_datetime.__all__ == host_datetime.__all__
     assert owned_datetime.MINYEAR == host_datetime.MINYEAR
     assert owned_datetime.MAXYEAR == host_datetime.MAXYEAR
@@ -193,10 +202,44 @@ def test_now_reads_real_clock_and_uses_utc():
     ("date", "2024-02-29", "%Y-%m-%d"),
     ("time", "12:34", "%H:%M"),
     ("datetime", "2024-02-29 12:34", "%Y-%m-%d %H:%M"),
+    ("date", "2024-W09-4", "%G-W%V-%u"),
+    ("time", "23:59:58.123456+0530", "%H:%M:%S.%f%z"),
+    ("datetime", "2024-02-29 03:04:05.001-07:00", "%Y-%m-%d %H:%M:%S.%f%z"),
+    ("date", "2023-02-29", "%Y-%m-%d"),
+    ("time", "24:00", "%H:%M"),
+    ("datetime", "2024-02-29 trailing", "%Y-%m-%d"),
+    ("date", "2024-02-29", "%Q"),
+    ("datetime", None, "%Y-%m-%d"),
 ])
-def test_unowned_string_parser_has_explicit_capability_error(kind, text, fmt):
-    with pytest.raises(NotImplementedError, match="owned _strptime parser"):
-        getattr(owned_datetime, kind).strptime(text, fmt)
+def test_owned_string_parser_matches_cpython(monkeypatch, kind, text, fmt):
+    record = {"date": _date_record, "time": _time_record,
+              "datetime": _datetime_record}[kind]
+
+    def observe(module):
+        cls = getattr(module, kind)
+        try:
+            parsed = cls.strptime(text, fmt)
+        except TypeError as error:
+            # CPython's C accelerator may reject argument types before its
+            # pure-Python parser and uses different argument wording.
+            return ("error", type(error))
+        except ValueError as error:
+            return ("error", type(error), str(error))
+        assert type(parsed) is cls
+        if kind != "date" and parsed.tzinfo is not None:
+            assert type(parsed.tzinfo) is module.timezone
+        return ("value", record(parsed))
+
+    # Take the independent CPython oracle before installing the owned parser.
+    expected = observe(host_datetime)
+    # The host import system does not select native stdlib names. Bind the
+    # actual repository parser and its calendar constructors explicitly,
+    # so success cannot come from CPython's absolute _strptime import.
+    monkeypatch.setitem(sys.modules, "_strptime", owned_strptime)
+    monkeypatch.setattr(owned_strptime, "datetime_date", owned_datetime.date)
+    monkeypatch.setattr(owned_strptime, "datetime_timedelta", owned_datetime.timedelta)
+    monkeypatch.setattr(owned_strptime, "datetime_timezone", owned_datetime.timezone)
+    assert observe(owned_datetime) == expected
 
 
 @pytest.mark.parametrize("value, kind, record", [
@@ -257,6 +300,7 @@ def test_iso_time_formatter_has_real_no_libpython_body(tmp_path):
     assert "@py_cpy_" not in body.group()
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_timedelta_constructor_emits_type_correct_owned_object(tmp_path):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import compile_python

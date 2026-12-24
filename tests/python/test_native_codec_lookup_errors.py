@@ -68,6 +68,7 @@ main()
 '''
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_codec_name_table_is_current():
     checked = subprocess.run(
         [sys.executable, str(REPO / "scripts" / "gen_codec_names.py"), "--check"],

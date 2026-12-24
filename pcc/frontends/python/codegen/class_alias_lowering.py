@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Assign, Attr, ClassType, DynType, Name, ValueClassType
+from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX
 
 
 # The class facts about locals follow emission order, not control flow: after
@@ -79,6 +80,18 @@ class ClassAliasLoweringMixin:
         """Whether a bare ``name`` denotes the class statement of that name."""
         return name in self.class_lowering.classes and not self._local_hides_class(name)
 
+    def _emit_class_receiver(self, info):
+        """The class object a direct call of a class method binds.
+
+        A class statement in a function binds a local; the module slot in the
+        record of such a class stays empty.
+        """
+        if self.current_func_def is not None and info.name in self.env:
+            return self._emit_expr(Name(span=None, ty=DynType(name="dyn"), ident=info.name))
+        value = self.builder.load(info.global_var, name=self._fresh(".cls.recv"))
+        self._note_global_backed_value(value, info.global_var)
+        return value
+
     def _class_object_hint_for_expr(self, expr) -> str | None:
         if isinstance(expr, Name):
             if self._local_hides_class(expr.ident):
@@ -116,6 +129,9 @@ class ClassAliasLoweringMixin:
             return False
         if self.class_lowering.module_binding_counts().get(target.ident, 0) > 1:
             # Another statement may have bound the name when a read runs.
+            return False
+        if value.ident.startswith(REBOUND_NAME_PREFIX):
+            # So may another module of the program (lower_rebound_definitions).
             return False
         self._class_aliases[target.ident] = class_name
         return True

@@ -68,12 +68,15 @@ from pcc.frontends.python.class_annotations import (
     ANNOTATE_FUNCTION,
     annotate_function,
     annotated_statements,
+    first_statement,
+    module_annotate_function,
     note_conditional_annotations,
 )
 from pcc.frontends.python.function_annotations import (
     unparse_annotation,
     ACCESSOR_PREFIX,
     add_decorated_annotate_accessors,
+    annotate_definition,
     annotation_entries,
     decorated_accessor_key,
     statements_after,
@@ -85,7 +88,7 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.private_names import mangle_class_body
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
-from pcc.frontends.python.type_parameter_names import ALIAS, is_type_parameter
+from pcc.frontends.python.type_parameter_names import ALIAS, INTERPOLATION, TEMPLATE, is_type_parameter
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 
@@ -143,7 +146,8 @@ def _parse_float_literal_lift(text: str) -> float:
 
 
 def lower_annotation_scopes(mod: pp._Module) -> None:
-    """Rewrite type parameters and ``type`` statements (type_parameters.py).
+    """Rewrite type parameters and ``type`` statements (type_parameters.py)
+    and import what makes a template string's object.
 
     Both lifts of a parsed module, this one and the shallow one of
     closed-world export discovery, start with it."""
@@ -151,6 +155,15 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
         from pcc.frontends.python.type_parameters import lower_type_parameters
 
         lower_type_parameters(mod, _collect_marker_bindings, LiftError)
+    if mod.template_strings:
+        mod.template_strings = False
+        start = 0
+        while start < len(mod.body) and (
+                isinstance(mod.body[start], pp._Expr) and isinstance(mod.body[start].expr, pp._Str)
+                or isinstance(mod.body[start], pp._ImportFrom) and mod.body[start].module == "__future__"):
+            start += 1
+        mod.body.insert(start, pp._ImportFrom(
+            module="_templatelib", names=[("_template", TEMPLATE), ("Interpolation", INTERPOLATION)], level=0, line=1))
 
 
 def _is_raw(body) -> bool:
@@ -169,7 +182,10 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         raise LiftError(refused[1] + " (" + filename + ", line " + str(refused[0].line) + ")")
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
+    L.keeps_overloads = mod.keeps_overloads
     L.enter_marker_scope(mod.body, False, None)
+    if not _is_raw(mod.body):
+        L.annotate_module(mod.body)
     for s in mod.body:
         if isinstance(s, pp._ClassDef):
             L.module_classes.add(s.name)
@@ -243,6 +259,8 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         docstring = flat[0].expr.value
     if L.names_package_path and os.path.basename(filename) == "__init__.py":
         flat = _with_package_path_binding(flat, filename, docstring is not None)
+    if L.adds_to_docstring:
+        flat = _with_docstring_binding(flat, filename, docstring)
     if L.lazy_imports.names:
         flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
     module = pa.Module(
@@ -272,6 +290,16 @@ def _defaults_move_freely(args) -> bool:
         ):
             return False
     return True
+
+
+def _with_docstring_binding(flat: list, filename: str, docstring: Optional[str]) -> list:
+    """Give ``__doc__`` its first value as a variable of a module that adds
+    to it: ``__doc__ += text`` (pdb)."""
+    span = pa.SourceSpan(filename, 1, 1, 1, 1)
+    value = pa.NoneLit(span, pa.NoneType("None")) if docstring is None else flat[0].expr
+    binding = pa.Assign(span, (pa.Name(span, _DYN, "__doc__"),), value, None, True)
+    index = 0 if docstring is None else 1
+    return flat[:index] + [binding] + flat[index:]
 
 
 def _with_package_path_binding(
@@ -322,12 +350,16 @@ class _Lifter:
         self.typed_dicts: set = set()  # the TypedDict classes lifted so far
         # Local names of typing.overload and of the typing module, from the
         # imports lifted so far (method_decorators.drop_superseded_overloads).
+        # Empty in a module that keeps them.
         self.overload_names: set[str] = set()
+        self.keeps_overloads = False
         # Local names bound by imports from the pcc package: c_abi_export
         # and the other compile-time markers of runtime modules.
         self.pcc_names: set[str] = set()
         # Whether the module names ``__path__`` (_with_package_path_binding).
         self.names_package_path = False
+        # Whether module-level code runs ``__doc__ += ...``.
+        self.adds_to_docstring = False
         self.typing_aliases: set[str] = set()
         # ``(is_class, bindings)`` of the scopes around the code being
         # lifted, innermost last. Annotations resolve machine-lane markers
@@ -339,9 +371,13 @@ class _Lifter:
         self.module_classes: set[str] = set()
         self.dataclass_scopes: list[int] = []
         # Functions made for the generator expressions and lambdas of the
-        # statement being lifted, to be placed in front of it. None where no
-        # definition can be placed: a comprehension body and the class scope.
+        # statement being lifted, to be placed in front of it; in a class body
+        # in front of the class statement, as such a function does not see the
+        # names of the class. None in the body of a comprehension, which has
+        # no place for a definition: ``blocked_definitions`` counts those it
+        # wanted (_e_Comp).
         self.generator_functions = None
+        self.blocked_definitions = 0
         self.generator_count = 0
         # Awaits and asynchronous comprehensions lifted so far
         # (_generator_call).
@@ -403,17 +439,22 @@ class _Lifter:
         return _lift_type_in(node, self)
 
     def decorated_annotation_candidates(self, raw_body):
-        """``(key, entries)`` of each decorated module-level def that has
-        annotations, keyed by ``decorated_accessor_key``."""
+        """``(key, entries, definitions)`` of each decorated module-level def
+        that has annotations, keyed by ``decorated_accessor_key``. In a module
+        that reads annotations ``definitions`` holds its lifted accessor."""
         out = []
         for s in raw_body:
             if type(s) is not pp._FuncDef or not s.decorators:
                 continue
+            annotations = annotation_entries(s)
             entries = []
-            for key, annotation in annotation_entries(s):
+            for key, annotation in annotations:
                 entries.append((key, self.lift_expr(annotation)))
             if entries:
-                out.append((decorated_accessor_key(s.name, s.line), entries))
+                own = ()
+                if self.reads_annotations:
+                    own = self.annotate_definitions([annotate_definition(s.name, annotations, self, s.line)])
+                out.append((decorated_accessor_key(s.name, s.line), entries, own))
         return tuple(out)
 
     def names_bound_by(self, statements) -> list:
@@ -442,7 +483,7 @@ class _Lifter:
         for b in body:
             if annotates:
                 out.extend(self.annotate_definitions(statements_before(b, self, True)))
-            self.generator_functions = None if in_class_scope else []
+            self.generator_functions = enclosing_functions if in_class_scope else []
             try:
                 lifted = self.lift_stmt(b)
             except Exception as ex:
@@ -464,7 +505,7 @@ class _Lifter:
                     + " in "
                     + self.filename
                 )
-            if self.generator_functions:
+            if self.generator_functions and not in_class_scope:
                 out.extend(self.generator_functions)
             if isinstance(lifted, list):
                 out.extend(lifted)
@@ -608,6 +649,8 @@ class _Lifter:
         return [self.lift_expr(target)]
 
     def _s_AugAssign(self, s: pp._AugAssign) -> pa.AugAssign:
+        if self.function_depth == 0 and isinstance(s.target, pp._Name) and s.target.ident == "__doc__":
+            self.adds_to_docstring = True
         return pa.AugAssign(
             self._span(s.line),
             self.lift_expr(s.target),
@@ -705,6 +748,33 @@ class _Lifter:
             and not _is_own_form_name(_annotation_head_name(ann), self),
         )
 
+    def annotate_module(self, body) -> None:
+        """Add ``__annotate__`` for the annotated names of the parsed module,
+        or NotImplemented if the module mentions no reader of annotations."""
+        statements = annotated_statements(body)
+        if not statements:
+            return
+        at = first_statement(body)
+        if not self.reads_annotations:
+            line = statements[0][0].line
+            body.insert(at, pp._Assign(
+                target=pp._Name(ident="__annotate__", line=line),
+                value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
+            ))
+            return
+        body.insert(at, module_annotate_function(statements, self._annotation_texts(statements)))
+        note_conditional_annotations(body, statements[0][0].line)
+
+    def _annotation_texts(self, statements):
+        """The source texts of the annotations under ``from __future__ import
+        annotations``, else None."""
+        if not self.dataclass_imports.future:
+            return None
+        texts = []
+        for statement in statements:
+            texts.append(unparse_annotation(self.lift_expr(statement[0].annotation)))
+        return texts
+
     def _class_annotations(self, s: pp._ClassDef):
         """The lifted statements that keep the annotations of the class
         ``s``, whose scope is the current one."""
@@ -729,11 +799,7 @@ class _Lifter:
                 target=pp._Name(ident=ANNOTATE_FUNCTION, line=line),
                 value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
             )])
-        texts = None
-        if self.dataclass_imports.future:
-            texts = []
-            for statement in statements:
-                texts.append(unparse_annotation(self.lift_expr(statement[0].annotation)))
+        texts = self._annotation_texts(statements)
         bindings: dict = {}
         _collect_marker_bindings(s.body, bindings, [])
         out = []
@@ -829,7 +895,7 @@ class _Lifter:
         for m, a in s.names:
             names_list.append((m, a))
             self.dataclass_imports.note_import(m, a)
-            if m == "typing" or m == "typing_extensions":
+            if (m == "typing" or m == "typing_extensions") and not self.keeps_overloads:
                 self.typing_aliases.add(a if a else m)
             if m == "pcc" or m.startswith("pcc."):
                 self.pcc_names.add(a if a else m.split(".")[0])
@@ -846,6 +912,7 @@ class _Lifter:
             if (
                 m == "overload"
                 and not s.level
+                and not self.keeps_overloads
                 and (s.module == "typing" or s.module == "typing_extensions")
             ):
                 self.overload_names.add(a if a else m)
@@ -945,9 +1012,7 @@ class _Lifter:
         if t is pp._FStringFormat:
             return self._e_FStringFormat(e)
         if t is pp._TString:
-            raise LiftError(
-                "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED: template strings are not implemented"
-            )
+            return self._e_TString(e)
         if t is pp._Bool:
             return self._e_Bool(e)
         if t is pp._None:
@@ -1121,22 +1186,51 @@ class _Lifter:
             )
         if not pieces:
             return pa.StrLit(span, pa.StrType("str"), "")
+        if len(pieces) == 1:
+            return pieces[0]
         # CPython joins the parts with BUILD_STRING: the formatted parts are
         # str (``format`` raises otherwise) and are concatenated by value,
         # never through a str subclass's ``__add__``, into an exact str.
-        out = pieces[0]
-        i = 1
-        while i < len(pieces):
-            out = pa.Call(
-                span,
-                pa.StrType("str"),
-                pa.Name(span, _DYN, "__pcc_fstring_concat"),
-                (out, pieces[i]),
-                (),
-                builtin_callee=True,
-            )
-            i += 1
-        return out
+        return pa.Call(
+            span,
+            pa.StrType("str"),
+            pa.Name(span, _DYN, "__pcc_fstring_concat"),
+            tuple(pieces),
+            (),
+            builtin_callee=True,
+        )
+
+    def _e_TString(self, e: pp._TString) -> pa.Expr:
+        """``_template(strings, interpolations)``, whose strings are one more
+        than the fields: empty ones stand between and around fields."""
+        span = self._espan(e)
+        strings: list[pa.Expr] = []
+        fields: list[pa.Expr] = []
+        text = ""
+        for part in e.parts:
+            if type(part) is pp._FStringText:
+                text += part.text if part.is_raw else _decode_escapes(part.text)
+                continue
+            strings.append(pa.StrLit(span, pa.StrType("str"), text))
+            text = ""
+            value = self.lift_expr(part.expr)
+            conversion: pa.Expr = pa.NoneLit(span, pa.NoneType("None"))
+            if part.conversion is not None:
+                conversion = pa.StrLit(span, pa.StrType("str"), part.conversion)
+            spec: pa.Expr = pa.StrLit(span, pa.StrType("str"), "")
+            if type(part.spec) is pp._FString:
+                spec = self._e_FString(part.spec)
+            elif part.spec is not None:
+                spec = pa.StrLit(span, pa.StrType("str"), part.spec)
+            fields.append(pa.Call(
+                span, _DYN, pa.Name(span, _DYN, INTERPOLATION),
+                (value, pa.StrLit(span, pa.StrType("str"), part.source), conversion, spec), (),
+            ))
+        strings.append(pa.StrLit(span, pa.StrType("str"), text))
+        return pa.Call(
+            span, _DYN, pa.Name(span, _DYN, TEMPLATE),
+            (pa.TupleExpr(span, _DYN, tuple(strings)), pa.TupleExpr(span, _DYN, tuple(fields))), (),
+        )
 
     def _e_FStringFormat(self, e: pp._FStringFormat) -> pa.Expr:
         span = self._span(e.line)
@@ -1392,10 +1486,7 @@ class _Lifter:
         enclosing_names = self.walrus_names
         enclosing_yields = self.yields
         # A definition in front of the statement would evaluate defaults there.
-        as_function = enclosing_functions is not None
-        for arg in args:
-            if arg.has_default:
-                as_function = False
+        as_function = enclosing_functions is not None and _defaults_move_freely(args)
         self.generator_functions = [] if as_function else None
         self.generator_walruses = []
         self.walrus_names = []
@@ -1423,6 +1514,8 @@ class _Lifter:
                 pa.FuncDef(span, name, args, None, body, source_name="<lambda>")
             )
             return pa.Name(span, _DYN, name)
+        if enclosing_functions is None and yields:
+            self.blocked_definitions += 1
         if yields and enclosing_functions is not None and _defaults_move_freely(args):
             # A yielding lambda is a generator function without a name, and
             # only a ``def`` gets a generator's body. Its defaults are names
@@ -1453,17 +1546,43 @@ class _Lifter:
         # so the lowering stage can rewrite to an explicit loop.
         # ``consumed`` says that the code around a generator expression reads
         # all of its values at once and never sees the generator.
-        if e.kind == "gen" and not consumed and self.generator_functions is not None:
-            functions = list(self.generator_functions)
-            generator = self._generator_call(e)
-            if generator is not None:
-                return generator
+        functions = self.generator_functions
+        if e.kind == "gen" and not consumed:
+            if functions is None:
+                self.blocked_definitions += 1
+            else:
+                generator = self._function_call(e)
+                if generator is not None:
+                    return generator
+        blocked = self.blocked_definitions
+        self.blocked_definitions = 0
+        count = 0 if functions is None else len(functions)
+        walruses = list(self.walrus_names)
+        result = self._comprehension_loop(e, functions)
+        wanted = self.blocked_definitions
+        self.blocked_definitions = blocked
+        if not wanted:
+            return result
+        # Its body holds a generator expression, or a lambda that has to be a
+        # function: each iteration defines that one, in a function too.
+        if functions is None:
+            self.blocked_definitions += 1  # the outermost one becomes it
+            return result
+        del functions[count:]
+        self.walrus_names = walruses
+        made = self._function_call(e)
+        return self._comprehension_loop(e, functions) if made is None else made
+
+    def _function_call(self, e: pp._Comp) -> Optional[pa.Call]:
+        """_generator_call, or None and nothing placed in front of the
+        statement."""
+        functions = self.generator_functions
+        count = len(functions)
+        made = self._generator_call(e)
+        if made is None:
+            del functions[count:]
             self.generator_functions = functions
-        enclosing_functions = self.generator_functions
-        self.generator_functions = None
-        result = self._comprehension_loop(e, enclosing_functions)
-        self.generator_functions = enclosing_functions
-        return result
+        return made
 
     def _generator_call(self, e: pp._Comp) -> Optional[pa.Call]:
         """A generator expression as the call of a generator function, or None.
@@ -1475,7 +1594,8 @@ class _Lifter:
                     if cond:
                         yield elt
 
-        placed in front of the statement. As in Python the first iterable is
+        placed in front of the statement. The function of a list, set or dict
+        comprehension fills one and returns it. As in Python the first iterable is
         evaluated at once and everything else while the generator runs. A
         walrus binds in the enclosing scope (PEP 572), so the function
         declares its name nonlocal or global. An await or ``async for`` makes
@@ -1497,6 +1617,12 @@ class _Lifter:
         awaits = self.await_count
         self.walrus_names = []
         body = self._generator_clauses(e, 0, name + "iterator")
+        source_name = "<genexpr>"
+        if e.kind != "gen":
+            source_name = "<" + e.kind + "comp>"
+            made = pa.Name(span, _DYN, name + "iteratorvalues")
+            empty = pa.Call(span, _DYN, pa.Name(span, _DYN, e.kind), (), (), builtin_callee=True)
+            body = (pa.Assign(span, (made,), empty),) + body + (pa.Return(span, made),)
         self.generator_functions = enclosing_functions
         names = self.walrus_names
         if self.await_count != awaits:
@@ -1512,7 +1638,7 @@ class _Lifter:
         self.generator_functions.append(
             pa.FuncDef(
                 span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
-                source_name="<genexpr>",
+                source_name=source_name,
             )
         )
         return pa.Call(span, _DYN, pa.Name(span, _DYN, name), (first,), ())
@@ -1521,8 +1647,19 @@ class _Lifter:
         self.generator_functions = []
         if index == len(e.generators):
             span = self._espan(e)
+            if e.kind == "dict":
+                key, value = _dict_comp_parts(e.elt)
+                key = self.lift_expr(key)
+                value = self.lift_expr(value)
+                target = pa.Subscript(span, _DYN, pa.Name(span, _DYN, iterator + "values"), key)
+                return tuple(self.generator_functions) + (pa.Assign(span, (target,), value),)
             value = self.lift_expr(e.elt)
-            produce = pa.Call(span, _DYN, pa.Name(span, _DYN, "_yield"), (value,), ())
+            if e.kind == "gen":
+                producer = pa.Name(span, _DYN, "_yield")
+            else:
+                producer = pa.Attr(span, _DYN, pa.Name(span, _DYN, iterator + "values"),
+                                   "append" if e.kind == "list" else "add")
+            produce = pa.Call(span, _DYN, producer, (value,), ())
             return tuple(self.generator_functions) + (pa.ExprStmt(span, produce),)
         clause = e.generators[index]
         # A failing iteration is reported at the iterable. The span also names
@@ -1552,6 +1689,7 @@ class _Lifter:
         return functions + (pa.If(self._espan(conditions[position]), condition, body),)
 
     def _comprehension_loop(self, e: pp._Comp, enclosing_functions) -> pa.Call:
+        self.generator_functions = None
         span = self._espan(e)
         sym = {
             "list": "_list_comp",
@@ -1560,18 +1698,7 @@ class _Lifter:
             "gen": "_gen_comp",
         }[e.kind]
         if e.kind == "dict":
-            pair = e.elt
-            pair_kind = type(pair).__name__
-            if pair_kind == "_Tuple":
-                elems = pair.elems
-                k = elems[0]
-                v = elems[1]
-            elif pair_kind == "_DictCompElt":
-                k = pair.key
-                v = pair.value
-            else:
-                k = pair[0]
-                v = pair[1]
+            k, v = _dict_comp_parts(e.elt)
             elt = pa.TupleExpr(span, _DYN, (self.lift_expr(k), self.lift_expr(v)))
         else:
             elt = self.lift_expr(e.elt)
@@ -1605,6 +1732,7 @@ class _Lifter:
                 (),
             )
             gens.append(gen_call)
+        self.generator_functions = enclosing_functions
         return pa.Call(span, _DYN, pa.Name(span, _DYN, sym), (elt, *gens), ())
 
     def _e_Yield(self, e: pp._Yield) -> pa.Call:
@@ -1654,6 +1782,16 @@ _CONSUMING_BUILTINS = frozenset((
     "sorted", "sum", "tuple",
 ))
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
+
+
+def _dict_comp_parts(pair) -> tuple:
+    """The key and the value of a dict comprehension's element."""
+    kind = type(pair).__name__
+    if kind == "_Tuple":
+        return pair.elems[0], pair.elems[1]
+    if kind == "_DictCompElt":
+        return pair.key, pair.value
+    return pair[0], pair[1]
 
 
 def _is_async_iterable(node) -> bool:
@@ -2082,6 +2220,10 @@ def _lift_type_in(node, lifter) -> pa.Type:
         ty = _lookup_type_name(name)
         if ty is not None:
             return ty
+        for part in name.split("."):
+            if not part.isidentifier():
+                # "Node | None" or "ClassVar[int]" is no class's name.
+                return _DYN
         return _class_type(name)
     return _DYN
 
@@ -2125,7 +2267,7 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
     return finish_lifted_module(lifted)
 
 
-def finish_lifted_module(lifted: pa.Module) -> pa.Module:
+def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
     ``with vt.scope()`` waits through a method call that can park, and so does
@@ -2136,7 +2278,9 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     name of its own, freestanding integer constants fold to their values, and a
     builtin named as a value (``f = len``) gets its Python wrapper before
     inference (freestanding and runtime-port modules have none). Every path
-    that lifts a module for compilation must finish it here.
+    that lifts a module for compilation must finish it here. ``star_names``
+    are the names that its star imports can bind, ``replaced_names`` those of
+    its definitions that other modules assign.
     """
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_vthread_loops(lifted)
@@ -2145,7 +2289,7 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)
-    lifted = lower_rebound_definitions(lifted)
+    lifted = lower_rebound_definitions(lifted, star_names, replaced_names)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))
     started = profile_begin(None)

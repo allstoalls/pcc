@@ -71,10 +71,7 @@ def _requested(source):
 
 
 def _expected(names):
-    if not names:
-        return []
-    return (["__pcc_builtin_exactly_one"]
-            + ["__pcc_builtin_value_" + name for name in sorted(names)])
+    return ["__pcc_builtin_value_" + name for name in sorted(names)]
 
 
 @pytest.mark.parametrize("source, names, bound", _CASES)
@@ -86,3 +83,27 @@ def test_assignment_targets_do_not_request_builtin_values(source, names, bound):
 @pytest.mark.parametrize("source, names, bound", _CASES)
 def test_module_bindings_request_their_builtin_fallbacks(source, names, bound):
     assert _requested(source) == _expected(set(names) | set(bound))
+
+
+@pytest.mark.parametrize("source,imported", [
+    ("value = sentinel('A')", True),
+    ("def function():\n    return sentinel", True),
+    ("def function(argument=sentinel):\n    pass", True),
+    ("sentinel = object()\nvalue = sentinel", False),
+    ("def function():\n    sentinel = object()\n    return sentinel", False),
+    ("def function(sentinel):\n    return lambda: sentinel", False),
+    ("function = lambda sentinel: sentinel", False),
+    ("function = lambda sentinel=sentinel: sentinel", True),
+    ("def function(values):\n    for sentinel in values:\n        print(sentinel)", False),
+    ("class Owner:\n    sentinel = object()\n    def method(self, value=sentinel):\n        return value", False),
+    ("class Owner:\n    first = sentinel\n    sentinel = object()", True),
+    ("class Owner:\n    sentinel = object()\n    def method(self):\n        return sentinel", True),
+    ("class Owner:\n    sentinel = object()\n    function = lambda: sentinel", True),
+    ("class Owner:\n    if flag:\n        sentinel = object()\n    value = sentinel", True),
+    ("class Owner:\n    sentinel = object()\n    del sentinel\n    value = sentinel", True),
+])
+def test_builtin_classes_written_in_python_are_imported_for_global_reads(source, imported):
+    module = py_lift.parse_and_lift(source + "\n", "<builtin-discovery>", "discovery")
+    found = [statement for statement in module.body
+             if isinstance(statement, py_ast.ImportFrom) and statement.module == "_pcc_sentinel"]
+    assert bool(found) == imported

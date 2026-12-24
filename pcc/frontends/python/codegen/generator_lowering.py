@@ -9,6 +9,8 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.builtin_function_values import ASYNC_GENERATOR_HELPER, walrus_target_names
+from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
+from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
     Assign,
@@ -75,7 +77,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
 )
 from pcc.frontends.python.codegen.return_lowering import emit_return_handoff
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
-from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key
+from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key, vthread_unproven_method_call_key
 from pcc.frontends.python.codegen.vthread_tcp_frame import TCP_ARGUMENTS, TCP_FIELDS
 
 _I1 = ir.IntType(1)
@@ -338,8 +340,34 @@ def function_qualname(host, fd, class_info) -> str:
     its source name."""
     hoisted = getattr(host, "_hoisted_qualnames", {})
     if class_info is not None and fd.name not in hoisted:
-        return (hoisted.get(class_info.name) or class_info.name) + "." + _source_name(fd)
+        return (hoisted.get(class_info.name) or class_info.name) + "." + public_method_name(_source_name(fd))
     return hoisted.get(fd.name) or _source_name(fd)
+
+
+# The state word of a suspended generator (py_gen_state, py_gen_delegate and
+# py_gen_line): the state, one more than the frame index of what it awaits or
+# yields from, and the line.
+_STATE_BITS = 22
+_DELEGATE_BITS = 20
+_LINE_BITS = 21
+
+
+def _state_word(host, state_id: int, delegate: int = -1) -> int:
+    """What the generator keeps while it waits at ``state_id``: the state,
+    the frame index ``delegate`` of the iterator it waits for, if any, and the
+    line that its frame object shows."""
+    if state_id >> _STATE_BITS or (delegate + 1) >> _DELEGATE_BITS:
+        raise L1CodegenError("a generator function suspends in too many places")
+    span = host.module.source_span
+    line = int(span.line) if span is not None else 0
+    line = min(max(line, 0), (1 << _LINE_BITS) - 1)
+    return state_id | ((delegate + 1) << _STATE_BITS) | (line << (_STATE_BITS + _DELEGATE_BITS))
+
+
+def _generator_captures(host, fd, class_info) -> tuple:
+    if class_info is not None and fd.name not in host._hoisted_qualnames:
+        return function_captures(host, fd, class_info.name)
+    return function_captures(host, fd)
 
 
 def emit_generator_context_leaves(host, ctx) -> None:
@@ -1121,10 +1149,10 @@ def function_header_flags(host, fd: FuncDef) -> int:
     (0x400000) for a ``yield`` of its own. A function that has the generator
     ABI because it may park has neither.
     """
-    return function_auto_park_role(host, fd) | _function_kind_flags(fd)
+    return function_auto_park_role(host, fd) | function_kind_flags(fd)
 
 
-def _function_kind_flags(fd: FuncDef) -> int:
+def function_kind_flags(fd: FuncDef) -> int:
     # An async generator arrives as the ordinary function that
     # lower_async_generators made of it. That one ends by returning the
     # generator object; the coroutine inside it holds the marked yields.
@@ -1281,6 +1309,20 @@ _SPILL_FIXED_METHOD_TYPES = ("list", "dict", "set", "frozenset", "str", "bytes",
                              "bytearray", "tuple", "int", "float", "bool", "complex")
 
 
+def looked_up_parking_method_key(host, call, fd, owner_class_name) -> Optional[str]:
+    """The key of a method call that the resumable function ``fd`` makes on an
+    object of unknown class, and that may find a parking method."""
+    names = getattr(host, "_vthread_may_park_method_names", None)
+    if (not names or fd is None
+            or id(fd) not in getattr(host, "_vthread_may_park_func_ids", ())
+            and id(fd) not in getattr(host, "_vthread_may_park_method_ids", ())):
+        return None
+    return vthread_unproven_method_call_key(
+        call, names, host.ast_module, getattr(host, "_native_module_exports", None),
+        owner_class_name, fd, getattr(host, "_vthread_binding_cache", None),
+    )
+
+
 def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
     """Whether ``node`` can park its resumable caller.
 
@@ -1323,7 +1365,7 @@ def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
             return True
         return vthread_proven_export_method_call_key(
             node, getattr(host, "_native_module_exports", None), host.ast_module, cache,
-        ) is not None
+        ) is not None or looked_up_parking_method_key(host, node, fd, owner_class_name) is not None
     return False
 
 
@@ -3004,6 +3046,13 @@ class GeneratorLoweringMixin:
                                 names.append(hidden)
                             if delegate_sites is not None:
                                 delegate_sites.add(hidden)
+                    looked_up_key = looked_up_parking_method_key(self, node, fd, current_class_name)
+                    if looked_up_key is not None:
+                        hidden = vthread_delegate_frame_name(node, looked_up_key)
+                        if hidden not in names:
+                            names.append(hidden)
+                        if delegate_sites is not None:
+                            delegate_sites.add(hidden)
                 for slot_name in _dataclass_field_names(node):
                     if slot_name == "span":
                         continue
@@ -3224,11 +3273,12 @@ class GeneratorLoweringMixin:
             [resume_ptr, frame],
             name=self._fresh(f"{fd.name}.gen"),
         )
-        # The generator reports its function's __qualname__ (and __name__,
-        # the last dotted part) and shows it in its repr, as CPython does.
+        # The generator has its function's code object and shows its
+        # __qualname__ (and __name__, the last dotted part).
         self.builder.call(
-            self.runtime["py_gen_set_qualname"],
-            [gen, self._pooled_cstr_ptr(function_qualname(self, fd, class_info), ".pygen.qualname")],
+            self.runtime["py_gen_set_code"],
+            [gen, code_descriptor_pointer(
+                self, fd, function_qualname(self, fd, class_info), _generator_captures(self, fd, class_info))],
         )
         # Source generators preserve their parking effect marker, but a
         # virtual-thread call must return them as data instead of delegating.
@@ -3518,11 +3568,10 @@ class GeneratorLoweringMixin:
 
             emit_generator_operand_restores(self)
             emit_generator_borrowed_owner_retirement(self)
-            frame_qualname = None
-            if class_info is not None:
-                # A method generator's frame shows ``Class.method``.
-                frame_qualname = function_qualname(self, fd, class_info)
-            self._instrument_python_activation(fn, frame_qualname)
+            # A method generator's frame shows ``Class.method``.
+            self._instrument_python_activation(
+                fn, function_qualname(self, fd, class_info), captured=_generator_captures(self, fd, class_info),
+                generator=fn.args[0])
         self.builder = saved_builder
         self.current_function = saved_fn
         self.current_func_def = saved_fd
@@ -3821,8 +3870,8 @@ class GeneratorLoweringMixin:
         ctx = self._generator_ctx_stack[-1]
         self._emit_generator_frame_save_plan(ctx, self._generator_frame_save_plan(ctx))
 
-    def _generator_store_park_exit(self, shared, state_id, result_slot, value) -> None:
-        self.builder.store(ir.Constant(_I64, state_id), shared["state"])
+    def _generator_store_park_exit(self, shared, state_id, result_slot, value, delegate) -> None:
+        self.builder.store(ir.Constant(_I64, _state_word(self, state_id, delegate)), shared["state"])
         first = "sole_owner" not in shared
         shared["sole_owner"] = None
         if result_slot is not None:
@@ -3835,7 +3884,7 @@ class GeneratorLoweringMixin:
             self.builder.store(ir.Constant(_CSTR, None), shared["take"])
             self.builder.store(value, shared["value"])
 
-    def _emit_shared_generator_frame_save(self, ctx, shared, state_id, result_slot, value) -> bool:
+    def _emit_shared_generator_frame_save(self, ctx, shared, state_id, result_slot, value, delegate) -> bool:
         """Share the static frame-save prefix of parks with the same owners.
 
         The early shared edge reaches the same root-stack state as the
@@ -3860,13 +3909,16 @@ class GeneratorLoweringMixin:
         saved = ctx.setdefault("shared_frame_saves", {})
         info = saved.get(key)
         suffix = self.current_function.append_basic_block(self._fresh("gen.save.suffix"))
-        self._generator_store_park_exit(shared, state_id, result_slot, value)
+        self._generator_store_park_exit(shared, state_id, result_slot, value, delegate)
         if info is None:
             block = self.current_function.append_basic_block(self._fresh("gen.save.shared"))
             self.builder.branch(block)
             self.builder.position_at_end(block)
             self._emit_generator_frame_save_plan(ctx, prefix)
-            state = self.builder.load(shared["state"], name=self._fresh("gen.save.state"))
+            state = self.builder.and_(
+                self.builder.load(shared["state"], name=self._fresh("gen.save.state.word")),
+                ir.Constant(_I64, (1 << _STATE_BITS) - 1), name=self._fresh("gen.save.state"),
+            )
             # The terminator and all its cases are emitted together after
             # the main resume dispatch has received its last case.
             info = [block, state, prefix, [], [], []]
@@ -4007,8 +4059,14 @@ class GeneratorLoweringMixin:
         resume_err_target: Optional[ir.Block] = None,
         resume_args_target: Optional[ir.Block] = None,
         result_slot=None,
+        delegate_slot=None,
     ) -> None:
         ctx = self._generator_ctx_stack[-1]
+        delegate = -1
+        if delegate_slot is not None:
+            for index, slot in ctx["frame_slots"].values():
+                if slot is delegate_slot:
+                    delegate = index
         result_name = None
         if result_slot is not None:
             # The producer published before any cleanup. Its registered owner
@@ -4043,7 +4101,7 @@ class GeneratorLoweringMixin:
             shared = self._generator_shared_exit(ctx, "park")
             if shared is not None:
                 shared_save = self._emit_shared_generator_frame_save(
-                    ctx, shared, state_id, result_slot, value,
+                    ctx, shared, state_id, result_slot, value, delegate,
                 )
         if not shared_save:
             self._emit_generator_save_frame()
@@ -4065,7 +4123,7 @@ class GeneratorLoweringMixin:
                     self.builder.store(ir.Constant(_I1, 0), result_flag)
             self._emit_generator_add_case(state_id, cont_bb)
             if not shared_save:
-                self._generator_store_park_exit(shared, state_id, result_slot, value)
+                self._generator_store_park_exit(shared, state_id, result_slot, value, delegate)
             self.builder.branch(shared["block"])
             self.builder.position_at_end(cont_bb)
         else:
@@ -4074,7 +4132,7 @@ class GeneratorLoweringMixin:
                 sys.stderr.write("pcc frontend generator yield cleanup done\n")
             self.builder.call(
                 self.runtime["py_gen_set_state"],
-                [self._generator_current_object(ctx), ir.Constant(_I64, state_id)],
+                [self._generator_current_object(ctx), ir.Constant(_I64, _state_word(self, state_id, delegate))],
             )
             if worker_timing:
                 sys.stderr.write("pcc frontend generator yield add-case start\n")

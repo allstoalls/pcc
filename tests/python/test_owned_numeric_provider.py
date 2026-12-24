@@ -1,5 +1,6 @@
 """Differential evidence for owned real-number and integer-index protocols."""
 
+import ctypes
 import math
 import struct
 from pathlib import Path
@@ -54,7 +55,11 @@ class _FloatText(str):
 
 
 @pytest.mark.parametrize("value", [_FloatValue(), _IndexValue(), _FloatText("text")])
-def test_modf_uses_real_number_conversion_protocol(value):
+def test_modf_uses_real_number_conversion_protocol(value, monkeypatch):
+    # The provider calls the runtime for a value that is not a number itself.
+    as_double = ctypes.pythonapi.PyFloat_AsDouble
+    as_double.argtypes, as_double.restype = [ctypes.py_object], ctypes.c_double
+    monkeypatch.setattr(owned_math, "_real_c", as_double)
     assert owned_math.modf(value) == math.modf(value)
 
 

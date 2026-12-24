@@ -164,7 +164,6 @@ INVALID = (
 )
 DEFERRED = (
     ('free-template', 'template<class T>int f(T n,...){return 0;}', 'cpp.unsupported.variadic-functions'),
-    ('class-template', 'template<class T>struct S{int f(int,...);};', 'cpp.unsupported.variadic-functions'),
     ('reference-fixed-signature', 'struct S{int f(int&,...);};', 'cpp.unsupported.references'),
     ('class-ellipsis', 'struct A{int n;};struct S{int f(int,...);};int g(S*p){A a{42};return p->f(0,a);}', 'cpp.unsupported.class-value-abi'),
     ('scoped-enum-ellipsis', 'enum class E{A};struct S{int f(int,...);};int g(S*p){return p->f(0,E::A);}', 'cpp.unsupported.variadic-argument'),

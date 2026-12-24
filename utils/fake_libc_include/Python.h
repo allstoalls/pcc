@@ -114,8 +114,14 @@ PyAPI_DATA(const unsigned long) Py_Version;
 #endif
 #endif
 
+/* Eight bytes everywhere; a Windows long has four. */
+#ifdef _WIN64
+typedef long long Py_ssize_t;
+typedef long long Py_hash_t;
+#else
 typedef long Py_ssize_t;
 typedef long Py_hash_t;
+#endif
 
 typedef intptr_t Py_intptr_t;
 typedef uintptr_t Py_uintptr_t;
@@ -298,7 +304,7 @@ typedef struct {
     PyMethodDef *m_ml;
     PyObject *m_self;
     PyObject *m_module;
-    PyObject *m_weakreflist;
+    PyObject *m_weakreflist; /* no reference in a function compiled by pcc */
     vectorcallfunc vectorcall;
 } PyCFunctionObject;
 

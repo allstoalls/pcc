@@ -21,6 +21,7 @@ except ImportError:
         _float64_to_bits,
     )
 import operator as _operator
+import sys as _sys
 
 from pcc.extern import c_int64, c_obj, c_rawptr, extern
 from pcc.unsafe import (
@@ -42,6 +43,7 @@ _KIND_BYTES = 2
 _KIND_CHAR = 3
 _KIND_BOOL = 4
 _KIND_FLOAT = 5
+_KIND_COMPLEX = 6
 
 
 def _native_payload_reads_available() -> bool:
@@ -80,6 +82,8 @@ _SIZES = {
     "e": 2,
     "f": 4,
     "d": 8,
+    "F": 8,
+    "D": 16,
     "s": 1,
 }
 
@@ -172,6 +176,9 @@ def _parse_format(fmt: str):
                 repeat = 0
             repeat = repeat * 10 + (ord(ch) - ord("0"))
             continue
+        if ch == "Z":  # Zf and Zd are other names of F and D.
+            ch = {"f": "F", "d": "D"}.get(fmt[index:index + 1], ch)
+            index += 1
         if ch not in _SIZES and not (native and ch in "nNP"):
             raise error("bad char in struct format")
         count = repeat if repeat >= 0 else 1
@@ -184,12 +191,15 @@ def _parse_format(fmt: str):
     return byteorder, fields
 
 
-# LP64 native spellings of the 8-byte integer codes.
-_NATIVE_WIDE = {"l": "q", "L": "Q", "n": "q", "N": "Q", "P": "Q"}
+# Native spellings of the 8-byte integer codes. A C long has 4 bytes on Windows.
+_NATIVE_WIDE = {"n": "q", "N": "Q", "P": "Q"}
+if _sys.platform != "win32":
+    _NATIVE_WIDE["l"] = "q"
+    _NATIVE_WIDE["L"] = "Q"
 
 
 def _native_layout(fields):
-    """``@`` fields: 8-byte ``l``/``L``/``n``/``N``/``P`` and size alignment.
+    """``@`` fields: native ``l``/``L``/``n``/``N``/``P`` and size alignment.
 
     Each field starts at a multiple of its item size (bytes, chars and pads
     are unaligned); the struct is not padded at its end, as in CPython.
@@ -200,7 +210,7 @@ def _native_layout(fields):
         ch = _NATIVE_WIDE.get(ch, ch)
         size = _SIZES[ch]
         if ch != "x" and ch != "s" and ch != "c" and size > 1 and count > 0:
-            padding = (-offset) % size
+            padding = (-offset) % (size // 2 if ch == "F" or ch == "D" else size)
             if padding:
                 out.append(("x", padding))
                 offset += padding
@@ -342,6 +352,21 @@ def _pack_plan(byteorder: str, plan, value_count: int, values) -> bytes:
                     raise error("required argument is not a float") from exc
                 code = "d" if width == 8 else ("f" if width == 4 else "e")
                 parts.append(_float_width_bits(code, number).to_bytes(width, byteorder))
+            elif kind == _KIND_COMPLEX:
+                try:
+                    pair = complex(value) if not isinstance(value, str) else None
+                except Exception:
+                    pair = None
+                if pair is None:
+                    raise error("required argument is not a complex")
+                for part in (pair.real, pair.imag):
+                    if width == 8:
+                        bits = _float64_to_bits(part)
+                    elif byteorder == "big":
+                        bits = _float_width_bits("f", part)
+                    else:  # CPython's C conversion: a large part becomes infinite.
+                        bits = _float32_to_bits(part)
+                    parts.append(bits.to_bytes(width, byteorder))
             elif kind == _KIND_BOOL:
                 parts.append(b"\x01" if bool(value) else b"\x00")
             else:
@@ -392,6 +417,8 @@ def _build_plan(fields) -> list[tuple[int, int, int, int]]:
             plan.append((_KIND_BOOL, 1, 0, count))
         elif ch == "e" or ch == "f" or ch == "d":
             plan.append((_KIND_FLOAT, _SIZES[ch], 0, count))
+        elif ch == "F" or ch == "D":
+            plan.append((_KIND_COMPLEX, _SIZES[ch] // 2, 0, count))
         else:
             width, signed = _integer_shape(ch)
             plan.append((_KIND_INT, width, 1 if signed else 0, count))
@@ -423,6 +450,11 @@ def _unpack_generic(
             if kind == _KIND_FLOAT:
                 cursor += width
                 values.append(_float_from_bits(width, numeric))
+                continue
+            if kind == _KIND_COMPLEX:
+                second = int.from_bytes(raw[cursor + width : cursor + width * 2], byteorder)
+                cursor += width * 2
+                values.append(complex(_float_from_bits(width, numeric), _float_from_bits(width, second)))
                 continue
             if signed != 0:
                 # Derive both bounds from ``width`` with one shift each.
@@ -570,7 +602,7 @@ def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
 
 def _plan_has_float(plan) -> bool:
     for kind, _width, _signed, _count in plan:
-        if kind == _KIND_FLOAT:
+        if kind == _KIND_FLOAT or kind == _KIND_COMPLEX:
             return True
     return False
 
@@ -826,11 +858,8 @@ class Struct:
         if record is not None and type(buffer) is bytes:
             start = _normalize_offset(len(buffer), offset)
             if start + self.size > len(buffer):
-                raise error(
-                    "unpack_from requires a buffer of at least "
-                    + str(start + self.size)
-                    + " bytes"
-                )
+                raise _short_buffer(
+                    "unpack_from", "unpacking", start, self.size, len(buffer))
             return _unpack_native_int_record(record, buffer, start)
         return _unpack_plan(
             self._byteorder, self._plan, self.size, buffer, offset

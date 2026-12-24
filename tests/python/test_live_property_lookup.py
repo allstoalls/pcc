@@ -274,6 +274,7 @@ class Child(Base):
     lower = host.class_lowering
     plain, base, child = [lower.declare_class(cd) for cd in module.body]
     assert base.metaclass_name is None
+    assert base.calls_metaclass
     assert lower._metaclass_declarations == {"Base"}
     assert _classgen_has_dynamic_field_layout(lower, base)
     assert _classgen_has_dynamic_field_layout(lower, child)
@@ -287,6 +288,7 @@ class Child(Base):
     lower.classes["Alias"] = child
     base.bases_ast = (BaseName(None, None, "Alias"), BaseName(None, None, "Plain"))
     lower._metaclass_declarations.clear()
+    base.calls_metaclass = False
     assert _classgen_has_dynamic_field_layout(lower, child)
     host._native_module_exports.clear()
     assert not _classgen_has_dynamic_field_layout(lower, child)
@@ -310,6 +312,7 @@ def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
             valueclass=False, metaclass_name=None, expanded_cd=None,
             owning_module=None, export_class_name=name,
             enum_members={}, enum_string_members={}, class_attrs={},
+            calls_metaclass=False,
         )
 
     base = info("Base", (), {"value": getter})
@@ -378,6 +381,7 @@ def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
     # A receiver that can hold another class reads through a live check
     # (test_unproven_receiver_field_access.py); this is the route without it.
     parent._property_follows_receiver = lambda *_: False
+    parent._answers_missing_attributes = lambda name: False
     parent._emit_expr = lambda value: receiver
     parent._fresh = lambda value: value
     parent.builder = SimpleNamespace(call=direct, load=lambda slot, name: receiver)

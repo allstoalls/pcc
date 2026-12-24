@@ -172,7 +172,6 @@ DEFERRED = (
      'void f(){O o{{},effect()};}', 'cpp.unsupported.destructor-subobjects'),
     ('aggregate-initializer-default-argument-call', 'int effect();int use(int n=effect());'
      'struct M{~M(){}};struct O{M member;int n;~O(){}};void f(){O o{{},use()};}', 'cpp.unsupported.destructor-subobjects'),
-    ('member-array', 'struct M{~M(){}};struct O{M members[2];~O(){}};', 'cpp.unsupported.class-array-members'),
 )
 
 

@@ -4,13 +4,14 @@ Original tokens are parsed after class completion, before leaving its declaratio
 point. Lowered receiver nodes retain identity; substitution is never by spelling.
 No implicit constructor symbol, inline ownership or exception machinery is added.
 
-A scalar member takes `= value` or a braced list, and an array of scalars an
-empty one. A class member with constructors takes a braced list, whose
-arguments the enclosing constructor passes on.
+A scalar member takes `= value` or a braced list, and an array a braced list.
+The tree of a scalar is copied into each constructor. One that makes
+class temporaries, and that of a class member, is bound for each constructor.
 """
-from copy import copy as shallow_copy, deepcopy
+from copy import deepcopy
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import PointerType, array_type, unqualified
@@ -22,17 +23,16 @@ def unsupported(coord):
 
 
 def has_initializers(definition):
-    from pcc.frontends.cpp.classes import is_class_type
     return any(getattr(member, 'default_initializer_tokens', None) is not None
-               or (is_class_type(member.dtype) and has_initializers(unqualified(member.dtype).definition))
+               or (element_class(member.dtype) is not None and has_initializers(element_class(member.dtype).definition))
                for member in definition.members)
 
 
 def collect(parser):
-    """Retain a declaration tail, from its `=` or `{`; semantic parsing decides its grammar."""
+    """Retain an initializer, from its `=` or `{`; semantic parsing decides its grammar."""
     tokens, closings = [], []
     pairs = {'(': ')', '[': ']', '{': '}'}
-    while closings or parser._peek().value != ';':
+    while closings or parser._peek().value != ';' and not _next_declarator(parser, tokens):
         token = parser.cursor.take()
         if token.kind == 'EOF':
             raise CppDiagnostic('cpp.invalid-default-member-initializer', 'unterminated initializer', token.coord)
@@ -45,11 +45,23 @@ def collect(parser):
     return tuple(tokens)
 
 
+def _next_declarator(parser, tokens):
+    """Whether the comma ahead ends the initializer. In `= t<a, b>()` it separates template arguments."""
+    if parser._peek().value != ',':
+        return False
+    if all(token.value != '<' for token in tokens):
+        return True
+    ahead, index = parser.cursor.tokens, parser.cursor.position + 1
+    while ahead[index].value in ('*', '&', 'const'):
+        index += 1
+    return ahead[index].kind == 'ID' and ahead[index + 1].value in (',', ';', '=', '{', '[')
+
+
 def bind(parser, definition):
     """Bind in completed class scope, not the scope of any consuming constructor."""
+    from pcc.frontends.cpp.class_arrays import constructed as constructed_array
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     owner = definition.dtype
-    from pcc.frontends.cpp.classes import is_class_type
     if not any(getattr(member, 'default_initializer_tokens', None) is not None for member in definition.members):
         return
     previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
@@ -67,88 +79,166 @@ def bind(parser, definition):
                 continue
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', member.coord),))
             parser.default_initializer_receivers = []
-            copy = parser._accept('=') is not None
-            expression = None
-            if is_class_type(member.dtype):
-                _bind_class(parser, member, copy)
-            elif array_type(member.dtype):
-                _bind_array(parser, member)
-            elif parser._peek().value == '{':
-                from pcc.frontends.cpp.initializers import _lower_scalar, parse_initializer_list
-                clauses = parse_initializer_list(parser)
-                member.default_initializer_node = _lower_scalar(
-                    member.dtype, clauses, parser.types, parser._convert, member.coord)
-                if clauses.clauses:
-                    expression = clauses.clauses[0]
-                elif parser.types.integral(member.dtype):
-                    from pcc.frontends.cpp.constants import known
-                    member.default_initializer_fact = known(unqualified(member.dtype), 0, member.coord)
-            else:
-                from pcc.frontends.cpp.conversion_functions import converted
-                expression = converted(parser, parser._expression(), unqualified(member.dtype), member.coord)
-                parser._require_value(expression)
-                member.default_initializer_node = parser._convert(expression, member.dtype, member.coord)
-            if parser._peek().kind != 'EOF':
-                # No guessed split at commas: template argument commas belong
-                # to the real parser. Multiple declarators remain a named gap.
-                unsupported(parser._peek().coord)
-            if expression is not None and parser.types.integral(member.dtype):
-                from pcc.frontends.cpp.constants import converted_fact
-                member.default_initializer_fact = converted_fact(
-                    parser._constant_fact(expression), member.dtype, parser.types, member.coord)
-            member.default_initializer_receivers = tuple(parser.default_initializer_receivers)
+            if is_class_type(member.dtype) or constructed_array(member.dtype) or (
+                    array_type(member.dtype) and [token.value for token in tokens if token.value != '='] != ['{', '}']):
+                _check_anew(parser, member)
+                continue
+            try:
+                _bind_shared(parser, member)
+            except CppDiagnostic as error:
+                if not error.code.startswith('cpp.unsupported.') or array_type(member.dtype):
+                    raise
+                _check_anew(parser, member)
     finally:
         (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
          parser.default_initializer_receivers) = previous
 
 
-def _bind_array(parser, member):
-    from pcc.frontends.cpp.arrays import require_trivial_member_array
-    if parser._peek().value != '{' or parser.cursor.tokens[parser.cursor.position + 1].value != '}':
-        unsupported(member.coord)
-    require_trivial_member_array(member.dtype, member.coord)
-    parser.cursor.take()
-    parser.cursor.take()
+def _bind_shared(parser, member):
+    """The tree of a member without class type that every constructor copies."""
+    parser._accept('=')
+    expression = None
+    if array_type(member.dtype):
+        from pcc.frontends.cpp.arrays import require_trivial_member_array
+        require_trivial_member_array(member.dtype, member.coord)
+        _array_list(parser)
+    elif parser._peek().value == '{':
+        from pcc.frontends.cpp.initializers import _lower_scalar, parse_initializer_list
+        clauses = parse_initializer_list(parser)
+        member.default_initializer_node = _lower_scalar(
+            member.dtype, clauses, parser.types, parser._convert, member.coord)
+        if clauses.clauses:
+            expression = clauses.clauses[0]
+        elif parser.types.integral(member.dtype):
+            from pcc.frontends.cpp.constants import known
+            member.default_initializer_fact = known(unqualified(member.dtype), 0, member.coord)
+    else:
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(parser, parser._expression(), unqualified(member.dtype), member.coord)
+        parser._require_value(expression)
+        member.default_initializer_node = parser._convert(expression, member.dtype, member.coord)
+    if parser._peek().kind != 'EOF':
+        unsupported(parser._peek().coord)
+    if expression is not None and parser.types.integral(member.dtype):
+        from pcc.frontends.cpp.constants import converted_fact
+        member.default_initializer_fact = converted_fact(
+            parser._constant_fact(expression), member.dtype, parser.types, member.coord)
+    member.default_initializer_receivers = tuple(parser.default_initializer_receivers)
 
 
-def _bind_class(parser, member, copy):
-    from pcc.frontends.cpp.constructor_lists import parse_arguments
-    if (copy or parser._peek().value != '{' or parser.template_function is not None
-            or not unqualified(member.dtype).definition.constructors.overloads):
-        unsupported(member.coord)
-    arguments = tuple(parse_arguments(parser))
-    member.default_initializer_constructor = _check_arguments(parser, member, arguments)
-    member.default_initializer_arguments = arguments
+def array_list(parser, member, this):
+    """The list of an array member, bound for one constructor."""
+    return _bound_anew(parser, member, this)
 
 
-def _check_arguments(parser, member, arguments):
-    """The selected constructor. The program is ill-formed even if nothing uses the initializer."""
-    from pcc.frontends.cpp.constructor_lists import check_arguments, require_simple_candidates
-    from pcc.frontends.cpp.sema import resolve_overload
-    group = unqualified(member.dtype).definition.constructors
-    if not arguments:
-        for candidate in group.overloads:
-            if not candidate.parameters:
-                return candidate
-    require_simple_candidates(group, member.coord, arguments, unqualified(member.dtype))
-    selected = resolve_overload(group, [item.dtype for item in arguments], parser.types, member.coord,
-                                [item.null_pointer for item in arguments],
-                                [item.lvalue or item.assignment_result for item in arguments])
-    parser.scope.check_member_access(selected, member.coord)
-    check_arguments(parser, arguments, selected.parameters)
-    return selected
+def array_stores(parser, member, this):
+    """The statements that initialize an array member from its default member initializer."""
+    from pcc.frontends.cpp.arrays import zero_array_member
+    from pcc.frontends.cpp.class_arrays import constructed, member as array_member
+    from pcc.frontends.cpp.class_temporaries import end_statement
+    from pcc.frontends.cpp.mem_initializers import ArrayList
+    if constructed(member.dtype):
+        return array_member(parser, member, this, {})
+    if not bound_anew(member):
+        field = c_ast.StructRef(c_ast.ID(this.c_name, member.coord), '->', c_ast.ID(member.c_name, member.coord), member.coord)
+        return [zero_array_member(parser, member.dtype, field, member.coord)]
+    stores = ArrayList(array_list(parser, member, this)).stores(parser, member, this)
+    return [end_statement(parser, c_ast.Compound(stores, member.coord), member.coord)]
+
+
+def _array_list(parser):
+    from pcc.frontends.cpp.initializers import parse_initializer_list
+    parser._accept('=')
+    return parse_initializer_list(parser)
+
+
+def _check_anew(parser, member):
+    """Bind the initializer once, because the program is ill-formed even if nothing uses it."""
+    from pcc.frontends.cpp.class_temporaries import FullExpression
+    previous = parser.full_expression, parser.temporary_storage, parser.open_temporaries
+    parser.full_expression, parser.temporary_storage, parser.open_temporaries = FullExpression(), [], {}
+    member.default_initializer_anew, parser.default_initializer_receivers = True, None
+    try:
+        if array_type(member.dtype):
+            given = c_ast.Compound(array_stores(parser, member, parser.this_symbol), member.coord)
+        else:
+            given = _bound_anew(parser, member, parser.this_symbol)
+        if is_class_type(member.dtype):
+            from pcc.frontends.cpp.member_initialization import initialize
+            given = initialize(parser, member, parser.this_symbol, given)
+        member.default_initializer_node = given
+    finally:
+        parser.full_expression, parser.temporary_storage, parser.open_temporaries = previous
+
+
+def _bound_anew(parser, member, this):
+    """The initializer for one constructor or aggregate, whose object `this` points to.
+
+    A class member gets constructor arguments, another one its C value.
+    """
+    from pcc.frontends.cpp.parser import CppToken, TokenCursor
+    owner = member.class_owner
+    context = Symbol('<default-member-initializer>', 'function', owner.coord, dtype='void')
+    context.class_owner = owner
+    context.method_static = context.method_const = False
+    previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
+                parser.default_initializer_receivers)
+    try:
+        parser.cursor = TokenCursor(member.default_initializer_tokens + (CppToken('EOF', '', member.coord),))
+        parser.scope, parser.member_function, parser.this_symbol = owner.definition.scope, context, this
+        parser.default_initializer_receivers = None
+        if array_type(member.dtype):
+            value = _array_list(parser)
+        else:
+            value = _class_arguments(parser, member) if is_class_type(member.dtype) else _scalar_value(parser, member)
+        if parser._peek().kind != 'EOF':
+            unsupported(parser._peek().coord)
+        return value
+    finally:
+        (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
+         parser.default_initializer_receivers) = previous
+
+
+def _class_arguments(parser, member):
+    from pcc.frontends.cpp.class_values import listed
+    from pcc.frontends.cpp.constructor_lists import list_arguments
+    from pcc.frontends.cpp.conversion_functions import argument
+    from pcc.frontends.cpp.initializers import parse_initializer_list
+    from pcc.frontends.cpp.member_initialization import MemberArguments
+    owner, coord = unqualified(member.dtype), member.coord
+    copy = parser._accept('=') is not None
+    if parser._peek().value == '{':
+        initializer = parse_initializer_list(parser)
+        if copy or owner.definition.aggregate:
+            return MemberArguments([listed(parser, owner, initializer, coord, copy_initialization=copy)])
+        return MemberArguments(list_arguments(parser, initializer), direct_list=True)
+    expression = parser._expression()
+    if unqualified(expression.dtype) is not owner:
+        from pcc.frontends.cpp.class_result_prvalues import converted
+        given = argument(parser, owner, [parser._decay_array(expression)], coord, direct=False)
+        if unqualified(given[0].dtype) is not owner:
+            given = [converted(parser, owner, given, coord, copy_initialization=True)]
+        expression, = given
+    return MemberArguments([expression])
+
+
+def _scalar_value(parser, member):
+    from pcc.frontends.cpp.conversion_functions import converted
+    dtype = unqualified(member.dtype)
+    parser._accept('=')
+    if parser._peek().value == '{':
+        from pcc.frontends.cpp.initializers import _lower_scalar, parse_initializer_list
+        return _lower_scalar(dtype, parse_initializer_list(parser), parser.types, parser._convert, member.coord)
+    expression = converted(parser, parser._expression(), dtype, member.coord)
+    parser._require_value(expression)
+    return parser._convert(expression, dtype, member.coord)
 
 
 def nonthrowing(parser, member):
     """[except.spec]/7: whether no call of this initializer can throw."""
-    from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.exceptions import calls_nonthrowing
-    if array_type(member.dtype):
-        return True
-    if is_class_type(member.dtype):
-        return member.default_initializer_constructor.nonthrowing and all(
-            calls_nonthrowing(parser, argument.node) for argument in member.default_initializer_arguments)
-    return calls_nonthrowing(parser, member.default_initializer_node)
+    node = getattr(member, 'default_initializer_node', None)
+    return node is None or calls_nonthrowing(parser, node)
 
 
 def _clone(member, node, receiver):
@@ -157,41 +247,56 @@ def _clone(member, node, receiver):
     return deepcopy(node, replacements)
 
 
-def value(member, receiver):
-    return _clone(member, member.default_initializer_node, receiver)
+def omitted(member, coord):
+    """[dcl.init.aggr]/8: the C initializer of a member for which an aggregate's list has no clause."""
+    if is_class_type(member.dtype) or bound_anew(member) or member.default_initializer_receivers:
+        unsupported(coord)
+    if array_type(member.dtype):
+        return c_ast.InitList([c_ast.Constant('int', '0', coord)], coord)
+    return deepcopy(member.default_initializer_node)
 
 
-def arguments(member, receiver):
+def bound_anew(member):
+    """Whether each constructor binds the tokens again, because of temporaries that it owns."""
+    return getattr(member, 'default_initializer_anew', False)
+
+
+def value(parser, member, this):
+    """The C value of a member that has no class type; `this` is the pointer to its object."""
+    if bound_anew(member):
+        return _bound_anew(parser, member, this)
+    return _clone(member, member.default_initializer_node, c_ast.ID(this.c_name, member.coord))
+
+
+def arguments(parser, member, this):
     """The constructor arguments of a class member's default initializer, or None."""
-    from pcc.frontends.cpp.member_initialization import MemberArguments
     if getattr(member, 'default_initializer_tokens', None) is None:
         return None
-    expressions = []
-    for expression in member.default_initializer_arguments:
-        bound = shallow_copy(expression)
-        bound.node = _clone(member, expression.node, receiver)
-        expressions.append(bound)
-    return MemberArguments(expressions, direct_list=True)
+    return _bound_anew(parser, member, this)
 
 
 def initialize_local(parser, symbol):
     """Default-initialize an automatic complete object; omit unspecified stores."""
-    from pcc.frontends.cpp.classes import default_initialize, is_class_type
-    if any(is_class_type(member.dtype) for member in unqualified(symbol.dtype).definition.members):
+    from pcc.frontends.cpp.classes import default_initialize
+    if any(element_class(member.dtype) is not None for member in unqualified(symbol.dtype).definition.members):
         unsupported(symbol.coord)
     default_initialize(symbol.dtype, symbol.coord)
     parser._end_init_declarator()
     receiver = c_ast.UnaryOp('&', c_ast.ID(symbol.c_name, symbol.coord), symbol.coord)
-    statements = [parser._decl(symbol.c_name, symbol.dtype, symbol.coord)]
+    pointer = PointerType(unqualified(symbol.dtype))
+    this = Symbol('this', 'value', symbol.coord, dtype=pointer, c_name=parser._fresh_projection_name('__pcc_cpp_new_'))
+    statements = [parser._decl(symbol.c_name, symbol.dtype, symbol.coord),
+                  parser._decl(this.c_name, pointer, symbol.coord, receiver)]
     for member in unqualified(symbol.dtype).definition.members:
         if getattr(member, 'default_initializer_tokens', None) is None:
             continue
-        field = c_ast.StructRef(deepcopy(receiver), '->', c_ast.ID(member.c_name, member.coord), member.coord)
         if array_type(member.dtype):
-            from pcc.frontends.cpp.arrays import zero_array_member
-            statements.append(zero_array_member(parser, member.dtype, field, member.coord))
+            statements.extend(array_stores(parser, member, this))
             continue
-        statements.append(c_ast.Assignment('=', field, value(member, receiver), member.coord))
+        field = c_ast.StructRef(deepcopy(receiver), '->', c_ast.ID(member.c_name, member.coord), member.coord)
+        from pcc.frontends.cpp.class_temporaries import end_statement
+        store = c_ast.Assignment('=', field, value(parser, member, this), member.coord)
+        statements.append(end_statement(parser, store, member.coord))
     symbol.initialization_complete = True
     symbol.jump_entry = 'initialized'
     return statements

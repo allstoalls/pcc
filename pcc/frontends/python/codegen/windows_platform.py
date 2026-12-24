@@ -9,6 +9,7 @@ _SIGNATURES = {
     "read": ("i", "ipi"), "write": ("i", "ipi"), "close": ("i", "i"),
     "seek_file": ("i", "iii"), "open_readonly": ("i", "p"),
     "open_file": ("i", "pii"), "sync_file": ("i", "i"),
+    "open_file_flags": ("i", "piii"), "open_pipe": ("i", "p"),
     "truncate_file": ("i", "ii"),
     "getpid": ("i", ""), "getcwd": ("p", "pi"), "change_directory": ("i", "p"),
     "stat_kind": ("i", "p"), "stat_mtime": ("d", "p"),
@@ -17,6 +18,7 @@ _SIGNATURES = {
     "stat_fields": ("i", "pp"), "lstat_fields": ("i", "pp"), "fstat_fields": ("i", "ip"),
     "access": ("i", "pi"), "mkdir": ("i", "pi"), "mkdir_at": ("i", "pii"),
     "unlinkat": ("i", "pi"), "rename_file": ("i", "pp"),
+    "rename_new_file": ("i", "pp"),
     "chmod_file": ("i", "pi"), "clock_gettime": ("i", "ip"),
     "utime_file": ("i", "pp"), "symlink_file": ("i", "ppi"),
     "utimens_file": ("i", "ppi"),
@@ -26,13 +28,15 @@ _SIGNATURES = {
     "dynamic_library_open": ("p", "p"), "dynamic_library_symbol": ("p", "pp"),
     "dynamic_library_close": ("i", "p"),
     "spawn_process": ("i", "pppi"), "spawn_process_pipe": ("i", "pppip"),
-    "spawn_process_redirect": ("i", "ppppiii"),
+    "spawn_process_redirect": ("i", "ppppiiiii"),
     "waitpid": ("i", "ipi"), "kill": ("i", "ii"),
     "readlink": ("i", "ppi"), "uname": ("i", "p"), "uname_field": ("p", "pi"),
     "socket_open": ("i", "iii"), "socket_connect": ("i", "ipi"),
     "socket_bind": ("i", "ipi"), "socket_listen": ("i", "ii"),
     "socket_accept": ("i", "i"), "socket_shutdown": ("i", "ii"),
     "socket_send": ("i", "ipii"), "socket_recv": ("i", "ipii"),
+    "socket_sendto": ("i", "ipiipi"), "socket_recvfrom": ("i", "ipiipp"),
+    "write_no_sigpipe": ("i", "ipi"),
     "socket_setsockopt": ("i", "iiipi"), "socket_getsockopt": ("i", "iiipi"),
     "socket_sockname": ("i", "ipi"), "socket_peername": ("i", "ipi"),
     "file_lock_region": ("i", "iiii"),
@@ -58,6 +62,9 @@ def emit(owner, intrinsic, expr):
         owner._unsafe_expect_arity(intrinsic, expr, len(arguments))
     if intrinsic == "dynamic_library_open_global":
         intrinsic = "dynamic_library_open"
+    if intrinsic == "write_no_sigpipe":
+        # Windows has no such signal.
+        intrinsic = "write"
     symbol = ("pcc_platform_" if intrinsic in ("getenv", "setenv", "unsetenv") else "pcc_win_") + intrinsic
     fn = owner._declare_external_function(symbol, types[result], [types[kind] for kind in arguments])
     values = []

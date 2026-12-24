@@ -21,21 +21,27 @@ def unsupported(coord, message):
     raise CppDiagnostic('cpp.unsupported.class-templates', message, coord)
 
 
+def parse_arguments(parser, primary, parameters, parent):
+    """The arguments ahead, which can name these template parameters."""
+    from pcc.frontends.cpp.class_templates import bind_arguments
+    parser.partial_template_patterns = (parameters, parent)
+    try:
+        return bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
+                              partial_pattern=True)
+    finally:
+        parser.partial_template_patterns = None
+
+
 def parse_partial(parser, previous, parameters, parent, keyword, name, packs=None):
     """The pattern of the template-id ahead. `packs` is the PartialPack that it is a variant of."""
-    from pcc.frontends.cpp.class_templates import ClassTemplatePattern, bind_arguments
+    from pcc.frontends.cpp.class_templates import ClassTemplatePattern
     if previous is None or previous.kind != 'class-template' or previous.owner is not parent:
         unsupported(name.coord, 'partial class template requires its primary declaration in this namespace')
     primary = previous.dtype
     from pcc.frontends.cpp.template_defaults import has_default
     if any(map(has_default, parameters)):
         unsupported(name.coord, 'partial class template defaults are not implemented')
-    parser.partial_template_patterns = (parameters, parent)
-    try:
-        args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
-                              partial_pattern=True)
-    finally:
-        parser.partial_template_patterns = None
+    args = parse_arguments(parser, primary, parameters, parent)
     if len(args) != len(primary.parameters) and not primary.variadic:
         unsupported(name.coord, 'partial class template requires complete direct argument list')
     seen = set()
@@ -66,7 +72,7 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
         elif getattr(arg, 'cpp_template_id_pattern', False):
             constrained = True
             pending.extend(arg.arguments)
-        elif getattr(arg, 'cpp_nondeduced_argument', False):
+        elif getattr(arg, 'cpp_nondeduced_argument', False) or getattr(arg, 'cpp_omitted_default', False):
             constrained = True
         elif isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
@@ -89,11 +95,26 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
     if packs is not None:
         return result
     result.full_specialization = not parameters
-    if any(key[0] is previous and match(result, key[1]) is not None
-           for key in parser.instance_registry.entries):
-        unsupported(name.coord, 'a specialization of a class template after a use that it matches '
-                                'requires instantiation-point tracking')
+    require_unused(parser, previous, lambda arguments: match(result, arguments) is not None, name.coord)
     return result
+
+
+def require_unused(parser, primary, matches, coord):
+    """[temp.expl.spec]/6, [temp.class.spec]/1: no class that the new specialization matches is instantiated yet."""
+    if any(key[0] is primary and entry.value.layout_state != 'incomplete' and matches(key[1])
+           for key, entry in list(parser.instance_registry.entries.items())):
+        raise CppDiagnostic('cpp.specialization-after-instantiation',
+                            "this specialization of '" + primary.name + "' follows the instantiation of a class that it "
+                            "matches", coord)
+
+
+def declared(parser, primary, partial, coord):
+    """Add a specialization, which also defines the classes that are only named so far."""
+    primary.dtype.partial_patterns.append(partial)
+    for key, entry in list(parser.instance_registry.entries.items()):
+        if key[0] is primary and entry.value.layout_state == 'incomplete' and any(
+                match(variant, key[1]) is not None for variant in partial.variants(key[1])):
+            entry.value.layout_pattern, entry.value.layout_arguments = select(primary.dtype, key[1], coord)
 
 
 def match(partial, arguments):
@@ -146,7 +167,12 @@ def match(partial, arguments):
             symbol, named = template_id(actual)
             if symbol is not pattern.symbol or len(named) != len(pattern.arguments):
                 return None
-            pending.extend(zip(pattern.arguments, named))
+            for expected, given in zip(pattern.arguments, named):
+                if not getattr(expected, 'cpp_omitted_default', False):
+                    pending.append((expected, given))
+                elif type_key(expected) != type_key(given) and (
+                        dependent(given) or not same_type(expected.value(named[:expected.index]), given)):
+                    return None
         elif isinstance(pattern, (TypeParameter, ValueParameter)):
             if isinstance(pattern, ValueParameter) != isinstance(actual, (IntegralArgument, ValueParameter)):
                 return None

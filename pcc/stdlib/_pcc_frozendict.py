@@ -13,9 +13,7 @@ _finish_type = extern("py_frozendict_type_init", (c_obj,), c_int64)
 
 
 def _alias(cls, item):
-    # json imports this module, and types can import json: through sys, and
-    # through pcc's diagnostics when pcc itself is part of the program.
-    from types import GenericAlias
+    from _pcc_type_alias import GenericAlias
 
     return GenericAlias(cls, item)
 

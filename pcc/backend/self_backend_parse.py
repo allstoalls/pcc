@@ -419,7 +419,7 @@ def parse_self_backend_module(ir_text: str) -> ParsedModule:
     # No target has a binary16 register class; carry half values as float.
     ir_text = legalize_half_floats(ir_text)
     type_context = TypeParseContext()
-    if is_x86_64_linux_triple(triple) and X86_DYNAMIC_ARRAY in ir_text:
+    if is_x86_64_linux_triple(triple) and (X86_DYNAMIC_ARRAY in ir_text or "llvm.stack" in ir_text):
         type_context.x86_dynamic_layout_supported = sysv_dynamic_layout_supported(ir_text)
     from .self_backend_debug import parse_debug_metadata
     type_context.debug_info = parse_debug_metadata(ir_text)
@@ -3889,6 +3889,16 @@ def _parse_block_instructions(
         ):
             line_index += 1
             continue
+        if line.startswith("musttail call ") or " = musttail call " in line:
+            _parse_call_instruction(
+                function_name,
+                block_name,
+                line.replace("musttail call ", "call ", 1),
+                indexed_seed, type_context=type_context,
+            )
+            indexed_seed.require_tail_call()
+            line_index += 1
+            continue
         parsed = _parse_instruction(function_name, block_name, line, type_context=type_context)
         dest = _instruction_destination_from_line(line)
         dest_value_id = -1 if dest is None else indexed_seed.value_id(dest)
@@ -3925,6 +3935,7 @@ def _parse_binop_instruction(line: str, *, type_context=None) -> ParsedInstr | N
         "add",
         "sub",
         "mul",
+        "umulh",
         "sdiv",
         "udiv",
         "srem",
@@ -4692,6 +4703,7 @@ def _parse_indexed_hot_instruction(
         "add",
         "sub",
         "mul",
+        "umulh",
         "sdiv",
         "udiv",
         "srem",

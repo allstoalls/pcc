@@ -438,7 +438,7 @@ def seal(name: str, with_paths: tuple[str, ...] = (), root: Path | None = None,
     files = {}
     for target in sorted(source.rglob("*")):
         if target.is_file():
-            files[str(target.relative_to(source))] = hashlib.sha256(
+            files[target.relative_to(source).as_posix()] = hashlib.sha256(
                 target.read_bytes()).hexdigest()
     (arm / "source.json").write_text(json.dumps({
         "revision": head, "arm": name, "with": list(with_paths),
@@ -1033,6 +1033,7 @@ def compile_profile(name: str, program: str, hz: int, limit: int, timeout: int,
         PCC_THREADED_RUNTIME_ARCHIVE=runtime,
         PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(run / "object-cache"),
         PCC_PY_FRONTEND_IR_CACHE_DIR=str(run / "ir-cache"),
+        PCC_MODULE_OBJECT_CACHE_DIR="off",
         PCC_COMPILE_PROFILE_DIR=str(samples), PCC_COMPILE_PROFILE_HZ=str(hz),
         PCC_COMPILE_PROFILE_ROOT=str(arm / "source"),
         PCC_COMPILE_PROFILE_SETTINGS=json.dumps(extra, sort_keys=True),

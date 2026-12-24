@@ -61,7 +61,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "PyCpyHandleObject": ("foreign_ref", "c_owners"),
     "PyStrObject": ("byte_len", "cp_len", "hash", "data"),
     "PyListObject": ("length", "capacity", "items"),
-    "PyGenObject": ("qualname",),
+    "PyGenObject": ("code",),
     "PyInlineGenObject": ("length", "items"),
     "PyTupleObject": ("len", "items"),
     "PyDictObject": ("size", "capacity", "indices", "entries", "entries_used"),
@@ -130,15 +130,15 @@ FLAGS: tuple[str, ...] = (
     "PY_FLAG_GC_MALLOC_ALLOC", "PY_FLAG_GC_PINNED",
     "PY_FLAG_GC_DEALLOCATING", "PY_FLAG_WEAK_REFERENCED",
     "PY_FLAG_FUNC_AUTO_PARK", "PY_FLAG_FUNC_TRANSPARENT_CALL",
-    "PY_FLAG_FUNC_ASYNC", "PY_FLAG_FUNC_YIELDS",
+    "PY_FLAG_FUNC_ASYNC", "PY_FLAG_FUNC_YIELDS", "PY_FLAG_FUNC_NATIVE_MEMBER",
     "PY_FLAG_GEN_SOURCE", "PY_FLAG_GEN_INLINE_FRAME", "PY_FLAG_FUNC_CONTINUATION_FACTORY",
     "PY_FLAG_EXC_SUPPRESS_CONTEXT", "PY_FLAG_EXC_UNICODE_PAYLOAD",
     "PY_FLAG_EXC_OS_PAYLOAD", "PY_FLAG_FUNC_BUILTIN", "PY_FLAG_CLASS_ATTRS_EXPOSED",
     "PY_FLAG_CLASS_SLOTS_ONLY", "PY_FLAG_CLASS_DICT_SUBCLASS",
     "PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS",
     "PY_FLAG_ITER_DICT", "PY_FLAG_ITER_SET", "PY_FLAG_SET_FROZEN",
-    "PY_FLAG_EXC_ARGS_TUPLE", "PY_FLAG_STR_INTERNED",
-    "PY_FLAG_PROPERTY_GETTER_DOC",
+    "PY_FLAG_EXC_ARGS_TUPLE", "PY_FLAG_STR_INTERNED", "PY_FLAG_STR_APPENDED",
+    "PY_FLAG_PROPERTY_GETTER_DOC", "PY_FLAG_STR_OFFSETS",
 )
 
 RUNTIME_ABI_CONSTANTS: tuple[str, ...] = (

@@ -1,4 +1,4 @@
-"""``with tempfile.TemporaryDirectory(prefix=...)`` through the owned provider."""
+"""``with tempfile.TemporaryDirectory(prefix=...)`` in native programs."""
 from __future__ import annotations
 
 import os
@@ -39,7 +39,7 @@ def _function_body(ir_text: str, fn_name_suffix: str) -> str | None:
     return m.group(1) if m else None
 
 
-def test_tempdir_with_uses_the_owned_provider_type():
+def test_tempdir_with_uses_the_context_protocol():
     program = textwrap.dedent(
         """
         import tempfile
@@ -54,12 +54,9 @@ def test_tempdir_with_uses_the_owned_provider_type():
     body = _function_body(ir_text, "f")
 
     assert body is not None
-    # The first-class owned TemporaryDirectory provider replaced the old
-    # path-only with-lowering (py_tempdir_new/py_tempdir_cleanup): the manager
-    # is a real object entered and exited through the context protocol.
-    assert "@py_tempdir_type" in body, body
+    # The manager is an instance of the library's class.
     assert "@py_context_enter" in body and "@py_context_exit" in body, body
-    assert "@py_tempdir_new" not in body, body
+    assert "@py_tempdir_" not in body, body
     assert "cpy.fn.TemporaryDirectory" not in body, body
     assert "with.enter.fn" not in body, body
     assert "with.exit.fn" not in body, body

@@ -1,0 +1,9 @@
+(Maybe [Int],Char,(Int,[Char]),(Int -> Char) -> Maybe Int -> Char)
+(Either,Tree Color,Maybe (Either () (IO Int)))
+(Just 'x',Nothing,Just Refl,False)
+(Node {left = Node {left = Leaf, value = 2, right = Leaf}, value = 3, right = 8 :+ 4},9,Node,[Leaf,:+])
+(DataType {tycon = "Main.Tree", datarep = AlgRep [Leaf,Node,:+]},["left","value","right"],2,Infix)
+(Green,3,(:),Just)
+(Point (3,4),Just [Point (1,2),Point (3,-4)],Nothing)
+--- status 1
+program: Odd 'c'

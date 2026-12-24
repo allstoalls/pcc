@@ -1,25 +1,18 @@
 """Native ``functools.partial`` under strict no-libpython (run-based).
 
-``functools.partial`` is the single largest ``--python-libpython=auto`` fallback
-item in the numpy import diagnostic and a common stdlib feature. It lowers to the
-runtime ``py_functools_partial`` (a PyFuncObject whose entry concatenates the
-captured args with the call args); the function argument is emitted with
-``_prefer_native_callable_values`` so a top-level Dyn-typed ``def`` boxes into a
-native PyFuncObject (the path closures/lambdas use), not a libpython callable.
-
-These tests COMPILE + RUN under ``--backend self`` (which
-hard-errors on any residual ``py_cpy_*`` fallback), so a green run proves the
-whole path is native end-to-end and produces the right value.
-
-Both the ``functools.partial(...)`` attribute form and the ``from functools
-import partial`` form are native at module level and inside function bodies,
-for both Dyn-typed and fully type-annotated ``fn``.
+``functools.partial`` is the class of pcc/stdlib/functools.py; the function it
+gets is a native callable. The programs are compiled with ``--backend self``,
+which refuses a remaining libpython call, and run: ``functools.partial(...)``
+and ``from functools import partial``, at module level and in function bodies,
+for functions with and without annotations.
 """
 from __future__ import annotations
 
 import os
 import subprocess
 from pathlib import Path
+
+from tests.python.process_timeout import run_process_tree_timeout
 
 import pytest
 
@@ -30,11 +23,12 @@ def _run_pcc_program(tmp_path: Path, source: str) -> str:
     exe = tmp_path / "prog_bin"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    build = subprocess.run(
+    build = run_process_tree_timeout(
         [
             "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=300, env=env,
+        evidence=None, max_output_bytes=None, kernel_states=os.name == "posix",
     )
     assert build.returncode == 0, build.stderr
     run = subprocess.run(
@@ -118,45 +112,18 @@ def test_functools_partial_kwargs_calls_native_function_no_libpython(tmp_path):
     assert out.strip() == "1 2 3 9", out
 
 
-def test_functools_partial_result_stays_dynamic_with_provider_class_export():
-    """The native partial projection is PyFunc, never the scaffold class."""
-    from pcc.frontends.python.py_lift import parse_and_lift
-    from pcc.frontends.python.py_ast import Assign, DynType, Name
-    from pcc.frontends.python.type_infer import infer_module
-
-    module = parse_and_lift(
+def test_what_a_partial_returns_is_not_taken_for_a_partial(tmp_path):
+    out = _run_pcc_program(
+        tmp_path,
         "import functools\n"
-        "def target(value):\n"
+        "def target(value, marker=None):\n"
         "    return value\n"
         "bound = functools.partial(target, marker=True)\n"
-        "result = bound(7)\n",
-        "partial_projection.py",
-        "partial_projection",
+        "result = bound(7)\n"
+        "text = bound('abc')\n"
+        "print(result + 1, type(result).__name__, text.upper(), len(text), hasattr(text, 'func'))\n",
     )
-    typed = infer_module(
-        module,
-        external_exports={
-            "functools": {
-                "partial": {
-                    "kind": "class",
-                    "class_name": "partial",
-                    "base_names": (),
-                    "field_names": ("_fn", "_args", "_kwargs"),
-                    "field_types": (),
-                }
-            }
-        },
-    )
-
-    bound = next(
-        stmt
-        for stmt in typed.body
-        if isinstance(stmt, Assign)
-        and len(stmt.targets) == 1
-        and isinstance(stmt.targets[0], Name)
-        and stmt.targets[0].ident == "bound"
-    )
-    assert isinstance(bound.value.ty, DynType)
+    assert out.strip() == "8 int ABC 3 False", out
 
 
 def test_functools_partial_compiled_sibling_function_no_libpython(tmp_path):

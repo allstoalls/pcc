@@ -59,7 +59,8 @@ def test_scalar_length_uses_each_exact_family_layout(consumer):
     else:
         assert ns["py_bytearray_setitem"](mutable, key, value) == 0
         assert model.content(mutable) == b"AB\xff"
-    assert visits == [immutable_length if consumer == "bytes" else mutable_length]
+    # The memoryview runtime, not py_bytes_len, reads the length of a view.
+    assert visits == {"bytes": [immutable_length], "view": []}.get(consumer, [mutable_length])
     assert not locked and model.frames == {model.external: 2}
 
 

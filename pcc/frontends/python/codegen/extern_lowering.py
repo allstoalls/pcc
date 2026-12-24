@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.local_bound_lowering import function_named
 from pcc.frontends.python.extern_declarations import register_extern_assignment
-from pcc.frontends.python.py_ast import Assign, Call, DynType, IntType, Name, RawPointerType
+from pcc.frontends.python.py_ast import Assign, Call, ClassType, DynType, IntType, Name, RawPointerType
 from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
 
 
@@ -23,6 +24,7 @@ _CSTR = _I8.as_pointer()
 # Freestanding GC objects keep the plain call: their raw-symbol closure is an
 # exact contract and the hot callers are ordinary runtime modules.
 _GC_BACKEND_QUERY_SYMBOLS = frozenset({"pcc_gc_backend", "pcc_gc_config_ensure"})
+_UNSIGNED_CTYPES = frozenset({"c_uint8", "c_uint16", "c_uint32", "c_uint64", "c_size_t"})
 
 
 class ExternScaffoldMixin:
@@ -119,7 +121,7 @@ class ExternScaffoldMixin:
             ctype = argtype_names[i] if i < len(argtype_names) else None
             v: ir.Value
             if ctype == "c_ptr" and isinstance(a, Name):
-                fn_ir = self.functions.get(a.ident)
+                fn_ir = function_named(self, a.ident)
                 if fn_ir is not None:
                     v = self.builder.bitcast(
                         fn_ir,
@@ -247,7 +249,22 @@ class ExternScaffoldMixin:
             )
         elif restype_name == "c_obj":
             self._note_owned_object_value(result)
+        elif restype_name in _UNSIGNED_CTYPES and self._raw_addresses_are_ints():
+            result = self._extern_unsigned_result(result)
         return result
+
+    def _extern_unsigned_result(self, value: ir.Value) -> ir.Value:
+        """The Python int of an unsigned C result. One of 64 bits may not fit
+        the signed i64 lane, so it becomes an int object."""
+        if value.type.width < 64:
+            return self.builder.zext(value, _I64, name=self._fresh("extern.unsigned"))
+        make = self.module.globals.get("PyLong_FromUnsignedLongLong")
+        if not isinstance(make, ir.Function):
+            make = ir.Function(self.module, ir.FunctionType(_CSTR, [_I64]), name="PyLong_FromUnsignedLongLong")
+            make.linkage = "external"
+        boxed = self.builder.call(make, [value], name=self._fresh("extern.unsigned"))
+        self._note_owned_object_value(boxed)
+        return boxed
 
     def _extern_enter_root(self, value, owned: bool, label: str):
         # Aliased arguments enter in source order and leave in reverse order.
@@ -380,7 +397,7 @@ class ExternScaffoldMixin:
         for index, expr in enumerate(args):
             ctype = ctypes[index] if index < len(ctypes) else None
             if ctype == "c_ptr" and isinstance(expr, Name):
-                function = self.functions.get(expr.ident)
+                function = function_named(self, expr.ident)
                 if function is not None:
                     arguments.append(self.builder.bitcast(function, _CSTR))
                     continue
@@ -486,6 +503,8 @@ class ExternScaffoldMixin:
             self._extern_release_roots(tuple(roots))
             if restype == "c_rawptr":
                 result = self.builder.ptrtoint(result, _I64, name=self._fresh("extern.result.address"))
+            elif restype in _UNSIGNED_CTYPES:
+                result = self._extern_unsigned_result(result)
         return result
 
     def _emit_gc_backend_query(self, symbol: str) -> ir.Value:
@@ -622,7 +641,19 @@ class ExternScaffoldMixin:
                 return self._pointer_or_address_operand(v, ty)
             return v
         if isinstance(want, ir.IntType):
-            i64 = self._to_int64(v, ty)
+            if (isinstance(ty, ClassType) and not ty.valueclass
+                    and self._raw_addresses_are_ints()
+                    and isinstance(v.type, ir.PointerType)
+                    and v not in self._cpy_values):
+                # An instance stands for the int its __index__ returns; one
+                # without that method is CPython's TypeError.
+                i64 = self.builder.call(
+                    self.runtime["py_index_i64_checked"], [v],
+                    name=self._fresh("extern.index"),
+                )
+                ty = DynType(name="dyn")
+            else:
+                i64 = self._to_int64(v, ty)
             if self._raw_addresses_are_ints() and isinstance(v.type, ir.PointerType):
                 # The lane converter raises and returns a sentinel on overflow.
                 # That sentinel must never reach a C call or pointer operand.

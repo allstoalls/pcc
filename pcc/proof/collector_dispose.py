@@ -19,12 +19,14 @@ from pcc.proof.collector_finish import (
 )
 from pcc.proof.collector_free import Named, NamedEnd, NamedNext, Room, Swept, Sweeps, ahead, firm, frees_batch, joined_has, object_only
 from pcc.proof.collector_ground import Keeps, Kept, Parted, first_or, last_or, touched
-from pcc.proof.collector_hold import both_false, index_of, left_false, link_now, node_free, over
+from pcc.proof.collector_hold import index_of, link_now, node_free, over
 from pcc.proof.collector_plan import (
     Job, Laid, Lays, Plan, PlanBlank, PlanEnd, PlanFreed, PlanGone, PlanLeft, marks_stay, node_in, node_out, nodes_of, spread_of, trip_of,
     yard,
 )
-from pcc.proof.collector_refinement import Index, Indexed, Layout, differ, look, step, true_is_false
+from pcc.proof.collector_refinement import (
+    Index, Indexed, Layout, and_left_false, both_false, differ, look, step, true_is_false,
+)
 from pcc.proof.collector_progress import seen
 from pcc.proof.collector_safety import Marked, closed, unowned, unrooted
 from pcc.proof.collector_select import unmarked
@@ -559,7 +561,7 @@ def block_stays(
                 object_only(yard(j, m1), final, j.s.k.node(u), objects, node),
                 both_false(
                     j.s.thing(j.s.k.node(u)) and 0 == 0, j.s.k.node(u) == j.desk or j.s.k.node(u) == j.bag,
-                    left_false(j.s.thing(j.s.k.node(u)), 0 == 0, node), away,
+                    and_left_false(j.s.thing(j.s.k.node(u)), 0 == 0, node), away,
                 ),
                 link_now(
                     cut(j.s, j.cleared), now, counts, m1, j.s.k.node(u), 0, Link(At(u, 0)), kept,
@@ -906,7 +908,7 @@ def release_stage(
             lambda v: lambda e: count_kept(d, r, m1, m2, m3, standing, wiped, v, e), lambda b: lambda o: lambda e: Refl(), lambda x: Refl(),
             Refl(),
         ),
-        left_false(d.j.s.thing(d.j.bag), not d.j.freed(d.j.bag), r.no_bag),
+        and_left_false(d.j.s.thing(d.j.bag), not d.j.freed(d.j.bag), r.no_bag),
         pays_release(lambda v: doomed(d, v), d.j.freed, d.counts, d.owned, d.j.bases, d.items, budget_of(d, r), r.once),
         ahead_is(0, left_of(d.j.freed, d.items)),
     )
@@ -976,7 +978,7 @@ def retires(
                     ),
                 ),
                 lambda b: lambda o: lambda e: trans(
-                    same4(b)(o)(not_released(d.j.s.thing(b), d.j.freed(b), o == 0, left_false(d.j.s.thing(b), o == 0, node_no_thing(d, r, b, e)))),
+                    same4(b)(o)(not_released(d.j.s.thing(b), d.j.freed(b), o == 0, and_left_false(d.j.s.thing(b), o == 0, node_no_thing(d, r, b, e)))),
                     ended3(b)(o)(e),
                 ),
                 lambda b: lambda o: lambda no: lambda no_node_: lambda apart: lambda free: trans(

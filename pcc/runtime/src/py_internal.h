@@ -131,6 +131,11 @@ int64_t pcc_platform_socket_peer_text(
 /* On an exact str this bit records a weak intern table entry. Remove it
  * before freeing the string. Image literals already live for the process. */
 #define PY_FLAG_STR_INTERNED 0x200000
+/* An exact str that py_str_append_local made; the next copy gets spare room. */
+#define PY_FLAG_STR_APPENDED 0x400000
+/* An exact str whose cp_len is the negated address of its character offsets
+ * (py_str_accessors.py). */
+#define PY_FLAG_STR_OFFSETS 0x800000
 /* Bit 21 on an exception object (PY_TYPE_EXC): its message slot owns the
  * whole args tuple, which holds two or more arguments. With no argument the
  * slot is NULL and with one it holds that argument, as py_exc_new leaves
@@ -158,6 +163,9 @@ int64_t pcc_platform_socket_peer_text(
 /* Type-specific generator storage: frame is NULL; slots follow the header. */
 #define PY_FLAG_GEN_INLINE_FRAME 0x400000
 #define PY_FLAG_FUNC_CONTINUATION_FACTORY 0x4000000
+/* The function is an unbound method of a builtin type, made by the runtime:
+ * type() is method_descriptor or wrapper_descriptor. */
+#define PY_FLAG_FUNC_NATIVE_MEMBER 0x8000000
 /* BaseException.__suppress_context__, independent of collector state. */
 #define PY_FLAG_EXC_SUPPRESS_CONTEXT 0x8000000
 /* message owns a private Unicode error record, never an ordinary argument. */
@@ -697,7 +705,8 @@ typedef struct {
 typedef struct {
     PyObjectHeader h;
     int64_t byte_len;   /* UTF-8 bytes, not codepoints */
-    int64_t cp_len;     /* cached codepoint count, -1 = unset (lazy) */
+    int64_t cp_len;     /* cached codepoint count, -1 = unset (lazy), below
+                         * -1 = PY_FLAG_STR_OFFSETS */
     int64_t hash;       /* cached FNV-1a hash, -1 if not yet computed */
     char    data[];     /* UTF-8 bytes followed by NUL terminator */
 } PyStrObject;
@@ -924,7 +933,9 @@ typedef struct {
     void *capi_method;
     PyObject *capi_self;
     PyObject *capi_module;
-    PyObject *capi_weakreflist;
+    /* Static descriptor of the definition (py_code_object.CODE_*), or NULL;
+     * not an object: neither counted nor visited by the collector. */
+    const void *definition;
     void *capi_vectorcall;
     /* pcc-private native-function payload follows the public C-API prefix. */
     PyNativeFuncEntry entry;
@@ -953,10 +964,10 @@ typedef struct {
     int64_t state;
     int64_t done;
     PyObject *send_value;
-    /* The generator function's __qualname__, a static C string the
-     * compiler emits (outer.<locals>.gen); __name__ is its last dotted
-     * part. NULL when the creator named none. */
-    const char *qualname;
+    /* The static descriptor of the generator function's definition, which
+     * the compiler emits (py_code_object.py). NULL when the creator gave
+     * none. */
+    const void *code;
 } PyGenObject;
 
 typedef struct {
@@ -1177,6 +1188,10 @@ int64_t py_class_attrs_retarget(PyClassObject *from, PyClassObject *to);
  * __init__ separately. */
 PyObject *py_instance_new(PyClassObject *cls);
 
+/* ``object.__new__(cls)``: py_instance_new, or TypeError for a class whose
+ * instances a builtin's own __new__ makes. */
+PyObject *py_object_new(PyClassObject *cls);
+
 /* Direct field accessors by slot index. No bounds check at runtime in the
  * fast path — codegen is expected to emit a valid index. A defensive
  * check is kept (returns NULL / is a no-op on out-of-range) so malformed
@@ -1312,7 +1327,9 @@ int64_t py_obj_ge(PyObject *a, PyObject *b);
  * globals emitted by the frontend, which the exception object never
  * frees, unless flag bit 0 is set: a record rebuilt from an assigned
  * traceback owns malloc'd copies, freed with the array. Flag bit 1 marks
- * a record that the exception's tb_head chain already has an entry for.
+ * a record that the exception's tb_head chain already has an entry for,
+ * and bit 2 one whose texts and line are still to be asked from the frame
+ * of the evaluator in that chain.
  * `carets` packs the caret line printed under the source line, 0 for
  * none: four 16-bit counts, low to high, of spaces, '~', '^' and '~'. */
 typedef struct PyFrameRecord {
@@ -1359,7 +1376,9 @@ typedef struct PyFrameRecord {
  *               keeps them outside the instance dict. Owns its ref.
  *   tb_head   : the traceback chain built from the records whose flags
  *               have bit 1 set, so __traceback__ keeps its identity;
- *               NULL until read or assigned. Owns its ref. A record with
+ *               NULL until read or assigned. Owns its ref. While the
+ *               outermost records have flag bit 2 set it is a tuple
+ *               (frame, instruction, tb_head below). A record with
  *               flag bit 0 owns its three strings (malloc'd copies). */
 typedef struct PyExceptionObject {
     PyObjectHeader      h;

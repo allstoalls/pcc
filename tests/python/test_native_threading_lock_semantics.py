@@ -173,6 +173,10 @@ def event_api():
         event.wait("later")
     except TypeError as error:
         report("event str timeout", error)
+    try:
+        event.wait(float("nan"))
+    except ValueError as error:
+        report("event nan timeout", error)
     event.set()
     print("event set", event.wait(), event.wait(0), event.wait(5), event.wait("later"))
     event.clear()

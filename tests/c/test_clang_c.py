@@ -22,10 +22,11 @@ X86_64_CATEGORIES = {
 }
 if platform.machine().lower() in ("x86_64", "amd64"):
     for _name, _category in X86_64_CATEGORIES.items():
-        for _cases in CLANG_C_MANIFEST.values():
-            if isinstance(_cases, list) and _name in _cases:
-                _cases.remove(_name)
-        CLANG_C_MANIFEST[_category].append(_name)
+        _holders = [_cases for _cases in CLANG_C_MANIFEST.values() if isinstance(_cases, list) and _name in _cases]
+        for _cases in _holders:
+            _cases.remove(_name)
+        if _holders:
+            CLANG_C_MANIFEST.setdefault(_category, []).append(_name)
 
 CLANG_C_COMPILE_ONLY_SUCCESS_CASES = CLANG_C_MANIFEST.get("compile_only_success", [])
 CLANG_C_COMPILE_ONLY_BOTH_FAIL_CASES = CLANG_C_MANIFEST.get("compile_only_both_fail", [])

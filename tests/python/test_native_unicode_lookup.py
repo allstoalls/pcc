@@ -9,6 +9,10 @@ import unicodedata
 
 import pytest
 
+import pcc.stdlib._unicodedata_properties as _properties
+
+# pcc's own library modules import one another by their plain names.
+sys.modules.setdefault("_unicodedata_properties", _properties)
 from pcc.stdlib import unicodedata as port
 
 

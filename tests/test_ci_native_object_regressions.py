@@ -427,6 +427,20 @@ def test_windows_admission_allows_only_named_system_libraries(tmp_path, monkeypa
             gate.verify_native_image(binary)
 
 
+def test_recorded_program_timeout_depends_on_its_own_log_environment(tmp_path, monkeypatch):
+    timeouts = []
+
+    def execute(command, *, env, timeout):
+        timeouts.append(timeout)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(support, "run_process_group_timeout", execute)
+    monkeypatch.setenv("PCC_LOG", "gc")  # The child environment, not the parent's, controls logging.
+    for environment in ({}, {"PCC_LOG": ""}, {"PCC_LOG": "gc"}):
+        support._record_execution(tmp_path, "probe", ["program"], environment)
+    assert timeouts == [10, 10, 120]
+
+
 @pytest.mark.parametrize("native_status", (0, 124))
 def test_canonical_shared_helper_runs_one_native_witness_without_selector(tmp_path, monkeypatch, native_status):
     calls = []
@@ -920,11 +934,13 @@ def test_two_root_regression_reuses_the_explicit_owned_helper(tmp_path, monkeypa
         ((probe.TWO_ROOT_PROGRAM, "TWO_ROOT_CLEANUP_EXCEPTION_OK\n", tmp_path / "gc0",
           compiler, "pcc0", archive, capfd),
          {"provenance_probe": "2",
-          "emitted_ir_check": lifecycle.assert_compiler_two_root_error_edge}),
+          "emitted_ir_check": lifecycle.assert_compiler_two_root_error_edge,
+          "raw_spool_marker": "TWO_ROOT_CLEANUP_EXCEPTION_OK"}),
         ((lifecycle.TRACING_TWO_ROOT_PROGRAM, "TWO_ROOT_TRACING_CLEANUP_OK\n", tmp_path / "tracing",
           compiler, "pcc0", archive, capfd),
          {"provenance_probe": "2",
-          "emitted_ir_check": lifecycle.assert_compiler_two_root_error_edge}),
+          "emitted_ir_check": lifecycle.assert_compiler_two_root_error_edge,
+          "raw_spool_marker": "TWO_ROOT_TRACING_CLEANUP_OK"}),
     ]
     assert slots == [(compiler, "pcc0", archive, tmp_path / "slots", capfd)]
     assert ir_programs == [probe.TWO_ROOT_PROGRAM, lifecycle.TRACING_TWO_ROOT_PROGRAM]
@@ -1015,6 +1031,8 @@ def test_workflow_runs_post_stage1_without_building_or_widening_the_job(tmp_path
         "tests/python/test_gc_phase_counter_widths.py",
         "tests/test_ci_native_object_regressions.py",
         "tests/python/test_two_root_lifecycle_support.py",
+        "tests/python/test_two_root_indexed_lifecycle_support.py",
+        "tests/python/test_indexed_raw_spool.py",
         "tests/test_ci_native_ordering_gate.py",
         "tests/python/test_user_ordering_exhaustion.py",
     ]
@@ -1041,6 +1059,20 @@ def test_workflow_runs_post_stage1_without_building_or_widening_the_job(tmp_path
         assert text.count('      - "' + path + '"') == 2
     for suffix in ("json", "jsonl", "stdout", "stderr", "tsv", "xml"):
         assert "build/worker-prior-gate/**/*." + suffix in other
+    # Full raw bytes accompany the bounded metadata, not just selected
+    # headers/hashes. These are the actual native regression dump directories.
+    for suffix in ("pidx", "pco", "s"):
+        assert "build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*." + suffix in other
+    assert "build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/indexed-capture-failed" in other
+    # Pytest's *current aliases point at the real numbered test directory.
+    # Upload that directory once, not both it and the mutable symlink.
+    assert "!build/worker-prior-gate/native-object-regressions/tests/**/*current/**" in other
+    assert "tests/python/indexed_raw_spool_support.py" in gate.TEST_INPUTS
+    assert "tests/python/test_indexed_raw_spool.py" in gate.TEST_INPUTS
+    for path in ("tests/python/indexed_raw_spool_support.py",
+                 "tests/python/test_indexed_raw_spool.py",
+                 "tests/python/test_two_root_indexed_lifecycle_support.py"):
+        assert text.count('      - "' + path + '"') == 2
     assert gate.TIMEOUT_S == 300 and len(gate.NODES) == 5
     assert "[pcc0]" in gate.NODES[0] and all("pcc1" not in node for node in gate.NODES)
     command = prior.pytest_command(tmp_path, gate.NODES, integration=True)

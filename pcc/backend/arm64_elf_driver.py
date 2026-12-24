@@ -70,7 +70,7 @@ def from_sections(sections, undefined=()) -> ElfObject:
                 # for that call and for every address taken in other units.
                 if not symbol.external or not symbol.name:
                     raise ElfError("AArch64 ELF weak definitions require a named external symbol")
-                if name not in (".text", ".rodata", ".data.rel.ro", ".tdata", ".tbss"):
+                if name not in (".text", ".rodata", ".data.rel.ro", ".data", ".tdata", ".tbss"):
                     raise ElfError("unsupported AArch64 ELF weak definition section: " + name)
                 binding = STB_WEAK
             record = ElfSymbol(symbol.name, index, symbol.offset, 0, binding,

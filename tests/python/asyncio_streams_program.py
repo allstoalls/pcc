@@ -1,8 +1,10 @@
 """Streams, servers, transports and protocols over TCP and Unix sockets."""
 import asyncio
 import os
+import struct
 import sys
 import tempfile
+import threading
 
 
 async def echo(reader, writer):
@@ -285,6 +287,37 @@ async def unix_sockets():
             print("FileNotFoundError", error)
 
 
+async def reset_before_accept():
+    async def reset(port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        # SO_LINGER with no time: closing resets the connection.
+        level, option = (1, 13) if sys.platform == "linux" else (0xffff, 0x80)
+        writer.get_extra_info("socket").setsockopt(level, option, struct.pack("ii", 1, 0))
+        writer.transport.abort()
+        await asyncio.sleep(0)
+
+    async def serve(reader, writer):
+        try:
+            data = await reader.read(100)
+        except ConnectionResetError:
+            data = b""
+        writer.write(data)
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        # This loop does not run while the connection comes and goes.
+        thread = threading.Thread(target=lambda: asyncio.run(reset(port)))
+        thread.start()
+        thread.join()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"after a reset")
+        print(await reader.read())
+        writer.close()
+        await writer.wait_closed()
+
+
 async def fed_reader():
     reader = asyncio.StreamReader()
     asyncio.get_running_loop().call_soon(reader.feed_data, b"one\ntwo")
@@ -303,7 +336,7 @@ async def fed_reader():
         print("ValueError", error)
 
 
-scenarios = [reading, writing, many_clients, servers, protocols, fed_reader]
+scenarios = [reading, writing, many_clients, servers, protocols, reset_before_accept, fed_reader]
 if sys.platform != "win32":
     scenarios.append(unix_sockets)
 for scenario in scenarios:

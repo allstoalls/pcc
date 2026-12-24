@@ -14,6 +14,8 @@ import subprocess
 
 import pytest
 
+from tests.python.capi_extension_probe import NO_EXTENSION_LOADER
+
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = (ROOT / "utils/fake_libc_include/Python.h").read_text(encoding="utf-8")
 NAMES = sorted(set(re.findall(r"\bPyExc_(\w+)\s*;", HEADER)))
@@ -70,6 +72,7 @@ def test_the_header_names_the_classes_that_were_mapped_to_a_base_class():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
 def test_extension_raises_and_matches_the_exact_builtin_classes(tmp_path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
     from tests.python.test_pcc_native_extension_loader import _compile_extension

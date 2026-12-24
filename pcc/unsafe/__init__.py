@@ -72,6 +72,14 @@ def define_thread_local_i32(symbol: str, value: int) -> None:
     _trap("define_thread_local_i32")
 
 
+def define_thread_local_i64_block(symbol: str, count: int) -> None:
+    """Define ``count`` zeroed i64 words with native thread-local storage.
+
+    One ``global_addr`` finds them all: on Darwin every thread-local symbol
+    a function names is a call of the resolver."""
+    _trap("define_thread_local_i64_block")
+
+
 def define_global_i64_array(symbol: str, *values: int) -> None:
     _trap("define_global_i64_array")
 
@@ -148,6 +156,11 @@ def sha256_compress_block(state: Any, block: Any, constants: Any) -> int:
     _trap("sha256_compress_block")
 
 
+def unsigned_mul_high_i64(lhs: int, rhs: int) -> int:
+    """Return the high 64 bits of the product of two unsigned 64-bit words."""
+    _trap("unsigned_mul_high_i64")
+
+
 def unsigned_div_i64(value: int, divisor: int) -> int:
     """Return raw i64 unsigned division; caller proves divisor is nonzero."""
     _trap("unsigned_div_i64")
@@ -161,6 +174,11 @@ def unsigned_rem_i64(value: int, divisor: int) -> int:
 def unsigned_greater_i64(lhs: int, rhs: int) -> bool:
     """Compare two raw i64 bit patterns as unsigned integers."""
     _trap("unsigned_greater_i64")
+
+
+def unsigned_less_i64(lhs: int, rhs: int) -> int:
+    """Return 1 when lhs is below rhs as unsigned words, else 0. It never branches: carries are not predictable."""
+    _trap("unsigned_less_i64")
 
 
 def mul_overflow_i64(lhs: int, rhs: int) -> bool:
@@ -604,6 +622,14 @@ def rename_file(source: Any, destination: Any) -> int:
     _trap("rename_file")
 
 
+def rename_new_file(source: Any, destination: Any) -> int:
+    """Rename a path on Windows unless the destination exists.
+
+    Returns zero or a negative errno; -38 on the other systems.
+    """
+    _trap("rename_new_file")
+
+
 def chmod_file(path: Any, mode: int) -> int:
     """Set POSIX permission bits on a path."""
     _trap("chmod_file")
@@ -749,6 +775,39 @@ def socket_recv(fd: int, buffer: Any, size: int, flags: int) -> int:
     _trap("socket_recv")
 
 
+def socket_sendto(
+    fd: int, buffer: Any, size: int, flags: int, address: Any, address_len: int
+) -> int:
+    """Send one datagram to ADDRESS, returning its size or a negative errno."""
+    _trap("socket_sendto")
+
+
+def socket_recvfrom(
+    fd: int, buffer: Any, size: int, flags: int, address: Any, address_len: Any
+) -> int:
+    """Receive one datagram and its sender's address.
+
+    ADDRESS_LEN points to an i32 with the room at ADDRESS; the length of the
+    address replaces it. Returns the datagram's size or a negative errno.
+    """
+    _trap("socket_recvfrom")
+
+
+def write_no_sigpipe(fd: int, buffer: Any, size: int) -> int:
+    """write(2) that reports a pipe without readers only as an error.
+
+    On Linux the SIGPIPE of this write is discarded. On Darwin the caller sets
+    F_SETNOSIGPIPE on the descriptor. Returns a count or a negative errno.
+    """
+    _trap("write_no_sigpipe")
+
+
+def pidfd_open(pid: int, flags: int) -> int:
+    """Return a Linux descriptor that is readable once process PID has ended,
+    or a negative errno. Other targets return ``-ENOSYS``."""
+    _trap("pidfd_open")
+
+
 def socket_accept(fd: int) -> int:
     """Accept one connection, returning its fd or a negative errno."""
     _trap("socket_accept")
@@ -885,6 +944,8 @@ def spawn_process_redirect(
     stdin_fd: int,
     stdout_fd: int,
     stderr_fd: int,
+    flags: int,
+    error_fd: int,
 ) -> int:
     """Spawn with the child's standard streams on the given descriptors.
 
@@ -892,7 +953,13 @@ def spawn_process_redirect(
     than inherited ones must be above 2. ``cwd`` (a C string, or NULL for
     the parent's directory) is the child's working directory. The child
     stays in the parent's process group, and the parent keeps its
-    descriptors. Returns the child pid or a negative platform error.
+    descriptors. Bit 0 of ``flags`` starts a new session. With bit 1 the
+    child gets no descriptor besides its standard streams. Returns the child
+    pid or a negative platform error.
+
+    A Linux child whose program cannot start writes the negative errno to
+    ``error_fd``, unless that is negative, as eight bytes and exits with 127.
+    A close-on-exec descriptor there tells the parent of success, too.
     """
     _trap("spawn_process_redirect")
 
@@ -919,6 +986,12 @@ def unsetenv(name: Any) -> int:
 
 def initial_environ() -> Any:
     _trap("initial_environ")
+
+
+def publish_environ(entries: Any) -> None:
+    """Make ``entries``, a NULL-terminated ``char**``, the environment that the
+    platform's C library reads. Only Darwin's is outside the runtime."""
+    _trap("publish_environ")
 
 
 def access(path: Any, mode: int) -> int:
@@ -1041,24 +1114,6 @@ def windows_real_path(path: Any, output: Any, capacity: int) -> Any:
 def windows_socket_poll_many(records: Any, count: int, timeout_ms: int) -> int:
     """Replace (fd, events) int64 pairs with (SOCKET, revents) in one wait."""
     _trap("windows_socket_poll_many")
-
-
-def windows_tempdir_create(path: Any, owner: Any) -> int:
-    """Atomically create a private directory and write its HANDLE to owner.
-
-    Return zero or negative errno; non-Windows targets return -ENOSYS.
-    """
-    _trap("windows_tempdir_create")
-
-
-def windows_tempdir_remove_owned(owner: Any) -> int:
-    """Remove only this HANDLE's tree; non-Windows targets return -ENOSYS."""
-    _trap("windows_tempdir_remove_owned")
-
-
-def windows_tempdir_close_owned(owner: Any) -> int:
-    """Release the owned HANDLE; non-Windows targets return -ENOSYS."""
-    _trap("windows_tempdir_close_owned")
 
 
 def directory_open(path: Any) -> Any:
@@ -1636,6 +1691,7 @@ __all__ = [
     "define_global_i64",
     "define_thread_local_ptr_null",
     "define_thread_local_i32",
+    "define_thread_local_i64_block",
     "define_global_i64_array",
     "define_global_struct_words",
     "define_global_ptr_to_global",
@@ -1650,9 +1706,11 @@ __all__ = [
     "logical_shift_right_i64",
     "logical_shift_left_i64",
     "sha256_compress_block",
+    "unsigned_mul_high_i64",
     "unsigned_div_i64",
     "unsigned_rem_i64",
     "unsigned_greater_i64",
+    "unsigned_less_i64",
     "mul_overflow_i64",
     "float_to_i64",
     "i64_to_float",
@@ -1730,6 +1788,7 @@ __all__ = [
     "open_file_flags",
     "mkdir_at",
     "rename_file",
+    "rename_new_file",
     "chmod_file",
     "utime_file",
     "symlink_file",
@@ -1753,6 +1812,10 @@ __all__ = [
     "eventfd_create",
     "socket_send",
     "socket_recv",
+    "socket_sendto",
+    "socket_recvfrom",
+    "write_no_sigpipe",
+    "pidfd_open",
     "socket_accept",
     "socket_shutdown",
     "socket_sockname",
@@ -1782,6 +1845,7 @@ __all__ = [
     "setenv",
     "unsetenv",
     "initial_environ",
+    "publish_environ",
     "access",
     "stat_kind",
     "lstat_kind",
@@ -1803,7 +1867,6 @@ __all__ = [
     "atomic_clear",
     "windows_full_path", "windows_real_path",
     "windows_socket_poll_many",
-    "windows_tempdir_create", "windows_tempdir_remove_owned", "windows_tempdir_close_owned",
     "directory_open", "directory_next", "directory_entry_type", "directory_error", "directory_close",
     "syscall6",
     "linux_set_thread_pointer",

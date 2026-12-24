@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 from pathlib import Path
 import pytest
 
@@ -21,6 +22,14 @@ class _Slots:
         self.fields = {offset: None for offset in range(0, size, 8)}
 
 
+@lru_cache(maxsize=None)
+def _port_code():
+    """The runtime module's functions, compiled once for every model."""
+    parsed = ast.parse(PORT.read_text(), filename=str(PORT))
+    functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)]
+    return compile(ast.Module(body=functions, type_ignores=[]), str(PORT), "exec")
+
+
 class _Memory:
     def __init__(self, phase, fail=None):
         self.phase, self.fail = phase, fail
@@ -37,9 +46,7 @@ class _Memory:
                      "pcc_exc_construct_owned_frame_map": 2,
                      "pcc_gc_list_container_mode": container_mode}
         self.namespace = self._namespace()
-        parsed = ast.parse(PORT.read_text(), filename=str(PORT))
-        functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)]
-        exec(compile(ast.Module(body=functions, type_ignores=[]), str(PORT), "exec"), self.namespace)
+        exec(_port_code(), self.namespace)
 
     def make(self, tag, flags=0):
         value = _Object(tag, flags)

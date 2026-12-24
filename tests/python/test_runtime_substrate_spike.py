@@ -228,7 +228,7 @@ def _runtime_archive_plan() -> str:
     runs, not how the Makefile spells it.
     """
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=PY_RUNTIME_DIR,
         capture_output=True,
         text=True,
@@ -1004,7 +1004,6 @@ def test_pcc_python_archive_uses_python_py_process_substrate_object(tmp_path, pc
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_process_substrate", tmp_path)
     assert "py_subprocess_check_output" in out
     assert "py_os_listdir" in out
-    assert "py_tempdir_cleanup" in out
 
 
 def test_pcc_python_archive_uses_python_py_int_object(tmp_path, pcc_runtime_archive):

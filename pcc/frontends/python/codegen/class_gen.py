@@ -52,6 +52,9 @@ from __future__ import annotations
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.private_names import mangle_private_name as _mangle_private_name
+from pcc.frontends.python.codegen.code_descriptors import (
+    code_descriptor_pointer, function_captures, public_module_name,
+)
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python import pipeline_memory
 
@@ -65,12 +68,15 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_DICT,
     PY_TYPE_LIST,
     PY_TYPE_MEMORYVIEW,
+    PY_TYPE_PROPERTY,
     PY_TYPE_SET,
+    PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
@@ -87,10 +93,8 @@ from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     DESCENDANT_METHODS,
     DESCENDANT_MOVED_FIELDS,
-    HAS_DESCENDANT,
     build_export_method_overrides,
     build_export_moved_fields,
-    build_export_subclassed_classes,
     class_attribute_names,
     value_binding_names,
 )
@@ -2130,6 +2134,19 @@ _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["frozenset"] = frozenset((
     "__ror__", "__and__", "__rand__", "__sub__", "__rsub__", "__xor__", "__rxor__",
     "__repr__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__",
 ))
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["property"] = frozenset((
+    "fget", "fset", "fdel", "getter", "setter", "deleter", "__init__", "__get__",
+    "__set__", "__delete__", "__set_name__", "__name__", "__isabstractmethod__",
+))
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["classmethod"] = frozenset((
+    "__init__", "__get__", "__repr__", "__func__", "__wrapped__", "__isabstractmethod__",
+    "__annotations__", "__annotate__",
+))
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["staticmethod"] = (
+    _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["classmethod"] | frozenset(("__call__",)))
+_CONTAINER_RUNTIME_MEMBER_NAMES = frozenset().union(*_CONTAINER_SUBCLASS_RUNTIME_MEMBERS.values())
+# Builtin classes that accept a subclass which pcc cannot make.
+_UNSUPPORTED_BUILTIN_BASES = ("complex", "enumerate", "filter", "map", "reversed", "super", "zip")
 
 
 def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
@@ -2274,6 +2291,9 @@ class ClassInfo:
         # instance layout from its bases at run time and keeps its own
         # attributes in the instance dictionary.
         self.runtime_bases: tuple = ()
+        # Whether only the running program knows the class's metaclass, which
+        # a base that is a run-time value has.
+        self.run_time_metaclass = False
         self.dynamic_layout = False
         # ``__slots__`` of a dynamic-layout class, laid out when its class
         # statement runs (None: it declares none), and whether they list
@@ -2392,7 +2412,6 @@ class ClassLowering:
         self._dataclass_mutable_defaults = {}
         self._dataclass_generated_init = {}
         self._external_method_overrides = None
-        self._external_subclassed = None
         self._external_moved_fields = None
         # (class identity, field) -> whether every subclass keeps the slot.
         self._field_slot_stability: dict[tuple[str, str], bool] = {}
@@ -3021,6 +3040,17 @@ class ClassLowering:
         )
         self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
 
+    def emit_struct_sequence_seal(self, class_value) -> None:
+        """Make a class whose body has the literal ``__pcc_struct_sequence__``
+        marker one whose instances only _structseq.new makes."""
+        seal = self.parent.module.globals.get("py_class_mark_structseq")
+        if seal is None:
+            seal = ir.Function(self.parent.module,
+                ir.FunctionType(ir.VoidType(), [_PTR]),
+                name="py_class_mark_structseq")
+        self.parent.builder.call(seal, [class_value])
+        self.parent._emit_post_call_err_check()
+
     def _emit_class_set_names(self, cd: ClassDef, class_root, abort_flag) -> None:
         """Call ``__set_name__`` of each value the class body bound.
 
@@ -3379,7 +3409,6 @@ class ClassLowering:
                 source_name=cd.source_name,
             )
         metaclass_name = self._resolve_metaclass_name_for_class(cd)
-        calls_metaclass = statement_calls_metaclass(self, cd, metaclass_name)
 
         module = self.parent.module
         g_name = self._class_global_name(cd.name)
@@ -3411,6 +3440,13 @@ class ClassLowering:
             runtime_attributes, cd,
         )
         self._reject_owned_module_bases(cd, runtime_bases)
+        # Such a base brings its metaclass with it, for this class and for
+        # those that derive from it.
+        run_time_metaclass = any(runtime_bases)
+        for base_expr in cd.bases:
+            if _is_ast_node(base_expr, Name) and base_expr.ident in self.classes:
+                run_time_metaclass = run_time_metaclass or self.classes[base_expr.ident].run_time_metaclass
+        calls_metaclass = run_time_metaclass or statement_calls_metaclass(self, cd, metaclass_name)
         if not runtime_bases:
             for base_expr in cd.bases:
                 if not _is_ast_node(base_expr, Name):
@@ -3422,10 +3458,16 @@ class ClassLowering:
                     # own class statement has run; so is this one's.
                     runtime_bases = tuple(False for _ in cd.bases)
                     break
+        # ``type(name, (A, B), {})`` may lay this class out after another one
+        # (pipeline_exports.joins_classes_at_run_time).
+        own_facts = self.parent._own_class_descendant_facts.get(cd.name)
+        joined = own_facts is not None and bool(own_facts.get("joined_at_run_time", False))
+        if joined and not runtime_bases:
+            runtime_bases = tuple(False for _ in cd.bases)
         # Seed field_names with the parents' declared fields.
         # Use an order-preserving set-like approach via dict.fromkeys.
         fields_ordered = {}
-        for base_expr in (() if runtime_bases else cd.bases):
+        for base_expr in (() if runtime_bases or joined else cd.bases):
             if not _is_ast_node(base_expr, Name) or base_expr.ident == "object":
                 continue
             parent_info = self.classes.get(base_expr.ident)
@@ -3447,7 +3489,7 @@ class ClassLowering:
         info = ClassInfo(name=cd.name, global_var=gv, bases_ast=cd.bases)
         info.class_cell_var = cell_gv
         info.runtime_bases = runtime_bases
-        info.dynamic_layout = bool(runtime_bases)
+        info.dynamic_layout = joined or bool(runtime_bases)
         info.runtime_decorators = tuple(runtime_decorators)
         for statement in cd.body:
             if _is_ast_node(statement, Assign):
@@ -3459,6 +3501,7 @@ class ClassLowering:
                         info.struct_sequence = True
         info.metaclass_name = metaclass_name
         info.calls_metaclass = calls_metaclass
+        info.run_time_metaclass = run_time_metaclass
         info.ordinary_metaclass = metaclass_is_ordinary(self, cd, metaclass_name, info.runtime_bases)
         if calls_metaclass:
             info.namespace_names = bound_namespace_names(cd.body)
@@ -3473,7 +3516,7 @@ class ClassLowering:
                 from pcc.frontends.python.pipeline_exports import class_reassignment_fields
 
                 self._reassignment_fields = class_reassignment_fields(self.parent.ast_module.body)
-        if not runtime_bases:
+        if not runtime_bases and not joined:
             for shared_name in self._reassignment_fields.get(cd.name, ()):
                 fields_ordered[shared_name] = True
         info.field_names = list(fields_ordered.keys())
@@ -4390,6 +4433,12 @@ class ClassLowering:
             span, (Name(span, dynamic, "__pcc_dataclass_fields__"),),
             StrLit(span, StrType(name="str"), spec), None,
         ))
+        chosen = _dataclass_params_text(cd, remaining_body)
+        if chosen != _DATACLASS_DEFAULT_PARAMS:
+            new_body.append(Assign(
+                span, (Name(span, dynamic, "__pcc_dataclass_params__"),),
+                StrLit(span, StrType(name="str"), chosen), None,
+            ))
         if types_statement is not None:
             new_body.append(self._dataclass_types(types_statement, user_has_init))
         if not user_has_init:
@@ -4462,8 +4511,6 @@ class ClassLowering:
             "typing.final",
             "valueclass",
             "pcc.valueclass",
-            "set_module",
-            "_set_module",
         )
 
     def _base_expr_matches_name(
@@ -4832,11 +4879,7 @@ class ClassLowering:
             elif self.parent._native_builtin_value_kind_for_expr(dec) in (
                     "pcc.virtual_thread.continuation_factory", "pcc.virtual_thread.transparent_call"):
                 continue
-            elif (
-                _classgen_name_eq(dname, "property")
-                or _classgen_name_eq(dname, "cached_property")
-                or _classgen_name_eq(dname, "functools.cached_property")
-            ):
+            elif _classgen_name_eq(dname, "property"):
                 kind = "property_getter"
             elif _classgen_name_endswith(dname, ".setter"):
                 # ``@<name>.setter`` — Phase-3 follow-up: pair with the
@@ -4861,40 +4904,6 @@ class ClassLowering:
                 # unimplemented abstract method will happily run the
                 # (usually ``raise NotImplementedError``) body — pcc
                 # matches Python's non-strict behaviour here.
-                continue
-            elif _classgen_name_eq(dname, "errstate") or _classgen_name_endswith(
-                dname,
-                ".errstate",
-            ):
-                # Warning/numeric-state decorators are metadata for pcc's
-                # closed-world no-libpython path. They do not alter the native
-                # method's call shape.
-                continue
-            elif (
-                # functools.cache and lru_cache never get here: py_lift
-                # applies them at class creation (method_decorators).
-                (
-                    _classgen_name_endswith(dname, ".cache")
-                    and not _classgen_name_eq(dname, "functools.cache")
-                )
-                or _classgen_name_endswith(dname, ".cached")
-                or (
-                    dname is not None
-                    and "Cache" in str(dname)
-                    and _classgen_name_endswith(dname, ".me")
-                )
-            ):
-                # Memoization decorators preserve the method ABI. pcc can
-                # safely compile the uncached body when the cache wrapper is
-                # not needed for correctness.
-                continue
-            elif _is_ast_node(dec, Call) and (
-                _classgen_name_eq(_simple_decorator_name(dec.func), "TOKEN")
-                or _classgen_name_eq(_simple_decorator_name(dec.func), "lex.TOKEN")
-            ):
-                # PLY regex decorators only annotate token regexes for
-                # runtime reflection. They do not change the method's
-                # call shape, so a compile-time no-op is sufficient.
                 continue
             else:
                 raise NotImplementedError(
@@ -6084,7 +6093,8 @@ class ClassLowering:
             stubbed = parent._strict_stub_user_function_with_cpy_fallback(fn, fd)
             if not stubbed and parent._func_c_abi_export_symbol(fd) is None:
                 parent._instrument_python_activation(
-                    fn, self._class_source_qualname(cd) + "." + _source_name(fd))
+                    fn, self._class_source_qualname(cd) + "." + public_method_name(_source_name(fd)),
+                    captured=function_captures(parent, fd, cd.name))
             if timed and completed:
                 finalize_end = time.monotonic()
                 if detail:
@@ -6976,14 +6986,17 @@ class ClassLowering:
                 raise ClassLoweringError(
                     "native class base 'tuple' is rebound and is not a resolved class"
                 )
-            if (b.ident in ("dict", "list", "set", "frozenset")
+            if (b.ident in ("dict", "list", "set", "frozenset", "property", "staticmethod", "classmethod")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # The builtin joins native C3 like str and tuple; the class is
                 # marked below so that MRO entry answers from the builtin's
-                # native namespace and instances keep their own container.
+                # native namespace and instances keep their own container or
+                # descriptor.
                 # frozenset has no type tag of its own: -6 names its class.
                 container_tag = {"dict": PY_TYPE_DICT, "list": PY_TYPE_LIST, "set": PY_TYPE_SET,
-                                 "frozenset": -6}[b.ident]
+                                 "frozenset": -6, "property": PY_TYPE_PROPERTY,
+                                 "staticmethod": PY_TYPE_STATICMETHOD,
+                                 "classmethod": PY_TYPE_CLASSMETHOD}[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
                     [ir.Constant(_I64, container_tag)],
@@ -7055,6 +7068,12 @@ class ClassLowering:
                     )
                 )
                 continue
+            if (b.ident in _UNSUPPORTED_BUILTIN_BASES
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                raise ClassLoweringError(
+                    "PCC-PY-BUILTIN-BASE-UNIMPLEMENTED: class " + repr(cd.name)
+                    + " subclasses builtin " + repr(b.ident)
+                )
             if base_info is None:
                 # Foreign base class (imported from CPython-backed module
                 # such as ``llvmlite.ir.ModulePass``). We cannot model its
@@ -7184,15 +7203,13 @@ class ClassLowering:
         # read them.  The entry module is ``__main__`` as for ``__name__``.
         # The class keeps a qualified name that differs from its name.
         if "__module__" not in info.class_attr_values:
-            module_name = "__main__"
-            if self.parent._skip_program_main and self.parent.ast_module.name:
-                module_name = self.parent.ast_module.name
             builder.call(
                 runtime["py_class_setattr_raw"],
                 [
                     cls_ptr,
                     self._cname_ptr("__module__"),
-                    self.parent._emit_str_literal(module_name),
+                    self.parent._emit_str_literal(public_module_name(
+                        self.parent, int(cd.span.line) if cd.span is not None else 0)),
                 ],
             )
         if ("__qualname__" not in info.class_attr_values
@@ -7439,15 +7456,8 @@ class ClassLowering:
                     [cls_ptr, self._cname_ptr("__hash__"), none_obj],
                 )
         if info.struct_sequence:
-            seal = self.parent.module.globals.get("py_class_mark_structseq")
-            if seal is None:
-                seal = ir.Function(self.parent.module,
-                    ir.FunctionType(ir.VoidType(), [_PTR]),
-                    name="py_class_mark_structseq")
-            current_class = builder.load(class_body_root,
-                name=self._fresh("structseq.class.current"))
-            builder.call(seal, [current_class])
-            self.parent._emit_post_call_err_check()
+            self.emit_struct_sequence_seal(builder.load(
+                class_body_root, name=self._fresh("structseq.class.current")))
         self._emit_class_set_names(cd, class_body_root, class_abort_flag)
         self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
         self._emit_class_abc_init(cd, info, class_body_root)
@@ -7615,10 +7625,14 @@ class ClassLowering:
                         "py_class_add_method", (class_root, function),
                         suffix_args=(lookup_name_ptr,), argument_order=(0, 2, 1), span=method_def.span,
                     )
-                parent._slot_call_runtime_call(
-                    "py_" + descriptor_kind + "_new", (function,), result_slot=output,
-                    span=method_def.span,
-                )
+                if mname == ANNOTATE_FUNCTION:
+                    # CPython's namespace holds the function itself.
+                    parent._slot_call_copy_source(output, function, span=method_def.span)
+                else:
+                    parent._slot_call_runtime_call(
+                        "py_" + descriptor_kind + "_new", (function,), result_slot=output,
+                        span=method_def.span,
+                    )
                 parent._guard_cpy_value_not_null(builder.load(output))
                 parent._release_slot_call_roots((function,))
                 parent._try_err_block = output_cleanup
@@ -7649,8 +7663,8 @@ class ClassLowering:
 
         This private native representation is not dataclasses.Field metadata.
         dataclasses.fields() reads the names and options that the class
-        publishes as __pcc_dataclass_fields__. __dataclass_fields__ itself is
-        not implemented and raises AttributeError.
+        publishes as __pcc_dataclass_fields__, and so does a read of
+        __dataclass_fields__ (py_dataclass.py).
         """
         parent = self.parent
         previous = parent._current_try_err_block()
@@ -8010,7 +8024,9 @@ class ClassLowering:
         parent = self.parent
         if parent.current_func_def is not None:
             slot = parent.env.get(info.name)
-            if slot is not None:
+            # Another local of that name is not the class, which a module
+            # alias of the class may still name here.
+            if slot is not None and not parent._local_hides_class(info.name):
                 _alloca, ir_ty, declared_ty = slot
                 if _classgen_ir_type_is_pointer(ir_ty):
                     # The Name owner checks lexical boundness and reloads
@@ -8186,6 +8202,8 @@ class ClassLowering:
             display_name = method_def.source_name
             method_name_ptr = self._cname_ptr(display_name)
         captures, sources = self.local_method_captures(cd.name, method_def)
+        qualname = self._class_source_qualname(cd) + "." + display_name
+        captured = function_captures(self.parent, method_def, cd.name)
         runtime_args = tuple(
             a for a in method_def.args if a.name != "" and a.name not in captures
         )
@@ -8200,13 +8218,14 @@ class ClassLowering:
             self.parent._emit_async_native_func_value_adapter(
                 f"{cd.name}_{method_name}_{suffix}",
                 body_adapter,
+                code_descriptor_pointer(self.parent, method_def, qualname, captured),
             )
             if method_def.is_async
             else body_adapter
         )
         return self.parent._emit_rooted_native_callable(
             adapter, runtime_args, self._capture_source_exprs(method_def, sources),
-            method_name_ptr, self._class_source_qualname(cd) + "." + display_name,
+            method_name_ptr, qualname, captured,
             method_def, "method", enclosing_capture_names=sources,
         )
 
@@ -8288,9 +8307,12 @@ class ClassLowering:
         return False
 
     def constructor_may_be_replaced(self, info) -> bool:
-        """Whether a decorator of the class, or an ``__init_subclass__`` hook
-        above it, was given the class and can have stored another
-        ``__init__`` or ``__new__`` (``cls.__init__ = wrapped``)."""
+        """Whether this module assigns an ``__init__`` or ``__new__``
+        (``C.__init__ = f``), or a decorator of the class or an
+        ``__init_subclass__`` hook above it was given the class and can have
+        stored one."""
+        if self.method_name_assigned_in_module("__init__") or self.method_name_assigned_in_module("__new__"):
+            return True
         pending = [info]
         seen = set()
         while pending:
@@ -8405,7 +8427,8 @@ class ClassLowering:
         return self.parent._emit_rooted_native_callable(
             adapter, runtime_args, self._capture_source_exprs(accessor_def, sources),
             self.parent._attr_name_ptr(accessor_name),
-            self._class_source_qualname(cd) + "." + accessor_name, accessor_def, "property",
+            self._class_source_qualname(cd) + "." + accessor_name,
+            function_captures(self.parent, accessor_def, cd.name), accessor_def, "property",
             enclosing_capture_names=sources,
         )
 
@@ -8749,57 +8772,34 @@ class ClassLowering:
                 return True
         return False
 
-    def has_subclass(self, class_name: str) -> bool:
-        """True if any class in the closed world derives from ``class_name``.
-
-        ``self.__class__`` is the receiver's *runtime* class, and a method
-        body is shared with every subclass that inherits it, so folding
-        ``self.__class__(...)`` to the lexically-resolved class builds the
-        wrong type whenever a subclass can reach the body.
-        """
-        info = self.classes.get(class_name)
-        if info is None:
-            return False
-        for other in self.classes.values():
-            if other is info:
-                continue
-            if self._derives_from(other, class_name):
-                return True
-        return False
-
-    def receiver_can_be_subclass(self, class_name: str) -> bool:
-        """True unless an instance hinted as ``class_name`` is exactly of it:
-        this module declares no subclass, and in a program of several modules
-        no other module does."""
-        if self.has_subclass(class_name):
-            return True
-        return self.parent._native_module_exports is not None and self.subclass_possible(class_name)
-
-    def subclass_possible(self, class_name: str) -> bool:
-        """False only if the closed world proves ``class_name`` has no subclass.
-
-        Then a classmethod's ``cls`` can only be the lexical class itself.
-        """
-        info = self.classes.get(class_name)
-        native_exports = self.parent._native_module_exports
-        if info is None or native_exports is None:
-            return True
-        if self._external_subclassed is None:
-            self._external_subclassed = build_export_subclassed_classes(native_exports)
-        known, subclassed = self._external_subclassed
-        owner = info.owning_module or self.parent.ast_module.name
-        key = owner + "." + (info.export_class_name or info.name)
-        if key not in known or key in subclassed:
-            return True
-        facts = self.own_class_facts(info)
-        if facts is not None and facts.get(HAS_DESCENDANT, False):
-            return True
-        return self.has_subclass(class_name)
-
     def method_overridden_by_subclass(
         self, info: ClassInfo, method_name: str
     ) -> bool:
-        """True if a possible runtime subclass overrides ``method_name``.
+        """True if a possible runtime subclass overrides ``method_name``."""
+        return (self.method_overridden_in_program(info, method_name)
+                or self.class_open_at_run_time(info))
+
+    def class_open_at_run_time(self, info: ClassInfo) -> bool:
+        """Whether source the program reads when it runs can subclass
+        ``info`` and override any of its methods (inner_subclasses). Such a
+        class is not known here, so a direct call needs a guard."""
+        native_exports = self.parent._native_module_exports
+        if native_exports is not None:
+            if self._external_method_overrides is None:
+                self._external_method_overrides = build_export_method_overrides(
+                    native_exports
+                )
+            owner = info.owning_module or self.parent.ast_module.name
+            name = info.export_class_name or info.name
+            if "*" in self._external_method_overrides.get(owner + "." + name, ()):
+                return True
+        facts = self.own_class_facts(info)
+        return facts is not None and "*" in facts.get(DESCENDANT_METHODS, ())
+
+    def method_overridden_in_program(
+        self, info: ClassInfo, method_name: str
+    ) -> bool:
+        """True if a subclass the program's modules make overrides ``method_name``.
 
         A type hint identifies a compatible base class, not the receiver's
         exact runtime class.  Direct instance-method dispatch is therefore
@@ -8857,7 +8857,7 @@ class ClassLowering:
         # Resolving an inherited hook can declare an external class or finish
         # its bases. Include that graph before returning a negative result.
         if cache is not None and self._dispatch_descendants is not cache:
-            return self.method_overridden_by_subclass(info, method_name)
+            return self.method_overridden_in_program(info, method_name)
         return False
 
     def method_name_assigned_in_module(self, method_name: str) -> bool:
@@ -8897,9 +8897,7 @@ class ClassLowering:
         if name in info.class_attrs:
             return info.class_attrs[name]
         dict_member = name in self._DICT_SUBCLASS_RUNTIME_METHODS
-        container_member = (name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["list"]
-                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["set"]
-                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["frozenset"])
+        container_member = name in _CONTAINER_RUNTIME_MEMBER_NAMES
         for b in info.bases_ast:
             if _is_ast_node(b, Name):
                 base_info = self.classes.get(b.ident)
@@ -9092,6 +9090,9 @@ class ClassLowering:
             [self_val, name_ptr],
             name=self._fresh(f"self.attr.{attr_name}"),
         )
+        # A statement that ends here, such as ``return self.x`` in a try
+        # block, has no later check.
+        self.parent._emit_attribute_error_if_null(result, attr_name, span)
         self.parent._note_owned_object_value(result)
         return result
 
@@ -9282,6 +9283,7 @@ class ClassLowering:
             "cannot access free variable '__class__' where it is not associated"
             " with a value in enclosing scope",
             span,
+            about="__class__",
         )
         builder.position_at_end(ready)
         if not owned:
@@ -9437,11 +9439,12 @@ class ClassLowering:
         return "dict" in self._class_ancestor_names(info)
 
     def _class_builtin_container_base(self, info) -> Optional[str]:
-        """``"list"``, ``"set"`` or ``"frozenset"`` when ``info`` (transitively)
-        derives from that builtin, else None. A local class of the same name is an ordinary
-        base, not the builtin."""
+        """The builtin list, set, frozenset, property, staticmethod or
+        classmethod by name when ``info`` (transitively) derives from it, else
+        None. A local class of the same name is an ordinary base, not the
+        builtin."""
         for name in self._class_ancestor_names(info):
-            if name in ("list", "set", "frozenset") and name not in self.classes:
+            if name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS and name not in self.classes:
                 return name
         return None
 
@@ -10078,6 +10081,34 @@ def _class_has_valueclass_decorator(cd: ClassDef) -> bool:
             if _is_valueclass_decorator_name(inner):
                 return True
     return False
+
+
+# The parameters of @dataclass that are true when it is called without any.
+# The dataclasses module's _params_of has the same text.
+_DATACLASS_DEFAULT_PARAMS = "init,repr,eq,match_args"
+
+
+def _dataclass_params_text(cd: ClassDef, body) -> str:
+    """The parameters of ``@dataclass`` that are true for ``cd``, for its
+    ``__dataclass_params__``, and ``own_repr`` when ``body`` has a ``__repr__``."""
+    chosen = {}
+    for name in _DATACLASS_DEFAULT_PARAMS.split(","):
+        chosen[name] = True
+    if _class_has_valueclass_decorator(cd):
+        chosen["frozen"] = True
+    for dec in cd.decorators:
+        if _is_call_node(dec) and _is_dataclass_decorator_name(_simple_decorator_name(dec.func)):
+            for name, value in dec.kwargs:
+                if _is_ast_node(value, BoolLit):
+                    chosen[name] = bool(value.value)
+    names = []
+    for name in ("init", "repr", "eq", "order", "unsafe_hash", "frozen", "match_args", "kw_only", "slots", "weakref_slot"):
+        if chosen.get(name, False):
+            names.append(name)
+    for statement in body:
+        if _is_ast_node(statement, FuncDef) and statement.name == "__repr__":
+            names.append("own_repr")
+    return ",".join(names)
 
 
 def _dataclass_options(cd: ClassDef) -> dict:

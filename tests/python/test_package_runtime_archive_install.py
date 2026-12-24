@@ -88,7 +88,7 @@ def _write_synthetic_installed_bundle(root: Path, target_id: str) -> Path:
         objects.append(obj)
     archive.write_bytes(write_archive([(obj.name, obj.read_bytes()) for obj in objects]))
     anchor = "_PyRuntime_InstalledAnchor" if "darwin" in target else "PyRuntime_InstalledAnchor"
-    Path(str(archive) + ".capi_syms").write_text(anchor + "\n", encoding="ascii")
+    Path(str(archive) + ".capi_syms").write_text(anchor + "\n", encoding="ascii", newline="\n")
     provenance.assemble_runtime_archive_manifest(archive, objects, runtime_root=root)
     receipt = provenance.verify_runtime_archive_manifest(archive, runtime_root=root)
     assert owned._manifest_matches_config(receipt, str(root), target, config)

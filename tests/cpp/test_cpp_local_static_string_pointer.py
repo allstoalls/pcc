@@ -47,9 +47,9 @@ def test_local_static_pointer_persists_against_explicit_cpp17(tmp_path, source):
     assert_exact(run_executable(reference), expected)
 
 
-@pytest.mark.parametrize("initializer", ["", "= text", '{ "text" }', "= {}", "={text}", '={{"text"}}', '={"a","b"}'])
-def test_local_static_pointer_does_not_expand_to_other_initializers(initializer):
+@pytest.mark.parametrize("initializer", ['={{"text"}}', '={"a","b"}'])
+def test_invalid_initializers_of_a_static_pointer_are_rejected(initializer):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse('int f(const char* text){static const char* p'
                           + initializer + ';return 0;}')
-    assert error.value.code == "cpp.unsupported.static-initialization-analysis"
+    assert error.value.code in ("cpp.invalid-scalar-initializer", "cpp.too-many-initializers")

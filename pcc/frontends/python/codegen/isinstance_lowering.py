@@ -6,8 +6,8 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, ComplexType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListType, Name, NoneLit, NoneType, SetType, StrType, Subscript, TupleExpr, TupleType
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, BUILTIN_CLASS_KINDS, builtin_call_is_rebound
+from pcc.frontends.python.py_ast import Attr, BinOp, BoolLit, BoolType, ByteArrayType, BytesLit, BytesType, Call, ClassType, ComplexLit, ComplexType, DictType, DynType, Expr, FloatLit, FloatType, IntLit, IntType, ListType, Name, NoneLit, NoneType, SetType, StrLit, StrType, Subscript, TupleExpr, TupleType
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
@@ -60,7 +60,6 @@ _BUILTIN_TYPE_TAGS = {
     "set": PY_TYPE_SET,
     # A frozenset is a set object; the frozen header bit tells them apart.
     "frozenset": PY_TYPE_SET,
-    "FunctionType": PY_TYPE_FUNC,
     "bytes": PY_TYPE_BYTES,
     "bytearray": PY_TYPE_BYTEARRAY,
     "complex": PY_TYPE_COMPLEX,
@@ -95,14 +94,34 @@ def emit_code_type_runtime_isinstance_impl(
     )
 
 
+def _operand_type_is_proven(host, obj_expr: Expr) -> bool:
+    """Whether the operand's static type holds for the object it reads.
+
+    An inferred type is an expectation: a field, an item or a call result can
+    be any object that some other code stored or returned, and a local can be
+    a copy of one. A literal and a machine scalar have no other type. Code
+    without the object runtime has only its static types.
+    """
+    if getattr(host, "_freestanding_module", False) or getattr(host, "_runtime_port_module", False):
+        return True
+    if isinstance(obj_expr, (IntLit, FloatLit, ComplexLit, BoolLit, StrLit, BytesLit, NoneLit)):
+        return True
+    if not isinstance(obj_expr, Name):
+        return False
+    if obj_expr.ident in host.env:
+        return not isinstance(host.env[obj_expr.ident][1], ir.PointerType)
+    binding = host._module_globals.get(obj_expr.ident)
+    return binding is not None and not isinstance(binding[0].value_type, ir.PointerType)
+
+
 def compile_time_isinstance_impl(
     host,
     obj_expr: Expr,
     class_ident: str,
 ) -> Optional[ir.Value]:
     """Resolve ``isinstance(x, BuiltinType)`` at compile time when the
-    operand's static type is known."""
-    if class_ident not in _BUILTIN_TYPE_MATCHERS:
+    operand cannot hold a value of another type."""
+    if class_ident not in _BUILTIN_TYPE_MATCHERS or not _operand_type_is_proven(host, obj_expr):
         return None
     matcher = _BUILTIN_TYPE_MATCHERS[class_ident]
     ty = obj_expr.ty
@@ -548,9 +567,7 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
                     # up another module's pre-existing short-name binding.
                     return class_info.name, None, True
             owner = host._native_module_name_for_object_expr(e.obj)
-            if owner in ("types", "pcc.stdlib.types") and e.name in (
-                "FunctionType", "NoneType", "CodeType",
-            ):
+            if owner in ("types", "pcc.stdlib.types") and e.name in ("NoneType", "CodeType"):
                 return e.name, None, False
             if (
                 owner == "builtins"
@@ -883,13 +900,10 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
             # "b")`` the host compiler unrolls.
             obj_val = current_operand()
             return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
-        if isinstance(class_arg, Name) and class_arg.ident in BUILTIN_CLASS_KINDS:
-            # map, filter, zip, enumerate, reversed and range are runtime
-            # classes with no type tag: test against the class value.
-            obj_val = current_operand()
-            return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
-        current_operand()
-        return ir.Constant(_I1, 0)
+        # Any other name is a value that the tables above do not know: a
+        # builtin class without an entry (map, property, super) among them.
+        obj_val = current_operand()
+        return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
     obj_val = current_operand()
     return host.class_lowering.emit_isinstance(obj_val, cls_ident)
 

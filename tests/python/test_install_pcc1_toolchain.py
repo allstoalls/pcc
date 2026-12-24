@@ -12,6 +12,10 @@ import pytest
 from scripts.install_pcc1_toolchain import activate_initial, checked_copy, digest
 from scripts import install_pcc1_toolchain as installer
 
+# The installer refuses hosts without POSIX directory fsync, flock and process
+# groups: it makes no durability claim on Windows.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 def candidate(tmp_path):
     root = tmp_path / "candidate"
@@ -29,6 +33,7 @@ def candidate(tmp_path):
     return root
 
 
+@POSIX_HOST
 def test_initial_activation_keeps_existing_compiler_even_if_link_is_dangling(tmp_path):
     root = candidate(tmp_path)
     bin_dir = tmp_path / "bin"
@@ -40,6 +45,7 @@ def test_initial_activation_keeps_existing_compiler_even_if_link_is_dangling(tmp
     assert str(entry.readlink()) == "old-toolchain/pcc1"
 
 
+@POSIX_HOST
 def test_changed_candidate_cannot_become_the_stable_compiler(tmp_path):
     root = candidate(tmp_path)
     (root / "bin/pcc1").write_text("changed after qualification")
@@ -48,6 +54,7 @@ def test_changed_candidate_cannot_become_the_stable_compiler(tmp_path):
     assert not (tmp_path / "bin/pcc1").exists()
 
 
+@POSIX_HOST
 def test_unverified_candidate_cannot_become_the_stable_compiler(tmp_path):
     root = candidate(tmp_path)
     p = root / "installation.json"
@@ -58,6 +65,7 @@ def test_unverified_candidate_cannot_become_the_stable_compiler(tmp_path):
         activate_initial(root, tmp_path / "bin")
 
 
+@POSIX_HOST
 def test_initial_entry_resolves_to_verified_candidate(tmp_path):
     root = candidate(tmp_path)
     entry = activate_initial(root, tmp_path / "bin")
@@ -92,6 +100,7 @@ def test_first_install_command_never_builds_over_an_existing_entry(
     assert entry.read_text() == "existing compiler"
 
 
+@POSIX_HOST
 def test_source_build_runs_stage1_under_its_own_memory_budget(tmp_path, monkeypatch):
     from scripts import run_pcc_stage1_build as stage1
 
@@ -145,6 +154,7 @@ def test_copied_runtime_preserves_static_abi_exports(tmp_path):
     assert "@installed_runtime_header = " in output.read_text()
 
 
+@POSIX_HOST
 def test_installed_helper_imports_ignore_caller_checkout_and_keep_app_environment(
     tmp_path,
 ):
@@ -191,6 +201,7 @@ def test_installed_helper_imports_ignore_caller_checkout_and_keep_app_environmen
     ]
 
 
+@POSIX_HOST
 def test_logged_timeout_keeps_output_and_terminates_detached_descendant(tmp_path):
     evidence = tmp_path / "evidence"
     child_pid_file = tmp_path / "child.pid"
@@ -229,6 +240,7 @@ def test_logged_timeout_keeps_output_and_terminates_detached_descendant(tmp_path
                 pass
 
 
+@POSIX_HOST
 def test_logged_command_restores_environment_and_persists_success(tmp_path):
     before = os.environ.copy()
     result = installer.run_logged(
@@ -246,6 +258,7 @@ def test_logged_command_restores_environment_and_persists_success(tmp_path):
     )
 
 
+@POSIX_HOST
 def test_terminating_installer_watcher_cleans_its_detached_child(tmp_path):
     evidence = tmp_path / "evidence"
     child_pid_file = tmp_path / "child.pid"
@@ -634,6 +647,7 @@ def qualify_requests(tmp_path, root, requests):
     return output
 
 
+@POSIX_HOST
 def test_qualified_promotion_and_verified_rollback_preserve_both_versions(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -654,6 +668,7 @@ def test_qualified_promotion_and_verified_rollback_preserve_both_versions(tmp_pa
     assert installer.verify_installation(new)
 
 
+@POSIX_HOST
 def test_verified_baseline_activation_switches_default_and_rolls_back(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -674,6 +689,7 @@ def test_verified_baseline_activation_switches_default_and_rolls_back(tmp_path):
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_verified_baseline_activation_creates_a_missing_default(tmp_path):
     new = managed_candidate(tmp_path, "new")
     bin_dir = tmp_path / "bin"
@@ -682,6 +698,7 @@ def test_verified_baseline_activation_creates_a_missing_default(tmp_path):
     assert (bin_dir / "pcc1").resolve() == new / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_activation_refuses_a_changed_candidate(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -695,6 +712,7 @@ def test_activation_refuses_a_changed_candidate(tmp_path):
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("kind", ["regular", "dangling", "unmanaged"])
 def test_activation_never_replaces_an_unmanaged_command(tmp_path, kind):
     new = managed_candidate(tmp_path, "new")
@@ -716,6 +734,7 @@ def test_activation_never_replaces_an_unmanaged_command(tmp_path, kind):
     assert (entry.readlink() if entry.is_symlink() else entry.read_bytes()) == previous
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("kind", ["regular", "dangling", "unmanaged"])
 def test_promotion_never_replaces_an_unmanaged_command(tmp_path, kind):
     new = managed_candidate(tmp_path, "new")
@@ -740,6 +759,7 @@ def test_promotion_never_replaces_an_unmanaged_command(tmp_path, kind):
     assert (entry.readlink() if entry.is_symlink() else entry.read_bytes()) == previous
 
 
+@POSIX_HOST
 @pytest.mark.parametrize(
     "defect", ["missing-finish", "failed", "missing-node", "source", "compiler", "skip"]
 )
@@ -774,6 +794,7 @@ def test_qualification_rejects_incomplete_failed_or_mismatched_gates(tmp_path, d
     assert not (tmp_path / "qualification.json").exists()
 
 
+@POSIX_HOST
 def test_reviewed_platform_skip_is_explicit_and_release_canary_cannot_skip(tmp_path):
     new = managed_candidate(tmp_path, "new")
     requests = qualification_requests(tmp_path / "gates", new)
@@ -796,6 +817,7 @@ def test_reviewed_platform_skip_is_explicit_and_release_canary_cannot_skip(tmp_p
         qualify_requests(second, new, requests)
 
 
+@POSIX_HOST
 def test_promotion_rechecks_qualification_hashes_and_previous_integrity(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -809,6 +831,7 @@ def test_promotion_rechecks_qualification_hashes_and_previous_integrity(tmp_path
     assert (tmp_path / "bin/pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_rollback_recovers_switch_with_missing_commit_record(tmp_path, monkeypatch):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -835,6 +858,7 @@ def test_rollback_recovers_switch_with_missing_commit_record(tmp_path, monkeypat
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_staging_candidate_never_touches_existing_stable_command(tmp_path, monkeypatch):
     import argparse
 
@@ -869,6 +893,7 @@ def test_staging_candidate_never_touches_existing_stable_command(tmp_path, monke
     assert not (bin_dir / ".pcc1-activation").exists()
 
 
+@POSIX_HOST
 def test_qualification_requires_all_gates_and_never_accepts_a_pass_boolean(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -885,6 +910,7 @@ def test_qualification_requires_all_gates_and_never_accepts_a_pass_boolean(tmp_p
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_rollback_refuses_a_changed_previous_payload(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -902,6 +928,7 @@ def test_rollback_refuses_a_changed_previous_payload(tmp_path):
     assert (bin_dir / "pcc1").resolve() == new / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_promotion_refuses_an_overlapping_activation_lock(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -916,6 +943,7 @@ def test_promotion_refuses_an_overlapping_activation_lock(tmp_path):
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_failed_atomic_switch_keeps_previous_entry_and_recoverable_history(
     tmp_path, monkeypatch
 ):
@@ -941,6 +969,7 @@ def test_failed_atomic_switch_keeps_previous_entry_and_recoverable_history(
     assert result["status"] == "ALREADY_PREVIOUS"
 
 
+@POSIX_HOST
 @pytest.mark.parametrize(
     "filter_source",
     [
@@ -980,6 +1009,7 @@ def test_full_collection_rejects_effective_selection_filters(tmp_path, filter_so
         qualify_requests(tmp_path, new, requests)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize(
     "field",
     [
@@ -1009,6 +1039,7 @@ def test_qualification_requires_effective_selection_fields(tmp_path, field):
         qualify_requests(tmp_path, new, requests)
 
 
+@POSIX_HOST
 def test_qualification_rejects_a_different_actual_pytest_compiler_environment(tmp_path):
     new = managed_candidate(tmp_path, "new")
     requests = qualification_requests(tmp_path / "gates", new)
@@ -1063,6 +1094,7 @@ def test_qualification_rejects_a_different_actual_pytest_compiler_environment(tm
         qualify_requests(tmp_path, new, requests)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("damage", ["corrupt-binary", "missing-binary"])
 def test_rollback_recovers_a_broken_candidate_when_predecessor_is_intact(
     tmp_path, damage
@@ -1086,6 +1118,7 @@ def test_rollback_recovers_a_broken_candidate_when_predecessor_is_intact(
     assert (bin_dir / "pcc1").resolve() == old / "bin/pcc1"
 
 
+@POSIX_HOST
 def test_real_pytest_receipts_flow_through_record_gate_and_qualify_cli(tmp_path):
     root = managed_candidate(tmp_path, "candidate")
     source = root / "source"
@@ -1202,6 +1235,7 @@ def test_real_pytest_receipts_flow_through_record_gate_and_qualify_cli(tmp_path)
     )
 
 
+@POSIX_HOST
 def test_rollback_does_not_replace_an_external_link_selected_after_promotion(tmp_path):
     old = managed_candidate(tmp_path, "old")
     new = managed_candidate(tmp_path, "new")
@@ -1221,6 +1255,7 @@ def test_rollback_does_not_replace_an_external_link_selected_after_promotion(tmp
     assert entry.readlink() == external
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("field", ["lf", "stepwise", "stepwise_skip"])
 @pytest.mark.parametrize("value", [True, 0, "false"])
 def test_full_collection_rejects_cache_selection_and_nonboolean_fields(
@@ -1238,6 +1273,7 @@ def test_full_collection_rejects_cache_selection_and_nonboolean_fields(
         qualify_requests(tmp_path, root, requests)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize(
     "source_kind, selector, field",
     [
@@ -1309,6 +1345,7 @@ def test_real_addopts_cache_selection_cannot_qualify_full_suite(
         qualify_requests(tmp_path, root, requests)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize(
     "field, value",
     [

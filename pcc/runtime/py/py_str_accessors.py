@@ -33,7 +33,9 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_MALLOC_ALLOC,
     PY_FLAG_GC_PINNED,
     PY_FLAG_IMMORTAL,
+    PY_FLAG_STR_APPENDED,
     PY_FLAG_STR_INTERNED,
+    PY_FLAG_STR_OFFSETS,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -60,6 +62,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i8,
     load_i32,
@@ -79,6 +82,7 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
+    wrapping_mul_i64,
 )
 
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -140,6 +144,10 @@ py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
+malloc_usable_size = extern("malloc_usable_size", (c_ptr,), c_int64)
+py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_obj_inplace_op = extern("py_obj_inplace_op", (c_ptr, c_ptr, c_int64), c_ptr)
 pcc_debug_bad_str_concat = extern(
     "pcc_debug_bad_str_concat",
     (c_ptr, c_ptr, c_int64, c_int64),
@@ -408,14 +416,47 @@ def _bytes_eq(a, b, n: int) -> int:
 
 
 def _utf8_codepoint_count(data, byte_len: int) -> int:
-    count: int = 0
-    i: int = 0
-    while i < byte_len:
-        b: int = load_i8(data, i) & 0xFF
-        if (b & 0xC0) != 0x80:
+    """How many characters begin in these bytes."""
+    end: i64 = i64(byte_len)
+    count: i64 = 0
+    at: i64 = 0
+    while at + 8 <= end:
+        count = count + _utf8_word_starts(i64(load_i64(data, at)))
+        at = at + 8
+    while at < end:
+        if (load_i8(data, at) & 0xC0) != 0x80:
             count = count + 1
-        i = i + 1
-    return count
+        at = at + 1
+    return int(count)
+
+
+def _utf8_word_starts(word: i64) -> i64:
+    # A byte 10xxxxxx continues a character. The product adds the eight flags
+    # up in its highest byte.
+    more: i64 = (word >> 7) & ((word >> 6) ^ -1) & 72340172838076673
+    total: i64 = i64(wrapping_mul_i64(more, 72340172838076673))
+    return 8 - (total >> 56)
+
+
+def _utf8_skip(data, start: int, byte_len: int, count: int) -> int:
+    """The byte offset ``count`` characters after the one that begins at
+    ``start``, or byte_len where the text ends first."""
+    end: i64 = i64(byte_len)
+    at: i64 = i64(start)
+    left: i64 = i64(count)
+    while at + 8 <= end:
+        starts: i64 = _utf8_word_starts(i64(load_i64(data, at)))
+        if starts > left:
+            break
+        left = left - starts
+        at = at + 8
+    while at < end:
+        if (load_i8(data, at) & 0xC0) != 0x80:
+            if left == 0:
+                return int(at)
+            left = left - 1
+        at = at + 1
+    return byte_len
 
 
 def _byte_find(hay, hay_len: int, need, need_len: int) -> int:
@@ -496,42 +537,132 @@ def _byte_offset_to_cp_offset(s, byte_off: int) -> int:
     # 405 ms on a 286 KB module), because N finds became O(N^2).  IR text,
     # source text and symbol names are pure ASCII, so this path is the common
     # case for the compiler's own workload.
-    if _str_cp_len(s) == n:
+    cp_len: int = _str_cp_len(s)
+    if cp_len == n:
         return byte_off
-    return _utf8_codepoint_count(ptr_add(s, PYSTROBJECT_DATA_OFFSET), byte_off)
+    if byte_off == n:
+        return cp_len
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    if byte_off <= _OFFSETS_GROUP * 4 or n < _OFFSETS_MIN_BYTES:
+        return _utf8_codepoint_count(data, byte_off)
+    offsets = _str_offsets(s, n, cp_len)
+    if ptr_is_null(offsets) != 0:
+        return _utf8_codepoint_count(data, byte_off)
+    group: int = 0
+    last: int = (cp_len - 1) >> _OFFSETS_SHIFT
+    while group < last:
+        middle: int = (group + last + 1) >> 1
+        if load_i32(offsets, 8 + middle * 4) <= byte_off:
+            group = middle
+        else:
+            last = middle - 1
+    start: int = load_i32(offsets, 8 + group * 4)
+    return (group << _OFFSETS_SHIFT) + _utf8_codepoint_count(ptr_add(data, start), byte_off - start)
+
+
+# A long str that is not ASCII records where every 32nd character begins, so
+# s[i] and the conversions between byte and character positions do not count
+# from the first byte each time. The first position that needs the record
+# makes it, in one block: the character count, then a 32-bit byte offset for
+# each group of 32 characters. Its negated address takes the place of the
+# count in the CP_LEN field, and PY_FLAG_STR_OFFSETS has the deallocator free
+# it. Once published it does not change: another thread may be reading it.
+_OFFSETS_SHIFT = 5
+_OFFSETS_GROUP = 32
+_OFFSETS_MIN_BYTES = 256
+
+
+def _str_known_cp_len(s) -> int:
+    """The character count, or -1 while nobody has counted."""
+    state: int = atomic_load_i64(s, PYSTROBJECT_CP_LEN_OFFSET, "acquire")
+    if state >= -1:
+        return state
+    return load_i64(int_to_ptr(0 - state), 0)
 
 
 def _str_cp_len(s) -> int:
     cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    if cp < 0:
-        cp = _utf8_codepoint_count(ptr_add(s, PYSTROBJECT_DATA_OFFSET), load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET))
+    if cp >= 0:
+        return cp
+    return _str_count_cp(s)
+
+
+def _str_count_cp(s) -> int:
+    cp: int = _str_known_cp_len(s)
+    if cp >= 0:
+        return cp
+    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    cp = _utf8_codepoint_count(ptr_add(s, PYSTROBJECT_DATA_OFFSET), byte_len)
+    if byte_len < _OFFSETS_MIN_BYTES:
         store_i64(s, PYSTROBJECT_CP_LEN_OFFSET, cp)
+    else:
+        # Another thread may have counted and published offsets meanwhile.
+        atomic_cas_i64(s, PYSTROBJECT_CP_LEN_OFFSET, -1, cp, "acq_rel", "acquire")
     return cp
 
 
+def _str_offsets(s, byte_len: int, cp_len: int):
+    """The offsets of a counted str, or null when there cannot be any."""
+    state: int = atomic_load_i64(s, PYSTROBJECT_CP_LEN_OFFSET, "acquire")
+    if state < -1:
+        return int_to_ptr(0 - state)
+    if byte_len > 2147483647:
+        return null()
+    groups: int = (cp_len + _OFFSETS_GROUP - 1) >> _OFFSETS_SHIFT
+    offsets = malloc(8 + groups * 4)
+    if ptr_is_null(offsets) != 0:
+        return null()
+    store_i64(offsets, 0, cp_len)
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    at: int = 0
+    group: int = 0
+    while group < groups:
+        store_i32(offsets, 8 + group * 4, at)
+        at = _utf8_skip(data, at, byte_len, _OFFSETS_GROUP)
+        group = group + 1
+    if (load_i32(s, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        atomic_rmw_i32("or", s, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_STR_OFFSETS, "release")
+    observed: int = atomic_cas_i64(
+        s, PYSTROBJECT_CP_LEN_OFFSET, cp_len, 0 - ptr_to_int(offsets), "acq_rel", "acquire"
+    )
+    if observed == cp_len:
+        return offsets
+    # Another thread was first.
+    free(offsets)
+    if observed < -1:
+        return int_to_ptr(0 - observed)
+    return null()
+
+
+@c_abi_export("py_str_byte_offset")
 def _utf8_byte_offset_for_codepoint(s, cp_idx: int) -> int:
+    """Where character ``cp_idx`` begins; the byte length past the last one."""
     if cp_idx <= 0:
         return 0
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    # Once _str_cp_len has proved an ASCII-only string, codepoint
-    # offsets are byte offsets. The parser/lexer index source text by
-    # position; without this fast path each s[i] rescans from byte 0.
-    cached_cp_len: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    if cached_cp_len == byte_len:
-        if cp_idx >= byte_len:
-            return byte_len
+    cp_len: int = _str_cp_len(s)
+    if cp_idx >= cp_len:
+        return byte_len
+    # Once the count has proved an ASCII-only string, codepoint offsets are
+    # byte offsets. The parser/lexer index source text by position.
+    if cp_len == byte_len:
         return cp_idx
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    seen: int = 0
-    i: int = 0
-    while i < byte_len:
-        b: int = load_i8(data, i) & 0xFF
-        if (b & 0xC0) != 0x80:
-            if seen == cp_idx:
-                return i
-            seen = seen + 1
-        i = i + 1
-    return byte_len
+    left: int = cp_len - cp_idx
+    if left <= _OFFSETS_GROUP:
+        # s[-1], s[:-1] and a look at the end of a text being built.
+        at: int = byte_len
+        while left > 0:
+            at = at - 1
+            if (load_i8(data, at) & 0xC0) != 0x80:
+                left = left - 1
+        return at
+    if cp_idx > _OFFSETS_GROUP and byte_len >= _OFFSETS_MIN_BYTES:
+        offsets = _str_offsets(s, byte_len, cp_len)
+        if ptr_is_null(offsets) == 0:
+            start: int = load_i32(offsets, 8 + (cp_idx >> _OFFSETS_SHIFT) * 4)
+            return _utf8_skip(data, start, byte_len, cp_idx & (_OFFSETS_GROUP - 1))
+    return _utf8_skip(data, 0, byte_len, cp_idx)
 
 
 def _utf8_codepoint_byte_len(s, byte_off: int) -> int:
@@ -635,10 +766,9 @@ def py_str_len(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
     cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    if cp < 0:
-        cp = _utf8_codepoint_count(ptr_add(s, PYSTROBJECT_DATA_OFFSET), load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET))
-        store_i64(s, PYSTROBJECT_CP_LEN_OFFSET, cp)
-    return cp
+    if cp >= 0:
+        return cp
+    return _str_count_cp(s)
 
 
 @c_abi_export("py_str_ord")
@@ -1223,7 +1353,7 @@ def _str_encode_codec(s, codec: int, mode: int):
     # and latin-1 all encode them to exactly those bytes; no character can
     # fail, so the error handler is never consulted. An unknown code point
     # count (-1) is resolved by scanning the bytes.
-    cp_len: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
+    cp_len: int = _str_known_cp_len(s)
     if cp_len == byte_len or (cp_len < 0 and py_str_isascii(s) != 0):
         return py_bytes_new(ptr_add(s, PYSTROBJECT_DATA_OFFSET), byte_len)
     buf = malloc(capacity + 1)
@@ -1324,7 +1454,7 @@ def _str_encode_signed(s, mode: int):
     return result
 
 
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 
 
 @c_abi_export("pcc_linked_module")
@@ -1335,7 +1465,7 @@ def pcc_linked_module(name):
     if ptr_is_null(name) or is_tagged_int(name) or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
         py_raise_owned(py_exc_new(3, cstr("module name must be a string")))
         return null()
-    module = py_compiled_module_import_by_name(ptr_add(name, PYSTROBJECT_DATA_OFFSET))
+    module = py_linked_module_import(ptr_add(name, PYSTROBJECT_DATA_OFFSET))
     if ptr_is_null(module) and py_err_occurred() == 0:
         module = global_load_ptr("py_None")
         py_incref(module)
@@ -1346,7 +1476,7 @@ def _codecs_call(function, value, encoding, errors):
     """``_codecs.<function>(value, encoding, errors)``, for a codec or an
     error handler without native code. NULL without an exception when the
     program holds no such module."""
-    module = py_compiled_module_import_by_name(cstr("_codecs"))
+    module = py_linked_module_import(cstr("_codecs"))
     if ptr_is_null(module):
         return null()
     callee = py_obj_getattr(module, function)
@@ -2816,8 +2946,7 @@ def py_str_upper(s):
                 c = c - 32  # 'a'-'A' = 32
         store_i8(dst, i, c)
         i = i + 1
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, _str_known_cp_len(s))
     return out
 
 
@@ -2839,8 +2968,7 @@ def py_str_lower(s):
                 c = c + 32  # 'a'-'A' = 32
         store_i8(dst, i, c)
         i = i + 1
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, _str_known_cp_len(s))
     return out
 
 
@@ -2867,8 +2995,7 @@ def py_str_capitalize(s):
                     c = c + 32
         store_i8(dst, i, c)
         i = i + 1
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, _str_known_cp_len(s))
     return out
 
 
@@ -2895,8 +3022,7 @@ def py_str_swapcase(s):
                     c = c + 32  # A-Z -> lower
         store_i8(dst, i, c)
         i = i + 1
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, _str_known_cp_len(s))
     return out
 
 
@@ -2934,8 +3060,7 @@ def py_str_title(s):
         store_i8(dst, i, c)
         prev_alpha = is_alpha
         i = i + 1
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, _str_known_cp_len(s))
     return out
 
 
@@ -2985,8 +3110,8 @@ def py_str_concat(a, b):
         pcc_debug_bad_str_concat(a, b, tag_a, tag_b)
         return null()
     total: int = la + lb
-    cp_a: int = load_i64(a, PYSTROBJECT_CP_LEN_OFFSET)
-    cp_b: int = load_i64(b, PYSTROBJECT_CP_LEN_OFFSET)
+    cp_a: int = _str_known_cp_len(a)
+    cp_b: int = _str_known_cp_len(b)
     cp_len: int = -1
     if cp_a >= 0 and cp_b >= 0:
         cp_len = cp_a + cp_b
@@ -3001,6 +3126,167 @@ def py_str_concat(a, b):
     if cp_len >= 0:
         store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
     return out
+
+
+def _str_part_len(part) -> int:
+    """Byte length of an f-string part: 0 for an absent one, -1 unless it is
+    an exact str."""
+    if ptr_is_null(part) != 0:
+        return 0
+    if _type_of(part) != PY_TYPE_STR:
+        return -1
+    return load_i64(part, PYSTROBJECT_BYTE_LEN_OFFSET)
+
+
+def _str_part_chars(count: int, part) -> int:
+    """``count`` and the part's characters, or -1 while either is uncounted."""
+    if count < 0 or ptr_is_null(part) != 0:
+        return count
+    chars: int = _str_known_cp_len(part)
+    if chars < 0:
+        return -1
+    return count + chars
+
+
+def _str_concat_next(joined, part):
+    """Concatenate one more part, giving up ``joined``."""
+    if ptr_is_null(joined) != 0 or ptr_is_null(part) != 0:
+        return joined
+    out = py_str_concat(joined, part)
+    py_decref(joined)
+    return out
+
+
+@c_abi_export("py_str_concat_parts")
+def py_str_concat_parts(a, b, c, d, e, f):
+    la: int = _str_part_len(a)
+    lb: int = _str_part_len(b)
+    lc: int = _str_part_len(c)
+    ld: int = _str_part_len(d)
+    le: int = _str_part_len(e)
+    lf: int = _str_part_len(f)
+    if (la | lb | lc | ld | le | lf) < 0:
+        # A str subclass is among them.
+        joined = _str_concat_next(_str_concat_next(py_str_concat(a, b), c), d)
+        return _str_concat_next(_str_concat_next(joined, e), f)
+    out = _str_alloc(la + lb + lc + ld + le + lf)
+    if ptr_is_null(out) != 0:
+        return null()
+    data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
+    memmove(data, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
+    data = ptr_add(data, la)
+    memmove(data, ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
+    data = ptr_add(data, lb)
+    memmove(data, ptr_add(c, PYSTROBJECT_DATA_OFFSET), lc)
+    chars: int = _str_part_chars(_str_part_chars(_str_part_chars(0, a), b), c)
+    if ptr_is_null(d) == 0:
+        data = ptr_add(data, lc)
+        memmove(data, ptr_add(d, PYSTROBJECT_DATA_OFFSET), ld)
+        chars = _str_part_chars(chars, d)
+        if ptr_is_null(e) == 0:
+            data = ptr_add(data, ld)
+            memmove(data, ptr_add(e, PYSTROBJECT_DATA_OFFSET), le)
+            chars = _str_part_chars(chars, e)
+            if ptr_is_null(f) == 0:
+                memmove(ptr_add(data, le), ptr_add(f, PYSTROBJECT_DATA_OFFSET), lf)
+                chars = _str_part_chars(chars, f)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, chars)
+    return out
+
+
+def _str_append_in_place(left, right, la: int, lb: int, cp_len: int) -> int:
+    """Add right's bytes to ``left`` itself: 1, or 0 when somebody else could
+    see it or the memory has no room for them."""
+    if ptr_eq(left, right) != 0:
+        return 0
+    if (load_i32(left, PYOBJECTHEADER_FLAGS_OFFSET)
+            & (PY_FLAG_IMMORTAL | PY_FLAG_STR_INTERNED | PY_FLAG_GC_PINNED)) != 0:
+        return 0
+    if atomic_load_i64(left, PYOBJECTHEADER_REFCOUNT_OFFSET, "acquire") != 1:
+        return 0
+    if malloc_usable_size(left) <= PYSTROBJECT_DATA_OFFSET + la + lb:
+        return 0
+    data = ptr_add(left, PYSTROBJECT_DATA_OFFSET)
+    memmove(ptr_add(data, la), ptr_add(right, PYSTROBJECT_DATA_OFFSET), lb)
+    store_i8(data, la + lb, 0)
+    store_i64(left, PYSTROBJECT_BYTE_LEN_OFFSET, la + lb)
+    state: int = load_i64(left, PYSTROBJECT_CP_LEN_OFFSET)
+    if state < -1:
+        # The offsets of the shorter text.
+        free(int_to_ptr(0 - state))
+    store_i64(left, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
+    store_i64(left, PYSTROBJECT_HASH_OFFSET, -1)
+    return 1
+
+
+@c_abi_export("py_str_append_local")
+def py_str_append_local(right, slot, mode: int) -> int:
+    """``text = text + right`` for the local variable in ``slot``.
+
+    Bit 0 of ``mode`` says that the variable owns its value and does not only
+    borrow it, bit 1 that the source has ``text += right``. When this returns
+    0 the variable has a reference of its own. It returns -1 with the
+    exception set and the variable unchanged.
+
+    As in CPython, the variable's own str grows in place when that is its only
+    reference. A str that grew once before gets an eighth of room to spare, so
+    building a text piece by piece copies a byte about eight times instead of
+    once for each later piece.
+    """
+    owned: int = mode & 1
+    left = load_ptr(slot, 0)
+    if (ptr_is_null(left) != 0 or ptr_is_null(right) != 0
+            or _type_of(left) != PY_TYPE_STR or _type_of(right) != PY_TYPE_STR):
+        # A str annotation also admits a subclass instance, whose class
+        # decides, and the right operand may be anything.
+        if (mode & 2) != 0:
+            result = py_obj_inplace_op(left, right, 0)
+        else:
+            result = py_obj_add(left, right)
+        if ptr_is_null(result) != 0:
+            return -1
+        return _str_append_publish(slot, owned, result)
+    la: int = load_i64(left, PYSTROBJECT_BYTE_LEN_OFFSET)
+    lb: int = load_i64(right, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if lb == 0:
+        if owned == 0:
+            py_incref(left)
+        return 0
+    if la == 0:
+        py_incref(right)
+        return _str_append_publish(slot, owned, right)
+    cp_len: int = _str_known_cp_len(left)
+    if cp_len >= 0:
+        cp_len = cp_len + _str_cp_len(right)
+    if owned != 0 and _str_append_in_place(left, right, la, lb, cp_len) != 0:
+        return 0
+    total: int = la + lb
+    spare: int = 0
+    if (load_i32(left, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_STR_APPENDED) != 0:
+        spare = total >> 3
+    out = _str_alloc(total + spare)
+    if ptr_is_null(out) != 0:
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(19, cstr("")))  # MemoryError
+        return -1
+    store_i32(out, PYOBJECTHEADER_FLAGS_OFFSET,
+              load_i32(out, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_STR_APPENDED)
+    data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
+    memmove(data, ptr_add(left, PYSTROBJECT_DATA_OFFSET), la)
+    memmove(ptr_add(data, la), ptr_add(right, PYSTROBJECT_DATA_OFFSET), lb)
+    store_i8(data, total, 0)
+    store_i64(out, PYSTROBJECT_BYTE_LEN_OFFSET, total)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
+    return _str_append_publish(slot, owned, out)
+
+
+def _str_append_publish(slot, owned: int, value) -> int:
+    """Move the reference ``value`` into the variable."""
+    if owned != 0:
+        pcc_gc_store_root_take(slot, value)
+    else:
+        store_ptr(slot, 0, value)
+    return 0
 
 
 @c_abi_export("py_str_repeat")
@@ -3025,7 +3311,7 @@ def py_str_repeat(s, n):
     while i < count:
         memmove(ptr_add(dst, i * byte_len), src, byte_len)
         i = i + 1
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
+    cp: int = _str_known_cp_len(s)
     if cp >= 0:
         store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp * count)
     return out
@@ -3940,6 +4226,20 @@ def py_str_maketrans3(x, y, z):
     return _str_maketrans(3, x, y, z)
 
 
+@c_abi_export("py_str_maketrans_member")
+def py_str_maketrans_member(args):
+    """str.maketrans for its bound argument tuple (py_str_member_signature)."""
+    absent = global_load_ptr("py_NotImplemented")
+    y = _member_arg(args, 1)
+    z = _member_arg(args, 2)
+    nargs: int = 3
+    if ptr_eq(y, absent) != 0:
+        nargs = 1
+    elif ptr_eq(z, absent) != 0:
+        nargs = 2
+    return _str_maketrans(nargs, _member_arg(args, 0), y, z)
+
+
 @c_abi_export("py_str_removeprefix")
 def py_str_removeprefix(s, prefix):
     if ptr_is_null(s) != 0:
@@ -4662,6 +4962,7 @@ _STR_MEMBER_STR = 62
 _STR_MEMBER_ITER = 63
 _STR_MEMBER_DUNDER_FORMAT = 64
 _STR_MEMBER_GETNEWARGS = 65
+_STR_MEMBER_MAKETRANS = 66
 
 # Native binder parameter kinds (py_func signature v1).
 _SIG_POSITIONAL = 0
@@ -4777,6 +5078,8 @@ def py_str_loop_next(source, cursor: c_ptr):
 @c_abi_export("py_str_member_name")
 def py_str_member_name(operation: int):
     """The method name of str member ``operation`` (a static C string)."""
+    if operation == _STR_MEMBER_MAKETRANS:
+        return cstr("maketrans")
     if operation >= _STR_MEMBER_ADD:
         return _special_member_name(operation)
     if operation == _STR_MEMBER_UPPER:
@@ -4865,6 +5168,8 @@ def py_str_member_name(operation: int):
 
 
 def _member_formal_count(operation: int) -> int:
+    if operation == _STR_MEMBER_MAKETRANS:
+        return 3
     if operation >= _STR_MEMBER_HASH and operation != _STR_MEMBER_DUNDER_FORMAT:
         return 1
     if operation <= _STR_MEMBER_CASEFOLD or (
@@ -4957,6 +5262,16 @@ def py_str_member_signature(operation: int):
     if ptr_is_null(signature) != 0:
         return null()
     none = global_load_ptr("py_None")
+    if operation == _STR_MEMBER_MAKETRANS:
+        # A staticmethod. NotImplemented stands for an absent argument.
+        absent = global_load_ptr("py_NotImplemented")
+        failed: int = py_member_formal(signature, 0, cstr("x"), _SIG_POSITIONAL_ONLY, null())
+        failed = failed | py_member_formal(signature, 1, cstr("y"), _SIG_POSITIONAL_ONLY, absent)
+        failed = failed | py_member_formal(signature, 2, cstr("z"), _SIG_POSITIONAL_ONLY, absent)
+        if failed != 0:
+            py_decref(signature)
+            return null()
+        return signature
     status: int = py_member_formal(signature, 0, cstr("self"), _SIG_POSITIONAL_ONLY, null())
     if operation >= _STR_MEMBER_ADD and operation < _STR_MEMBER_CONTAINS:
         status = status | py_member_formal(signature, 1, cstr("value"), _SIG_POSITIONAL_ONLY, null())
@@ -5285,6 +5600,32 @@ def _str_member_special(operation: int, text, args):
         # An empty spec is str(self), so a subclass's __str__ answers.
         return py_obj_str(_member_arg(args, 0))
     return py_obj_format_for(text, spec, _member_arg(args, 0))
+
+
+@c_abi_export("py_str_member_takes_receiver")
+def py_str_member_takes_receiver(operation: int) -> int:
+    """1 when str member ``operation`` can be called with the str alone."""
+    if operation >= _STR_MEMBER_UPPER and operation <= _STR_MEMBER_RSPLIT:
+        return 1
+    return 1 if operation >= _STR_MEMBER_SPLITLINES and operation <= _STR_MEMBER_ISTITLE else 0
+
+
+@c_abi_export("py_str_member_receiver_call")
+def py_str_member_receiver_call(operation: int, text, receiver):
+    """py_str_member_call with the default of every other formal, NEW."""
+    if operation == _STR_MEMBER_STRIP:
+        return _str_strip_with_receiver(text, receiver)
+    if operation == _STR_MEMBER_LSTRIP:
+        return py_str_lstrip(text)
+    if operation == _STR_MEMBER_RSTRIP:
+        return py_str_rstrip(text)
+    if operation == _STR_MEMBER_SPLIT:
+        return py_str_split_maxsplit(text, null(), -1)
+    if operation == _STR_MEMBER_RSPLIT:
+        return py_str_rsplit_maxsplit(text, null(), -1)
+    if operation == _STR_MEMBER_SPLITLINES:
+        return py_str_splitlines_keepends(text, 0)
+    return py_str_member_call(operation, text, null())
 
 
 @c_abi_export("py_str_member_call")

@@ -40,11 +40,12 @@ def test_annotated_builtin_buffers_keep_semantic_types_for_isinstance():
     ir_text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
     bytes_body = ir_text.split("define external i1 @user_annotated_check_bytes", 1)[1]
     bytes_body = bytes_body.split("\n}", 1)[0]
-    # The annotation proves the type: the check folds to the constant True,
-    # with no run-time isinstance call.
-    assert re.search(r"(?:zext i1 1 to i32|icmp ne i1 1, 0)", bytes_body), bytes_body
-    assert not re.search(r"(?:zext i1 0 to i32|icmp ne i1 0, 0)", bytes_body), bytes_body
-    assert "isinstance" not in bytes_body
+    # The annotation names the type to compare the object's tag with. The
+    # body may store another object in the name, so the tag is still read; a
+    # bytes object needs no call of the general isinstance().
+    asked = re.search(r"%(obj\.type_tag\.\S+) = call i64 \(ptr\) @py_obj_type_tag\(", bytes_body)
+    assert asked, bytes_body
+    assert f"icmp eq i64 %{asked.group(1)}, 17" in bytes_body
 
 
 def test_dynamic_isinstance_second_arg_dispatches_to_runtime(tmp_path):

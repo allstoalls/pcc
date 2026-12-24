@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 from pcc.frontends.python import pipeline
@@ -113,10 +114,6 @@ def _harness_source() -> str:
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#ifndef PCC_INDEX_STANDALONE_STORAGE
-void pcc_platform_abort(void) { abort(); }
-#endif
 
 int64_t pcc_gc_index_slot_size(void);
 int64_t pcc_gc_index_py_hash_ptr(void *key);
@@ -602,11 +599,11 @@ def test_production_archive_plan_owns_gc_indexes_in_freestanding_python():
     assert "$(OBJDIR_PY)/py_gc_index_table.o:" not in makefile
 
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

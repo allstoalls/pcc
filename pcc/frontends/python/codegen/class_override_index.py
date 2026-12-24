@@ -6,7 +6,10 @@ from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import Assign, ClassDef, FuncDef, Name, TupleExpr
 
 
-def _export_class_graph(native_exports):
+def export_class_index(native_exports):
+    """``(records, owners, aliases, names)`` of the exported classes: identity
+    -> export record and -> module; module -> visible name -> identity; and
+    name -> every identity so named."""
     records = {}
     aliases = {}
     names = {}
@@ -26,7 +29,11 @@ def _export_class_graph(native_exports):
                 candidates = names.setdefault(name, set())
                 candidates.add(key)
         aliases[module_name] = module_aliases
+    return records, owners, aliases, names
 
+
+def export_class_parents(records, owners, aliases, names):
+    """Identity -> the identities of the bases a class statement may name."""
     parents = {}
     for key, info in records.items():
         owner = owners[key]
@@ -53,7 +60,12 @@ def _export_class_graph(native_exports):
                 if separator:
                     bases.update(names.get(export_name, ()))
         parents[key] = bases
-    return records, parents
+    return parents
+
+
+def _export_class_graph(native_exports):
+    records, owners, aliases, names = export_class_index(native_exports)
+    return records, export_class_parents(records, owners, aliases, names)
 
 
 def build_export_attribute_interceptors(native_exports):
@@ -96,23 +108,10 @@ def _attribute_interceptors_for_graph(records, parents, hook):
             continue
         compatible.add(key)
         pending.extend(parents.get(key, ()))
-    return compatible
-
-
-def build_export_subclassed_classes(native_exports):
-    """Class identities in the export graph, and those that have a subclass.
-
-    A class missing from the first set is unknown to the closed world, so
-    nothing proves that it has no subclass.
-    """
-    records, parents = _export_class_graph(native_exports)
-    subclassed = set()
-    for key in records:
-        subclassed.update(parents[key])
     for key, info in records.items():
-        if info.get(HAS_DESCENDANT, False):
-            subclassed.add(key)
-    return set(records), subclassed
+        if hook in info.get(INNER_SUBCLASS_NAMES, ()):
+            compatible.add(key)
+    return compatible
 
 
 def build_export_moved_fields(native_exports):
@@ -140,8 +139,12 @@ def build_export_moved_fields(native_exports):
 
 DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
 DESCENDANT_METHODS = "descendant_methods"
-HAS_DESCENDANT = "has_descendant"
+ASSIGNED_METHODS = "assigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
+BASE_MODULES = "base_modules"
+# What the subclasses that no module exports bind and move (inner_subclasses).
+INNER_SUBCLASS_NAMES = "inner_subclass_names"
+INNER_MOVED_FIELDS = "inner_moved_fields"
 
 
 def value_binding_names(stmt):
@@ -192,6 +195,11 @@ def _moved_fields_for_graph(records, parents):
         fields = tuple(info.get("field_names", ()))
         if not fields:
             continue
+        inner = info.get(INNER_MOVED_FIELDS, ())
+        if inner:
+            hidden = [name for name in fields if "*" in inner or name in inner]
+            if hidden:
+                moved.setdefault(key, set()).update(hidden)
         pending = list(children.get(key, ()))
         seen = {key}
         while pending:
@@ -220,17 +228,15 @@ def annotate_descendant_class_facts(native_exports):
     """Record descendant facts on every class export of a complete table.
 
     Per-module compiles read a view holding the module's dependencies, not
-    the modules that subclass its classes. A method override, a moved field
-    slot or the mere existence of a subclass defined downstream must still
-    reach the base class's own module. Each class record (including re-export
-    copies) carries the facts computed here; the readers above add them.
+    the modules that subclass its classes. A method override or a moved field
+    slot defined downstream must still reach the base class's own module. Each
+    class record (including re-export copies) carries the facts computed here;
+    the readers above add them. It also names the modules of its bases, so
+    that a view holding the class holds the exports of those modules too.
     """
     records, parents = _export_class_graph(native_exports)
     moved = _moved_fields_for_graph(records, parents)
     overrides = _method_overrides_for_graph(records, parents)
-    subclassed = set()
-    for key in records:
-        subclassed.update(parents[key])
     for module_name, exports in native_exports.items():
         for export_name, info in exports.items():
             if not isinstance(info, dict) or info.get("kind") != "class":
@@ -239,7 +245,9 @@ def annotate_descendant_class_facts(native_exports):
             key = owner + "." + info.get("class_name", export_name)
             info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved.get(key, ())))
             info[DESCENDANT_METHODS] = tuple(sorted(overrides.get(key, ())))
-            info[HAS_DESCENDANT] = key in subclassed
+            info[BASE_MODULES] = tuple(sorted({
+                str(records[base].get("owning_module") or owner) for base in parents.get(key, ())
+            } - {owner}))
 
 
 def own_class_descendant_facts(module_exports):
@@ -271,6 +279,10 @@ def _method_overrides_for_graph(records, parents):
     can stand ahead of that ancestor in the subclass's MRO:
     ``class Rep(Base, MutableSequence)`` takes ``__len__`` from ``Base``, and
     ``MutableSequence.append`` must not call ``Sized.__len__`` directly.
+
+    An attribute of an instance hides a method too: ``self.close = f`` in any
+    class of the receiver's family, or an assignment elsewhere in the program
+    (ASSIGNED_METHODS).
     """
     defined = {}
     lineages = {}
@@ -320,6 +332,21 @@ def _method_overrides_for_graph(records, parents):
             if records[member].get("runtime_layout", False):
                 run_time_based.update(resolved_names(key))
                 break
+    methods = {}
+    fields = {}
+    for key, info in records.items():
+        methods[key] = {method["name"] for method in info.get("methods", ())
+                        if method.get("kind") != "property_getter"}
+        fields[key] = set(info.get("field_names", ()))
+    for key, lineage in lineages.items():
+        hidden = set()
+        for member in lineage:
+            hidden.update(records[member].get(ASSIGNED_METHODS, ()))
+            for owner in lineage:
+                hidden.update(fields[owner] & methods[member])
+        if hidden:
+            for member in lineage:
+                overrides.setdefault(member, set()).update(hidden)
     if run_time_based:
         for key in records:
             shadowed = run_time_based & resolved_names(key)
@@ -329,4 +356,8 @@ def _method_overrides_for_graph(records, parents):
     # inheritance graph, without declaring the hook in its own method table.
     for key in _attribute_interceptors_for_graph(records, parents, "__getattribute__"):
         overrides.setdefault(key, set()).add("__getattribute__")
+    for key, info in records.items():
+        inner = info.get(INNER_SUBCLASS_NAMES, ())
+        if inner:
+            overrides.setdefault(key, set()).update(inner)
     return overrides

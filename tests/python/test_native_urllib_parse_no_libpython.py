@@ -237,7 +237,13 @@ def test_urljoin_owned_source_nfkc_delimiter_table():
         if any(delimiter in unicodedata.normalize("NFKC", chr(codepoint))
                for delimiter in "/?#@:")
     )
-    assert provider._URL_NFKC_DELIMITERS == expected
+    rejected = []
+    for codepoint in range(128, 0x110000):
+        try:
+            provider._checknetloc("a" + chr(codepoint) + "b")
+        except ValueError:
+            rejected.append(chr(codepoint))
+    assert "".join(rejected) == expected
 
 
 def test_urlparse_parse_result_attrs_no_libpython(tmp_path):

@@ -20,9 +20,12 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _statically_bindable_call
+from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_FUNC
-from pcc.frontends.python.codegen.generator_lowering import emit_generator_may_park_child, funcdef_has_source_yield
+from pcc.frontends.python.codegen.generator_lowering import (
+    emit_generator_may_park_child, funcdef_has_source_yield, function_qualname,
+)
 
 
 def _method_param_ir_type(host, method_fn, index: int, label: str) -> ir.Type:
@@ -185,6 +188,12 @@ def _method_pinned_arg_cleanup(provenance):
         if managed:
             cleanup.append((value, owned))
     return tuple(cleanup)
+
+
+def _method_code(host, info, ast_fd):
+    """The code descriptor of the method ``ast_fd`` of ``info``."""
+    return code_descriptor_pointer(
+        host, ast_fd, function_qualname(host, ast_fd, info), function_captures(host, ast_fd, info.name))
 
 
 def _method_strip_captures(host, class_name, ast_fd):
@@ -725,6 +734,7 @@ class MethodCallLoweringMixin:
                 f"{info.name}.{method_name}",
                 adapter,
                 args_tuple,
+                _method_code(self, info, ast_fd),
             )
         label = f"method {info.name}.{method_name}"
         receiver_provenance = _method_managed_receiver_provenance(self, self_val)
@@ -1149,6 +1159,7 @@ class MethodCallLoweringMixin:
                 f"{info.name}.{method_name}",
                 adapter,
                 args_tuple,
+                _method_code(self, info, ast_fd),
             )
         label = f"method {info.name}.{method_name}"
         arg_provenance = [

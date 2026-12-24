@@ -5,6 +5,9 @@ import re
 import subprocess
 import textwrap
 from pathlib import Path
+
+import pytest
+
 from tests.owned_c_execution import run_c_build
 
 
@@ -241,6 +244,7 @@ def _assert_all_backends(executable: Path) -> None:
         assert result.stdout == "pointer-provenance:ok\n"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))  # The probe maps guard pages with mmap.
 def test_pointer_provenance_pcc_python_runtime_gc0_through_gc4(
     tmp_path: Path, pcc_runtime_archive: Path
 ):

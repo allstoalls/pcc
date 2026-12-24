@@ -23,6 +23,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
@@ -100,6 +101,7 @@ py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_dict_namespace_member = extern("py_dict_namespace_member", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -132,11 +134,13 @@ pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int32)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_floordiv = extern("py_int_floordiv", (c_ptr, c_ptr), c_ptr)
 py_int_mod = extern("py_int_mod", (c_ptr, c_ptr), c_ptr)
+py_int_divmod_slots = extern("py_int_divmod_slots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_neg = extern("py_int_neg", (c_ptr,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_sub = extern("py_int_sub", (c_ptr, c_ptr), c_ptr)
@@ -257,7 +261,7 @@ def _instance_class(obj):
 
 
 def _special_call(obj, name, arg, nargs: int, handled):
-    """``type(obj).name(obj, *args)`` for a class instance: a NEW result.
+    """``type(obj).name(obj, *args)`` for a class or its instance: a NEW result.
 
     The owning special dispatch reads every MRO owner's namespace before its
     native method table, so a member a class keeps only in its namespace (a
@@ -266,7 +270,7 @@ def _special_call(obj, name, arg, nargs: int, handled):
     member's failure is NULL with handled=1.
     """
     store_i64(handled, 0, 0)
-    if _is_user_instance(obj) == 0:
+    if _is_user_instance(obj) == 0 and _type_of(obj) != PY_TYPE_CLASS:
         if is_tagged_int(obj) == 0 and pcc_capi_is_cext_type_tag(_type_of(obj)) != 0:
             return _special_call_extension(obj, name, arg, nargs, handled)
         return null()
@@ -733,6 +737,26 @@ def py_user_bool_dispatch(obj, handled) -> int:
     return load_i64(scalar, 0)
 
 
+def _int_subclass_value(obj):
+    """The int that an instance of an int subclass holds, borrowed, or NULL."""
+    payload = py_number_payload(obj)
+    if ptr_is_null(payload) == 0 and _type_of(payload) == PY_TYPE_INT:
+        return payload
+    return null()
+
+
+def _index_call(obj, handled):
+    """What PyNumber_Index takes from ``obj``, NEW: the number of an int
+    subclass, whose own ``__index__`` does not run, else the result of
+    ``type(obj).__index__``. ``handled`` holds 0 when there is no such method."""
+    held = _int_subclass_value(obj)
+    if ptr_is_null(held) == 0:
+        py_incref(held)
+        store_i64(handled, 0, 1)
+        return held
+    return _special_call(obj, cstr("__index__"), null(), 0, handled)
+
+
 @c_abi_export("py_obj_index")
 def py_obj_index(obj):
     """Return a new Python int via __index__, without a machine-width lane."""
@@ -751,7 +775,7 @@ def py_obj_index(obj):
         # The owned C-API number implementation owns extension nb_index slots.
         return PyNumber_Index(obj)
     handled = stack_alloc(8)
-    result = _special_call(obj, cstr("__index__"), null(), 0, handled)
+    result = _index_call(obj, handled)
     if load_i64(handled, 0) == 0:
         return py_raise_type_named_error(cstr("'"), obj, cstr("' object cannot be interpreted as an integer"))
     if ptr_is_null(result) != 0:
@@ -785,7 +809,7 @@ def py_obj_index_i64(obj) -> int:
             return 1
         return 0
     handled = stack_alloc(8)
-    result = _special_call(obj, cstr("__index__"), null(), 0, handled)
+    result = _index_call(obj, handled)
     if load_i64(handled, 0) == 0:
         py_raise_type_named_error(cstr("'"), obj, cstr("' object cannot be interpreted as an integer"))
         return 0
@@ -896,7 +920,7 @@ def py_index_i64_checked(obj) -> int:
         return 0
     if tag != PY_TYPE_INT:
         handled = stack_alloc(8)
-        value = _special_call(obj, cstr("__index__"), null(), 0, handled)
+        value = _index_call(obj, handled)
         if load_i64(handled, 0) == 0:
             py_raise_type_named_error(cstr("'"), obj, cstr("' object cannot be interpreted as an integer"))
             return 0
@@ -944,7 +968,7 @@ def py_slice_index_i64(obj, default: int) -> int:
             return 1
         return 0
     handled = stack_alloc(8)
-    result = _special_call(obj, cstr("__index__"), null(), 0, handled)
+    result = _index_call(obj, handled)
     if load_i64(handled, 0) == 0:
         py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or have an __index__ method")))
         return 0
@@ -1222,7 +1246,7 @@ def _py_obj_unary(value, op: int):
         result = pcc_capi_cext_unary_number(value, offset)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-    if _is_user_instance(value) != 0:
+    if _has_class_operators(tag) != 0:
         name = cstr("__invert__")
         if op == 45:
             name = cstr("__neg__")
@@ -1269,6 +1293,14 @@ def py_user_binop_dispatch(a, b, name, rname, type_err_msg):
     return py_raise_binary_type_error(type_err_msg, a, b)
 
 
+def _has_class_operators(tag: int) -> int:
+    """Whether a class may define the operators of an object with this tag: an
+    instance, or a class, for which its metaclass defines them."""
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_floordiv")
 def py_obj_floordiv(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
@@ -1293,12 +1325,7 @@ def py_obj_floordiv(a, b):
         return py_float_from_f64(load_f64(quotient, 0))
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 11)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1353,13 +1380,11 @@ def _divmod_numeric(a, b, at: int, bt: int) -> c_ptr:
         if is_zero == 0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
-        q = py_int_floordiv(a, b)
-        if ptr_is_null(q) != 0:
-            return _protocol_require_result(null(), cstr("divmod"), cstr("integer quotient allocation failed"))
-        r = py_int_mod(a, b)
-        if ptr_is_null(r) != 0:
-            py_decref(q)
-            return _protocol_require_result(null(), cstr("divmod"), cstr("integer remainder allocation failed"))
+        pair = stack_alloc(16)
+        if py_int_divmod_slots(a, b, pair) != 0:
+            return _protocol_require_result(null(), cstr("divmod"), cstr("integer divmod allocation failed"))
+        q = load_ptr(pair, 0)
+        r = load_ptr(pair, 8)
     else:
         av: float = py_float_to_f64(a)
         bv: float = py_float_to_f64(b)
@@ -1573,7 +1598,7 @@ def _sequence_inplace(a, b, op_code: int, handled):
     The right operand's reflected method runs first, as binary_op1 tries it
     before PyNumber_InPlaceAdd/Multiply reach sq_inplace_concat/repeat.
     """
-    if _is_user_instance(b) != 0:
+    if _has_class_operators(_type_of(b)) != 0:
         reflected = cstr("__radd__") if op_code == 0 else cstr("__rmul__")
         selected = stack_alloc(8)
         result = py_user_special_dispatch(b, reflected, a, null(), 1, 7, null(), selected)
@@ -1658,7 +1683,7 @@ def py_obj_inplace_op(a, b, op_code: int):
             if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
                 return result
             py_decref(result)
-        elif _is_user_instance(a) != 0:
+        elif _has_class_operators(at) != 0:
             selected = stack_alloc(8)
             result = py_user_special_dispatch(a, _inplace_dunder(op_code), b, null(), 1, 7, null(), selected)
             if load_i64(selected, 0) != 0:
@@ -1733,6 +1758,10 @@ def py_dict_subclass_getattr(obj, name):
     member = py_dict_namespace_member(name)
     if ptr_is_null(member) != 0:
         return null()
+    if _type_of(member) == PY_TYPE_CLASSMETHOD:
+        # fromkeys binds the class.
+        py_decref(member)
+        return py_class_getattr(_instance_class(obj), name)
     bound = py_instance_bind_method(member, obj, name)
     py_decref(member)
     return bound
@@ -2245,6 +2274,10 @@ def _index_slot_dispatch(slots, tokens) -> int:
         # The input owns an independent address lease through the raw C-API
         # call; the NEW result's first operation is publication in its root.
         store_ptr(result_slot, 0, PyNumber_Index(load_ptr(receiver_slot, 0)))
+    elif ptr_is_null(_int_subclass_value(receiver)) == 0:
+        held = _int_subclass_value(receiver)
+        py_incref(held)
+        store_ptr(result_slot, 0, held)
     else:
         handled = stack_alloc(8)
         store_i64(handled, 0, 0)

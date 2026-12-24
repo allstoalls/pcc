@@ -44,6 +44,7 @@ from pcc.unsafe import (
     unsigned_div_i64,
     unsigned_greater_i64,
     unsigned_rem_i64,
+    volatile_store_i64,
     wrapping_mul_i64,
 )
 
@@ -1671,8 +1672,14 @@ def _td_scale(a, exponent: i64, subnormal_errno: bool, negative: i64) -> float:
     store_f64(shifted, 8, factor * load_f64(a, 8))
     store_f64(shifted, 16, factor * load_f64(a, 16))
     _td_add(shifted, shifted, sign, 0.0, 0.0)
+    grid: float = _td_round(shifted)
     # A zero result keeps the sign: -1 + 1 is +0.
-    result: float = pcc_copysign(_scale_binary64(_td_round(shifted) - sign, -1022, False), sign)
+    result: float = pcc_copysign(_scale_binary64(grid - sign, -1022, False), sign)
+    if (load_f64(shifted, 0) - grid) + load_f64(shifted, 8) + load_f64(shifted, 16) != 0.0:
+        # The scaling back is exact, so the inexact subnormal needs its
+        # underflow raised. Make the arithmetic result observable: otherwise
+        # ordinary dead-code elimination can discard the floating exception.
+        volatile_store_i64(stack_alloc(8), 0, f64_bits(_math_underflow_value(negative)))
     if result == 0.0 or (subnormal_errno and _absolute(result) < 2.2250738585072014e-308):
         pcc_errno_set(34)
     return result
@@ -2957,16 +2964,21 @@ def pcc_expm1(value: float) -> float:
         # 2**n * y - 1 with the subtraction exact; near -1 the low part's
         # own rounding, below 2**-100, joins the bound.
         k: i64 = _exp_fast(result, value, 0.0)
-        factor: float = _power_of_two(k >> 6)
-        scaled: float = factor * load_f64(result, 0)
-        z_high: float = scaled - 1.0
-        rounded: float = _round_test(
-            z_high,
-            _two_sum_error(scaled, -1.0) + factor * load_f64(result, 8),
-            scaled * 1.0842021724855044e-19 + _absolute(z_high) * 7.888609052210118e-31,
-        )
-        if rounded == rounded:
-            return rounded
+        n: i64 = k >> 6
+        # The fast scaling constant must be representable as a finite normal.
+        # At n == 1024, _power_of_two would fabricate infinity and TwoSum
+        # would raise FE_INVALID before the accurate finite result is computed.
+        if n >= -1022 and n <= 1023:
+            factor: float = _power_of_two(n)
+            scaled: float = factor * load_f64(result, 0)
+            z_high: float = scaled - 1.0
+            rounded: float = _round_test(
+                z_high,
+                _two_sum_error(scaled, -1.0) + factor * load_f64(result, 8),
+                scaled * 1.0842021724855044e-19 + _absolute(z_high) * 7.888609052210118e-31,
+            )
+            if rounded == rounded:
+                return rounded
 
     _td_store(result, value, 0.0, 0.0)
     if magnitude < 0.36:
@@ -3765,9 +3777,7 @@ def pcc_atan2(y_value: float, x_value: float) -> float:
             if x_negative != 0:
                 _td_minus(arc, 3.141592653589793, 1.2246467991473532e-16, -2.9947698097183397e-33)
             rounded = _td_round(arc)
-    if y_negative != 0:
-        return 0.0 - rounded
-    return rounded
+    return pcc_copysign(rounded, y_value)
 
 
 @c_abi_export("fmod")
@@ -3822,8 +3832,7 @@ def _pow_exact(base: float, exponent: float, negative: i64) -> float:
     # precision of exp(y log x) can round. With x = m * 2**e, m odd, and
     # y = Y / 2**k, Y odd, x**y is rational only if m is a perfect 2**k-th
     # power and 2**k divides e; it is then a dyadic rational, which a
-    # negative Y rules out unless m is one, and then x**y is a power of two
-    # that the general path rounds exactly.
+    # negative Y rules out unless m is one, and then x**y is a power of two.
     bits: i64 = f64_bits(base)
     biased: i64 = logical_shift_right_i64(bits, 52) & 2047
     mantissa: i64 = bits & 4503599627370495
@@ -3845,7 +3854,17 @@ def _pow_exact(base: float, exponent: float, negative: i64) -> float:
         mantissa = root
         binary = binary >> 1
         power = power * 2.0
-    if power < 0.0 or mantissa == 1:
+    if mantissa == 1:
+        # A power of two: x**y = 2**(binary * power).
+        doublings: float = i64_to_float(binary) * power
+        if doublings > 1100.0:
+            return _math_overflow(negative)
+        if doublings < -1100.0:
+            return _math_underflow(negative)
+        one = stack_alloc(24)
+        _td_store(one, 1.0, 0.0, 0.0)
+        return _td_scale(one, float_to_i64(doublings), True, negative)
+    if power < 0.0:
         return _not_a_number()
     count: i64 = float_to_i64(power)
     product: i64 = 1
@@ -5769,6 +5788,29 @@ def pcc_acoshf(value: float) -> float:
     # acosh on binary32 values fits in the normal binary32 range. Domain
     # and signaling-NaN handling are owned by the binary64 kernel.
     return f32_narrow(pcc_acosh(f32_widen(value)))
+
+
+@c_abi_typed_export("sinf", "f32", ("f32",))
+def pcc_sinf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # The result is between x and the midpoint toward zero, as in asinhf.
+        return f32_narrow(wide - wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_sin(wide))
+
+
+@c_abi_typed_export("cosf", "f32", ("f32",))
+def pcc_cosf(value: float) -> float:
+    return f32_narrow(pcc_cos(f32_widen(value)))
+
+
+@c_abi_typed_export("tanf", "f32", ("f32",))
+def pcc_tanf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # The result is between x and the midpoint away from zero, as in asinf.
+        return f32_narrow(wide + wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_tan(wide))
 
 
 @c_abi_typed_export("rintf", "f32", ("f32",))

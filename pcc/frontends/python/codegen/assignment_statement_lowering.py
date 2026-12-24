@@ -58,6 +58,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import _names_read_in_lambdas
 from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local
+from pcc.frontends.python.codegen.str_append_lowering import emit_local_str_append
 from pcc.frontends.python.py_ast import assignment_storage_annotation, augmented_scalar_changes_type
 
 _I1 = ir.IntType(1)
@@ -956,6 +957,9 @@ class AssignmentStatementLoweringMixin:
                 self._store_unpack_target(target, sent, DynType(name="dyn"), True)
                 return
 
+        if emit_local_str_append(self, stmt):
+            return
+
         # Tuple-unpacking assignment: ``a, b = x, y`` where the RHS is a
         # matching TupleExpr literal. Lower to a sequence of plain
         # assignments; Python semantics require that the whole RHS be
@@ -1060,6 +1064,11 @@ class AssignmentStatementLoweringMixin:
             # Another binding (a second branch, an import, a handler's
             # fallback) can hold a different value when a later read runs,
             # so the name stays an ordinary variable.
+            builtin_alias_kind = None
+        if (builtin_alias_kind is not None and builtin_alias_kind.startswith("builtins.")
+                and self.current_func_def is not None and target.ident not in self._current_global_names):
+            # The aliases are the module's: another function that reads its
+            # global of this name would get the class as well.
             builtin_alias_kind = None
         if builtin_alias_kind is not None:
             self._register_native_builtin_value_alias(
@@ -2669,7 +2678,8 @@ class AssignmentStatementLoweringMixin:
                 self._release_operands(owned)
                 return
 
-            if isinstance(target.obj, Name) and target.obj.ident == "self":
+            if isinstance(target.obj, Name) and (
+                    target.obj.ident == "self" or self._shared_module_variable(target) is not None):
                 cur = self._emit_attr(target)
                 cur_obj = self._note_scalar_box(cur, marshal.marshal_to_object(
                     self.builder,

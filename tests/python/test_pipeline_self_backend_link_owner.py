@@ -428,6 +428,7 @@ def test_linux_pcc_link_route_uses_owned_elf_driver_and_internal_assembly(
     assert calls[0]["output"] == str(output)
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_direct_route_without_a_worker_retains_each_serial_ir_module(monkeypatch, tmp_path):
     from pcc.backend.self_backend_parse import parse_self_backend_target_triple
 
@@ -458,6 +459,7 @@ def test_direct_route_without_a_worker_retains_each_serial_ir_module(monkeypatch
     assert len(linked) == 2 and linked[0] == linked[1]
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_parallel_codegen_container_does_not_retain_prepass_ir(monkeypatch, tmp_path):
     """IR lifetime only; runtime admission, codegen and final linking are mocked."""
     import weakref

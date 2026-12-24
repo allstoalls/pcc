@@ -333,6 +333,8 @@ def _mixed_text_inputs():
     return main, helper
 
 
+# The final link checks its imports against the libSystem of the host.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_macho_text_links_identically_without_individual_records(monkeypatch):
     main, helper = _mixed_text_inputs()
     expected = link_executable([_macho(main), _macho(helper)])

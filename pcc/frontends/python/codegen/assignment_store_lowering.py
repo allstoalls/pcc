@@ -24,6 +24,7 @@ from pcc.frontends.python.py_ast import (
     Type,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_LISTS, SYS_ASSIGNABLE_STREAMS
 from pcc.frontends.python.codegen.local_bound_lowering import (
     is_preplanned_owned_local,
     mark_local_bound,
@@ -706,16 +707,19 @@ class AssignmentStoreLoweringMixin:
     ) -> None:
         """Runtime attribute store given a pre-computed value."""
         if isinstance(target.obj, Name):
-            native_module = getattr(self, "_native_module_aliases", {}).get(target.obj.ident)
+            native_module = self._shared_module_variable(target) or self._native_module_for_name(target.obj.ident)
             info = None
             if native_module is not None:
                 info = (self._native_module_exports or {}).get(native_module, {}).get(target.name)
-            if isinstance(info, dict) and info.get("kind") in ("module_global", "constant"):
+            kept_by_runtime = (target.name in SYS_ASSIGNABLE_STREAMS + SYS_ASSIGNABLE_LISTS
+                               and self._native_builtin_module_for_name(target.obj.ident) == "sys")
+            if kept_by_runtime or isinstance(info, dict) and info.get("kind") in ("module_global", "constant"):
                 # ``saved, Options.flag = Options.flag, False`` rebinds the
                 # compiled module's global as a plain assignment does: its
                 # value cell and its namespace. py_obj_setattr would update
                 # only the namespace, and the module's own code would keep
-                # reading the old value.
+                # reading the old value. The runtime keeps sys.argv,
+                # sys.path and the streams.
                 self._emit_attr_store_value(target, value, value_ty)
                 if release_value and isinstance(value.type, ir.PointerType):
                     if value not in self._cpy_values:

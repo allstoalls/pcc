@@ -127,6 +127,16 @@ def test_corpus_filter_keeps_runtime_source_and_masks_real_handler_import(name):
         assert "print(fallback_quote(" in filtered
 
 
+# urllib.parse is CPython's own file. These are the plain modules that it and
+# its imports (collections, functools, ipaddress, math, re, types, warnings) need.
+PARSE_MODULES = """
+    _contextvars _namespace _pcc_async _pcc_audit _pcc_frozendict _pcc_sentinel _pcc_type_alias
+    _py_warnings _sitebuiltins _sre _thread _types _typing _typing_forms _unicodedata_properties
+    _warnings collections functools ipaddress keyword linecache math operator re._casefix
+    re._compiler re._constants re._parser sys types typing unicodedata urllib.parse warnings
+"""
+
+
 @pytest.mark.parametrize("name", ("negative_n.py", "positive_n.py"))
 def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
     name, tmp_path, monkeypatch,
@@ -189,20 +199,11 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
     assert actual == {
         "pair1": entry.resolve(),
         "urllib": (ROOT / "pcc/stdlib/urllib/__init__.py").resolve(),
-        "urllib.parse": (ROOT / "pcc/stdlib/urllib/parse.py").resolve(),
-        # DefragResult uses collections.namedtuple, which validates names
-        # against the owned keyword table.
-        "collections": (ROOT / "pcc/stdlib/collections.py").resolve(),
-        "keyword": (ROOT / "pcc/stdlib/keyword.py").resolve(),
-        # The owned parse module uses builtin list[...] annotations. The
-        # native runtime dependency scanner conservatively includes types.
-        "types": (ROOT / "pcc/stdlib/types.py").resolve(),
-        # types.ModuleType reads the live sys object. Include its owned
-        # dependencies even when the entry never calls sys directly.
-        "sys": (ROOT / "pcc/stdlib/sys.py").resolve(),
-        "_sitebuiltins": (ROOT / "pcc/stdlib/_sitebuiltins.py").resolve(),
-        "_pcc_audit": (ROOT / "pcc/stdlib/_pcc_audit.py").resolve(),
+        "re": (ROOT / "pcc/stdlib/re/__init__.py").resolve(),
+        "collections.abc": (ROOT / "pcc/stdlib/collections.abc.py").resolve(),
         "pcc.driver.python_target": (ROOT / "pcc/driver/python_target.py").resolve(),
+        **{name: (ROOT / "pcc/stdlib" / (name.replace(".", "/") + ".py")).resolve()
+           for name in PARSE_MODULES.split()},
     }
     assert (("top", ""), source) in observations
     for module_name in ("urllib", "urllib.parse"):
