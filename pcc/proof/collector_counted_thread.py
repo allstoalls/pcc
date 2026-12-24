@@ -25,8 +25,7 @@ from pcc.proof.collector_counted_source import (
     pcc_gc_backend0_full_end_concurrent, pcc_gc_backend0_full_end_concurrent_loop1, pcc_gc_backend0_full_set_concurrent,
     pcc_gc_backend0_full_set_concurrent_loop1, pcc_gc_backend0_full_worker_main, pcc_gc_backend0_full_worker_main_loop1, prepare,
 )
-from pcc.proof.collector_hold import left_false
-from pcc.proof.collector_refinement import branch, look, otherwise, reads_count, step, stores_count
+from pcc.proof.collector_refinement import and_left_false, branch, look, otherwise, reads_count, step, stores_count
 from pcc.proof.memory import Count, Done, Global, Memory, Null, Out, Ptr, Unfinished, World, bind, load_number, put, store
 from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, cong, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, negsuc, nonneg, suc
@@ -361,7 +360,7 @@ def is_other(p: Int, q: Int, e: Eq[negative(p), True], f: Eq[nonneg(0) <= q, Tru
 def round_ends(fuel: Nat, w: World, h: Host, m: Memory, value: Int, p: Int, settled: Int, low: Eq[negative(p), True]) -> Eq[
     pcc_gc_backend0_full_set_concurrent_loop1(suc(fuel), w, h, m, Global(12), value, p, settled), Done(m, p)
 ]:
-    return otherwise(left_false(nonneg(0) <= p, settled == nonneg(0), below(p, low)), Refl())
+    return otherwise(and_left_false(nonneg(0) <= p, settled == nonneg(0), below(p, low)), Refl())
 
 
 def swap_fails(m: Memory, value: Int, stale: Int, p: Int, word: Eq[m.globals(12), Count(p)], other: Eq[p == stale, False]) -> Eq[

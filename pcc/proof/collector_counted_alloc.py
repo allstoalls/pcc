@@ -18,8 +18,7 @@ from pcc.proof.collector_counted_memory import Host, gate, track, tracked_bit, z
 from pcc.proof.collector_counted_slots import AnObject, Counted, Shape, Slots, total
 from pcc.proof.collector_counted_source import pcc_rt_object_alloc, prepare
 from pcc.proof.collector_counted_walk import holds, in_front, one_further, reported, word_at
-from pcc.proof.collector_hold import both_false
-from pcc.proof.collector_refinement import branch, differ, missed, otherwise, reads_count, step
+from pcc.proof.collector_refinement import both_false, branch, differ, missed, otherwise, poked_other, reads_count, step
 from pcc.proof.memory import (
     At, Cell, Count, Done, Global, Gone, Link, Mem, Memory, Null, Out, Ptr, State, World, Zero, as_flags, bind, carved, cell, cleared, free,
     is_gone, is_null, load_i64, malloc, put, same_kind, store,
@@ -166,12 +165,6 @@ def heads[A: Type](n: Memory, f: Form, elements: Nat, wide: Eq[32 <= size_of(f, 
             ),
         ),
     )
-
-
-def poked_other(m: Memory, a: Nat, p: Nat, new: Cell, b: Nat, o: Nat, apart: Eq[b == a, False]) -> Eq[
-    put(m, At(a, 0), p, new).heap(b)(o), m.heap(b)(o)
-]:
-    return missed(o == 0 + p, b == a, new, m.heap(b)(o), m.heap(b)(o), apart, Refl())
 
 
 def headed_other(n: Memory, f: Form, elements: Nat, b: Nat, o: Nat, apart: Eq[b == n.next, False]) -> Eq[

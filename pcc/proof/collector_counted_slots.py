@@ -7,10 +7,11 @@ object, in order, and never for a constant or an empty slot. ``visits_part``
 is the same for the entry that stops after a number of slots and says where to
 go on.
 
-A slot is read when the walk comes to it. ``still_the_same`` therefore says
-when that makes no difference: what the walk does is what
-``pcc.proof.memory.visit_slots`` does with the slots that named an object when
-it began, if each visitor call leaves the later slots alone or clears them.
+A slot is read when the walk comes to it. ``walks_all`` in
+``pcc.proof.collector_counted_walk`` therefore says when that makes no
+difference: what the walk does is what ``pcc.proof.memory.visit_slots`` does
+with the slots that named an object when it began, if each visitor call leaves
+the slots ahead alone.
 """
 from __future__ import annotations
 

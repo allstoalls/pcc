@@ -19,8 +19,7 @@ from pcc.proof.collector_counted_walk import (
 )
 from pcc.proof.collector_disposal_source import pcc_gc_backend0_clear_slot
 from pcc.proof.collector_ground import Ground, Keeps, Kept, Parted
-from pcc.proof.collector_hold import both_false, left_false
-from pcc.proof.collector_refinement import differ
+from pcc.proof.collector_refinement import and_left_false, both_false, differ
 from pcc.proof.memory import At, Done, Field, Flags, Memory, Null, Out, Ptr, Slot, State, World, visit_slots
 from pcc.proof.prelude import Cons, Empty, Eq, List, Nil, Refl, Tt, Unit, cong, monus, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, impossible, linear, nonneg, suc
@@ -274,7 +273,7 @@ def clear_still(
                         same(b)(start + j * 8)(both_false(
                             s.k.is_node(b) and start + j * 8 == 16,
                             (s.thing(b) and start + j * 8 == 0) or (s.spot(b)(start + j * 8) and gone_too(s.base, b, start, 0, j, done)(b)(start + j * 8)),
-                            left_false(s.k.is_node(b), start + j * 8 == 16, node),
+                            and_left_false(s.k.is_node(b), start + j * 8 == 16, node),
                             both_false(
                                 s.thing(b) and start + j * 8 == 0,
                                 s.spot(b)(start + j * 8) and gone_too(s.base, b, start, 0, j, done)(b)(start + j * 8), count(j)(here),
