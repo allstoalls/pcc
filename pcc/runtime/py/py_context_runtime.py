@@ -237,6 +237,13 @@ def _exit_result(manager, exc_type, exc, traceback):
     if ptr_is_null(method):
         return null()
     result = _call_exit_method(method, manager, exc_type, exc, traceback)
+    if ptr_is_null(result):
+        # Before the release below can run a finalizer.
+        _require_result(
+            null(),
+            cstr("py_context_exit"),
+            cstr("py_context_exit returned NULL without setting an exception"),
+        )
     py_decref(method)
     return result
 

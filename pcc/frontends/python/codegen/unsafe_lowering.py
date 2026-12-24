@@ -3156,7 +3156,7 @@ class UnsafeIntrinsicMixin:
                     [fd],
                     name=self._fresh("unsafe.close.i32"),
                 )
-                return self.builder.sext(raw, _I64, name=self._fresh("unsafe.close"))
+                return self._unsafe_darwin_errno_result(raw, intrinsic)
             if (
                 self._target_sys_platform_text() == "linux"
                 and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
@@ -4661,11 +4661,7 @@ class UnsafeIntrinsicMixin:
                     [ir.Constant(_I32, -2), path, flags],
                     name=self._fresh("unsafe.unlinkat.i32"),
                 )
-                return self.builder.sext(
-                    raw,
-                    _I64,
-                    name=self._fresh("unsafe.unlinkat"),
-                )
+                return self._unsafe_darwin_errno_result(raw, intrinsic)
             if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
                 zero = ir.Constant(_I64, 0)
                 path_i = self.builder.ptrtoint(

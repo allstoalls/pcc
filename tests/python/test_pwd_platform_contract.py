@@ -1,6 +1,7 @@
 """Real provider bodies retain portable values and fail before unsupported NSS."""
 
 import builtins
+import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -22,7 +23,7 @@ def _load_source(path, name, platform):
 
     def target_import(name, globals=None, locals=None, fromlist=(), level=0):
         if name == "sys":
-            return SimpleNamespace(platform=platform)
+            return SimpleNamespace(platform=platform, implementation=sys.implementation)
         if name == "pwd" and platform == "win32":
             raise ModuleNotFoundError("No module named 'pwd'", name="pwd")
         return real_import(name, globals, locals, fromlist, level)
@@ -81,30 +82,60 @@ def test_pwd_invalid_arguments_precede_any_lookup(platform):
             pwd.getpwuid(uid)
 
 
-def test_windows_signal_import_reports_owned_target_boundary():
-    with pytest.raises(NotImplementedError, match="only Darwin and Linux ABIs"):
-        _provider("signal", "win32")
+def test_linux_lookups_read_the_password_file(monkeypatch):
+    import io
+
+    pwd = _provider("pwd", "linux")
+    text = (
+        b"# comment:x:0:0::/:/bin/sh\n+nis:x:1:1::/:/bin/sh\nshort:x:2:2\nword:x:two:2::/:/bin/sh\n"
+        b"first:x:7:8:Gecos,Room:/home/first:/bin/zsh\nalias:x:7:9::/home/alias:\nlast:*:4294967294:4294967294:::"
+    )
+    opened = []
+
+    def open_file(path, mode):
+        opened.append((path, mode))
+        return io.BytesIO(text)
+
+    monkeypatch.setitem(pwd.__dict__["__builtins__"], "open", open_file)
+    first = ("first", "x", 7, 8, "Gecos,Room", "/home/first", "/bin/zsh")
+    assert pwd.getpwuid(7) == first and pwd.getpwnam("first") == first
+    assert pwd.getpwnam("alias") == ("alias", "x", 7, 9, "", "/home/alias", "")
+    assert pwd.getpwuid(4294967294).pw_name == "last"
+    assert set(opened) == {("/etc/passwd", "rb")}
+    for name in ("short", "word", "+nis", "missing"):
+        with pytest.raises(KeyError, match="name not found"):
+            pwd.getpwnam(name)
+    with pytest.raises(KeyError, match="uid not found: 1"):
+        pwd.getpwuid(1)
+
+
+def test_windows_lookups_report_the_owned_target_boundary():
+    pwd = _provider("pwd", "win32")
+    for lookup, argument in ((pwd.getpwuid, 0), (pwd.getpwnam, "name")):
+        with pytest.raises(NotImplementedError, match="only Darwin and Linux ABIs"):
+            lookup(argument)
+
+
+def test_windows_signal_module_has_the_windows_numbers():
+    signal = _provider("signal", "win32")
+    assert (signal.SIGBREAK, signal.CTRL_C_EVENT, signal.CTRL_BREAK_EVENT, signal.NSIG) == (21, 0, 1, 23)
+    assert not hasattr(signal, "SIGUSR1") and not hasattr(signal, "SIGCHLD")
 
 
 def test_build_tool_test_module_collects_without_windows_pwd_or_signal():
     path = ROOT / "tests/python/test_py_stdlib_build_tool_closure.py"
     module = _load_source(path, "_pcc_build_tool_windows_contract", "win32")
     assert module.host_pwd is None
-    assert module.port_signal is None
+    assert module.port_signal is not None
     assert callable(module.test_pwd_struct_passwd_sequence_surface_matches_cpython)
     assert callable(module.test_signal_constants_names_and_valid_set_match_cpython)
 
 
-def test_build_tool_windows_probe_excludes_only_explicitly_unsupported_providers(monkeypatch):
+def test_build_tool_windows_probe_excludes_only_explicitly_unsupported_providers():
     path = ROOT / "tests/python/test_py_stdlib_build_tool_closure.py"
     module = _load_source(path, "_pcc_build_tool_windows_probe", "win32")
     module.port_pwd = _provider("pwd", "win32")
 
-    def signal_boundary():
-        with pytest.raises(NotImplementedError, match="only Darwin and Linux ABIs"):
-            _provider("signal", "win32")
-
-    monkeypatch.setattr(module, "_assert_signal_target_unsupported", signal_boundary)
     probe = module._build_tool_probe_for_target()
     assert "import pwd\n" not in probe and "import signal\n" not in probe
     assert "SIGKILL" not in probe and "SIGUSR1" not in probe

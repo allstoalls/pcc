@@ -75,6 +75,7 @@ class Runtime:
             'define_global_i32': lambda k,v:self.define(k,v),
             'define_global_i64': lambda k,v:self.define(k,v),
             'define_global_ptr_null': lambda k:self.globals.setdefault(k,None),
+            'define_global_null_ptr_array': lambda k,n:self.globals.setdefault('address:'+k,self.alloc(8*n)),
             'atomic_load_i64': lambda p,n,*_: self.read(p,n),
             'atomic_cas_i64': self.cas, 'atomic_rmw_i64': self.rmw,
             'atomic_rmw_i32': self.rmw,
@@ -106,6 +107,9 @@ class Runtime:
             'py_tls_exc_swap_slot':self.swap_error,
             'py_str_new':lambda p,n:Obj('str',self.raw_count(p,n).decode()),
             'py_str_utf8':lambda o:self.cstr(o.value),
+            # No model object is an instance of a str or bytes subclass.
+            'py_str_payload':lambda o:o if isinstance(o,Obj) and o.kind=='str' else None,
+            'py_bytes_payload':lambda o:o if isinstance(o,Obj) and o.kind=='bytes' else None,
             'py_obj_type_name':lambda o:Obj('str','int' if isinstance(o,int) else
                                             'NoneType' if o is None else o.kind),
             'py_str_concat':lambda a,b:Obj('str',a.value+b.value),
