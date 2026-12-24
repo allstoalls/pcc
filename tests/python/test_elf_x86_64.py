@@ -343,6 +343,25 @@ def test_static_link_leaves_out_the_gnu_property_note_of_a_c_object():
         link_static_executable([other])
 
 
+def test_static_link_keeps_the_mergeable_constants_of_a_c_object():
+    start = _exit_42_object()
+    ordinary = replace(start, sections=(
+        *start.sections, ElfSection(".rodata.cst16", SHT_PROGBITS, SHF_ALLOC, 16, bytes(range(16))),
+    ))
+    data = bytearray(emit_relocatable(ordinary))
+    index = [section.name for section in ordinary.sections].index(".rodata.cst16") + 1
+    header = int.from_bytes(data[40:48], "little") + index * 64
+
+    # What clang writes: SHF_ALLOC | SHF_MERGE and the size of one constant.
+    data[header + 56:header + 64] = (16).to_bytes(8, "little")
+    with pytest.raises(ElfError, match=r"section '\.rodata\.cst16' has unsupported entsize"):
+        parse_relocatable(bytes(data))
+    data[header + 8:header + 16] = (SHF_ALLOC | 0x10).to_bytes(8, "little")
+    mergeable = parse_relocatable(bytes(data))
+    assert mergeable.sections[index - 1].flags == SHF_ALLOC
+    assert link_static_executable([mergeable]) == link_static_executable([ordinary])
+
+
 def _archive_selection_fixture():
     start = ElfObject(
         sections=(ElfSection(

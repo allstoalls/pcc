@@ -79,6 +79,8 @@ SHT_LLVM_ADDRSIG = 0x6FFF4C03
 SHF_WRITE = 0x1
 SHF_ALLOC = 0x2
 SHF_EXECINSTR = 0x4
+SHF_MERGE = 0x10
+SHF_STRINGS = 0x20
 SHF_TLS = 0x400
 
 SHN_UNDEF = 0
@@ -845,10 +847,15 @@ def _parse_relocatable(data: bytes, *, compact_relocations: bool = False,
                 raise ElfError(
                     f"section {raw_names[source_index]!r} has unsupported type {section_type}"
                 )
-        if raw[6] or raw[7] or raw[9]:
-            raise ElfError(
-                f"section {raw_names[source_index]!r} has unsupported link/info/entsize"
-            )
+        section_flags = raw[2]
+        if raw[9] and section_flags & SHF_MERGE:
+            # Merging equal constants is optional. This linker keeps them all,
+            # so the section is an ordinary one.
+            section_flags &= ~(SHF_MERGE | SHF_STRINGS)
+        elif raw[9]:
+            raise ElfError(f"section {raw_names[source_index]!r} has unsupported entsize")
+        if raw[6] or raw[7]:
+            raise ElfError(f"section {raw_names[source_index]!r} has unsupported link/info")
         alignment = raw[8] or 1
         if alignment & (alignment - 1):
             raise ElfError(f"section {raw_names[source_index]!r} has invalid alignment")
@@ -856,7 +863,7 @@ def _parse_relocatable(data: bytes, *, compact_relocations: bool = False,
         sections.append(ElfSection(
             name=raw_names[source_index],
             type=section_type,
-            flags=raw[2],
+            flags=section_flags,
             align=alignment,
             data=section_payload(source_index),
             mem_size=raw[5] if section_type == SHT_NOBITS else 0,

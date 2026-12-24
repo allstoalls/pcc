@@ -5,6 +5,7 @@ import pytest
 from tests.elf_direct_rela_preimage import (
     ARCHIVE_OWNER_SHA256, ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER,
     LIBRARY_CALL, LIBRARY_COPIES, LIBRARY_OWNER_SHA256, PROPERTY_NOTE, without_library_copies,
+    MERGE_CHECK, MERGE_CONSTANTS, MERGE_FLAGS,
     BLOCK_OWNER_SHA256, BLOCK_CHECK, BLOCK_IMPORT, without_bytearray_block_check,
     without_archive_sequence_annotations,
     BASE_SHA256 as DIRECT_BASE, OWNER_SHA256 as DIRECT_OWNER,
@@ -26,7 +27,7 @@ def test_library_copies_restore_the_exact_previous_owner():
     previous = without_library_copies(live)
     assert hashlib.sha256(previous.encode()).hexdigest() == BLOCK_OWNER_SHA256
     assert without_library_copies(previous) == previous
-    for change in (LIBRARY_COPIES, LIBRARY_CALL, PROPERTY_NOTE):
+    for change in (LIBRARY_COPIES, LIBRARY_CALL, PROPERTY_NOTE, MERGE_CONSTANTS, MERGE_CHECK, MERGE_FLAGS):
         with pytest.raises(AssertionError):
             without_library_copies(live.replace(change, change + "# drift\n"))
 
