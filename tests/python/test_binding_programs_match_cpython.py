@@ -50,6 +50,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "lambda_none_results",
     "library_star_imports",
     "local_class_scopes",
+    "local_class_values",
     "loop_else_in_generators",
     "match_abstract_collections",
     "match_patterns",
