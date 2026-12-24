@@ -74,7 +74,7 @@ class _C3Memory(_Memory):
                    and (node.name in {"py_class_new", "py_class_is_str_subclass", "py_class_is_tuple_subclass",
                                       "_class_payload_bases", "_class_has_exception_base", "_class_mro_holds",
                                       "_ptr_is_class", "_ptr_can_have_header",
-                                      "_class_is_structseq", "_refuse_final_base", "_refuse_repeated_base",
+                                      "_class_is_structseq", "_is_final", "_refuse_final_base", "_refuse_repeated_base",
                                       "_raise_mro_conflict", "_type_new_message_append"}
                         or node.name.startswith("_class_construct_"))]
         functions[:0] = [node for node in parsed.body if isinstance(node, ast.Assign)
