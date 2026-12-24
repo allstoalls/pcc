@@ -162,7 +162,7 @@ def test_procedural_derive_helper_attributes_are_retained_not_interpreted():
     # Without a procedural derive to own them, unknown attributes stay errors.
     ('#[error("x")] struct S{x:u64} pub fn f(){}', 'unsupported Rust attribute'),
     ('#[derive(Debug)] #[error("x")] struct S{x:u64}', 'unsupported Rust attribute'),
-    ('struct R{#[allow(missing_docs)]pub x:u64}', 'expected an identifier'),
+    ('struct R{#[allow(missing_docs)]pub x:u64}', 'attributes on fields and enum variants are not implemented'),
 ])
 def test_unowned_attributes_keep_their_errors(source, message):
     with pytest.raises(RustError, match=message):

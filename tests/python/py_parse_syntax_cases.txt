@@ -1,0 +1,505 @@
+x: t = 1, 2
+x: t = *a, b
+x: t = yield
+def f(): x: t = yield a, b
+(x): t
+(x): t = 1
+x.y: t
+x[0]: t = 1
+[x]: t
+x, y: t
+f(): t
+1: t
+x += 1, 2
+x += *a, b
+x += yield
+def f(): x += yield
+(a, b) += 1
+[a] += 1
+f() += 1
+a.b += 1
+a[0] += 1
+a + 1 += 2
+a, b = c
+(a, b) = c
+[a, b] = c
+[a, [b, *c]] = d
+a, *b = c
+*a, = b
+*a = b
+(*a) = b
+(*a, b) = c
+a, *b, *c = d
+() = a
+[] = a
+a = () = b
+a = b = c = d
+a = 1 = b
+a() = b
+a.b() = c
+a.b = c
+a[b] = c
+a[b].c = d
+a() .b = c
+lambda: a = b
+a if b else c = d
+-a = b
+'a' = b
+f'{a}' = b
+... = a
+None = a
+True = a
+__debug__ = a
+a = yield
+def f(): a = b = yield
+def f(): a = yield b, *c
+a = *b
+a = *b,
+a = (*b)
+a = (*b,)
+(a := b) = c
+a := b
+(a := b)
+(a.b := c)
+((a) := b)
+{a: b} = c
+[a for a in b] = c
+del a
+del a, b
+del (a, b)
+del [a, b]
+del a.b, c[d]
+del (a), (b)
+del ()
+del f()
+del *a
+del (*a,)
+del 1
+del a + b
+del None
+del
+f(a, b=1)
+f(a=1, b)
+f(a=1, *b)
+f(**a, b=1)
+f(**a, *b)
+f(**a, b)
+f(a=1, a=2)
+f(a=1, **b, c=2)
+f(*a, b)
+f(*a, b=1, *c)
+f(a=1, b=2, *c, d=3, **e)
+f(1=2)
+f(a.b=1)
+f(None=1)
+f(a, b for b in c)
+f(a for a in b, c)
+f(a for a in b,)
+f((a for a in b), c)
+f(a := 1)
+f(a := 1, b := 2)
+f(a=b := 1)
+f(a=(b := 1))
+f(,)
+f(a,)
+f(a,,b)
+f(*)
+f(**)
+f(a b)
+f(*a for a in b)
+f(**a for a in b)
+def f(a, b=1): c
+def f(a=1, b): c
+def f(a=1, /, b): c
+def f(a, /, b=1, *, c, d=1, e, **g): h
+def f(/, a): b
+def f(a, /, b, /): c
+def f(*, a): b
+def f(*): a
+def f(*,): a
+def f(*, **a): b
+def f(*a, *b): c
+def f(*, *a): b
+def f(*, a, *b): c
+def f(**a, b): c
+def f(**a, *b): c
+def f(**a, **b): c
+def f(**a,): b
+def f(*a, /): b
+def f(*a, b): c
+def f(*a=1): b
+def f(**a=1): b
+def f(a, a): b
+def f(a, *a): b
+def f(*a: *b): c
+def f(**a: *b): c
+def f(a: *b): c
+def f(a: b = c) -> d: e
+def f(a:=1): b
+def f(None): a
+def f((a, b)): c
+def f(a.b): c
+def f() -> *a: b
+lambda: a
+lambda a, b=1: c
+lambda a=1, b: c
+lambda *: a
+lambda *, a: b
+lambda *, **a: b
+lambda *a, **b: c
+lambda **a, b: c
+lambda a, a: b
+lambda a: b, c
+lambda a, /, b: c
+lambda /, a: b
+lambda (a): b
+lambda a: (yield)
+lambda *a, *b: c
+try: a
+try: a\nfinally: b
+try: a\nexcept: b
+try: a\nexcept: b\nexcept c: d
+try: a\nexcept a: b\nexcept: c
+try: a\nelse: b
+try: a\nelse: b\nfinally: c
+try: a\nexcept a: b\nelse: c\nfinally: d
+try: a\nfinally: b\nexcept: c
+try: a\nexcept a as b: c
+try: a\nexcept a as b.c: d
+try: a\nexcept a, b: c
+try: a\nexcept a, b as c: d
+try: a\nexcept (a, b) as c: d
+try: a\nexcept* a: b
+try: a\nexcept*: b
+try: a\nexcept* a: b\nexcept c: d
+(*a)
+(*a,)
+*a
+*a, b
+print(*a)
+[*a]
+{*a}
+(a, *b)
+return *a
+def f(): return *a, b
+def f(): return *a
+def f(): yield *a, b
+def f(): yield *a
+def f(): yield from *a
+def f(): yield from a, b
+a[*b]
+a[b, *c]
+a[*b:c]
+a[b:c, d]
+a[]
+a[b,]
+a[b:=c]
+a[b:c:d]
+a[b=c]
+for a in *b, c: d
+for a in *b: c
+for *a in b: c
+for *a, b in c: d
+for a, in b: c
+for (a, b) in c: d
+for [a, b] in c: d
+for a.b in c: d
+for a[b] in c: d
+for f() in a: b
+for 1 in a: b
+for a, 1 in b: c
+for a in b, c: d
+for a: b
+for a in: b
+[a for 1 in b]
+[a for f() in b]
+[a for a.b in c]
+[a for *a in b]
+[a for a, *b in c]
+[a for a in b, c]
+[a for a in *b]
+[a for a in b if c if d for e in f]
+[a for a in lambda: b]
+[a for a in b if c else d]
+[a for a in (b if c else d)]
+[a, b for a in c]
+[(a, b) for a in c]
+{a: b for a in c}
+{a: b, c for a in d}
+{a, b: c}
+{a: b, c}
+{a: *b}
+{**a, b: c}
+{**a, b}
+{**a for a in b}
+{a: b, **c for d in e}
+{*a, b}
+{*a: b}
+{a:}
+{:a}
+{a := b}
+{a: (b := c)}
+{(a := b): c}
+{a := b: c}
+b'\xe9'
+b'\\u00e9'
+rb'\xe9'
+'\xe9'
+'\\x4'
+'\\N{x y z}'
+'\\u12'
+'\\U00110000'
+b'\\x4'
+'\\400'
+f'\\x4'
+007
+00
+0_0
+1__0
+1_
+0x
+0b2
+0o8
+0xg
+1e
+1e5_0
+1_000.0_1
+1.e5
+.5
+1..real
+1.real
+1 .real
+1if a else b
+0777
+00.5
+09.5
+09
+0_7
+1j
+1e5j
+0xfor x
+1or 2
+'a
+'''a
+'a\\\nb'
+"a\nb"
+if a: b
+if a: b; c
+if a: b; c;
+if a:
+if a: if b: c
+if a: b else: c
+while a: b\nelse: c
+with a: b
+with a, b: c
+with a as b, c as d: e
+with a as (b, c): d
+with a as f(): b
+with a as b.c: d
+with a as b[c]: d
+with a as 1: b
+with a as *b: c
+with (a as b): c
+with: a
+class A: b
+class A(): b
+class A(B, C=D): e
+class A(B=1, C): d
+class A(*B, **C): d
+class A(B for B in C): d
+class A(B=1, B=2): c
+class A(**B, *C): d
+class A.b: c
+@a\ndef f(): b
+@a.b(c)[d]\nclass E: f
+@a\nb
+@\ndef f(): a
+@a := b\ndef f(): c
+async def f(): a
+async for a in b: c
+async def f():\n async for a in b: c
+async def f():\n async with a as b: c
+async def f():\n return [a async for a in b]
+async a
+await a
+async def f(): await a
+async def f(): yield from a
+def f(): await a
+async def f(): return await a ** b
+async lambda: a
+import a
+import a.b
+import a.b as c
+import a as b.c
+import a, b as c
+import a,
+import
+import a.
+import .a
+import *
+from a import b
+from . import a
+from .. import a
+from ...a import b
+from .... import a
+from a import (b)
+from a import (b,)
+from a import (b, c as d,)
+from a import b,
+from a import ()
+from a import *
+from a import (*)
+from a import *, b
+from a import b.c
+from import a
+from a import
+from __future__ import annotations
+from __future__ import nope
+a\nfrom __future__ import annotations
+'doc'\nfrom __future__ import annotations
+from __future__ import braces
+def f(): from a import *
+global a
+global a, b
+global a.b
+global
+nonlocal a
+def f(): nonlocal a
+def f():\n a = 1\n global a
+def f():\n print(a)\n global a
+def f(a): global a
+def f():\n global a\n nonlocal a
+def f():\n def g(): nonlocal a\n a = 1
+def f():\n a = 1\n def g(): nonlocal a
+return a
+return
+def f(): return
+class A: return a
+class A: yield a
+yield a
+yield
+def f(): yield
+break
+continue
+while a: break
+while a: continue
+for a in b: break
+def f(): break
+while a:\n def f(): break
+while a:\n class A: break
+if a: break
+while a: b\nelse: break
+raise
+raise a
+raise a from b
+raise from a
+raise a, b
+assert a
+assert a, b
+assert
+assert (a, b)
+assert a, b, c
+pass
+pass a
+a b
+a;
+;
+a;;b
+a; b
+\ta
+  a
+if a:\nb
+if a:\n  b\n c
+(a
+a)
+a]
+(a]
+[a)
+a $ b
+a ? b
+a ! b
+a <> b
+a !b
+a = = b
+a == == b
+a ++ b
+a ++
+a --b
+not
+not not a
+a not b
+a not in b
+a in not b
+a is not b
+a is not not b
+a and
+and a
+a or or b
+a if b
+a if b else
+a if b else c if d else e
+a < b > c
+a.b.c
+a.1
+a.if
+if = 1
+a.b c
+a[b][c](d)
+~a
+-a ** -b
+a ** b ** c
+a @ b
+a // b % c
+a <<= b
+a **= b
+a //= b
+a @= b
+a ->b
+a, b
+a,
+,a
+,
+(,)
+(a,,b)
+()
+[,]
+{,}
+a if b else c, d
+print a
+exec 'a'
+type A = b
+type A[T] = b
+type A[*T, **P] = b
+type = 1
+type (a)
+type A
+type A[T=int, U] = b
+def f[T](a: T) -> T: b
+class A[T: int]: b
+def f[](): a
+match a:\n case 1: b
+match a:\n case b: c\n case d: e
+match a:\n case _: c\n case d: e
+match a:\n case b 
+ c: d
+match a:\n case [b, *c, *d]: e
+match a:\n case {'b': c, **d}: e
+match a:\n case {**d, 'b': c}: e
+match a:\n case b(c, d=e): f
+match a:\n case b(d=e, c): f
+match a:\n case b(d=e, d=c): f
+match a:\n case b, b: c
+match a:\n case {1: b, 1: c}: d
+match a:\n case b.c: d
+match a:\n case -1: b
+match a:\n case 1+2j: b
+match a:\n case 1+2: b
+match a:\n case a if b: c
+match = 1
+match(a)
+match a
+case = 1
+_ = 1
+match a:\n b
+match *a, b:\n case _: c
+match a, b:\n case _: c

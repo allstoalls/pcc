@@ -176,7 +176,6 @@ _WORDING = {
     "{1: 2, 3}",
     "for 1 in x: pass",
     "if 1:\nx = 1",
-    "try:\n  pass\nexcept:\n  pass\nexcept ValueError:\n  pass",
     "def f(:\n pass",
     "def f()\n  pass",
     "import",

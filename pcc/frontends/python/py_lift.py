@@ -129,6 +129,10 @@ class LiftError(Exception):
     """Raised when a parser node has no py_ast equivalent yet."""
 
 
+# The import would have to wait for the name's first use, and raise there.
+LAZY_IMPORT_GAP = "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED: lazy imports are not implemented"
+
+
 def _parse_float_literal_lift(text: str) -> float:
     return float(text.replace("_", ""))
 
@@ -805,6 +809,8 @@ class _Lifter:
         )
 
     def _s_Import(self, s: pp._Import) -> pa.Import:
+        if s.is_lazy:
+            raise LiftError(LAZY_IMPORT_GAP)
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
@@ -817,6 +823,8 @@ class _Lifter:
         return pa.Import(self._span(s.line), names)
 
     def _s_ImportFrom(self, s: pp._ImportFrom) -> pa.ImportFrom:
+        if s.is_lazy:
+            raise LiftError(LAZY_IMPORT_GAP)
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
@@ -922,6 +930,10 @@ class _Lifter:
             return self._e_FString(e)
         if t is pp._FStringFormat:
             return self._e_FStringFormat(e)
+        if t is pp._TString:
+            raise LiftError(
+                "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED: template strings are not implemented"
+            )
         if t is pp._Bool:
             return self._e_Bool(e)
         if t is pp._None:

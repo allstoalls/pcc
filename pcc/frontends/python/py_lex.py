@@ -69,7 +69,16 @@ def _lower_code(c: int) -> int:
 
 def _is_prefix_code(c: int) -> bool:
     lc = _lower_code(c)
-    return lc == 98 or lc == 102 or lc == 114 or lc == 117
+    return lc == 98 or lc == 102 or lc == 114 or lc == 116 or lc == 117
+
+
+def _is_prefix_pair_code(first: int, second: int) -> bool:
+    """Whether two letters are one string prefix: ``r`` with ``b``, ``f`` or ``t``."""
+    a = _lower_code(first)
+    b = _lower_code(second)
+    if a == 114:
+        return b == 98 or b == 102 or b == 116
+    return b == 114 and (a == 98 or a == 102 or a == 116)
 
 
 def _is_quote_code(c: int) -> bool:
@@ -261,7 +270,7 @@ class Lexer:
                 continue
             if (
                 _is_prefix_code(ch)
-                and _is_prefix_code(self._peek_code(1))
+                and _is_prefix_pair_code(ch, self._peek_code(1))
                 and _is_quote_code(self._peek_code(2))
             ):
                 out.append(self._read_string())
@@ -494,7 +503,7 @@ class Lexer:
                 has_dot = True
                 self.pos += 1
                 self.col += 1
-            elif (ch == 101 or ch == 69) and not has_exp:
+            elif (ch == 101 or ch == 69) and not has_exp and self._exponent_follows():
                 has_exp = True
                 self.pos += 1
                 self.col += 1
@@ -515,10 +524,17 @@ class Lexer:
                 break
         return Token(TK_NUMBER, self._slice(start, self.pos), self.line, start_col)
 
+    def _exponent_follows(self) -> bool:
+        """Whether the ``e`` here has digits: ``1e5`` and ``1e-5``, not ``1else``."""
+        after = self._peek_code(1)
+        if after == 43 or after == 45:
+            after = self._peek_code(2)
+        return _is_digit_code(after)
+
     def _read_string(self) -> Token:
         start = self.pos
         start_col = self.col
-        # Consume the optional prefix chars (``b``, ``r``, ``f``, ``u``
+        # Consume the optional prefix chars (``b``, ``r``, ``f``, ``t``, ``u``
         # and their 2-char combinations).
         formatted = False
         raw = False
@@ -528,7 +544,7 @@ class Lexer:
             and not _is_quote_code(self._peek_code(0))
         ):
             prefix = _lower_code(self._peek_code(0))
-            if prefix == 102:
+            if prefix == 102 or prefix == 116:
                 formatted = True
             elif prefix == 114:
                 raw = True
@@ -604,7 +620,7 @@ class Lexer:
             self.col += 1
         raise LexError(f"{self.filename}:{self.line}: unterminated string at EOF")
 
-    # An f-string's replacement fields hold any expression, with strings that
+    # An f-string's or t-string's replacement fields hold any expression, with strings that
     # reuse its quote, comments and line breaks (PEP 701), so its end is found
     # by reading the fields. The parser splits a token's text with the same
     # methods.
@@ -682,7 +698,7 @@ class Lexer:
                 or (_is_prefix_code(ch) and _is_quote_code(self._peek_code(1)))
                 or (
                     _is_prefix_code(ch)
-                    and _is_prefix_code(self._peek_code(1))
+                    and _is_prefix_pair_code(ch, self._peek_code(1))
                     and _is_quote_code(self._peek_code(2))
                 )
             ):

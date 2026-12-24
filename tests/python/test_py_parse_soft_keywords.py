@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from pcc.frontends.python import py_lift, py_parse
@@ -65,7 +67,7 @@ def test_parameter_separators_are_not_duplicate_names():
 @pytest.mark.parametrize("parameters", ["/, x", "x, /, y, /", "x, *, y, /", "x, *args, /"])
 def test_misplaced_positional_only_separator_is_rejected(parameters):
     source = f"def f({parameters}): pass\n"
-    with pytest.raises(SyntaxError):
+    with pytest.raises(SyntaxError) as expected:
         compile(source, "slash.py", "exec")
-    with pytest.raises(py_parse.ParseError, match="positional-only"):
+    with pytest.raises(py_parse.ParseError, match=re.escape(expected.value.msg)):
         py_parse.parse(source, filename="slash.py")

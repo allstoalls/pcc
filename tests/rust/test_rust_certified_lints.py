@@ -163,7 +163,7 @@ def test_other_semantic_attributes_and_lint_forms_are_not_stripped(attribute, me
     ('#[warn(missing_docs)]' + BODY, 'unsupported Rust attribute'),
     ('#[allow(dead_code)]' + BODY, 'unsupported Rust attribute'),
     ('mod m{#![expect(missing_docs)]fn f(){}}', 'semantic inner module attributes'),
-    ('struct R{#[allow(missing_docs)]pub x:u64}', "expected an identifier"),
+    ('struct R{#[allow(missing_docs)]pub x:u64}', "attributes on fields and enum variants are not implemented"),
 ])
 def test_outer_module_and_member_lint_placement_remains_unimplemented(source, message):
     with pytest.raises(RustError, match=message):
