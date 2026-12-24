@@ -2400,6 +2400,16 @@ def _obj_type_name_cstr(o):
         return _type_name_cstr_for_tag(_func_type_tag(o))
     if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
         return cstr("frozenset")
+    if tag == PY_TYPE_THREAD_LOCK:
+        return cstr("_thread.lock")
+    if tag == PY_TYPE_THREAD_RLOCK:
+        return cstr("_thread.RLock")
+    if tag == PY_TYPE_THREAD_EVENT:
+        return cstr("Event")
+    if tag == PY_TYPE_THREAD_CONDITION:
+        return cstr("Condition")
+    if tag == PY_TYPE_THREAD_SEMAPHORE:
+        return cstr("Semaphore") if load_i64(o, 56) < 0 else cstr("BoundedSemaphore")
     if tag == PY_TYPE_CLASS:
         metaclass = py_class_metaclass(o)
         if ptr_is_null(metaclass) == 0:
@@ -6079,6 +6089,11 @@ def _builtin_getattr_for_call(o, name, out_self):
 pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr, c_ptr), c_ptr)
 
 
+def _object_member_names():
+    """What an object of any type has from object, for _names_contain."""
+    return cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __init_subclass__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ __subclasshook__ ")
+
+
 def _type_special_kind(name) -> int:
     """How an object answers a special method its type defines: 1 bound to the
     object, 2 as the type has it, 0 for any other name."""
@@ -6114,14 +6129,17 @@ def _builtin_type_special(o, name):
     tag: int = PY_TYPE_INT if is_tagged_int(o) != 0 else load_i32(o, 8)
     if _cstr_is_dunder_doc(name) != 0:
         return _type_doc(o)
+    if tag == PY_TYPE_CLASS or _is_instance_tag(tag) != 0:
+        return null()
+    kind: int = _type_special_kind(name)
+    if kind == 0:
+        return null()
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
             and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
             and tag != PY_TYPE_COMPLEX and tag != PY_TYPE_NONE and tag != PY_TYPE_FUNC
-            and tag != PY_TYPE_WEAKREF):
-        return null()
-    kind: int = _type_special_kind(name)
-    if kind == 0:
+            and tag != PY_TYPE_WEAKREF and _names_contain(_object_member_names(), name) == 0):
+        # The class would answer with a member of its metaclass.
         return null()
     cls = py_type_builtin(o)
     if ptr_is_null(cls) != 0:
@@ -6636,7 +6654,7 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return _getattr_missing(o, name, fallback)
             return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
         if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2 and _names_contain(
-            cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ "),
+            _object_member_names(),
             name,
         ) == 0:
             # A bound method answers __self__, __func__ and what every object

@@ -136,3 +136,36 @@ class Other:
 
 over = Condition(Other())
 print(type(over).__name__, over.acquire(), over._is_owned(), over.wait(0.01), over.release())
+
+
+class Signal(Event):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def set(self):
+        print("set", self.name)
+        super().set()
+
+
+class Gate(threading.Condition):
+    entered = 0
+
+    def __enter__(self):
+        Gate.entered += 1
+        return super().__enter__()
+
+
+class Limit(Semaphore):
+    pass
+
+
+signal = Signal("go")
+signal.set()
+print(signal.is_set(), signal.wait(0), isinstance(signal, Event), type(signal).__name__)
+gate = Gate()
+with gate:
+    gate.notify_all()
+print(Gate.entered, gate._is_owned())
+limit = Limit(2)
+print(limit.acquire(), limit.acquire(), limit.acquire(blocking=False), limit.release(), isinstance(limit, Semaphore))

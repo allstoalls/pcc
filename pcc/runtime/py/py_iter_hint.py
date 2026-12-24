@@ -65,7 +65,7 @@ def _reverse_left(iterator, kind: int):
     """NEW int for reversed(), a reversed list or dict, or a range iterator."""
     if kind == _RANGE_ITER:
         return py_obj_getattr(iterator, cstr("__pcc_left__"))
-    sequence = py_obj_getattr(iterator, cstr("__pcc_seq__"))
+    sequence = py_obj_getattr(iterator, cstr("__pcc_source__"))
     if ptr_is_null(sequence) != 0:
         return null()
     left: int = 0

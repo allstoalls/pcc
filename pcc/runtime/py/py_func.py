@@ -16,6 +16,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCLASSOBJECT_NAME_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -154,6 +155,8 @@ py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 py_native_member_is_slot = extern("py_native_member_is_slot", (c_ptr,), c_int64)
 py_native_member_is_static = extern("py_native_member_is_static", (c_ptr,), c_int64)
 py_member_owner_name = extern("py_member_owner_name", (c_ptr,), c_ptr)
+py_member_owner = extern("py_member_owner", (c_ptr,), c_ptr)
+py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 
 # Private frame layout for callable metadata initialization.
@@ -1662,6 +1665,23 @@ def _member_unbound(owner, name):
     return _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() needs an argument"))))
 
 
+def _member_called_unbound(fn) -> int:
+    """1 with the TypeError for a builtin type's method called without its
+    object ("unbound method dict.get() needs an argument"); 0 for any other
+    function."""
+    if (load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_NATIVE_MEMBER) == 0:
+        return 0
+    kind: int = py_func_type_tag(fn)
+    owner = py_member_owner(fn)
+    if ptr_is_null(owner) != 0 or (kind != -7 and kind != -9):
+        return 0
+    if kind == -7:
+        py_slot_wrapper_arity_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), load_ptr(fn, 72), -1, 0, 0)
+    else:
+        _member_unbound(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), load_ptr(fn, 72))
+    return 1
+
+
 @c_abi_export("py_member_arity_error")
 def py_member_arity_error(owner, name, given: int, minimum: int, maximum: int):
     """Raise CPython's TypeError for native method ``owner.name`` (static C
@@ -1711,7 +1731,7 @@ def _published_owner_text(fn):
     """NEW name of the module of a published builtin function, as a message
     writes it: NULL for a function of builtins."""
     module = py_obj_getattr(fn, cstr("__module__"))
-    text = null() if ptr_is_null(module) else py_str_payload(module)
+    text = null() if ptr_is_null(module) else py_str_utf8(py_str_payload(module))
     if ptr_is_null(text) != 0:
         if ptr_is_null(module) == 0:
             py_decref(module)
@@ -2157,6 +2177,12 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
                 py_decref(formal)
             i = i + 1
         count: int = py_list_len(missing)
+        if count > 0 and pass_kind == 0 and nargs == 0 and _member_called_unbound(fn) != 0:
+            py_decref(missing)
+            if ptr_is_null(kw_keys) == 0:
+                py_decref(kw_keys)
+            _cleanup_signature_parts(names, kinds, has_defaults, null())
+            return null()
         if count > 0:
             tail = _sig_lit(cstr("missing "))
             tail = _sig_cat(tail, _sig_int(count))

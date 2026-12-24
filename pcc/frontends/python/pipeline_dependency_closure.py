@@ -2626,6 +2626,12 @@ def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
         return False
 
 
+def _application_can_import(paths, source_path) -> bool:
+    """Whether ``source_path`` is an application module other than the entry,
+    whose names other application modules import."""
+    return source_path != paths[0] and _native_stdlib_root_for_path(source_path) is None
+
+
 def _entry_uses_native_projections(paths, modules, source_path, source, provider):
     # A second application module can inspect the first one's globals,
     # including an otherwise unused module binding, through an import.
@@ -2955,7 +2961,8 @@ def _expand_recursive_stdlib(
                     )):
                 continue
             if (import_name in ("threading", "gc") and import_name not in seen
-                    and _pipeline_import_policy.uses_only_native_dispatch(source, import_name)):
+                    and _pipeline_import_policy.uses_only_native_dispatch(
+                        source, import_name, _application_can_import(ordered_srcs, cur_src))):
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -3075,7 +3082,8 @@ def _expand_required_native_builtin_providers(
                 if projected[provider_name]:
                     continue
             if (provider_name in ("threading", "gc")
-                    and _pipeline_import_policy.uses_only_native_dispatch(source, provider_name)):
+                    and _pipeline_import_policy.uses_only_native_dispatch(
+                        source, provider_name, _application_can_import(ordered_srcs, src_path))):
                 continue
             provider = component
             if provider is None:

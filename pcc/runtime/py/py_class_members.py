@@ -188,6 +188,7 @@ py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 py_obj_assign_subscript = extern("py_obj_assign_subscript", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delete_subscript = extern("py_obj_delete_subscript", (c_ptr, c_ptr), c_int64)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_identity_hash = extern("py_obj_identity_hash", (c_ptr,), c_int64)
 py_obj_getattr_default = extern("py_obj_getattr_default", (c_ptr, c_ptr), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
@@ -1378,7 +1379,14 @@ def _object_hash_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     _object_call_args(args, slots)
     result = null()
     if _object_call_check(slots, cstr("__hash__"), 0, 0) == 0:
-        result = py_int_from_i64(py_obj_identity_hash(load_ptr(slots, 0)))
+        receiver = load_ptr(slots, 0)
+        tag: int = _member_tag(receiver)
+        # None and the method types have their own tp_hash, and no namespace
+        # of their own to keep it.
+        if tag == PY_TYPE_NONE or tag == PY_TYPE_FUNC:
+            result = py_int_from_i64(py_obj_hash(receiver))
+        else:
+            result = py_int_from_i64(py_obj_identity_hash(receiver))
     _object_call_release(slots)
     return result
 

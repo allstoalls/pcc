@@ -13,7 +13,9 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.module_inputs import note_function_object
-from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
+from pcc.frontends.python.pipeline_import_policy import (
+    THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns, native_import_binds_value,
+)
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -1499,7 +1501,9 @@ class NativeModuleAliasMixin:
                     "typing." + attr_name,
                 )
                 continue
-        return True
+        # A name with a value of its own is still an import for the caller.
+        return not (native_import_binds_value(import_module)
+                    and import_module in getattr(self, "_sibling_module_inits", ()))
 
     def _note_function_import_alias(self, local_name: str) -> None:
         """Record a function-local import that overwrites a module alias.

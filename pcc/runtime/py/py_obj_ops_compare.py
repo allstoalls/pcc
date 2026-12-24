@@ -1170,7 +1170,7 @@ def py_obj_hash(o) -> int:
         return py_user_hash_dispatch(o, null())
     if tag == PY_TYPE_WEAKREF:
         return py_weakref_hash(o)
-    return 0
+    return py_obj_identity_hash(o)
 
 
 # ---- Comparison ops -------------------------------------------------

@@ -198,6 +198,7 @@ pcc_capi_value_descr_get = extern("pcc_capi_value_descr_get", (c_ptr, c_ptr, c_p
 pcc_capi_value_descr_set = extern("pcc_capi_value_descr_set", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_capi_value_is_data_descriptor = extern("pcc_capi_value_is_data_descriptor", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
 py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
@@ -2854,7 +2855,41 @@ def _class_vars(cls):
                 return _public_members(attrs)
             py_incref(attrs)
         return attrs
-    # The members of a builtin type that live beside the class (vars(list)).
+    # A builtin class changes only while its module defines it: the namespace
+    # stays with the class, under a private name, until it has another size.
+    kept_key = py_str_new(cstr("__pcc_vars__"), 12)
+    if ptr_is_null(kept_key) != 0:
+        return null()
+    names: int = py_dict_len(attrs)
+    kept = py_dict_get(attrs, kept_key)
+    if ptr_is_null(kept) != 0:
+        names = names + 1  # with the kept one
+    else:
+        size = py_tuple_get(kept, 1)
+        merged = null()
+        if py_int_to_i64(size, null()) == names:
+            merged = py_tuple_get(kept, 0)
+        py_decref(size)
+        py_decref(kept)
+        if ptr_is_null(merged) == 0:
+            py_decref(kept_key)
+            return merged
+    merged = _builtin_class_vars(cls, attrs)
+    kept = null() if ptr_is_null(merged) != 0 else py_tuple_new(2)
+    if ptr_is_null(kept) == 0:
+        size = py_int_from_i64(names)
+        py_tuple_set_item(kept, 0, merged)
+        py_tuple_set_item(kept, 1, size)
+        py_dict_set(attrs, kept_key, kept)
+        py_decref(size)
+        py_decref(kept)
+    py_decref(kept_key)
+    return merged
+
+
+def _builtin_class_vars(cls, attrs):
+    """NEW dict of a builtin class's namespace: ``attrs``, the members that
+    live beside the class (vars(list)) and its descriptors."""
     members = null()
     index: int = _builtin_namespace_index(cls)
     if index >= 0:

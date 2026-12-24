@@ -58,6 +58,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "lambda_globals_and_yields",
     "lambda_none_results",
     "late_imports",
+    "threading_names",
     "library_star_imports",
     "local_class_scopes",
     "local_class_values",
