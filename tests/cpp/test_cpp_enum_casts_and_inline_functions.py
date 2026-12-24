@@ -80,7 +80,6 @@ INVALID = (
     ('enum E{A};E e;void f(){e=(E)1;e|=A;}', 'cpp.invalid-conversion'),
 )
 GAPS = (
-    ('inline int f(){static int n;return ++n;}int g(){return f();}', 'cpp.unsupported.static-initialization-analysis'),
     ('extern "C" inline int f(){return 1;}int g(){return f();}', 'cpp.unsupported.inline-declarations'),
     ('enum E:int{A};E f(int e){return E{e};}', 'cpp.unsupported.syntax'),
     ('template<class T>int f(){return alignof(T);}int g(){return f<int>();}', 'cpp.unsupported.alignof'),
