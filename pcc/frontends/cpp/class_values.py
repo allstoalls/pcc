@@ -685,8 +685,13 @@ def assign(parser, lhs, rhs, coord):
                             "assignment to a class temporary is not implemented", coord)
     if isinstance(lhs.dtype, ConstType):
         raise CppDiagnostic("cpp.const-assignment", "assignment requires a modifiable lvalue", coord)
+    from pcc.frontends.cpp.base_layout import overlaps, store
     if isinstance(lhs.node, c_ast.ID):
         node = c_ast.Assignment("=", lhs.node, value, coord)
+    elif overlaps(lhs.dtype, parser.types, coord):
+        stored = store(parser, lhs.dtype, lhs.node, value, coord)
+        return Expression(c_ast.UnaryOp("*", stored, coord), lhs.dtype, True, discarded_known=True, discarded_node=stored,
+                          constant_fact=not_constant(unqualified(lhs.dtype), "modification of a runtime object", coord))
     else:
         # [expr.ass]/1 sequences the right operand first.
         name = parser._fresh_projection_name("__pcc_cpp_assigned_")

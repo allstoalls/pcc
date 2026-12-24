@@ -426,8 +426,11 @@ def lower_member_initializers(parser, definition, this, initializers):
 def lower_base_initializer(parser, definition, this, initializer):
     """Construct the base subobject at its address; never copy or zero it."""
     from pcc.frontends.cpp.inheritance import base_slot
+    from pcc.frontends.cpp.inherited_constructors import Passed
     slot = base_slot(definition)
     base = slot.dtype
+    if isinstance(initializer, Passed):
+        return [initializer.call(parser, slot.subobject_address(this, slot.coord), slot.coord)]
     copied = initializer is not None and len(initializer.expressions) == 1 and (
         unqualified(initializer.expressions[0].dtype) is base)
     if not base.definition.constructors.overloads and not copied:

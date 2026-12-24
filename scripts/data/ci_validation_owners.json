@@ -313,6 +313,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_base_tail_padding.py::test_programs_run_natively_with_owned_compile_assemble_and_link[layouts-and-assignments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_bit_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[counts-and-powers]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1623,6 +1630,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_deleted_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deleted-members-of-a-guard]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deleting_destructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[virtual-destruction]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4346,6 +4360,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_implicit_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[user-assignment-of-another-type-keeps-the-implicit-one]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_inherited_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constructors-of-the-base]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

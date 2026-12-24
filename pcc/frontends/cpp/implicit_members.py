@@ -349,6 +349,7 @@ class CopyMember(DeferredMember):
 
     def _assign(self, parser):
         from pcc.frontends.cpp.anonymous_unions import field
+        from pcc.frontends.cpp.base_layout import overlaps, store
         from pcc.frontends.cpp.inheritance import BaseSlot
         from pcc.frontends.cpp.parser import Expression
         coord, statements = self.coord, []
@@ -365,6 +366,8 @@ class CopyMember(DeferredMember):
             elif is_class_type(part.dtype) and assignment_candidates(parser, part.dtype) is not None:
                 statements.append(_assigned(parser, Expression(target, part.dtype, True, discarded_known=True),
                                          source, coord))
+            elif is_class_type(part.dtype) and overlaps(part.dtype, parser.types, coord):
+                statements.append(store(parser, part.dtype, target, source.node, coord))
             else:
                 statements.append(c_ast.Assignment("=", target, source.node, coord))
         statements.append(c_ast.Return(c_ast.ID(self.this.c_name, coord), coord))
@@ -545,7 +548,9 @@ def plan_default(parser, definition, symbol):
             owner = _element_class(part.dtype)
             if owner is None or not owner.definition.constructors.overloads:
                 continue
-            selected = resolve_overload(owner.definition.constructors, [], parser.types, coord, [], [])
+            selected = (getattr(symbol, "constructor_inherited", None) if isinstance(part, BaseSlot) else None)
+            if selected is None:
+                selected = resolve_overload(owner.definition.constructors, [], parser.types, coord, [], [])
             if getattr(selected, "constructor_deleted", False):
                 raise CppDiagnostic("cpp.deleted-default-constructor", "a member has no default constructor", coord)
             if isinstance(part, BaseSlot):
@@ -569,6 +574,7 @@ def bind_default(parser, pending):
     """The body of a defaulted default constructor, made when something uses it."""
     from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.constructors import lower_member_initializers
+    from pcc.frontends.cpp.inherited_constructors import initializers
     symbol = pending.symbol
     definition = symbol.class_owner.definition
 
@@ -577,7 +583,7 @@ def bind_default(parser, pending):
         enclosing = parser.full_expression, parser.temporary_storage
         parser.full_expression, parser.temporary_storage = FullExpression(), []
         try:
-            stores = lower_member_initializers(parser, definition, pending.this, {})
+            stores = lower_member_initializers(parser, definition, pending.this, initializers(pending))
             return parser.temporary_storage + stores
         finally:
             parser.full_expression, parser.temporary_storage = enclosing

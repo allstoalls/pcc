@@ -73,8 +73,8 @@ def object_layout(dtype, types, coord):
         from pcc.frontends.cpp.inheritance import base_specifier, is_empty_class
         specifier = base_specifier(plain.definition)
         if specifier is not None and not is_empty_class(specifier.dtype):
-            # inheritance.py admits only bases whose leading C field is exact.
-            fields.insert(0, object_layout(specifier.dtype, types, coord))
+            from pcc.frontends.cpp.base_layout import field_layout
+            fields.insert(0, field_layout(plain.definition, types, coord))
         from pcc.frontends.cpp.virtual_functions import owns_vptr
         if owns_vptr(plain.definition):
             fields.insert(0, pointer_scalar_layout())

@@ -126,11 +126,6 @@ GAPS = {
     "multiple-bases": "struct A{};struct B{};struct D:A,B{};",
     "polymorphic-derived": "struct B{int x;};struct D:B{virtual int f(){return 1;}};",
     "value-initialized-constructorless-base": "struct B{int x;};struct D:B{D():B(){}};",
-    "tail-padding-reuse": "class B{int x;char c;public:int get(){return x;}};struct D:B{char d;};",
-    "partial-tail-padding-reuse":
-        "class B{int x;char c;public:int get(){return x;}};struct D:B{short d;};",
-    "later-aligned-member-cannot-repair-offset":
-        "class B{int x;char c;public:int get(){return x;}};struct D:B{char d;long long y;};",
     "empty-base-at-member-address": "struct E{};struct D:E{E e;int y;};",
     "qualified-member-access": "struct B{int x;};struct D:B{int x;};int f(){D d;return d.B::x;}",
 }

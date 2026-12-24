@@ -110,8 +110,10 @@ def define_object(parser, symbol, dtype):
     """Construct the namespace object `symbol` before main, from the initializer ahead."""
     from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.sema import Scope
+    from pcc.frontends.cpp.virtual_functions import require_concrete
     coord = symbol.coord
     _check_context(parser, coord)
+    require_concrete(dtype, coord)
     enclosing = parser.scope, parser.full_expression, parser.temporary_storage
     parser.scope, parser.full_expression, parser.temporary_storage = Scope(parser.scope), FullExpression(), []
     parser.lifetimes.enter()

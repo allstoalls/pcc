@@ -123,7 +123,7 @@ def require_usable(symbol, coord, *, object_type=None, initialization_kind='defa
         raise ValueError('unknown constructor initialization kind')
     if not getattr(symbol, 'constructor_defaulted', False):
         return
-    if symbol.parameters:
+    if symbol.parameters and getattr(symbol, 'constructor_inherited', None) is None:
         return  # An implicit or defaulted copy (implicit_members.py).
     if symbol.constructor_deleted:
         raise CppDiagnostic('cpp.deleted-default-constructor',

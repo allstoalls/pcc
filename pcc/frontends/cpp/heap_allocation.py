@@ -232,6 +232,22 @@ def initialize(parser, dtype, kind, arguments, pointer, coord):
     return [c_ast.Assignment('=', c_ast.UnaryOp('*', pointer, coord), value, coord)]
 
 
+def free_after(parser, destructor, name, dtype, coord):
+    """Destroy the object that the pointer `name` designates, then free its storage."""
+    from pcc.frontends.cpp.size_queries import sizeof_type
+    size_type = c_size_type_name(parser.types.target_triple)
+
+    def freed():
+        return _deallocate(parser, name, size_type, sizeof_type(dtype, parser.types, coord), None, coord)
+    this = _cast(parser, c_ast.ID(name, coord), PointerType(dtype), coord)
+    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([this], coord), coord)
+    if destructor.nonthrowing:
+        return [call, freed()]
+    # [expr.delete]/7: the storage is freed also when the destructor throws.
+    region = c_ast.UnwindRegion(freed(), True, coord)
+    return [region, call, c_ast.UnwindLeave(region, None, coord), freed()]
+
+
 def lower_delete(parser, expression, global_only, array, coord):
     """`delete p` / `delete[] p` for a pointer to a complete object type."""
     from pcc.frontends.cpp.parser import Expression
@@ -250,7 +266,7 @@ def lower_delete(parser, expression, global_only, array, coord):
     name = parser._fresh_projection_name('__pcc_cpp_delete_')
     pointer_type = PointerType(dtype.pointee)
     items = [parser._decl(name, pointer_type, coord, expression.node)]
-    body = []
+    body, virtual = [], False
     if is_class_type(element):
         definition = element.definition
         if array:
@@ -259,8 +275,6 @@ def lower_delete(parser, expression, global_only, array, coord):
                 raise CppDiagnostic('cpp.unsupported.class-array-lifetime',
                                     'array-delete class elements require destructor and cookie semantics', coord)
         else:
-            if definition.polymorphic:
-                unsupported(coord, 'deleting a polymorphic object requires virtual deleting destructors')
             destructor = definition.destructor
             from pcc.frontends.cpp.member_initialization import requires_destruction
             if destructor is None and requires_destruction(element):
@@ -272,14 +286,20 @@ def lower_delete(parser, expression, global_only, array, coord):
                 check_usable(parser.scope, destructor, coord)
                 request_body(parser, destructor, coord)
                 declare_nonthrowing(parser, destructor)
-                this = _cast(parser, c_ast.ID(name, coord), PointerType(element), coord)
-                body.append(c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([this], coord), coord))
-                if not destructor.nonthrowing:
-                    # [expr.delete]/7: the storage is freed also when the destructor throws.
-                    freed = _deallocate(parser, name, size_type, sizeof_type(element, parser.types, coord), None, coord)
-                    region = c_ast.UnwindRegion(freed, True, coord)
-                    body = [region, *body, c_ast.UnwindLeave(region, None, coord)]
-    if array:
+                virtual = getattr(destructor, 'method_virtual', False)
+                if not virtual:
+                    body = free_after(parser, destructor, name, element, coord)
+    if virtual:
+        # [expr.delete]/3: the final overrider knows the complete object.
+        from pcc.frontends.cpp.virtual_functions import deleting_callee
+        this = _cast(parser, c_ast.ID(name, coord), PointerType(element), coord)
+        function = deleting_callee(destructor, c_ast.ID(name, coord), coord)
+        if parser.unevaluated_depth and destructor.nonthrowing:
+            parser.nonthrowing_entries.append(function)
+        body.append(c_ast.FuncCall(function, c_ast.ExprList([this], coord), coord))
+    elif body:
+        pass
+    elif array:
         void_pointer = _cast(parser, c_ast.ID(name, coord), PointerType('void'), coord)
         body.append(_call(parser, ALLOCATION_NAMES[('delete', True)], 'void', (PointerType('void'),),
                           [void_pointer], coord))

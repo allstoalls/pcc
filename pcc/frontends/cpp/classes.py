@@ -171,6 +171,7 @@ class ClassDefinition:
         self.nested_definitions = []
         self.nested_declarations = []
         self.inline_constructors = []
+        self.inherits_constructors = None
         self.defaulted_constructors = []
         # Copy and move members defaulted here, by name (defaulted_copies.py).
         self.defaulted_copies = {}
@@ -312,7 +313,7 @@ class ClassDefinition:
     def standard_aggregate(self):
         """[dcl.init.aggr]/1, which admits a public base."""
         # The class of a lambda-expression is none ([expr.prim.lambda.closure]/1).
-        return (not self.polymorphic and self.dtype.closure is None and not (self.cpp20 and self.declares_constructor)
+        return (not self.polymorphic and self.dtype.closure is None and self.inherits_constructors is None and not (self.cpp20 and self.declares_constructor)
                 and (self.base is None or self.base.access == "public")
                 and all(not getattr(constructor, "constructor_user_provided", True)
                         and not getattr(constructor, "constructor_explicit", False)
@@ -325,6 +326,7 @@ class ClassDefinition:
         from pcc.frontends.cpp.defaulted_copies import COPY_CONSTRUCTOR, MOVE_CONSTRUCTOR
         return (COPY_CONSTRUCTOR in self.defaulted_copies or MOVE_CONSTRUCTOR in self.defaulted_copies
                 or any([not getattr(constructor, "constructor_implicit", False)
+                        and getattr(constructor, "constructor_inherited", None) is None
                         for constructor in self.constructors.overloads]))
 
     @property
@@ -407,8 +409,8 @@ class ClassDefinition:
             )
             for member in self.members
         ]
-        from pcc.frontends.cpp.inheritance import base_field
-        leading = base_field(self, project_type)
+        from pcc.frontends.cpp.base_layout import base_field
+        leading = base_field(self)
         if leading is not None:
             # Itanium 2.4: the primary non-virtual base subobject is at offset 0.
             declarations.insert(0, leading)
@@ -931,6 +933,8 @@ def _parse_class_definition(parser, keyword, dtype):
         # After every member prototype and before any published body.
         from pcc.frontends.cpp.virtual_functions import complete_class
         definition.method_declarations.extend(complete_class(parser, definition))
+    from pcc.frontends.cpp.inherited_constructors import declare as declare_inherited
+    definition.method_declarations.extend(declare_inherited(parser, definition))
     if dtype.requested_alignment or any(array_type(member.dtype) or member.member_alignment
                                         for member in definition.members):
         from pcc.frontends.cpp.size_queries import sizeof_type

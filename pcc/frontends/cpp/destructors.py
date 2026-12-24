@@ -154,6 +154,7 @@ def parse_virt_specifiers(parser):
 
 
 def parse_destructor(parser, definition=None, *, virtual_token=None, inline=False):
+    from pcc.frontends.cpp.virtual_functions import overridden_destructor
     parent = parser.scope
     outside = definition is None
     if outside:
@@ -177,6 +178,15 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     specifiers = () if outside else parse_virt_specifiers(parser)
     from pcc.frontends.cpp.deleted_functions import ahead, finish
     deleted = ahead(parser)
+    pure = (not outside and parser._peek().value == "="
+            and parser.cursor.tokens[parser.cursor.position + 1].value == "0")
+    if pure:
+        parser.cursor.position += 2
+        if virtual_token is None and overridden_destructor(definition) is None:
+            raise CppDiagnostic("cpp.invalid-pure-specifier", "a pure-specifier requires a virtual function", name.coord)
+        if parser._peek().value != ";":
+            raise CppDiagnostic("cpp.invalid-pure-specifier",
+                                "a function definition cannot have a pure-specifier", parser._peek().coord)
     defaulted = not deleted and parser._peek().value == "="
     if defaulted:
         if outside:
@@ -220,7 +230,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     if not outside:
         from pcc.frontends.cpp.virtual_functions import declare_destructor as declare_virtual_destructor
         declare_virtual_destructor(definition, symbol, function_declaration, virtual_token, specifiers,
-                                   name.coord)
+                                   name.coord, pure)
     if defaulted:
         from pcc.frontends.cpp.default_destructors import defer_definition
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)

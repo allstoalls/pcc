@@ -25,8 +25,8 @@ RTTI, typeinfo or cross-compiler table interoperability claim, so tables of
 different translation units are interchangeable but not identical. With a
 single base every subobject is at offset 0, so an overrider receives the
 caller's this pointer and a covariant pointer or reference result needs no
-adjustment. Pure entries and the deleting-destructor entry hold a null
-pointer because delete-expressions are an explicit allocation gap.
+adjustment. Pure entries hold a null pointer. The deleting destructor is a
+static function next to the table, since a unit that has no table needs none.
 """
 from copy import deepcopy
 from dataclasses import dataclass
@@ -38,6 +38,7 @@ from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, const
 
 VPTR_FIELD = "__pcc_cpp_vptr"
 TABLE_OBJECT = "__pcc_cpp_vtable_object_"
+DELETING = "__pcc_cpp_deleting_"
 
 
 def _unsupported(coord, detail):
@@ -244,7 +245,7 @@ def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord, 
     definition.virtual_functions.append(symbol)
 
 
-def declare_destructor(definition, symbol, declaration, virtual_token, specifiers, coord):
+def declare_destructor(definition, symbol, declaration, virtual_token, specifiers, coord, pure=False):
     """A destructor is virtual if declared so or if a base destructor is virtual."""
     overridden = overridden_destructor(definition)
     if "override" in specifiers and overridden is None:
@@ -257,7 +258,7 @@ def declare_destructor(definition, symbol, declaration, virtual_token, specifier
     if overridden is not None:
         _check_final(overridden, coord)
     symbol.method_virtual = True
-    symbol.method_pure = False
+    symbol.method_pure = pure
     symbol.method_final = "final" in specifiers
     symbol.virtual_prototype = declaration
     symbol.overridden = overridden
@@ -332,7 +333,7 @@ def complete_class(parser, definition, *, synthesize_constructors=True):
     elif not definition.abstract and not definition.constructors.overloads:
         from pcc.frontends.cpp.default_constructors import declare_implicit_default_constructor
         implicit.append(declare_implicit_default_constructor(parser, definition))
-    fields, values = [], []
+    fields, values, functions = [], [], []
     for index, entry in enumerate(entries):
         name = _slot_name(index)
         function = deepcopy(entry.overrider.virtual_prototype.type)
@@ -341,7 +342,10 @@ def complete_class(parser, definition, *, synthesize_constructors=True):
         fields.append(field)
         if entry.overrider.variadic:
             parser.variadic_virtual_obligations.slot(definition, index, entry, field)
-        if entry.deleting or entry.overrider.method_pure:
+        if entry.deleting and not entry.overrider.method_pure:
+            functions.append(_deleting_destructor(parser, definition, entry.overrider))
+            values.append(c_ast.ID(functions[-1].decl.name, coord))
+        elif entry.deleting or entry.overrider.method_pure:
             values.append(c_ast.Constant("int", "0", coord))
         else:
             values.append(c_ast.ID(entry.overrider.c_name, coord))
@@ -353,7 +357,31 @@ def complete_class(parser, definition, *, synthesize_constructors=True):
         c_ast.TypeDecl(name, ["const"], c_ast.Struct(tag, None, coord), coord),
         c_ast.InitList(values, coord), None, coord,
     )
-    return [table, storage, *implicit]
+    return [table, *(deepcopy(function.decl) for function in functions), storage, *implicit, *functions]
+
+
+def _deleting_destructor(parser, definition, destructor):
+    """[class.dtor]/12: destroy the complete object, then free its storage."""
+    from pcc.frontends.cpp.heap_allocation import free_after
+    owner, coord = definition.dtype, definition.dtype.coord
+    name = DELETING + owner.c_tag
+    declaration = parser._decl(name, "void", coord)
+    declaration.type = deepcopy(destructor.virtual_prototype.type)
+    _rename(declaration.type, name)
+    declaration.storage = ["static"]
+    this = declaration.type.args.params[0].name
+    if this is None:
+        raise ValueError("a destructor prototype names its object")
+    body = free_after(parser, destructor, this, owner, coord)
+    return c_ast.FuncDef(declaration, None, c_ast.Compound(body, coord), coord)
+
+
+def deleting_callee(destructor, this_node, coord):
+    """Load the deleting destructor of the final overrider."""
+    from copy import copy
+    entry = copy(destructor)
+    entry.virtual_slot = _slot_name(destructor.virtual_index + 1)
+    return callee(entry, this_node, coord)
 
 
 def base_without_destructor(definition):

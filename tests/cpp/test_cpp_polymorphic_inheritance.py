@@ -121,9 +121,6 @@ INVALID = {
 GAPS = {
     "nonempty-non-dynamic-base":
         ("struct B{int x;};struct D:B{D(){} virtual int f(){return 1;}};", "cpp.unsupported.base-classes"),
-    "dynamic-base-tail-padding":
-        ("struct B{B(){} virtual int f(){return 1;} int x;};struct D:B{int y;D(){}};",
-         "cpp.unsupported.base-classes"),
 }
 
 
@@ -146,7 +143,8 @@ TABLES = ("struct B{B(){} virtual int f(){return 1;} virtual int g(){return 2;} 
 def table_object(ir, tag):
     line, = [line for line in ir.splitlines() if line.startswith("@") and "vtable_object" in line
              and line.split(" =")[0].endswith("_" + tag)]
-    return re.findall(r"ptr (@\w+|null)", line.split(" global ", 1)[1])
+    entries = re.findall(r"ptr (@\w+|null)", line.split(" global ", 1)[1])
+    return ["deleting " + tag if entry.endswith("deleting___pcc_cpp_class_" + tag) else entry for entry in entries]
 
 
 def function_body(ir, name):
@@ -159,7 +157,7 @@ def function_body(ir, name):
 ])
 def test_virtual_table_owns_defaulted_d1_without_direct_use(source):
     ir = lower(source + "void use(){D d;}")
-    assert table_object(ir, "1D") == ["@_ZN1DD1Ev", "null"]
+    assert table_object(ir, "1D") == ["@_ZN1DD1Ev", "deleting 1D"]
     body = function_body(ir, "_ZN1DD1Ev")
     assert body.index("vtable_object") < body.index("@_ZN1BD1Ev")
 
@@ -168,8 +166,8 @@ def test_derived_table_extends_the_primary_base_table_in_place():
     ir = lower(TABLES + "void use(){D d;}")
     record = [line for line in ir.splitlines() if " = type {" in line and line.split(" =")[0].endswith("class_1D")]
     assert record and record[0].split(" = type ")[1].endswith("__pcc_cpp_class_1B, i32 }")
-    assert table_object(ir, "1B") == ["@_ZN1B1fEv", "@_ZN1B1gEv", "@_ZN1BD1Ev", "null"]
-    assert table_object(ir, "1D") == ["@_ZN1B1fEv", "@_ZN1D1gEv", "@_ZN1DD1Ev", "null", "@_ZN1D1hEv"]
+    assert table_object(ir, "1B") == ["@_ZN1B1fEv", "@_ZN1B1gEv", "@_ZN1BD1Ev", "deleting 1B"]
+    assert table_object(ir, "1D") == ["@_ZN1B1fEv", "@_ZN1D1gEv", "@_ZN1DD1Ev", "deleting 1D", "@_ZN1D1hEv"]
 
 
 def test_construction_and_destruction_store_the_class_table():

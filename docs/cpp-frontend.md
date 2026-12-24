@@ -895,6 +895,20 @@ caller's storage (`class_result_objects.py`), so a class like `std::vector` can 
 returned without a copy. Any other object is copied or moved before the local
 objects are destroyed.
 
+`using Base::Base;` makes the constructors of the direct base candidates for the derived
+class. The base gets the caller's arguments without another copy. Constructor templates
+are not inherited yet, and such a constructor has no constant evaluation
+([tests](../tests/cpp/test_cpp_inherited_constructors.py)).
+
+`delete` through a base with a virtual destructor calls the deleting destructor of the
+object, which frees the storage with its real size. A destructor can be pure. A program
+with such a class needs the global deallocation function
+([tests](../tests/cpp/test_cpp_deleting_destructors.py)).
+
+A member of a derived class can start in the tail padding of its base, as the
+Itanium C++ ABI and its arm64 variant for macOS lay it out. An assignment to a base
+copies its data alone ([tests](../tests/cpp/test_cpp_base_tail_padding.py)).
+
 The left operand of an assignment can be a class prvalue or xvalue, as in `f() = x`, and a
 member function template can take classes by value
 ([tests](../tests/cpp/test_cpp_class_rvalue_receivers.py)).

@@ -2,16 +2,14 @@
 
 N4659 [class.derived], [class.member.lookup], [class.access.base],
 [conv.ptr]/3, [dcl.init.ref]/5 and [class.protected]; Itanium C++ ABI 2.4
-(a primary non-virtual base at offset 0, the empty-base optimization, and
-tail-padding reuse of a non-POD base).
+(a primary non-virtual base at offset 0 and the empty-base optimization).
 
 One direct base per class, so every base subobject is at offset 0 of its
 derived object and a Derived* converts to Base* without adjustment. A base
-whose layout the existing C aggregate projection reproduces exactly is a
-leading C field; an empty base is allocated no storage. A dynamic base is
-the primary base and shares its table pointer (virtual_functions.py).
-Layouts that need tail-padding reuse, or a nonempty non-dynamic base after
-a new table pointer, remain explicit capability boundaries.
+is a leading C field (base_layout.py); an empty base is allocated no storage.
+A dynamic base is the primary base and shares its table pointer
+(virtual_functions.py). A nonempty non-dynamic base after a new table pointer
+remains an explicit capability boundary.
 
 [temp.dep]/3: the base of a class template may be a template parameter, a member
 type of one or a template-id of the parameters. retained_class_templates.py
@@ -21,10 +19,10 @@ unqualified lookup in the class does not examine it (visible_base).
 from dataclasses import dataclass
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.base_layout import BASE_FIELD, base_address, reuses_tail_padding
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import PointerType, const_qualified, retains_qualifiers, unqualified
 
-BASE_FIELD = "__pcc_cpp_base"
 ACCESS_ORDER = {"public": 0, "protected": 1, "private": 2}
 MAX_DEPENDENT_BASE_DEPTH = 16
 
@@ -98,28 +96,6 @@ def is_empty_class(dtype):
         return False
     base = direct_base(dtype)
     return base is None or is_empty_class(base)
-
-
-def pod_for_layout(dtype):
-    """Itanium 'POD for the purpose of layout' for the admitted class shapes.
-
-    Conservative: no base, no virtual function, no user-declared special
-    member, only public data members without default member initializers, and
-    recursively POD class members. Anything else may have its tail padding
-    reused by a derived class, so it is not treated as POD here.
-    """
-    from pcc.frontends.cpp.classes import is_class_type
-    definition = unqualified(dtype).definition
-    if (base_specifier(definition) is not None or definition.polymorphic
-            or definition.constructors.overloads or definition.destructor is not None
-            or definition.scope.names.get("operator=") is not None):
-        return False
-    for member in definition.members:
-        if member.access != "public" or getattr(member, "default_initializer_tokens", None) is not None:
-            return False
-        if is_class_type(member.dtype) and not pod_for_layout(member.dtype):
-            return False
-    return True
 
 
 def parse_base_clause(parser, definition_keyword, dtype):
@@ -219,7 +195,7 @@ def using_declaration(parser, definition):
     parser._accept("typename")
     from pcc.frontends.cpp.declarators import _scope_separator
     name = parser._name()
-    owner, member = None, None
+    owner, member, constructors = None, None, False
     if parser._peek().value == "<":
         from pcc.frontends.cpp.class_templates import specialize
         symbol = parser.scope.resolve_name(name)
@@ -227,21 +203,24 @@ def using_declaration(parser, definition):
             owner = specialize(parser, symbol, name.coord)
             if _scope_separator(parser.cursor) is not None:
                 member = parser._identifier().value
+                constructors = member == name.parts[-1]
     elif len(name.parts) > 1:
         from pcc.frontends.cpp.declarators import QualifiedName
         symbol = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
                                            qualifier_only=True)
         owner, member = None if symbol is None else unqualified(symbol.dtype), name.parts[-1]
+        constructors = member == name.parts[-2] or owner is not None and member == owner.name  # [class.qual]/2
     specifier = base_specifier(definition)
     if owner is None or member is None or parser._peek().value != ";":
         unsupported("this class using-declaration is not implemented", keyword.coord)
     parser._expect(";")
-    if specifier is None or owner not in [unqualified(specifier.dtype)] + base_chain(specifier.dtype):
+    if constructors and specifier is not None and owner is unqualified(specifier.dtype):
+        definition.inherits_constructors = name.coord  # inherited_constructors.py
+        return
+    if constructors or specifier is None or owner not in [unqualified(specifier.dtype)] + base_chain(specifier.dtype):
         raise CppDiagnostic("cpp.invalid-using-declaration", "a class using-declaration must name a member of a base",
                             name.coord)
     found, _ = find_member(owner, member)
-    if member == owner.name:
-        unsupported("inheriting constructors are not implemented", name.coord)
     if found is None:
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member + "'", name.coord)
     if (specifier.access != "public" or definition.access != "public"
@@ -286,50 +265,6 @@ def instantiate_base(parser, specifier, arguments, instance):
     return BaseSpecifier(base, specifier.access, specifier.coord)
 
 
-def record_fields(dtype, types, coord):
-    """Storage facts in ClassDefinition.c_declaration order: (layout, data size)."""
-    from pcc.frontends.cpp.size_queries import member_layout, object_layout
-    from pcc.frontends.c.c_abi_layout import pointer_scalar_layout
-    definition = unqualified(dtype).definition
-    fields = []
-    from pcc.frontends.cpp.virtual_functions import owns_vptr
-    if owns_vptr(definition):
-        layout = pointer_scalar_layout()
-        fields.append((layout, layout.size))
-    specifier = base_specifier(definition)
-    if specifier is not None and not is_empty_class(specifier.dtype):
-        fields.append((object_layout(specifier.dtype, types, coord), data_size(specifier.dtype, types, coord)))
-    for member in definition.members:
-        layout = member_layout(member, types)
-        fields.append((layout, layout.size))  # A member's tail padding is never reused.
-    return fields
-
-
-def data_size(dtype, types, coord):
-    """Itanium dsize: the end of the last field's data, excluding tail padding."""
-    from pcc.frontends.c.c_abi_layout import natural_record_layout
-    fields = record_fields(dtype, types, coord)
-    record = natural_record_layout([layout for layout, _ in fields], minimum_size=1)
-    return max((offset + size for offset, (_, size) in zip(record.offsets, fields)), default=0)
-
-
-def _reuses_tail_padding(base, member, types, coord):
-    """Could the first member start inside the base's storage?
-
-    Itanium layout starts from dsize(base). A leading C field reserves
-    sizeof(base). Aligned offsets must coincide before we can represent
-    the derived class as a C record. An aligned first member consumes the
-    entire gap even if the base's last field left several padding bytes.
-    """
-    from pcc.frontends.cpp.size_queries import member_layout, object_layout
-    end = data_size(base, types, coord)
-    size = object_layout(base, types, coord).size
-    if end >= size:
-        return False
-    alignment = member_layout(member, types).alignment
-    return ((end + alignment - 1) & ~(alignment - 1)) < size
-
-
 def _leading_classes(dtype):
     """The classes of the subobjects at offset 0 of an object, itself included."""
     from pcc.frontends.cpp.classes import is_class_type
@@ -371,23 +306,6 @@ def check_derived_definition(definition):
         if definition.members and any(leading is empty for leading in _leading_classes(definition.members[0].dtype)
                                       for empty in bases):
             unsupported("an empty base at the address of a same-typed member is not implemented", coord)
-        return
-    # Itanium 2.4: derived members may occupy a non-POD base's tail padding.
-    # A leading base field works when the member's alignment skips that padding.
-    if (definition.members and not pod_for_layout(base)
-            and _reuses_tail_padding(base, definition.members[0], definition.layout_types, coord)):
-        unsupported("tail-padding reuse of a non-POD base by derived members is not implemented", coord)
-
-
-def base_field(definition, project_type):
-    """The leading C field holding a nonempty base subobject, if any."""
-    specifier = base_specifier(definition)
-    if specifier is None or is_empty_class(specifier.dtype):
-        return None
-    from pcc.frontends.cpp.classes import c_class_type
-    coord = specifier.coord
-    return c_ast.Decl(BASE_FIELD, [], [], [], c_class_type(BASE_FIELD, specifier.dtype, coord),
-                      None, None, coord)
 
 
 class BaseSlot:
@@ -395,6 +313,7 @@ class BaseSlot:
 
     def __init__(self, definition):
         specifier = base_specifier(definition)
+        self.definition = definition
         self.dtype = specifier.dtype
         self.coord = specifier.coord
         self.name = self.dtype.name
@@ -407,7 +326,8 @@ class BaseSlot:
             from pcc.frontends.cpp.classes import c_class_type
             typename = c_ast.Typename(None, [], c_ast.PtrDecl([], c_class_type(None, self.dtype, coord), coord), coord)
             return c_ast.Cast(typename, this_node, coord)
-        return c_ast.UnaryOp("&", c_ast.StructRef(this_node, "->", c_ast.ID(BASE_FIELD, coord), coord), coord)
+        field = c_ast.StructRef(this_node, "->", c_ast.ID(BASE_FIELD, coord), coord)
+        return base_address(self.definition, field, self.dtype, coord)
 
 
 def base_slot(definition):
@@ -453,7 +373,10 @@ def base_subobject(parser, expression, base, coord):
             node = c_ast.UnaryOp("*", c_ast.Cast(typename, address.node, coord), coord)
             del pointer
         else:
+            owner = unqualified(result.dtype).definition
             node = c_ast.StructRef(result.node, ".", c_ast.ID(BASE_FIELD, coord), coord)
+            if reuses_tail_padding(owner, owner.layout_types, coord):
+                node = c_ast.UnaryOp("*", base_address(owner, node, qualified, coord), coord)
         result = type(expression)(node, qualified, lvalue=True)
         result.discarded_known = expression.discarded_known
         result.discarded_node = expression.discarded_node
