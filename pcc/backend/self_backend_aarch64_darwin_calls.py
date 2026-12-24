@@ -103,7 +103,9 @@ from .self_backend_kernel import (
     get_indexed_function_kernel,
 )
 from .self_backend_value_arena import CompilerInt4
-from .self_backend_dynamic_alloca import DYNAMIC_ALLOCA_INTRINSIC
+from .self_backend_dynamic_alloca import (
+    DYNAMIC_ALLOCA_INTRINSIC, STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC,
+)
 from .self_backend_unwind import (
     ENTER as UNWIND_ENTER, LANDING as UNWIND_LANDING, PREFIX as UNWIND_PREFIX, SITE as UNWIND_SITE,
     begin_site, entry_label, require_enter_operands, site_number, take_mark,
@@ -1631,6 +1633,30 @@ def emit_dynamic_alloca_call(
     return lines
 
 
+def emit_stack_pointer_call(
+    func: ParsedFunction,
+    dest: str | None,
+    ret_type: TypeDesc,
+    callee: str,
+    args: tuple[tuple[TypeDesc, str], ...],
+    module_symbols: PreparedModuleSymbols,
+) -> list[str]:
+    """``llvm.stacksave`` and ``llvm.stackrestore``: read and set SP."""
+    if not func.aarch64_dynamic_stack:
+        raise BackendUnavailable(f"self backend {callee} outside a dynamic-stack frame in {func.name!r}")
+    if callee == STACK_SAVE_INTRINSIC:
+        if args or not ret_type.is_ptr:
+            raise BackendUnavailable(f"self backend {callee} expects ptr () in {func.name!r}")
+        if dest is None or not parsed_function_has_value_slot(func, dest):
+            return []
+        return [emitted_move_register_line("x9", "sp"), *store_value_regs_to_value_slot(func, dest, 9)]
+    if len(args) != 1 or not args[0][0].is_ptr or not ret_type.is_void:
+        raise BackendUnavailable(f"self backend {callee} expects void (ptr) in {func.name!r}")
+    lines = materialize_value(func, args[0][1], args[0][0], 9, module_symbols)
+    lines.append(emitted_move_register_line("sp", "x9"))
+    return lines
+
+
 def emit_abs_intrinsic_call(
     func: ParsedFunction,
     dest: str | None,
@@ -2756,6 +2782,8 @@ def emit_call_instruction(
         )
     if not is_indirect and callee == DYNAMIC_ALLOCA_INTRINSIC:
         return emit_dynamic_alloca_call(func, dest, args, module_symbols)
+    if not is_indirect and (callee == STACK_SAVE_INTRINSIC or callee == STACK_RESTORE_INTRINSIC):
+        return emit_stack_pointer_call(func, dest, ret_type, callee, args, module_symbols)
     if not is_indirect and callee in ("llvm.prefetch.p0", "llvm.prefetch.p0i8"):
         if (len(args) != 4 or not ret_type.is_void or not args[0][0].is_ptr
                 or any(not ty.is_int or ty.width != 32 for ty, _ in args[1:])

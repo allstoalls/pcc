@@ -40,12 +40,14 @@ def test_native_shutil_which_runtime_matches_present_and_missing(tmp_path):
 def test_native_shutil_which_path_keyword_matches_cpython(tmp_path):
     # which(cmd, path=...) fell back to CPython, so pcc.package.toolchain
     # ._find_tool was a no-libpython stub and pcc1 build-exec failed.
+    import os
     import shutil
     import sys
 
     from pcc.frontends.python.pipeline import compile_python
 
-    tool = tmp_path / "bin" / "pcc-probe-tool"
+    name = "pcc-probe-tool.bat" if os.name == "nt" else "pcc-probe-tool"
+    tool = tmp_path / "bin" / name
     tool.parent.mkdir()
     tool.write_text("#!/bin/sh\n")
     tool.chmod(0o755)
@@ -58,12 +60,15 @@ def test_native_shutil_which_path_keyword_matches_cpython(tmp_path):
             import shutil
 
             BIN = {str(tool.parent)!r}
+            TOOL = {name!r}
+            FOUND = {str(tool)!r}
+            BOTH = {"/nonexistent" + os.pathsep + str(tool.parent)!r}
 
             def main() -> None:
-                print(shutil.which("pcc-probe-tool", path=BIN) == BIN + "/pcc-probe-tool")
-                print(shutil.which("pcc-probe-tool", path="/nonexistent:" + BIN) == BIN + "/pcc-probe-tool")
-                print(shutil.which("pcc-probe-tool", path="/nonexistent"))
-                print(shutil.which("pcc-probe-tool", path=""))
+                print(shutil.which(TOOL, path=BIN) == FOUND)
+                print(shutil.which(TOOL, path=BOTH) == FOUND)
+                print(shutil.which(TOOL, path="/nonexistent"))
+                print(shutil.which(TOOL, path=""))
                 print(shutil.which("not-executable", path=BIN))
                 print(shutil.which("sh", path=None) == shutil.which("sh"))
 

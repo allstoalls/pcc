@@ -328,10 +328,12 @@ def _publish_worker_failure(exc, result_path, safe_exception_text, write_worker_
             write_worker_error(result_path, message)
         except Exception:
             pass
-    try:
-        sys.stderr.write("pcc frontend worker failed: " + message + "\n")
-    except Exception:
-        pass
+    # A machine-readable report is all that a driver writes to standard error.
+    if os.environ.get("PCC_DIAGNOSTIC_FORMAT", "text") == "text":
+        try:
+            sys.stderr.write("pcc frontend worker failed: " + message + "\n")
+        except Exception:
+            pass
     # Land the failure on disk too.  The stderr line above and the result
     # file both travel back through machinery that has already been
     # observed to lose the text entirely under pcc1, and the caller then

@@ -136,15 +136,14 @@ if GCC_TORTURE_RUNTIME_NATIVE_FAIL_PCC_PASS_CASES:
 
         native_result, pcc_result = run_native_and_pcc(case_path, REPO_ROOT)
 
-        native_result.require_execution("host reference")
+        # The programs check themselves. Clang fails these; GCC runs most of
+        # them, and then its output is compared too.
         pcc_result.require_execution("owned pcc")
-
-        assert (
-            native_result.returncode != 0
-        ), f"native runtime unexpectedly succeeded for {relative_path}"
         assert (
             pcc_result.returncode == 0
         ), f"pcc unexpectedly rejected {relative_path}:\n{pcc_result.stderr}"
+        if native_result.executed and native_result.returncode == 0:
+            assert (pcc_result.stdout, pcc_result.stderr) == (native_result.stdout, native_result.stderr)
 
 
 if GCC_TORTURE_RUNTIME_NATIVE_PASS_PCC_FAIL_CASES:

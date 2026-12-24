@@ -95,7 +95,7 @@ show("options", clear_options)
 show("hmac", lambda: hmac.new("key", b"m", "sha256"))
 show("json", lambda: json.loads('"\\u12"'))
 show("process", lambda: str(subprocess.CalledProcessError(3, ["a", "b c"])))
-show("signal", lambda: str(subprocess.CalledProcessError(-9, "cmd")))
+show("signal", lambda: str(subprocess.CalledProcessError(-15, "cmd")))
 show("ascii", lambda: zip_flags("plain.txt"))
 show("unicode", lambda: zip_flags("caf\xe9.txt"))
 show("mkdir", closed_mkdir)
@@ -110,7 +110,7 @@ options ['base']
 hmac TypeError: key: expected bytes or bytearray, but got 'str'
 json JSONDecodeError: Invalid \uXXXX escape: line 1 column 3 (char 2)
 process "Command ['a', 'b c'] returned non-zero exit status 3."
-signal "Command 'cmd' died with <Signals.SIGKILL: 9>."
+signal "Command 'cmd' died with <Signals.SIGTERM: 15>."
 ascii 0
 unicode 2048
 mkdir ValueError: Attempt to write to ZIP archive that was already closed

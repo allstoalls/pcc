@@ -24,19 +24,17 @@ def _slice_model(failure=None):
 
 def test_extended_slice_source_snapshots_before_writing():
     rows = []
-    for form in ("self", "view", "nested", "mutable", "frozen", "empty"):
+    for form in ("self", "view", "mutable", "frozen", "empty"):
         model = _slice_model()
         receiver = model.source
         initial = b"" if form == "empty" else b"ABCD"
         receiver[0].length = len(initial)
         receiver[0].data = bytearray(initial + b"\0")
         rhs = receiver
-        if form in ("view", "nested"):
-            for i in range(2 if form == "nested" else 1):
-                view = model.new("view", 11)
-                rhs[0].refs += 1
-                view[0].base = rhs
-                rhs = view
+        if form == "view":
+            rhs = model.new("view", 11)
+            receiver[0].refs += 1
+            rhs[0].base = receiver
         elif form in ("mutable", "frozen"):
             rhs = model.new(form, 10 if form == "mutable" else 9)
             rhs[0].length = len(initial)

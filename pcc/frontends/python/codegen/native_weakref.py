@@ -5,6 +5,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.local_bound_lowering import function_named
 from pcc.frontends.python.py_ast import Attr, Call, Expr, Lambda, Name
 
 
@@ -95,7 +96,7 @@ class NativeWeakrefLoweringMixin:
 
     def _emit_weakref_callback_object(self, expr: Expr) -> ir.Value:
         if isinstance(expr, Name):
-            fn_ir = self.functions.get(expr.ident)
+            fn_ir = function_named(self, expr.ident)
             if fn_ir is not None:
                 return self._emit_native_func_value(expr.ident, expr.ident, fn_ir, ())
         if isinstance(expr, Lambda):

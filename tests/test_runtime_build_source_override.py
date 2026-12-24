@@ -41,8 +41,16 @@ def runtime_sources(tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "_RUNTIME_DIR", runtime)
     monkeypatch.setattr(cache, "sys", SimpleNamespace(version="fixture-python", executable=sys.executable))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-    for name in cache._PCC_PY_ARCHIVE_ENV_KEYS:
+    for name in (*cache._PCC_PY_ARCHIVE_ENV_KEYS, "PCC_THREADED_RUNTIME_ARCHIVE"):
         monkeypatch.delenv(name, raising=False)
+    # A CI job reserves native provisioning; only a test's fake build passes.
+    real_subprocess, real_admission = cache.subprocess, cache.require_native_provisioning_allowed
+
+    def admit_only_a_fake_build():
+        if cache.subprocess is real_subprocess:
+            real_admission()
+
+    monkeypatch.setattr(cache, "require_native_provisioning_allowed", admit_only_a_fake_build)
     return SimpleNamespace(repo=repo, runtime=runtime, external=external, pcc_bin=pcc_bin)
 
 

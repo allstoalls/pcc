@@ -18,13 +18,13 @@ _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
 
-def sys_encoding_query(name: str) -> Optional[str]:
+def sys_encoding_query(name: str, platform: str) -> Optional[str]:
     """What ``sys.<name>()`` returns, for the queries with one fixed answer:
     compiled programs use UTF-8 mode, as CPython 3.15 does."""
     if name == "getdefaultencoding" or name == "getfilesystemencoding":
         return "utf-8"
     if name == "getfilesystemencodeerrors":
-        return "surrogateescape"
+        return "surrogatepass" if platform == "win32" else "surrogateescape"
     return None
 
 
@@ -801,7 +801,7 @@ class NativeSystemLoweringMixin:
         if kind == "sys._getframe":
             return self._emit_native_sys_getframe_call(expr)
         if kind is not None and kind.startswith("sys.") and not expr.args:
-            encoding = sys_encoding_query(kind[4:])
+            encoding = sys_encoding_query(kind[4:], self._target_sys_platform_text())
             if encoding is not None:
                 return self._emit_expr(StrLit(span=expr.span, ty=StrType(name="str"), value=encoding))
         if kind in ("sys.exception", "sys.exc_info") and not expr.args and not expr.kwargs:

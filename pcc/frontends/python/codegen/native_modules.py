@@ -59,7 +59,7 @@ def _sys_function_is_native(name: str) -> bool:
     """Whether a call of ``sys.<name>`` has a lowering of its own. A function
     for the reason _native_builtin_type_value_names gives."""
     return (name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info")
-            or sys_encoding_query(name) is not None)
+            or sys_encoding_query(name, "") is not None)
 
 
 def _native_builtin_type_value_names():

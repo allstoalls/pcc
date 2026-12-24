@@ -11,8 +11,6 @@ from pcc.backend import precise_stackmap as wire
 def test_native_stackmap_structural_scan(
     tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
-    # Compile the actual module in an isolated ordinary package context.
-    (tmp_path / "wiremap.py").write_bytes(Path(wire.__file__).read_bytes())
     locations = tuple(wire.StackMapLocation(
         kind=wire.LOCATION_STACK_INDIRECT,
         flags=wire.LOCATION_MANAGED | wire.LOCATION_OWNED,
@@ -27,7 +25,7 @@ def test_native_stackmap_structural_scan(
     data.write_bytes(wire.encode_stack_map(value))
     source = tmp_path / "probe.py"
     source.write_text(f'''
-from wiremap import (function_address_offsets, _scan_stack_map_payload,
+from pcc.backend.precise_stackmap import (function_address_offsets, _scan_stack_map_payload,
                      validate_stack_map_payload, PreciseStackMapError,
                      HEADER_SIZE, FUNCTION_SIZE)
 
@@ -58,6 +56,7 @@ main()
 ''', encoding="utf-8")
     expected = subprocess.run(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2])),
     )
     assert expected.returncode == 0, expected.stderr
     output = tmp_path / "probe"

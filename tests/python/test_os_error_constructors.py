@@ -4,6 +4,7 @@ The runtime model executes actual constructor/payload bodies, including forced
 relocation. Native execution remains a separate explicit-runtime integration
 gate. BlockingIOError.characters_written and Windows winerror are not qualified.
 """
+import os
 from pathlib import Path
 import re
 
@@ -32,6 +33,9 @@ ARGUMENTS = (
     (None, None), ("2", "text errno"), (2 ** 100, "large errno"),
     (2, "missing", "first", None, "second", "extra"),
 )
+if os.name == "nt":
+    # There the fourth argument is winerror, which changes errno and the text.
+    ARGUMENTS = tuple(value for value in ARGUMENTS if len(value) not in (4, 5))
 OS_ERROR_CLASSES = (
     (14, OSError), (34, FileNotFoundError), (35, FileExistsError),
     (36, PermissionError), (37, IsADirectoryError), (38, NotADirectoryError),

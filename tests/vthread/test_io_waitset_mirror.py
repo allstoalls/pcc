@@ -19,8 +19,8 @@ This is the structure/mirror gate for the CPU-only IO-waitset oracle
 from __future__ import annotations
 
 import importlib.util
+import os
 import random
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -30,6 +30,8 @@ import pytest
 
 # ``vthread_io_waitset_oracle`` is loaded by tests/vthread/conftest.py.
 import vthread_io_waitset_oracle as ORACLE
+
+from tests.owned_c_execution import run_c_build
 
 
 def _repo_root() -> Path:
@@ -240,15 +242,8 @@ def test_port_real_kqueue_skipped_with_reason():
 
 
 # ======================================================================
-# C runtime structure vs oracle (compiled standalone with cc)
+# C runtime structure vs oracle
 # ======================================================================
-
-
-def _c_compiler():
-    for cc in ("cc", "clang", "gcc"):
-        if shutil.which(cc):
-            return cc
-    return None
 
 
 def _oracle_poll_dataset(script):
@@ -259,10 +254,6 @@ def _oracle_poll_dataset(script):
 
 
 def test_c_abi_io_waitset_poll_matches_oracle_dataset(tmp_path, pcc_runtime_archive):
-    cc = _c_compiler()
-    if cc is None:
-        pytest.fail("no C compiler available")
-
     root = _repo_root()
     src_dir = root / "pcc" / "runtime" / "src"
     ws_h = src_dir / "py_io_waitset.h"
@@ -439,8 +430,8 @@ def test_c_abi_io_waitset_poll_matches_oracle_dataset(tmp_path, pcc_runtime_arch
     )
 
     exe = tmp_path / "io_waitset_diff.out"
-    build = subprocess.run(
-        [cc, "-std=c11", "-Wall", "-Wextra", f"-I{src_dir}",
+    build = run_c_build(
+        [os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", f"-I{src_dir}",
          str(harness), str(pcc_runtime_archive), "-lm", "-o", str(exe)],
         capture_output=True, text=True, timeout=60,
     )
@@ -453,10 +444,6 @@ def test_c_abi_io_waitset_poll_matches_oracle_dataset(tmp_path, pcc_runtime_arch
 def test_c_abi_io_waitset_semantics_and_capability(tmp_path, pcc_runtime_archive):
     """Scripted C semantics for the poll fallback + capability/skip probe, and
     (on kqueue platforms) the real kevent(2) backend over live pipe fds."""
-    cc = _c_compiler()
-    if cc is None:
-        pytest.fail("no C compiler available")
-
     root = _repo_root()
     src_dir = root / "pcc" / "runtime" / "src"
 
@@ -572,8 +559,8 @@ def test_c_abi_io_waitset_semantics_and_capability(tmp_path, pcc_runtime_archive
     """).lstrip())
 
     exe = tmp_path / "io_waitset_semantics.out"
-    build = subprocess.run(
-        [cc, "-std=c11", "-Wall", "-Wextra", f"-I{src_dir}",
+    build = run_c_build(
+        [os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", f"-I{src_dir}",
          str(harness), str(pcc_runtime_archive), "-lm", "-o", str(exe)],
         capture_output=True, text=True, timeout=60,
     )

@@ -291,6 +291,7 @@ def test_repeated_mapped_roots_preserve_assembly_and_object_bytes(monkeypatch):
 @pytest.mark.pcc_gate(
     probe=lambda: sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
 )
+@pytest.mark.usefixtures("precise_stackmap_tables")
 def test_repeated_mapped_roots_execute_with_owned_linker(monkeypatch, tmp_path):
     from tests.c.test_self_backend_x86_64_aggregate_stores import _run_owned_program
 

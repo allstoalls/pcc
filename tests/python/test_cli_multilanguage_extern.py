@@ -163,7 +163,7 @@ UNSIGNED_OBLIGATIONS = (
 def test_full_width_unsigned_python_extern_obligation(
     tmp_path, monkeypatch, request, pcc_runtime_archive, name, caller, expected,
 ):
-    """Known missing conversion, retained as an executable positive obligation.
+    """An unsigned result keeps its top bit in the Python int.
 
     Signed boxing of high-bit results is not unsigned success. No skip/xfail,
     wrapping expected output, or low-bit replacement hides this boundary.

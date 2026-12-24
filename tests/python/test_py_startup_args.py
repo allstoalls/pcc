@@ -217,7 +217,7 @@ class PyStartupArgsTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(run.returncode, 0, msg=run.stderr)
-        self.assertTrue(run.stdout.strip().endswith("/x.txt"))
+        self.assertTrue(run.stdout.strip().endswith(os.sep + "x.txt"))
 
     def test_compiled_os_env_subset_is_native(self):
         from pcc.frontends.python.pipeline import compile_python

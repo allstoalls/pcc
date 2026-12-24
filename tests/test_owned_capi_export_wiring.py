@@ -51,7 +51,7 @@ def _files(tmp_path):
         ("api.o", formats._unit("_PyFixture_Api")),
         ("unused.o", formats._unit("_unused_runtime_member")),
     ]))
-    Path(str(archive) + ".capi_syms").write_text("_PyFixture_Api\n", encoding="utf-8")
+    Path(str(archive) + ".capi_syms").write_text("_PyFixture_Api\n", encoding="utf-8", newline="\n")
     return obj, archive, tmp_path / "application"
 
 

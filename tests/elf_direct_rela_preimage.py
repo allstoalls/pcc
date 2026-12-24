@@ -19,8 +19,37 @@ ARCHIVE_PARAMETER = '    archives: list[bytes] | tuple[bytes, ...] = (),'
 PREVIOUS_ARCHIVE_PARAMETER = '    archives: list[bytes] = (),'
 
 
+# C library copies for replaced functions, the GNU property note, and sections
+# of mergeable constants.
+LIBRARY_OWNER_SHA256 = '2ce28751c687ac3665e1328f034a31c54cdd225421757b053a69dd91edeadcc8'
+LIBRARY_COPIES = 'def _with_library_copies(members, definitions, entry: str):\n    """Rename the C functions the program defines inside the C library archive."""\n    from .c_library_names import library_copies, replaced_c_functions\n    replaced = replaced_c_functions(definitions)\n    if not replaced or entry in definitions:\n        return members\n    archive_names = set()\n    for member in members:\n        archive_names.update(member.defines)\n    copies = library_copies(replaced, archive_names, entry)\n    if not copies:\n        return members\n    renamed = []\n    for member in members:\n        if not any(name in member.defines or name in member.undefined for name in copies):\n            renamed.append(member)\n            continue\n        obj = member.object\n        symbols = tuple([\n            ElfSymbol(copies[symbol.name], symbol.section_index, symbol.value, symbol.size,\n                      symbol.binding, symbol.type, symbol.visibility)\n            if symbol.binding != STB_LOCAL and symbol.name in copies else symbol\n            for symbol in obj.symbols\n        ])\n        renamed.append(ElfArchiveMember(\n            member.name, type(obj)(obj.sections, symbols, obj.machine),\n            frozenset([copies.get(name, name) for name in member.defines]),\n            frozenset([copies.get(name, name) for name in member.undefined]),\n        ))\n    return tuple(renamed)\n\n\n'
+LIBRARY_CALL = '            _with_library_copies(\n                (read_archive(archive_data, compact_relocations=compact_archive_relocations)\n                 if _input_store is None else _input_store.read_archive(archive_index)),\n                definitions, entry),\n'
+PREVIOUS_LIBRARY_CALL = '            (read_archive(archive_data, compact_relocations=compact_archive_relocations)\n             if _input_store is None else _input_store.read_archive(archive_index)),\n'
+PROPERTY_NOTE = '                if section.name == ".note.gnu.property" and not section.relocations:\n                    # The features a C compiler\'s object supports (CET, BTI).\n                    # The image has one only when every input does, and pcc\'s\n                    # objects state none, so the image states none either.\n                    continue\n'
+MERGE_CONSTANTS = 'SHF_MERGE = 0x10\nSHF_STRINGS = 0x20\n'
+MERGE_CHECK = '        section_flags = raw[2]\n        if raw[9] and section_flags & SHF_MERGE:\n            # Merging equal constants is optional. This linker keeps them all,\n            # so the section is an ordinary one.\n            section_flags &= ~(SHF_MERGE | SHF_STRINGS)\n        elif raw[9]:\n            raise ElfError(f"section {raw_names[source_index]!r} has unsupported entsize")\n        if raw[6] or raw[7]:\n            raise ElfError(f"section {raw_names[source_index]!r} has unsupported link/info")\n'
+PREVIOUS_MERGE_CHECK = '        if raw[6] or raw[7] or raw[9]:\n            raise ElfError(\n                f"section {raw_names[source_index]!r} has unsupported link/info/entsize"\n            )\n'
+MERGE_FLAGS = '            type=section_type,\n            flags=section_flags,\n'
+PREVIOUS_MERGE_FLAGS = '            type=section_type,\n            flags=raw[2],\n'
+
+
+def without_library_copies(source):
+    """Restore the exact owner from before a program could replace a C function."""
+    if LIBRARY_COPIES not in source:
+        return source
+    assert hashlib.sha256(source.encode()).hexdigest() == LIBRARY_OWNER_SHA256
+    for snippet in (LIBRARY_COPIES, LIBRARY_CALL, PROPERTY_NOTE, MERGE_CONSTANTS, MERGE_CHECK, MERGE_FLAGS):
+        assert source.count(snippet) == 1
+    source = source.replace(LIBRARY_COPIES, "").replace(PROPERTY_NOTE, "")
+    source = source.replace(LIBRARY_CALL, PREVIOUS_LIBRARY_CALL).replace(MERGE_CONSTANTS, "")
+    source = source.replace(MERGE_CHECK, PREVIOUS_MERGE_CHECK).replace(MERGE_FLAGS, PREVIOUS_MERGE_FLAGS)
+    assert hashlib.sha256(source.encode()).hexdigest() == BLOCK_OWNER_SHA256
+    return source
+
+
 def without_bytearray_block_check(source):
     """Restore the exact inline-storage owner for historical controls."""
+    source = without_library_copies(source)
     if BLOCK_CHECK not in source:
         return source
     assert hashlib.sha256(source.encode()).hexdigest() == BLOCK_OWNER_SHA256

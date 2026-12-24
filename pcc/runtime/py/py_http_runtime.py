@@ -19,6 +19,7 @@ from pcc.unsafe import (
     dynamic_library_open,
     dynamic_library_symbol,
     function_addr,
+    load_i64,
     load_i8,
     mul_overflow_i64,
     null,
@@ -46,8 +47,11 @@ pcc_platform_write = extern(
     "pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64
 )
 pcc_platform_close = extern("pcc_platform_close", (c_int64,), c_int64)
-pcc_platform_tcp_connect = extern(
-    "pcc_platform_tcp_connect", (c_ptr, c_ptr), c_int64
+pcc_platform_tcp_connect_start = extern(
+    "pcc_platform_tcp_connect_start", (c_ptr, c_ptr, c_ptr), c_int64
+)
+pcc_platform_socket_connect_observe = extern(
+    "pcc_platform_socket_connect_observe", (c_int64, c_int64), c_int64
 )
 pcc_platform_socket_send = extern(
     "pcc_platform_socket_send", (c_int64, c_ptr, c_int64, c_int64), c_int64
@@ -55,12 +59,27 @@ pcc_platform_socket_send = extern(
 pcc_platform_socket_recv = extern(
     "pcc_platform_socket_recv", (c_int64, c_ptr, c_int64, c_int64), c_int64
 )
+pcc_platform_poll_fd = extern(
+    "pcc_platform_poll_fd", (c_int64, c_int64, c_int64), c_int64
+)
 
 
 def _starts_with(value, prefix) -> int:
     index: int = 0
     while load_i8(prefix, index) != 0:
         if load_i8(value, index) != load_i8(prefix, index):
+            return 0
+        index = index + 1
+    return 1
+
+
+def _starts_with_ignoring_case(value, lower_prefix) -> int:
+    index: int = 0
+    while load_i8(lower_prefix, index) != 0:
+        byte: int = load_i8(value, index)
+        if byte >= 65 and byte <= 90:
+            byte = byte + 32
+        if byte != load_i8(lower_prefix, index):
             return 0
         index = index + 1
     return 1
@@ -285,12 +304,70 @@ def _request_append(destination, offset: int, source, capacity: int) -> int:
     return offset + index
 
 
-def _send_all(fd: int, data, length: int) -> int:
+def _request_headers(request, length: int, headers, capacity: int) -> int:
+    """Append the caller's header lines, and a User-Agent if they have none."""
+    named: int = 0
+    index: int = 0
+    count: int = 0
+    if ptr_is_null(headers) == 0:
+        count = py_list_len(headers)
+    while index < count and length >= 0:
+        item = py_list_getitem(headers, index)
+        if ptr_is_null(item) != 0:
+            return -1
+        line = py_str_utf8(item)
+        if _starts_with_ignoring_case(line, cstr("user-agent:")) != 0:
+            named = 1
+        length = _request_append(request, length, line, capacity)
+        if length >= 0:
+            length = _request_append(request, length, cstr("\r\n"), capacity)
+        py_decref(item)
+        index = index + 1
+    if named == 0 and length >= 0:
+        length = _request_append(request, length, cstr("User-Agent: pcc/1\r\n"), capacity)
+    if length >= 0:
+        length = _request_append(request, length, cstr("\r\n"), capacity)
+    return length
+
+
+def _connect(host, port, wait_ms: int) -> int:
+    """A connected nonblocking socket, or a negative number."""
+    output = stack_alloc(8)
+    outcome: int = pcc_platform_tcp_connect_start(host, port, output)
+    if outcome < 0:
+        return outcome
+    fd: int = load_i64(output, 0)
+    while outcome != 3:
+        outcome = pcc_platform_socket_connect_observe(fd, wait_ms)
+        if outcome != 3 and outcome != -4:
+            pcc_platform_close(fd)
+            return -1
+    return fd
+
+
+def _can_repeat(fd: int, result: int, events: int, wait_ms: int) -> int:
+    """Whether a socket call that gave result may be made again.
+
+    The socket does not block, so a peer that has not answered yet is waited
+    for here.
+    """
+    while result == -11 or result == -35:
+        ready: int = pcc_platform_poll_fd(fd, events, wait_ms)
+        if ready > 0:
+            return 1
+        if ready != -4:
+            return 0
+    if result == -4:
+        return 1
+    return 0
+
+
+def _send_all(fd: int, data, length: int, wait_ms: int) -> int:
     offset: int = 0
     while offset < length:
         count: int = pcc_platform_socket_send(fd, ptr_add(data, offset), length - offset, 0)
         if count < 0:
-            if count == -4:
+            if _can_repeat(fd, count, 4, wait_ms) != 0:
                 continue
             return -1
         if count == 0:
@@ -307,13 +384,17 @@ def _status_ok(header) -> int:
     return 0
 
 
-def _download_plain_http(url, destination) -> int:
+def _download_plain_http(url, destination, headers, timeout_ms: int) -> int:
+    # Without a timeout, wait as long as libcurl may receive nothing.
+    wait_ms: int = 30000
+    if timeout_ms > 0:
+        wait_ms = timeout_ms
     host = stack_alloc(512)
     port = stack_alloc(32)
     path = stack_alloc(4096)
     if _parse_http_url(url, host, port, path) != 0:
         return -2
-    socket_fd: int = pcc_platform_tcp_connect(host, port)
+    socket_fd: int = _connect(host, port, wait_ms)
     if socket_fd < 0:
         return -3
     request = stack_alloc(8192)
@@ -326,15 +407,14 @@ def _download_plain_http(url, destination) -> int:
         length = _request_append(request, length, host, 8192)
     if length >= 0:
         length = _request_append(
-            request,
-            length,
-            cstr("\r\nConnection: close\r\nUser-Agent: pcc/1\r\n\r\n"),
-            8192,
+            request, length, cstr("\r\nConnection: close\r\n"), 8192
         )
+    if length >= 0:
+        length = _request_headers(request, length, headers, 8192)
     if length <= 0:
         pcc_platform_close(socket_fd)
         return -4
-    if _send_all(socket_fd, request, length) != 0:
+    if _send_all(socket_fd, request, length, wait_ms) != 0:
         pcc_platform_close(socket_fd)
         return -5
     output_fd: int = open_file(destination, 1, 1)
@@ -350,7 +430,7 @@ def _download_plain_http(url, destination) -> int:
     while True:
         count = pcc_platform_socket_recv(socket_fd, buffer, 8192, 0)
         if count < 0:
-            if count == -4:
+            if _can_repeat(socket_fd, count, 1, wait_ms) != 0:
                 continue
             result = -7
             break
@@ -406,7 +486,7 @@ def py_http_download_to_file(url_object, destination_object) -> int:
         curl_result: int = _download_with_system_libcurl(url, destination, null(), 0)
         if curl_result == 0:
             return 0
-        return _download_plain_http(url, destination)
+        return _download_plain_http(url, destination, null(), 0)
     return -2
 
 
@@ -416,6 +496,9 @@ def py_http_request_to_file(url_object, destination_object, headers, timeout_ms:
     url = py_str_utf8(url_object)
     if _starts_with(url, cstr("https://")) == 0 and _starts_with(url, cstr("http://")) == 0:
         return -2
-    return _download_with_system_libcurl(
-        url, py_str_utf8(destination_object), headers, timeout_ms
-    )
+    destination = py_str_utf8(destination_object)
+    result: int = _download_with_system_libcurl(url, destination, headers, timeout_ms)
+    # -10 and -11: the system has no usable libcurl.
+    if (result == -10 or result == -11) and _starts_with(url, cstr("http://")) != 0:
+        return _download_plain_http(url, destination, headers, timeout_ms)
+    return result

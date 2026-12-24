@@ -192,7 +192,7 @@ def render_print_branch(memory, error, source=ROOT):
         return len(raw)
     # _format runs here outside a print call, so no print buffer is
     # installed (pcc_tls_print_buffer is null) and text goes straight to
-    # write(). A branch that renders through a callback detaches and
+    # the platform's text write. A branch that renders through a callback detaches and
     # restores the buffer around it (_print_buffer_release/_reacquire).
     print_buffer = {'pcc_tls_print_buffer': None}
     load_global = namespace['global_load_ptr']
@@ -206,7 +206,7 @@ def render_print_branch(memory, error, source=ROOT):
         if isinstance(value, tuple):
             return value[0], value[1] + offset
         return value, offset
-    namespace.update(load_i64=read_i64, write=write, ptr_add=ptr_add,
+    namespace.update(load_i64=read_i64, pcc_platform_write_text=write, ptr_add=ptr_add,
                      global_load_ptr=global_load_ptr, global_store_ptr=global_store_ptr,
                      py_int_value_i64=lambda value: value,
                      py_obj_str=memory.stubs['py_obj_str'])

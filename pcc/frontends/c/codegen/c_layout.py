@@ -27,6 +27,8 @@ class StructFieldLayout:
     # power of two, accessed byte by byte) at alignment storage_align.
     storage_span: int = 0
     storage_align: int = 0
+    # The member's own alignment when an attribute or specifier raises its type's.
+    alignment: int = 0
 
 
 @dataclass
@@ -126,6 +128,15 @@ def ir_type_align(ir_type):
             return 1
         return max(ir_type_align(element) for element in ir_type.elements)
     return 8
+
+
+def ir_body_align(ir_type):
+    """The alignment a backend derives from the IR type alone, without a record's C alignment."""
+    if isinstance(ir_type, ir.ArrayType):
+        return ir_body_align(ir_type.element)
+    if is_struct_ir_type(ir_type):
+        return max([1, *map(ir_body_align, ir_type.elements or ())])
+    return ir_type_align(ir_type)
 
 
 def ir_type_size(ir_type):

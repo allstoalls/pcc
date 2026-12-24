@@ -319,7 +319,7 @@ def test_whole_source_plan_cannot_be_a_scope_label_only():
                 matrix=dict(include=[dict(domain=d, lane=l) for d in sorted(gate.DOMAINS) for l in sorted(gate.LANES)]),
                 matrix_platform=dict(include=[]))
     assert {"Complete pytest / macos-arm64 / integration / 12/12", "Complete pytest / macos-arm64 / integration / pressure",
-            "Complete pytest / windows-x86_64 / not integration / 16/16"} <= gate.expected_jobs(plan)
+            "Complete pytest / windows-x86_64 / not integration / 20/20"} <= gate.expected_jobs(plan)
     assert "Linux x86_64 owned ELF and Clang++ reference" in gate.expected_jobs(plan)
     assert "Linux x86_64 owned ELF and G++ reference" not in gate.expected_jobs(plan)
     plan["matrix"]["include"].pop()
@@ -396,9 +396,10 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert 'TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}' in markers
     from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
-    from scripts.ci_pytest_shards import SHARD_COUNTS
+    from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, WORKERS
     assert gate.SHARD_COUNTS == SHARD_COUNTS
-    assert 'len(inventories) == 6' in markers
+    assert gate.WORKERS == WORKERS and DEFAULT_WORKERS == 6
+    assert 'len(inventories) == workers' in markers
 
 
 def test_failure_before_request_creation_retains_error_metadata(tmp_path, monkeypatch):

@@ -13,6 +13,9 @@ import time
 
 import pytest
 
+# The reference is the host's localtime under TZ, over the host's zone files.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -185,6 +188,7 @@ def timezone(zone):
         time.tzset()
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('zone', ('UTC0', 'GMT0', 'America/New_York', 'Asia/Kolkata',
                                  'Australia/Sydney', 'XST-5:30XDT-6:30,M3.2.0/2,M11.1.0/2'))
 @pytest.mark.parametrize('timestamp', (-2208988800, -1, 0, 951782400, 1710053999, 1710054000,
@@ -198,6 +202,7 @@ def test_owned_calendar_timezone_fields_match_reference(zone, timestamp):
     assert not memory.held
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('timestamp', (-2**63, 2**63-1))
 @pytest.mark.parametrize('zone', ('UTC0', 'America/New_York', 'XST-5:30'))
 def test_calendar_overflow_retains_platform_error(zone, timestamp):
@@ -210,6 +215,7 @@ def test_calendar_overflow_retains_platform_error(zone, timestamp):
     assert memory.error == 75
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('allocation', (1,2,3))
 def test_time_allocation_failures_report_enomem(allocation):
     memory = Memory('America/New_York', fail_allocation=allocation)
@@ -218,6 +224,7 @@ def test_time_allocation_failures_report_enomem(allocation):
 
 
 
+@POSIX_HOST
 def test_a_system_without_a_zone_file_keeps_utc():
     memory = Memory(None)
     opened = []

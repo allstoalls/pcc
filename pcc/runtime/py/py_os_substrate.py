@@ -411,7 +411,10 @@ def py_sys_platform_str():
 
 @c_abi_export("py_platform_machine_str")
 def py_platform_machine_str():
-    return _str_from_cstr(target_platform_machine())
+    machine = target_platform_machine()
+    if load_i8(target_sys_platform(), 0) == 119 and load_i8(machine, 0) == 120:
+        machine = cstr("AMD64")  # The name Windows gives x86_64.
+    return _str_from_cstr(machine)
 
 
 @c_abi_export("py_platform_release_str")

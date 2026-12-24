@@ -96,9 +96,11 @@ def test_indexed_comprehension_elements_use_owned_loop_slots(annotation):
         "def probe(values: " + annotation + "):\n"
         "    return [str(value) for value in values]\n"
     ))
-    assert "@py_obj_getitem(" in body
-    assert "@pcc_gc_store_root_take(" in body
-    assert "value.for.obj.addr" in body
+    # The element is a new reference from the iterator, held in the loop's slot.
+    element = re.search(r"(%[-\w.]+) = call ptr[^\n]*@py_obj_iter_next\(", body)
+    assert element is not None
+    assert re.search(r"@pcc_gc_store_root_take\(ptr %value\.for\.obj\.addr[\w.]*, ptr "
+                     + re.escape(element[1]) + r"\)", body)
     assert re.search(r"@pcc_gc_root_copy(?:_local)?\(", body)
     assert "@py_cpy_" not in body
 

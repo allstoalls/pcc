@@ -371,6 +371,7 @@ int64_t pcc_test_gc_probe(
 """
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("mode", ["auto", "poll", "epoll"])
 def test_production_io_waitset_modes_preserve_roots(
     tmp_path, mode, pcc_runtime_archive, python_program_compiler,

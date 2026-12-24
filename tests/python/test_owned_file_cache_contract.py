@@ -76,6 +76,7 @@ def test_type_initialization_error_prevents_publication_and_preserves_first_exce
     assert not runtime.frames and not runtime.leases and not runtime.handles and not runtime.exits
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('failure',('stream','buffer','registry','custom_buffer','set_append'))
 def test_append_failure_leaves_descriptor_flags_position_and_ownership_unchanged(tmp_path,failure):
     import fcntl

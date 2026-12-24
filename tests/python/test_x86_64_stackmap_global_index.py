@@ -21,6 +21,8 @@ from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
 from tests.python.test_stackmap_global_index import source_text
 
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 TARGETS = ("x86_64-linux-gnu", "x86_64-pc-windows-msvc")
 BASELINE_PLANNER_AST_SHA256 = "b6158e0a1b8f7d34bb76b4bfa541b99c1e990fc587bca22d4ac009c7763cba9a"

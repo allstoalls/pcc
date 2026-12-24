@@ -18,7 +18,6 @@ from pcc.backend import precise_stackmap as wire
 def test_native_stackmap_validation_reuse(
     tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
-    (tmp_path / "wiremap.py").write_bytes(Path(wire.__file__).read_bytes())
     base = wire.StackMapLocation(
         kind=wire.LOCATION_STACK_INDIRECT,
         flags=wire.LOCATION_MANAGED | wire.LOCATION_OWNED,
@@ -51,7 +50,7 @@ def test_native_stackmap_validation_reuse(
         (tmp_path / (name + ".bin")).write_bytes(bytes(payload))
     source = tmp_path / "probe.py"
     source.write_text(f'''
-from wiremap import (validate_stack_map_payload, PreciseStackMapError, ARCH_AARCH64,
+from pcc.backend.precise_stackmap import (validate_stack_map_payload, PreciseStackMapError, ARCH_AARCH64,
                      _VALIDATED_ADDRESS_FREE_TABLES, _address_free_table_key)
 
 def load(name):
@@ -86,6 +85,7 @@ main()
 ''', encoding="utf-8")
     expected = subprocess.run(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2])),
     )
     assert expected.returncode == 0, expected.stderr
     assert expected.stdout.splitlines() == [

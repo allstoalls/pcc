@@ -192,7 +192,7 @@ def main(argv) -> int:
         for node, flagged in tests:
             if not flagged:
                 continue
-            identity = f"{path.relative_to(REPO)}::{node.name}"
+            identity = f"{path.relative_to(REPO).as_posix()}::{node.name}"
             review = reviews.get(identity)
             if review and review["fingerprint"] == control_fingerprint(source, node):
                 retained[identity] = review["reason"]
@@ -210,9 +210,9 @@ def main(argv) -> int:
     print("test files losing some tests:", len(partial), "tests:", sum(len(d) for _p, d, _n in partial))
     print("helper modules naming removed things (not touched):", len(helpers))
     print("retained historical-input and negative controls:", len(retained))
-    json.dump({"whole": [str(p.relative_to(REPO)) for p in whole],
-               "partial": {str(p.relative_to(REPO)): [t.name for t in d] for p, d, _n in partial},
-               "helpers": [str(p.relative_to(REPO)) for p in helpers],
+    json.dump({"whole": [p.relative_to(REPO).as_posix() for p in whole],
+               "partial": {p.relative_to(REPO).as_posix(): [t.name for t in d] for p, d, _n in partial},
+               "helpers": [p.relative_to(REPO).as_posix() for p in helpers],
                "retained_controls": retained, "changed_reviews": changed_reviews},
               open(REPO / "build/one-collector/prune.json", "w"), indent=1)
     if not apply:

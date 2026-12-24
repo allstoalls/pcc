@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -91,8 +92,8 @@ def test_command_contract_binds_exit_stdout_stderr_and_input(tmp_path):
             command=(sys.executable, str(script), "{input}"),
             timeout_s=2.0,
             expected_exit=7,
-            expected_stdout=b"interesting\n",
-            expected_stderr=b"marker\n",
+            expected_stdout=("interesting" + os.linesep).encode(),
+            expected_stderr=("marker" + os.linesep).encode(),
         )
     )
     assert runner("; needle\n")

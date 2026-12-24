@@ -196,7 +196,6 @@ PROGRAMS = {
 }
 
 GAPS = {
-    "vector-size": "typedef int v4 __attribute__((vector_size(16))); int main(void) { v4 x; (void)x; return 0; }",
     "cleanup": "void f(int *p) {} int main(void) { int x __attribute__((cleanup(f))) = 1; return x; }",
     "weak": "int w __attribute__((weak)) = 1; int main(void) { return w; }",
     "aligned-typedef-in-sizeof": "typedef int aint __attribute__((aligned(16))); int main(void) { return sizeof(aint); }",
@@ -252,6 +251,18 @@ def test_unmodeled_gnu_attributes_are_explicit_gaps(name):
     from pcc.frontends.c.codegen.c_declaration_state import CodegenError
     with pytest.raises(CodegenError, match="GNU attribute"):
         CEvaluator().evaluate(GAPS[name])
+
+
+def test_windows_import_and_export_attributes_leave_the_program_unchanged():
+    # Library headers put one of them on every public declaration of a Windows build.
+    source = """
+        #define API(kind) __attribute__((kind))
+        API(dllimport) int twice(int value);
+        API(dllexport) int shared = 40;
+        API(dllexport) int twice(int value) { return value * 2; }
+        int main(void) { return twice(1) + shared; }
+    """
+    assert CEvaluator().evaluate(source) == 42
 
 
 def test_aligned_typedef_that_lowers_alignment_is_an_explicit_gap():

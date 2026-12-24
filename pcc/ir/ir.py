@@ -2460,7 +2460,11 @@ class IRBuilder:
         return record
 
     def alloca_function_lifetime(self, ty: Type, size: Value, name: str) -> Value:
-        """Counted allocation whose caller proved it lives until function exit."""
+        """Counted allocation with bounded storage.
+
+        The caller proved that it runs at most once and lives until function
+        exit, or it restores the stack before the allocation runs again.
+        """
         if size is None:
             raise ValueError("a counted-allocation lifetime needs an element count")
         return self._counted_alloca(ty, size, name, True)

@@ -10,7 +10,7 @@ from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
 from pcc.runtime.py import py_abi_constants
-from tests.owned_c_execution import run_assembler
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -192,7 +192,7 @@ def test_object_slot_contract_has_exact_raw_object_closure(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS
+    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

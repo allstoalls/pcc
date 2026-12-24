@@ -37,10 +37,15 @@ GCC_TORTURE_SELF_BACKEND_EXACT_MATCH_CASES = tuple(
 GCC_TORTURE_SELF_BACKEND_RETURNCODE_CASES = tuple(
     GCC_TORTURE_MANIFEST.get("runtime_returncode_match_only", [])
 )
+# Clang fails these self-checking programs and GCC runs most of them.
+GCC_TORTURE_SELF_BACKEND_REFERENCE_FAILURE_CASES = tuple(
+    GCC_TORTURE_MANIFEST.get("runtime_native_fail_pcc_pass", [])
+)
 GCC_TORTURE_SELF_BACKEND_COMPARISON_CASES = (
     GCC_TORTURE_SELF_BACKEND_EXACT_MATCH_CASES
     + tuple(runtime_cases_except(
-        GCC_TORTURE_MANIFEST, {"runtime_exact_match", "runtime_returncode_match_only"}
+        GCC_TORTURE_MANIFEST,
+        {"runtime_exact_match", "runtime_returncode_match_only", "runtime_native_fail_pcc_pass"},
     ))
 )
 
@@ -140,6 +145,29 @@ def test_gcc_torture_self_backend_matches_native_and_llvm_exactly(relative_path)
     assert_result_triplet_matches(
         relative_path, "self", self_result, "llvm", llvm_result
     )
+
+
+@pytest.mark.parametrize(
+    "relative_path", _case_params(GCC_TORTURE_SELF_BACKEND_REFERENCE_FAILURE_CASES)
+)
+def test_gcc_torture_self_backend_passes_where_a_reference_may_fail(relative_path):
+    case_path = _case_path(relative_path)
+    assert case_path.is_file(), f"missing gcc torture case: {case_path}"
+
+    native_result = run_native(case_path, REPO_ROOT)
+    llvm_result = _run_llvm_backend(case_path)
+    self_result = _run_self_backend(case_path)
+
+    llvm_result.require_execution("default owned pcc")
+    self_result.require_execution("explicit owned self")
+    assert self_result.returncode == 0, self_result.stderr
+    assert_result_triplet_matches(
+        relative_path, "self", self_result, "llvm", llvm_result
+    )
+    if native_result.executed and native_result.returncode == 0:
+        assert_result_triplet_matches(
+            relative_path, "self", self_result, "native", native_result
+        )
 
 
 @pytest.mark.parametrize(

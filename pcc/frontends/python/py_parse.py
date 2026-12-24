@@ -2557,8 +2557,9 @@ class Parser:
         """
         t = self._peek()
         if starred and t.kind == TK_OP and t.text == "*":
+            start = self.pos
             self._advance()
-            return _Starred(value=self._parse_expr(), is_kw=False, line=t.line)
+            return self._pos(_Starred(value=self._parse_expr(), is_kw=False, line=t.line), start)
         return self._parse_expr()
 
     def _parse_return(self) -> _Return:
@@ -3106,6 +3107,16 @@ class Parser:
         expression, conversion, spec = Lexer(text + "}").split_replacement_field()
         return _FStringExprParts(expression, conversion, spec)
 
+    @staticmethod
+    def _without_trailing_space(text: str) -> str:
+        """``text`` without the white space and the joined lines at its end."""
+        while True:
+            stripped = text.rstrip()
+            size = len(stripped)
+            if not stripped.endswith("\\") or text[size:size + 1] != "\n":
+                return stripped
+            text = stripped[:-1]
+
     def _fstring_field_parts(self, text: str, is_raw: bool, line: int, template: bool) -> list:
         """The replacement field ``{text}`` as f-string parts: the source text
         that ``{name=}`` shows, when there is one, and the value. A t-string
@@ -3116,15 +3127,15 @@ class Parser:
             raise ParseError(
                 self.filename + ":" + str(line) + ": unterminated f-string expression"
             )
-        expr_text = parts.expr.strip()
+        expr_text = Parser._without_trailing_space(parts.expr).lstrip()
         source = parts.expr
         conversion = parts.conversion
         format_spec = parts.spec
         out = []
         if expr_text.endswith("="):
             out.append(_FStringText(parts.expr, True, line))
-            source = source.rstrip()[:-1]
-            expr_text = expr_text[:-1].rstrip()
+            source = Parser._without_trailing_space(source)[:-1]
+            expr_text = Parser._without_trailing_space(expr_text[:-1])
             if conversion is None and format_spec is None:
                 conversion = "r"
         if not expr_text:

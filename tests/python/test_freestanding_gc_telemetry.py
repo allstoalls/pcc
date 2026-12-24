@@ -13,7 +13,7 @@ from pcc.frontends.python.codegen.runtime_abi import (
     FREESTANDING_GC_RUNTIME_GLOBALS,
     RUNTIME_SIGNATURES,
 )
-from tests.owned_c_execution import run_assembler, run_c_build
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -248,7 +248,7 @@ def test_freestanding_gc_telemetry_object_has_typed_cross_object_closure(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == expected_functions | expected_globals
+    assert undefined - COMPILER_SUPPORT == expected_functions | expected_globals
 
     # Every counter getter is a runtime "() -> i64"; before reading, the
     # telemetry publishes this thread's batched allocation debt and live-byte

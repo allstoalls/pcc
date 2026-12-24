@@ -79,6 +79,7 @@ class CGenerator(object):
             c_ast.Goto: cls.visit_Goto,
             c_ast.EllipsisParam: cls.visit_EllipsisParam,
             c_ast.Struct: cls.visit_Struct,
+            c_ast.VectorType: cls.visit_VectorType,
             c_ast.Typename: cls.visit_Typename,
             c_ast.Union: cls.visit_Union,
             c_ast.NamedInitializer: cls.visit_NamedInitializer,
@@ -315,6 +316,9 @@ class CGenerator(object):
 
     def visit_Struct(self, n):
         return self._generate_struct_union(n, 'struct')
+
+    def visit_VectorType(self, n):
+        return '__attribute__((vector_size(' + self.visit(n.size) + '))) ' + self.visit(n.element)
 
     def visit_Typename(self, n):
         return self._generate_type(n.type)

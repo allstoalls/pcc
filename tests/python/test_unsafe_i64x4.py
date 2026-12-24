@@ -86,6 +86,7 @@ def test_i64x4_intrinsic_type_survives_closed_world_stub_exports() -> None:
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_unsafe_load_i64x4_is_an_unboxed_callsite_aggregate(tmp_path: Path) -> None:
     from pcc.frontends.python.pipeline_targets import host_target_triple
 

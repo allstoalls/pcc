@@ -214,7 +214,8 @@ def test_divmod_program_reaches_owned_emitter(tmp_path, monkeypatch,
     output = tmp_path / "divmod_protocol.ll"
     source.write_text(source_text)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     text = output.read_text()
     bodies = re.findall(r'^define[^\n]*\{\n(.*?)^\}', text, re.M | re.S)
     callers = [body for body in bodies if '@py_obj_divmod(' in body]
@@ -266,7 +267,8 @@ def main():
 main()
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     data = emit_owned_object(output.read_text(), "arm64-apple-darwin23.6.0")
     assert data[:4] == b"\xcf\xfa\xed\xfe"
 
@@ -277,7 +279,8 @@ def test_dynamic_divmod_owner_is_consumed_on_delete_rebind_and_discard(tmp_path,
     output = tmp_path / "divmod_owner.ll"
     source.write_text(OWNER_LIFETIMES)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     text = output.read_text()
     for function in ("deleted", "rebound"):
         body = re.search(r'^define[^\n]*@user_divmod_owner_' + function +

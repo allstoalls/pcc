@@ -14,6 +14,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 PROBE = r"""
 #include <mach/mach.h>
 #include <malloc/malloc.h>
@@ -82,6 +84,8 @@ def _run(binary: Path) -> dict[str, str]:
     return values
 
 
+# The structures come from the macOS SDK's <mach/mach.h>.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_sdk_struct_helpers_match_cc_oracle_and_query_for_real(tmp_path):
     src = tmp_path / "probe.c"
     src.write_text(PROBE, encoding="utf-8")

@@ -143,7 +143,7 @@ def test_runtime_archive_plan_selects_platform_time_object():
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(

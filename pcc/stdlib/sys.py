@@ -221,7 +221,7 @@ def getfilesystemencoding() -> str:
 
 
 def getfilesystemencodeerrors() -> str:
-    return "surrogateescape"
+    return "surrogatepass" if _native_sys.platform == "win32" else "surrogateescape"
 
 
 def intern(value, /) -> str:

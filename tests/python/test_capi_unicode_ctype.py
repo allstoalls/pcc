@@ -17,6 +17,8 @@ import unicodedata
 
 import pytest
 
+from tests.python.capi_extension_probe import NO_EXTENSION_LOADER
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import gen_unicode_ctype as generator  # noqa: E402
@@ -143,6 +145,7 @@ def _expected():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
 def test_extension_macros_match_cpython_for_every_code_point(tmp_path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
     from tests.python.test_pcc_native_extension_loader import _compile_extension

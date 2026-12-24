@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import glob
+import io
 import os
 from pathlib import Path
 import re
@@ -57,6 +58,9 @@ def owned_expressions(module):
             pending.extend(node)
             continue
         if not dataclasses.is_dataclass(node):
+            continue
+        if isinstance(node, py_parse._Call) and getattr(node.func, "ident", "") == "__async_iter__":
+            pending.extend(node.args)  # The iterable of an async comprehension.
             continue
         kind = KINDS.get(type(node))
         # ``**mapping`` is a node here and a keyword without a name in ``ast``;
@@ -117,7 +121,8 @@ def test_standard_library_parses_to_the_same_expressions(shard):
         if not compiles(data, path):
             continue
         try:
-            source = data.decode("utf-8")
+            # The compiler reads a source file as text.
+            source = io.StringIO(data.decode("utf-8"), newline=None).read()
         except UnicodeDecodeError:
             continue  # Another declared encoding.
         checked += 1
@@ -138,6 +143,10 @@ SAME_EXPRESSIONS = [
     "with (a for a in b): c", "with (a).b as c, d: e", "with (a), (b): c", "with (a as b,): d", "with (a := b, c): d",
     "with (a as (b, c), d as e.f): h",
     "if a: b\n" + "".join(f"elif a{index}: b\n" for index in range(3000)) + "else: c",
+    "async def f(): return [a async for a in b(c)], {a: d async for a in b if e for d in a}",
+    "def f(*a: *b, c: d): e",
+    "a = 'b\\\nc\\\n'; d\nf('\\\n', g)\nh", "a = b'\\\\'; c\nd",
+    "f'''{a =\\\n}{b \\\n= :04}{c\\\n}'''; t'''{a =\\\n\\\n!r}'''; d\ne",
     "Rb'a' rB'b'; Fr'{a}' rF'{b}' 'c' u'd'", "rb = tr = t = f = b = u = 1; tr, rb, t",
 ]
 

@@ -334,5 +334,5 @@ def test_real_six_workers_run_the_pressure_tests_and_strict_summary(tmp_path):
         summarize()
     inventory.write_text(original)
     inventory.unlink()
-    with pytest.raises(ValueError, match="all six worker inventories"):
+    with pytest.raises(ValueError, match="all worker inventories"):
         summarize()

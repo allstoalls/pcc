@@ -10,6 +10,7 @@ from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 from tests.owned_ir_validation import verify_ir_text
+from tests.python.missing_module_ir import missing_modules
 
 
 def _emit(source):
@@ -33,7 +34,5 @@ def test_unprovided_import_raises_without_a_bridge(tmp_path):
     return callback(make(value))
 """)
     (tmp_path / "strict.ll").write_text(text)
-    message = "No module named 'unavailable_compatibility_provider'"
-    assert "".join("\\" + format(byte, "02X") for byte in message.encode()) in text
-    assert "@py_raise" in _body(text)
+    assert missing_modules(text, _body(text)) == ["unavailable_compatibility_provider"]
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)

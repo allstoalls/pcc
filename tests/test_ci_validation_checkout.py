@@ -1,9 +1,11 @@
 """Real filtered Git history must preserve exact-source CI planning, not qualify PCC."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import ci_validation_plan as plan
+from scripts import ci_validation_run as runner
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,6 +34,54 @@ class ValidationCheckoutTests(unittest.TestCase):
         self.assertIn("sparse-checkout: scripts", checkout)
         self.assertNotIn("filter:", checkout)  # Do not override checkout's sparse blob:none filter.
         self.assertIn("persist-credentials: false", checkout)
+
+    def test_source_identity_tracks_only_the_workflow_sparse_omissions(self):
+        workflow = (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
+        checkouts = []
+        for name in ("source-validation", "shared-source-validation", "source-platform-validation",
+                     "source-platform-native-validation", "source-platform-coverage"):
+            job = re.split(r"\n  [a-z][a-z0-9-]*:\n", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+            lines = job.split("sparse-checkout: |\n", 1)[1]
+            patterns = re.match(r"(?:            \S+\n)+", lines).group().split()
+            self.assertEqual(patterns[0], "/*")
+            self.assertTrue(all(re.fullmatch(r"!/projects/[A-Za-z0-9_.-]+/", p) for p in patterns[1:]))
+            checkouts.append(patterns)
+        patterns = checkouts[0]
+        self.assertTrue(all(row == patterns for row in checkouts))
+        omitted = sorted(p[2:] + "fixture" for p in patterns[1:])
+        # A similarly named package is not part of a declared excluded directory.
+        required = patterns[1][2:-1] + "-other/fixture"
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "ROOT", Path(directory)):
+            root = Path(directory)
+            git(root, "init")
+            for name in [required, *omitted]:
+                path = root / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"frozen input")
+            git(root, "add", ".")
+            git(root, "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
+                "commit", "-m", "tracked fixture inputs")
+            digest = hashlib.sha256(b"frozen input").hexdigest()
+            full = runner.identity()
+            self.assertEqual(full["files"], dict.fromkeys([required, *omitted], digest))
+            self.assertEqual(full["sparse_omissions"], [])
+
+            git(root, "sparse-checkout", "set", "--no-cone", *patterns)
+            sparse = runner.identity()
+            self.assertEqual(sparse["sha"], full["sha"])
+            self.assertEqual(sparse["files"], {required: digest})
+            self.assertEqual(sparse["sparse_omissions"], omitted)
+            self.assertEqual(set(runner.SOURCE_SPARSE_PREFIXES), {p[2:] for p in patterns[1:]})
+
+            git(root, "sparse-checkout", "set", "--no-cone", *patterns, "!/" + required)
+            with self.assertRaises(FileNotFoundError):
+                runner.identity()
+
+            # A real deletion is not an admitted skip-worktree entry.
+            git(root, "sparse-checkout", "disable")
+            (root / omitted[0]).unlink()
+            with self.assertRaises(FileNotFoundError):
+                runner.identity()
 
     def test_filtered_history_matches_full_plans_without_fetching_project_blobs(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -78,6 +78,7 @@ def _fake_processes(tool, monkeypatch, tmp_path, paths, *, flag=FRONTEND, argv=N
     return processes, observed
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("frontend", [False, True])
 def test_retains_only_versioned_manifest_text_and_identity(tool, monkeypatch, tmp_path, frontend):
     path = _manifest(tmp_path, frontend=frontend)
@@ -96,6 +97,7 @@ def test_retains_only_versioned_manifest_text_and_identity(tool, monkeypatch, tm
     assert evidence["scope"] == "observed_workers_before_guard_cleanup"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("version", range(1, 6))
 def test_all_current_frontend_protocol_headers_are_retained(tool, tmp_path, version):
     text = FRONTEND_TEXT.replace(".v4\n", f".v{version}\n")
@@ -104,6 +106,7 @@ def test_all_current_frontend_protocol_headers_are_retained(tool, tmp_path, vers
     assert row["status"] == "captured" and row["text"] == text
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("kind", [
     "outside", "relative", "traversal", "directory_symlink", "file_symlink",
     "ancestor_symlink", "hardlink", "fifo", "directory", "public_directory", "header",
@@ -149,6 +152,7 @@ def test_rejects_unsafe_paths_and_files(tool, tmp_path, kind):
     assert "text" not in row and "SECRET" not in json.dumps(row)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("wrong_owner", ["directory", "file"])
 def test_rejects_other_owners(tool, monkeypatch, tmp_path, wrong_owner):
     path = _manifest(tmp_path)
@@ -165,6 +169,7 @@ def test_rejects_other_owners(tool, monkeypatch, tmp_path, wrong_owner):
     assert tool._read_worker_manifest(str(path), FRONTEND, tmp_path, 4096)["status"] == "rejected_" + wrong_owner
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_missing_and_changing_files_do_not_escape(tool, monkeypatch, tmp_path):
     path = _manifest(tmp_path)
     original = tool.os.read
@@ -195,6 +200,7 @@ def test_stale_or_ambiguous_commands_do_not_authorize_reads(tool, monkeypatch, t
     assert row["status"] in ("not_manifest_worker", "unavailable_argv")
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("change_at", [0, 1, 2])
 def test_process_identity_revalidated_around_argv_and_contents(tool, monkeypatch, tmp_path, change_at):
     path = _manifest(tmp_path)
@@ -212,6 +218,7 @@ def test_unknown_process_is_never_opened(tool, monkeypatch, tmp_path):
     assert tool._capture_worker_manifests(processes, {})["files"][0]["status"] == "process_unavailable"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_file_total_byte_and_count_caps_are_enforced(tool, monkeypatch, tmp_path):
     paths = [_manifest(tmp_path, index=index, text=FRONTEND_TEXT + "a" * (300 * 1024)) for index in range(20)]
     processes, observed = _fake_processes(tool, monkeypatch, tmp_path, paths)
@@ -224,6 +231,7 @@ def test_file_total_byte_and_count_caps_are_enforced(tool, monkeypatch, tmp_path
     assert all(row["status"] == "total_byte_limit" for row in evidence["files"][4:])
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_duplicate_paths_do_not_repeat_contents(tool, monkeypatch, tmp_path):
     path = _manifest(tmp_path)
     processes, observed = _fake_processes(tool, monkeypatch, tmp_path, [path, path])
@@ -233,6 +241,7 @@ def test_duplicate_paths_do_not_repeat_contents(tool, monkeypatch, tmp_path):
     assert evidence["read_bytes"] == len(path.read_bytes())
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_unknown_header_reads_still_consume_total_budget(tool, monkeypatch, tmp_path):
     paths = [_manifest(tmp_path, index=i, text="secret" * 50000) for i in range(5)]
     processes, observed = _fake_processes(tool, monkeypatch, tmp_path, paths)
@@ -242,6 +251,7 @@ def test_unknown_header_reads_still_consume_total_budget(tool, monkeypatch, tmp_
     assert "secret" not in json.dumps(evidence)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_utf8_boundary_is_explicit_and_digest_matches_retained_text(tool, tmp_path):
     path = _manifest(tmp_path, text=FRONTEND_TEXT + "éé")
     limit = len(FRONTEND_TEXT.encode()) + 1
@@ -251,6 +261,7 @@ def test_utf8_boundary_is_explicit_and_digest_matches_retained_text(tool, tmp_pa
     assert row["read_bytes"] == limit
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_invalid_utf8_at_truncation_boundary_is_rejected(tool, tmp_path):
     path = _manifest(tmp_path)
     path.write_bytes(FRONTEND_TEXT.encode() + b"\xffmore")
@@ -377,6 +388,7 @@ def test_timeout_retains_manifest_before_worker_removes_workspace(tmp_path, fron
         os.kill(row["pid"], 0)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_capture_exception_does_not_prevent_timeout_cleanup(tool, monkeypatch, tmp_path):
     def fail(*_, **_kwargs):
         raise OSError("injected evidence failure")
@@ -439,6 +451,7 @@ def _terminal_argv_fixture(tool, monkeypatch, children, *, clock=None):
     return rows, observed, commands, reads, clock
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_terminal_argv_enriches_nonlargest_child_before_manifest_capture(tool, monkeypatch, tmp_path):
     path = _manifest(tmp_path, frontend=False)
     raw = (b"/synthetic-driver\0" + ("é" * 5000).encode() + b"\0"
@@ -540,6 +553,7 @@ def test_terminal_argv_ordinary_manifest_argument_does_not_authorize_file_read(t
     assert reads == [65537]
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_terminal_argv_preserves_known_manifest_root_scope_without_duplicate_read(tool, monkeypatch, tmp_path):
     path = _manifest(tmp_path)
     rows, observed = _fake_processes(tool, monkeypatch, tmp_path, [path])
@@ -647,6 +661,7 @@ def test_terminal_argv_cleanup_preserves_guard_status_with_mock_processes(
 
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("failure", ["missing_executable", "missing_cwd"])
 def test_process_tree_sampler_launch_failure_has_terminal_receipt(
     tool, tmp_path, monkeypatch, capsys, failure,

@@ -6,6 +6,7 @@ import compileall as host_compileall
 import os
 import subprocess
 import sys
+from pathlib import Path
 from profiling import tracing as host_tracing
 
 import pytest
@@ -91,7 +92,7 @@ def test_devtool_ports_are_selected_by_recursive_stdlib_registry(module_name):
 
     source = pipeline._locate_native_stdlib_module_source(module_name)
     assert source is not None
-    assert source.endswith("/pcc/stdlib/" + module_name + ".py")
+    assert Path(source).as_posix().endswith("/pcc/stdlib/" + module_name + ".py")
     assert module_name not in pipeline._NATIVE_BUILTIN_IMPORTS
 
 
@@ -116,7 +117,6 @@ import cProfile
 import compileall
 import profiling.tracing
 import zipapp
-import zipfile
 
 print("cprofile-empty", cProfile.Profile().getstats())
 print("cprofile-label", profiling.tracing.label("native"))

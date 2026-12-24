@@ -102,6 +102,9 @@ class BodyModel:
                         ABI_CONSTANTS["stdio.flag.readable"] if readable else 0)
         return result
 
+    def set_errno(self, code):
+        self.errno = code
+
     def flags(self, stream):
         return self.load_word(stream, ABI_CONSTANTS["stdio.file.flags_offset"])
 

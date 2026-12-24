@@ -158,7 +158,7 @@ def container_runtime_model(tmp_path, monkeypatch):
     archive = runtime / "libpy_runtime_pcc_py.a"
     archive.write_bytes(write_archive([(obj.name, obj.read_bytes()) for obj in objects]))
     provenance.capi_inventory_path_for_archive(archive).write_text(
-        "\n".join(sorted(capi_symbols)) + "\n"
+        "\n".join(sorted(capi_symbols)) + "\n", newline="\n"
     )
     provenance.assemble_runtime_archive_manifest(archive, objects, runtime_root=runtime)
     monkeypatch.setattr(runtime_fixture_provenance, "_RUNTIME_ROOT", runtime)

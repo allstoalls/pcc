@@ -34,7 +34,7 @@ _TEST_CAPI_SYMBOLS = ["PyRuntime_TestAnchor", "_PyRuntime_TestInternal"]
 def _write_test_capi_inventory(archive: Path, symbols=None) -> Path:
     inventory = capi_inventory_path_for_archive(archive)
     values = _TEST_CAPI_SYMBOLS if symbols is None else list(symbols)
-    inventory.write_text("\n".join(values) + "\n", encoding="ascii")
+    inventory.write_text("\n".join(values) + "\n", encoding="ascii", newline="\n")
     return inventory
 
 

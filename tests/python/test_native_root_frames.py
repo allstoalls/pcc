@@ -59,7 +59,8 @@ def test_native_frame_ranges_and_lifetime_fail_stops(tmp_path, pcc_runtime_archi
             )
             # These run directly, without a shell: an unrelated failure or
             # returning the fixture's sentinel is not a passing abort check.
-            assert result.returncode in (-signal.SIGABRT, 128 + signal.SIGABRT), (
+            # The runtime exits with 134 where a process has no signals (Windows).
+            assert result.returncode in (-signal.SIGABRT, 134), (
                 backend, tracing_only, action, result
             )
             assert result.stdout == "", (action, result.stdout)

@@ -71,6 +71,26 @@ def _replaced_by_other_modules(result_paths) -> dict:
     return replaced_definitions(writes, definitions)
 
 
+def _failed_worker_message(stage: str, exc, result_bindings) -> str:
+    """What a failed worker command reported, from its (command, result) pair."""
+    message = "parallel frontend " + stage + " worker failed"
+    # The pool reports the exact failed command. Bind its diagnostic to our
+    # result path, never to stderr or a successful peer's row.
+    try:
+        failed_command = exc.cmd
+    except Exception:
+        # Error transport is best effort; even an unreadable command field
+        # must leave the original process failure as the cause.
+        failed_command = None
+    for command, result_path in result_bindings:
+        if failed_command == command:
+            detail = _read_worker_error(result_path)
+            if detail:
+                message += ": " + detail
+            break
+    return message
+
+
 def _run_manifests_in_process(
     manifest_paths, result_paths, run_worker_manifest, pipeline_error, stage: str,
     *,
@@ -433,7 +453,12 @@ def _build_vthread_effect_summaries(
             pipeline_error, "summary",
         )
     else:
-        run_worker_commands(commands, max_parallel=summary_parallel)
+        try:
+            run_worker_commands(commands, max_parallel=summary_parallel)
+        except subprocess.CalledProcessError as exc:
+            raise pipeline_error(
+                _failed_worker_message("summary", exc, list(zip(commands, result_paths)))
+            ) from exc
     summary_by_index: list[Optional[str]] = [None for _name in module_names]
     for result_index, result_path in enumerate(result_paths):
         if not os.path.isfile(result_path):
@@ -646,6 +671,8 @@ def build_shared_exports(
 
     _phase_end(profile, "multi_frontend_export_manifests", manifest_started)
 
+    result_bindings = list(zip(commands, result_paths))
+
     def run_chunks(indices):
         if run_worker_manifest_in_process is not None:
             _run_manifests_in_process(
@@ -655,11 +682,15 @@ def build_shared_exports(
             )
             return
         oversized = [commands[index] for index in indices if index < oversized_chunk_count]
-        if oversized:
-            run_worker_commands(oversized, max_parallel=1)
         safe = [commands[index] for index in indices if index >= oversized_chunk_count]
-        if safe:
-            run_worker_commands(safe, max_parallel=safe_parallel)
+        try:
+            if oversized:
+                run_worker_commands(oversized, max_parallel=1)
+            if safe:
+                run_worker_commands(safe, max_parallel=safe_parallel)
+        except subprocess.CalledProcessError as exc:
+            raise pipeline_error(
+                _failed_worker_message("export", exc, result_bindings)) from exc
 
     run_chunks(list(range(len(chunks))))
     # Only now is it known which definitions other modules assign. The
@@ -1937,22 +1968,9 @@ def compile_parallel_uncached(
                 allocations_owned_by_current_process=False,
             )
         except subprocess.CalledProcessError as exc:
-            message = "parallel frontend codegen worker failed"
-            # The pool reports the exact failed command. Bind its diagnostic
-            # to our result path, never to stderr or a successful peer's row.
-            try:
-                failed_command = exc.cmd
-            except Exception:
-                # Error transport is best effort; even an unreadable command
-                # field must leave the original process failure as the cause.
-                failed_command = None
-            for command, result_path in failure_result_bindings:
-                if failed_command == command:
-                    detail = _read_worker_error(result_path)
-                    if detail:
-                        message += ": " + detail
-                    break
-            raise pipeline_error(message) from exc
+            raise pipeline_error(
+                _failed_worker_message("codegen", exc, failure_result_bindings)
+            ) from exc
 
         result_started = 0
         if coordinator_timing is not None:

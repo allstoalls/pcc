@@ -13,6 +13,8 @@ import textwrap
 import unittest
 from unittest import mock
 
+import pytest
+
 from tests.runtime_build_cache import cached_pcc_python_runtime
 
 
@@ -204,6 +206,7 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertNotIn("pkg.sub.deep", modules)
         self.assertNotIn("pkg.optional", modules)
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_multi_compile_backend_self_uses_self_link(self):
         from pcc.frontends.python.pipeline import compile_python_multi
 
@@ -231,6 +234,7 @@ class MultiFileCompileTests(unittest.TestCase):
 
         self_link.assert_called_once()
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_multi_compile_direct_indexed_assembly_runs(self):
         from pcc.frontends.python.pipeline import compile_python_multi
 
@@ -291,6 +295,7 @@ class MultiFileCompileTests(unittest.TestCase):
         ):
             self.assertIn("link_macho_" + phase + "_ms", profile["counters"])
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_multi_compile_direct_assembly_path_handoff_runs(self):
         from pcc.frontends.python.pipeline import compile_python_multi
 
@@ -341,6 +346,7 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertEqual(profile["counters"]["multi_direct_native_object_modules"], 0)
         self.assertEqual(profile["counters"]["multi_direct_ir_text_bytes"], 0)
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_multi_compile_deferred_direct_link_runs(self):
         from pcc.frontends.python.pipeline import compile_python_multi
 
@@ -1177,7 +1183,7 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertEqual(code, 0)
         # ``otool -L`` on macOS; ``ldd`` on Linux. Keep this check
         # macOS-only for now so CI on either platform is happy.
-        if os.uname().sysname != "Darwin":
+        if sys.platform != "darwin":
             self.skipTest("link-lib check is macOS-specific")
         r = subprocess.run(
             ["otool", "-L", exe],
@@ -1896,7 +1902,7 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, msg=r.stderr)
         self.assertEqual(r.stdout, "42\n")
 
-        if os.uname().sysname == "Darwin":
+        if sys.platform == "darwin":
             lk = subprocess.run(
                 ["otool", "-L", exe],
                 capture_output=True,

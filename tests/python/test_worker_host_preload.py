@@ -10,6 +10,9 @@ from pcc.frontends.python import worker_process_host_preload as preload
 from pcc.frontends.python import worker_process_pool as pool
 from pcc.frontends.python import pipeline_frontend_workers as workers
 
+# The host starts its workers with fork.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 def _manifest(tmp_path, assigned=(0,), **kwargs):
     path = tmp_path / "worker.manifest"
@@ -80,6 +83,7 @@ def test_private_transport_preserves_budget_and_observation_types(tmp_path, monk
     assert obs == [("class", [1, 2], 123, ("model", 456))]
 
 
+@POSIX_HOST
 def test_forked_child_poll_reaps_exact_pid():
     pid = os.fork()
     if pid == 0:

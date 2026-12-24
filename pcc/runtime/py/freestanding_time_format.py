@@ -10,7 +10,7 @@ from pcc.unsafe import (
     load_i8, load_i32, load_i64, load_ptr, store_i8, store_i64,
     store_ptr, ptr_add, ptr_is_null, stack_alloc, cstr,
     define_global_i8, define_global_ptr_null, global_addr, global_load_ptr, global_store_ptr,
-    atomic_test_and_set, atomic_clear, malloc, null,
+    atomic_test_and_set, atomic_clear, malloc, null, target_sys_platform,
 )
 
 __pcc_freestanding__ = True
@@ -132,6 +132,8 @@ def strftime(output: c_ptr, capacity: i64, fmt: c_ptr, tm: c_ptr) -> i64:
     if month < 0 or month > 11 or weekday < 0 or weekday > 6:
         return 0
     year: i64 = load_i32(tm, 20) + 1900
+    # glibc does not pad a year below 1000.
+    year_width: i64 = 1 if load_i8(target_sys_platform(), 0) == 108 else 4
     position: i64 = 0
     out: i64 = 0
     temporary = stack_alloc(64)
@@ -153,7 +155,9 @@ def strftime(output: c_ptr, capacity: i64, fmt: c_ptr, tm: c_ptr) -> i64:
             width: i64 = 2
             padding: i64 = 48
             composite = cstr("")
-            if code == 89: value = year; width = 4
+            if code == 89:
+                value = year
+                width = year_width
             elif code == 121: value = floor_mod(year, 100)
             elif code == 67: value = floor_div(year, 100)
             elif code == 109: value = month + 1
@@ -182,7 +186,7 @@ def strftime(output: c_ptr, capacity: i64, fmt: c_ptr, tm: c_ptr) -> i64:
                     iso_year = iso_year + 1
                     week = 1
                 value = week if code == 86 else floor_mod(iso_year, 100) if code == 103 else iso_year
-                width = 4 if code == 71 else 2
+                width = year_width if code == 71 else 2
             elif code == 115:
                 value = days_from_civil(year, month + 1, load_i32(tm, 12)) * 86400
                 value = value + load_i32(tm, TM_HOUR_OFFSET) * 3600 + load_i32(tm, 4) * 60 + load_i32(tm, 0) - load_i64(tm, 40)

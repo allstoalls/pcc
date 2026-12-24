@@ -99,6 +99,14 @@ class GccTortureOptionPolicyTests(unittest.TestCase):
         self.assertIn("target x86_64", options.unmodeled_directives[1])
         self.assertIn("label_values", options.unmodeled_directives[2])
 
+    def test_gnu89_inline_is_the_reference_compilers_dialect(self):
+        options = harness.gcc_torture_comparison_options(
+            '/* { dg-options "-fgnu89-inline -Wno-pointer-to-int-cast" } */'
+        )
+        self.assertEqual(options.reference_args, ("-fgnu89-inline",))
+        self.assertEqual(options.unmodeled_directives, ("dg-options -Wno-pointer-to-int-cast",))
+        self.assertEqual(harness.gcc_torture_comparison_options("").reference_args, ())
+
     def test_quoted_brace_does_not_end_directive(self):
         options = harness.gcc_torture_comparison_options(
             '/* { dg-options "-DSTR=\\\"}\\\" -std=c99" } */'
@@ -118,9 +126,9 @@ class GccTortureMockedCallTests(unittest.TestCase):
             "int main() { return 0; }\n"
         )
         harness.compile_native.cache_clear()
-        harness.run_native.cache_clear()
+        harness._run_native_program.cache_clear()
         self.addCleanup(harness.compile_native.cache_clear)
-        self.addCleanup(harness.run_native.cache_clear)
+        self.addCleanup(harness._run_native_program.cache_clear)
 
     def test_reference_compile_uses_dialect_and_link_order(self):
         expected = subprocess.CompletedProcess([], 0, "", "")

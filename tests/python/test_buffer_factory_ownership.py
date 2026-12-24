@@ -62,12 +62,13 @@ class BufferModel:
             # A view in this model shows the whole of its base, an exact leaf;
             # test_memoryview_exporter_attribute runs the view bodies.
             py_memoryview_whole_base=lambda view: 1,
-            py_memoryview_bytes_len=lambda view: self.check(self.check(view)[0].base)[0].length,
-            py_memoryview_bytes_data=lambda view: self.add(self.check(view)[0].base, 24),
+            py_memoryview_bytes_len=lambda view: self.leaf(view)[0].length,
+            py_memoryview_bytes_data=self.view_data,
             py_memoryview_copy_out=self.copy_view,
             py_list_len=self.length, py_tuple_len=self.length,
             py_list_get=self.get, py_tuple_get=self.get,
             py_obj_index_slots=self.index, py_int_to_i64=self.integer,
+            py_obj_index=self.index_value, py_method_bound_i64=self.bound,
             py_int_value_i64=lambda value: self.check(value)[0].value,
             # Keys in this model are boxed ints: the sequence index is the value.
             py_sequence_index_i64=lambda value, prefix, suffix: self.check(value)[0].value,
@@ -212,9 +213,19 @@ class BufferModel:
         else:
             raise AssertionError(('unknown store', obj.name, off))
 
+    def leaf(self, view):
+        # memoryview(view) shares the base of the view it copies.
+        base = self.check(self.check(view)[0].base)
+        assert base[0].tag != 11, 'a view whose base is a view'
+        return base
+
+    def view_data(self, view):
+        leaf = self.leaf(view)
+        family = "PYBYTEARRAYOBJECT" if leaf[0].tag == 10 else "PYBYTESOBJECT"
+        return self.add(leaf, self.ns[family + "_DATA_OFFSET"])
+
     def copy_view(self, view, out):
-        leaf = self.check(self.check(view)[0].base)
-        self.memcpy(out, self.add(leaf, 24), leaf[0].length)
+        self.memcpy(out, self.view_data(view), self.leaf(view)[0].length)
         return 0
 
     def memcpy(self, dst, src, size):
@@ -353,6 +364,19 @@ class BufferModel:
         obj[0].value = value[0].value
         self.store(result_slot, 0, obj)
         return 0
+
+    def index_value(self, value):
+        # py_obj_index: a new reference to the integer that ``value`` stands for.
+        self.boundary()
+        if self.check(value)[0].tag not in (1, 2, 30):
+            self.pending = self.error(3, 'not an integer')
+            return None
+        obj = self.new('index', 1)
+        obj[0].value = value[0].value
+        return obj
+
+    def bound(self, value, default):
+        return default if value is None else self.check(value)[0].value
 
     def integer(self, obj, overflow):
         self.boundary()

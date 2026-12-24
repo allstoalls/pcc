@@ -35,7 +35,9 @@ from .self_backend_aarch64_darwin_slots import (
 )
 from .self_backend_aarch64_darwin_regs import emit_add_offset
 from .self_backend_aarch64_darwin_symbols import asm_symbol
-from .self_backend_dynamic_alloca import DYNAMIC_ALLOCA_INTRINSIC
+from .self_backend_dynamic_alloca import (
+    DYNAMIC_ALLOCA_INTRINSIC, STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC,
+)
 from .self_backend_ir import (
     ParsedFunction,
     SlotInfo,
@@ -58,8 +60,11 @@ def function_uses_dynamic_alloca(func: ParsedFunction) -> bool:
     call_id = 0
     while call_id < call_count:
         header = kernel.call_header(call_id)
-        if not (header.third & 1) and kernel.call_texts[header.second] == DYNAMIC_ALLOCA_INTRINSIC:
-            return True
+        if not (header.third & 1):
+            callee = kernel.call_texts[header.second]
+            if (callee == DYNAMIC_ALLOCA_INTRINSIC or callee == STACK_SAVE_INTRINSIC
+                    or callee == STACK_RESTORE_INTRINSIC):
+                return True
         call_id += 1
     return False
 

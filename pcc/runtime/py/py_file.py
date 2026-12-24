@@ -948,13 +948,25 @@ def _file_layer_or_none(file):
 
 def _file_opener_flags(mode) -> int:
     """The os.open flags io.FileIO gives an opener for ``mode``, as in
-    CPython's Modules/_io/fileio.c, with O_CLOEXEC; Linux or Darwin values."""
-    darwin: int = 1 if load_i8(target_sys_platform(), 0) == 100 else 0
-    creat: int = 512 if darwin else 64
-    trunc: int = 1024 if darwin else 512
-    excl: int = 2048 if darwin else 128
-    append: int = 8 if darwin else 1024
-    flags: int = 16777216 if darwin else 524288
+    CPython's Modules/_io/fileio.c, with O_CLOEXEC; Linux, Darwin or, with
+    O_BINARY and O_NOINHERIT, Windows values."""
+    platform: int = load_i8(target_sys_platform(), 0)
+    creat: int = 64
+    trunc: int = 512
+    excl: int = 128
+    append: int = 1024
+    flags: int = 524288
+    if platform == 100:
+        creat = 512
+        trunc = 1024
+        excl = 2048
+        append = 8
+        flags = 16777216
+    elif platform == 119:
+        creat = 256
+        excl = 1024
+        append = 8
+        flags = 32896
     data = py_str_utf8(mode)
     count: int = py_str_byte_len(mode)
     readable: int = 0
@@ -1016,8 +1028,6 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     path = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
     if descriptor_mode == 0 and _file_is_descriptor(path) != 0:
         # open(3) adopts descriptor 3 and closes it with the file.
-        if load_i8(target_sys_platform(), 0) == 119:
-            return _file_error(11, cstr("native open of a descriptor requires an owned Windows provider"))
         descriptor_mode = _FILE_FDOPEN_OWNED
     # io.open resolves any other path object through os.fspath and reports
     # the converted str/bytes as OSError.filename; RESULT owns it until the

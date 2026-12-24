@@ -82,6 +82,9 @@ class Layer1InitMixin:
             )
         self.ir_scaffold_mode = ir_scaffold_mode
         self.module = ir.Module(name=module.name or "pcc_py_module")
+        # A module owns its named types: the shared default context would
+        # declare an earlier module's types in this one too.
+        self.module.context = ir.Context()
         # The worker can consume this constructor-owned IR exactly once.
         self._initial_ir_available: bool = True
         # The isolated ordinary frontend worker alone grants this scoped

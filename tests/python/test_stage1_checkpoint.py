@@ -19,6 +19,10 @@ from pcc.backend.precise_stackmap import (
 )
 from pcc.frontends.python import pipeline_stage1_checkpoint as checkpoint
 
+# A checkpoint is durable only once its directory is synced, which Windows has
+# no call for; the launcher refuses checkpoints there.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 def _json(path, value):
     path.write_text(json.dumps(value, sort_keys=True, separators=(",", ":"),
@@ -126,6 +130,7 @@ def test_canonical_digest_rejects_unsupported_json(payload):
         checkpoint.canonical_digest(payload)
 
 
+@POSIX_HOST
 def test_full_record_restores_with_independent_mutable_copy(store):
     root, build, graph_digest, graph, record, _artifacts = store
     assert _load(store) is None
@@ -147,6 +152,7 @@ def test_full_record_restores_with_independent_mutable_copy(store):
     assert receipt_path.exists()
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("key,value", [
     ("stage", 2), ("stage", True), ("owner", "pcc1"), ("producer_role", "native-pcc1"),
     ("backend", "llvm"), ("target", "aarch64-unknown-linux-gnu"),
@@ -162,6 +168,7 @@ def test_build_owner_and_target_fail_closed(store, key, value):
         checkpoint.prepare_graph(str(root), envelope["identity_sha256"], graph)
 
 
+@POSIX_HOST
 def test_build_same_path_changed_payload_and_stage_env_rejected(store, monkeypatch):
     root, build, graph_digest, _graph, _record, artifacts = store
     _publish(store)
@@ -175,6 +182,7 @@ def test_build_same_path_changed_payload_and_stage_env_rejected(store, monkeypat
         checkpoint.load_module(str(root), build, graph_digest, 0, "main", [0, 1], str(artifacts))
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("change", ["source", "ast", "passes", "exports", "runtime", "entry", "init", "chunks"])
 def test_changed_full_graph_cannot_reuse_modules(store, change):
     root, build, _graph_digest, original, _record, _artifacts = store
@@ -196,6 +204,7 @@ def test_changed_full_graph_cannot_reuse_modules(store, change):
         checkpoint.prepare_graph(str(root), build, graph)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("chunks", [[[0, 0]], [[0]], [[0, 2]], [[False, 1]], [[]]])
 def test_graph_assignments_require_every_original_index_once(store, chunks):
     root, build, _graph_digest, graph, _record, _artifacts = store
@@ -204,6 +213,7 @@ def test_graph_assignments_require_every_original_index_once(store, chunks):
         checkpoint.prepare_graph(str(root), build, graph)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("indices,name,index", [([0], "main", 0), ([1, 0], "main", 0),
                                               ([0, 1], "wrong", 0), ([0, 1], "main", True)])
 def test_module_cannot_change_name_index_or_shrink_assignment(store, indices, name, index):
@@ -213,6 +223,7 @@ def test_module_cannot_change_name_index_or_shrink_assignment(store, indices, na
         checkpoint.load_module(str(root), build, graph_digest, index, name, indices, str(artifacts))
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("key,value", [
     ("schema", "legacy"), ("stage", 2), ("owner", "pcc1"), ("graph_digest", "0" * 64),
     ("build_digest", "0" * 64), ("module_name", "sibling"), ("index", 1),
@@ -227,6 +238,7 @@ def test_valid_checksum_cannot_override_receipt_binding(store, key, value):
     assert _load(store) is None
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("key,value", [
     ("needs_libpython", 0), ("needs_native_extension_exports", "yes"), ("parse_ms", True),
     ("infer_ms", -1), ("codegen_ms", 0.1), ("ir_bytes_before_passes", -1),
@@ -240,6 +252,7 @@ def test_strict_metadata_types_and_paths_are_required(store, key, value):
     assert _load(store) is None
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("mutation", ["missing", "empty", "truncate", "append", "wrong_hash", "legacy"])
 def test_missing_or_corrupt_objects_never_become_hits(store, mutation):
     _publish(store)
@@ -255,6 +268,7 @@ def test_missing_or_corrupt_objects_never_become_hits(store, mutation):
     assert _load(store) is None
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("mutation", ["larger", "smaller"])
 def test_wrong_sized_object_is_rejected_before_opening_payload(store, monkeypatch, mutation):
     _publish(store)
@@ -293,6 +307,7 @@ def _corrupt_object(kind):
     return bytes(payload)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("kind", ["machine", "relocation", "stackmap"])
 def test_owned_elf_validation_checks_even_hash_consistent_bytes(store, kind):
     _publish(store)
@@ -312,6 +327,7 @@ def test_owned_elf_validation_checks_even_hash_consistent_bytes(store, kind):
         _publish(store)
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("kind", ["malformed", "duplicate", "unknown", "unsigned", "swapped"])
 def test_receipts_require_complete_canonical_records(store, kind):
     _publish(store)
@@ -332,6 +348,7 @@ def test_receipts_require_complete_canonical_records(store, kind):
     assert _load(store) is None
 
 
+@POSIX_HOST
 def test_object_filename_without_receipt_is_never_adopted(store):
     _publish(store)
     path, _receipt_data = _receipt(store)
@@ -342,6 +359,7 @@ def test_object_filename_without_receipt_is_never_adopted(store):
     assert summary["missing_modules"] == 2
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("target", ["objects", "modules", "object", "receipt"])
 def test_store_symlinks_cannot_escape_or_alias_mutable_files(store, tmp_path, target):
     _publish(store)
@@ -360,6 +378,7 @@ def test_store_symlinks_cannot_escape_or_alias_mutable_files(store, tmp_path, ta
     assert _load(store) is None
 
 
+@POSIX_HOST
 def test_materialized_path_cannot_alias_checkpoint_or_follow_symlink(store, tmp_path):
     root, build, graph_digest, _graph, _record, artifacts = store
     _publish(store)
@@ -373,6 +392,7 @@ def test_materialized_path_cannot_alias_checkpoint_or_follow_symlink(store, tmp_
     assert outside.read_text() == "untouched"
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("boundary", ["object_fsync", "object_rename", "after_object_rename", "receipt_fsync",
                                      "receipt_rename", "after_receipt_rename"])
 def test_atomic_failures_never_admit_partial_module(store, monkeypatch, boundary):
@@ -416,6 +436,7 @@ def test_atomic_failures_never_admit_partial_module(store, monkeypatch, boundary
     assert _load(store) is not None
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("target", ["object", "receipt"])
 @pytest.mark.parametrize("failure", ["short", "exception"])
 def test_partial_writes_never_commit_metadata(store, monkeypatch, target, failure):
@@ -454,6 +475,7 @@ def test_partial_writes_never_commit_metadata(store, monkeypatch, target, failur
     assert _load(store) is not None
 
 
+@POSIX_HOST
 @pytest.mark.parametrize("kind", ["build", "graph"])
 def test_top_level_malformed_receipts_fail_even_before_a_module_lookup(store, kind):
     path = store[0] / (kind + ".json")
@@ -462,6 +484,7 @@ def test_top_level_malformed_receipts_fail_even_before_a_module_lookup(store, ki
         _load(store)
 
 
+@POSIX_HOST
 def test_duplicate_build_fields_and_object_fifos_are_rejected(store):
     _publish(store)
     path, receipt = _receipt(store)
@@ -475,6 +498,7 @@ def test_duplicate_build_fields_and_object_fifos_are_rejected(store):
         _load(store)
 
 
+@POSIX_HOST
 def test_graph_publication_failure_is_retriable_without_partial_identity(store, monkeypatch):
     root, build, graph_digest, graph, _record, _artifacts = store
     (root / "graph.json").unlink()
@@ -493,6 +517,7 @@ def test_graph_publication_failure_is_retriable_without_partial_identity(store, 
     assert checkpoint.prepare_graph(str(root), build, graph) == graph_digest
 
 
+@POSIX_HOST
 def test_summary_validates_bytes_and_partitions_durable_attempt_contributions(store, monkeypatch):
     _publish(store)
     monkeypatch.setenv("PCC_STAGE1_CHECKPOINT_ATTEMPT", "attempt-two")
@@ -511,12 +536,14 @@ def test_summary_validates_bytes_and_partitions_durable_attempt_contributions(st
     assert summary["new_durable_modules_this_attempt"] == 0
 
 
+@POSIX_HOST
 def test_publication_requires_nonempty_attempt(store, monkeypatch):
     monkeypatch.delenv("PCC_STAGE1_CHECKPOINT_ATTEMPT")
     with pytest.raises(checkpoint.CheckpointError, match="attempt ID"):
         _publish(store)
 
 
+@POSIX_HOST
 def test_worker_releases_frontend_object_and_ir_buffers_before_checkpoint_read(
     store, monkeypatch,
 ):
@@ -717,6 +744,7 @@ class _StreamedTextStub:
         return self.encode(self.assembly, "x86_64-unknown-linux-gnu")
 
 
+@POSIX_HOST
 def test_batch_restore_validates_full_identity_only_at_batch_boundaries(store, monkeypatch):
     root, build, graph_digest, graph, record, artifacts = store
     published = _publish(store, 0)
@@ -745,6 +773,7 @@ def test_batch_restore_validates_full_identity_only_at_batch_boundaries(store, m
     assert not (artifacts / "module_1.direct.pco").exists()
 
 
+@POSIX_HOST
 def test_batch_cold_masks_fail_closed_on_changed_assignment(store):
     root, build, graph_digest, graph, _, artifacts = store
     with pytest.raises(checkpoint.CheckpointError, match="assignments"):
@@ -758,6 +787,7 @@ def test_batch_cold_masks_fail_closed_on_changed_assignment(store):
     ) == [[]]
 
 
+@POSIX_HOST
 def test_batch_restore_checks_graph_again_before_admission(store, monkeypatch):
     root, build, graph_digest, graph, _, artifacts = store
     _publish(store)

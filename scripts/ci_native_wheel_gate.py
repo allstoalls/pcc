@@ -245,7 +245,7 @@ def main() -> None:
             "def add(left: int, right: int) -> int:\n"
             "    return left + right\n\n"
             "print(add(20, 22))\n"
-            "print(sys.version_info)\n",
+            "print(sys.version_info[:3])\n",
             encoding="utf-8",
         )
         c_source = root / "main.c"

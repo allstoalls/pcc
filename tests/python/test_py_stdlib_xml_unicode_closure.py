@@ -6,6 +6,7 @@ import subprocess
 import sys
 import unicodedata as host_unicodedata
 import xml.etree.ElementTree as host_etree
+from pathlib import Path
 
 import pytest
 
@@ -148,7 +149,7 @@ def test_xml_unicode_family_is_selected_by_recursive_stdlib_registry(
 
     source = pipeline._locate_native_stdlib_module_source(module_name)
     assert source is not None
-    assert source.endswith(suffix)
+    assert Path(source).as_posix().endswith(suffix)
     assert pipeline._classify_python_import(module_name) == "native_stdlib"
 
 
@@ -415,7 +416,7 @@ def test_html_original_simple_links_class_with_owned_provider():
 def test_html_family_is_selected_by_recursive_stdlib_registry(module_name, suffix):
     from pcc.frontends.python import pipeline
     provider = pipeline._locate_native_stdlib_module_source(module_name)
-    assert provider is not None and provider.endswith(suffix), provider
+    assert provider is not None and Path(provider).as_posix().endswith(suffix), provider
     assert pipeline._classify_python_import(module_name) == 'native_stdlib'
 
 

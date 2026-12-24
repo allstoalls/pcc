@@ -897,6 +897,7 @@ def test_numpy_same_run_ci_consumes_only_scheduled_linux_stage1_and_keeps_origin
 from tests.test_ci_stage1_bundle import product  # noqa: E402,F401
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('case', ['pass', 'wrong_run', 'wrong_attempt', 'wrong_source', 'runtime_drift', 'compiler_drift'])
 def test_numpy_same_run_real_archive_transport_rejects_stale_or_drifted_inputs(product, monkeypatch, case):
     from scripts import ci_validation_native_inputs as native

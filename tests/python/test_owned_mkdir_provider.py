@@ -17,6 +17,11 @@ from tests.python.test_owned_tempfile_provider import Obj
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# The model's platform call is the host's os.mkdir. Windows has no dir_fd and
+# no descriptor for a directory, words its errors its own way and takes a lone
+# surrogate as a file name.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 class MkdirRuntime(FileRuntime):
     def __init__(self):
@@ -92,7 +97,8 @@ class MkdirRuntime(FileRuntime):
         assert not self.frames and not self.leases
 
 
-@pytest.mark.parametrize('kind', ['str', 'bytes', 'path-str', 'path-bytes', 'surrogate'])
+@pytest.mark.parametrize('kind', ['str', 'bytes', 'path-str', 'path-bytes',
+                                  pytest.param('surrogate', marks=POSIX_HOST)])
 def test_real_mkdir_path_domains_permissions_and_owned_none(tmp_path, kind):
     runtime = MkdirRuntime()
     path = str(tmp_path/'résultat')
@@ -111,11 +117,13 @@ def test_real_mkdir_path_domains_permissions_and_owned_none(tmp_path, kind):
             return
     assert runtime.invoke(argument, 0o700) is runtime.none
     assert runtime.error is None and os.path.isdir(path)
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
+    if os.name != 'nt':  # Windows reports 0o777 for every directory.
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
     assert runtime.calls == [(os.fsencode(path), 0o700, -100)]
     runtime.clean()
 
 
+@POSIX_HOST
 def test_directory_fd_relative_and_absolute_semantics(tmp_path):
     runtime = MkdirRuntime()
     fd = os.open(tmp_path, os.O_RDONLY)
@@ -183,7 +191,7 @@ def test_conversion_order_and_successful_index_callbacks(tmp_path):
     runtime.clean()
 
 
-@pytest.mark.parametrize('bad', [b'a\0b', 'a\0b', '\ud800'])
+@pytest.mark.parametrize('bad', [b'a\0b', 'a\0b', pytest.param('\ud800', marks=POSIX_HOST)])
 def test_path_validation_precedes_integer_callbacks(tmp_path, bad):
     runtime=MkdirRuntime();events=[]
     class Index:
@@ -206,6 +214,7 @@ def test_fspath_invalid_returns_never_reach_integer_or_io(bad):
     runtime.clean()
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('failure', ['exists', 'missing', 'notdir', 'badfd'])
 @pytest.mark.parametrize('bytes_path', [False, True])
 def test_real_os_errors_have_exact_errno_args_and_normalized_filename(tmp_path, failure, bytes_path):

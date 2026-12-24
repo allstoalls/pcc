@@ -10,6 +10,8 @@ import pytest
 PROGRAM = Path(__file__).with_name("os_strerror_exit_program.py")
 
 
+# On Windows the message texts are those of its C library.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.integration
 def test_strerror_and_exit_match_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python

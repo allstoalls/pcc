@@ -1,7 +1,7 @@
 """Owned Windows directory streams and handle-anchored temporary directories."""
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_ptr, c_int, c_int64, extern
+from pcc.extern import c_abi_export, c_ptr, c_int, c_int32, c_int64, c_void, extern
 from pcc.unsafe import (
     malloc, free, null, ptr_is_null, ptr_to_int, ptr_add, load_i8, load_i64,
     load_ptr, store_i8, store_i64, store_ptr, load_i32, store_i32,
@@ -19,6 +19,7 @@ utf16 = extern("pcc_win_utf16", (c_ptr,), c_ptr)
 utf8 = extern("pcc_win_utf8", (c_ptr,), c_ptr)
 error = extern("pcc_win_error", (), c_int64)
 error_code = extern("pcc_win_error_code", (c_int64,), c_int64)
+pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 CreateFileW = extern("CreateFileW", (c_ptr, c_int, c_int, c_ptr, c_int, c_int, c_ptr), c_ptr)
 CloseHandle = extern("CloseHandle", (c_ptr,), c_int)
 GetFileInformationByHandleEx = extern("GetFileInformationByHandleEx", (c_ptr, c_int, c_ptr, c_int), c_int)
@@ -324,15 +325,26 @@ def tempdir_close_owned(owner: c_ptr) -> i64:
     return 0 if CloseHandle(owner) else error()
 
 
+@c_abi_export("pcc_win_directory_not_opened")
+def directory_not_opened(value: i64) -> c_ptr:
+    # A null stream leaves the reason in errno, as the other systems do.
+    number: i64 = 0 - error_code(value)
+    pcc_errno_set(number)
+    return null()
+
+
 @c_abi_export("pcc_win_directory_open")
 def directory_open(path: c_ptr) -> c_ptr:
     check = utf16(path)
     if ptr_is_null(check):
-        return null()
+        return directory_not_opened(123)  # ERROR_INVALID_NAME
     attributes: i64 = GetFileAttributesW(check)
+    failure: i64 = GetLastError()
     free(check)
-    if attributes == -1 or not (attributes & 16):
-        return null()
+    if attributes == -1:
+        return directory_not_opened(failure)
+    if not (attributes & 16):
+        return directory_not_opened(267)  # ERROR_DIRECTORY
     length: i64 = 0
     while load_i8(path, length) != 0:
         length = length + 1
@@ -341,7 +353,7 @@ def directory_open(path: c_ptr) -> c_ptr:
     if ptr_is_null(pattern) or ptr_is_null(stream):
         free(pattern)
         free(stream)
-        return null()
+        return directory_not_opened(8)  # ERROR_NOT_ENOUGH_MEMORY
     index: i64 = 0
     while index < length:
         store_i8(pattern, index, load_i8(path, index))
@@ -355,15 +367,15 @@ def directory_open(path: c_ptr) -> c_ptr:
     free(pattern)
     if ptr_is_null(wide):
         free(stream)
-        return null()
+        return directory_not_opened(8)
     handle = FindFirstFileW(wide, ptr_add(stream, 32))
-    failure: i64 = GetLastError()
+    failure = GetLastError()
     free(wide)
     empty: i64 = 0
     if ptr_to_int(handle) == -1:
         if failure != 2:
             free(stream)
-            return null()
+            return directory_not_opened(failure)
         empty = 1
     store_ptr(stream, 0, handle)
     store_i64(stream, 8, 2 if empty else 1)

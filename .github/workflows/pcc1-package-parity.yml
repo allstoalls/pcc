@@ -1260,7 +1260,7 @@ jobs:
                      'linux-aarch64': 'ubuntu-24.04-arm', 'windows-x86_64': 'windows-2022'}
           # One job per shard, and one for the GC pressure tests, which build
           # a runtime archive of their own.
-          counts = {'not integration': 16, 'integration': 12}
+          counts = {'not integration': 20, 'integration': 16}
           jobs = []
           for platform, runner in runners.items():
               chosen = list(markers)

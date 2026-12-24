@@ -318,6 +318,7 @@ class GenerationLoweringMixin:
         setattr(self, "_try_err_block", None)
         if not reuse_initial_ir:
             setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))
+            self.module.context = ir.Context()
         # Target-sensitive builders inspect their owning module while
         # lowering. Replacing it must preserve the selected ABI, not just
         # restore a target directive after instructions have been emitted.
@@ -1025,6 +1026,9 @@ class GenerationLoweringMixin:
                             )
                 if not self._freestanding_module:
                     main_body.append(runtime_import_stmt)
+            elif isinstance(stmt, (Pass, Global)):
+                # Neither does anything at module scope.
+                pass
             elif self._freestanding_module and _is_freestanding_marker_assign(stmt):
                 # A compile-time contract marker, not a runtime module global.
                 pass
@@ -1120,7 +1124,7 @@ class GenerationLoweringMixin:
                 raise NotImplementedError(
                     "Layer 1 only supports top-level FuncDef / ClassDef / "
                     f"Import / Assign / AugAssign / ExprStmt / If / While / "
-                    f"For / Try / With / Raise at module scope; got {type(stmt).__name__}"
+                    f"For / Try / With / Delete / Raise / Pass / Global at module scope; got {type(stmt).__name__}"
                     f" (in module {mod_name!r}, stmt_index={stmt_index})"
                 )
             if debug_codegen:

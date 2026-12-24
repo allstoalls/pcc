@@ -114,7 +114,8 @@ def test_unresolved_local_annotation_compiles_direct_aggregate_storage(tmp_path,
     # The local keeps the aggregate: direct storage and field reads, never a
     # dynamic object attribute lookup.
     read = re.search(r"^define[^\n]*@user_consumer_read\(.*?^}", ir, re.M | re.S).group(0)
-    assert "%value.addr.2 = alloca { i64, i64 }" in read
-    assert re.search(r"getelementptr inbounds \{ i64, i64 \}, ptr %value\.addr\.2, i32 0, i32 0", read)
-    assert re.search(r"getelementptr inbounds \{ i64, i64 \}, ptr %value\.addr\.2, i32 0, i32 1", read)
+    storage = re.search(r"(%value\.addr\.\d+) = alloca \{ i64, i64 \}", read)
+    assert storage is not None
+    for field in (0, 1):
+        assert f"getelementptr inbounds {{ i64, i64 }}, ptr {storage[1]}, i32 0, i32 {field}\n" in read
     assert "@py_obj_getattr" not in read

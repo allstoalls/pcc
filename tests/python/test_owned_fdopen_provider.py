@@ -11,6 +11,9 @@ from pcc.runtime.freestanding_abi_spec import ABI_SPEC
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_owned_tempfile_provider import Obj, Ptr, Runtime
 
+# The model's descriptor calls are the host's fcntl and POSIX open flags.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 ROOT=Path(__file__).resolve().parents[2]
 
 
@@ -264,6 +267,7 @@ class FileRuntime(Runtime):
         return self.ns['_fdopen_entry'](None,args)
 
 
+@POSIX_HOST
 def test_fdopen_adopts_without_truncation_and_closes_once(tmp_path):
     runtime=FileRuntime();path=tmp_path/'file';path.write_bytes(b'keep')
     fd=os.open(path,os.O_RDWR)
@@ -280,6 +284,7 @@ def test_fdopen_adopts_without_truncation_and_closes_once(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_fdopen_borrowed_descriptor_and_append(tmp_path):
     runtime=FileRuntime();path=tmp_path/'file';path.write_bytes(b'keep')
     fd=os.open(path,os.O_RDWR)
@@ -292,6 +297,7 @@ def test_fdopen_borrowed_descriptor_and_append(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_fdopen_invalid_descriptor_preserves_errno():
     runtime=FileRuntime()
     assert runtime.fdopen(999999) is None
@@ -299,6 +305,7 @@ def test_fdopen_invalid_descriptor_preserves_errno():
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_errno_metadata_failure_preserves_allocation_exception():
     runtime=FileRuntime();error=Obj('exception',(19,'metadata allocation'))
     def fail_metadata(*args):runtime.error=error;return -1
@@ -327,6 +334,7 @@ def test_fdopen_signature_is_canonical_and_contains_forwarded_options():
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_dynamic_file_methods_publish_before_releasing_captures(tmp_path):
     runtime=FileRuntime();path=tmp_path/'file';fd=os.open(path,os.O_CREAT|os.O_RDWR,0o600)
     stream=runtime.fdopen(fd)
@@ -340,6 +348,7 @@ def test_dynamic_file_methods_publish_before_releasing_captures(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@POSIX_HOST
 def test_fdopen_reordered_binary_mode_and_context_identity(tmp_path):
     runtime=FileRuntime();fd=os.open(tmp_path/'file',os.O_CREAT|os.O_RDWR,0o600)
     stream=runtime.fdopen(fd,'br+')

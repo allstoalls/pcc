@@ -873,50 +873,67 @@ def _save_state(root: Path, state: dict) -> None:
     )
 
 
-def _acquire_maintenance_lock(root: Path, now_ns: int) -> Path | None:
-    lock = _meta_root(root) / _PRUNE_LOCK
-    lock.parent.mkdir(parents=True, exist_ok=True)
+def _install_maintenance_lock(lock: Path, now_ns: int) -> bool:
+    """Create ``lock`` with its owner record in one step, unless it exists."""
+    own = lock.with_name(
+        lock.name + ".new." + str(os.getpid()) + "." + str(time.time_ns())
+    )
     try:
-        lock.mkdir()
-    except FileExistsError:
-        owner = lock / "owner.json"
-        pid, created_ns = _owner_record(owner)
-        stale_ns = int(DEFAULT_LOCK_STALE_SECONDS * 1_000_000_000)
-        malformed_owner = pid <= 0 or created_ns <= 0
-        if created_ns <= 0:
-            try:
-                created_ns = int(lock.stat().st_mtime_ns)
-            except OSError:
-                return None
-        if not malformed_owner and _pid_alive(pid):
-            return None
-        if malformed_owner and now_ns - created_ns <= stale_ns:
-            return None
-        stale = lock.with_name(
-            lock.name + ".stale." + str(os.getpid()) + "." + str(now_ns)
-        )
-        try:
-            os.replace(lock, stale)
-            shutil.rmtree(stale, ignore_errors=True)
-            lock.mkdir()
-        except OSError:
-            return None
+        own.mkdir()
     except OSError:
-        return None
+        return False
     try:
-        _atomic_write_text(
-            lock / "owner.json",
+        (own / "owner.json").write_text(
             json.dumps(
                 {"pid": os.getpid(), "created_ns": now_ns},
                 sort_keys=True,
                 separators=(",", ":"),
             )
             + "\n",
+            encoding="utf-8",
         )
+        # A lock always holds its record, and a directory never replaces one
+        # that is not empty.
+        os.replace(own, lock)
     except OSError:
-        shutil.rmtree(lock, ignore_errors=True)
+        shutil.rmtree(own, ignore_errors=True)
+        return False
+    return True
+
+
+def _acquire_maintenance_lock(root: Path, now_ns: int) -> Path | None:
+    lock = _meta_root(root) / _PRUNE_LOCK
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    if _install_maintenance_lock(lock, now_ns):
+        return lock
+    owner = _owner_record(lock / "owner.json")
+    pid, created_ns = owner
+    if pid > 0 and created_ns > 0:
+        if _pid_alive(pid):
+            return None
+    else:
+        try:
+            created_ns = created_ns if created_ns > 0 else int(lock.stat().st_mtime_ns)
+        except OSError:
+            return None
+        if now_ns - created_ns <= int(DEFAULT_LOCK_STALE_SECONDS * 1_000_000_000):
+            return None
+    stale = lock.with_name(
+        lock.name + ".stale." + str(os.getpid()) + "." + str(time.time_ns())
+    )
+    try:
+        os.replace(lock, stale)
+    except OSError:
         return None
-    return lock
+    if _owner_record(stale / "owner.json") != owner:
+        # Another process took over the stale lock first. This one is live.
+        try:
+            os.replace(stale, lock)
+        except OSError:
+            pass
+        return None
+    shutil.rmtree(stale, ignore_errors=True)
+    return lock if _install_maintenance_lock(lock, now_ns) else None
 
 
 def _release_maintenance_lock(lock: Path | None) -> None:
