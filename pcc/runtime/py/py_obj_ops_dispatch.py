@@ -6017,9 +6017,9 @@ def _type_special_kind(name) -> int:
     object, 2 as the type has it, 0 for any other name."""
     if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:  # "__"
         return 0
-    if _names_contain(cstr(" __add__ __and__ __bool__ __call__ __contains__ __delattr__ __delitem__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __next__ __or__ __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ __setattr__ __setitem__ __sizeof__ __str__ __sub__ __xor__ "), name) != 0:
+    if _names_contain(cstr(" __add__ __and__ __bool__ __call__ __contains__ __delattr__ __delitem__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ __hash__ __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __next__ __or__ __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ __setattr__ __setitem__ __sizeof__ __str__ __sub__ __xor__ "), name) != 0:
         return 1
-    if _names_contain(cstr(" __class_getitem__ __doc__ __hash__ __init_subclass__ __subclasshook__ "), name) != 0:
+    if _names_contain(cstr(" __class_getitem__ __doc__ __init_subclass__ __subclasshook__ "), name) != 0:
         return 2
     return 0
 
@@ -6066,7 +6066,6 @@ def _builtin_type_special(o, name):
         or kind == 2
         or is_tagged_int(found) != 0
         or load_i32(found, 8) != PY_TYPE_FUNC
-        or strcmp(name, cstr("__hash__")) == 0
     ):
         return found
     bound = py_instance_bind_method(found, o, null())

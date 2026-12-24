@@ -869,11 +869,26 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
         py_decref(names)
         py_decref(kinds)
         return -1
-    rc: int = py_obj_setattr(func, cstr("__code__"), code)
-    py_decref(code)
     py_decref(names)
     py_decref(kinds)
-    return rc
+    # The function has no definition, so ``func.__code__ = code`` would be
+    # refused: its code object is one of its own members.
+    members = pcc_gc_load_ptr(func, ptr_add(func, 88))
+    if ptr_is_null(members):
+        members = py_dict_new()
+        if ptr_is_null(members):
+            py_decref(code)
+            return -1
+        pcc_gc_store_ptr(func, ptr_add(func, 88), members)
+        py_decref(members)
+    key = py_str_new(cstr("__code__"), 8)
+    if ptr_is_null(key):
+        py_decref(code)
+        return -1
+    py_dict_set(members, key, code)
+    py_decref(key)
+    py_decref(code)
+    return -1 if py_err_occurred() != 0 else 0
 
 
 def _signature_from_captures(captures, out_actual_slot):

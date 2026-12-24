@@ -27,6 +27,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_annotation_module_bindings_cache",
     "_ast_body",
     "_async_body_depth",
+    "_async_body_descriptors",
     "_attr_pool",
     "_box_int_locals",
     "_c_abi_export_symbols",
