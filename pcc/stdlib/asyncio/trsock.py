@@ -1,3 +1,6 @@
+import socket
+
+
 class TransportSocket:
 
     """A socket-like wrapper for exposing real transport sockets.
@@ -9,7 +12,7 @@ class TransportSocket:
 
     __slots__ = ('_sock',)
 
-    def __init__(self, sock):
+    def __init__(self, sock: socket.socket):
         self._sock = sock
 
     @property
@@ -36,13 +39,13 @@ class TransportSocket:
                 laddr = self.getsockname()
                 if laddr:
                     s = f"{s}, laddr={laddr}"
-            except OSError:
+            except socket.error:
                 pass
             try:
                 raddr = self.getpeername()
                 if raddr:
                     s = f"{s}, raddr={raddr}"
-            except OSError:
+            except socket.error:
                 pass
 
         return f"{s}>"

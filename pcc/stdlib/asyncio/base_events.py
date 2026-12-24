@@ -20,7 +20,9 @@ import errno
 import heapq
 import itertools
 import os
+import socket
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -31,15 +33,16 @@ import weakref
 import _pcc_async
 from pcc.extern import c_int64, extern
 
-from . import _process
-from . import _sockets
+from . import constants
 from . import coroutines
 from . import events
 from . import exceptions
 from . import futures
+from . import protocols
 from . import staggered
 from . import tasks
 from . import timeouts
+from . import transports
 from . import trsock
 from ._reports import logger
 
@@ -61,6 +64,8 @@ _MIN_CANCELLED_TIMER_HANDLES_FRACTION = 0.5
 # A timer is due this much before its time.
 _CLOCK_RESOLUTION = 1e-9
 
+_HAS_IPv6 = hasattr(socket, 'AF_INET6')
+
 
 def _format_handle(handle):
     cb = handle._callback
@@ -72,22 +77,83 @@ def _format_handle(handle):
 
 
 def _format_pipe(fd):
-    if fd == _process.PIPE:
+    if fd == subprocess.PIPE:
         return '<pipe>'
-    elif fd == _process.STDOUT:
+    elif fd == subprocess.STDOUT:
         return '<stdout>'
     else:
         return repr(fd)
 
 
 def _set_reuseport(sock):
-    if sys.platform == 'win32':
+    if not hasattr(socket, 'SO_REUSEPORT'):
         raise ValueError('reuse_port not supported by socket module')
-    try:
-        sock.setsockopt(_sockets.SOL_SOCKET, _sockets.SO_REUSEPORT, 1)
-    except OSError:
-        raise ValueError('reuse_port not supported by socket module, '
-                         'SO_REUSEPORT defined but not implemented.')
+    else:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        except OSError:
+            raise ValueError('reuse_port not supported by socket module, '
+                             'SO_REUSEPORT defined but not implemented.')
+
+
+def _ipaddr_info(host, port, family, type, proto, flowinfo=0, scopeid=0):
+    # Try to skip getaddrinfo if "host" is already an IP. Users might have
+    # handled name resolution in their own code and pass in resolved IPs.
+    if not hasattr(socket, 'inet_pton'):
+        return
+
+    if proto not in {0, socket.IPPROTO_TCP, socket.IPPROTO_UDP} or \
+            host is None:
+        return None
+
+    if type == socket.SOCK_STREAM:
+        proto = socket.IPPROTO_TCP
+    elif type == socket.SOCK_DGRAM:
+        proto = socket.IPPROTO_UDP
+    else:
+        return None
+
+    if port is None:
+        port = 0
+    elif isinstance(port, bytes) and port == b'':
+        port = 0
+    elif isinstance(port, str) and port == '':
+        port = 0
+    else:
+        # If port's a service name like "http", don't skip getaddrinfo.
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            return None
+
+    if family == socket.AF_UNSPEC:
+        afs = [socket.AF_INET]
+        if _HAS_IPv6:
+            afs.append(socket.AF_INET6)
+    else:
+        afs = [family]
+
+    if isinstance(host, bytes):
+        # Not with the idna codec, which a program would hold for this alone.
+        host = host.decode('ascii')
+    if '%' in host:
+        # Linux's inet_pton doesn't accept an IPv6 zone index after host,
+        # like '::1%lo0'.
+        return None
+
+    for af in afs:
+        try:
+            socket.inet_pton(af, host)
+            # The host has already been resolved.
+            if _HAS_IPv6 and af == socket.AF_INET6:
+                return af, type, proto, '', (host, port, flowinfo, scopeid)
+            else:
+                return af, type, proto, '', (host, port)
+        except OSError:
+            pass
+
+    # "host" is not an IP address.
+    return None
 
 
 def _interleave_addrinfos(addrinfos, first_address_family_count=1):
@@ -112,19 +178,6 @@ def _interleave_addrinfos(addrinfos, first_address_family_count=1):
     return reordered
 
 
-def _set_nodelay(sock):
-    if (sock.family in {_sockets.AF_INET, _sockets.AF_INET6} and
-            sock.type == _sockets.SOCK_STREAM and
-            sock.proto == _sockets.IPPROTO_TCP):
-        try:
-            sock.setsockopt(_sockets.IPPROTO_TCP, _sockets.TCP_NODELAY, 1)
-        except OSError:
-            # TCP_NODELAY is only a latency optimization.  It can fail
-            # on a connection already reset by the peer (e.g. EINVAL
-            # on macOS); the error will surface on the next I/O.
-            pass
-
-
 def _run_until_complete_cb(fut):
     if not fut.cancelled():
         exc = fut.exception()
@@ -133,6 +186,97 @@ def _run_until_complete_cb(fut):
             # stop it.
             return
     futures._get_loop(fut).stop()
+
+
+if hasattr(socket, 'TCP_NODELAY'):
+    def _set_nodelay(sock):
+        if (sock.family in {socket.AF_INET, socket.AF_INET6} and
+                sock.type == socket.SOCK_STREAM and
+                sock.proto == socket.IPPROTO_TCP):
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                # TCP_NODELAY is only a latency optimization.  It can fail
+                # on a connection already reset by the peer (e.g. EINVAL
+                # on macOS); the error will surface on the next I/O.
+                pass
+else:
+    def _set_nodelay(sock):
+        pass
+
+
+def _check_ssl_socket(sock):
+    ssl = sys.modules.get('ssl')
+    if ssl is not None and hasattr(ssl, 'SSLSocket') and isinstance(sock, ssl.SSLSocket):
+        raise TypeError("Socket cannot be of type SSLSocket")
+
+
+class _SendfileFallbackProtocol(protocols.Protocol):
+    def __init__(self, transp):
+        if not isinstance(transp, transports._FlowControlMixin):
+            raise TypeError("transport should be _FlowControlMixin instance")
+        self._transport = transp
+        self._proto = transp.get_protocol()
+        self._should_resume_reading = transp.is_reading()
+        self._should_resume_writing = transp._protocol_paused
+        transp.pause_reading()
+        transp.set_protocol(self)
+        if self._should_resume_writing:
+            self._write_ready_fut = self._transport._loop.create_future()
+        else:
+            self._write_ready_fut = None
+
+    async def drain(self):
+        if self._transport.is_closing():
+            raise ConnectionError("Connection closed by peer")
+        fut = self._write_ready_fut
+        if fut is None:
+            return
+        await fut
+
+    def connection_made(self, transport):
+        raise RuntimeError("Invalid state: "
+                           "connection should have been established already.")
+
+    def connection_lost(self, exc):
+        if self._write_ready_fut is not None:
+            # Never happens if peer disconnects after sending the whole content
+            # Thus disconnection is always an exception from user perspective
+            if exc is None:
+                self._write_ready_fut.set_exception(
+                    ConnectionError("Connection is closed by peer"))
+            else:
+                self._write_ready_fut.set_exception(exc)
+        self._proto.connection_lost(exc)
+
+    def pause_writing(self):
+        if self._write_ready_fut is not None:
+            return
+        self._write_ready_fut = self._transport._loop.create_future()
+
+    def resume_writing(self):
+        if self._write_ready_fut is None:
+            return
+        self._write_ready_fut.set_result(False)
+        self._write_ready_fut = None
+
+    def data_received(self, data):
+        raise RuntimeError("Invalid state: reading should be paused")
+
+    def eof_received(self):
+        raise RuntimeError("Invalid state: reading should be paused")
+
+    async def restore(self):
+        self._transport.set_protocol(self._proto)
+        if self._should_resume_reading:
+            self._transport.resume_reading()
+        if self._write_ready_fut is not None:
+            # Cancel the future.
+            # Basically it has no effect because protocol is switched back,
+            # no code should wait for it anymore.
+            self._write_ready_fut.cancel()
+        if self._should_resume_writing:
+            self._proto.resume_writing()
 
 
 class Server(events.AbstractServer):
@@ -742,9 +886,112 @@ class BaseEventLoop(events.AbstractEventLoop):
             raise TypeError('executor must be ThreadPoolExecutor instance')
         self._default_executor = executor
 
+    def _getaddrinfo_debug(self, host, port, family, type, proto, flags):
+        msg = [f"{host}:{port!r}"]
+        if family:
+            msg.append(f'family={family!r}')
+        if type:
+            msg.append(f'type={type!r}')
+        if proto:
+            msg.append(f'proto={proto!r}')
+        if flags:
+            msg.append(f'flags={flags!r}')
+        msg = ', '.join(msg)
+        logger.debug('Get address info %s', msg)
+
+        t0 = self.time()
+        addrinfo = socket.getaddrinfo(host, port, family, type, proto, flags)
+        dt = self.time() - t0
+
+        msg = f'Getting address info {msg} took {dt * 1e3:.3f}ms: {addrinfo!r}'
+        if dt >= self.slow_callback_duration:
+            logger.info(msg)
+        else:
+            logger.debug(msg)
+        return addrinfo
+
     async def getaddrinfo(self, host, port, *,
                           family=0, type=0, proto=0, flags=0):
-        return _sockets.getaddrinfo(host, port, family, type, proto, flags)
+        if self._debug:
+            getaddr_func = self._getaddrinfo_debug
+        else:
+            getaddr_func = socket.getaddrinfo
+
+        return await self.run_in_executor(
+            None, getaddr_func, host, port, family, type, proto, flags)
+
+    async def getnameinfo(self, sockaddr, flags=0):
+        return await self.run_in_executor(
+            None, socket.getnameinfo, sockaddr, flags)
+
+    async def sock_sendfile(self, sock, file, offset=0, count=None,
+                            *, fallback=True):
+        if self._debug and sock.gettimeout() != 0:
+            raise ValueError("the socket must be non-blocking")
+        _check_ssl_socket(sock)
+        self._check_sendfile_params(sock, file, offset, count)
+        try:
+            return await self._sock_sendfile_native(sock, file,
+                                                    offset, count)
+        except exceptions.SendfileNotAvailableError:
+            if not fallback:
+                raise
+        return await self._sock_sendfile_fallback(sock, file,
+                                                  offset, count)
+
+    async def _sock_sendfile_native(self, sock, file, offset, count):
+        # NB: sendfile syscall is not supported for SSL sockets and
+        # non-mmap files even if sendfile is supported by OS
+        raise exceptions.SendfileNotAvailableError(
+            f"syscall sendfile is not available for socket {sock!r} "
+            f"and file {file!r} combination")
+
+    async def _sock_sendfile_fallback(self, sock, file, offset, count):
+        if hasattr(file, 'seek'):
+            file.seek(offset)
+        blocksize = (
+            min(count, constants.SENDFILE_FALLBACK_READBUFFER_SIZE)
+            if count else constants.SENDFILE_FALLBACK_READBUFFER_SIZE
+        )
+        buf = bytearray(blocksize)
+        total_sent = 0
+        try:
+            while True:
+                if count:
+                    blocksize = min(count - total_sent, blocksize)
+                    if blocksize <= 0:
+                        break
+                view = memoryview(buf)[:blocksize]
+                read = await self.run_in_executor(None, file.readinto, view)
+                if not read:
+                    break  # EOF
+                await self.sock_sendall(sock, view[:read])
+                total_sent += read
+            return total_sent
+        finally:
+            if total_sent > 0 and hasattr(file, 'seek'):
+                file.seek(offset + total_sent)
+
+    def _check_sendfile_params(self, sock, file, offset, count):
+        if 'b' not in getattr(file, 'mode', 'b'):
+            raise ValueError("file should be opened in binary mode")
+        if not sock.type == socket.SOCK_STREAM:
+            raise ValueError("only SOCK_STREAM type sockets are supported")
+        if count is not None:
+            if not isinstance(count, int):
+                raise TypeError(
+                    "count must be a positive integer (got {!r})".format(count))
+            if count <= 0:
+                raise ValueError(
+                    "count must be a positive integer (got {!r})".format(count))
+        if not isinstance(offset, int):
+            raise TypeError(
+                "offset must be a non-negative integer (got {!r})".format(
+                    offset))
+        if offset < 0:
+            raise ValueError(
+                "offset must be a non-negative integer (got {!r})".format(
+                    offset))
 
     async def _connect_sock(self, exceptions, addr_info, local_addr_infos=None):
         """Create, bind and connect one socket."""
@@ -754,7 +1001,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         sock = None
         try:
             try:
-                sock = _sockets.Socket(family=family, type=type_, proto=proto)
+                sock = socket.socket(family=family, type=type_, proto=proto)
                 sock.setblocking(False)
                 if local_addr_infos is not None:
                     for lfamily, _, _, _, laddr in local_addr_infos:
@@ -806,7 +1053,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         """Connect to a TCP server.
 
         Create a streaming transport connection to a given internet host and
-        port: socket family AF_INET or _sockets.AF_INET6 depending on host (or
+        port: socket family AF_INET or socket.AF_INET6 depending on host (or
         family if specified), socket type SOCK_STREAM. protocol_factory must
         be a callable returning a protocol instance.
 
@@ -852,14 +1099,14 @@ class BaseEventLoop(events.AbstractEventLoop):
 
             infos = await self._ensure_resolved(
                 (host, port), family=family,
-                type=_sockets.SOCK_STREAM, proto=proto, flags=flags, loop=self)
+                type=socket.SOCK_STREAM, proto=proto, flags=flags, loop=self)
             if not infos:
                 raise OSError('getaddrinfo() returned empty list')
 
             if local_addr is not None:
                 laddr_infos = await self._ensure_resolved(
                     local_addr, family=family,
-                    type=_sockets.SOCK_STREAM, proto=proto,
+                    type=socket.SOCK_STREAM, proto=proto,
                     flags=flags, loop=self)
                 if not laddr_infos:
                     raise OSError('getaddrinfo() returned empty list')
@@ -919,7 +1166,7 @@ class BaseEventLoop(events.AbstractEventLoop):
             if sock is None:
                 raise ValueError(
                     'host and port was not specified and no sock specified')
-            if sock.type != _sockets.SOCK_STREAM:
+            if sock.type != socket.SOCK_STREAM:
                 # We allow AF_INET, AF_INET6, AF_UNIX as long as they
                 # are SOCK_STREAM.
                 # We support passing AF_UNIX sockets even though we have
@@ -977,6 +1224,81 @@ class BaseEventLoop(events.AbstractEventLoop):
 
         return transport, protocol
 
+    async def sendfile(self, transport, file, offset=0, count=None,
+                       *, fallback=True):
+        """Send a file to transport.
+
+        Return the total number of bytes which were sent.
+
+        The method uses high-performance os.sendfile if available.
+
+        file must be a regular file object opened in binary mode.
+
+        offset tells from where to start reading the file. If specified,
+        count is the total number of bytes to transmit as opposed to
+        sending the file until EOF is reached. File position is updated on
+        return or also in case of error in which case file.tell()
+        can be used to figure out the number of bytes
+        which were sent.
+
+        fallback set to True makes asyncio to manually read and send
+        the file when the platform does not support the sendfile syscall
+        (e.g. Windows or SSL socket on Unix).
+
+        Raise SendfileNotAvailableError if the system does not support
+        sendfile syscall and fallback is False.
+        """
+        if transport.is_closing():
+            raise RuntimeError("Transport is closing")
+        mode = getattr(transport, '_sendfile_compatible',
+                       constants._SendfileMode.UNSUPPORTED)
+        if mode is constants._SendfileMode.UNSUPPORTED:
+            raise RuntimeError(
+                f"sendfile is not supported for transport {transport!r}")
+        if mode is constants._SendfileMode.TRY_NATIVE:
+            try:
+                return await self._sendfile_native(transport, file,
+                                                   offset, count)
+            except exceptions.SendfileNotAvailableError:
+                if not fallback:
+                    raise
+
+        if not fallback:
+            raise RuntimeError(
+                f"fallback is disabled and native sendfile is not "
+                f"supported for transport {transport!r}")
+        return await self._sendfile_fallback(transport, file,
+                                             offset, count)
+
+    async def _sendfile_native(self, transp, file, offset, count):
+        raise exceptions.SendfileNotAvailableError(
+            "sendfile syscall is not supported")
+
+    async def _sendfile_fallback(self, transp, file, offset, count):
+        if hasattr(file, 'seek'):
+            file.seek(offset)
+        blocksize = min(count, 16384) if count else 16384
+        buf = bytearray(blocksize)
+        total_sent = 0
+        proto = _SendfileFallbackProtocol(transp)
+        try:
+            while True:
+                if count:
+                    blocksize = min(count - total_sent, blocksize)
+                    if blocksize <= 0:
+                        return total_sent
+                view = memoryview(buf)[:blocksize]
+                read = await self.run_in_executor(None, file.readinto, view)
+                if not read:
+                    return total_sent  # EOF
+                transp.write(view[:read])
+                await proto.drain()
+                total_sent += read
+        finally:
+            if total_sent > 0 and hasattr(file, 'seek'):
+                file.seek(offset + total_sent)
+            await proto.restore()
+
     async def start_tls(self, transport, protocol, sslcontext, *,
                         server_side=False,
                         server_hostname=None,
@@ -1029,30 +1351,6 @@ class BaseEventLoop(events.AbstractEventLoop):
             raise
         return new_transport
 
-    async def _ensure_resolved(self, address, *,
-                               family=0, type=_sockets.SOCK_STREAM,
-                               proto=0, flags=0, loop):
-        host, port = address[:2]
-        protocol = (_sockets.IPPROTO_TCP if type == _sockets.SOCK_STREAM
-                    else _sockets.IPPROTO_UDP)
-        if host is not None and proto in (0, protocol):
-            found, _ = _sockets.numeric_address(host)
-            if found and family in (0, found):
-                # "host" is already a resolved IP.
-                try:
-                    number = int(port or 0)
-                except (TypeError, ValueError):
-                    pass
-                else:
-                    if found == _sockets.AF_INET6:
-                        flowinfo, scopeid = (*address[2:], 0, 0)[:2]
-                        resolved = host, number, flowinfo, scopeid
-                    else:
-                        resolved = host, number
-                    return [(found, type, protocol, '', resolved)]
-        return await loop.getaddrinfo(host, port, family=family, type=type,
-                                      proto=proto, flags=flags)
-
     async def create_datagram_endpoint(self, protocol_factory,
                                        local_addr=None, remote_addr=None, *,
                                        family=0, proto=0, flags=0,
@@ -1060,7 +1358,7 @@ class BaseEventLoop(events.AbstractEventLoop):
                                        allow_broadcast=None, sock=None):
         """Create datagram connection."""
         if sock is not None:
-            if sock.type == _sockets.SOCK_STREAM:
+            if sock.type == socket.SOCK_STREAM:
                 raise ValueError(
                     f'A datagram socket was expected, got {sock!r}')
             if (local_addr or remote_addr or
@@ -1082,7 +1380,7 @@ class BaseEventLoop(events.AbstractEventLoop):
                 if family == 0:
                     raise ValueError('unexpected address family')
                 addr_pairs_info = (((family, proto), (None, None)),)
-            elif sys.platform != 'win32' and family == _sockets.AF_UNIX:
+            elif hasattr(socket, 'AF_UNIX') and family == socket.AF_UNIX:
                 for addr in (local_addr, remote_addr):
                     if addr is not None and not isinstance(addr, str):
                         raise TypeError('string is expected')
@@ -1110,7 +1408,7 @@ class BaseEventLoop(events.AbstractEventLoop):
                             raise TypeError('2-tuple is expected')
 
                         infos = await self._ensure_resolved(
-                            addr, family=family, type=_sockets.SOCK_DGRAM,
+                            addr, family=family, type=socket.SOCK_DGRAM,
                             proto=proto, flags=flags, loop=self)
                         if not infos:
                             raise OSError('getaddrinfo() returned empty list')
@@ -1137,13 +1435,13 @@ class BaseEventLoop(events.AbstractEventLoop):
                 sock = None
                 r_addr = None
                 try:
-                    sock = _sockets.Socket(
-                        family=family, type=_sockets.SOCK_DGRAM, proto=proto)
+                    sock = socket.socket(
+                        family=family, type=socket.SOCK_DGRAM, proto=proto)
                     if reuse_port:
                         _set_reuseport(sock)
                     if allow_broadcast:
                         sock.setsockopt(
-                            _sockets.SOL_SOCKET, _sockets.SO_BROADCAST, 1)
+                            socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
                     sock.setblocking(False)
 
                     if local_addr:
@@ -1187,9 +1485,21 @@ class BaseEventLoop(events.AbstractEventLoop):
 
         return transport, protocol
 
+    async def _ensure_resolved(self, address, *,
+                               family=0, type=socket.SOCK_STREAM,
+                               proto=0, flags=0, loop):
+        host, port = address[:2]
+        info = _ipaddr_info(host, port, family, type, proto, *address[2:])
+        if info is not None:
+            # "host" is already a resolved IP.
+            return [info]
+        else:
+            return await loop.getaddrinfo(host, port, family=family, type=type,
+                                          proto=proto, flags=flags)
+
     async def _create_server_getaddrinfo(self, host, port, family, flags):
         infos = await self._ensure_resolved((host, port), family=family,
-                                            type=_sockets.SOCK_STREAM,
+                                            type=socket.SOCK_STREAM,
                                             flags=flags, loop=self)
         if not infos:
             raise OSError(f'getaddrinfo({host!r}) returned empty list')
@@ -1198,8 +1508,8 @@ class BaseEventLoop(events.AbstractEventLoop):
     async def create_server(
             self, protocol_factory, host=None, port=None,
             *,
-            family=_sockets.AF_UNSPEC,
-            flags=_sockets.AI_PASSIVE,
+            family=socket.AF_UNSPEC,
+            flags=socket.AI_PASSIVE,
             sock=None,
             backlog=100,
             ssl=None,
@@ -1244,7 +1554,7 @@ class BaseEventLoop(events.AbstractEventLoop):
                     'host/port and sock can not be specified at the same time')
 
             if reuse_address is None:
-                reuse_address = sys.platform != 'win32'
+                reuse_address = os.name == "posix" and sys.platform != "cygwin"
             sockets = []
             if host == '':
                 hosts = [None]
@@ -1265,31 +1575,33 @@ class BaseEventLoop(events.AbstractEventLoop):
                 for res in infos:
                     af, socktype, proto, canonname, sa = res
                     try:
-                        sock = _sockets.Socket(af, socktype, proto)
+                        sock = socket.socket(af, socktype, proto)
                     except OSError:
                         # Assume it's a bad family/type/protocol combination.
                         if self._debug:
                             logger.warning('create_server() failed to create '
-                                           '_sockets.Socket(%r, %r, %r)',
+                                           'socket.socket(%r, %r, %r)',
                                            af, socktype, proto, exc_info=True)
                         continue
                     sockets.append(sock)
                     if reuse_address:
                         sock.setsockopt(
-                            _sockets.SOL_SOCKET, _sockets.SO_REUSEADDR, True)
+                            socket.SOL_SOCKET, socket.SO_REUSEADDR, True)
                     # Since Linux 6.12.9, SO_REUSEPORT is not allowed
                     # on other address families than AF_INET/AF_INET6.
-                    if reuse_port and af in (_sockets.AF_INET, _sockets.AF_INET6):
+                    if reuse_port and af in (socket.AF_INET, socket.AF_INET6):
                         _set_reuseport(sock)
                     if keep_alive:
                         sock.setsockopt(
-                            _sockets.SOL_SOCKET, _sockets.SO_KEEPALIVE, True)
+                            socket.SOL_SOCKET, socket.SO_KEEPALIVE, True)
                     # Disable IPv4/IPv6 dual stack support (enabled by
                     # default on Linux) which makes a single socket
                     # listen on both address families.
-                    if af == _sockets.AF_INET6:
-                        sock.setsockopt(_sockets.IPPROTO_IPV6,
-                                        _sockets.IPV6_V6ONLY,
+                    if (_HAS_IPv6 and
+                            af == socket.AF_INET6 and
+                            hasattr(socket, 'IPPROTO_IPV6')):
+                        sock.setsockopt(socket.IPPROTO_IPV6,
+                                        socket.IPV6_V6ONLY,
                                         True)
                     try:
                         sock.bind(sa)
@@ -1318,7 +1630,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         else:
             if sock is None:
                 raise ValueError('Neither host/port nor sock were specified')
-            if sock.type != _sockets.SOCK_STREAM:
+            if sock.type != socket.SOCK_STREAM:
                 raise ValueError(f'A Stream Socket was expected, got {sock!r}')
             sockets = [sock]
 
@@ -1343,7 +1655,7 @@ class BaseEventLoop(events.AbstractEventLoop):
             *, ssl=None,
             ssl_handshake_timeout=None,
             ssl_shutdown_timeout=None):
-        if sock.type != _sockets.SOCK_STREAM:
+        if sock.type != socket.SOCK_STREAM:
             raise ValueError(f'A Stream Socket was expected, got {sock!r}')
 
         if ssl_handshake_timeout is not None and not ssl:
@@ -1401,7 +1713,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         info = [msg]
         if stdin is not None:
             info.append(f'stdin={_format_pipe(stdin)}')
-        if stdout is not None and stderr == _process.STDOUT:
+        if stdout is not None and stderr == subprocess.STDOUT:
             info.append(f'stdout=stderr={_format_pipe(stdout)}')
         else:
             if stdout is not None:
@@ -1411,9 +1723,9 @@ class BaseEventLoop(events.AbstractEventLoop):
         logger.debug(' '.join(info))
 
     async def subprocess_shell(self, protocol_factory, cmd, *,
-                               stdin=_process.PIPE,
-                               stdout=_process.PIPE,
-                               stderr=_process.PIPE,
+                               stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE,
                                universal_newlines=False,
                                shell=True, bufsize=0,
                                encoding=None, errors=None, text=None,
@@ -1447,8 +1759,8 @@ class BaseEventLoop(events.AbstractEventLoop):
         return transport, protocol
 
     async def subprocess_exec(self, protocol_factory, program, *args,
-                              stdin=_process.PIPE, stdout=_process.PIPE,
-                              stderr=_process.PIPE, universal_newlines=False,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=False,
                               shell=False, bufsize=0,
                               encoding=None, errors=None, text=None,
                               **kwargs):
