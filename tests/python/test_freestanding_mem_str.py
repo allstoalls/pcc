@@ -415,14 +415,15 @@ static int signum(int value) {
 }
 
 int main(void) {
-    unsigned char src[192];
-    unsigned char dst[192];
-    unsigned char work[192];
+    unsigned char src[384];
+    unsigned char dst[384];
+    unsigned char work[384];
     size_t i, n, src_off, dst_off;
     int shift;
 
     for (i = 0; i < sizeof(src); ++i) src[i] = (unsigned char)(i * 37u + 11u);
-    for (n = 0; n <= 80; ++n) {
+    /* Past 64 bytes the copies run in blocks, and memcmp past 32. */
+    for (n = 0; n <= 210; ++n) {
         for (src_off = 0; src_off < 8; ++src_off) {
             for (dst_off = 0; dst_off < 8; ++dst_off) {
                 for (i = 0; i < sizeof(dst); ++i) dst[i] = (unsigned char)(i ^ 0xa5u);
@@ -434,6 +435,23 @@ int main(void) {
     }
 
     for (n = 0; n <= 80; ++n) {
+        for (src_off = 0; src_off < 8; ++src_off) {
+            size_t at;
+            memcpy(dst + 3, src + src_off, n);
+            for (at = 0; at < n; ++at) {
+                unsigned char kept = dst[3 + at];
+                dst[3 + at] = (unsigned char)(kept + 128u);
+                if (at + 9 < n) dst[3 + at + 9] ^= 0x55u;
+                mix_u64((uint64_t)(signum(memcmp(dst + 3, src + src_off, n)) + 1));
+                mix_u64((uint64_t)(signum(memcmp(src + src_off, dst + 3, n)) + 1));
+                mix_u64((uint64_t)(signum(memcmp(dst + 3, src + src_off, at)) + 1));
+                if (at + 9 < n) dst[3 + at + 9] ^= 0x55u;
+                dst[3 + at] = kept;
+            }
+        }
+    }
+
+    for (n = 0; n <= 210; ++n) {
         for (shift = -24; shift <= 24; ++shift) {
             size_t from = 64;
             size_t to = (size_t)((int)from + shift);
