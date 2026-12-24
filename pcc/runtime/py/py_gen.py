@@ -905,7 +905,12 @@ def _gen_sync_build(slots) -> None:
         return
     if ptr_is_null(py_current_exception()) == 0:
         return
-    yielded = py_gen_next(load_ptr(slots, 0))
+    # A StopIteration that the body raises is the caller's, not a return.
+    returned = stack_alloc(8)
+    yielded = py_gen_next_direct(load_ptr(slots, 0), returned)
+    if load_i64(returned, 0) != 0:
+        store_ptr(slots, 8, yielded)
+        return
     store_ptr(slots, 24, yielded)
     if ptr_is_null(yielded) == 0:
         # Preserve the existing explicit boundary for an unresolved dynamic
@@ -922,17 +927,6 @@ def _gen_sync_build(slots) -> None:
         return
     py_incref(error)
     store_ptr(slots, 16, error)
-    stop_type = py_exc_builtin_class(8)
-    if py_exc_matches(load_ptr(slots, 16), stop_type) == 0:
-        return
-    value = py_stop_iteration_value(load_ptr(slots, 16))
-    if ptr_is_null(value):
-        value = global_load_ptr("py_None")
-    py_incref(value)
-    store_ptr(slots, 8, value)
-    # The message is a borrowed field. Its own root precedes clearing TLS or
-    # releasing the StopIteration; either operation can run cleanup.
-    py_clear_exception()
 
 
 @c_abi_export("py_gen_run_may_park_sync")
@@ -942,8 +936,7 @@ def py_gen_run_may_park_sync(gen):
     pcc_gc_frame_enter(global_addr("pcc_gen_sync_frame_map"), slots)
     pcc_gc_store_root(slots, gen)
     _gen_sync_build(slots)
-    # On failure preserve the current exception across root cleanup. A
-    # successfully consumed StopIteration is not restored to TLS.
+    # On failure preserve the current exception across root cleanup.
     failed: int = 1 if ptr_is_null(load_ptr(slots, 8)) else 0
     if failed and ptr_is_null(load_ptr(slots, 16)):
         error = py_current_exception()
