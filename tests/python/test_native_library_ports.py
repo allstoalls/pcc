@@ -213,7 +213,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "tracemalloc_module", "types_module", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("faulthandler_module", "file_control", "mmap_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess"):
+    for _name in ("faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 # One program for each module that is CPython's own file.
 for _path in sorted(_FIXTURES.glob("library_*.py")):
