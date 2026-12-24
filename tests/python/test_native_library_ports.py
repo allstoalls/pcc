@@ -24,15 +24,15 @@ _UNCHANGED = (
     "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser", "difflib", "dis", "filecmp",
     "fileinput", "fnmatch", "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac",
     "html/__init__", "html/entities", "html/parser", "io", "json/__main__", "json/tool", "keyword", "locale", "lzma",
-    "mailbox", "mimetypes", "netrc", "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pstats",
-    "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets", "selectors", "shelve", "shlex", "shutil",
-    "signal", "socket", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
+    "mailbox", "mimetypes", "netrc", "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil",
+    "pstats", "pty", "quopri", "reprlib", "rlcompleter", "runpy", "sched", "secrets", "selectors", "shelve", "shlex", "shutil",
+    "signal", "site", "socket", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
     "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
     "trace", "tracemalloc", "tty", "types", "urllib/parse", "uuid", "warnings", "wave", "weakref",
     "webbrowser", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ("compression", "dbm", "email", "encodings", "pathlib", "unittest", "zipfile", "zoneinfo") for path in (_STDLIB / folder).rglob("*.py")))
+    for folder in ("compression", "dbm", "email", "encodings", "importlib", "pathlib", "unittest", "zipfile", "zoneinfo") for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
     "random": r'''

@@ -480,9 +480,10 @@ def __getattr__(name):
             import _imp  # its start sets them
 
             return globals()[name]
-        import _sys_tools
-        if name in _sys_tools._SYS_NAMES:
-            return getattr(_sys_tools, name)
+        if not name.startswith("__"):
+            import _sys_tools
+            if name in _sys_tools._SYS_NAMES:
+                return getattr(_sys_tools, name)
     except ImportError:
         pass
     raise AttributeError("module 'sys' has no attribute " + repr(name))
