@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -75,7 +76,7 @@ def test_tuple_index_range_no_libpython(tmp_path):
     out = _run_pcc_program(tmp_path, _PROG)
     # Diff against CPython reference for the identical program.
     ref = subprocess.run(
-        ["python3", "-c", _PROG], text=True, capture_output=True, timeout=30
+        [sys.executable, "-c", _PROG], text=True, capture_output=True, timeout=30
     )
     assert ref.returncode == 0, ref.stderr
     assert out == ref.stdout, f"pcc={out!r} cpython={ref.stdout!r}"
