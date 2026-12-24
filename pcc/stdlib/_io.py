@@ -811,8 +811,10 @@ A short result does not imply that EOF is imminent."""
         self._check_open("readinto of closed file")
         self._gate.enter(self)
         try:
-            written = min(self._end - self._at, len(view))
-            if written:
+            written = 0
+            ready = self._end - self._at
+            if ready:
+                written = min(ready, len(view))
                 view[:written] = self._view[self._at:self._at + written]
                 self._at += written
                 if written == len(view):
