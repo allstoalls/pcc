@@ -58,6 +58,15 @@ from pcc.frontends.python.pipeline_libpython import ast_field_value as _py_ast_f
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_counter as _profile_counter, profile_end as _profile_end
 
 
+def _module_field_stores(module, collected: list):
+    """The module's attribute stores, collected at the first field that asks."""
+    if not collected:
+        from pcc.frontends.python.field_stores import FieldStores
+
+        collected.append(FieldStores(module))
+    return collected[0]
+
+
 def build_closed_world_context(
     src_paths,
     module_names,
@@ -225,13 +234,14 @@ def build_closed_world_context(
                 + str(ex)
             )
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
-        raw_writes, changes_class = _closed_world_raw_module_attribute_writes(
+        raw_writes, needs_bodies = _closed_world_raw_module_attribute_writes(
             raw_mod, mod_name, os.path.basename(src) == "__init__.py",
         )
         module_attribute_writes.extend(raw_writes)
-        # A method outside __init__ may tie two layouts together. Every
-        # worker must export the same fields as the defining module.
-        full_lift = lift_index_set is None or module_index in lift_index_set or changes_class
+        # A method outside __init__ may tie two layouts together or store
+        # another type in a field. Every worker must export the same fields
+        # as the defining module.
+        full_lift = lift_index_set is None or module_index in lift_index_set or needs_bodies
         star_names = star_imports.names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
         outside = outside_names.get(mod_name, ())
         lift_t = _profile_begin(profile)
@@ -262,8 +272,9 @@ def build_closed_world_context(
         top_level_class_names = set()
         top_level_valueclass_names = set()
         ast_body = _py_ast_field_value(ast_mod, "body", ())
+        field_stores: list = []
         reassignment_fields = {}
-        if changes_class:
+        if needs_bodies:
             from pcc.frontends.python.pipeline_exports import class_reassignment_fields
 
             reassignment_fields = class_reassignment_fields(ast_body)
@@ -938,6 +949,10 @@ def build_closed_world_context(
                                 "annotation": field_ann,
                                 "default": None,
                                 "has_default": False,
+                                # Only a declaration or a store with an
+                                # annotation states the field's type.
+                                "inferred": (target_name not in declared_field_annotations
+                                             and _export_annotation_or_none(init_stmt) is None),
                             }
                             if target_name not in field_defs:
                                 field_defs[target_name] = field_def
@@ -1027,6 +1042,13 @@ def build_closed_world_context(
                         nullable_field_def = dict(field_def)
                         nullable_field_def["annotation"] = _DynType(name="dyn")
                         field_defs[field_name] = nullable_field_def
+                    elif (field_def.get("inferred", False)
+                          and is_python_scalar_annotation(field_def["annotation"])
+                          and not _module_field_stores(ast_mod, field_stores).keeps(
+                              stmt_name, field_name, field_def["annotation"])):
+                        mixed_field_def = dict(field_def)
+                        mixed_field_def["annotation"] = _DynType(name="dyn")
+                        field_defs[field_name] = mixed_field_def
                     elif field_name in class_none_defaults:
                         # A plain class default affects reads, but it cannot
                         # create a new instance slot or modify a base schema.

@@ -6,7 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, ComplexType, DictType, DynType, Expr, FloatType, IntLit, IntType, ListType, Name, NoneLit, NoneType, SetType, StrType, Subscript, TupleExpr, TupleType
+from pcc.frontends.python.py_ast import Attr, BinOp, BoolLit, BoolType, ByteArrayType, BytesLit, BytesType, Call, ClassType, ComplexLit, ComplexType, DictType, DynType, Expr, FloatLit, FloatType, IntLit, IntType, ListType, Name, NoneLit, NoneType, SetType, StrLit, StrType, Subscript, TupleExpr, TupleType
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, BUILTIN_CLASS_KINDS, builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
@@ -94,14 +94,34 @@ def emit_code_type_runtime_isinstance_impl(
     )
 
 
+def _operand_type_is_proven(host, obj_expr: Expr) -> bool:
+    """Whether the operand's static type holds for the object it reads.
+
+    An inferred type is an expectation: a field, an item or a call result can
+    be any object that some other code stored or returned, and a local can be
+    a copy of one. A literal and a machine scalar have no other type. Code
+    without the object runtime has only its static types.
+    """
+    if getattr(host, "_freestanding_module", False) or getattr(host, "_runtime_port_module", False):
+        return True
+    if isinstance(obj_expr, (IntLit, FloatLit, ComplexLit, BoolLit, StrLit, BytesLit, NoneLit)):
+        return True
+    if not isinstance(obj_expr, Name):
+        return False
+    if obj_expr.ident in host.env:
+        return not isinstance(host.env[obj_expr.ident][1], ir.PointerType)
+    binding = host._module_globals.get(obj_expr.ident)
+    return binding is not None and not isinstance(binding[0].value_type, ir.PointerType)
+
+
 def compile_time_isinstance_impl(
     host,
     obj_expr: Expr,
     class_ident: str,
 ) -> Optional[ir.Value]:
     """Resolve ``isinstance(x, BuiltinType)`` at compile time when the
-    operand's static type is known."""
-    if class_ident not in _BUILTIN_TYPE_MATCHERS:
+    operand cannot hold a value of another type."""
+    if class_ident not in _BUILTIN_TYPE_MATCHERS or not _operand_type_is_proven(host, obj_expr):
         return None
     matcher = _BUILTIN_TYPE_MATCHERS[class_ident]
     ty = obj_expr.ty
