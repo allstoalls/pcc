@@ -7,8 +7,8 @@ record. This owner decides, before code generation, what each one means:
   visibility in a way this compiler does not depend on (noinline, unused,
   format, noreturn, visibility, ...). Ignoring them preserves C semantics.
 * honored: ``aligned`` on objects, members, records and typedefs, ``packed``
-  on records, members and bit-fields, integer ``mode`` (rewritten by the
-  parser), ``transparent_union`` on a union or its typedef when every member
+  on records, members and bit-fields, integer ``mode`` and ``vector_size``
+  (rewritten by the parser), ``transparent_union`` on a union or its typedef when every member
   is an 8-byte pointer or integer, ``weak``, ``constructor`` and ``destructor`` on file-scope
   function definitions, ``section`` on object definitions, and an asm label
   (``__asm("sym")``) on a file-scope extern object declaration.

@@ -827,6 +827,20 @@ class Struct(Node):
 
     attr_names = ('name', )
 
+class VectorType(Struct):
+    """A GNU ``vector_size`` type: a record whose only member is the array of its elements."""
+    __slots__ = ('element', 'size')
+    ELEMENTS = "__pcc_vector_elements"
+
+    def __init__(self, element, size, coord=None):
+        element_size = UnaryOp('sizeof', Typename(None, [], TypeDecl(None, [], element, coord), coord), coord)
+        array = ArrayDecl(TypeDecl(self.ELEMENTS, [], element, coord),
+                          BinaryOp('/', size, element_size, coord), [], coord)
+        member = Decl(self.ELEMENTS, [], [], [], array, None, None, coord)
+        Struct.__init__(self, None, [member], coord, (GnuAttribute('aligned', [size], coord),))
+        self.element = element
+        self.size = size
+
 class StmtExpr(Node):
     __slots__ = ('stmt', 'coord', '__weakref__')
     def __init__(self, stmt, coord=None):

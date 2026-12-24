@@ -83,6 +83,7 @@ from pcc.frontends.c.codegen.c_libc_declarations import (
     refresh_libc_registry_from_declarative,
 )
 from pcc.frontends.c.codegen.c_complex_lowering import CComplexLoweringMixin
+from pcc.frontends.c.codegen.c_vector_lowering import CVectorLoweringMixin, is_vector_ir_type
 from pcc.frontends.c.codegen.c_expression_flow import CExpressionFlowMixin
 from pcc.frontends.c.codegen.c_unevaluated_types import CUnevaluatedTypeMixin, UnevaluatedVLAType
 from pcc.frontends.c.codegen.c_control_flow import CControlFlowMixin
@@ -279,6 +280,7 @@ class CCodeGenerator(
     CVolatileAccessMixin,
     CUnevaluatedTypeMixin,
     CComplexLoweringMixin,
+    CVectorLoweringMixin,
     CExpressionFlowMixin,
     CControlFlowMixin,
     CDeclarationLoweringMixin,
@@ -1394,6 +1396,8 @@ class CCodeGenerator(
         lhs_type = self._integer_promotion_ir_type(lhs_type)
         rhs_type = self._integer_promotion_ir_type(rhs_type)
 
+        if is_vector_ir_type(lhs_type) or is_vector_ir_type(rhs_type):
+            return self._vector_result_type("+", lhs_type, rhs_type)
         if _is_complex_ir_type(lhs_type) or _is_complex_ir_type(rhs_type):
             return self._complex_common_type(lhs_type, rhs_type)
         if self._is_floating_ir_type(lhs_type) or self._is_floating_ir_type(rhs_type):
@@ -2540,6 +2544,10 @@ class CCodeGenerator(
         }
         is_unsigned = False
         left = lv
+        if node.op != "=" and is_vector_ir_type(lv.type):
+            result = self._vector_binary(node.op[:-1], lv, rv)
+            self._safe_store(result, lv_addr)
+            return result, lv_addr
         if node.op != "=" and (_is_complex_ir_type(lv.type) or _is_complex_ir_type(rv.type)):
             if is_bitfield:
                 raise CodegenError("C complex types are not implemented in a bit-field assignment")
@@ -3013,7 +3021,9 @@ class CCodeGenerator(
                 raise CodegenError("C complex types are not implemented for increment and decrement")
             is_post = node.op.startswith("p")
             is_inc = "+" in node.op
-            if isinstance(lv.type, ir.PointerType):
+            if is_vector_ir_type(lv.type):
+                new_val = self._vector_unary("++" if is_inc else "--", lv)
+            elif isinstance(lv.type, ir.PointerType):
                 delta = ir.Constant(int64_t, 1 if is_inc else -1)
                 new_val = self._offset_pointer(lv, delta, "ptrincdec")
             elif self._is_floating_ir_type(lv.type):
@@ -3140,6 +3150,8 @@ class CCodeGenerator(
                     self._tag_unsigned(result)
             elif _is_complex_ir_type(operand.type):
                 result = self._complex_negate(operand)
+            elif is_vector_ir_type(operand.type):
+                result = self._vector_unary("-", operand)
             else:
                 result = self.builder.fneg(operand, "negtmp")
 
@@ -3167,6 +3179,8 @@ class CCodeGenerator(
             operand, _ = self.codegen(node.expr)
             if _is_complex_ir_type(operand.type):
                 raise CodegenError("C complex types are not implemented for '~'")
+            if is_vector_ir_type(operand.type):
+                return self._vector_unary("~", operand), None
             if isinstance(operand.type, ir.IntType):
                 operand = self._integer_promotion(operand)
             result = self.builder.not_(operand, "invtmp")
@@ -3495,7 +3509,7 @@ class CCodeGenerator(
             return None
         if isinstance(init_node, c_ast.InitList):
             exprs = list(getattr(init_node, "exprs", None) or [])
-            if any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
+            if elem_ir_type is None and any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
                 cursor = 0
                 max_index = 0
                 for expr in exprs:
@@ -3696,6 +3710,9 @@ class CCodeGenerator(
             return self._zero_initializer(target_type)
         if self._same_ir_type_semantics(val.type, target_type):
             return self._apply_integer_target_signedness(val, target_unsigned)
+        if (is_vector_ir_type(val.type) or is_vector_ir_type(target_type)) and not isinstance(
+                target_type, ir.VoidType):
+            return self._convert_vector(val, target_type)
         if _is_complex_ir_type(val.type) or _is_complex_ir_type(target_type):
             return self._convert_complex(val, target_type, target_unsigned)
         if isinstance(target_type, ir.IntType) and target_type.width == 1:
@@ -3860,6 +3877,8 @@ class CCodeGenerator(
             return self.builder.icmp_unsigned("!=", val, null, name)
         elif _is_complex_ir_type(val.type):
             return self._complex_to_bool(val, name)
+        elif is_vector_ir_type(val.type):
+            raise SemanticError("a vector is used where a scalar is required")
         else:
             return self.builder.fcmp_unordered(
                 "!=", val, ir.Constant(val.type, 0.0), name
@@ -4793,6 +4812,8 @@ class CCodeGenerator(
                 return base_type.element
             if isinstance(base_type, ir.PointerType):
                 return base_type.pointee
+            if is_vector_ir_type(base_type):
+                return base_type.vector_element
             raise CodegenError(
                 f"sizeof operand is not indexable: {type(base_type).__name__}"
             )
@@ -4828,6 +4849,8 @@ class CCodeGenerator(
             lhs_type = self._decay_ir_type(self._infer_operand_ir_type(node.left))
             rhs_type = self._decay_ir_type(self._infer_operand_ir_type(node.right))
 
+            if node.op not in ("&&", "||") and (is_vector_ir_type(lhs_type) or is_vector_ir_type(rhs_type)):
+                return self._vector_result_type(node.op, lhs_type, rhs_type)
             if node.op in ("&&", "||", "==", "!=", "<", "<=", ">", ">="):
                 return int32_t
 
@@ -4906,6 +4929,8 @@ class CCodeGenerator(
             if isinstance(node.name, c_ast.ID):
                 if node.name.name == "__builtin_complex":
                     return self._complex_constructor_type(node)
+                if node.name.name == "__builtin_shuffle":
+                    return self._vector_shuffle_type(node)
                 _declared_type, binding = self.lookup(node.name.name)
                 if isinstance(binding, ir.Function):
                     return binding.function_type.return_type
@@ -5454,6 +5479,8 @@ class CCodeGenerator(
         lhs = self._decay_array_expr_to_pointer(node.left, lhs, "lhsarraydecay")
         rhs = self._decay_array_expr_to_pointer(node.right, rhs, "rhsarraydecay")
 
+        if is_vector_ir_type(lhs.type) or is_vector_ir_type(rhs.type):
+            return self._vector_binary(node.op, lhs, rhs), None
         if _is_complex_ir_type(lhs.type) or _is_complex_ir_type(rhs.type):
             return self._complex_binary(node.op, lhs, rhs), None
 
@@ -5836,6 +5863,11 @@ class CCodeGenerator(
         if isinstance(expr.type, ir.ArrayType) and isinstance(dest_ir_type, ir.IntType):
             # C11 6.3.2.1p3: the operand is a pointer to the first element.
             expr = self._decay_array_expr_to_pointer(node.expr, expr, "castdecay")
+        if (is_vector_ir_type(expr.type) or is_vector_ir_type(dest_ir_type)) and not isinstance(
+                dest_ir_type, ir.VoidType):
+            result = self._vector_cast(expr, dest_ir_type)
+            self._tag_value_from_decl_type(result, node.to_type.type)
+            return result, None
         self._validate_explicit_cast(expr.type, dest_ir_type)
         if isinstance(expr.type, ir.PointerType) and isinstance(dest_ir_type, ir.PointerType):
             unsigned_pointee = self._has_unsigned_scalar_pointee(node.to_type.type)
@@ -5918,6 +5950,8 @@ class CCodeGenerator(
                 return self._codegen_builtin_alloca(node)
             if callee == "__builtin_va_arg":
                 return ir.Constant(voidptr_t, None), None
+            if callee == "__builtin_shuffle":
+                return self._codegen_vector_shuffle(node)
             if callee == "__builtin_expect":
                 return self._codegen_builtin_expect(node)
             if callee == "__builtin_complex":
@@ -6212,6 +6246,9 @@ class CCodeGenerator(
         )
         if secure_memset_result is not None:
             return secure_memset_result
+
+        self._require_vector_call_abi(
+            callee, [callee_func.function_type.return_type, *(value.type for value in converted)])
 
         # Call and handle return type
         call_target = self._direct_call_callee(callee_func, converted)
@@ -7511,6 +7548,7 @@ class CCodeGenerator(
             return self._propagate_binding_tags(var, var), None
         # Function reference: return function pointer directly
         if isinstance(var, ir.Function):
+            self._require_vector_call_abi(node.name, [var.function_type.return_type, *var.function_type.args])
             return self._propagate_binding_tags(var, var), None
         if self._is_vla_binding(var):
             return self._propagate_binding_tags(var, var), var
@@ -7541,6 +7579,8 @@ class CCodeGenerator(
 
     def codegen_ArrayRef(self, node, address_only=False):
 
+        if self._vector_operand_type(node.name) is not None:
+            return self._codegen_vector_subscript(node, address_only)
         name = node.name
         subscript = node.subscript
         prepared_name = prepared_subscript = None
@@ -8054,6 +8094,8 @@ class CCodeGenerator(
 
     def codegen_Struct(self, node):
         # Generate LLVM types for struct members
+        if isinstance(node, c_ast.VectorType):
+            return self._declared_vector_type(node)
 
         # If this is a reference to a named struct without decls, look it up
         if node.name and node.decls is None:
