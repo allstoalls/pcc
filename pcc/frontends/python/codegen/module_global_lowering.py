@@ -592,6 +592,7 @@ class ModuleGlobalLoweringMixin:
         # py_raise increfs for the TLS slot; this caller created the exception
         # and still owns its own reference.
         self._gc_release(exc)
+        self.builder.call(self.runtime["py_import_error_name"], [self._pooled_cstr_ptr(name, ".exc.name")])
         self._emit_post_call_err_check(getattr(expr, "span", None))
         self.builder.branch(ok_bb)
 

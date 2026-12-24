@@ -68,12 +68,15 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_DICT,
     PY_TYPE_LIST,
     PY_TYPE_MEMORYVIEW,
+    PY_TYPE_PROPERTY,
     PY_TYPE_SET,
+    PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
@@ -2131,6 +2134,19 @@ _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["frozenset"] = frozenset((
     "__ror__", "__and__", "__rand__", "__sub__", "__rsub__", "__xor__", "__rxor__",
     "__repr__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__",
 ))
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["property"] = frozenset((
+    "fget", "fset", "fdel", "getter", "setter", "deleter", "__init__", "__get__",
+    "__set__", "__delete__", "__set_name__", "__name__", "__isabstractmethod__",
+))
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["classmethod"] = frozenset((
+    "__init__", "__get__", "__repr__", "__func__", "__wrapped__", "__isabstractmethod__",
+    "__annotations__", "__annotate__",
+))
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["staticmethod"] = (
+    _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["classmethod"] | frozenset(("__call__",)))
+_CONTAINER_RUNTIME_MEMBER_NAMES = frozenset().union(*_CONTAINER_SUBCLASS_RUNTIME_MEMBERS.values())
+# Builtin classes that accept a subclass which pcc cannot make.
+_UNSUPPORTED_BUILTIN_BASES = ("complex", "enumerate", "filter", "map", "reversed", "super", "zip")
 
 
 def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
@@ -7006,14 +7022,17 @@ class ClassLowering:
                 raise ClassLoweringError(
                     "native class base 'tuple' is rebound and is not a resolved class"
                 )
-            if (b.ident in ("dict", "list", "set", "frozenset")
+            if (b.ident in ("dict", "list", "set", "frozenset", "property", "staticmethod", "classmethod")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # The builtin joins native C3 like str and tuple; the class is
                 # marked below so that MRO entry answers from the builtin's
-                # native namespace and instances keep their own container.
+                # native namespace and instances keep their own container or
+                # descriptor.
                 # frozenset has no type tag of its own: -6 names its class.
                 container_tag = {"dict": PY_TYPE_DICT, "list": PY_TYPE_LIST, "set": PY_TYPE_SET,
-                                 "frozenset": -6}[b.ident]
+                                 "frozenset": -6, "property": PY_TYPE_PROPERTY,
+                                 "staticmethod": PY_TYPE_STATICMETHOD,
+                                 "classmethod": PY_TYPE_CLASSMETHOD}[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
                     [ir.Constant(_I64, container_tag)],
@@ -7085,6 +7104,12 @@ class ClassLowering:
                     )
                 )
                 continue
+            if (b.ident in _UNSUPPORTED_BUILTIN_BASES
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                raise ClassLoweringError(
+                    "PCC-PY-BUILTIN-BASE-UNIMPLEMENTED: class " + repr(cd.name)
+                    + " subclasses builtin " + repr(b.ident)
+                )
             if base_info is None:
                 # Foreign base class (imported from CPython-backed module
                 # such as ``llvmlite.ir.ModulePass``). We cannot model its
@@ -8318,9 +8343,12 @@ class ClassLowering:
         return False
 
     def constructor_may_be_replaced(self, info) -> bool:
-        """Whether a decorator of the class, or an ``__init_subclass__`` hook
-        above it, was given the class and can have stored another
-        ``__init__`` or ``__new__`` (``cls.__init__ = wrapped``)."""
+        """Whether this module assigns an ``__init__`` or ``__new__``
+        (``C.__init__ = f``), or a decorator of the class or an
+        ``__init_subclass__`` hook above it was given the class and can have
+        stored one."""
+        if self.method_name_assigned_in_module("__init__") or self.method_name_assigned_in_module("__new__"):
+            return True
         pending = [info]
         seen = set()
         while pending:
@@ -8881,9 +8909,7 @@ class ClassLowering:
         if name in info.class_attrs:
             return info.class_attrs[name]
         dict_member = name in self._DICT_SUBCLASS_RUNTIME_METHODS
-        container_member = (name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["list"]
-                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["set"]
-                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["frozenset"])
+        container_member = name in _CONTAINER_RUNTIME_MEMBER_NAMES
         for b in info.bases_ast:
             if _is_ast_node(b, Name):
                 base_info = self.classes.get(b.ident)
@@ -9269,6 +9295,7 @@ class ClassLowering:
             "cannot access free variable '__class__' where it is not associated"
             " with a value in enclosing scope",
             span,
+            about="__class__",
         )
         builder.position_at_end(ready)
         if not owned:
@@ -9424,11 +9451,12 @@ class ClassLowering:
         return "dict" in self._class_ancestor_names(info)
 
     def _class_builtin_container_base(self, info) -> Optional[str]:
-        """``"list"``, ``"set"`` or ``"frozenset"`` when ``info`` (transitively)
-        derives from that builtin, else None. A local class of the same name is an ordinary
-        base, not the builtin."""
+        """The builtin list, set, frozenset, property, staticmethod or
+        classmethod by name when ``info`` (transitively) derives from it, else
+        None. A local class of the same name is an ordinary base, not the
+        builtin."""
         for name in self._class_ancestor_names(info):
-            if name in ("list", "set", "frozenset") and name not in self.classes:
+            if name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS and name not in self.classes:
                 return name
         return None
 

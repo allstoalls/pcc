@@ -55,6 +55,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,
@@ -350,9 +351,10 @@ def _dealloc_ptr_is_instance(o) -> bool:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset
-    and ReferenceType ``cls``'s MRO holds: each keeps its value or its items
-    in the one appended payload owner, so two conflict."""
+    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset,
+    property, staticmethod, classmethod and ReferenceType ``cls``'s MRO holds:
+    each keeps its value or its items in the one appended payload owner, so
+    two conflict."""
     if not _ptr_is_class(cls):
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -363,6 +365,7 @@ def _class_payload_bases(cls) -> int:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
                 or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_WEAKREF):
             count = count + 1
         index = index + 1
@@ -1447,6 +1450,7 @@ def _class_mark_builtin_roles(cls) -> None:
         if tag == PY_TYPE_DICT or (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
             py_class_mark_dict_subclass(cls)
         if (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG
+                or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0):
             py_class_mark_builtin_container_subclass(cls)
         index = index + 1
@@ -2288,8 +2292,8 @@ def py_value_is_abstract(value) -> int:
 def _abc_value_is_abstract(value) -> int:
     """CPython's ``getattr(value, "__isabstractmethod__", False)`` for the
     values a class body binds: a function, a classmethod or staticmethod
-    (abstract with its function) and a property (abstract when an accessor
-    is). Other values are not abstract."""
+    (abstract with its function), a property (abstract when an accessor is)
+    and an instance of a class. Other values are not abstract."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return 0
     if not _ptr_can_have_header(value):
@@ -2313,8 +2317,9 @@ def _abc_value_is_abstract(value) -> int:
             result = _abc_function_is_abstract(
                 pcc_gc_load_ptr(value, ptr_add(value, PYPROPERTYOBJECT_FDEL_OFFSET)))
         return result
-    if _is_extension_value(value):
-        # A C extension's function type, such as Cython's.
+    if _is_extension_value(value) or tag == PY_TYPE_INSTANCE or (
+            tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        # A C extension's function type, such as Cython's, is one of them.
         flag = py_obj_getattr(value, cstr("__isabstractmethod__"))
         if ptr_is_null(flag) != 0:
             if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:

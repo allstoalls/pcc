@@ -264,7 +264,9 @@ class _Block:
         key = _text(span, self.key(name))
         delete = ExprStmt(span, _call(span, "delattr", _name(span, self.cls), key))
         message = _text(span, "name '" + self.key(name) + "' is not defined")
-        missing = Raise(span, _call(span, "NameError", message), None)
+        error = Call(span, _dyn(), _name(span, "NameError"), (message,),
+                     (("name", _text(span, self.key(name))),))
+        missing = Raise(span, error, None)
         return If(span, self.holds(span, key), (delete,), (missing,))
 
     def declarations(self, span):

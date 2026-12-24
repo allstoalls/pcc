@@ -218,7 +218,7 @@ def test_provenance_commonpath_uses_compiled_provider(tmp_path):
                         '_LOGICAL_RUNTIME_ROOT = "pcc/runtime"\n'
                         + inspect.getsource(provenance._source_from_logical_path))
     paths = [str(consumer)] + [str(ROOT / "pcc/stdlib" / name)
-                              for name in ("ntpath.py", "os.py", "pathlib.py", "sys.py")]
+                              for name in ("ntpath.py", "os.py", "pathlib/__init__.py", "sys.py")]
     names = ["provenance_route", "ntpath", "os", "pathlib", "sys"]
     modules, exports, derived = build_closed_world_context(paths, names)
     emitted = {}
