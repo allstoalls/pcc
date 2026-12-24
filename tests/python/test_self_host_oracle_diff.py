@@ -37,8 +37,10 @@ from tests.runtime_build_cache import (
 # one source-addressed stage chain.  Keep every dependent oracle on the bounded
 # self-heavy lane so one worker owns the cold build; otherwise several workers
 # can retry the same failed 600-second stage and turn one warmup timeout into
-# hundreds of cached fixture errors.
-pytestmark = pytest.mark.xdist_group(name="pcc_heavy_self")
+# hundreds of cached fixture errors. A CI job brings an admitted Stage1 and
+# builds none, so its workers share the cases.
+HEAVY_LANE = pytest.mark.xdist_group(name="pcc_heavy_self")
+pytestmark = [] if os.environ.get("PCC_CI_STAGE1_MANIFEST") else [HEAVY_LANE]
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 NO_HOST_PYTHON = shutil.which("false") or "/usr/bin/false"

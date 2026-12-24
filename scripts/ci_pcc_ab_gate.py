@@ -30,9 +30,11 @@ REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # This controller runs without the scripts package; a test keeps these equal to
-# ci_bootstrap_partition.INTEGRATION_SECONDS and ci_pytest_shards.SHARD_COUNTS.
+# ci_bootstrap_partition.INTEGRATION_SECONDS and ci_pytest_shards.SHARD_COUNTS
+# and WORKERS.
 INTEGRATION_SECONDS = 3600
-SHARD_COUNTS = {"not integration": 16, "integration": 12}
+SHARD_COUNTS = {"not integration": 20, "integration": 16}
+WORKERS = {"macos-arm64": 3}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
 DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH
@@ -401,11 +403,12 @@ def validate_marker(archive, arm, platform, marker, partition, source_hash):
             and manifest.get("source", {}).get("source_sha256") == source_hash
             and manifest.get("source", {}).get("clean_commit") is True,
             "marker input bundle source/run differs")
-    expected_configuration = dict(marker=marker, workers=6, dist="loadgroup")
+    workers = 6 if partition in ("bootstrap", "pressure") else WORKERS.get(platform, 6)
+    expected_configuration = dict(marker=marker, workers=workers, dist="loadgroup")
     if partition != "all":
         expected_configuration["partition"] = partition
-    require(parsed("configuration.json") == expected_configuration, "original six-worker policy differs")
-    inventories = [parsed(f"inventory-gw{number}.json") for number in range(6)]
+    require(parsed("configuration.json") == expected_configuration, "original worker policy differs")
+    inventories = [parsed(f"inventory-gw{number}.json") for number in range(workers)]
     first = inventories[0]
     require(all(row == first for row in inventories) and first.get("marker") == marker
             and first.get("partition", "all") == partition and not first.get("gated_out")
