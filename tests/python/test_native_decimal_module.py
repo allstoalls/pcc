@@ -2,10 +2,11 @@
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from scripts.ci_decimal_oracle import oracle_python
 
 PROGRAM = Path(__file__).with_name("decimal_module_program.py")
 
@@ -14,7 +15,7 @@ PROGRAM = Path(__file__).with_name("decimal_module_program.py")
 def test_decimal_program_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
     main = tmp_path / "program.py"
     main.write_text(PROGRAM.read_text(encoding="utf-8"), encoding="utf-8")
-    expected = subprocess.run([sys.executable, "-B", str(main)], cwd=tmp_path,
+    expected = subprocess.run([oracle_python(), "-I", "-B", str(main)], cwd=tmp_path,
                               capture_output=True, text=True, timeout=60)
     assert (expected.returncode, expected.stderr) == (0, "")
     monkeypatch.setenv("PCC_SELF_LINK", "pcc")
