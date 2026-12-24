@@ -507,6 +507,7 @@ def _runtime_signatures_part_12():
     "py_str_encode_with_encoding": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_str_byte_slice_i64": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
     "py_str_concat": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_str_concat_parts": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_str_repeat": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_str_slice": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_str_index": (_PYOBJ, [_PYOBJ, _PYOBJ], False),

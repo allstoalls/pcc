@@ -3128,6 +3128,72 @@ def py_str_concat(a, b):
     return out
 
 
+def _str_part_len(part) -> int:
+    """Byte length of an f-string part: 0 for an absent one, -1 unless it is
+    an exact str."""
+    if ptr_is_null(part) != 0:
+        return 0
+    if _type_of(part) != PY_TYPE_STR:
+        return -1
+    return load_i64(part, PYSTROBJECT_BYTE_LEN_OFFSET)
+
+
+def _str_part_chars(count: int, part) -> int:
+    """``count`` and the part's characters, or -1 while either is uncounted."""
+    if count < 0 or ptr_is_null(part) != 0:
+        return count
+    chars: int = _str_known_cp_len(part)
+    if chars < 0:
+        return -1
+    return count + chars
+
+
+def _str_concat_next(joined, part):
+    """Concatenate one more part, giving up ``joined``."""
+    if ptr_is_null(joined) != 0 or ptr_is_null(part) != 0:
+        return joined
+    out = py_str_concat(joined, part)
+    py_decref(joined)
+    return out
+
+
+@c_abi_export("py_str_concat_parts")
+def py_str_concat_parts(a, b, c, d, e, f):
+    la: int = _str_part_len(a)
+    lb: int = _str_part_len(b)
+    lc: int = _str_part_len(c)
+    ld: int = _str_part_len(d)
+    le: int = _str_part_len(e)
+    lf: int = _str_part_len(f)
+    if (la | lb | lc | ld | le | lf) < 0:
+        # A str subclass is among them.
+        joined = _str_concat_next(_str_concat_next(py_str_concat(a, b), c), d)
+        return _str_concat_next(_str_concat_next(joined, e), f)
+    out = _str_alloc(la + lb + lc + ld + le + lf)
+    if ptr_is_null(out) != 0:
+        return null()
+    data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
+    memmove(data, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
+    data = ptr_add(data, la)
+    memmove(data, ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
+    data = ptr_add(data, lb)
+    memmove(data, ptr_add(c, PYSTROBJECT_DATA_OFFSET), lc)
+    chars: int = _str_part_chars(_str_part_chars(_str_part_chars(0, a), b), c)
+    if ptr_is_null(d) == 0:
+        data = ptr_add(data, lc)
+        memmove(data, ptr_add(d, PYSTROBJECT_DATA_OFFSET), ld)
+        chars = _str_part_chars(chars, d)
+        if ptr_is_null(e) == 0:
+            data = ptr_add(data, ld)
+            memmove(data, ptr_add(e, PYSTROBJECT_DATA_OFFSET), le)
+            chars = _str_part_chars(chars, e)
+            if ptr_is_null(f) == 0:
+                memmove(ptr_add(data, le), ptr_add(f, PYSTROBJECT_DATA_OFFSET), lf)
+                chars = _str_part_chars(chars, f)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, chars)
+    return out
+
+
 def _str_append_in_place(left, right, la: int, lb: int, cp_len: int) -> int:
     """Add right's bytes to ``left`` itself: 1, or 0 when somebody else could
     see it or the memory has no room for them."""

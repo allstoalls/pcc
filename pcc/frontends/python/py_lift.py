@@ -1145,22 +1145,19 @@ class _Lifter:
             )
         if not pieces:
             return pa.StrLit(span, pa.StrType("str"), "")
+        if len(pieces) == 1:
+            return pieces[0]
         # CPython joins the parts with BUILD_STRING: the formatted parts are
         # str (``format`` raises otherwise) and are concatenated by value,
         # never through a str subclass's ``__add__``, into an exact str.
-        out = pieces[0]
-        i = 1
-        while i < len(pieces):
-            out = pa.Call(
-                span,
-                pa.StrType("str"),
-                pa.Name(span, _DYN, "__pcc_fstring_concat"),
-                (out, pieces[i]),
-                (),
-                builtin_callee=True,
-            )
-            i += 1
-        return out
+        return pa.Call(
+            span,
+            pa.StrType("str"),
+            pa.Name(span, _DYN, "__pcc_fstring_concat"),
+            tuple(pieces),
+            (),
+            builtin_callee=True,
+        )
 
     def _e_TString(self, e: pp._TString) -> pa.Expr:
         """``_template(strings, interpolations)``, whose strings are one more

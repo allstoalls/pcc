@@ -10,7 +10,9 @@ field is the formatted value itself, so its identity (a str subclass) is
 kept.
 
 Both lifts join the parts with the ``__pcc_fstring_concat`` intrinsic, which
-type inference types ``str`` and codegen lowers to ``py_str_concat``. Inside a
+type inference types ``str``. Codegen evaluates all parts and joins them in one
+``py_str_concat_parts`` (two in ``py_str_concat``, more than six in groups of
+six), so the text is allocated once, not once per part. Inside a
 class body the intrinsic keeps its name (Language Reference 6.2.1 mangles
 only the program's private names, here ``self.__n`` in a field). A str
 method whose operand is an f-string therefore takes the native str helper
@@ -95,6 +97,22 @@ def main() -> None:
     accent = "\\u00e9"
     print("spec", f"{3.5:>6}|{42:04d}|{'ab'!r}|{'ab'!s}|{accent!a}")
     print("text", f"plain", f"", f"{'nested ' + f'{n}'}")
+    a, b, c = 1, "\u00e9t\u00e9", Fmt()
+    for joined in (f"{a}{b}{c}", f"{a}-{b}-", f"{a}-{b}-{c}", f"{a}-{b}-{c}.",
+                   f"{a}-{b}-{c}.{a}", f"{a}-{b}-{c}.{a}{b}{c}+{a}={b}{a}!{c}"):
+        print("parts", type(joined).__name__, len(joined), joined, joined[-3:], joined == "" + joined)
+    long = f"{a}{a}{a}{a}{a}{a}|{a}{a}{a}{a}{a}|{a}{a}{a}{a}{a}|{a}{a}{a}{a}{a}|{a}{a}{a}{a}{a}|{a}{a}{a}{a}{a}|{b}"
+    print("long", len(long), long)
+    seen = []
+    def note(value, fail=False):
+        seen.append(value)
+        if fail:
+            raise ValueError(value)
+        return value
+    try:
+        f"{note(1)}a{note(2)}b{note(3, True)}c{note(4)}"
+    except ValueError as exc:
+        print("order", seen, exc)
     print("method", Box(7).label(2))
     for count in (1, 3):
         print(f"{count} item{'s' if count != 1 else ''} [{count != 1!r:>5}]")
@@ -116,6 +134,14 @@ bad TypeError
 bad-joined TypeError
 spec    3.5|0042|'ab'|ab|'\\xe9'
 text plain  nested 143
+parts str 7 1étéfmt fmt True
+parts str 6 1-été- té- True
+parts str 9 1-été-fmt fmt True
+parts str 10 1-été-fmt. mt. True
+parts str 11 1-été-fmt.1 t.1 True
+parts str 28 1-été-fmt.1étéfmt+1=été1!fmt fmt True
+long 40 111111|11111|11111|11111|11111|11111|été
+order [1, 2, 3] 3
 method box 7:  2!
 1 item [False]
 3 items [ True]
@@ -175,12 +201,12 @@ def _lift_probe(source, lift):
 
 @pytest.mark.parametrize("lift", ["pcc", "cpython_ast"])
 def test_lifts_join_fstring_parts_with_build_string_intrinsic(lift):
-    # Both lifts produce one builtin concat per joined part and no ``+``.
+    # Both lifts produce one builtin concat of all parts and no ``+``.
     source = 'def probe(a, b):\n    return f"<{a}|{b!r}:{b:>3}>"\n'
     module = _lift_probe(source, lift)
     concats = _concat_calls(module, [])
-    assert len(concats) == 6
-    assert all(call.builtin_callee and len(call.args) == 2 for call in concats)
+    assert [len(call.args) for call in concats] == [7]
+    assert all(call.builtin_callee for call in concats)
     assert _binop_adds(module, []) == []
 
 
@@ -195,7 +221,7 @@ def test_fstring_join_in_class_keeps_intrinsic_name_and_mangles_fields(lift):
     )
     module = _lift_probe(source, lift)
     concats = _concat_calls(module, [])
-    assert len(concats) == 4
+    assert [len(call.args) for call in concats] == [5]
     text = repr(module)
     assert "_Box__pcc_fstring_concat" not in text
     assert "_Box__n" in text
@@ -219,6 +245,20 @@ def test_fstring_join_is_typed_str_and_feeds_native_str_method():
     assert re.search(r"\bcall [^\n]*@py_str_startswith\(", body_text)
     assert "@py_obj_getattr(" not in body_text
     assert "@py_obj_add(" not in body_text
+
+
+@pytest.mark.parametrize("parts, pairs, joins", [(2, 1, 0), (3, 0, 1), (6, 0, 1), (7, 0, 2), (13, 0, 3), (40, 0, 9)])
+def test_fstring_join_allocates_once_per_six_parts(parts, pairs, joins):
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    source = 'def probe(a: str) -> str:\n    return f"' + "{a}" * parts + '"\n'
+    module = infer_module(parse_and_lift(source, "probe.py", "probe"))
+    text = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
+    body = re.search(r"^define [^\n]*@user_probe_probe\([^\n]*\).*?^}", text, re.M | re.S).group(0)
+    assert len(re.findall(r"\bcall [^\n]*@py_str_concat\(", body)) == pairs
+    assert len(re.findall(r"\bcall [^\n]*@py_str_concat_parts\(", body)) == joins
 
 
 def test_reference_output_matches_cpython(tmp_path):

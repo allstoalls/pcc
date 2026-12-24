@@ -2337,7 +2337,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     ty=TYPE_COMPLEX,
                 )
             if bname in ("__pcc_format_spec", "__pcc_fstring_concat"):
-                # ``__pcc_fstring_concat`` joins two f-string parts the
+                # ``__pcc_fstring_concat`` joins the f-string parts the
                 # lift produced; CPython's BUILD_STRING answers an exact str.
                 return replace(
                     expr,

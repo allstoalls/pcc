@@ -1133,6 +1133,9 @@ PyObject *py_str_utf8_encode(PyObject *s);
 PyObject *py_str_encode_with_encoding(PyObject *s, PyObject *encoding, PyObject *errors);
 PyObject *py_str_byte_slice_i64(PyObject *s, int64_t lo, int64_t hi);
 PyObject *py_str_concat(PyObject *a, PyObject *b);
+/* The parts of an f-string, three to six of them; NULL ends the list. */
+PyObject *py_str_concat_parts(PyObject *a, PyObject *b, PyObject *c,
+                              PyObject *d, PyObject *e, PyObject *f);
 PyObject *py_str_repeat(PyObject *s, PyObject *n);
 PyObject *py_str_slice(PyObject *s, PyObject *lo, PyObject *hi, PyObject *step);
 PyObject *py_str_index(PyObject *s, PyObject *i);    /* returns single-char str */

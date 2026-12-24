@@ -1577,10 +1577,8 @@ class CallExpressionLoweringMixin:
             return self._emit_walrus(expr)
         if name == "__pcc_kwargs_merge__":
             return self._emit_kwargs_merge(expr)
-        if name == "__pcc_fstring_concat" and len(expr.args) == 2 and not expr.kwargs:
-            # Two f-string parts, each a str or a str subclass: concatenate
-            # by value into an exact str, as CPython's BUILD_STRING does.
-            return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        if name == "__pcc_fstring_concat" and expr.builtin_callee:
+            return self._emit_fstring_concat(expr)
         if expr.builtin_callee and name == "__pcc_dataclass_repr__":
             return self._emit_owned_operand_runtime_call(expr, "py_dataclass_repr", 2)
         if expr.builtin_callee and name.startswith("__pcc_match_"):
