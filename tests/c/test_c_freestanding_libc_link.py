@@ -255,6 +255,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_gc_state",
         "freestanding_runtime_traps",
         "freestanding_process_main",
+        "freestanding_linux_static_loader",
     )
     for module_name in FREESTANDING_C_LIBC_PY_MODULES:
         source = runtime_py / (module_name + ".py")

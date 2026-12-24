@@ -36,6 +36,18 @@ SIGNATURES = {
     "pipe": ("i32", ("ptr",)),
     "fork": ("i32", ()),
     "waitpid": ("i32", ("i32", "ptr", "i32")),
+    "bind": ("i32", ("i32", "ptr", "i32")),
+    "listen": ("i32", ("i32", "i32")),
+    "accept": ("i32", ("i32", "ptr", "ptr")),
+    "getsockname": ("i32", ("i32", "ptr", "ptr")),
+    "getpeername": ("i32", ("i32", "ptr", "ptr")),
+    "shutdown": ("i32", ("i32", "i32")),
+    "setsockopt": ("i32", ("i32", "i32", "i32", "ptr", "i32")),
+    "getsockopt": ("i32", ("i32", "i32", "i32", "ptr", "ptr")),
+    "htons": ("i16", ("i16",)),
+    "ntohs": ("i16", ("i16",)),
+    "htonl": ("i32", ("i32",)),
+    "ntohl": ("i32", ("i32",)),
 }
 
 
@@ -55,7 +67,7 @@ def _model(machine, raw):
         namespace[name] = kernel(name)
     tree = ast.parse(SOURCE.read_text())
     tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                 and node.name in {name + "_c" for name in SIGNATURES}]
+                 and node.name in {name + "_c" for name in SIGNATURES} | {"pcc_linux_c_result"}]
     for node in tree.body:
         node.decorator_list = []
     exec(compile(tree, str(SOURCE), "exec"), namespace)
@@ -114,6 +126,35 @@ def test_linux_pipe_and_fork_exact_kernel_contract(machine, pipe_nr, fork_args, 
     assert owner.fork_c() == (-1 if raw < 0 else raw)
     assert calls == [("syscall6", fork_args)]
     assert errors == ([-raw] if raw < 0 else [])
+
+
+@pytest.mark.parametrize("name,x86_64,aarch64,args,passed", (
+    ("bind", 49, 200, (3, 1234, 16), (3, 1234, 16, 0, 0, 0)),
+    ("bind", 49, 200, (3, 1234, -1), (3, 1234, 4294967295, 0, 0, 0)),
+    ("listen", 50, 201, (3, 5), (3, 5, 0, 0, 0, 0)),
+    ("accept", 43, 202, (3, 1234, 5678), (3, 1234, 5678, 0, 0, 0)),
+    ("getsockname", 51, 204, (3, 1234, 5678), (3, 1234, 5678, 0, 0, 0)),
+    ("getpeername", 52, 205, (3, 1234, 5678), (3, 1234, 5678, 0, 0, 0)),
+    ("shutdown", 48, 210, (3, 2), (3, 2, 0, 0, 0, 0)),
+    ("setsockopt", 54, 208, (3, 1, 2, 1234, 4), (3, 1, 2, 1234, 4, 0)),
+    ("getsockopt", 55, 209, (3, 1, 4, 1234, 5678), (3, 1, 4, 1234, 5678, 0)),
+))
+@pytest.mark.parametrize("raw", (-107, 0, 5))
+def test_linux_server_socket_leaves_keep_the_kernel_contract(name, x86_64, aarch64, args, passed, raw):
+    for machine, number in (("x86_64", x86_64), ("aarch64", aarch64)):
+        owner, calls, errors = _model(machine, raw)
+        assert getattr(owner, name + "_c")(*args) == (-1 if raw < 0 else raw)
+        assert calls == [("syscall6", (number, *passed))]
+        assert errors == ([-raw] if raw < 0 else [])
+
+
+def test_network_byte_order():
+    owner, _, _ = _model("x86_64", 0)
+    for swap in (owner.htons_c, owner.ntohs_c):
+        assert [swap(value) for value in (0, 0x50, 0x1234, 0xffff)] == [0, 0x5000, 0x3412, 0xffff]
+    for swap in (owner.htonl_c, owner.ntohl_c):
+        assert [swap(value) for value in (0x7f000001, 0x12345678, 0xffffffff)] == [
+            0x0100007f, 0x78563412, 0xffffffff]
 
 
 @pytest.mark.parametrize("target", TARGETS)
