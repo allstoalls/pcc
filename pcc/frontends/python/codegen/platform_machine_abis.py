@@ -182,8 +182,25 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_thread_blocking_interrupt": ("()", "c_ptr"),
     # Signals to a thread, the stack and flags of a handler: one
     # implementation per system.
+    "pcc_system_action_flags": ("(c_ptr,c_int64)", "c_void"),
+    "pcc_system_alternate_stack": ("(c_int64,c_int64)", "c_int64"),
     "pcc_system_thread_identity": ("()", "c_int64"),
     "pcc_system_thread_signal": ("(c_int64,c_int64)", "c_int64"),
+    # faulthandler and tracemalloc follow the frame records of a thread and
+    # write or keep them without the managed runtime.
+    "pcc_cond_new": ("()", "c_ptr"),
+    "pcc_mutex_new": ("()", "c_ptr"),
+    "pthread_cond_signal": ("(c_ptr,)", "c_int64"),
+    "pthread_cond_timedwait": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
+    "pthread_create": ("(c_ptr,c_ptr,c_ptr,c_ptr)", "c_int64"),
+    "pthread_join": ("(c_ptr,c_ptr)", "c_int64"),
+    "pthread_mutex_lock": ("(c_ptr,)", "c_int64"),
+    "pthread_mutex_unlock": ("(c_ptr,)", "c_int64"),
+    "pcc_fault_put": ("(c_int64,c_ptr)", "c_void"),
+    "pcc_fault_write_native_stack": ("(c_int64,)", "c_void"),
+    "pcc_fault_write_traceback": ("(c_int64,c_int64,c_int64)", "c_void"),
+    "pcc_thread_current_record": ("()", "c_ptr"),
+    "py_frame_top": ("()", "c_ptr"),
     # libSystem leaves of freestanding_darwin_posix. Descriptors, identifiers,
     # flags and raw buffers; ``variadic`` arguments follow the listed ones.
     "alarm": ("(c_uint32,)", "c_int32"),
@@ -286,6 +303,7 @@ PLATFORM_MACHINE_ABIS = {
     "setrlimit": ("(c_int32,c_ptr)", "c_int32"),
     "setsid": ("()", "c_int32"),
     "setuid": ("(c_uint32,)", "c_int32"),
+    "sigaltstack": ("(c_ptr,c_ptr)", "c_int32"),
     "siginterrupt": ("(c_int32,c_int32)", "c_int32"),
     "sigpending": ("(c_ptr,)", "c_int32"),
     "sigsuspend": ("(c_ptr,)", "c_int32"),

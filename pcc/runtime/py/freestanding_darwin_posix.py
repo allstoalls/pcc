@@ -144,6 +144,7 @@ alarm_c = extern("alarm", (c_uint32,), c_int32)
 pause_c = extern("pause", (), c_int32)
 setrlimit_c = extern("setrlimit", (c_int32, c_ptr), c_int32)
 sigaction_c = extern("sigaction", (c_int, c_ptr, c_ptr), c_int)
+sigaltstack_c = extern("sigaltstack", (c_ptr, c_ptr), c_int32)
 pthread_self_c = extern("pthread_self", (), c_int64)
 pthread_kill_c = extern("pthread_kill", (c_int64, c_int32), c_int32)
 mmap_c = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
@@ -515,6 +516,23 @@ def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
     """0 or a negative errno. The thread must not have ended."""
     result: i64 = pthread_kill_c(thread, number)
     return 0 - result
+
+
+@c_abi_export("pcc_system_alternate_stack")
+def pcc_system_alternate_stack(address: i64, size: i64) -> i64:
+    """Handlers installed for it run on this memory in the calling thread."""
+    stack = stack_alloc(24)
+    store_i64(stack, 0, address)
+    store_i64(stack, 8, size)
+    store_i64(stack, 16, 0)
+    result: i64 = sigaltstack_c(stack, int_to_ptr(0))
+    return _result(result)
+
+
+@c_abi_export("pcc_system_action_flags")
+def pcc_system_action_flags(action, restart: i64) -> None:
+    """SA_ONSTACK with SA_RESTART, or with SA_NODEFER."""
+    store_i32(action, 12, 3 if restart != 0 else 17)
 
 
 @c_abi_export("pcc_darwin_posix_close_others")

@@ -80,6 +80,7 @@ that bring them back.
 | `string`, `string.templatelib`, `_string`, `_templatelib` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_string`; `_templatelib` holds the `Template` and `Interpolation` that a t-string makes. Source text given to `exec` cannot hold a t-string yet |
 | `email` | CPython's files | see `unchanged_modules.README.md` |
 | `mmap` | port | Modules/mmapmodule.c in Python; macOS and Linux |
+| `faulthandler` | port | macOS and Linux; on Windows only `dump_traceback` and `dump_traceback_later`. A handler and the watching thread write the frames of compiled functions. The C stack is not written: the text is that of a CPython without `backtrace()`. |
 | `signal`, `_signal` | port | CPython's file, see `unchanged_modules.README.md`, over a Python `_signal`. The main thread runs a handler at the next function entry, loop back edge or return from an interruptible wait. |
 | `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |

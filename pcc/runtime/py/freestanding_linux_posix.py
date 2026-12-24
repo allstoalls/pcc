@@ -15,7 +15,7 @@ from pcc import i64
 from pcc.extern import c_abi_export
 from pcc.unsafe import (
     cstr, define_global_i64_array, global_addr, int_to_ptr, load_i8, load_i32, load_i64,
-    ptr_to_int, stack_alloc, store_i64, syscall6, target_platform_machine,
+    ptr_to_int, stack_alloc, store_i32, store_i64, syscall6, target_platform_machine,
 )
 
 __pcc_freestanding__ = True
@@ -31,8 +31,8 @@ define_global_i64_array(
     49, 50, -1, -1, -1, -1, -1, -1, -1, -1, -1, 52, -1, 55, -1, 166,
     -1, 163, 165, 179, 153, -1, 174, -1, 176, 146, 144, 175, 177, 154, 173, -1,
     157, 145, 143, 158, 159, 147, 148, 149, 150, 155, -1, -1, 156, -1, -1, 136,
-    137, -1, 133, -1, -1, -1, -1, -1, -1, 43, 44, -1, 141, 140, 118, 121,
-    119, 120, 125, 126, 127, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    137, -1, 133, 132, -1, -1, -1, -1, -1, 43, 44, -1, 141, 140, 118, 121,
+    119, 120, 125, 126, 127, -1, -1, -1, -1, -1, -1, -1, -1, 167, -1, -1,
     164, 51, 81, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 178, -1, 5, 6, 7, 8,
     9, 10, 11, 12, 13, 14, 15, 16, -1, -1, -1, 122, 123, -1, -1, -1,
@@ -112,6 +112,22 @@ def pcc_system_thread_identity() -> i64:
 def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
     """0 or a negative errno."""
     return _kernel_call(234, _kernel_call(39, 0, 0, 0, 0, 0, 0), thread, number, 0, 0, 0)
+
+
+@c_abi_export("pcc_system_alternate_stack")
+def pcc_system_alternate_stack(address: i64, size: i64) -> i64:
+    """Handlers installed for it run on this memory in the calling thread."""
+    stack = stack_alloc(24)
+    store_i64(stack, 0, address)
+    store_i64(stack, 8, 0)
+    store_i64(stack, 16, size)
+    return _kernel_call(131, ptr_to_int(stack), 0, 0, 0, 0, 0)
+
+
+@c_abi_export("pcc_system_action_flags")
+def pcc_system_action_flags(action, restart: i64) -> None:
+    """SA_ONSTACK with SA_RESTART, or with SA_NODEFER."""
+    store_i32(action, 136, 402653184 if restart != 0 else 1207959552)
 
 
 @c_abi_export("pcc_linux_posix_login_tty")

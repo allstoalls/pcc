@@ -152,6 +152,7 @@ _THREAD_NATIVE_FRAME_HEAD: int = 208
 # Where to send this thread a signal, and the address of its innermost
 # frame record. faulthandler reads the second from a signal handler.
 _THREAD_SYSTEM: int = 216
+_THREAD_FRAME_TOP: int = 224
 _THREAD_RECORD_BYTES: int = 232
 
 # Only contended acquisitions use these cold structures. A context is keyed by
@@ -216,6 +217,7 @@ pthread_cond_broadcast = extern("pthread_cond_broadcast", (c_ptr,), c_int64)
 sched_yield = extern("sched_yield", (), c_int64)
 pcc_system_thread_identity = extern("pcc_system_thread_identity", (), c_int64)
 pcc_system_thread_signal = extern("pcc_system_thread_signal", (c_int64, c_int64), c_int64)
+py_frame_top_address = extern("py_frame_top_address", (), c_ptr)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
@@ -724,6 +726,7 @@ def _thread_record_link(thread_id: int) -> None:
     store_ptr(record, _THREAD_LOCAL_ROOT_ARENA, null())
     store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, null())
     store_i64(record, _THREAD_SYSTEM, pcc_system_thread_identity())
+    store_ptr(record, _THREAD_FRAME_TOP, py_frame_top_address())
     global_store_ptr("pcc_thread_records_head_py", record)
     global_store_ptr("pcc_tls_thread_record_py", record)
 
@@ -852,6 +855,12 @@ def pcc_thread_safepoint_gate() -> None:
     store_i64(record, 40, 1)
     pcc_thread_safepoint()
     store_i64(record, 40, 0)
+
+
+@c_abi_export("pcc_thread_current_record")
+def pcc_thread_current_record():
+    """This thread's entry in the list of threads, or NULL."""
+    return global_load_ptr("pcc_tls_thread_record_py")
 
 
 @c_abi_export("pcc_thread_signal")
