@@ -12,6 +12,13 @@ import pytest
 from tests.owned_c_execution import compile_and_run_owned_c
 
 
+# ``long`` has 32 bits on Windows.
+WIDE_LONG = pytest.mark.parametrize("word,suffix", (
+    ("long long", "LL"),
+    pytest.param("long", "L", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+))
+
+
 def _evaluate(source):
     return CEvaluator().evaluate(source, optimize=False)
 
@@ -155,14 +162,15 @@ def test_unsigned_char_promotes_to_signed_int_for_compare():
     assert _evaluate(source) == 0
 
 
-def test_unsigned_int_converts_to_signed_long_when_long_can_hold_it():
+@WIDE_LONG
+def test_unsigned_int_converts_to_signed_long_when_long_can_hold_it(word, suffix):
     source = r"""
         int main(void) {
             unsigned int u = 1U;
-            long x = -2;
+            WORD x = -2;
             return (x < u) ? 0 : 1;
         }
-    """
+    """.replace("WORD", word).replace("SUFFIX", suffix)
 
     assert _evaluate(source) == 0
 
@@ -339,26 +347,27 @@ def test_unsigned_ternary_result_stays_unsigned_for_modulo():
     assert _evaluate(source) == 0
 
 
-def test_ternary_uses_c_rank_before_unsignedness_for_shift_compare_and_divide():
+@WIDE_LONG
+def test_ternary_uses_c_rank_before_unsignedness_for_shift_compare_and_divide(word, suffix):
     source = r"""
-        static long shifted(int flag) {
-            return (flag ? -1L : 2u) >> 1;
+        static WORD shifted(int flag) {
+            return (flag ? -1SUFFIX : 2u) >> 1;
         }
 
         static int compared(int flag) {
-            return (flag ? -1L : 2u) > 0;
+            return (flag ? -1SUFFIX : 2u) > 0;
         }
 
-        static long divided(int lhs_flag, int rhs_flag) {
-            return (lhs_flag ? 6L : 2u) / (rhs_flag ? -3L : 1u);
+        static WORD divided(int lhs_flag, int rhs_flag) {
+            return (lhs_flag ? 6SUFFIX : 2u) / (rhs_flag ? -3SUFFIX : 1u);
         }
 
         int main(void) {
-            if (shifted(1) != -1L) return 1;
+            if (shifted(1) != -1SUFFIX) return 1;
             if (compared(1) != 0) return 2;
-            if (divided(1, 1) != -2L) return 3;
+            if (divided(1, 1) != -2SUFFIX) return 3;
             return 0;
         }
-    """
+    """.replace("WORD", word).replace("SUFFIX", suffix)
 
     assert _evaluate(source) == 0

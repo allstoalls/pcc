@@ -17,7 +17,9 @@ from pcc.frontends.c.ast import c_ast
 # the new driver must produce ``Coord`` instances that compare
 # equal (they're used in AST nodes). The import is data-only:
 # ``Coord`` is a small dataclass-style container, no PLY.
-from pcc.frontends.c.parse.plyparser import Coord, ParseError, PLYParser
+from pcc.frontends.c.parse.plyparser import (
+    Coord, ParseError, PLYParser, join_string_literals
+)
 from pcc.frontends.c.ast.ast_transforms import fix_switch_cases
 
 
@@ -1565,7 +1567,7 @@ class CParserActions(PLYParser):
         if len(p) == 2:
             p[0] = c_ast.Constant('string', p[1], self._coord(p.lineno(1)))
         else:
-            p[1].value = p[1].value[:-1] + p[2][1:]
+            p[1].value = join_string_literals(p[1].value, p[2])
             p[0] = p[1]
 
     def p_unified_wstring_literal(self, p):
@@ -1577,10 +1579,10 @@ class CParserActions(PLYParser):
         if len(p) == 2:
             p[0] = c_ast.Constant('wstring', p[1], self._coord(p.lineno(1)))
         elif isinstance(p[1], c_ast.Constant):
-            p[1].value = p[1].value.rstrip()[:-1] + p[2][1 + (p[2][0] == 'L'):]
+            p[1].value = join_string_literals(p[1].value.rstrip(), p[2])
             p[0] = p[1]
         else:
-            p[0] = c_ast.Constant('wstring', 'L' + p[1][:-1] + p[2][2:], self._coord(p.lineno(1)))
+            p[0] = c_ast.Constant('wstring', 'L' + join_string_literals(p[1], p[2]), self._coord(p.lineno(1)))
 
     def p_brace_open(self, p):
         """ brace_open  :   LBRACE

@@ -15,7 +15,7 @@ class TestBitfields(unittest.TestCase):
     def test_bit_field_operands_have_their_promoted_type(self):
         """The value matches clang; a bit-field alone still has no sizeof."""
         record = """
-            struct R { struct R *main; int pad; unsigned status:2; int sign:3; unsigned long wide:40; };
+            struct R { struct R *main; int pad; unsigned status:2; int sign:3; unsigned long long wide:40; };
             struct T { int len; int data; };
             union U { unsigned bit:5; int whole; };
         """

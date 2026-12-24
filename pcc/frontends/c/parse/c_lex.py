@@ -67,6 +67,7 @@ KEYWORD_MAP: dict[str, str] = {
     "__restrict__": "RESTRICT", "__signed": "SIGNED",
     "__signed__": "SIGNED", "__thread": "_THREAD_LOCAL",
     "__typeof": "TYPEOF", "__typeof__": "TYPEOF",
+    "__complex": "_COMPLEX", "__complex__": "_COMPLEX",
     "__volatile": "VOLATILE", "__volatile__": "VOLATILE",
     "__attribute__": "__ATTRIBUTE__", "__attribute": "__ATTRIBUTE__",
     "asm": "ASM", "__asm": "ASM", "__asm__": "ASM",

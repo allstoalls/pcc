@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from pcc.frontends.c.c_abi_layout import builtin_integer_is_unsigned, builtin_scalar_layout
 from pcc.frontends.c.codegen.c_integer_fold_contract import FOLD_CONSTANT, fold_c_integer_binary as _fold_c_integer_binary, fold_c_integer_unary as _fold_c_integer_unary
 
 from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSASwitch, SSACast, SSAConstant, SSAFieldAddr, SSAFunction, SSAJump, SSALoad, SSAStore, SSAParam, SSAPhi, SSAReturn, SSAUnaryOp, SSAUndef, SSAValue
@@ -83,26 +84,37 @@ class SSASCCPResult:
 class SSASCCPAnalyzer:
     """Run SCCP on the minimal bootstrap SSA representation."""
 
-    # Supported pcc C targets are LP64. Unknown spellings deliberately remain
-    # overdefined instead of inheriting Python's unbounded integer semantics.
+    # Plain ``char`` and ``long`` follow the target. Unknown spellings deliberately
+    # remain overdefined instead of inheriting Python's unbounded integer semantics.
     _INTEGER_TYPE_CONTRACTS = {
         "_Bool": (1, False),
-        "char": (8, False),
         "signed char": (8, False),
         "unsigned char": (8, True),
         "short": (16, False),
         "unsigned short": (16, True),
         "int": (32, False),
         "unsigned int": (32, True),
-        "long": (64, False),
-        "unsigned long": (64, True),
         "long long": (64, False),
         "unsigned long long": (64, True),
         "__int128": (128, False),
         "unsigned __int128": (128, True),
     }
 
-    def analyze(self, func: SSAFunction) -> SSASCCPResult:
+    def __init__(self, target_triple: str | None = None):
+        self._target_contracts: dict[str, tuple[int, bool]] = {}
+        self._set_target(target_triple)
+
+    def _set_target(self, target_triple: str | None) -> None:
+        long_width = builtin_scalar_layout(["long"], target_triple).size * 8
+        self._target_contracts = {
+            "char": (8, builtin_integer_is_unsigned(["char"], target_triple)),
+            "long": (long_width, False),
+            "unsigned long": (long_width, True),
+        }
+
+    def analyze(self, func: SSAFunction, target_triple: str | None = None) -> SSASCCPResult:
+        if target_triple is not None:
+            self._set_target(target_triple)
         result = SSASCCPResult(function_name=func.name)
         result.reachable_blocks.add(func.entry_block)
 
@@ -304,9 +316,8 @@ class SSASCCPAnalyzer:
     ) -> SSALatticeValue:
         return result.lattice_for(value)
 
-    @classmethod
     def _fold_binary(
-        cls, instr: SSABinaryOp, left: int, right: int
+        self, instr: SSABinaryOp, left: int, right: int
     ) -> int | None:
         if instr.op == "&&":
             return int(bool(left) and bool(right))
@@ -314,16 +325,16 @@ class SSASCCPAnalyzer:
             return int(bool(left) or bool(right))
 
         if instr.op in {"==", "!=", "<", "<=", ">", ">="}:
-            contract = cls._usual_integer_contract(
+            contract = self._usual_integer_contract(
                 getattr(instr.left, "type_name", ""),
                 getattr(instr.right, "type_name", ""),
             )
         elif instr.op in {"<<", ">>"}:
-            contract = cls._promoted_integer_contract(
+            contract = self._promoted_integer_contract(
                 getattr(instr.left, "type_name", "")
             )
         else:
-            contract = cls._integer_type_contract(instr.type_name)
+            contract = self._integer_type_contract(instr.type_name)
         if contract is None:
             return None
         status, folded = _fold_c_integer_binary(
@@ -331,11 +342,10 @@ class SSASCCPAnalyzer:
         )
         return folded if status == FOLD_CONSTANT else None
 
-    @classmethod
-    def _fold_unary(cls, instr: SSAUnaryOp, operand: int) -> int | None:
+    def _fold_unary(self, instr: SSAUnaryOp, operand: int) -> int | None:
         if instr.op == "!":
             return int(not operand)
-        contract = cls._promoted_integer_contract(instr.type_name)
+        contract = self._promoted_integer_contract(instr.type_name)
         if contract is None:
             return None
         status, folded = _fold_c_integer_unary(
@@ -343,14 +353,12 @@ class SSASCCPAnalyzer:
         )
         return folded if status == FOLD_CONSTANT else None
 
-    @classmethod
-    def _integer_type_contract(cls, type_name: str) -> tuple[int, bool] | None:
-        normalized = cls._normalize_integer_type_name(type_name)
-        return cls._INTEGER_TYPE_CONTRACTS.get(normalized)
+    def _integer_type_contract(self, type_name: str) -> tuple[int, bool] | None:
+        normalized = self._normalize_integer_type_name(type_name)
+        return self._target_contracts.get(normalized) or self._INTEGER_TYPE_CONTRACTS.get(normalized)
 
-    @classmethod
-    def _promoted_integer_contract(cls, type_name: str) -> tuple[int, bool] | None:
-        contract = cls._integer_type_contract(type_name)
+    def _promoted_integer_contract(self, type_name: str) -> tuple[int, bool] | None:
+        contract = self._integer_type_contract(type_name)
         if contract is None:
             return None
         width, is_unsigned = contract
@@ -358,12 +366,11 @@ class SSASCCPAnalyzer:
             return 32, False
         return width, is_unsigned
 
-    @classmethod
     def _usual_integer_contract(
-        cls, left_type_name: str, right_type_name: str
+        self, left_type_name: str, right_type_name: str
     ) -> tuple[int, bool] | None:
-        left = cls._promoted_integer_contract(left_type_name)
-        right = cls._promoted_integer_contract(right_type_name)
+        left = self._promoted_integer_contract(left_type_name)
+        right = self._promoted_integer_contract(right_type_name)
         if left is None or right is None:
             return None
         left_width, left_unsigned = left
@@ -375,7 +382,7 @@ class SSASCCPAnalyzer:
         if unsigned_width >= signed_width:
             return unsigned_width, True
         # A wider signed type represents every value of the narrower unsigned
-        # type on the supported two's-complement LP64 targets.
+        # type on the supported two's-complement targets.
         return signed_width, False
 
     @staticmethod
