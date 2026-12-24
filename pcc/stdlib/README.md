@@ -96,6 +96,7 @@ that bring them back.
 | `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
 | `curses`, `_curses`, `_curses_panel` | port | CPython's files, see `unchanged_modules.README.md`, over Python ports of the two C modules. The ncurses and panel libraries of the system open when a program imports them; macOS and Linux. |
 | `readline` | port | Modules/readline.c in Python over the system's libedit (macOS) or libreadline (Linux), opened when the module is imported. `input()` reads from a terminal through it once a program has imported it. |
+| `ctypes`, `_ctypes` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_ctypes`, which calls and is called through the libffi of the system; macOS and Linux. Without a libffi, as on Windows, the import raises `ImportError`. `pythonapi` finds the C API functions that the program exports. |
 | `sqlite3`, `_sqlite3` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_sqlite3`. The SQLite library of the system opens when the module is imported; without one the import raises `ImportError`, as on Windows. |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |

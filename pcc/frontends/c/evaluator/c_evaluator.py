@@ -28,7 +28,7 @@ from pcc.frontends.c.preprocessor_compat import (
 from pcc.driver.project import TranslationUnit
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 
-from ctypes import (
+lazy from ctypes import (
     CFUNCTYPE,
     c_float,
     c_double,
@@ -135,11 +135,8 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_linux_static_loader",
 )
 def _optional_find_library(name):
-    """``ctypes.util.find_library`` when the host has it, else ``None``.
-
-    A compiled pcc1 has no ``ctypes.util``; the owned directory search above
-    covers the same ground, so its absence must not be an import error.
-    """
+    """``ctypes.util.find_library``, or ``None`` where ctypes cannot be
+    imported: the owned directory search above covers the same ground."""
     try:
         from ctypes.util import find_library
     except ImportError:
