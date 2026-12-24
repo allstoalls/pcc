@@ -2879,6 +2879,7 @@ def _linked_provider_edges(module_name, names):
 
 
 def _named_provider_edges(module_name, source):
+    source = _without_inactive_runtime_imports(source)
     found = []
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.

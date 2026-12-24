@@ -997,6 +997,8 @@ class _PropertyAccessorMemory(_GetterMemory):
             'pcc_platform_abort': lambda: pytest.fail('property accessor invariant failed'),
             '_cstr_is_dunder_class': lambda name: False,
             'pcc_diagnostics_runtime_log_event_code': lambda *args: None,
+            # It leaves an error that is no AttributeError as it is.
+            '_attribute_error_context': lambda o, name: None,
             'strcmp': lambda left, right: int(left != right),
         })
         tree = ast.parse((ROOT / 'pcc/runtime/py/py_obj_ops_dispatch.py').read_text())
