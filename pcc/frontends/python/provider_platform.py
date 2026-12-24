@@ -50,6 +50,10 @@ _PROVIDER_PLATFORMS = {
     "_uuid": ("darwin",),
     "fcntl": _POSIX,
     "grp": _POSIX,
+    # These files are _frozen_importlib and _frozen_importlib_external, which
+    # importlib puts in sys.modules under the two names.
+    "importlib._bootstrap": (),
+    "importlib._bootstrap_external": (),
     "msvcrt": ("win32",),
     "nt": ("win32",),
     "posix": _POSIX,
@@ -59,6 +63,13 @@ _PROVIDER_PLATFORMS = {
     "syslog": _POSIX,
     "termios": _POSIX,
     "tty": _POSIX,
+    "winreg": ("win32",),
+}
+
+# The files of modules that have another name than their file.
+_SOURCE_NAMES = {
+    "_frozen_importlib": "importlib._bootstrap",
+    "_frozen_importlib_external": "importlib._bootstrap_external",
 }
 
 # Where a module comes from another file than its own name on one platform.
@@ -113,10 +124,17 @@ def provider_exists(module_name: str) -> bool:
     return platforms is None or provider_platform() in platforms
 
 
+def is_other_platform_module(module_name: str) -> bool:
+    """Whether only other platforms have the module."""
+    platforms = _PROVIDER_PLATFORMS.get(module_name)
+    return bool(platforms) and provider_platform() not in platforms
+
+
 def provider_file_name(module_name: str) -> str:
     """The name of the stdlib file that holds the module on the selected
     platform, as a dotted module name."""
-    return _PLATFORM_SOURCES.get((module_name, provider_platform()), module_name)
+    source = _PLATFORM_SOURCES.get((module_name, provider_platform()))
+    return source or _SOURCE_NAMES.get(module_name, module_name)
 
 
 def _platform_guard(code: str, imported: bool) -> Optional[bool]:

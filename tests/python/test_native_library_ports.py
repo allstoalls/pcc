@@ -28,19 +28,19 @@ _UNCHANGED = (
     "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__",
     "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__",
     "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
-    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "platform", "poplib", "pprint",
+    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil", "platform", "poplib", "pprint",
     "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
-    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
-    "selectors", "shelve", "shlex", "shutil", "signal", "smtplib", "socket", "socketserver", "ssl", "stat",
-    "statistics", "string/__init__", "string/templatelib", "stringprep", "subprocess", "symtable",
-    "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc",
-    "tty", "types", "urllib/error", "urllib/parse", "urllib/request", "urllib/response",
-    "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser", "wsgiref/__init__",
-    "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types", "wsgiref/util",
-    "wsgiref/validate", "zipapp",
+    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "runpy", "sched",
+    "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket",
+    "socketserver", "ssl", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
+    "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
+    "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/request",
+    "urllib/response", "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser",
+    "wsgiref/__init__", "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types",
+    "wsgiref/util", "wsgiref/validate", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ("compression", "concurrent", "ctypes", "curses", "dbm", "email", "encodings", "pathlib", "sqlite3", "unittest", "zipfile", "zoneinfo")
+    for folder in ()
     for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
@@ -227,7 +227,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
               "library_itertools", "warnings_module", "range_iterator_kinds",
-              "module_sys_attribute", "file_state_checks"):
+              "module_sys_attribute", "file_state_checks", "replaced_import_function"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener"):

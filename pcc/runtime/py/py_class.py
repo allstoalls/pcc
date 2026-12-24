@@ -146,6 +146,7 @@ py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_annotations_missing = extern("py_annotations_missing", (c_ptr, c_ptr), c_ptr)
 py_annotations_name = extern("py_annotations_name", (c_ptr,), c_int64)
+py_import_attributes_missing = extern("py_import_attributes_missing", (c_ptr,), c_int64)
 py_annotations_store = extern("py_annotations_store", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exception_new_args = extern("py_exception_new_args", (c_ptr, c_ptr), c_ptr)
@@ -6640,6 +6641,20 @@ def _mutable_instance_class(cls) -> int:
     return 1
 
 
+def _is_module_class(cls) -> bool:
+    """Whether ``cls`` is the module type or derived from it."""
+    module_class = global_load_ptr("pcc_runtime_module_class_cache")
+    if ptr_is_null(module_class) != 0:
+        return False
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET) - 1
+    while index >= 0:
+        if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)), module_class) != 0:
+            return True
+        index = index - 1
+    return False
+
+
 def _same_instance_layout(old, new) -> int:
     # GC traversal and deallocation derive their bounds from the current
     # class. Compare the complete physical layout before changing any owner.
@@ -6678,8 +6693,10 @@ def _instance_change_class_body(inputs, previous) -> int:
     if _instance_field_load(load_ptr(inputs, 0), PYINSTANCEOBJECT_CLS_OFFSET, previous) != 0:
         return -1
     old = load_ptr(previous, 0)
-    if (ptr_is_null(old) != 0 or _mutable_instance_class(old) == 0
-            or _mutable_instance_class(load_ptr(inputs, C_POINTER_SIZE)) == 0):
+    new = load_ptr(inputs, C_POINTER_SIZE)
+    if (ptr_is_null(old) != 0
+            or (not (_mutable_instance_class(old) != 0 and _mutable_instance_class(new) != 0)
+                and not (_is_module_class(old) and _is_module_class(new)))):
         py_raise_owned(py_exc_new(3, cstr(
             "__class__ assignment only supported for mutable types or ModuleType subclasses")))
         return -1
@@ -7123,6 +7140,11 @@ def _module_getattr(module, name):
     if py_annotations_name(name) != 0:
         cls = pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET))
         return py_annotations_missing(_instance_dict_of(module, cls), name)
+    if py_import_attributes_missing(name) != 0:
+        cls = pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET))
+        found = _instance_dict_attr(module, cls, name)
+        if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+            return found
     borrowed = stack_alloc(C_POINTER_SIZE)
     store_ptr(borrowed, 0, module)
     pcc_gc_frame_enter(global_addr("pcc_module_getattr_borrowed_map"), borrowed)

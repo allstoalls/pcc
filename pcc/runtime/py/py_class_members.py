@@ -200,7 +200,7 @@ pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 pcc_class_abort_definition_slots = extern("pcc_class_abort_definition_slots", (c_ptr,), c_void)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
@@ -1604,7 +1604,7 @@ def _reduction_call(name, slots, count: int) -> c_ptr:
     """NEW result of ``name`` in the _pcc_reduce module with the first
     ``count`` objects of ``slots``. NULL without an exception when the program
     does not hold the module."""
-    module = py_compiled_module_import_by_name(cstr("_pcc_reduce"))
+    module = py_linked_module_import(cstr("_pcc_reduce"))
     if ptr_is_null(module) != 0:
         return null()
     function = py_obj_getattr(module, name)

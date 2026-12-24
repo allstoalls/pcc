@@ -58,6 +58,7 @@ class ImportMemory(_Memory):
             py_type_of=lambda value: 4 if value.kind == 'string' else 99,
             py_native_extension_import_by_name=self.import_module,
             py_compiled_module_import_by_name=lambda _name: None,
+            py_linked_module_import=lambda _name: None, py_import_system_started=lambda: 0,
             py_obj_len=self.length, py_obj_getattr=self.getattr,
             py_err_occurred=lambda: int(self.error is not None),
             py_exc_new=lambda tag, message: (tag, self.text(message)),

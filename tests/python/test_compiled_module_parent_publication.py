@@ -58,7 +58,7 @@ class _Memory:
         self.ns = {
             "C_POINTER_SIZE": 8, "_MI_TEMP": 0, "_MI_CREATOR": 1, "_MI_AUX": 2,
             "_MI_ERROR": 3, "_MI_OUTPUT": 4, "_MI_CACHE": 5, "_MI_COUNT": 6,
-            "PYOBJECTHEADER_FLAGS_OFFSET": 12, "PY_FLAG_GC_PINNED": 64,
+            "PYINSTANCEOBJECT_FIELDS_OFFSET": 24,
             "py_current_exception": lambda: self.error,
             "py_clear_exception": self.clear_error,
             "py_tls_exc_set": self.set_tls_error,
@@ -67,12 +67,14 @@ class _Memory:
             "malloc": self.malloc, "calloc": lambda n, s: self.malloc(n * s),
             "free": self.free, "memcpy": self.memcpy,
             "cstr": self.cstr, "strlen": lambda p: len(self.text(p)),
+            "strncmp": lambda a, b, n: int(self.text(a)[:n] != self.text(b)[:n]),
             "ptr_add": self.add, "load_i8": self.byte,
             "store_i8": self.setbyte, "load_i32": self.read,
             "store_i32": self.write, "load_ptr": self.read,
             "store_ptr": self.write,
             "load_i64": self.read, "store_i64": self.write,
-            "atomic_load_i64": lambda obj, offset, mode: self.read(obj, offset),
+            "atomic_load_i64": lambda obj, offset, mode: (
+                self.globals.get(obj, 0) if isinstance(obj, str) else self.read(obj, offset)),
             "atomic_store_i64": lambda obj, offset, value, mode: self.write(obj, offset, value),
             "pcc_current_thread_id": threading.get_ident,
             "py_virtual_thread_current_identity": lambda: 0,
@@ -94,6 +96,13 @@ class _Memory:
             "py_err_occurred": lambda: int(self.error is not None),
             "py_module_attrs_dict": self.attrs_dict,
             "py_module_attr_set": self.attr_set,
+            "py_module_attr_store": self.attr_store,
+            "py_module_attr_get": self.attr_get,
+            "py_weakref_new": self.weak_new, "py_weakref_call": self.weak_call,
+            "py_dict_new": lambda: self.object("dict"),
+            "py_dict_update_object": self.dict_update, "py_dict_clear": self.dict_clear,
+            "pcc_gc_load_ptr": lambda _owner, slot: self.read(slot, 0),
+            "ptr_eq": lambda a, b: a is b,
             "py_sys_modules_import_cached": self.cache_import,
             "py_sys_modules_publish": self.cache_publish,
             "py_sys_modules_rollback": self.cache_rollback,
@@ -109,7 +118,7 @@ class _Memory:
         parsed = ast.parse(PORT.read_text(), filename=str(PORT))
         functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)
                      or (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-                         and node.targets[0].id.startswith(("_WAITER_", "_INIT_")))]
+                         and node.targets[0].id.startswith(("_WAITER_", "_INIT_", "_AGAIN_")))]
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(PORT), "exec"), self.ns)
 
     def frame_enter(self, mapping, slots):
@@ -151,12 +160,6 @@ class _Memory:
         self.collections += 1
 
     def malloc(self, size):
-        if self.live_modules() and (
-            (self.fail == "index" and size == 4096)
-            or (self.fail == "node" and size == 32)
-            or (self.fail == "name_copy" and size == 4)
-        ):
-            return None
         value = _Block(size)
         self.raw.append(value)
         return value
@@ -311,6 +314,39 @@ class _Memory:
             return -1
         self.setdict(self.attrs_dict(name, 1), self.text(key), value)
         return 0
+
+    def attr_store(self, name, key, value):
+        self.setdict(self.attrs_dict(name, 1), self.text(key), value)
+        return 0
+
+    def attr_get(self, name, key):
+        attrs = self.attrs_dict(name, 0)
+        value = attrs.fields.get(self.text(key)) if attrs else None
+        self.incref(value)
+        return value
+
+    def weak_new(self, target, _callback):
+        if self.fail == "weakref":
+            return None
+        value = self.object("weakref")
+        value.target = target
+        return value
+
+    def weak_call(self, reference):
+        value = reference.target if reference.target.alive else self.none
+        self.incref(value)
+        return value
+
+    def dict_update(self, target, source):
+        for key, value in source.fields.items():
+            self.setdict(target, key, value)
+        return 0
+
+    def dict_clear(self, target):
+        fields = dict(target.fields)
+        target.fields.clear()
+        for value in fields.values():
+            self.decref(value)
 
     def raise_error(self, error):
         old = self.error
@@ -528,7 +564,7 @@ def test_exception_removes_registry_owner_without_publishing_failed_child():
     assert "child" not in m.attrs["pkg"].fields
     child = escaped[0]
     assert child.alive and child.refs == 1 and not child.pin
-    assert m.ns["_lookup_module_node"](m.cstr("pkg.child")) is None
+    assert "pkg.child" not in m.module_cache.fields
     assert m.ns["_lookup_init_node"](m.cstr("pkg.child")).fields[16] == -1
     m.decref(child)
     assert not child.alive
@@ -561,39 +597,12 @@ def test_parent_exception_never_starts_child():
     assert not m.live_modules()
 
 
-@pytest.mark.parametrize("fail", ("module", "string", "name", "index", "node", "name_copy"))
+@pytest.mark.parametrize("fail", ("module", "string", "name", "weakref"))
 def test_creation_failure_releases_module_owner_and_pin(fail):
     m = _Memory(fail=fail)
     m.register("mod")
     assert m.import_module("mod") is None
     assert not m.live_modules()
-
-
-def test_failure_unlinks_middle_nodes_in_both_colliding_registry_chains():
-    m = _Memory()
-    target = "failing"
-    bucket = m.ns["_cstr_hash_bucket"](m.cstr(target))
-    other = next("later" + str(i) for i in range(10000)
-                 if m.ns["_cstr_hash_bucket"](m.cstr("later" + str(i))) == bucket)
-    m.register("earlier")
-    m.register(other)
-    escaped = []
-    def failing():
-        escaped.append(m.import_module(other))
-        m.raise_error("initializer failed")
-    m.register(target, failing)
-    earlier = m.import_module("earlier")
-    assert m.import_module(target) is None
-    assert m.ns["_lookup_module_node"](m.cstr(target)) is None
-    m.error = None
-    assert m.import_module(other) is escaped[0]
-    assert m.import_module("earlier") is earlier
-    node = m.globals["pcc_compiled_modules"]
-    chain = []
-    while node is not None:
-        chain.append(m.text(node.fields[0]))
-        node = node.fields[16]
-    assert chain == [other, "earlier"]
 
 
 def test_failed_parent_publication_retains_only_the_completed_cache_owner():
@@ -605,9 +614,7 @@ def test_failed_parent_publication_retains_only_the_completed_cache_owner():
     assert m.import_module("pkg.child") is None
     assert m.error.text == "publication failed"
     assert "child" not in m.namespace(parent)
-    node = m.ns["_lookup_module_node"](m.cstr("pkg.child"))
     module = m.module_cache.fields["pkg.child"]
-    assert node.fields[8] is None
     assert module.refs == 1 and not module.pin
 
 
@@ -649,3 +656,72 @@ def test_failed_init_preserves_exact_exception_across_cleanup_callbacks(prior_pi
     assert m.error is original[0]
     assert m.error.refs == 1 and m.error.pin == prior_pin
     assert not m.live_modules()
+
+
+def _count_runs(memory, name, asked):
+    def initialize():
+        asked.append(memory.ns["py_compiled_module_runs_again"](memory.cstr(name)))
+        values = memory.attrs_dict(memory.cstr(name), 1)
+        number = memory.object("value")
+        memory.setdict(values, "run", number)
+        memory.decref(number)
+    return initialize
+
+
+def test_import_after_deletion_runs_the_code_again_with_empty_globals():
+    m = _Memory()
+    asked = []
+    m.register("mod", _count_runs(m, "mod", asked))
+    old = m.import_module("mod")
+    marker = m.namespace(old)["run"]
+    m.decref(m.module_cache.fields.pop("mod"))
+    new = m.import_module("mod")
+    assert new is not old and asked == [0, 2]
+    # The former module keeps its contents in a dictionary of its own.
+    assert m.namespace(old)["run"] is marker and marker.alive
+    assert new.fields[24] is m.attrs["mod"] and m.namespace(new)["run"] is not marker
+    assert m.import_module("mod") is new and asked == [0, 2]
+
+
+def test_failed_code_runs_again_at_the_next_import():
+    m = _Memory()
+    asked = []
+    run = _count_runs(m, "mod", asked)
+
+    def initialize():
+        run()
+        if len(asked) == 1:
+            m.raise_error("first run fails")
+
+    m.register("mod", initialize)
+    assert m.import_module("mod") is None and m.error.text == "first run fails"
+    assert not m.live_modules()
+    m.clear_error()
+    assert m.import_module("mod") is not None and asked == [0, 2]
+
+
+def test_module_code_runs_in_the_object_that_the_import_system_made():
+    m = _Memory()
+    asked = []
+    m.ns["py_isinstance"] = lambda value, _cls: int(value.kind == "module")
+    m.register("mod", _count_runs(m, "mod", asked))
+    execute = m.ns["py_linked_module_exec"]
+    name = m.cstr("mod")
+
+    def made():
+        module = m.object("module")
+        module.fields[24] = m.object("dict")
+        m.setdict(module.fields[24], "__spec__", m.none)
+        return module
+
+    first = made()
+    assert m.ns["py_linked_module_state"](name) == 1
+    assert execute(name, first, 1) == 0 and asked == [0]
+    assert first.fields[24] is m.attrs["mod"] and m.namespace(first)["__spec__"] is m.none
+    # A reload keeps the globals, and a module of the interpreter does not run.
+    assert execute(name, first, 1) == 0 and asked == [0, 1]
+    assert execute(name, first, 0) == 0 and asked == [0, 1]
+    second = made()
+    assert execute(name, second, 1) == 0 and asked == [0, 1, 2]
+    assert second.fields[24] is m.attrs["mod"] and first.fields[24] is not m.attrs["mod"]
+    assert not m.frames

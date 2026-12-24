@@ -52,6 +52,7 @@ class _EncoderModel:
             "load_i8": self.load_byte,
             "load_i32": lambda p, _offset: p.tag,
             "load_i64": self.load_word,
+            "atomic_load_i64": lambda p, offset, _order: self.load_word(p, offset),
             "store_i8": lambda p, n, v: p.data.__setitem__(p.offset + n, v & 255),
             "cstr": lambda s: _Memory(s.encode() + b"\0"),
             "null": lambda: None,
@@ -68,7 +69,7 @@ class _EncoderModel:
                           + bytes(suffix.data).rstrip(b"\0").decode())),
             "py_unicode_encode_error": self.unicode_error,
             # A program without the module _codecs.
-            "py_compiled_module_import_by_name": lambda _name: None,
+            "py_linked_module_import": lambda _name: None,
             "py_err_occurred": lambda: int(self.error is not None),
         })
         exec(_RUNTIME_FUNCTIONS, namespace)
