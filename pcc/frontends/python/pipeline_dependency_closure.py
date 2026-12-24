@@ -16,6 +16,7 @@ from pcc.frontends.python import pipeline_packages as _pipeline_packages
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
+from pcc.frontends.python.provider_platform import provider_exists, without_other_platforms_imports
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
@@ -1369,7 +1370,10 @@ def _locate_ir_scaffold_interface_source(mod_name: str) -> Optional[str]:
 
 
 def _locate_native_stdlib_module_source(mod_name: str) -> Optional[str]:
-    """Resolve only pcc-owned stdlib providers, without a host probe."""
+    """Resolve only pcc-owned stdlib providers, without a host probe. A module
+    that the target platform does not have is not there."""
+    if not provider_exists(mod_name):
+        return None
     rel = mod_name.replace(".", os.sep)
     for pcc_package_dir in _pcc_package_dir_candidates():
         for dirname in ("stdlib",):
@@ -2577,6 +2581,7 @@ def _expand_recursive_stdlib(
         except OSError:
             continue
         if _native_stdlib_root_for_path(cur_src) is not None:
+            source = without_other_platforms_imports(source)
             # Providers are ordinary packages too.  Pull their relative and
             # same-package imports after recursive stdlib admission; the first
             # relative-closure pass necessarily ran before these files were
@@ -2693,6 +2698,7 @@ def _expand_required_native_builtin_providers(
         except OSError:
             continue
         if _native_stdlib_root_for_path(src_path) is not None:
+            source = without_other_platforms_imports(source)
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if _native_stdlib_root_for_path(local_src) is not None:
                     admit(local_mod, local_src)

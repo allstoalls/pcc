@@ -537,6 +537,7 @@ class ModuleGlobalLoweringMixin:
         if isinstance(target_ty, IntType) and (
             self._should_box_python_ints()
             or name in self._boxed_int_module_global_names
+            or name in self._own_object_globals
         ):
             ir_ty = _CSTR
         else:

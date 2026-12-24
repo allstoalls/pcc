@@ -31,7 +31,7 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
-py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
+py_os_fspath = extern("py_os_fspath", (c_ptr, c_ptr), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -306,7 +306,7 @@ def _mkdir_entry(captures, args):
         index = index + 1
     if not py_err_occurred():
         _mkdir_hold(slots, _MKDIR_NORMALIZED,
-                    py_file_fspath(load_ptr(slots, _MKDIR_PATH * C_POINTER_SIZE)))
+                    py_os_fspath(load_ptr(slots, _MKDIR_PATH * C_POINTER_SIZE), cstr("mkdir")))
     if not py_err_occurred():
         path = load_ptr(slots, _MKDIR_NORMALIZED * C_POINTER_SIZE)
         if load_i32(path, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES:
@@ -323,7 +323,7 @@ def _mkdir_entry(captures, args):
         index = 0
         while index < length:
             if load_i8(data, index) == 0:
-                _mkdir_error(2, cstr("embedded null character"))
+                _mkdir_error(2, cstr("mkdir: embedded null character in path"))
                 break
             index = index + 1
     permissions: int = 0

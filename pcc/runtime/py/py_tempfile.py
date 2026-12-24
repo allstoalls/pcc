@@ -48,7 +48,6 @@ py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
-py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 pcc_platform_pwrite = extern(
     "pcc_platform_pwrite", (c_int64, c_ptr, c_int64, c_int64), c_int64
 )
@@ -61,6 +60,10 @@ py_file_fdopen_options = extern("py_file_fdopen_options",
 py_file_open_buffered = extern("py_file_open_buffered",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
+py_os_fspath = extern("py_os_fspath", (c_ptr, c_ptr), c_ptr)
+pcc_errno_get = extern("pcc_errno_get", (), c_int32)
+PyObject_GetBuffer = extern("PyObject_GetBuffer", (c_ptr, c_ptr, c_int32), c_int32)
+PyBuffer_Release = extern("PyBuffer_Release", (c_ptr,), c_void)
 py_file_opener_arguments = extern("py_file_opener_arguments",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 py_file_name_by_path = extern("py_file_name_by_path", (c_ptr, c_ptr), c_int64)
@@ -188,7 +191,6 @@ _OS_OPEN_NORMALIZED = 4
 _OS_POSITIONAL_DESCRIPTOR = 0
 _OS_POSITIONAL_BUFFER = 1
 _OS_POSITIONAL_OFFSET = 2
-_OS_POSITIONAL_SNAPSHOT = 3
 _OS_TRUNCATE_LENGTH = 1
 # Registered native record: only state is managed, with its own root handle.
 _TD_NEXT = 0
@@ -302,7 +304,8 @@ def _td_os_error(status: int, name):
             return _td_finish(slots)
         if py_obj_setattr(exc, cstr("strerror"), load_ptr(slots, 3 * C_POINTER_SIZE)) != 0:
             return _td_finish(slots)
-        if py_obj_setattr(exc, cstr("filename"), load_ptr(slots, 0)) != 0:
+        if (not ptr_eq(load_ptr(slots, 0), _td_none())
+                and py_obj_setattr(exc, cstr("filename"), load_ptr(slots, 0)) != 0):
             return _td_finish(slots)
         if py_obj_setattr(exc, cstr("args"), load_ptr(slots, 4 * C_POINTER_SIZE)) != 0:
             return _td_finish(slots)
@@ -1475,7 +1478,7 @@ def _os_open_entry(captures, args):
     directory_fd: int = -2 if load_i8(target_sys_platform(), 0) == 100 else -100
     if not py_err_occurred():
         _td_hold(slots, _OS_OPEN_NORMALIZED,
-                 py_file_fspath(load_ptr(slots, _OS_OPEN_PATH * C_POINTER_SIZE)))
+                 py_os_fspath(load_ptr(slots, _OS_OPEN_PATH * C_POINTER_SIZE), cstr("open")))
     if not py_err_occurred():
         flags = _file_c_int_argument(slots, _OS_OPEN_FLAGS)
     if not py_err_occurred():
@@ -1495,7 +1498,7 @@ def _os_open_entry(captures, args):
         index = 0
         while index < length:
             if load_i8(data, index) == 0:
-                _td_error(2, cstr("embedded null character"))
+                _td_error(2, cstr("open: embedded null character in path"))
                 break
             index = index + 1
         if not py_err_occurred():
@@ -1525,6 +1528,9 @@ def _os_close_entry(captures, args):
         descriptor = _file_c_int_argument(slots, _FDOPEN_DESCRIPTOR)
     if not py_err_occurred():
         status: int = close(descriptor)
+        if status == -1:
+            # libSystem reports through errno; the others return it.
+            status = 0 - pcc_errno_get()
         if status < 0:
             _td_os_error(status, _td_none())
         else:
@@ -1535,13 +1541,6 @@ def _os_close_entry(captures, args):
 
 @c_abi_export("pcc_os_pwrite_entry")
 def _os_pwrite_entry(captures, args):
-    """Write immutable bytes; mutable/view exports remain an explicit gap.
-
-    The one collector never relocates the payload, but that does not implement
-    CPython's exported-buffer resize prohibition during offset.__index__.
-    Reject those buffer forms before that callback rather than silently
-    applying snapshot semantics to a different observable contract.
-    """
     if py_tuple_len(args) != 3:
         return _td_error(3, cstr("os.pwrite expects three positional arguments"))
     if load_i8(target_sys_platform(), 0) == 119:
@@ -1553,42 +1552,30 @@ def _os_pwrite_entry(captures, args):
     while index <= _OS_POSITIONAL_OFFSET and not py_err_occurred():
         _td_hold(slots, index, py_tuple_get(args, index))
         index = index + 1
+    # The export keeps a bytearray from being resized while offset.__index__
+    # runs and while the call reads its memory.
+    view = stack_alloc(80)
+    memset(view, 0, 80)
+    exported: int = 0
     descriptor: int = 0
     offset: int = 0
     if not py_err_occurred():
         descriptor = _file_c_int_argument(slots, _OS_POSITIONAL_DESCRIPTOR)
     if not py_err_occurred():
-        buffer = load_ptr(slots, _OS_POSITIONAL_BUFFER * C_POINTER_SIZE)
-        tag: int = -1
-        if not ptr_is_null(buffer) and not is_tagged_int(buffer):
-            tag = load_i32(buffer, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-        if tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
-            _td_error(11, cstr("native os.pwrite mutable buffers and memoryviews require owned buffer-export semantics"))
-        elif tag != PY_TYPE_BYTES:
-            _td_error(3, cstr("os.pwrite requires a bytes-like object"))
+        failed: int = PyObject_GetBuffer(
+            load_ptr(slots, _OS_POSITIONAL_BUFFER * C_POINTER_SIZE), view, 0)
+        if failed == 0:
+            exported = 1
     if not py_err_occurred():
         offset = py_index_i64_checked_slots(
             ptr_add(slots, _OS_POSITIONAL_OFFSET * C_POINTER_SIZE)
         )
     if not py_err_occurred():
-        # Exact bytes retain their identity with an independent owned result.
-        # Publish that owner before exposing its payload to a syscall.
-        _td_hold(slots, _OS_POSITIONAL_SNAPSHOT, py_bytes_from_obj(
-            load_ptr(slots, _OS_POSITIONAL_BUFFER * C_POINTER_SIZE)
-        ))
-    if not py_err_occurred():
-        snapshot = load_ptr(slots, _OS_POSITIONAL_SNAPSHOT * C_POINTER_SIZE)
-        length: int = load_i64(snapshot, PYBYTESOBJECT_BYTE_LEN_OFFSET)
-        status: int = pcc_platform_pwrite(
-            descriptor, ptr_add(snapshot, PYBYTESOBJECT_DATA_OFFSET), length, offset
-        )
+        status: int = pcc_platform_pwrite(descriptor, load_ptr(view, 0), load_i64(view, 16), offset)
         while status == -4 and not py_err_occurred():
             pcc_thread_safepoint()
             if not py_err_occurred():
-                snapshot = load_ptr(slots, _OS_POSITIONAL_SNAPSHOT * C_POINTER_SIZE)
-                status = pcc_platform_pwrite(
-                    descriptor, ptr_add(snapshot, PYBYTESOBJECT_DATA_OFFSET), length, offset
-                )
+                status = pcc_platform_pwrite(descriptor, load_ptr(view, 0), load_i64(view, 16), offset)
         if not py_err_occurred():
             if status < 0:
                 _td_os_error(status, _td_none())
@@ -1596,6 +1583,8 @@ def _os_pwrite_entry(captures, args):
                 # A successful short write is observable to Python. The
                 # caller decides whether and how to complete the remainder.
                 _td_hold(slots, _TD_OUTPUT, py_int_from_i64(status))
+    if exported != 0:
+        PyBuffer_Release(view)
     return _nt_finish(slots)
 
 

@@ -5,16 +5,12 @@
 """
 from __future__ import annotations
 
-import operator
-import os as _os
 import sys
 
+import _posixcall as _k
 from pcc.extern import c_int, c_rawptr, extern
 from pcc.stdlib import _structseq
 from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i64
-
-if sys.platform == "win32":
-    raise ImportError("No module named 'resource'")
 
 _getrusage = extern("getrusage", (c_int, c_rawptr), c_int)
 _getrlimit = extern("getrlimit", (c_int, c_rawptr), c_int)
@@ -153,10 +149,18 @@ class struct_rusage(tuple):
 
 
 def _c_int(value):
-    number = operator.index(value)
-    if number < -2147483648 or number > 2147483647:
-        raise OverflowError("Python int too large to convert to C int")
-    return number
+    return _k.int_argument(value)
+
+
+def _usage_result(usage):
+    values = []
+    for index in range(2):
+        start = index * 16
+        # tv_usec is 32 bits wide on Darwin and below 2**31 on Linux.
+        values.append(load_i64(usage, start) + load_i32(usage, start + 8) * 0.000001)
+    for index in range(14):
+        values.append(load_i64(usage, 32 + index * 8))
+    return struct_rusage(values)
 
 
 def getrusage(who, /):
@@ -168,15 +172,8 @@ def getrusage(who, /):
         number = _errno_get()
         if number == _EINVAL:
             raise ValueError("invalid who parameter")
-        raise OSError(number, _os.strerror(number))
-    values = []
-    for index in range(2):
-        start = index * 16
-        # tv_usec is 32 bits wide on Darwin and below 2**31 on Linux.
-        values.append(load_i64(usage, start) + load_i32(usage, start + 8) * 0.000001)
-    for index in range(14):
-        values.append(load_i64(usage, 32 + index * 8))
-    return struct_rusage(values)
+        _k.fail(-number)
+    return _usage_result(usage)
 
 
 def _limit_kind(value):
@@ -192,7 +189,7 @@ def getrlimit(resource, /):
     limits = stack_alloc(16)
     if _getrlimit(kind, limits) != 0:
         number = _errno_get()
-        raise OSError(number, _os.strerror(number))
+        _k.fail(-number)
     return _from_rlim(load_i64(limits, 0)), _from_rlim(load_i64(limits, 8))
 
 
@@ -204,7 +201,7 @@ def _from_rlim(value):
 
 
 def _to_rlim(value):
-    number = operator.index(value)
+    number = _k.index(value)
     if number < 0:
         # Linux's RLIM_INFINITY is all ones, which older code spells -1.
         if number == -1 and RLIM_INFINITY == 18446744073709551615:
@@ -234,7 +231,7 @@ def setrlimit(resource, limits, /):
             raise ValueError("current limit exceeds maximum limit")
         if number == _EPERM:
             raise ValueError("not allowed to raise maximum limit")
-        raise OSError(number, _os.strerror(number))
+        _k.fail(-number)
 
 
 def getpagesize():

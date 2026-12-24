@@ -972,6 +972,23 @@ def _closed_world_boxed_int_functions(native_exports, module_name: str):
     return out
 
 
+def _closed_world_object_globals(native_exports, module_name: str):
+    """The globals of a module that its importers read as objects.
+
+    The export table is made before type inference and can miss a scalar that
+    inference finds (``N = 1 if posix else 2``). The defining module has to
+    store what the others load.
+    """
+    out = {}
+    for export_name, info in native_exports.get(module_name, {}).items():
+        if not isinstance(info, dict) or info.get("kind") != "module_global":
+            continue
+        value_ty = info.get("value_ty")
+        if info.get("owning_module", module_name) == module_name and value_ty and value_ty[0] == "dyn":
+            out[export_name] = True
+    return out
+
+
 def _write_reexport_edges_wire(path: str, edges, module_dependencies=(),
                                scalar_global_writes=None) -> None:
     payload = {

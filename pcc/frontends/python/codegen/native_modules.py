@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import module_bound_names
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 import os
@@ -1850,7 +1851,10 @@ class NativeModuleAliasMixin:
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
+                own_names = module_bound_names(self.ast_module.body)
                 for export_name, export_info in _native_star_export_items(exports):
+                    if export_info.get("kind") == "function" and export_name not in own_names:
+                        self._star_function_names.add(export_name)
                     self._bind_native_cross_module_export(
                         local_name=export_name,
                         src_module=src_module,

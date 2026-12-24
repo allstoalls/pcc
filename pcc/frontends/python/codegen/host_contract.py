@@ -203,6 +203,8 @@ L1_CODEGEN_HOST_ATTRS = (
     "_native_function_object_exports",
     "_own_class_descendant_facts",
     "_native_boxed_int_functions",
+    "_own_object_globals",
+    "_star_function_names",
     "_native_module_object_aliases",
     "_never_gc_object_values",
     "_owned_local_flag_allocas",

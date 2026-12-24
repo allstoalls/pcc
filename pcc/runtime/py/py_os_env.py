@@ -1,13 +1,13 @@
 """Owned environment-variable helpers (getenv / putenv / unsetenv).
 
-Getenv and the environ mapping require string keys. The legacy putenv and
-unsetenv helpers coerce non-string operands through py_obj_str(). Path
-helpers live in py_os_path.py.
+Getenv and the environ mapping require string keys. The putenv and unsetenv
+helpers coerce non-string operands through py_obj_str(); ``posix`` checks its
+arguments before it calls them. Path helpers live in py_os_path.py.
 """
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_INT, PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import PY_TYPE_INT, PY_TYPE_STR, PYSTROBJECT_BYTE_LEN_OFFSET
 
 from pcc.extern import extern, c_abi_export, c_ptr, c_int64, c_void
 from pcc.unsafe import (
@@ -16,10 +16,13 @@ from pcc.unsafe import (
     global_load_ptr,
     is_tagged_int,
     load_i32,
+    load_i64,
     load_i8,
     null,
     ptr_add,
     ptr_is_null,
+    stack_alloc,
+    store_i8,
     strlen,
 )
 
@@ -45,6 +48,8 @@ py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_os_raise_errno = extern("py_os_raise_errno", (c_int64,), c_void)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 
 
 # PY_TYPE_STR (=4) is inlined at every use site because pcc-Python
@@ -75,8 +80,7 @@ def py_os_getenv(key, default_value):
     # result transfers one independent owner, including an aliased default.
     # Like os.environ.get, os.getenv requires a str key and only suppresses
     # missing-key errors; it must not invoke an arbitrary key's __str__.
-    if ptr_is_null(key) or _type_of(key) != PY_TYPE_STR:
-        py_raise_owned(py_exc_new(3, cstr("str expected")))
+    if _names_variable(key) == 0:
         return null()
     name = py_str_utf8(key)
     if ptr_is_null(name):
@@ -133,15 +137,10 @@ def py_os_environ_snapshot():
 
 @c_abi_export("py_os_environ_contains")
 def py_os_environ_contains(key) -> int:
-    if ptr_is_null(key) != 0:
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
-        return -1
-    if _type_of(key) != PY_TYPE_STR:  # PY_TYPE_STR
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
+    if _names_variable(key) == 0:
         return -1
     name = py_str_utf8(key)
-    if ptr_is_null(name) != 0:
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
+    if ptr_is_null(name):
         return -1
     if ptr_is_null(getenv(name)) != 0:
         return 0
@@ -187,17 +186,60 @@ def py_os_putenv(key, value):
     return global_load_ptr("py_None")
 
 
+def _names_variable(value) -> int:
+    """Whether a key or a value is a str; the TypeError otherwise."""
+    if not ptr_is_null(value) and _type_of(value) == PY_TYPE_STR:
+        return 1
+    message = stack_alloc(256)
+    prefix = cstr("str expected, not ")
+    length: int = 0
+    while load_i8(prefix, length) != 0:
+        store_i8(message, length, load_i8(prefix, length))
+        length = length + 1
+    name = py_obj_type_name(value)
+    if not ptr_is_null(name):
+        text = py_str_utf8(name)
+        index: int = 0
+        while index < 200 and load_i8(text, index) != 0:
+            store_i8(message, length, load_i8(text, index))
+            length = length + 1
+            index = index + 1
+        py_decref(name)
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
+    return 0
+
+
+def _storable(key, value) -> int:
+    """Whether setenv can store the two texts; the exception otherwise."""
+    raw = py_str_utf8(key)
+    length: int = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)
+    text = py_str_utf8(value)
+    size: int = load_i64(value, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if ptr_is_null(raw) or ptr_is_null(text):
+        return 0
+    if strlen(raw) != length or strlen(text) != size:
+        py_raise_owned(py_exc_new(2, cstr("embedded null byte")))  # PY_EXC_VALUEERROR
+        return 0
+    index: int = 0
+    while index < length:
+        if load_i8(raw, index) == 61:
+            py_raise_owned(py_exc_new(2, cstr("illegal environment variable name")))
+            return 0
+        index = index + 1
+    if length == 0:
+        py_os_raise_errno(22)  # EINVAL
+        return 0
+    return 1
+
+
 @c_abi_export("py_os_environ_getitem")
 def py_os_environ_getitem(key):
     # os.environ[key]: CPython mapping semantics — the key must be a
     # str (TypeError otherwise, like CPython's encodekey()) and a
     # missing variable raises KeyError carrying the key. py_os_getenv uses
     # the supplied default only for a missing key, retaining that owner.
-    if ptr_is_null(key) != 0:
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
-        return null()
-    if _type_of(key) != PY_TYPE_STR:  # PY_TYPE_STR
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
+    if _names_variable(key) == 0:
         return null()
     name = py_str_utf8(key)
     if ptr_is_null(name) != 0:
@@ -216,24 +258,14 @@ def py_os_environ_setitem(key, value):
     # os.environ[key] = value: CPython mapping semantics — both key
     # and value must be str (TypeError otherwise); the store is
     # visible to the process environment (setenv), matching CPython's
-    # putenv-backed __setitem__. py_os_putenv stays coercing/non-raising.
-    if ptr_is_null(key) != 0:
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
+    # putenv-backed __setitem__.
+    if _names_variable(key) == 0:
         return null()
-    if _type_of(key) != PY_TYPE_STR:  # PY_TYPE_STR
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
+    if _names_variable(value) == 0:
         return null()
-    if ptr_is_null(value) != 0:
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
+    if _storable(key, value) == 0:
         return null()
-    if _type_of(value) != PY_TYPE_STR:  # PY_TYPE_STR
-        py_raise_owned(py_exc_new(3, cstr("str expected")))  # PY_EXC_TYPEERROR
-        return null()
-    k_raw = py_str_utf8(key)
-    v_raw = py_str_utf8(value)
-    if ptr_is_null(k_raw) == 0:
-        if ptr_is_null(v_raw) == 0:
-            _set_variable(k_raw, v_raw)
+    _set_variable(py_str_utf8(key), py_str_utf8(value))
     return global_load_ptr("py_None")
 
 
