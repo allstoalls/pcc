@@ -593,6 +593,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_chrono_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[durations-points-and-clocks]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_chrono_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[floating-literals]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_casts_and_queries.py::test_owned_program[casts-to-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5493,6 +5507,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ratio_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[arithmetic-and-order]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_record_alignment.py::test_owned_addresses_member_offsets_and_array_stride",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6523,6 +6544,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_string_conversions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[numbers-views-and-errors]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_string_literal_operators.py::test_programs_run_natively_with_owned_compile_assemble_and_link[strings-views-and-seconds]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

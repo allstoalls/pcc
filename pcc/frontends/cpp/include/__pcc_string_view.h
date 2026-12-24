@@ -189,5 +189,16 @@ template<class CharT> struct hash<basic_string_view<CharT> > {
         return __pcc_text<CharT, char_traits<CharT> >::hashed(__s.data(), __s.size());
     }
 };
+
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+inline namespace literals {
+inline namespace string_view_literals {
+constexpr string_view operator""sv(const char *__s, size_t __n) noexcept { return string_view(__s, __n); }
+constexpr wstring_view operator""sv(const wchar_t *__s, size_t __n) noexcept { return wstring_view(__s, __n); }
+constexpr u16string_view operator""sv(const char16_t *__s, size_t __n) noexcept { return u16string_view(__s, __n); }
+constexpr u32string_view operator""sv(const char32_t *__s, size_t __n) noexcept { return u32string_view(__s, __n); }
+}
+}
+#endif
 }
 #endif

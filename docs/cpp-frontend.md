@@ -1234,9 +1234,19 @@ allocation. An argument can be a part of the string that a call changes.
 `std::basic_string_view` (`__pcc_string_view.h`) is complete apart from its
 stream operator. `<string>` also has `std::stoi` to `std::stold`, for wide strings too,
 `std::to_string` and `std::to_wstring`
-([tests](../tests/cpp/test_cpp_string_conversions.py)). Missing are the literals
-`""s` and `""sv`, deduction guides, `u8string`, custom allocators, and all of it for
+([tests](../tests/cpp/test_cpp_string_conversions.py)), and the literals `""s`
+and `""sv` exist ([tests](../tests/cpp/test_cpp_string_literal_operators.py)). Missing
+are deduction guides, `u8string`, custom allocators, and all of it for
 Windows, where class results are not implemented.
+
+`<ratio>` has the whole of [ratio]
+([tests](../tests/cpp/test_cpp_ratio_header.py)). `<chrono>` has the durations,
+`time_point`, the conversions with `floor`, `ceil`, `round` and `abs`, the literals and the
+three clocks of C++17, and the coarse durations and `sys_time` of C++20
+([tests](../tests/cpp/test_cpp_chrono_header.py)). `steady_clock` does not count
+the time that a Mac sleeps. A `constexpr` object of these classes is not
+implemented. Calendars, time zones, formatting, stream output and the other clocks of C++20 are
+missing. `<ctime>` also declares the POSIX functions of its C library.
 
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
