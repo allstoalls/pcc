@@ -4255,10 +4255,8 @@ def _py_lock_enter_entry(captures, args):
         rc = py_threading_rlock_acquire(lock)
     else:
         rc = py_threading_lock_acquire(lock)
-    if rc != 0:
-        py_decref(lock)
-        return _py_sync_rc_bool(-1)
-    return lock
+    py_decref(lock)
+    return _py_sync_rc_bool(-1 if rc != 0 else 0)
 
 
 def _py_lock_exit_entry(captures, args):
@@ -4321,9 +4319,7 @@ def _py_sync_invoke(o, op: int):
         if op == _SYNC_ACQUIRE:
             return _py_sync_rc_bool(py_threading_semaphore_acquire(o))
         if op == _SYNC_ENTER:
-            if ptr_is_null(_py_sync_rc_bool(py_threading_semaphore_acquire(o))):
-                return null()
-            return o
+            return _py_sync_rc_bool(py_threading_semaphore_acquire(o))
         if py_threading_semaphore_release(o) != 0:
             return _py_sync_rc_bool(-1)
         return none
@@ -4340,9 +4336,7 @@ def _py_sync_invoke(o, op: int):
             return global_load_ptr("py_False")
         return _py_sync_rc_bool(py_threading_event_wait(o))
     if op == _SYNC_ENTER:
-        if ptr_is_null(_py_sync_rc_bool(py_threading_condition_acquire(o))):
-            return null()
-        return o
+        return _py_sync_rc_bool(py_threading_condition_acquire(o))
     if op == _SYNC_WAIT:
         return _py_sync_rc_bool(py_threading_condition_wait(o))
     if op == _SYNC_LOCKED:
@@ -4368,10 +4362,7 @@ def _py_sync_call_captured(captures, op: int):
     if ptr_is_null(o):
         return null()
     result = _py_sync_invoke(o, op)
-    # tuple_get owns its result; __enter__ transfers that reference, other
-    # methods consume it. Do not leak a receiver for every dynamic call.
-    if ptr_eq(result, o) == 0:
-        py_decref(o)
+    py_decref(o)
     return result
 
 
