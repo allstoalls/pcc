@@ -9,6 +9,7 @@ from pcc.unsafe import (
     free,
     load_i32,
     logical_shift_left_i64,
+    logical_shift_right_i64,
     null,
     ptr_is_null,
     store_i32,
@@ -64,13 +65,13 @@ def _shl_digits_and_bits(a, ndigits_shift: int, bit_shift: int):
     if ptr_is_null(r):
         return r
     carry: int = 0
-    i: int = 0
-    factor: int = logical_shift_left_i64(1, bit_shift)
-    while i < src_len:
-        cur: int = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4) * factor + carry
-        _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + (i + ndigits_shift) * 4, cur & 4294967295)
+    offset: int = PYINTOBJECT_DIGITS_OFFSET
+    end: int = PYINTOBJECT_DIGITS_OFFSET + src_len * 4
+    while offset < end:
+        cur: int = logical_shift_left_i64(load_i32(a, offset) & 4294967295, bit_shift) | carry
+        store_i32(r, offset + ndigits_shift * 4, cur)
         carry = cur >> 32
-        i = i + 1
+        offset = offset + 4
     _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + (src_len + ndigits_shift) * 4, carry)
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, load_i32(a, PYINTOBJECT_SIGN_OFFSET))
     _normalize(r)
@@ -126,20 +127,15 @@ def py_bigint_shr(a, bits: int):
     if ptr_is_null(mag):
         return mag
 
+    # From the top down, so that each limb is loaded once.
+    high: int = 0
+    offset: int = PYINTOBJECT_DIGITS_OFFSET + (new_len - 1) * 4
+    while offset >= PYINTOBJECT_DIGITS_OFFSET:
+        cur: int = logical_shift_left_i64(high, 32) | (load_i32(a, offset + nd * 4) & 4294967295)
+        store_i32(mag, offset, logical_shift_right_i64(cur, nb) & 4294967295)
+        high = cur & 4294967295
+        offset = offset - 4
     i: int = 0
-    while i < new_len:
-        low: int = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + (i + nd) * 4)
-        high: int = 0
-        if i + nd + 1 < src_len:
-            high = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + (i + nd + 1) * 4)
-        cur: int = low
-        if nb != 0:
-            cur = (
-                (low >> nb)
-                | (high * logical_shift_left_i64(1, 32 - nb))
-            )
-        _store_u32(mag, PYINTOBJECT_DIGITS_OFFSET + i * 4, cur & 4294967295)
-        i = i + 1
     store_i32(mag, PYINTOBJECT_SIGN_OFFSET, 1)
     _normalize(mag)
 

@@ -25,6 +25,7 @@ export the answer is "not found", not "try everyone else".
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -137,7 +138,7 @@ def test_both_same_named_classes_keep_their_own_behaviour(tmp_path):
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(consumer)],
+        [sys.executable, str(consumer)],
         text=True,
         capture_output=True,
         timeout=180,
@@ -190,7 +191,7 @@ def test_string_valued_enum_members_expose_value(tmp_path):
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout
     assert run.stdout.splitlines() == ["error", "error", "INFO"]

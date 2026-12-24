@@ -1,5 +1,4 @@
 """A native child must publish bytes before exit on both independent pipes."""
-from pathlib import Path
 import subprocess
 import sys
 
@@ -40,33 +39,9 @@ main()
 """
 
 
-@pytest.mark.parametrize("triple", [
-    "arm64-apple-darwin", "aarch64-unknown-linux-gnu",
-    "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
-])
-def test_live_pipe_abi_only_reaches_darwin(tmp_path, triple):
-    from pcc.frontends.python.pipeline import compile_python
-
-    # The recursive stdlib closure includes this lazy import on every target.
-    source = Path(__file__).resolve().parents[2] / "pcc/stdlib/_darwin_popen.py"
-    output = tmp_path / "child.ll"
-    compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
-                   ir_scaffold_mode="on", target_triple=triple)
-    ir = output.read_text(encoding="utf-8")
-    assert f'target triple = "{triple}"' in ir
-    if triple == "arm64-apple-darwin":
-        for symbol in ("@pipe(", "@posix_spawn(", "@posix_spawn_file_actions_addchdir_np(",
-                       "@posix_spawnattr_setflags("):
-            assert any("call " in line and symbol in line for line in ir.splitlines())
-    else:
-        assert "@posix_spawn" not in ir
-        assert "@pipe(" not in ir
-
-
 @pytest.mark.integration
-# Darwin posix_spawn file actions.
-@pytest.mark.pcc_gate(platforms=("darwin",))
-def test_darwin_child_streams(tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler):
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))
+def test_child_streams(tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler):
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     source = tmp_path / "child_streams.py"
     source.write_text(SOURCE)

@@ -509,6 +509,66 @@ def _build(cls, record):
                             + "\n  " + repr(expected))
 
 
+class _MemberProperty:
+    """A property of the members whose name a member can have too: the class
+    answers with the member, or without one refuses the attribute."""
+
+    member = None
+
+    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
+        self.fget = fget
+        self.fset = fset
+        self.fdel = fdel
+        self.__doc__ = doc or fget.__doc__
+        self.overwrite_doc = doc is None
+        self.__isabstractmethod__ = getattr(fget, "__isabstractmethod__", False)
+
+    def __set_name__(self, ownerclass, name):
+        self.name = name
+        self.clsname = ownerclass.__name__
+
+    def __get__(self, instance, ownerclass=None):
+        if instance is None:
+            if self.member is not None:
+                return self.member
+            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name))
+        if self.fget is not None:
+            return self.fget(instance)
+        try:
+            return ownerclass._member_map_[self.name]
+        except KeyError:
+            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name)) from None
+
+    def __set__(self, instance, value):
+        if self.fset is not None:
+            return self.fset(instance, value)
+        raise AttributeError("<enum %r> cannot set attribute %r" % (self.clsname, self.name))
+
+    def __delete__(self, instance):
+        if self.fdel is not None:
+            return self.fdel(instance)
+        raise AttributeError("<enum %r> cannot delete attribute %r" % (self.clsname, self.name))
+
+    def getter(self, fget):
+        doc = fget.__doc__ if self.overwrite_doc else None
+        result = type(self)(fget, self.fset, self.fdel, doc or self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+    def setter(self, fset):
+        result = type(self)(self.fget, fset, self.fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+    def deleter(self, fdel):
+        result = type(self)(self.fget, self.fset, fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+
+_MemberProperty.__name__ = _MemberProperty.__qualname__ = "property"
+
+
 class EnumType(type):
     def __init__(cls, *arguments, **keywords):
         if "_member_map_" not in cls.__dict__:
@@ -570,6 +630,19 @@ class EnumType(type):
     @property
     def __members__(cls):
         return cls._member_map_.keys().mapping
+
+    @_MemberProperty
+    def __signature__(cls):
+        from inspect import Parameter, Signature
+        if cls._member_names_:
+            return Signature([Parameter('values', Parameter.VAR_POSITIONAL)])
+        return Signature([Parameter('new_class_name', Parameter.POSITIONAL_ONLY),
+                          Parameter('names', Parameter.POSITIONAL_OR_KEYWORD),
+                          Parameter('module', Parameter.KEYWORD_ONLY, default=None),
+                          Parameter('qualname', Parameter.KEYWORD_ONLY, default=None),
+                          Parameter('type', Parameter.KEYWORD_ONLY, default=None),
+                          Parameter('start', Parameter.KEYWORD_ONLY, default=1),
+                          Parameter('boundary', Parameter.KEYWORD_ONLY, default=None)])
 
     def _convert_(cls, name, module, filter, source=None, *, boundary=None, as_global=False):
         """
@@ -1325,66 +1398,6 @@ def global_enum(cls, update_str=False):
 
 
 # The names below hide builtins from the rest of the module, so they are last.
-
-class _MemberProperty:
-    """A property of the members whose name a member can have too: the class
-    answers with the member, or without one refuses the attribute."""
-
-    member = None
-
-    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
-        self.fget = fget
-        self.fset = fset
-        self.fdel = fdel
-        self.__doc__ = doc or fget.__doc__
-        self.overwrite_doc = doc is None
-        self.__isabstractmethod__ = getattr(fget, "__isabstractmethod__", False)
-
-    def __set_name__(self, ownerclass, name):
-        self.name = name
-        self.clsname = ownerclass.__name__
-
-    def __get__(self, instance, ownerclass=None):
-        if instance is None:
-            if self.member is not None:
-                return self.member
-            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name))
-        if self.fget is not None:
-            return self.fget(instance)
-        try:
-            return ownerclass._member_map_[self.name]
-        except KeyError:
-            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name)) from None
-
-    def __set__(self, instance, value):
-        if self.fset is not None:
-            return self.fset(instance, value)
-        raise AttributeError("<enum %r> cannot set attribute %r" % (self.clsname, self.name))
-
-    def __delete__(self, instance):
-        if self.fdel is not None:
-            return self.fdel(instance)
-        raise AttributeError("<enum %r> cannot delete attribute %r" % (self.clsname, self.name))
-
-    def getter(self, fget):
-        doc = fget.__doc__ if self.overwrite_doc else None
-        result = type(self)(fget, self.fset, self.fdel, doc or self.__doc__)
-        result.overwrite_doc = self.overwrite_doc
-        return result
-
-    def setter(self, fset):
-        result = type(self)(self.fget, fset, self.fdel, self.__doc__)
-        result.overwrite_doc = self.overwrite_doc
-        return result
-
-    def deleter(self, fdel):
-        result = type(self)(self.fget, self.fset, fdel, self.__doc__)
-        result.overwrite_doc = self.overwrite_doc
-        return result
-
-
-_MemberProperty.__name__ = _MemberProperty.__qualname__ = "property"
-
 
 def _bin(num, max_bits=None):
     """

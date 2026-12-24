@@ -911,37 +911,6 @@ class NativeOsLoweringMixin:
             expr.ty,
         )
 
-    def _pathlib_ctor_arg_for_suffix_attr(self, expr: Attr) -> Optional[Expr]:
-        if expr.name != "suffix":
-            return None
-        ctor = expr.obj
-        if not isinstance(ctor, Call) or ctor.kwargs or len(ctor.args) != 1:
-            return None
-        value_kind = self._native_builtin_value_kind_for_expr(ctor.func)
-        if value_kind not in ("pathlib.Path", "pathlib.PurePath"):
-            return None
-        path_arg = ctor.args[0]
-        if not self._native_os_path_arg_can_stay_native(path_arg):
-            return None
-        return path_arg
-
-    def _emit_native_pathlib_suffix_attr(self, expr: Attr) -> Optional[ir.Value]:
-        path_arg = self._pathlib_ctor_arg_for_suffix_attr(expr)
-        if path_arg is None:
-            return None
-        split = self.builder.call(
-            self.runtime["py_os_path_splitext"],
-            [self._emit_os_path_arg_object(path_arg)],
-            name=self._fresh("pathlib.suffix.splitext"),
-        )
-        suffix = self.builder.call(
-            self.runtime["py_tuple_get"],
-            [split, ir.Constant(_I64, 1)],
-            name=self._fresh("pathlib.suffix"),
-        )
-        self._gc_release(split)
-        return suffix
-
     def _emit_native_os_path_call(self, expr: Call) -> Optional[ir.Value]:
         attr = expr.func
         assert isinstance(attr, Attr)

@@ -15,9 +15,9 @@ def test_template_provider_in_both_import_modes(tmp_path, recursive):
     paths, names = _prepare_multi_source_compile_closure(
         [str(source)], ["reader"], recursive_stdlib=recursive, ir_scaffold_mode="on",
     )
-    for name in ("string", "contextlib"):
+    for name, file in (("string", os.path.join("string", "__init__.py")), ("contextlib", "contextlib.py")):
         assert names.count(name) == 1
-        assert paths[names.index(name)].endswith(os.path.join("stdlib", name + ".py"))
+        assert paths[names.index(name)].endswith(os.path.join("stdlib", file))
 
 
 def test_template_and_closing_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):

@@ -12,6 +12,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import FuncDef, Module, Type
 from pcc.frontends.python.codegen.class_gen import ClassLowering
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
+from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime
@@ -28,6 +29,7 @@ class Layer1InitMixin:
         self._ast_body = module.body
         # Builtins' names a module binding hides (module_global_shadows_builtin).
         self._module_bound_builtin_names: frozenset = module_bound_builtin_names(module)
+        self._recursion_counted_names = recursion_counted_names(module)
         self._try_err_block = None
         self._cpy_operand_cleanup_block = None
         self._finally_stack = []
@@ -130,8 +132,10 @@ class Layer1InitMixin:
         # call named before their class statement was lowered.
         self._native_adapter_bodies: dict[str, ir.Function] = {}
         self._declared_method_adapters: dict[str, tuple] = {}
-        # Set while the live arm of a checked method call is lowered.
+        # Set while the live arm of a checked call is lowered.
         self._live_method_dispatch = False
+        # The ``cls(...)`` call lowered where ``cls`` is the lexical class.
+        self._exact_class_call = None
         self._manual_pointer_abi_functions: set[str] = set()
         self._function_definition_ordinals: dict[str, int] = {}
         self._duplicate_module_function_names: set[str] = set()
@@ -346,10 +350,10 @@ class Layer1InitMixin:
         # id(value) -> (module-level source global, value): lets cleanup sites
         # re-derive a global-backed value that their block does not dominate.
         self._global_backed_values: dict = {}
-        self._sibling_module_inits: tuple[str, ...] = ()
+        self._sibling_module_inits: object = ()
         # A multi-module program's closure; empty where one module compiles
         # alone (native_modules._native_export_module_in_program).
-        self._program_module_names: set = set()
+        self._program_module_names: object = set()
         self._native_module_exports: Optional[dict] = _default_native_module_exports(
             module.name
         )
@@ -429,6 +433,11 @@ class Layer1InitMixin:
         self._typed_int_abi_call_arg_safety: list[tuple[str, list[bool]]] = []
         self._bounded_int_abi_function_names: list[str] = []
         self._hoisted_capture_params = {}
+        # (class or "", function, line, column) -> captured names that are cells
+        self._hoisted_capture_cells = {}
+        # Code descriptors made for the body of an async generator whose own
+        # definition has not been compiled yet.
+        self._async_body_descriptors = {}
         self._hoisted_class_capture_params = {}
         # Function-local class methods: (class, method, line, col) ->
         # (capture parameter names, enclosing source names).

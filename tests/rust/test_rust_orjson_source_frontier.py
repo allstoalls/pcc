@@ -306,3 +306,167 @@ def test_driver_has_no_external_certification_compiler_or_extension_execution_ro
     assert "import orjson" not in source
     assert '"cargo"' not in source and '"rustc"' not in source
 
+
+
+@pytest.fixture
+def bounded_receipt(tmp_path):
+    """Model a complete diagnostic receipt; this fixture is NOT a compiler run."""
+    from scripts.ci_orjson_source_frontier import authenticated_package_sources, default_library_plan
+    from scripts.ci_orjson_c_object import require_dependency_object
+    from tests.rust.test_rust_orjson_c_dependency import _sample
+
+    report = initial_report()
+    lock, files = load_inputs()
+    report.update(terminal=True, inputs=lock["files"])
+    report["source_integrity"] = {
+        "status": "PASS", "scope": "identical before and after all attempted source stages",
+        "files": len(files), "bytes": sum(map(len, files.values())),
+    }
+    closure = authenticated_package_sources(files)
+    report["package_source_store"] = {
+        **closure.record(), "status": "PASS", "scope": "all consumed archives identical before/after source stages",
+    }
+    report["locked_library_unit_plan"] = {**default_library_plan(closure).record(), "status": "PASS"}
+    report["rust"]["build.rs"]["source_parse"] = {"status": "PASS"}
+    report["rust"]["build.rs"]["public_frontend_admission"] = {
+        "status": "UNSUPPORTED", "exception": "RustError", "diagnostic": "5:25: unsupported Rust type 'pyo3_build_config'",
+    }
+    diagnostic = "4:4: cfg_attr requires an actual source/options-bound CheckedRustSource configuration"
+    report["rust"]["src/lib.rs"]["source_parse"] = {
+        "status": "UNSUPPORTED", "exception": "RustError", "diagnostic": "src/lib.rs: " + diagnostic,
+    }
+    report["rust"]["src/lib.rs"]["public_frontend_admission"] = {
+        "status": "UNSUPPORTED", "exception": "RustError", "diagnostic": diagnostic,
+    }
+    c_files = {name: files[name] for name in (C_UNIT, "include/yyjson/yyjson.h")}
+    materialize_snapshot(tmp_path / "source", c_files)
+    report["materialized_c_inputs"] = {name: sha256(raw) for name, raw in c_files.items()}
+    text = b"int synthetic_test_only;"
+    (tmp_path / "yyjson.preprocessed.c").write_bytes(text)
+    raw = _sample()
+    (tmp_path / "yyjson.o").write_bytes(raw)
+    report["c_dependency"]["preprocess"] = {
+        "status": "PASS", "artifact": "yyjson.preprocessed.c", "output_sha256": sha256(text),
+    }
+    report["c_dependency"]["source_parse"] = {"status": "PASS"}
+    report["c_dependency"]["frontend_object"] = {
+        "status": "PASS", "artifact": "yyjson.o", "linked": False, "executed": False,
+        "owner": "host pcc0 public C evaluator, owned preprocessor/backend/direct object writer",
+        **require_dependency_object(raw),
+    }
+    return report, tmp_path
+
+
+def test_bounded_gate_accepts_only_current_named_rust_frontiers_and_original_c_witness(bounded_receipt):
+    from scripts.ci_orjson_source_frontier import require_bounded_source_frontier
+
+    report, directory = bounded_receipt
+    require_bounded_source_frontier(report, directory)
+    assert report["project_accepted"] is False
+    assert report["upstream_tests"]["status"] == "UNRUN"
+    assert report["rust"]["src/lib.rs"]["source_parse"]["status"] == "UNSUPPORTED"
+    # A real source parse advancing beyond the pinned diagnostic may graduate.
+    report["rust"]["src/lib.rs"]["source_parse"] = {"status": "PASS"}
+    require_bounded_source_frontier(report, directory)
+
+
+@pytest.mark.parametrize("case", (
+    "new_diagnostic", "failed_diagnostic", "original_build_parse_failed", "false_project_acceptance",
+    "false_runtime_claim", "false_c_execution", "false_rust_object", "false_graph_execution",
+    "missing_archive_verification", "missing_plan", "wrong_source_hash", "changed_original",
+    "wrong_preprocess_hash", "wrong_object_hash", "missing_object", "missing_object_file",
+    "missing_c_symbol", "incomplete_receipt",
+))
+def test_bounded_gate_rejects_new_diagnostics_bad_artifacts_or_false_acceptance(bounded_receipt, case):
+    from scripts.ci_orjson_source_frontier import require_bounded_source_frontier
+    from tests.rust.test_rust_orjson_c_dependency import _sample
+
+    report, directory = bounded_receipt
+    if case == "new_diagnostic":
+        report["rust"]["src/lib.rs"]["source_parse"]["diagnostic"] = "src/lib.rs: 4:4: unsupported new failure"
+    elif case == "failed_diagnostic":
+        report["rust"]["src/lib.rs"]["source_parse"]["status"] = "FAIL"
+    elif case == "original_build_parse_failed":
+        report["rust"]["build.rs"]["source_parse"] = {"status": "UNSUPPORTED", "exception": "RustError"}
+    elif case == "false_project_acceptance":
+        report["project_accepted"] = True
+    elif case == "false_runtime_claim":
+        report["pcc_native_import"]["status"] = "PASS"
+    elif case == "false_c_execution":
+        report["c_dependency"]["frontend_object"]["executed"] = True
+    elif case == "false_rust_object":
+        report["rust"]["build.rs"]["frontend_object"]["status"] = "PASS"
+    elif case == "false_graph_execution":
+        report["locked_library_unit_plan"]["units"][0]["status"] = "PASS"
+    elif case == "missing_archive_verification":
+        report["package_source_store"]["scope"] = "before source stages"
+    elif case == "missing_plan":
+        report["locked_library_unit_plan"]["status"] = "FAIL"
+    elif case == "wrong_source_hash":
+        report["materialized_c_inputs"][C_UNIT] = "0" * 64
+    elif case == "changed_original":
+        (directory / "source" / C_UNIT).write_bytes(b"tampered")
+    elif case == "wrong_preprocess_hash":
+        report["c_dependency"]["preprocess"]["output_sha256"] = "0" * 64
+    elif case == "wrong_object_hash":
+        report["c_dependency"]["frontend_object"]["artifact_sha256"] = "0" * 64
+    elif case == "missing_object":
+        report["c_dependency"]["frontend_object"]["status"] = "UNRUN"
+    elif case == "missing_object_file":
+        (directory / "yyjson.o").unlink()
+    elif case == "missing_c_symbol":
+        raw = _sample(missing=True)
+        (directory / "yyjson.o").write_bytes(raw)
+        report["c_dependency"]["frontend_object"].update(artifact_sha256=sha256(raw), artifact_bytes=len(raw))
+    elif case == "incomplete_receipt":
+        report["terminal"] = False
+    with pytest.raises((ValueError, OSError)):
+        require_bounded_source_frontier(report, directory)
+
+
+@pytest.mark.parametrize("bounded,guard_status,worker_exit,accept,expected,checked", [
+    (False, "COMPLETE", 0, True, 1, False),  # unchanged strict-project default
+    (False, "COMPLETE", 1, True, 1, False),
+    (True, "COMPLETE", 0, True, 0, True),
+    (True, "COMPLETE", 1, True, 1, True),
+    (True, "COMPLETE", 0, False, 1, True),
+    (True, "TIMEOUT", 124, True, 2, False),
+    (True, "RESOURCE_LIMIT", 137, True, 2, False),
+])
+def test_shared_guard_keeps_strict_projects_red_and_bounded_jobs_fail_closed(
+        tmp_path, monkeypatch, bounded, guard_status, worker_exit, accept, expected, checked):
+    """Unit-test parent decisions with stub guard receipts, never run a compiler."""
+    from types import SimpleNamespace
+    from scripts import ci_source_frontier_support as support
+    from scripts import ci_validation_run
+
+    output = tmp_path / "output"
+    monkeypatch.setenv("CI", "true")  # simulated parent environment, subprocess stub below
+    monkeypatch.setattr(support.shutil, "disk_usage", lambda _: SimpleNamespace(free=2 * RSS_BYTES))
+    monkeypatch.setattr(ci_validation_run, "guarded_command", lambda guard, command: command)
+    def fake_guard(*args, **kwargs):
+        support.save(output / "frontier.json", {"terminal": True})
+        support.save(output / "guard/result.json", {
+            "status": guard_status, "timeout_s": 90, "max_tree_rss_bytes": RSS_BYTES,
+            "returncode": worker_exit, "peak_tree_rss_bytes": 1024,
+        })
+        return SimpleNamespace(returncode=worker_exit)
+
+    calls = []
+    def witness(report, directory):
+        assert report["terminal"] is True and directory == output
+        calls.append(directory)
+        if not accept:
+            raise ValueError("independent parent witness verification failed")
+
+    monkeypatch.setattr(support.subprocess, "run", fake_guard)
+    options = {"bounded_acceptance": witness} if bounded else {}
+    code = support.run_ci(tmp_path, tmp_path / "fixture", tmp_path / "script.py",
+                          dict, lambda _: pytest.fail("real worker ran"),
+                          ["--output", str(output)], **options)
+    assert code == expected and bool(calls) is checked
+    report = json.loads((output / "frontier.json").read_text())
+    if code == 0:
+        assert report["bounded_source_frontier"]["parent_verified"] is True
+    elif guard_status != "COMPLETE":
+        assert report["runner"]["status"] == "FAIL"

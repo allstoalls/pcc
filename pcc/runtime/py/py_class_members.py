@@ -61,7 +61,6 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
-    PY_TYPE_FROZENSET,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -1701,7 +1700,7 @@ def py_obj_sizeof(o) -> int:
         return PYLISTOBJECT_SIZE + load_i64(o, PYLISTOBJECT_CAPACITY_OFFSET) * C_POINTER_SIZE
     if tag == PY_TYPE_TUPLE:
         return PYTUPLEOBJECT_SIZE + load_i64(o, PYTUPLEOBJECT_LEN_OFFSET) * C_POINTER_SIZE
-    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET or tag == PY_TYPE_FROZENSET:
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
         # An index word and an entry for each place of the table.
         return PYDICTOBJECT_SIZE + load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) * (DICTENTRY_SIZE + 8)
     size: int = PYINSTANCEOBJECT_SIZE
@@ -2227,7 +2226,7 @@ def _builtin_namespace_names(index: int):
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     if index == 12:
         return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
-    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
+    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __hash__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
 
 
 @c_abi_export("pcc_class_builtin_namespace_slot")
@@ -2327,7 +2326,30 @@ def py_member_owner_class(function):
             py_decref(held)
         index = index + 1
     py_decref(key)
+    if ptr_is_null(owner) != 0 and _type_method_name(text) != 0:
+        return global_load_ptr("pcc_type_cls_type")
     return owner
+
+
+@c_abi_export("pcc_class_owns_function")
+def pcc_class_owns_function(cls, function) -> int:
+    """Whether the namespace of builtin class ``cls`` has ``function`` under
+    its own name."""
+    attrs = null()
+    if ptr_is_null(cls) == 0:
+        attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    text = load_ptr(function, 72)
+    key = py_str_new(text, strlen(text))
+    if ptr_is_null(key) != 0:
+        return 0
+    held = py_dict_get(attrs, key)
+    same: int = ptr_eq(held, function)
+    if ptr_is_null(held) == 0:
+        py_decref(held)
+    py_decref(key)
+    return same
 
 
 def _namespace_class(index: int):
@@ -3313,6 +3335,9 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("__iter__"), py_func_new_bound(_dict_iter_entry, captures, cstr("__iter__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__reversed__"), py_func_new_bound(_dict_reversed_entry, captures, cstr("__reversed__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_dict_repr_entry, captures, cstr("__repr__"), null()), 0)
+            unhashable = global_load_ptr("py_None")
+            py_incref(unhashable)
+            status = status | _object_namespace_add(namespace, cstr("__hash__"), unhashable, 0)
             status = status | _object_namespace_add(namespace, cstr("__eq__"), py_func_new_bound(_dict_eq_entry, captures, cstr("__eq__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__ne__"), py_func_new_bound(_dict_ne_entry, captures, cstr("__ne__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__lt__"), py_func_new_bound(_dict_lt_entry, captures, cstr("__lt__"), null()), 0)
@@ -4402,7 +4427,11 @@ def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         start = py_obj_getattr_default(receiver, cstr("__self_class__"))
         this = py_obj_getattr_default(receiver, cstr("__thisclass__"))
         obj = py_obj_getattr_default(receiver, cstr("__self__"))
-        result = py_super_getattr(start, this, obj, text)
+        if ptr_eq(start, global_load_ptr("py_None")) != 0:
+            # super(type), which is bound to no object.
+            _super_raise_missing(text)
+        else:
+            result = py_super_getattr(start, this, obj, text)
         py_decref(start)
         py_decref(this)
         py_decref(obj)
@@ -4411,9 +4440,56 @@ def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _super_object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # A call of the class through a variable: super.__new__(cls, type, obj).
+    count: int = py_tuple_len(args)
+    if count == 1:
+        py_raise_owned(py_exc_new(7, cstr("super(): no arguments")))
+        return null()
+    if count > 3:
+        py_raise_owned(py_exc_new(3, cstr("super() takes at most 2 arguments")))
+        return null()
+    from_cls = py_tuple_get(args, 1)
+    result = null()
+    if count == 3:
+        receiver = py_tuple_get(args, 2)
+        if ptr_eq(receiver, global_load_ptr("py_None")) != 0:
+            result = _super_unbound(from_cls)
+        else:
+            result = py_super_new(from_cls, receiver)
+        py_decref(receiver)
+    else:
+        result = _super_unbound(from_cls)
+    py_decref(from_cls)
+    return result
+
+
+def _super_unbound(from_cls):
+    """NEW ``super(from_cls)``, bound to no object."""
+    if not _ptr_is_class(from_cls):
+        return _super_raise_not_type(from_cls)
+    cls = py_builtin_type_for_tag(-3)
+    if ptr_is_null(cls) != 0:
+        return null()
+    made = py_instance_new(cls)
+    py_decref(cls)
+    if ptr_is_null(made) == 0:
+        none = global_load_ptr("py_None")
+        py_instance_setattr(made, cstr("__thisclass__"), from_cls)
+        py_instance_setattr(made, cstr("__self__"), none)
+        py_instance_setattr(made, cstr("__self_class__"), none)
+    return made
+
+
 @c_abi_export("py_super_type_init")
 def py_super_type_init(cls) -> None:
-    """Give the new ``super`` class its attribute lookup, before anyone sees it."""
+    """Give the new ``super`` class its attribute lookup and its constructor,
+    before anyone sees it."""
+    maker = py_func_new_bound(_super_object_new_entry, null(), cstr("__new__"), null())
+    if ptr_is_null(maker) == 0:
+        py_class_setattr_raw(cls, cstr("__new__"), maker)
+        py_class_add_method(cls, cstr("__new__"), maker)
+        py_decref(maker)
     entry = py_func_new_bound(
         _super_object_getattribute_entry, null(), cstr("__getattribute__"), null(),
     )

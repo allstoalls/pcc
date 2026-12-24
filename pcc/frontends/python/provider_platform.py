@@ -14,6 +14,7 @@ from typing import Optional
 _POSIX = ("darwin", "linux")
 
 _PROVIDER_PLATFORMS = {
+    "_dbm": ("darwin",),
     "_locale_darwin": ("darwin",),
     "_locale_linux": ("linux",),
     "_locale_windows": ("win32",),
@@ -26,8 +27,16 @@ _PROVIDER_PLATFORMS = {
     "_posix_system": _POSIX,
     "_posix_system_darwin": ("darwin",),
     "_posix_system_linux": ("linux",),
-    "_posixcall": _POSIX,
     "_posixsubprocess": _POSIX,
+    "_select_darwin": ("darwin",),
+    "_select_linux": ("linux",),
+    "_select_posix": _POSIX,
+    "_select_windows": ("win32",),
+    "_socket_darwin": ("darwin",),
+    "_socket_linux": ("linux",),
+    "_socket_windows": ("win32",),
+    "_subprocess_windows": ("win32",),
+    "_sys_windows": ("win32",),
     "_termios_darwin": ("darwin",),
     "_termios_linux": ("linux",),
     "_time_darwin": ("darwin",),
@@ -37,8 +46,10 @@ _PROVIDER_PLATFORMS = {
     "_time_windows": ("win32",),
     "_users_darwin": ("darwin",),
     "_users_linux": ("linux",),
+    "_uuid": ("darwin",),
     "fcntl": _POSIX,
     "grp": _POSIX,
+    "msvcrt": ("win32",),
     "nt": ("win32",),
     "posix": _POSIX,
     "pty": _POSIX,
@@ -47,6 +58,12 @@ _PROVIDER_PLATFORMS = {
     "syslog": _POSIX,
     "termios": _POSIX,
     "tty": _POSIX,
+}
+
+# Where a module comes from another file than its own name on one platform.
+# CPython's subprocess needs _winapi, which pcc does not have.
+_PLATFORM_SOURCES = {
+    ("subprocess", "win32"): "_subprocess_windows",
 }
 
 # The platform of the running compilation, or "" for the host. The worker
@@ -93,6 +110,12 @@ def provider_exists(module_name: str) -> bool:
     """Whether CPython has the module on the selected platform."""
     platforms = _PROVIDER_PLATFORMS.get(module_name)
     return platforms is None or provider_platform() in platforms
+
+
+def provider_file_name(module_name: str) -> str:
+    """The name of the stdlib file that holds the module on the selected
+    platform, as a dotted module name."""
+    return _PLATFORM_SOURCES.get((module_name, provider_platform()), module_name)
 
 
 def _platform_guard(code: str, imported: bool) -> Optional[bool]:

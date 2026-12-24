@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tests.python.gc_production_contract.native_abi_probe import run_native_abi_probe
 
 

@@ -228,6 +228,18 @@ def task_startup_prior_bytes(task) -> int:
         if inputs[5] != 1:
             raise WorkerMemoryError("module codegen prior needs exactly one module")
         working_bytes = 256 * mib + 256 * (source_bytes + ast_bytes) + 4 * export_bytes
+    elif model == "host-codegen-module-v2":
+        # The same worker on CPython, once it read only the rows of its
+        # exports file that its module needs. 67 modules of a macOS Stage1
+        # (936 modules, 59 MB exports), its largest among them: peaks 75-526
+        # MiB, 209 MB on average, where v1 reserved 780 MB for a small
+        # module and one or two workers ran under a 2.6 GB cap. The worst
+        # padded peak was 1.18 times this forecast. Replaying that build's
+        # codegen queue takes 946 s in place of 1757 s under that cap, and
+        # 550 s in place of 845 s with 4 GB for six workers.
+        if inputs[5] != 1:
+            raise WorkerMemoryError("module codegen prior needs exactly one module")
+        working_bytes = 160 * mib + 144 * (source_bytes + ast_bytes)
     elif model == "host-codegen-v1":
         if inputs[5] > 1:
             # Bounded host batches reserve the SUM of singleton forecasts.

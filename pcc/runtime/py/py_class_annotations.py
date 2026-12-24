@@ -1,8 +1,9 @@
-"""``__annotations__`` and ``__annotate__`` of a class (PEP 649).
+"""``__annotations__`` and ``__annotate__`` (PEP 649).
 
 A class statement keeps the function that evaluates its annotations under
 ``__annotate_func__``. The first read of ``C.__annotations__`` calls it and
 keeps the dictionary, as CPython does, under ``__annotations_cache__``.
+Modules and functions keep both under their own names.
 """
 
 __pcc_runtime_port__ = True
@@ -12,7 +13,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
 )
 
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr, global_load_ptr, is_tagged_int, load_i8, load_i32, null, ptr_add, ptr_eq,
     ptr_is_null, stack_alloc, store_i8, strlen,
@@ -25,6 +26,8 @@ py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_delattr = extern("py_class_delattr", (c_ptr, c_ptr), c_int64)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
+py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
@@ -37,6 +40,7 @@ py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
@@ -112,6 +116,136 @@ def py_class_annotate(cls):
     return value
 
 
+@c_abi_export("py_class_type_params")
+def py_class_type_params(cls):
+    """NEW ``cls.__type_params__``: the tuple the class itself has, or ()."""
+    value = _own(cls, cstr("__type_params__"))
+    if ptr_is_null(value) != 0 and py_err_occurred() == 0:
+        value = py_tuple_new(0)
+    return value
+
+
+def _evaluated(function):
+    """The NEW dict that the annotate function, or None, gives."""
+    if ptr_eq(function, global_load_ptr("py_None")) != 0:
+        return py_dict_new()
+    arguments = py_tuple_new(1)
+    if ptr_is_null(arguments) != 0:
+        return null()
+    one = py_int_from_i64(1)
+    py_tuple_set_item(arguments, 0, one)
+    py_decref(one)
+    value = py_obj_call(function, arguments, null())
+    py_decref(arguments)
+    if (ptr_is_null(value) == 0 and (is_tagged_int(value) != 0
+            or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT)):
+        _must_return_a_dict(value)
+        return null()
+    return value
+
+
+def _is_annotate(name) -> int:
+    """1 for ``__annotate__`` and 0 for ``__annotations__``."""
+    return 1 if load_i8(name, 9) == 101 else 0
+
+
+@c_abi_export("py_annotations_name")
+def py_annotations_name(name) -> int:
+    """Whether ``name`` is ``__annotations__`` or ``__annotate__``."""
+    return 1 if strcmp(name, cstr("__annotations__")) == 0 or strcmp(name, cstr("__annotate__")) == 0 else 0
+
+
+@c_abi_export("py_annotations_missing")
+def py_annotations_missing(namespace, name):
+    """The NEW value of ``name``, ``__annotations__`` or ``__annotate__``, of
+    a module or function whose ``namespace`` does not have it: the first read
+    of ``__annotations__`` calls ``__annotate__(1)`` and keeps the dict."""
+    none = global_load_ptr("py_None")
+    if _is_annotate(name) != 0:
+        if ptr_is_null(namespace) == 0:
+            _put(namespace, name, none)
+        py_incref(none)
+        return none
+    key = py_str_new(cstr("__annotate__"), 12)
+    if ptr_is_null(key) != 0 or ptr_is_null(namespace) != 0:
+        return null()
+    py_incref(namespace)
+    function = py_dict_get(namespace, key)
+    py_decref(key)
+    if ptr_is_null(function) != 0:
+        function = none
+        py_incref(function)
+    value = null()
+    if ptr_eq(function, global_load_ptr("py_NotImplemented")) != 0:
+        py_raise_owned(py_exc_new(11, cstr("the annotations of this module were not compiled: it names no reader of annotations")))
+    else:
+        value = _evaluated(function)
+    py_decref(function)
+    if ptr_is_null(value) == 0:
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(key) == 0:
+            py_dict_set(namespace, key, value)
+            py_decref(key)
+    py_decref(namespace)
+    if py_err_occurred() != 0 and ptr_is_null(value) == 0:
+        py_decref(value)
+        return null()
+    return value
+
+
+@c_abi_export("py_annotations_store")
+def py_annotations_store(namespace, name, value, function: int) -> int:
+    """Set ``name``, ``__annotations__`` or ``__annotate__``, in the
+    ``namespace`` of a module, or of a function if ``function`` is not 0;
+    NULL deletes it. Each drops what the other one kept, except that None is
+    no reason to forget the annotations. -1 with an exception."""
+    if ptr_is_null(namespace) != 0:
+        return -1
+    none = global_load_ptr("py_None")
+    absent: int = 1 if ptr_is_null(value) != 0 or ptr_eq(value, none) != 0 else 0
+    if _is_annotate(name) != 0:
+        if ptr_is_null(value) != 0:
+            py_raise_owned(py_exc_new(3, cstr("__annotate__ cannot be deleted") if function != 0
+                                      else cstr("cannot delete __annotate__ attribute")))
+            return -1
+        if absent == 0 and _is_callable(value) == 0:
+            py_raise_owned(py_exc_new(3, cstr("__annotate__ must be callable or None")))
+            return -1
+        _put(namespace, name, value)
+        if absent == 0:
+            _put(namespace, cstr("__annotations__"), null())
+    elif function != 0:
+        if absent == 0 and (is_tagged_int(value) != 0
+                or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT):
+            py_raise_owned(py_exc_new(3, cstr("__annotations__ must be set to a dict object")))
+            return -1
+        _put(namespace, name, null() if absent != 0 else value)
+        _put(namespace, cstr("__annotate__"), null())
+    else:
+        if ptr_is_null(value) != 0:
+            key = py_str_new(name, strlen(name))
+            held: int = 0 if ptr_is_null(key) != 0 else py_dict_contains(namespace, key)
+            py_decref(key)
+            if held == 0:
+                py_raise_owned(py_exc_new(6, name))
+                return -1
+        _put(namespace, name, value)
+        _put(namespace, cstr("__annotate__"), null())
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _put(namespace, name, value) -> None:
+    """Store ``value`` under ``name``, or remove the name for NULL."""
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return
+    if ptr_is_null(value) == 0:
+        py_dict_set(namespace, key, value)
+    elif py_dict_contains(namespace, key) != 0:
+        py_dict_del(namespace, key)
+    py_decref(key)
+
+
 @c_abi_export("py_class_annotations")
 def py_class_annotations(cls):
     """``cls.__annotations__``. NEW, or NULL with an exception."""
@@ -123,20 +257,7 @@ def py_class_annotations(cls):
     function = py_class_annotate(cls)
     if ptr_is_null(function) != 0:
         return null()
-    if ptr_eq(function, global_load_ptr("py_None")) != 0:
-        value = py_dict_new()
-    else:
-        arguments = py_tuple_new(1)
-        if ptr_is_null(arguments) == 0:
-            one = py_int_from_i64(1)
-            py_tuple_set_item(arguments, 0, one)
-            py_decref(one)
-            value = py_obj_call(function, arguments, null())
-            py_decref(arguments)
-        if (ptr_is_null(value) == 0 and (is_tagged_int(value) != 0
-                or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT)):
-            _must_return_a_dict(value)
-            value = null()
+    value = _evaluated(function)
     py_decref(function)
     if ptr_is_null(value) == 0:
         _keep(cls, cstr("__annotations_cache__"), value)

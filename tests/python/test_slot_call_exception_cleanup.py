@@ -77,6 +77,24 @@ class CleanupModel(CallObjectLoweringMixin):
             pcc_gc_note_relocation_read=self.weakref_resolve,
             py_tuple_new=self.weakref_tuple_new,
         )
+        if backend == 0:
+            # Unlike the batch model's general retaining store double, the
+            # actual counted store drops the outgoing field reference.
+            store_ns = dict(
+                load_i32=lambda name, offset: {
+                    "pcc_gc_config_initialized": 1,
+                    "pcc_gc_backend_selected": 0,
+                    "pcc_diagnostics_runtime_log_fast_state": 0,
+                }[name],
+                global_addr=lambda name: name,
+                ptr_is_null=lambda value: int(value == 0),
+                ptr_eq=lambda left, right: int(left == right),
+                pcc_gc_backend=lambda: 0,
+                load_ptr=self.weakrefs.load, store_ptr=self.weakrefs.store,
+                py_incref=self.weakrefs.incref, py_decref=self.weakrefs.decref,
+            )
+            load_functions(RUNTIME / "py_obj.py", {"pcc_gc_store_ptr"}, store_ns)
+            self.weakref_ns["pcc_gc_store_ptr"] = store_ns["pcc_gc_store_ptr"]
         self.swap_ns = dict(
             global_load_ptr=lambda name: (
                 self.pending if name == "py_tls_current_exc_storage" else self.tls_handle
@@ -176,7 +194,14 @@ class CleanupModel(CallObjectLoweringMixin):
 
     def weakref_tuple_new(self, size):
         args = self.weakrefs.tuple_new(size)
-        if self.move:
+        if self.weakrefs.backend == 0:
+            # Count-based invalidation forgets the callback attribute before
+            # creating its argument. A counted hold must keep the same
+            # callback alive; only a moving collector could relocate it.
+            assert self.weakrefs.load(self.live_weakref, 24) == 0
+            assert self.weakrefs.refcounts[0x8000] == 1
+            self.collect()
+        elif self.move:
             # Allocation invalidates the callback borrowed before tuple_new.
             # The production callback boundary must reload its owner's slot.
             self.weakrefs.store(self.live_weakref, 24, 0x8100)
@@ -196,6 +221,11 @@ class CleanupModel(CallObjectLoweringMixin):
             0x8000: self.weakref_callback,
             0x8100: self.weakref_callback,
         })
+        if self.weakrefs.backend == 0:
+            self.weakrefs.refcounts[0x8000] = 1  # Only the callback field owns it.
+            self.weakrefs.callbacks[0x8100] = lambda _wr: pytest.fail(
+                "counted callback was replaced instead of retained"
+            )
         if self.move and self.weakrefs.backend != 0:
             stale = target + 0x200000
             self.weakrefs.store(self.live_weakref, 16, stale)
@@ -222,6 +252,10 @@ class CleanupModel(CallObjectLoweringMixin):
         # GC0 must prepare and free a counted callback queue, whereas tracing
         # must actually take the old relocation-aware chain walk.
         if weakrefs.backend == 0:
+            assert weakrefs.load(self.live_weakref, 24) == 0
+            assert weakrefs.refcounts[0x8000] == 0
+            assert weakrefs.events.count(("retain", 0x8000)) == 1
+            assert weakrefs.events.count(("release", 0x8000)) == 2
             assert weakrefs.malloc_calls == 1
             assert self.weakref_relocation_reads == []
             assert weakrefs.events.count(("retain", self.live_weakref)) == 2
@@ -248,6 +282,9 @@ class CleanupModel(CallObjectLoweringMixin):
         assert wr == self.live_weakref
         assert self.pending == 0
         assert self.weakrefs.load(wr, 16) == 0
+        if self.weakrefs.backend == 0:
+            assert self.weakrefs.load(wr, 24) == 0
+            assert self.weakrefs.refcounts[0x8000] == 1
         # Only GC0 clears the whole target cut before invoking the callback.
         assert self.weakrefs.load(self.silent_weakref, 16) == (
             0 if self.weakrefs.backend == 0 else self.weakref_target
@@ -356,6 +393,8 @@ def test_real_cleanup_preserves_exception_and_retires_owners(owners, callback, m
                 assert failure.weakrefs.calls == []
                 assert failure.weakrefs.load(failure.live_weakref, 16) == failure.weakref_target
                 assert failure.weakrefs.load(failure.silent_weakref, 16) == failure.weakref_target
+                assert failure.weakrefs.load(failure.live_weakref, 24) == 0x8000
+                assert failure.weakrefs.refcounts[0x8000] == 1
                 assert failure.pending == 0
                 assert failure.roots[failure.saved] == failure.original
                 assert failure.registered[-1] == failure.saved

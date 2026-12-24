@@ -33,6 +33,10 @@ _digits_set_limit = extern("py_int_set_max_str_digits", (c_int64,), None)
 
 _NO_DEFAULT = object()
 
+# CPython's sys is C code: none of its functions counts toward the recursion
+# limit or has a frame.
+__pcc_recursion_counts__ = ()
+
 # Use the compiler's kernel-backed argv projection to construct real pcc
 # strings. Publishing this module must not expose raw extern ``char *`` values
 # as Python objects.
@@ -115,7 +119,7 @@ del _class, _name
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
 version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
-version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
 # A program has no interpreter options; these are the defaults.
 flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((
@@ -238,14 +242,14 @@ def intern(value, /) -> str:
 def _getframe(depth=0, /):
     """The frame ``depth`` activations below the caller."""
     # len(range()) reads depth as an index and a negative one as 0, as
-    # CPython does. One more activation is this function's own.
-    return _native_sys._getframe(len(range(depth)) + 1)
+    # CPython does.
+    return _native_sys._getframe(len(range(depth)))
 
 
 def _getframemodulename(depth=0):
     """The name of the module the frame ``depth`` runs in, or None."""
     try:
-        frame = _native_sys._getframe(len(range(depth)) + 1)
+        frame = _native_sys._getframe(len(range(depth)))
     except ValueError:
         return None
     return frame.f_globals.get("__name__")
@@ -348,6 +352,14 @@ def _report_unraisable(error, message, object):
             (type(failed), failed, failed.__traceback__, "Exception ignored in sys.unraisablehook", hook)))
 
 
+def breakpointhook(*args, **kws):
+    """The builtin that starts a debugger calls this function."""
+    import _pcc_breakpoint
+
+    return _pcc_breakpoint.call(args, kws)
+
+
+__breakpointhook__ = breakpointhook
 __displayhook__ = displayhook
 __excepthook__ = excepthook
 __unraisablehook__ = unraisablehook
@@ -465,4 +477,7 @@ def __getattr__(name):
             return getattr(_sys_tools, name)
     except ImportError:
         pass
+    if name == "getwindowsversion" and platform == "win32":
+        import _sys_windows
+        return _sys_windows.getwindowsversion
     raise AttributeError("module 'sys' has no attribute " + repr(name))

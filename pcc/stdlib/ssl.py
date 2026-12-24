@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 
 from pcc.extern import c_int64, c_obj, c_rawptr, extern
 from pcc.unsafe import (
@@ -329,13 +328,6 @@ class _ClientStream:
         self.close()
 
 
-def _ignore_broken_pipes():
-    import signal
-
-    if signal.getsignal(signal.SIGPIPE) == signal.SIG_DFL:
-        signal._install(signal.SIGPIPE, signal.SIG_IGN)
-
-
 class _ServerContext:
     """The provider's context for one certificate, shared by connections."""
 
@@ -344,11 +336,6 @@ class _ServerContext:
         self._library = 0
         self.entry = 0
         self.handle = 0
-        if sys.platform == "linux":
-            # The provider writes to a server's sockets with write(), and one
-            # whose client has left would end the process. macOS has a socket
-            # option against that. CPython ignores the signal in every program.
-            _ignore_broken_pipes()
         self._library = _load_provider()
         self.entry = _open_entry(self._library)
         needed = _SERVER_CAPS

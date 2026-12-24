@@ -68,12 +68,15 @@ from pcc.frontends.python.class_annotations import (
     ANNOTATE_FUNCTION,
     annotate_function,
     annotated_statements,
+    first_statement,
+    module_annotate_function,
     note_conditional_annotations,
 )
 from pcc.frontends.python.function_annotations import (
     unparse_annotation,
     ACCESSOR_PREFIX,
     add_decorated_annotate_accessors,
+    annotate_definition,
     annotation_entries,
     decorated_accessor_key,
     statements_after,
@@ -179,7 +182,10 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         raise LiftError(refused[1] + " (" + filename + ", line " + str(refused[0].line) + ")")
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
+    L.keeps_overloads = mod.keeps_overloads
     L.enter_marker_scope(mod.body, False, None)
+    if not _is_raw(mod.body):
+        L.annotate_module(mod.body)
     for s in mod.body:
         if isinstance(s, pp._ClassDef):
             L.module_classes.add(s.name)
@@ -344,7 +350,9 @@ class _Lifter:
         self.typed_dicts: set = set()  # the TypedDict classes lifted so far
         # Local names of typing.overload and of the typing module, from the
         # imports lifted so far (method_decorators.drop_superseded_overloads).
+        # Empty in a module that keeps them.
         self.overload_names: set[str] = set()
+        self.keeps_overloads = False
         # Local names bound by imports from the pcc package: c_abi_export
         # and the other compile-time markers of runtime modules.
         self.pcc_names: set[str] = set()
@@ -427,17 +435,22 @@ class _Lifter:
         return _lift_type_in(node, self)
 
     def decorated_annotation_candidates(self, raw_body):
-        """``(key, entries)`` of each decorated module-level def that has
-        annotations, keyed by ``decorated_accessor_key``."""
+        """``(key, entries, definitions)`` of each decorated module-level def
+        that has annotations, keyed by ``decorated_accessor_key``. In a module
+        that reads annotations ``definitions`` holds its lifted accessor."""
         out = []
         for s in raw_body:
             if type(s) is not pp._FuncDef or not s.decorators:
                 continue
+            annotations = annotation_entries(s)
             entries = []
-            for key, annotation in annotation_entries(s):
+            for key, annotation in annotations:
                 entries.append((key, self.lift_expr(annotation)))
             if entries:
-                out.append((decorated_accessor_key(s.name, s.line), entries))
+                own = ()
+                if self.reads_annotations:
+                    own = self.annotate_definitions([annotate_definition(s.name, annotations, self, s.line)])
+                out.append((decorated_accessor_key(s.name, s.line), entries, own))
         return tuple(out)
 
     def names_bound_by(self, statements) -> list:
@@ -731,6 +744,33 @@ class _Lifter:
             and not _is_own_form_name(_annotation_head_name(ann), self),
         )
 
+    def annotate_module(self, body) -> None:
+        """Add ``__annotate__`` for the annotated names of the parsed module,
+        or NotImplemented if the module mentions no reader of annotations."""
+        statements = annotated_statements(body)
+        if not statements:
+            return
+        at = first_statement(body)
+        if not self.reads_annotations:
+            line = statements[0][0].line
+            body.insert(at, pp._Assign(
+                target=pp._Name(ident="__annotate__", line=line),
+                value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
+            ))
+            return
+        body.insert(at, module_annotate_function(statements, self._annotation_texts(statements)))
+        note_conditional_annotations(body, statements[0][0].line)
+
+    def _annotation_texts(self, statements):
+        """The source texts of the annotations under ``from __future__ import
+        annotations``, else None."""
+        if not self.dataclass_imports.future:
+            return None
+        texts = []
+        for statement in statements:
+            texts.append(unparse_annotation(self.lift_expr(statement[0].annotation)))
+        return texts
+
     def _class_annotations(self, s: pp._ClassDef):
         """The lifted statements that keep the annotations of the class
         ``s``, whose scope is the current one."""
@@ -755,11 +795,7 @@ class _Lifter:
                 target=pp._Name(ident=ANNOTATE_FUNCTION, line=line),
                 value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
             )])
-        texts = None
-        if self.dataclass_imports.future:
-            texts = []
-            for statement in statements:
-                texts.append(unparse_annotation(self.lift_expr(statement[0].annotation)))
+        texts = self._annotation_texts(statements)
         bindings: dict = {}
         _collect_marker_bindings(s.body, bindings, [])
         out = []
@@ -855,7 +891,7 @@ class _Lifter:
         for m, a in s.names:
             names_list.append((m, a))
             self.dataclass_imports.note_import(m, a)
-            if m == "typing" or m == "typing_extensions":
+            if (m == "typing" or m == "typing_extensions") and not self.keeps_overloads:
                 self.typing_aliases.add(a if a else m)
             if m == "pcc" or m.startswith("pcc."):
                 self.pcc_names.add(a if a else m.split(".")[0])
@@ -872,6 +908,7 @@ class _Lifter:
             if (
                 m == "overload"
                 and not s.level
+                and not self.keeps_overloads
                 and (s.module == "typing" or s.module == "typing_extensions")
             ):
                 self.overload_names.add(a if a else m)
@@ -1145,22 +1182,19 @@ class _Lifter:
             )
         if not pieces:
             return pa.StrLit(span, pa.StrType("str"), "")
+        if len(pieces) == 1:
+            return pieces[0]
         # CPython joins the parts with BUILD_STRING: the formatted parts are
         # str (``format`` raises otherwise) and are concatenated by value,
         # never through a str subclass's ``__add__``, into an exact str.
-        out = pieces[0]
-        i = 1
-        while i < len(pieces):
-            out = pa.Call(
-                span,
-                pa.StrType("str"),
-                pa.Name(span, _DYN, "__pcc_fstring_concat"),
-                (out, pieces[i]),
-                (),
-                builtin_callee=True,
-            )
-            i += 1
-        return out
+        return pa.Call(
+            span,
+            pa.StrType("str"),
+            pa.Name(span, _DYN, "__pcc_fstring_concat"),
+            tuple(pieces),
+            (),
+            builtin_callee=True,
+        )
 
     def _e_TString(self, e: pp._TString) -> pa.Expr:
         """``_template(strings, interpolations)``, whose strings are one more
@@ -2138,6 +2172,10 @@ def _lift_type_in(node, lifter) -> pa.Type:
         ty = _lookup_type_name(name)
         if ty is not None:
             return ty
+        for part in name.split("."):
+            if not part.isidentifier():
+                # "Node | None" or "ClassVar[int]" is no class's name.
+                return _DYN
         return _class_type(name)
     return _DYN
 

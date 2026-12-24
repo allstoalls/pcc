@@ -467,7 +467,8 @@ def test_dataclass_default_values_publish_once_and_capture_class_names(tmp_path)
     assignments = {item.targets[0].ident: item for item in expanded.body if isinstance(item, Assign)}
     # CPython's @dataclass also defines __match_args__ as the init fields in order.
     # pcc also publishes the fields and their options for dataclasses.fields(),
-    # and the annotation texts for the generated docstring.
+    # the annotation texts for the generated docstring, and each default
+    # factory for dataclasses.fields().
     assert set(assignments) == {
         'optional', 'token', 'wrapped', '__match_args__', '__pcc_dataclass_fields__',
         '__pcc_dataclass_types__', '__pcc_dataclass_factory_factory__',

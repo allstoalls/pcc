@@ -148,8 +148,6 @@ class AttrLoadLoweringMixin:
             access = {"F_OK": 0, "X_OK": 1, "W_OK": 2, "R_OK": 4}
             if module == "os" and expr.name in access:
                 return ("int", access[expr.name])
-        if module == "tempfile" and expr.name == "TemporaryDirectory":
-            return ("runtime", "py_tempdir_type", ())
         if module == "os":
             provider = {"fdopen": "py_file_fdopen_function", "open": "py_os_open_function",
                         "close": "py_os_close_function", "mkdir": "py_os_mkdir_function",
@@ -163,10 +161,6 @@ class AttrLoadLoweringMixin:
                 if "os" in getattr(self, "_sibling_module_inits", ()):
                     return ("module", "os", expr.name)
                 return ("int", flag)
-        if module == "tempfile" and expr.name == "mkdtemp":
-            return ("runtime", "py_tempfile_mkdtemp_function", ())
-        if module == "tempfile" and expr.name == "NamedTemporaryFile":
-            return ("runtime", "py_namedtempfile_function", ())
         return None
 
     def _native_sys_attribute_projection(self, name):
@@ -185,7 +179,7 @@ class AttrLoadLoweringMixin:
         if name in calls:
             return ("runtime", calls[name], ())
         if name == "version":
-            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host)")
+            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]")
         if name == "byteorder":
             return ("str", "little")
         if name in ("maxunicode", "maxsize"):
@@ -1059,9 +1053,6 @@ class AttrLoadLoweringMixin:
         native_module_type_name = self._maybe_emit_native_module_type_name(expr)
         if native_module_type_name is not None:
             return native_module_type_name
-        pathlib_suffix_attr = self._emit_native_pathlib_suffix_attr(expr)
-        if pathlib_suffix_attr is not None:
-            return pathlib_suffix_attr
         if self._native_builtin_value_kind_for_expr(expr.obj) == "os.path":
             # Target OS path constants. These are
             # plain literals — emitting them natively keeps ``os.path.<const>``
@@ -1349,7 +1340,7 @@ class AttrLoadLoweringMixin:
                     return self._emit_sys_version_info_tuple()
                 if builtin_module == "sys" and expr.name == "version":
                     return self._emit_str_literal(
-                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
                     )
                 if builtin_module == "gc" and expr.name == "callbacks":
                     callbacks = self.builder.call(

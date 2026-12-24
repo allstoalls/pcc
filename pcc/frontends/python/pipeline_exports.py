@@ -22,23 +22,11 @@ from pcc.frontends.python.type_parameter_names import TYPING_MODULES
 _py_ast_field_value = _pipeline_ast_wire._py_ast_field_value
 _find_substring = _pipeline_ir_text.find_substring
 _NATIVE_EXPORT_WIRE_SCHEMA = "pcc.frontends.python.native_exports.v1"
-_NATIVE_EXPORT_INDEXED_SCHEMA = "pcc.frontends.python.native_exports.indexed.v1"
-_NATIVE_EXPORT_INDEXED_DAG_SCHEMA = "pcc.frontends.python.native_exports.indexed.v2"
-_PRELOAD_TUPLE_DAG_SCHEMA = "pcc.frontends.python.preload_tuple_dag.v1"
-_PRELOAD_TUPLE_DAG_MIN_TYPES = 64
-# The dense representation must not admit arbitrarily large logical trees
-# or nesting beyond the legacy reader's practical recursion envelope.
-# Larger valid producer graphs remain readable through the legacy format.
-_PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS = 16 * 1024 * 1024
-_PRELOAD_TUPLE_DAG_MAX_DEPTH = 128
+_NATIVE_EXPORT_INDEXED_SCHEMA = "pcc.frontends.python.native_exports.indexed.v3"
 
 
-def _indexed_native_export_schema(text: str) -> str:
-    if text.startswith(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n"):
-        return _NATIVE_EXPORT_INDEXED_SCHEMA
-    if text.startswith(_NATIVE_EXPORT_INDEXED_DAG_SCHEMA + "\n"):
-        return _NATIVE_EXPORT_INDEXED_DAG_SCHEMA
-    return ""
+def _is_indexed_native_export(text: str) -> bool:
+    return text.startswith(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n")
 
 
 def _export_explicit_machine_int_abi_type_descriptor(ty):
@@ -2149,6 +2137,14 @@ def _native_export_from_owned_wire(value):
     return value
 
 
+# Export fields whose strings are names within a module or a class. A method
+# called ``copy`` does not refer to the module ``copy``.
+_NAME_ONLY_EXPORT_FIELDS = frozenset((
+    "attribute_names", "base_names", "class_name", "class_none_defaults", "dataclass_spec",
+    "descendant_methods", "docstring", "export_name", "export_names", "field_names", "ident", "name",
+))
+
+
 def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out):
     """Consume a plain JSON shard and find its conservative module references.
 
@@ -2165,7 +2161,10 @@ def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out)
             if key in known_modules and key not in seen:
                 seen.add(key)
                 out.append(key)
-            if isinstance(item, str):
+            if key in _NAME_ONLY_EXPORT_FIELDS:
+                if isinstance(item, dict) or isinstance(item, list):
+                    value[key] = _native_export_from_owned_wire(item)
+            elif isinstance(item, str):
                 if item in known_modules and item not in seen:
                     seen.add(item)
                     out.append(item)
@@ -2229,145 +2228,20 @@ def _native_export_indexed_module_name(value) -> str:
     return value
 
 
-def _preload_tuple_dag_intern(value, identities, indexes, nodes, expanded, depths) -> int:
-    """Intern an immutable tuple in a deterministic postorder table.
-
-    Source identity shortcuts repeated traversal, but never decides the wire
-    id: structurally equal, type-tagged rows get the same id regardless of
-    sharing history. Unsupported leaves keep the caller on the legacy wire.
-    """
-    if type(value) is not tuple:
-        return -1
-    identity = id(value)
-    prior = identities.get(identity)
-    if prior is not None:
-        return prior
-    key_items = []
-    wire_items = []
-    item_count = 1
-    depth = 1
-    for item in value:
-        item_count += 1
-        if type(item) is tuple:
-            child_id = _preload_tuple_dag_intern(item, identities, indexes, nodes, expanded, depths)
-            if child_id < 0:
-                return -1
-            item_count += expanded[child_id] - 1
-            depth = max(depth, depths[child_id] + 1)
-            key_items.append((0, child_id))
-            wire_items.append([child_id])
-        elif type(item) is str:
-            key_items.append((1, item))
-            wire_items.append(item)
-        elif type(item) is bool:
-            key_items.append((2, item))
-            wire_items.append(item)
-        elif type(item) is int:
-            key_items.append((3, item))
-            wire_items.append(item)
-        elif item is None:
-            key_items.append((4, None))
-            wire_items.append(None)
-        else:
-            return -1
-        if (item_count > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS
-                or depth > _PRELOAD_TUPLE_DAG_MAX_DEPTH):
-            return -1
-    key = tuple(key_items)
-    row_id = indexes.get(key)
-    if row_id is None:
-        row_id = len(nodes)
-        nodes.append(wire_items)
-        expanded.append(item_count)
-        depths.append(depth)
-        indexes[key] = row_id
-    # All input tuple identities remain alive via the original root graph.
-    identities[identity] = row_id
-    return row_id
-
-
-def _encode_preload_tuple_dag(descriptors):
-    """Return a compact immutable descriptor transport, or None for v1."""
-    identities = {}
-    indexes = {}
-    nodes = []
-    roots = []
-    expanded = []
-    depths = []
-    total_items = 0
-    for descriptor in descriptors:
-        node_id = _preload_tuple_dag_intern(descriptor, identities, indexes, nodes, expanded, depths)
-        if node_id < 0:
-            return None
-        total_items += expanded[node_id]
-        if total_items > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS:
-            return None
-        roots.append(node_id)
-    return {"schema": _PRELOAD_TUPLE_DAG_SCHEMA, "nodes": nodes, "roots": roots}
-
-
-def _decode_preload_tuple_dag(payload):
-    """Decode each immutable node once; only backward references are valid."""
-    if (type(payload) is not dict or len(payload) != 3
-            or payload.get("schema") != _PRELOAD_TUPLE_DAG_SCHEMA):
-        raise ValueError("invalid indexed preload tuple DAG")
-    nodes = payload.get("nodes")
-    roots = payload.get("roots")
-    if type(nodes) is not list or type(roots) is not list:
-        raise ValueError("invalid indexed preload tuple DAG")
-    decoded = []
-    expanded = []
-    depths = []
-    for row in nodes:
-        if type(row) is not list:
-            raise ValueError("invalid indexed preload tuple DAG node")
-        items = []
-        item_count = 1
-        depth = 1
-        for item in row:
-            if type(item) is list:
-                if (len(item) != 1 or type(item[0]) is not int
-                        or item[0] < 0 or item[0] >= len(decoded)):
-                    raise ValueError("invalid indexed preload tuple DAG reference")
-                child_id = item[0]
-                items.append(decoded[child_id])
-                item_count += expanded[child_id]
-                depth = max(depth, depths[child_id] + 1)
-            elif (type(item) is str or type(item) is bool
-                    or type(item) is int or item is None):
-                items.append(item)
-                item_count += 1
-            else:
-                raise ValueError("invalid indexed preload tuple DAG scalar")
-            if (item_count > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS
-                    or depth > _PRELOAD_TUPLE_DAG_MAX_DEPTH):
-                raise ValueError("invalid indexed preload tuple DAG expansion")
-        decoded.append(tuple(items))
-        expanded.append(item_count)
-        depths.append(depth)
-    result = []
-    total_items = 0
-    for root in roots:
-        if type(root) is not int or root < 0 or root >= len(decoded):
-            raise ValueError("invalid indexed preload tuple DAG root")
-        total_items += expanded[root]
-        if total_items > _PRELOAD_TUPLE_DAG_MAX_EXPANDED_ITEMS:
-            raise ValueError("invalid indexed preload tuple DAG expansion")
-        result.append(decoded[root])
-    return tuple(result)
-
-
 def _write_indexed_native_exports_wire(
     path: str,
     native_exports,
     derived_class_map,
     function_object_uses,
     module_dependencies,
-    unique_class_preload_index,
     contextual_modules,
     contextual_host_exports,
 ) -> None:
-    """Write one dependency-indexed file without a per-module file graph."""
+    """Write one dependency-indexed file without a per-module file graph.
+
+    The last two rows say where the other rows are, so a worker reads the few
+    that its module needs. A Stage1 file has 936 modules in 59 MB.
+    """
 
     dependencies = {}
     known_modules = set(native_exports)
@@ -2384,26 +2258,6 @@ def _write_indexed_native_exports_wire(
                 clean_dependencies.append(dependency_name)
         dependencies[clean_name] = tuple(clean_dependencies)
 
-    if not isinstance(unique_class_preload_index, dict):
-        raise ValueError("invalid indexed external class preload index")
-    preload_types = unique_class_preload_index.get("types")
-    preload_base_keys = unique_class_preload_index.get("base_keys")
-    preload_roots = unique_class_preload_index.get("roots")
-    if (
-        not isinstance(preload_types, tuple)
-        or not isinstance(preload_base_keys, tuple)
-        or not isinstance(preload_roots, dict)
-    ):
-        raise ValueError("invalid indexed external class preload index")
-
-    schema = _NATIVE_EXPORT_INDEXED_SCHEMA
-    preload_transport = preload_types
-    if len(preload_types) >= _PRELOAD_TUPLE_DAG_MIN_TYPES:
-        dag = _encode_preload_tuple_dag(preload_types)
-        if dag is not None:
-            schema = _NATIVE_EXPORT_INDEXED_DAG_SCHEMA
-            preload_transport = dag
-
     # Preserve the preflight boundary: every metadata conversion must
     # succeed before opening the destination. Retain rendered lines, not
     # their larger temporary JSON-wire trees, during that preflight.
@@ -2411,59 +2265,108 @@ def _write_indexed_native_exports_wire(
         ("D", derived_class_map),
         ("F", function_object_uses),
         ("P", dependencies),
-        ("T", preload_transport),
-        ("G", preload_base_keys),
         ("C", contextual_modules),
         ("H", contextual_host_exports),
     )
     metadata_lines = []
     for tag, value in metadata_rows:
         metadata_lines.append(tag + "\t" + json.dumps(_native_export_to_wire(value)) + "\n")
-    with open(path, "w", encoding="utf-8") as stream:
-        stream.write(schema + "\n")
+    # Bytes: the places count them, and text would change newlines on Windows.
+    with open(path, "wb") as stream:
+        line = (_NATIVE_EXPORT_INDEXED_SCHEMA + "\n").encode("utf-8")
+        stream.write(line)
+        position = len(line)
+        metadata_places = {}
         for row_line in metadata_lines:
-            stream.write(row_line)
+            line = row_line.encode("utf-8")
+            stream.write(line)
+            metadata_places[row_line[:1]] = [position, len(line)]
+            position += len(line)
         row_line = ""
         metadata_lines.clear()
-        for module_name in native_exports:
-            clean_name = _native_export_indexed_module_name(module_name)
-            root_delta = preload_roots.get(module_name)
-            if not isinstance(root_delta, tuple) or len(root_delta) != 2:
-                raise ValueError(
-                    "indexed external class preload is missing a module"
-                )
-            stream.write(
-                "U\t"
-                + clean_name
-                + "\t"
-                + json.dumps(_native_export_to_wire(root_delta))
-                + "\n"
-            )
+        module_places = {}
         for module_name, exports in native_exports.items():
             clean_name = _native_export_indexed_module_name(module_name)
-            stream.write(
+            line = (
                 "M\t"
                 + clean_name
                 + "\t"
                 + json.dumps(_native_export_to_wire(exports))
                 + "\n"
-            )
+            ).encode("utf-8")
+            stream.write(line)
+            module_places[clean_name] = [position, len(line)]
+            position += len(line)
+        stream.write(("I\t" + json.dumps([metadata_places, module_places]) + "\n").encode("utf-8"))
+        stream.write(_indexed_export_end(position))
+
+
+def _indexed_export_end(position: int) -> bytes:
+    """The last row, of one length: where the row before it begins."""
+    digits = str(position)
+    return ("E\t" + "0" * (20 - len(digits)) + digits + "\n").encode("utf-8")
+
+
+class _PlacedExportRows:
+    """Rows of an open exports file by module or tag, read when asked for."""
+
+    def __init__(self, stream, places, prefix: str):
+        self._stream = stream
+        self._places = places
+        self._prefix = prefix
+
+    def __contains__(self, name) -> bool:
+        return name in self._places
+
+    def __getitem__(self, name) -> str:
+        start, size = self._places[name]
+        self._stream.seek(start)
+        row = self._stream.read(size)
+        begins = (self._prefix + name + "\t").encode("utf-8")
+        if len(row) != size or not row.startswith(begins) or row.find(b"\n") != size - 1:
+            raise ValueError("indexed frontend native export row is not in its place")
+        # As ``_indexed_native_export_rows`` keeps them: whole module rows.
+        return row[0 if self._prefix else len(begins) : size - 1].decode("utf-8")
+
+    def get(self, name):
+        return self[name] if name in self._places else None
+
+
+def _placed_native_export_rows(stream):
+    """``(metadata, modules, module order)`` of an open file, or None for one
+    without places."""
+    end_size = len(_indexed_export_end(0))
+    stream.seek(0, 2)
+    end_start = stream.tell() - end_size
+    if end_start <= 0:
+        return None
+    stream.seek(end_start)
+    end = stream.read(end_size)
+    if not end.startswith(b"E\t") or not end[2:-1].isdigit():
+        return None
+    start = int(end[2:-1])
+    if not 0 < start < end_start:
+        return None
+    stream.seek(start)
+    places = stream.read(end_start - start).decode("utf-8")
+    if not places.startswith("I\t"):
+        return None
+    metadata, modules = json.loads(places[2:])
+    return (_PlacedExportRows(stream, metadata, ""), _PlacedExportRows(stream, modules, "M\t"),
+            tuple(modules))
 
 
 def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
     """Index rows without repeated whole-string UTF-8 slicing.
 
     The module reader can retain intact rows instead of copying every
-    module and preload payload. Other consumers keep the payload-string API.
+    module payload. Other consumers keep the payload-string API.
     """
 
     lines = text.splitlines()
-    if not lines or lines[0] not in (
-        _NATIVE_EXPORT_INDEXED_SCHEMA, _NATIVE_EXPORT_INDEXED_DAG_SCHEMA,
-    ):
+    if not lines or lines[0] != _NATIVE_EXPORT_INDEXED_SCHEMA:
         raise ValueError("invalid indexed frontend native exports file")
     metadata = {}
-    preload_payloads = {}
     module_payloads = {}
     module_order = []
     for line in lines[1:]:
@@ -2473,7 +2376,7 @@ def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
         if first_tab < 0:
             raise ValueError("invalid indexed frontend native export row")
         tag = line[:first_tab]
-        if tag == "M" or tag == "U":
+        if tag == "M":
             second_tab = line.find("\t", first_tab + 1)
             if second_tab < 0:
                 raise ValueError(
@@ -2482,40 +2385,96 @@ def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
             module_name = _native_export_indexed_module_name(
                 line[first_tab + 1 : second_tab]
             )
-            target_payloads = (
-                module_payloads if tag == "M" else preload_payloads
-            )
-            if module_name in target_payloads:
+            if module_name in module_payloads:
                 raise ValueError(
                     "duplicate indexed frontend native export module"
                 )
             if defer_payloads:
-                target_payloads[module_name] = line
+                module_payloads[module_name] = line
             else:
-                target_payloads[module_name] = line[second_tab + 1 :]
-            if tag == "M":
-                module_order.append(module_name)
-        elif tag in ("D", "F", "P", "T", "G", "C", "H"):
+                module_payloads[module_name] = line[second_tab + 1 :]
+            module_order.append(module_name)
+        elif tag in ("D", "F", "P", "C", "H"):
             if tag in metadata:
                 raise ValueError(
                     "duplicate indexed frontend native export metadata"
                 )
             metadata[tag] = line[first_tab + 1 :]
-        else:
+        elif tag not in ("I", "E"):
             raise ValueError("invalid indexed frontend native export row")
-    for required in ("D", "F", "P", "T", "G"):
+    for required in ("D", "F", "P"):
         if required not in metadata:
             raise ValueError(
                 "missing indexed frontend native export metadata"
             )
     if not module_order:
         raise ValueError("indexed frontend native exports contain no modules")
-    if len(preload_payloads) != len(module_payloads):
-        raise ValueError("indexed external class preload/module mismatch")
-    for module_name in module_payloads:
-        if module_name not in preload_payloads:
-            raise ValueError("indexed external class preload/module mismatch")
-    return metadata, preload_payloads, module_payloads, tuple(module_order)
+    return metadata, module_payloads, tuple(module_order)
+
+
+_NEEDS_OBJECT_WIRE = ', "needs_object": true'
+
+
+def own_derived_classes(module_exports, derived_class_map) -> dict:
+    """The derived class of each class of one module that has a single one."""
+    result = {}
+    for name, info in module_exports.items():
+        if isinstance(info, dict) and info.get("kind") == "class":
+            derived = derived_class_map.get(name)
+            if isinstance(derived, (tuple, list)) and len(derived) == 2 and isinstance(derived[0], str):
+                result[name] = (derived[0], derived[1])
+    return result
+
+
+def module_export_view(native_exports, derived_class_map, root_module: str):
+    """One reader's selection, without a trace of the program it came from:
+    its modules in name order, and the classes derived from its own."""
+    modules = {}
+    for name in sorted(native_exports):
+        modules[name] = native_exports[name]
+    return modules, own_derived_classes(modules.get(root_module, {}), derived_class_map)
+
+
+def indexed_row_exports(row: str) -> dict:
+    """One module's exports, from its row."""
+    return _load_export_json(_indexed_module_row_payload(row))
+
+
+def indexed_row_references(row: str, known_modules) -> list:
+    """The modules that a reader of this row follows from its exports."""
+    referenced = []
+    _native_export_from_owned_wire_collect_refs(
+        indexed_row_exports(row), known_modules, set(), referenced,
+    )
+    return referenced
+
+
+def indexed_export_rows(path: str, digest):
+    """``(rows, digests, derived classes, host surface, surface readers,
+    dependencies)`` of an exports file.
+
+    A row holds one module's exports as text. Its digest leaves out which
+    functions the program uses as objects; ``note_function_object`` records
+    where that matters. The surface readers are the modules that also decode
+    the host surface. None for a file without an index.
+    """
+    with open(path, "r", encoding="utf-8") as stream:
+        text = stream.read()
+    if not _is_indexed_native_export(text):
+        return None
+    metadata, rows, module_order = _indexed_native_export_rows(text, True)
+    dependencies = _indexed_native_export_metadata(metadata, "P")
+    derived_class_map = _indexed_native_export_metadata(metadata, "D")
+    digests = {}
+    for name in module_order:
+        digests[name] = digest(rows[name].replace(_NEEDS_OBJECT_WIRE, ""))
+    surface = ""
+    readers = ()
+    if "C" in metadata:
+        readers = _indexed_native_export_metadata(metadata, "C")
+    if readers:
+        surface = digest(metadata.get("H", ""))
+    return rows, digests, derived_class_map, surface, readers, dependencies
 
 
 def _load_export_json(text: str):
@@ -2544,20 +2503,14 @@ def _indexed_module_row_payload(row: str) -> str:
 
 
 def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
-    metadata, preload_payloads, module_payloads, module_order = (
-        _indexed_native_export_rows(text, True)
-    )
+    metadata, module_payloads, module_order = _indexed_native_export_rows(text, True)
+    return _indexed_native_export_view(metadata, module_payloads, module_order, root_module)
+
+
+def _indexed_native_export_view(metadata, module_payloads, module_order, root_module: str):
     derived_class_map = _indexed_native_export_metadata(metadata, "D")
     function_object_uses = _indexed_native_export_metadata(metadata, "F")
     module_dependencies = _indexed_native_export_metadata(metadata, "P")
-    if _indexed_native_export_schema(text) == _NATIVE_EXPORT_INDEXED_DAG_SCHEMA:
-        try:
-            preload_types = _decode_preload_tuple_dag(_load_export_json(metadata["T"]))
-        except Exception as exc:
-            raise ValueError("invalid indexed frontend native export metadata") from exc
-    else:
-        preload_types = _indexed_native_export_metadata(metadata, "T")
-    preload_base_keys = _indexed_native_export_metadata(metadata, "G")
     contextual_modules = ()
     if "C" in metadata:
         contextual_modules = _indexed_native_export_metadata(metadata, "C")
@@ -2567,8 +2520,6 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
         raise ValueError("invalid indexed frontend native export metadata")
     if (
         not isinstance(function_object_uses, tuple)
-        or not isinstance(preload_types, tuple)
-        or not isinstance(preload_base_keys, tuple)
         or not isinstance(contextual_modules, tuple)
     ):
         raise ValueError("invalid indexed frontend native export metadata")
@@ -2624,7 +2575,12 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
             )
         decoded[module_name] = module_exports
         selected.add(module_name)
-        dependencies = module_dependencies.get(module_name, ())
+        # The code of the root names what it imports. Of any other module it
+        # sees the exports only, and these name the modules of their types
+        # and of the bases of their classes.
+        dependencies = (
+            module_dependencies.get(module_name, ()) if module_name == root_module else ()
+        )
         if not isinstance(dependencies, tuple):
             raise ValueError(
                 "invalid indexed frontend native export dependencies"
@@ -2636,17 +2592,11 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
                 )
             if dependency not in selected:
                 pending.append(dependency)
-        for export_name, info in module_exports.items():
-            if not isinstance(info, dict) or info.get("kind") != "class":
-                continue
-            derived = derived_class_map.get(export_name)
-            if (
-                isinstance(derived, tuple)
-                and len(derived) == 2
-                and isinstance(derived[0], str)
-                and derived[0] in known_modules
-            ):
-                if derived[0] not in referenced:
+        if module_name == root_module:
+            # Inference asks for the derived class of a class it compiles,
+            # never for that of a class it imports.
+            for derived in own_derived_classes(module_exports, derived_class_map).values():
+                if derived[0] in known_modules and derived[0] not in referenced:
                     referenced.append(derived[0])
         for referenced_name in referenced:
             if referenced_name not in selected:
@@ -2691,31 +2641,7 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
             raise ValueError("invalid indexed contextual host exports")
         native_exports[module_name] = module_exports
 
-    unique_class_preload = None
-    if root_module:
-        try:
-            row = preload_payloads[root_module]
-            root_delta = _native_export_from_owned_wire(
-                json.loads(_indexed_module_row_payload(row))
-            )
-        except Exception as exc:
-            raise ValueError(
-                "invalid indexed external class preload"
-            ) from exc
-        if not isinstance(root_delta, tuple) or len(root_delta) != 2:
-            raise ValueError("invalid indexed external class preload")
-        unique_class_preload = {
-            "types": preload_types,
-            "base_keys": preload_base_keys,
-            "drop_keys": root_delta[0],
-            "set_keys": root_delta[1],
-        }
-    return (
-        native_exports,
-        derived_class_map,
-        function_object_uses,
-        unique_class_preload,
-    )
+    return native_exports, derived_class_map, function_object_uses
 
 
 def _write_native_exports_wire(
@@ -2724,20 +2650,12 @@ def _write_native_exports_wire(
     derived_class_map,
     function_object_uses=(),
     module_dependencies=None,
-    unique_class_preload_index=None,
     contextual_modules=(),
     contextual_host_exports=None,
-    annotate_descendants=True,
 ) -> None:
-    if annotate_descendants:
-        # A module's compile reads only its dependencies' exports; subclasses
-        # defined downstream reach it through these facts on its own classes.
-        annotate_descendant_class_facts(native_exports)
-    elif module_dependencies is not None:
-        raise ValueError("indexed compiler exports require descendant facts")
-    # The private preload worker reads only class resolution fields. Its
-    # input can alias the coordinator's original records and must not mutate
-    # them or add unused descendant metadata.
+    # A module's compile reads only its dependencies' exports; subclasses
+    # defined downstream reach it through these facts on its own classes.
+    annotate_descendant_class_facts(native_exports)
     if module_dependencies is not None:
         _write_indexed_native_exports_wire(
             path,
@@ -2745,7 +2663,6 @@ def _write_native_exports_wire(
             derived_class_map,
             function_object_uses,
             module_dependencies,
-            unique_class_preload_index,
             contextual_modules,
             contextual_host_exports or {},
         )
@@ -2772,8 +2689,8 @@ def _read_native_exports_wire(path: str, include_function_object_uses: bool = Fa
 def _decode_native_exports_wire(text: str, include_function_object_uses: bool = False):
     """Decode an already-read native-export wire without further file access."""
 
-    if _indexed_native_export_schema(text):
-        native_exports, derived_class_map, function_object_uses, _preload = (
+    if _is_indexed_native_export(text):
+        native_exports, derived_class_map, function_object_uses = (
             _read_indexed_native_exports_wire(text)
         )
         if include_function_object_uses:
@@ -2804,19 +2721,30 @@ def _read_native_exports_wire_for_module(path: str, module_name: str):
     export graph on the supported normal path.
     """
 
-    with open(path, "r", encoding="utf-8") as stream:
-        text = stream.read()
+    with open(path, "rb") as stream:
+        try:
+            placed = _placed_native_export_rows(stream)
+            if placed is not None:
+                native_exports, derived_class_map, _uses = _indexed_native_export_view(
+                    placed[0], placed[1], placed[2], module_name,
+                )
+                return native_exports, derived_class_map, None, True
+        except ValueError:
+            pass  # The reader of the whole file says what is wrong with it.
+        stream.seek(0)
+        text = stream.read().decode("utf-8")
     return _decode_native_exports_wire_for_module(text, module_name)
 
 
 def _decode_native_exports_wire_for_module(text: str, module_name: str):
     """Decode one module's export view from an already verified byte snapshot."""
 
-    if _indexed_native_export_schema(text):
-        native_exports, derived_class_map, _uses, unique_class_preload = (
+    if _is_indexed_native_export(text):
+        # Inference finds the unique classes among these modules itself.
+        native_exports, derived_class_map, _uses = (
             _read_indexed_native_exports_wire(text, module_name)
         )
-        return native_exports, derived_class_map, unique_class_preload, True
+        return native_exports, derived_class_map, None, True
     native_exports, derived_class_map = _decode_native_exports_wire(text)
     from pcc.frontends.python.type_infer import build_unique_external_class_preload
 
@@ -2835,10 +2763,8 @@ def _read_native_exports_wire_raw_modules(path: str):
 
     with open(path, "r", encoding="utf-8") as stream:
         text = stream.read()
-    if _indexed_native_export_schema(text):
-        _metadata, _preloads, module_payloads, module_order = (
-            _indexed_native_export_rows(text)
-        )
+    if _is_indexed_native_export(text):
+        _metadata, module_payloads, module_order = _indexed_native_export_rows(text)
         out = {}
         for module_name in module_order:
             value = json.loads(module_payloads[module_name])

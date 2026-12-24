@@ -15,7 +15,7 @@ from pcc.frontends.python.thread_runtime_config import implicit_thread_safepoint
 # state is ready. The runtime stays threaded; explicit safepoint calls remain.
 # Keep this inventory independent of the implementation's private tuple.
 NO_POLL_MODULES = (
-    "freestanding_thread_kernel_pthread", "py_runtime_log", "py_tempfile",
+    "freestanding_thread_kernel_pthread", "py_runtime_log", "py_file_open",
     "py_os_mkdir", "py_cleanup_runtime", "py_exc_traceback",
     "py_list_native_entry",
 )

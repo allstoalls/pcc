@@ -7,52 +7,19 @@ the platform process ABI. Directory operations use owned platform primitives.
 __pcc_runtime_port__ = True
 
 from pcc.extern import (
-    extern,
-    c_abi_export,
-    c_int32,
-    c_int64,
-    c_ptr,
-    c_size_t,
-    c_void,
+    extern, c_abi_export, c_int32, c_int64, c_ptr, c_size_t, c_void,
 )
 from pcc.unsafe import (
-    define_global_i32,
-    define_global_ptr_null,
-    global_addr,
-    memset,
-    target_sys_platform,
-    close, read, spawn_process_pipe, spawn_process_redirect,
-    atomic_rmw_i64, define_global_i64, open_file, open_file_flags, seek_file,
-    unsigned_div_i64,
-    directory_open, directory_next, directory_error, directory_close,
-    cstr,
-    free,
-    global_load_ptr,
-    global_store_ptr,
-    load_i8,
-    load_i32,
-    load_i64,
-    load_ptr,
-    malloc,
-    memcpy,
-    null,
-    ptr_add,
-    ptr_eq,
-    ptr_is_null,
-    realloc,
-    stack_alloc,
-    store_i8,
-    store_i32,
-    store_i64,
-    store_ptr,
-    strlen,
-    unlinkat,
+    define_global_i32, define_global_ptr_null, global_addr, memset, target_sys_platform, close,
+    read, spawn_process_pipe, spawn_process_redirect, atomic_rmw_i64, define_global_i64,
+    open_file, open_file_flags, seek_file, unsigned_div_i64, directory_open, directory_next,
+    directory_error, directory_close, cstr, free, global_load_ptr, global_store_ptr, load_i8,
+    load_i32, load_i64, load_ptr, malloc, memcpy, null, ptr_add, ptr_eq, ptr_is_null, realloc,
+    stack_alloc, store_i8, store_i32, store_i64, store_ptr, strlen, unlinkat,
 )
 
 fgetc = extern("fgetc", (c_ptr,), c_int32)
 fread = extern("fread", (c_ptr, c_size_t, c_size_t, c_ptr), c_size_t)
-mkdtemp = extern("pcc_platform_mkdtemp", (c_ptr,), c_ptr)
-remove_tree = extern("pcc_platform_remove_tree", (c_ptr,), c_int64)
 access = extern("pcc_platform_access", (c_ptr, c_int64), c_int64)
 pclose = extern("pclose", (c_ptr,), c_int32)
 popen = extern("popen", (c_ptr, c_ptr), c_ptr)
@@ -1330,62 +1297,3 @@ def py_shlex_split(text):
     free(buf)
     py_decref(text_str)
     return out
-
-
-@c_abi_export("py_tempdir_new")
-def py_tempdir_new(prefix):
-    prefix_str = py_obj_str(prefix)
-    prefix_raw = py_str_utf8(prefix_str)
-    if ptr_is_null(prefix_raw) or load_i8(prefix_raw, 0) == 0:
-        prefix_raw = cstr("tmp")
-    windows: int = 1 if load_i8(target_sys_platform(), 0) == 119 else 0
-    root = getenv(cstr("TMPDIR"))
-    if windows and (ptr_is_null(root) or load_i8(root, 0) == 0):
-        root = getenv(cstr("TEMP"))
-        if ptr_is_null(root) or load_i8(root, 0) == 0:
-            root = getenv(cstr("TMP"))
-    if ptr_is_null(root) or load_i8(root, 0) == 0:
-        root = cstr(".") if windows else cstr("/tmp")
-    root_len: int = strlen(root)
-    prefix_len: int = strlen(prefix_raw)
-    need_slash: int = 0
-    if root_len > 0 and load_i8(root, root_len - 1) != 47:
-        need_slash = 1
-    total: int = root_len + need_slash + prefix_len + 6
-    tmpl = malloc(total + 1)
-    if ptr_is_null(tmpl):
-        py_decref(prefix_str)
-        return _empty_str()
-    pos: int = 0
-    memcpy(tmpl, root, root_len)
-    pos = pos + root_len
-    if need_slash != 0:
-        store_i8(tmpl, pos, 47)
-        pos = pos + 1
-    memcpy(ptr_add(tmpl, pos), prefix_raw, prefix_len)
-    pos = pos + prefix_len
-    memcpy(ptr_add(tmpl, pos), cstr("XXXXXX"), 6)
-    pos = pos + 6
-    store_i8(tmpl, pos, 0)
-
-    made = mkdtemp(tmpl)
-    length: int = 0
-    if not ptr_is_null(made):
-        length = pos
-    out = py_str_new(tmpl, length)
-    free(tmpl)
-    py_decref(prefix_str)
-    return out
-
-
-@c_abi_export("py_tempdir_cleanup")
-def py_tempdir_cleanup(path) -> None:
-    path_str = py_obj_str(path)
-    if ptr_is_null(path_str):
-        return
-    raw = py_str_utf8(path_str)
-    if not ptr_is_null(raw) and load_i8(raw, 0) != 0:
-        status: int = remove_tree(raw)
-        if status < 0 and status != -2:
-            py_raise_owned(py_exc_new(14, cstr("could not remove temporary directory")))
-    py_decref(path_str)

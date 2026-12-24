@@ -92,7 +92,8 @@ def build_closed_world_context(
     ``global_writes_out``, when given, receives ``writes`` and
     ``assignable`` (see ``_closed_world_publish_assigned_globals``)
     and ``definitions`` (see ``replaced_definitions``) for a caller that
-    joins them with other modules' exports. Such a caller also passes the
+    joins them with other modules' exports, and as ``star_sources`` the
+    modules whose sources the star imports read. Such a caller also passes the
     source path of every module of the program as ``program_sources`` and
     the definitions that other modules assign as ``replaced_names``.
     """
@@ -1353,6 +1354,7 @@ def build_closed_world_context(
         global_writes_out["writes"] = list(module_attribute_writes)
         global_writes_out["assignable"] = assignable_globals
         global_writes_out["definitions"] = module_definitions
+        global_writes_out["star_sources"] = sorted(star_imports.bound)
     elif replaced_names is None:
         replaced = replaced_definitions(module_attribute_writes, module_definitions)
         if replaced:

@@ -9,6 +9,9 @@ import types
 import pytest
 
 from pcc.backend import indexed_phase_timing as timing_module
+# The owner imports this module on its first link. Do that before a test puts
+# a stub in place of ``sys``, which the module would keep for later tests.
+from pcc.frontends.python import pipeline_runtime_prelink as _pipeline_runtime_prelink  # noqa: F401
 
 
 SOURCE = "pcc/frontends/python/pipeline_self_backend_link.py"

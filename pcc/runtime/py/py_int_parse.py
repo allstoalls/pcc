@@ -12,6 +12,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
+    PYINTOBJECT_DIGITS_OFFSET,
+    PYINTOBJECT_NDIGITS_OFFSET,
+    PYINTOBJECT_SIGN_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -33,6 +36,8 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
+    logical_shift_right_i64,
     malloc,
     null,
     ptr_add,
@@ -43,12 +48,14 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
+    unsigned_div_i64,
+    wrapping_mul_i64,
 )
 
 
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,),       c_ptr)
-py_int_mul      = extern("py_int_mul",      (c_ptr, c_ptr),   c_ptr)
-py_int_add      = extern("py_int_add",      (c_ptr, c_ptr),   c_ptr)
+py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+py_bigint_to_pyobject = extern("py_bigint_to_pyobject", (c_ptr,), c_ptr)
 py_decref       = extern("py_decref",       (c_ptr,),         c_void)
 py_obj_type_tag  = extern("py_obj_type_tag",  (c_ptr,),         c_int64)
 py_str_utf8      = extern("py_str_utf8",      (c_ptr,),         c_ptr)
@@ -140,48 +147,99 @@ def _has_prefix(s: c_ptr, i: int, lo: int, hi: int) -> int:
     return 0
 
 
-def _parse_bigint(s: c_ptr, start: int, base: int, negative: int):
-    # Bigint fallback for decimals/values that exceed int64. Accumulates with
-    # the general int ops (py_int_mul / py_int_add), which handle bignum.
-    # ``start`` is the first digit position (after sign/prefix).
-    acc = py_int_from_i64(0)
+def _limb_count_for_digits(count: int, base: int) -> int:
+    """Enough 32-bit limbs for any ``count`` digits of ``base``."""
+    if base == 10:
+        # log2(10) = 3.32193 < 3402 / 1024
+        return ((count * 3402) >> 15) + 2
+    width: int = 1
+    while logical_shift_left_i64(1, width) < base:
+        width = width + 1
+    return ((count * width) >> 5) + 1
+
+
+def _pack_digit_bits(limbs, s: c_ptr, start: int, end: int, base: int) -> int:
+    """Digits of a power-of-two base are bits: from the last digit up."""
+    width: int = 1
+    while logical_shift_left_i64(1, width) < base:
+        width = width + 1
+    size: int = 0
+    pending: int = 0
+    held: int = 0
+    i: int = end - 1
+    while i >= start:
+        pending = pending | logical_shift_left_i64(_digit_value(_byte_at(s, i)), held)
+        held = held + width
+        if held >= 32:
+            store_i32(limbs, size * 4, pending)
+            size = size + 1
+            pending = pending >> 32
+            held = held - 32
+        i = i - 1
+    if pending != 0:
+        store_i32(limbs, size * 4, pending)
+        size = size + 1
+    return size
+
+
+def _accumulate_digits(limbs, s: c_ptr, start: int, end: int, base: int) -> int:
+    """Multiply and add in place, as many digits a step as fit one limb."""
+    size: int = 0
     i: int = start
-    done: int = 0
-    while done == 0:
-        # As many digits as keep the scale below 2**62, for one step of the
-        # long arithmetic: 2**62 // 36 leaves room for a digit of any base.
-        part: int = 0
-        scale: int = 1
-        while done == 0 and scale < 128102389400760775:
-            d: int = _digit_value(_byte_at(s, i))
-            if d < 0 or d >= base:
-                done = 1
-            else:
-                part = part * base + d
-                scale = scale * base
-                i = i + 1
-        if scale > 1:
-            scale_obj = py_int_from_i64(scale)
-            prod = py_int_mul(acc, scale_obj)
-            py_decref(acc)
-            py_decref(scale_obj)
-            part_obj = py_int_from_i64(part)
-            acc = py_int_add(prod, part_obj)
-            py_decref(prod)
-            py_decref(part_obj)
+    limit: int = unsigned_div_i64(4294967295, base)
+    while i < end:
+        chunk: int = 0
+        factor: int = 1
+        while i < end and factor <= limit:
+            chunk = chunk * base + _digit_value(_byte_at(s, i))
+            factor = factor * base
+            i = i + 1
+        carry: int = chunk
+        offset: int = 0
+        stop: int = size * 4
+        while offset < stop:
+            total: int = wrapping_mul_i64(load_i32(limbs, offset) & 4294967295, factor) + carry
+            store_i32(limbs, offset, total)
+            carry = logical_shift_right_i64(total, 32)
+            offset = offset + 4
+        if carry != 0:
+            store_i32(limbs, stop, carry)
+            size = size + 1
+    return size
+
+
+def _parse_bigint(s: c_ptr, start: int, base: int, negative: int):
+    # Bigint fallback for decimals/values that exceed int64. ``start`` is the
+    # first digit position (after sign/prefix). The limbs are built in place
+    # in the one object the result becomes.
+    end: int = start
+    d: int = _digit_value(_byte_at(s, end))
+    while d >= 0 and d < base:
+        end = end + 1
+        d = _digit_value(_byte_at(s, end))
     # Trailing: optional whitespace then NUL, matching the int64 path.
+    i: int = end
     while _is_space(_byte_at(s, i)) != 0:
         i = i + 1
     if _byte_at(s, i) != 0:
-        py_decref(acc)
         return null()
-    if negative != 0:
-        neg_one = py_int_from_i64(-1)
-        res = py_int_mul(acc, neg_one)
-        py_decref(acc)
-        py_decref(neg_one)
-        return res
-    return acc
+    while start < end and _byte_at(s, start) == 48:
+        start = start + 1
+    if start == end:
+        return py_int_from_i64(0)
+    result = py_bigint_alloc(_limb_count_for_digits(end - start, base))
+    if ptr_is_null(result):
+        py_raise_owned(py_exc_new(19, cstr("integer text conversion allocation failed")))
+        return null()
+    limbs = ptr_add(result, PYINTOBJECT_DIGITS_OFFSET)
+    size: int = 0
+    if (base & (base - 1)) == 0:
+        size = _pack_digit_bits(limbs, s, start, end, base)
+    else:
+        size = _accumulate_digits(limbs, s, start, end, base)
+    store_i32(result, PYINTOBJECT_NDIGITS_OFFSET, size)
+    store_i32(result, PYINTOBJECT_SIGN_OFFSET, -1 if negative != 0 else 1)
+    return py_bigint_to_pyobject(result)
 
 
 @c_abi_export("py_int_from_cstr")
@@ -263,6 +321,9 @@ def py_int_from_cstr(s: c_ptr, base: int):
                 if negative != 0:
                     div_limit = neg_div
                     rem_limit = neg_rem
+                if min_exact != 0:
+                    # The digits so far spell INT64_MIN and this is one more.
+                    return _parse_bigint(s, digits_start, base, negative)
                 if value > div_limit:
                     return _parse_bigint(s, digits_start, base, negative)
                 if value == div_limit:
@@ -276,9 +337,7 @@ def py_int_from_cstr(s: c_ptr, base: int):
                                 min_exact = 1
                 saw_digit = 1
                 i = i + 1
-                if min_exact != 0:
-                    done = 1
-                else:
+                if min_exact == 0:
                     value = value * base + d
 
     if saw_digit == 0:
@@ -523,12 +582,7 @@ def _parse_ascii_span(source: c_ptr, length: int, base: int, details: c_ptr):
     result = null()
     if i == end and i > start and not (zero_only and nonzero):
         store_i8(normalized, count, 0)
-        # The legacy negative i64 scanner stops at an exact INT64_MIN prefix.
-        # Additional digits must still produce a larger ordinary Python int.
-        if negative:
-            result = _parse_bigint(normalized, 1, chosen, 1)
-        else:
-            result = py_int_from_cstr(normalized, chosen)
+        result = py_int_from_cstr(normalized, chosen)
     free(normalized)
     return result
 

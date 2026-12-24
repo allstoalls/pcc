@@ -322,6 +322,7 @@ def _gc_tracks_objects() -> int:
 
 
 pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
+py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 pcc_gc_young_log_thread_exit = extern("pcc_gc_young_log_thread_exit", (), c_void)
 
 
@@ -732,6 +733,32 @@ def pcc_gc_free_terminal_leaf(o) -> int:
     lifecycle CAS; 0, with nothing done, when the ordinary disposal must
     decide. A leaf releases nothing, so it needs no trashcan depth either.
     """
+    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
+        return 0
+    if _gc0_terminal_free_has_no_metadata(o) == 0:
+        return 0
+    if pcc_allocator_object_retire_live(o) == 0:
+        return 0
+    free(o)
+    return 1
+
+
+@c_abi_export("pcc_gc_free_dead_instance")
+def pcc_gc_free_dead_instance(o) -> int:
+    """Untrack and free an object whose own references are gone, in one step.
+
+    pcc_gc_free_terminal_leaf for a tracked object: 1 when the ordinary
+    note, untrack and free would each have found that ``o`` has nothing
+    recorded; 0 when they must decide, with ``o`` at most untracked, which
+    untracking it again leaves alone. pcc/proof/dead_instance.py proves this.
+    """
+    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
+        return 0
+    if _gc0_terminal_free_has_no_metadata(o) == 0:
+        return 0
+    py_gc_untrack(o)
+    # Untracking can wait for a lock or a stop, and the answers may be others
+    # by then. pcc_gc_free_object_memory asks at this place as well.
     if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
         return 0
     if _gc0_terminal_free_has_no_metadata(o) == 0:

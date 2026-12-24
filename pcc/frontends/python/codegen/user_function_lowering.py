@@ -59,6 +59,7 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_reads_stable_root,
     pin_rooted_direct_call_arguments,
 )
+from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_argument_returned_by_callee
 from pcc.frontends.python.codegen.class_body_scope import (
@@ -2479,15 +2480,48 @@ class UserFunctionLoweringMixin:
             self.current_function = saved_current_function
             self._current_entry_block = saved_entry_block
             self._try_err_block = saved_try_err_block
+        descriptor = self._new_vector_descriptor(name, vector_ir, len(original_args))
+        descriptors[name] = descriptor
+        return descriptor
+
+    def _load_vector_frame_slot(self, frame, index: int, label: str) -> ir.Value:
+        """One word of a vector entry's argument frame, borrowed."""
+        slot = self.builder.gep(frame, [ir.Constant(_I64, index)], name=self._fresh(label + ".slot"))
+        return self.builder.load(slot, name=self._fresh(label))
+
+    def _emit_vector_body_adapter(self, body_fn, arity: int) -> ir.Function:
+        """The tuple adapter of a function whose body is its vector entry.
+
+        The runtime moves the bound arguments into a vector frame. The body
+        is recorded as the adapter's vector descriptor, so an exact-arity
+        call enters it directly.
+        """
+        adapter = ir.Function(
+            self.module, ir.FunctionType(_CSTR, [_CSTR, _CSTR]), name=body_fn.name + "_tuple",
+        )
+        adapter.linkage = "internal"
+        builder = ir.IRBuilder(adapter.append_basic_block(name="entry"))
+        builder.ret(builder.call(
+            self.runtime["py_func_vector_tuple_entry"],
+            [body_fn.bitcast(_CSTR), adapter.args[0], adapter.args[1], ir.Constant(_I64, arity)],
+            name="vector.result",
+        ))
+        descriptors = getattr(self, "_native_vector_descriptors", None)
+        if descriptors is None:
+            descriptors = {}
+            self._native_vector_descriptors = descriptors
+        descriptors[adapter.name] = self._new_vector_descriptor(adapter.name, body_fn, arity)
+        return adapter
+
+    def _new_vector_descriptor(self, name: str, entry_fn, arity: int) -> ir.GlobalVariable:
+        """The static `{vector entry, arity}` words a function object points at."""
         descriptor_ty = ir.LiteralStructType([_CSTR, _I64])
         descriptor = ir.GlobalVariable(self.module, descriptor_ty, name=name + ".vector.desc")
         descriptor.linkage = "internal"
         descriptor.global_constant = True
         descriptor.initializer = ir.Constant(
-            descriptor_ty,
-            [vector_ir.bitcast(_CSTR), ir.Constant(_I64, len(original_args))],
+            descriptor_ty, [entry_fn.bitcast(_CSTR), ir.Constant(_I64, arity)],
         )
-        descriptors[name] = descriptor
         return descriptor
 
     def _emit_native_adapter_forward(
@@ -2632,10 +2666,11 @@ class UserFunctionLoweringMixin:
         self,
         orig_name: str,
         body_adapter: ir.Function,
+        code: ir.Value,
     ) -> ir.Function:
         """Build a PyFunc entry for async function values.
 
-        Direct async calls are lowered to ``py_coroutine_new_native`` at the
+        Direct async calls are lowered to ``py_coroutine_new_resumable`` at the
         call site. When an async function is first-class (for example through
         ``functools.partial``), the PyFunc entry itself must return that
         coroutine shell instead of running the async body immediately.
@@ -2665,7 +2700,7 @@ class UserFunctionLoweringMixin:
         coro = self.builder.call(
             self.runtime["py_coroutine_new_resumable"],
             [
-                self._attr_name_ptr(orig_name),
+                code,
                 runner,
                 adapter_ir.args[0],
                 adapter_ir.args[1],
@@ -3291,23 +3326,14 @@ class UserFunctionLoweringMixin:
         result.add_incoming(created, create_exit)
         return result
 
-    def _finish_native_callable_metadata(self, output, qualname, span):
+    def _finish_native_callable_metadata(self, output, code, span):
         """Initialize metadata through the callable's authoritative output slot."""
-        module_name = "__main__"
-        if self._skip_program_main and self.ast_module.name:
-            module_name = self.ast_module.name
         status = self.builder.call(
-            self.runtime["py_func_init_metadata_slots"],
-            [
-                self._as_gc_ptr(output),
-                self._pooled_cstr_ptr(module_name, ".pyfunc.module"),
-                self._pooled_cstr_ptr(qualname, ".pyfunc.qualname") if qualname else ir.Constant(_CSTR, None),
-            ],
+            self.runtime["py_func_init_metadata_slots"], [self._as_gc_ptr(output), code],
             name=self._fresh("function.metadata.status"),
         )
         self._slot_call_check_status(status, "callable metadata", span)
         self._emit_post_call_err_check(span)
-
 
     def _attach_native_vector_entry(self, adapter, output, fd) -> None:
         """Record the new callable's vector descriptor, when it has one.
@@ -3325,11 +3351,13 @@ class UserFunctionLoweringMixin:
 
     def _emit_rooted_native_callable(
         self, adapter, original_args, capture_exprs, display_name_ptr,
-        qualname, fd, label, cache_gv=None, enclosing_capture_names=(),
+        qualname, captured, fd, label, cache_gv=None, enclosing_capture_names=(),
         nested_scope=False, bridge_capture=None,
     ):
         """Construct, initialize and publish a callable under one output owner.
 
+        ``captured`` is the source name of each of ``capture_exprs`` and
+        whether its value is the variable's cell (code_descriptors.py).
         ``enclosing_capture_names`` are capture sources a class statement
         reads from its enclosing function rather than its namespace. With
         ``nested_scope`` no capture sees the bindings of a class body
@@ -3367,6 +3395,7 @@ class UserFunctionLoweringMixin:
             doc = self._static_literal_object_constant(fd.body[0].expr)
             if doc is None:
                 static_words = None
+        code = code_descriptor_pointer(self, fd, qualname, captured)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3375,9 +3404,6 @@ class UserFunctionLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block((output,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             try:
-                module_name = "__main__"
-                if self._skip_program_main and self.ast_module.name:
-                    module_name = self.ast_module.name
                 cache = ir.Constant(_CSTR, None)
                 if cache_gv is not None:
                     cache = self.builder.bitcast(cache_gv, _CSTR, name=self._fresh(label + ".cache"))
@@ -3386,9 +3412,7 @@ class UserFunctionLoweringMixin:
                     [
                         adapter, display_name_ptr,
                         emit_static_aggregate_descriptor(self, static_words, "func.sig"),
-                        self._pooled_cstr_ptr(module_name, ".pyfunc.module"),
-                        (self._pooled_cstr_ptr(qualname, ".pyfunc.qualname")
-                         if qualname else ir.Constant(_CSTR, None)),
+                        code,
                         doc if doc is not None else ir.Constant(_CSTR, None),
                         ir.Constant(_I64, function_header_flags(self, fd)),
                         cache, self._as_gc_ptr(output),
@@ -3468,7 +3492,7 @@ class UserFunctionLoweringMixin:
             output_cleanup = self._slot_call_cleanup_block((output,), target)
             self._try_err_block = output_cleanup
             self._cpy_operand_cleanup_block = output_cleanup
-            self._finish_native_callable_metadata(output, qualname, fd.span)
+            self._finish_native_callable_metadata(output, code, fd.span)
             if fd.body and isinstance(fd.body[0], ExprStmt) and isinstance(fd.body[0].expr, StrLit):
                 doc = self._emit_slot_call_operand(fd.body[0].expr, label + ".doc")
                 self._try_err_block = self._slot_call_cleanup_block((doc,), output_cleanup)
@@ -3562,23 +3586,6 @@ class UserFunctionLoweringMixin:
             self.builder.position_at_end(created_bb)
         if adapter_key == "":
             adapter_key = orig_name
-        body_adapter = self._emit_native_func_adapter(
-            adapter_key,
-            full_fn,
-            original_args,
-            free_names,
-            fd.return_ty,
-        )
-        adapter = (
-            self._emit_async_native_func_value_adapter(orig_name, body_adapter)
-            if fd.is_async
-            else body_adapter
-        )
-        capture_exprs = []
-        for name in free_names:
-            entry = self.env.get(name)
-            capture_ty = entry[2] if entry is not None and len(entry) >= 3 else DynType(name="dyn")
-            capture_exprs.append(Name(span=fd.span, ty=capture_ty, ident=name))
         # A hoisted nested def is emitted as ``__nested_<name>``; the function
         # object still reports CPython's ``__name__`` and ``__qualname__``
         # (``outer.<locals>.inner``), which reprs and argument errors show.
@@ -3589,6 +3596,28 @@ class UserFunctionLoweringMixin:
         display_name = _source_name(fd) if orig_name == fd.name else orig_name
         if qualname:
             display_name = qualname.rsplit(".", 1)[-1]
+        else:
+            qualname = display_name
+        cells = self._hoisted_capture_cells.get(("", fd.name, 0, 0), ())
+        captured = tuple((name, name in cells) for name in free_names)
+        body_adapter = self._emit_native_func_adapter(
+            adapter_key,
+            full_fn,
+            original_args,
+            free_names,
+            fd.return_ty,
+        )
+        adapter = (
+            self._emit_async_native_func_value_adapter(
+                orig_name, body_adapter, code_descriptor_pointer(self, fd, qualname, captured))
+            if fd.is_async
+            else body_adapter
+        )
+        capture_exprs = []
+        for name in free_names:
+            entry = self.env.get(name)
+            capture_ty = entry[2] if entry is not None and len(entry) >= 3 else DynType(name="dyn")
+            capture_exprs.append(Name(span=fd.span, ty=capture_ty, ident=name))
         if display_name.isidentifier():
             display_name_ptr = self._attr_name_ptr(display_name)
         else:
@@ -3596,7 +3625,7 @@ class UserFunctionLoweringMixin:
             display_name_ptr = self._pooled_cstr_ptr(display_name, ".pyfunc.name")
         fn_obj = self._emit_rooted_native_callable(
             adapter, original_args, tuple(capture_exprs), display_name_ptr,
-            qualname or display_name, fd, "function", cache_gv,
+            qualname, captured, fd, "function", cache_gv,
         )
         if cache_gv is None:
             return fn_obj

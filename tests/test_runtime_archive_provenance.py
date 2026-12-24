@@ -1153,7 +1153,7 @@ def test_manifest_is_deterministic_across_checkout_and_cache_roots(
 
 def test_makefile_requests_emitter_receipts_for_pcc_python_objects() -> None:
     plan = subprocess.run(
-        ["make", "-B", "-n", "build_py/py_tuple.o"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "build_py/py_tuple.o"],
         cwd=RUNTIME,
         capture_output=True,
         text=True,
@@ -1174,6 +1174,7 @@ def test_makefile_requests_emitter_receipts_for_pcc_python_objects() -> None:
             "make",
             "-B",
             "-n",
+            f"PYTHON={sys.executable}",
             "PCC_WITH_THREADS=1",
             "build_py/freestanding_thread_kernel_pthread.o",
         ],

@@ -7,10 +7,6 @@ contracts formerly mixed into ``pcc_threads.c``.
 """
 
 __pcc_runtime_port__ = True
-# The layout offsets and masks below are compile-time constants: their uses
-# in the lock, no-park and native-frame paths take immediates instead of
-# loading module variables that share cache lines with lock words.
-__pcc_fold_private_int_constants__ = True
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -196,8 +192,8 @@ _GRAPH_QUEUED_BIT: i64 = 4503599627370496
 define_global_null_ptr_array("pcc_container_lock_stripes", 1024)
 
 
-pthread_create = extern(
-    "pthread_create", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
+pcc_os_thread_create = extern(
+    "pcc_os_thread_create", (c_ptr, c_ptr, c_ptr), c_int64
 )
 pthread_join = extern("pthread_join", (c_ptr, c_ptr), c_int64)
 pthread_detach = extern("pthread_detach", (c_ptr,), c_int64)
@@ -2131,8 +2127,8 @@ def pcc_thread_start(out, entry, arg) -> int:
     store_ptr(start, 16, handle)
     # Attempt is logged before creation, even when the child runs immediately.
     _thread_log(thread_start_event, 0, handle)
-    status = pthread_create(
-        handle, null(), function_addr("pcc_thread_trampoline_py"), start
+    status = pcc_os_thread_create(
+        handle, function_addr("pcc_thread_trampoline_py"), start
     )
     if status != 0:
         _thread_log(thread_start_failed_event, status, handle)

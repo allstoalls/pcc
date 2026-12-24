@@ -209,7 +209,7 @@ int main(void) {
 
     reset();
     put32(object_bytes, TAG, T_FUNC);
-    check("func", 6);
+    check("func", 5);
 
     printf("failures %d\n", failures);
     return failures != 0;
@@ -242,6 +242,6 @@ def test_slices_continue_the_whole_visit(tmp_path, pcc_runtime_archive):
         "itemless h1\n"
         "tuple h1 o24r1 o32r1 o40r1\n"
         "dict h1 a8r1 a16r1 a56r1 a64r1\n"
-        "func h1 o24r1 o32r1 o40r1 o64r1 o80r1 o88r1\n"
+        "func h1 o24r1 o32r1 o64r1 o80r1 o88r1\n"
         "failures 0\n"
     )

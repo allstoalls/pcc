@@ -333,7 +333,11 @@ def split_general_method_decorators(body):
                 # then reads as the staticmethod or classmethod object.
                 kind = (stmt.decorators[position],)
                 position = position - 1
-            out.append(replace(stmt, name=hidden, decorators=kind))
+            # A code object starts at the first decorator.
+            span = stmt.span
+            if stmt.decorators:
+                span = replace(span, line=stmt.decorators[0].span.line)
+            out.append(replace(stmt, name=hidden, decorators=kind, span=span))
             value = Name(stmt.span, dyn, hidden)
             if unreceived:
                 value = Attr(stmt.span, dyn, value, "__func__")

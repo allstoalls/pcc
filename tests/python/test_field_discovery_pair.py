@@ -259,3 +259,27 @@ def test_repeated_discovery_parses_a_source_once(monkeypatch):
     assert original(source, [])
     closure.release_field_discovery_cache()
     assert not closure._FIELD_RUNTIME_USE
+
+
+def test_import_policy_parses_one_source_once(monkeypatch):
+    from pcc.frontends.python import pipeline_import_policy as policy, py_lift
+
+    parsed = []
+    parse = py_lift.parse_and_lift
+    monkeypatch.setattr(py_lift, "parse_and_lift", lambda *args: parsed.append(args[0]) or parse(*args))
+    monkeypatch.setattr(policy, "_SOURCE_ANSWERS", {})
+    threads = "import threading\nlock = threading.Lock()\n"
+    values = "import builtins\nkinds = [builtins.int]\nkind = builtins.str\n"
+    for _pass in range(3):
+        assert policy.uses_only_native_dispatch(threads, "threading")
+        assert not policy.uses_only_native_dispatch(threads + "print(threading)\n", "threading")
+        # Each module has its own answer for one source.
+        assert not policy.uses_only_native_dispatch(threads + "import gc\nprint(gc)\n", "gc")
+        assert policy.uses_only_native_dispatch(threads + "import gc\nprint(gc)\n", "threading")
+        assert policy.native_projections_only("import builtins\nkind = builtins.str\n", "builtins")
+        assert not policy.native_projections_only(values + "builtins.x = 1\n", "builtins")
+    assert len(parsed) == 6
+    # The library's own modules may use sys.
+    source = "import builtins, sys\nkind = builtins.str\nsize = sys.maxsize\n"
+    assert policy.native_projections_only(source, "builtins", True)
+    assert not policy.native_projections_only(source, "builtins")

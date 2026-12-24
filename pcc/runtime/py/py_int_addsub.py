@@ -4,10 +4,13 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_int64, c_ptr
 from pcc.runtime.py.py_abi_constants import PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET
-from pcc.unsafe import load_i32, ptr_is_null, store_i32
+from pcc.unsafe import load_i32, load_i64, logical_shift_right_i64, ptr_is_null, store_i32, store_i64
 
 
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+
+
+_LIMB_MASK = 4294967295
 
 
 def _load_u32(obj, offset: int) -> int:
@@ -15,10 +18,6 @@ def _load_u32(obj, offset: int) -> int:
     if v < 0:
         v = v + 4294967296
     return v
-
-
-def _store_u32(obj, offset: int, value: int) -> None:
-    store_i32(obj, offset, value)
 
 
 def _normalize(b) -> None:
@@ -67,51 +66,73 @@ def _abs_cmp(a, b) -> int:
 def _abs_add(a, b, sign_if_nonzero: int):
     la: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
     lb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
-    lr: int = lb + 1
-    if la > lb:
-        lr = la + 1
-    r = py_bigint_alloc(lr)
+    if la < lb:
+        return _abs_add(b, a, sign_if_nonzero)
+    r = py_bigint_alloc(la + 1)
     if ptr_is_null(r):
         return r
     carry: int = 0
-    i: int = 0
-    while i < lr:
-        av: int = 0
-        bv: int = 0
-        if i < la:
-            av = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        if i < lb:
-            bv = _load_u32(b, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        total: int = av + bv + carry
-        _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, total & 4294967295)
+    offset: int = PYINTOBJECT_DIGITS_OFFSET
+    shared: int = PYINTOBJECT_DIGITS_OFFSET + lb * 4
+    end: int = PYINTOBJECT_DIGITS_OFFSET + la * 4
+    pairs: int = shared - 4
+    while offset < pairs:
+        # A word at a time. A carry leaves bit 63 when both operands have it,
+        # or either has it and the sum lost it.
+        x: int = load_i64(a, offset)
+        y: int = load_i64(b, offset)
+        word: int = x + y + carry
+        store_i64(r, offset, word)
+        carry = logical_shift_right_i64((x & y) | ((x | y) & (word ^ -1)), 63)
+        offset = offset + 8
+    while offset < shared:
+        total: int = (load_i32(a, offset) & _LIMB_MASK) + (load_i32(b, offset) & _LIMB_MASK) + carry
+        store_i32(r, offset, total)
         carry = total >> 32
-        i = i + 1
+        offset = offset + 4
+    while offset < end:
+        total = (load_i32(a, offset) & _LIMB_MASK) + carry
+        store_i32(r, offset, total)
+        carry = total >> 32
+        offset = offset + 4
+    if carry != 0:
+        store_i32(r, end, carry)
+    else:
+        store_i32(r, PYINTOBJECT_NDIGITS_OFFSET, la)
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, sign_if_nonzero)
-    _normalize(r)
     return r
 
 
 def _abs_sub(a, b, sign_if_nonzero: int):
+    """|a| - |b| for |a| >= |b|."""
     la: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
     lb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
     r = py_bigint_alloc(la)
     if ptr_is_null(r):
         return r
     borrow: int = 0
-    i: int = 0
-    while i < la:
-        av: int = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        bv: int = 0
-        if i < lb:
-            bv = _load_u32(b, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        diff: int = av - bv - borrow
-        if diff < 0:
-            diff = diff + 4294967296
-            borrow = 1
-        else:
-            borrow = 0
-        _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, diff & 4294967295)
-        i = i + 1
+    offset: int = PYINTOBJECT_DIGITS_OFFSET
+    shared: int = PYINTOBJECT_DIGITS_OFFSET + lb * 4
+    end: int = PYINTOBJECT_DIGITS_OFFSET + la * 4
+    pairs: int = shared - 4
+    while offset < pairs:
+        x: int = load_i64(a, offset)
+        y: int = load_i64(b, offset)
+        word: int = x - y + borrow
+        store_i64(r, offset, word)
+        borrow = (((x ^ -1) & y) | (((x ^ -1) | y) & word)) >> 63
+        offset = offset + 8
+    while offset < shared:
+        # ``borrow`` is 0 or -1.
+        diff: int = (load_i32(a, offset) & _LIMB_MASK) - (load_i32(b, offset) & _LIMB_MASK) + borrow
+        store_i32(r, offset, diff)
+        borrow = diff >> 32
+        offset = offset + 4
+    while offset < end:
+        diff = (load_i32(a, offset) & _LIMB_MASK) + borrow
+        store_i32(r, offset, diff)
+        borrow = diff >> 32
+        offset = offset + 4
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, sign_if_nonzero)
     _normalize(r)
     return r

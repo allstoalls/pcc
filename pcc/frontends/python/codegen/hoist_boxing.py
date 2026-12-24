@@ -78,6 +78,48 @@ def local_method_capture_key(class_name, fd):
     return (class_name, fd.name, span.line, span.col)
 
 
+def captured_cells(fd, names) -> tuple:
+    """Those of ``names``, variables that ``fd`` captures, that are cells: the
+    others are captured by value."""
+    found: list = []
+    _find_captured_cells(fd.body, tuple(names), found)
+    return tuple(name for name in names if name_in(found, name) or name == "__class__")
+
+
+def _find_captured_cells(node, names, found) -> None:
+    if not names or node is None or _is_scalar(node):
+        return
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            _find_captured_cells(item, names, found)
+        return
+    if isinstance(node, Nonlocal):
+        for name in node.names:
+            if name_in(names, name):
+                append_name_once(found, name)
+        return
+    if isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident == CELL_READ:
+        cell = node.args[0]
+        if isinstance(cell, Name) and name_in(names, cell.ident):
+            append_name_once(found, cell.ident)
+        return
+    if isinstance(node, FuncDef):
+        for arg in node.args:
+            _find_captured_cells(arg.default, names, found)
+        _find_captured_cells(node.decorators, names, found)
+        local = function_local_bindings(node)
+        _find_captured_cells(node.body, tuple(name for name in names if not name_in(local, name)), found)
+        return
+    if isinstance(node, Lambda):
+        for param in node.params:
+            _find_captured_cells(param.default, names, found)
+            names = tuple(name for name in names if name != param.name)
+        _find_captured_cells(node.body, names, found)
+        return
+    for field in _dataclass_field_names(node):
+        if field != "span" and field != "ty":
+            _find_captured_cells(_dataclass_field_value(node, field, None), names, found)
+
 
 def _cell_unbound(span):
     return Call(span=span, ty=_DYN,

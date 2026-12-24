@@ -783,7 +783,6 @@ def test_frontend_type_tag_dispatch_tables_match_generated_aliases():
     assert isinstance_tags == {
         "NoneType": abi.PY_TYPE_NONE,
         **expected,
-        "FunctionType": abi.PY_TYPE_FUNC,
         "type": abi.PY_TYPE_CLASS,
         # isinstance(x, complex/memoryview) is answered natively (056e61852).
         "complex": abi.PY_TYPE_COMPLEX,

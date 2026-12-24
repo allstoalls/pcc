@@ -239,7 +239,7 @@ def test_linux_platform_process_uses_raw_wait4_and_kill_syscalls(tmp_path):
 def test_runtime_archive_plan_selects_platform_process_object():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
@@ -257,7 +257,7 @@ def test_runtime_archive_plan_selects_platform_process_object():
 def test_runtime_archive_builds_timeout_owner_from_pcc_python():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
@@ -311,11 +311,9 @@ def test_runtime_archive_process_symbols_are_owned_by_python_port(
         assert not system & externs
     assert {name for name, externs in helpers.items() if "pcc_platform_abort" in externs} == {"py_runtime_log.py"}
     assert {name for name, externs in helpers.items() if "pcc_platform_exit" in externs} == {"py_process.py"}
-    # No object calls the shell.
-    assert not any(
-        line.rstrip().split()[-1] == decorated + "system"
-        for line in undefined.stdout.splitlines()
-    )
+    # Only os.system calls the shell.
+    shells = [line for line in undefined.stdout.splitlines() if line.rstrip().split()[-1] == decorated + "system"]
+    assert all("_posix.o:" in line for line in shells), shells
 
 
 def test_default_runtime_sys_exit_uses_platform_process_owner(

@@ -94,6 +94,8 @@ def mock_pool(tmp_path, monkeypatch, failure=False, growth=False):
     monkeypatch.setattr(pool.time, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(pool.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(workers, '_coordinator_rss_bytes', lambda: MIB)
+    # A compile of another test may have left the process that forks workers.
+    monkeypatch.setattr(pool, '_host_fork_server_bytes', lambda: 0)
 
     def start(specs, index):
         assert specs[index][0] == ['command' + str(index)]

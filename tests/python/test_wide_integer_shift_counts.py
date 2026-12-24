@@ -44,7 +44,7 @@ class _ShiftMemory:
         self.error = None
         self.fail_allocation = fail_allocation
         self.allocations = []
-        self.copies = []
+        self.views = []
         self.true, self.false = _Heap(1, boolean=True), _Heap(0, boolean=True)
         common = dict(vars(abi))
         common.update({
@@ -56,11 +56,13 @@ class _ShiftMemory:
             "untag_int": lambda p: p,
             "load_i32": self.load, "store_i32": self.store,
             "logical_shift_left_i64": lambda n, shift: n << shift,
+            "logical_shift_right_i64": lambda n, shift: (n & (1 << 64) - 1) >> shift,
+            "stack_alloc": lambda size: size, "ptr_add": lambda p, offset: p,
             "py_int_from_i64": self.obj,
             "py_int_bit_length": lambda p: abs(self.value(p)).bit_length(),
             "py_bigint_alloc": self.allocate,
             "py_bigint_from_i64": lambda n: _Heap(n),
-            "py_bigint_from_any": self.copy,
+            "py_bigint_view": self.view,
             "py_bigint_to_pyobject": self.wrap,
             "py_incref": self.incref, "free": self.free,
             "py_exc_new": lambda kind, message: (kind, message),
@@ -75,7 +77,8 @@ class _ShiftMemory:
     @staticmethod
     def load_bodies(path, namespace):
         tree = ast.parse(path.read_text())
-        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+        functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.Assign))
+                     and "extern" not in ast.unparse(n).split("(")[0]]
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), namespace)
         return namespace
 
@@ -117,9 +120,15 @@ class _ShiftMemory:
         self.allocations.append(digits)
         return None if self.fail_allocation == "allocate" else _Heap(digits=digits)
 
-    def copy(self, obj):
-        self.copies.append(obj)
-        return None if self.fail_allocation == "copy" else _Heap(self.value(obj))
+    def view(self, obj, scratch):
+        """py_bigint_view: a heap int itself, any other int written to scratch."""
+        assert scratch >= abi.PYINTOBJECT_DIGITS_OFFSET + 8
+        self.views.append(obj)
+        if self.fail_allocation == "view":
+            return None
+        if isinstance(obj, _Heap) and obj is not self.true and obj is not self.false:
+            return obj
+        return _Heap(self.value(obj))
 
     def wrap(self, obj):
         value = self.value(obj)
@@ -168,8 +177,8 @@ def test_wide_shift_matches_qualified_python_body_model(op, count, value):
     else:
         actual = ("value", memory.value(result))
     assert actual == expected
-    # Huge-count decisions require neither copying operands nor big buffers.
-    assert memory.allocations == [] and memory.copies == []
+    # Huge-count decisions require neither reading operands nor big buffers.
+    assert memory.allocations == [] and memory.views == []
     for obj, fields, references in before:
         assert not obj.freed and obj.fields == fields and obj.references == references
 
@@ -223,7 +232,7 @@ def test_python_enormous_size_boundary_is_separate_from_pcc_capacity(value):
         memory = _ShiftMemory()
         result = memory.ns["py_int_shl"](memory.obj(value), memory.obj(count))
         assert result is None and memory.error == expected
-        assert memory.allocations == [] and memory.copies == []
+        assert memory.allocations == [] and memory.views == []
     assert _outcome(operator.lshift, value, last_count_with_fitting_python_layout + 1) == (
         "OverflowError", "too many digits in integer")
 
@@ -245,7 +254,7 @@ def test_bigint_shift_capacity_guard_does_not_reject_fitting_layout(bits):
 
 
 @pytest.mark.parametrize("op", ["shl", "shr"])
-@pytest.mark.parametrize("phase", ["copy", "allocate", "wrap"])
+@pytest.mark.parametrize("phase", ["view", "allocate", "wrap"])
 def test_shift_allocation_failure_raises_memory_error(op, phase):
     memory = _ShiftMemory(fail_allocation=phase)
     result = memory.ns["py_int_" + op](memory.obj(HUGE * HUGE), 65)
@@ -253,12 +262,12 @@ def test_shift_allocation_failure_raises_memory_error(op, phase):
 
 
 @pytest.mark.parametrize("op", ["shl", "shr"])
-def test_heap_zero_with_huge_count_needs_no_copy_or_buffer(op):
-    memory = _ShiftMemory(fail_allocation="copy")
+def test_heap_zero_with_huge_count_needs_no_view_or_buffer(op):
+    memory = _ShiftMemory(fail_allocation="view")
     zero = _Heap(0)
     result = memory.ns["py_int_" + op](zero, memory.obj(HUGE))
     assert result == 0 and memory.error is None
-    assert memory.allocations == [] and memory.copies == []
+    assert memory.allocations == [] and memory.views == []
     assert zero.references == 1 and not zero.freed
 
 

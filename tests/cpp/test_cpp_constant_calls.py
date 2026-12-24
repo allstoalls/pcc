@@ -73,6 +73,8 @@ VALID = (
     'constexpr int f(int x){return x?1:1/x;} static_assert(f(1)==1,"");',
     'constexpr int f(int x){return x>0&&10/x>1;} static_assert(!f(0),"");',
     'constexpr int f(){return 3;} enum E{A=f()}; static_assert(A==3,"");',
+    'constexpr int f(int x=4,long y=sizeof(int)){return x+y;} static_assert(f()==8&&f(1)==5&&f(1,1)==2,"");',
+    'enum E{A=2}; constexpr int f(E x=A,bool y=7){return x+y;} static_assert(f()==3,"");',
     'enum class E:int{A=1,B=2}; constexpr int f(E e){return e==E::B?9:1;} static_assert(f(E::B)==9,"");',
     'constexpr double f(double x){return x*2;} static_assert(f(1.25)==2.5,"");',
     'constexpr int f(int x, int){return x;} static_assert(f(1,2)==1,"");',
@@ -119,7 +121,7 @@ GAPS = (
     ('constexpr int f(int x){int y=0;y+=x;return y;} static_assert(f(2)==2,"");', VALUE),
     ('constexpr int f(int x){for(int i=0;i<3;i++)x+=i;return x;} static_assert(f(0)==3,"");', VALUE),
     ('constexpr int f(int n){switch(n){case 1:return 5;default:return 6;}} static_assert(f(1)==5,"");', VALUE),
-    ('constexpr int f(int x=4){return x;} static_assert(f()==4,"");', VALUE),
+    ('constexpr bool f(double x=4.0){return x>3;} static_assert(f(),"");', VALUE),
     ('constexpr int f(int x){return x==0?0:f(x-1)+1;} static_assert(f(200)==200,"");', VALUE),
 )
 

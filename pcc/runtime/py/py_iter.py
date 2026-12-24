@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_FLAG_ITER_DICT,
     PY_FLAG_ITER_SET,
     PY_TYPE_BOOL,
@@ -19,6 +20,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_FILE,
+    PY_TYPE_FUNC,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -41,7 +43,6 @@ from pcc.unsafe import (
     define_global_i32,
     define_global_null_ptr_array,
     global_addr,
-    free,
     global_load_ptr,
     int_to_ptr,
     is_tagged_int,
@@ -49,7 +50,6 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
-    malloc,
     memset,
     null,
     ptr_add,
@@ -101,6 +101,9 @@ py_tuple_new     = extern("py_tuple_new",     (c_int64,),               c_ptr)
 py_tuple_set_item= extern("py_tuple_set_item",(c_ptr, c_int64, c_ptr),  c_void)
 py_tuple_get     = extern("py_tuple_get",     (c_ptr, c_int64),         c_ptr)
 py_obj_call      = extern("py_obj_call",      (c_ptr, c_ptr, c_ptr),    c_ptr)
+py_builtin_type_call_one = extern("py_builtin_type_call_one", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_vector_borrowed_roots = extern(
+    "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64)
 py_obj_eq        = extern("py_obj_eq",        (c_ptr, c_ptr),           c_int64)
 py_exc_new       = extern("py_exc_new",       (c_int64, c_ptr),         c_ptr)
 py_err_occurred  = extern("py_err_occurred",  (),                       c_int64)
@@ -144,6 +147,7 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
 py_range_class_new = extern("py_range_class_new", (), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -171,6 +175,8 @@ pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
+py_instance_assign_field = extern("py_instance_assign_field", (c_ptr, c_int32, c_ptr), c_int64)
 py_class_new_builtin = extern(
     "py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr
 )
@@ -432,11 +438,31 @@ def py_obj_raise_not_iterable(o) -> None:
     _raise_typed_object_error(o, cstr("' object is not iterable"))
 
 
+@c_abi_export("py_obj_raise_not_awaitable")
+def py_obj_raise_not_awaitable(o) -> None:
+    """Raise the TypeError of ``await o``: "'int' object can't be awaited"."""
+    _raise_typed_object_error(o, cstr("' object can't be awaited"))
+
+
+@c_abi_export("py_obj_raise_not_exception")
+def py_obj_raise_not_exception(o) -> None:
+    """Raise the TypeError of ``throw(o)`` for something that is no exception."""
+    _raise_type_name_error(
+        cstr("exceptions must be classes or instances deriving from BaseException, not "), o, cstr(""))
+
+
 def _raise_typed_object_error(o, suffix) -> None:
     """TypeError "'<type(o).__name__>" + suffix."""
-    message = stack_alloc(160)
-    store_i8(message, 0, 39)
-    length: int = 1
+    _raise_type_name_error(cstr("'"), o, suffix)
+
+
+def _raise_type_name_error(prefix, o, suffix) -> None:
+    """TypeError prefix + type(o).__name__ + suffix."""
+    message = stack_alloc(240)
+    length: int = 0
+    while load_i8(prefix, length) != 0:
+        store_i8(message, length, load_i8(prefix, length))
+        length = length + 1
     name = py_obj_type_name(o)
     if ptr_is_null(name) == 0:
         text = py_str_utf8(name)
@@ -721,8 +747,14 @@ def _obj_iter_body(o, unpacking: int):
     handled = stack_alloc(8)
     store_i64(handled, 0, 0)
     dunder = py_user_special_dispatch(o, cstr("__iter__"), null(), null(), 0, 0, null(), handled)
-    if not ptr_is_null(dunder) or py_err_occurred() != 0:
+    if not ptr_is_null(dunder):
         return dunder
+    if py_err_occurred() != 0:
+        if py_obj_special_state(o, cstr("__iter__")) == 2:
+            # __iter__ = None says that the type is not iterable.
+            py_clear_exception()
+            py_obj_raise_not_iterable(o)
+        return null()
     if load_i64(handled, 0) == 0 and _iter_type_has_getitem(o) != 0:
         # CPython's sequence protocol: a type with __getitem__ and no
         # __iter__ iterates o[0], o[1], ... until IndexError/StopIteration.
@@ -1232,16 +1264,28 @@ def py_tuple_iter_new(wrapper):
 # ---- map, filter, zip, enumerate and reversed --------------------------------
 #
 # Each is a lazy iterator, an instance of an immortal builtin class (one per
-# kind, made once) whose state lives in private instance attributes:
-#   map          __pcc_fn__, __pcc_its__ (a tuple of iterators), __pcc_strict__
-#   filter       __pcc_fn__, __pcc_it__
-#   zip          __pcc_its__, __pcc_strict__
-#   enumerate    __pcc_it__, __pcc_at__ (the next count)
+# kind, made once) whose state lives in four declared fields, read and
+# written by index:
+#   map          the iterators (a tuple), the function, the strict flag
+#   filter       the iterator, the function
+#   zip          the iterators (a tuple), -, the strict flag
+#   enumerate    the iterator, the next count
 #   reversed, list_reverseiterator, dict_reversekeyiterator
-#                __pcc_seq__ (None once exhausted), __pcc_at__ (the next index)
+#                the sequence (None once exhausted), the next index, and for
+#                a dict the dict and its size at the start
 #   range_iterator
-#                __pcc_at__ (the next value), __pcc_step__, __pcc_left__
+#                -, the next value, the step, how many are left
 #
+_STATE_SOURCE = 0
+_STATE_FN = 1
+_STATE_AT = 1
+_STATE_STRICT = 2
+_STATE_DICT = 2
+_STATE_STEP = 2
+_STATE_SIZE = 3
+_STATE_LEFT = 3
+_STATE_FIELDS = 4
+
 # Slot _RANGE_CLASS holds the class range, which is not an iterator.
 
 _ADAPTER_MAP = 0
@@ -1290,7 +1334,15 @@ def _adapter_class(kind: int):
         # range's members live in its namespace (py_class).
         made = py_range_class_new()
     else:
-        made = py_class_new_builtin(_adapter_name(kind), null(), 0, null(), 0)
+        fields = stack_alloc(_STATE_FIELDS * C_POINTER_SIZE)
+        store_ptr(fields, 0, cstr("__pcc_source__"))
+        store_ptr(fields, C_POINTER_SIZE, cstr("__pcc_at__"))
+        store_ptr(fields, 2 * C_POINTER_SIZE, cstr("__pcc_step__"))
+        store_ptr(fields, 3 * C_POINTER_SIZE, cstr("__pcc_left__"))
+        made = py_class_new_builtin(_adapter_name(kind), null(), 0, fields, _STATE_FIELDS)
+        if (kind >= _ADAPTER_REVERSED and ptr_is_null(made) == 0
+                and py_iter_class_add_hint(made) != 0):
+            return null()
     if ptr_is_null(made) != 0:
         return null()
     # The first class published is every caller's; a builtin class is
@@ -1403,7 +1455,7 @@ def _adapter_strict_error(owner, its, exhausted: int) -> None:
 def _adapter_end(o, owner, its, exhausted: int, quiet: i64) -> None:
     """Argument ``exhausted`` of a map or zip ran out: its strict check,
     then the end of the iteration."""
-    strict = py_obj_getattr(o, cstr("__pcc_strict__"))
+    strict = py_instance_get_field(o, _STATE_STRICT)
     if ptr_is_null(strict) != 0:
         return
     is_strict: int = ptr_eq(strict, global_load_ptr("py_True"))
@@ -1438,26 +1490,72 @@ def _adapter_items(o, owner, its, quiet: i64):
     return items
 
 
+def _call_with(fn, item):
+    """``fn(item)``, a NEW reference, or NULL with an error set.
+
+    A function takes the item from a root of this frame, and int, str, float
+    and bool convert it; only another callable needs an argument tuple.
+    """
+    tag: int = -1
+    if is_tagged_int(fn) == 0:
+        tag = load_i32(fn, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_CLASS:
+        handled = stack_alloc(8)
+        converted = py_builtin_type_call_one(fn, item, handled)
+        if load_i64(handled, 0) != 0:
+            return converted
+    if tag == PY_TYPE_FUNC:
+        roots = stack_alloc(4 * C_POINTER_SIZE)
+        store_ptr(roots, 0, fn)
+        store_ptr(roots, C_POINTER_SIZE, item)
+        store_ptr(roots, 2 * C_POINTER_SIZE, null())
+        store_ptr(roots, 3 * C_POINTER_SIZE, ptr_add(roots, C_POINTER_SIZE))
+        result_slot = ptr_add(roots, 2 * C_POINTER_SIZE)
+        if py_obj_call_vector_borrowed_roots(
+                roots, null(), ptr_add(roots, 3 * C_POINTER_SIZE), 1, result_slot, 0) != 0:
+            return null()
+        return pcc_gc_take_slot(result_slot)
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        return null()
+    py_tuple_set_item(args, 0, item)
+    result = py_obj_call(fn, args, global_load_ptr("py_None"))
+    py_decref(args)
+    return result
+
+
 def _map_next(o, quiet: i64):
-    its = py_obj_getattr(o, cstr("__pcc_its__"))
+    its = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(its) != 0:
         return null()
-    args = _adapter_items(o, cstr("map()"), its, quiet)
+    owner = cstr("map()")
+    single: int = 1 if py_tuple_len(its) == 1 else 0
+    if single != 0:
+        it = py_tuple_get(its, 0)
+        args = _adapter_step(it)
+        py_decref(it)
+        if ptr_is_null(args) != 0 and py_err_occurred() == 0:
+            _adapter_end(o, owner, its, 0, quiet)
+    else:
+        args = _adapter_items(o, owner, its, quiet)
     py_decref(its)
     if ptr_is_null(args) != 0:
         return null()
-    fn = py_obj_getattr(o, cstr("__pcc_fn__"))
+    fn = py_instance_get_field(o, _STATE_FN)
     if ptr_is_null(fn) != 0:
         py_decref(args)
         return null()
-    result = py_obj_call(fn, args, global_load_ptr("py_None"))
+    if single != 0:
+        result = _call_with(fn, args)
+    else:
+        result = py_obj_call(fn, args, global_load_ptr("py_None"))
     py_decref(fn)
     py_decref(args)
     return result
 
 
 def _zip_next(o, quiet: i64):
-    its = py_obj_getattr(o, cstr("__pcc_its__"))
+    its = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(its) != 0:
         return null()
     if py_tuple_len(its) == 0:
@@ -1470,10 +1568,10 @@ def _zip_next(o, quiet: i64):
 
 
 def _filter_next(o, quiet: i64):
-    it = py_obj_getattr(o, cstr("__pcc_it__"))
+    it = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(it) != 0:
         return null()
-    fn = py_obj_getattr(o, cstr("__pcc_fn__"))
+    fn = py_instance_get_field(o, _STATE_FN)
     if ptr_is_null(fn) != 0:
         py_decref(it)
         return null()
@@ -1491,14 +1589,10 @@ def _filter_next(o, quiet: i64):
             if ptr_eq(fn, none) != 0:
                 truth = py_obj_truthy(item)
             else:
-                args = py_tuple_new(1)
-                if ptr_is_null(args) == 0:
-                    py_tuple_set_item(args, 0, item)
-                    verdict = py_obj_call(fn, args, none)
-                    py_decref(args)
-                    if ptr_is_null(verdict) == 0:
-                        truth = py_obj_truthy(verdict)
-                        py_decref(verdict)
+                verdict = _call_with(fn, item)
+                if ptr_is_null(verdict) == 0:
+                    truth = py_obj_truthy(verdict)
+                    py_decref(verdict)
             if py_err_occurred() != 0:
                 py_decref(item)
                 searching = 0
@@ -1513,7 +1607,7 @@ def _filter_next(o, quiet: i64):
 
 
 def _enumerate_next(o, quiet: i64):
-    it = py_obj_getattr(o, cstr("__pcc_it__"))
+    it = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(it) != 0:
         return null()
     item = _adapter_step(it)
@@ -1522,7 +1616,7 @@ def _enumerate_next(o, quiet: i64):
         if py_err_occurred() == 0:
             _iter_exhausted(quiet)
         return null()
-    at = py_obj_getattr(o, cstr("__pcc_at__"))
+    at = py_instance_get_field(o, _STATE_AT)
     if ptr_is_null(at) != 0:
         py_decref(item)
         return null()
@@ -1539,7 +1633,7 @@ def _enumerate_next(o, quiet: i64):
         if ptr_is_null(pair) == 0:
             py_decref(pair)
         return null()
-    status: int = py_instance_setattr(o, cstr("__pcc_at__"), following)
+    status: int = py_instance_assign_field(o, _STATE_AT, following)
     py_decref(following)
     if status != 0:
         py_decref(pair)
@@ -1548,7 +1642,7 @@ def _enumerate_next(o, quiet: i64):
 
 
 def _reversed_next(o, kind: int, quiet: i64):
-    seq = py_obj_getattr(o, cstr("__pcc_seq__"))
+    seq = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(seq) != 0:
         return null()
     none = global_load_ptr("py_None")
@@ -1559,7 +1653,7 @@ def _reversed_next(o, kind: int, quiet: i64):
     if kind == _ADAPTER_DICT_REVERSE and _dict_reverse_changed(o) != 0:
         py_decref(seq)
         return null()
-    at = py_obj_getattr(o, cstr("__pcc_at__"))
+    at = py_instance_get_field(o, _STATE_AT)
     if ptr_is_null(at) != 0:
         py_decref(seq)
         return null()
@@ -1587,7 +1681,7 @@ def _reversed_next(o, kind: int, quiet: i64):
         if ptr_is_null(following) != 0:
             py_decref(item)
             return null()
-        status: int = py_instance_setattr(o, cstr("__pcc_at__"), following)
+        status: int = py_instance_assign_field(o, _STATE_AT, following)
         py_decref(following)
         if status != 0:
             py_decref(item)
@@ -1596,9 +1690,9 @@ def _reversed_next(o, kind: int, quiet: i64):
     if py_err_occurred() != 0:
         return null()
     # An exhausted reverse iterator lets go of its sequence.
-    py_instance_setattr(o, cstr("__pcc_seq__"), none)
+    py_instance_assign_field(o, _STATE_SOURCE, none)
     if kind == _ADAPTER_DICT_REVERSE:
-        py_instance_setattr(o, cstr("__pcc_dict__"), none)
+        py_instance_assign_field(o, _STATE_DICT, none)
     _iter_exhausted(quiet)
     return null()
 
@@ -1606,10 +1700,10 @@ def _reversed_next(o, kind: int, quiet: i64):
 def _dict_reverse_changed(o) -> int:
     """1 with CPython's RuntimeError set once reversed(d)'s dict changed
     size; every later step fails too."""
-    d = py_obj_getattr(o, cstr("__pcc_dict__"))
+    d = py_instance_get_field(o, _STATE_DICT)
     if ptr_is_null(d) != 0:
         return 1
-    size = py_obj_getattr(o, cstr("__pcc_size__"))
+    size = py_instance_get_field(o, _STATE_SIZE)
     if ptr_is_null(size) != 0:
         py_decref(d)
         return 1
@@ -1622,7 +1716,7 @@ def _dict_reverse_changed(o) -> int:
     if expected >= 0:
         sticky = py_int_from_i64(-1)
         if ptr_is_null(sticky) == 0:
-            py_instance_setattr(o, cstr("__pcc_size__"), sticky)
+            py_instance_assign_field(o, _STATE_SIZE, sticky)
             py_decref(sticky)
     _raise_changed_size(PY_FLAG_ITER_DICT)
     return 1
@@ -1651,9 +1745,9 @@ def _adapter_new(kind: int):
     return py_instance_new(cls)
 
 
-def _adapter_store(o, name, value) -> int:
-    """Store one state attribute; on failure release ``o`` and return -1."""
-    if py_instance_setattr(o, name, value) != 0:
+def _adapter_store(o, field: int, value) -> int:
+    """Store one state field; on failure release ``o`` and return -1."""
+    if py_instance_assign_field(o, field, value) != 0:
         py_runtime_error_if_unset(cstr("lazy iterator"), cstr("state store failed"))
         py_decref(o)
         return -1
@@ -1779,18 +1873,18 @@ def _map_or_zip_call(kind: int, args, kwargs):
     if ptr_is_null(made) != 0:
         py_decref(its)
         return null()
-    status: int = _adapter_store(made, cstr("__pcc_its__"), its)
+    status: int = _adapter_store(made, _STATE_SOURCE, its)
     py_decref(its)
     if status != 0:
         return null()
     flag = global_load_ptr("py_False")
     if strict != 0:
         flag = global_load_ptr("py_True")
-    if _adapter_store(made, cstr("__pcc_strict__"), flag) != 0:
+    if _adapter_store(made, _STATE_STRICT, flag) != 0:
         return null()
     if kind == _ADAPTER_MAP:
         fn = py_tuple_get(args, 0)
-        status = _adapter_store(made, cstr("__pcc_fn__"), fn)
+        status = _adapter_store(made, _STATE_FN, fn)
         py_decref(fn)
         if status != 0:
             return null()
@@ -1818,12 +1912,12 @@ def _filter_call(args, kwargs):
     if ptr_is_null(made) != 0:
         py_decref(it)
         return null()
-    status: int = _adapter_store(made, cstr("__pcc_it__"), it)
+    status: int = _adapter_store(made, _STATE_SOURCE, it)
     py_decref(it)
     if status != 0:
         return null()
     fn = py_tuple_get(args, 0)
-    status = _adapter_store(made, cstr("__pcc_fn__"), fn)
+    status = _adapter_store(made, _STATE_FN, fn)
     py_decref(fn)
     if status != 0:
         return null()
@@ -1941,11 +2035,11 @@ def _enumerate_call(args, kwargs):
         return null()
     made = _adapter_new(_ADAPTER_ENUMERATE)
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("__pcc_it__"), it) != 0:
+        if _adapter_store(made, _STATE_SOURCE, it) != 0:
             made = null()
     py_decref(it)
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("__pcc_at__"), count) != 0:
+        if _adapter_store(made, _STATE_AT, count) != 0:
             made = null()
     py_decref(count)
     return made
@@ -2024,7 +2118,7 @@ def _reversed_of(seq):
         return null()
     made = _adapter_new(kind)
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("__pcc_seq__"), source) != 0:
+        if _adapter_store(made, _STATE_SOURCE, source) != 0:
             made = null()
     py_decref(source)
     if ptr_is_null(made) != 0:
@@ -2033,19 +2127,19 @@ def _reversed_of(seq):
     if ptr_is_null(at) != 0:
         py_decref(made)
         return null()
-    status: int = _adapter_store(made, cstr("__pcc_at__"), at)
+    status: int = _adapter_store(made, _STATE_AT, at)
     py_decref(at)
     if status != 0:
         return null()
     if kind == _ADAPTER_DICT_REVERSE:
         # The dict and its size at the start: each step checks it.
-        if _adapter_store(made, cstr("__pcc_dict__"), seq) != 0:
+        if _adapter_store(made, _STATE_DICT, seq) != 0:
             return null()
         size = py_int_from_i64(py_dict_len(seq))
         if ptr_is_null(size) != 0:
             py_decref(made)
             return null()
-        size_status: int = _adapter_store(made, cstr("__pcc_size__"), size)
+        size_status: int = _adapter_store(made, _STATE_SIZE, size)
         py_decref(size)
         if size_status != 0:
             return null()
@@ -2196,6 +2290,15 @@ def py_range_is(o) -> int:
     return 1 if py_iter_adapter_class_kind(cls) == _RANGE_CLASS else 0
 
 
+def _range_store(o, name, value) -> int:
+    """Store one attribute of a range; on failure release ``o`` and return -1."""
+    if py_instance_setattr(o, name, value) != 0:
+        py_runtime_error_if_unset(cstr("range"), cstr("state store failed"))
+        py_decref(o)
+        return -1
+    return 0
+
+
 def _range_make(start, stop, step):
     """A NEW range of the ints ``start``, ``stop`` and ``step`` (borrowed;
     step is not 0), or NULL."""
@@ -2204,16 +2307,16 @@ def _range_make(start, stop, step):
         return null()
     made = _adapter_new(_RANGE_CLASS)
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("start"), start) != 0:
+        if _range_store(made, cstr("start"), start) != 0:
             made = null()
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("stop"), stop) != 0:
+        if _range_store(made, cstr("stop"), stop) != 0:
             made = null()
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("step"), step) != 0:
+        if _range_store(made, cstr("step"), step) != 0:
             made = null()
     if ptr_is_null(made) == 0:
-        if _adapter_store(made, cstr("__pcc_len__"), length) != 0:
+        if _range_store(made, cstr("__pcc_len__"), length) != 0:
             made = null()
     py_decref(length)
     return made
@@ -2379,11 +2482,11 @@ def _range_iterator(start, step, count):
     made = _adapter_new(_ADAPTER_RANGE_ITER)
     if ptr_is_null(made) != 0:
         return null()
-    if _adapter_store(made, cstr("__pcc_at__"), start) != 0:
+    if _adapter_store(made, _STATE_AT, start) != 0:
         return null()
-    if _adapter_store(made, cstr("__pcc_step__"), step) != 0:
+    if _adapter_store(made, _STATE_STEP, step) != 0:
         return null()
-    if _adapter_store(made, cstr("__pcc_left__"), count) != 0:
+    if _adapter_store(made, _STATE_LEFT, count) != 0:
         return null()
     return made
 
@@ -2432,25 +2535,25 @@ def py_range_reversed(r):
 
 
 def _range_next(o, quiet: i64):
-    left = py_obj_getattr(o, cstr("__pcc_left__"))
+    left = py_instance_get_field(o, _STATE_LEFT)
     if ptr_is_null(left) != 0:
         return null()
     if _int_sign(left) <= 0:
         py_decref(left)
         _iter_exhausted(quiet)
         return null()
-    at = py_obj_getattr(o, cstr("__pcc_at__"))
+    at = py_instance_get_field(o, _STATE_AT)
     step = null()
     if ptr_is_null(at) == 0:
-        step = py_obj_getattr(o, cstr("__pcc_step__"))
+        step = py_instance_get_field(o, _STATE_STEP)
     status: int = -1
     if ptr_is_null(step) == 0:
         following = _int_add(at, step)
         remaining = _int_sub(left, tag_int(1))
         if ptr_is_null(following) == 0 and ptr_is_null(remaining) == 0:
-            status = py_instance_setattr(o, cstr("__pcc_at__"), following)
+            status = py_instance_assign_field(o, _STATE_AT, following)
             if status == 0:
-                status = py_instance_setattr(o, cstr("__pcc_left__"), remaining)
+                status = py_instance_assign_field(o, _STATE_LEFT, remaining)
         if ptr_is_null(following) == 0:
             py_decref(following)
         if ptr_is_null(remaining) == 0:

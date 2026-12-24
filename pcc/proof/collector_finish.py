@@ -9,8 +9,9 @@ from pcc.proof.collector_batch import at
 from pcc.proof.collector_disposal_source import collect_drain_loop1, collect_release_loop1
 from pcc.proof.collector_free import Named, NamedEnd, NamedNext, and_no, put_other
 from pcc.proof.collector_ground import pick_number
-from pcc.proof.collector_hold import both_false, left_false
-from pcc.proof.collector_refinement import branch, differ, look, otherwise, reads_ptr, step, true_is_false
+from pcc.proof.collector_refinement import (
+    and_left_false, both_false, branch, differ, look, otherwise, reads_ptr, step, true_is_false,
+)
 from pcc.proof.collector_yard import every, gone_block, joins, kept_block
 from pcc.proof.memory import (
     At, Cell, Count, Done, Gone, Link, Mem, Memory, Out, World, cleared, free, is_gone, put,
@@ -207,7 +208,7 @@ def word_owed(thing: Fn[Nat, Bool], base: Memory, counts: Fn[Nat, Nat], m: Memor
 ], no: Eq[thing(b), False], word: Eq[base.heap(b)(o), new]) -> Eq[m.heap(b)(o), new]:
     match owed:
         case Owes(_, same, _, _):
-            return trans(same(b)(o)(left_false(thing(b), o == 0, no)), word)
+            return trans(same(b)(o)(and_left_false(thing(b), o == 0, no)), word)
 
 
 def thing_word(thing: Fn[Nat, Bool], b: Nat, o: Nat, u: Nat, t: Eq[thing(u), True], no: Eq[thing(b) and o == 0, False]) -> Eq[
@@ -215,7 +216,7 @@ def thing_word(thing: Fn[Nat, Bool], b: Nat, o: Nat, u: Nat, t: Eq[thing(u), Tru
 ]:
     match look(o == 0), look(b == u):
         case (Inr(other), _):
-            return left_false(o == 0, b == u, other)
+            return and_left_false(o == 0, b == u, other)
         case (_, Inr(other)):
             return and_no(o == 0, b == u, other)
         case (Inl(first), Inl(same)):

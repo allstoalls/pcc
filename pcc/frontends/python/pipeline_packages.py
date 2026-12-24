@@ -8,6 +8,8 @@ from typing import Optional
 from pcc.package.environment import package_environment_fingerprint as environment_fingerprint
 from pcc.package.environment import package_site_roots as environment_site_roots
 from pcc.driver.paths import directory_entry_names, resolve_module_src
+from pcc.frontends.python import module_lookup as _module_lookup
+from pcc.frontends.python.module_inputs import note_native_extension
 
 NATIVE_EXTENSION_SUFFIXES = (".so", ".dylib", ".pyd", ".dll")
 
@@ -50,7 +52,12 @@ def native_extension_name_uses_cpython_abi(path: str) -> bool:
 
 def resolve_pcc_native_extension_path(module_name: str) -> Optional[str]:
     """Return a pcc-native extension artifact for ``module_name`` if present."""
+    path = _native_extension_path(module_name)
+    note_native_extension(module_name, path is not None)
+    return path
 
+
+def _native_extension_path(module_name: str) -> Optional[str]:
     relative = str(module_name or "").replace(".", os.sep)
     if not relative:
         return None
@@ -140,6 +147,15 @@ def project_root_search_dirs(start_dir: str) -> list[str]:
 def resolve_module_src_for_import(
     root_dir: str, dotted_name: str
 ) -> Optional[str]:
+    return _module_lookup.look(
+        "module below " + str(root_dir), dotted_name,
+        lambda name: _find_module_src_for_import(root_dir, name),
+    )
+
+
+def _find_module_src_for_import(
+    root_dir: str, dotted_name: str
+) -> Optional[str]:
     target = resolve_module_src(root_dir, dotted_name)
     if target is not None:
         return target
@@ -182,6 +198,10 @@ def package_site_package_root_for_module_name(
     top = str(module_name or "").split(".", 1)[0]
     if not top:
         return None
+    return _module_lookup.look("installed package", top, _find_package_site_package_root)
+
+
+def _find_package_site_package_root(top: str) -> Optional[str]:
     for site_root in package_site_roots():
         package_root = str(os.path.join(site_root, top))
         if os.path.isfile(os.path.join(package_root, "pcc-package.json")):

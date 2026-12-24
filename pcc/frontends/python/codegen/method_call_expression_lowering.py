@@ -1672,9 +1672,6 @@ class MethodCallExpressionLoweringMixin:
         builtin_type_call = self._maybe_emit_builtin_type_method(expr)
         if builtin_type_call is not None:
             return builtin_type_call
-        native_inspect_call = self._maybe_emit_native_inspect_call(expr)
-        if native_inspect_call is not None:
-            return native_inspect_call
         # A lexically proven virtual-thread builtin must lower to the native
         # scheduler even when its public Python facade is a compiled sibling.
         # That facade deliberately traps on host-only execution; generic
@@ -1712,12 +1709,6 @@ class MethodCallExpressionLoweringMixin:
         native_threading_call = self._emit_native_threading_call(expr)
         if native_threading_call is not None:
             return native_threading_call
-        native_subprocess_call = self._emit_native_subprocess_call(expr)
-        if native_subprocess_call is not None:
-            return native_subprocess_call
-        native_tempfile_call = self._emit_native_tempfile_call(expr)
-        if native_tempfile_call is not None:
-            return native_tempfile_call
         native_shlex_call = self._emit_native_shlex_call(expr)
         if native_shlex_call is not None:
             return native_shlex_call
@@ -2493,11 +2484,7 @@ class MethodCallExpressionLoweringMixin:
                     meta_info = self.class_lowering.classes.get(metaclass_name)
                     if meta_info is not None and attr.name in meta_info.methods:
                         info = meta_info
-                        call_receiver = self.builder.load(
-                            class_info.global_var,
-                            name=self._fresh(".meta.cls.recv"),
-                        )
-                        self._note_global_backed_value(call_receiver, class_info.global_var)
+                        call_receiver = self._emit_class_receiver(class_info)
             if info is not None:
                 kind = info.method_kinds.get(attr.name, "instance")
                 if kind == "static":
@@ -2514,11 +2501,7 @@ class MethodCallExpressionLoweringMixin:
                     if call_receiver is not None:
                         cls_ptr = call_receiver
                     else:
-                        cls_ptr = self.builder.load(
-                            class_info.global_var,
-                            name=self._fresh(".cls.recv"),
-                        )
-                        self._note_global_backed_value(cls_ptr, class_info.global_var)
+                        cls_ptr = self._emit_class_receiver(class_info)
                     method_fn = info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
@@ -2601,11 +2584,7 @@ class MethodCallExpressionLoweringMixin:
                                 park_expr=expr,
                             )
                         if kind == "classmethod":
-                            cls_ptr = self.builder.load(
-                                info.global_var,
-                                name=self._fresh(".cls.recv"),
-                            )
-                            self._note_global_backed_value(cls_ptr, info.global_var)
+                            cls_ptr = self._emit_class_receiver(info)
                             return self._emit_direct_method_call(
                                 method_fn,
                                 cls_ptr,
@@ -2686,9 +2665,7 @@ class MethodCallExpressionLoweringMixin:
                             self._gc_release(obj_val)
                         receiver_expr = None
                         bound_info = info if receiver_info is None else receiver_info
-                        obj_val = self.builder.load(
-                            bound_info.global_var, name=self._fresh(".cls.recv")
-                        )
+                        obj_val = self._emit_class_receiver(bound_info)
                     method_fn = info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
@@ -2767,9 +2744,7 @@ class MethodCallExpressionLoweringMixin:
                         self._gc_release(obj_val)
                     receiver_expr = None
                     bound_info = info if receiver_info is None else receiver_info
-                    obj_val = self.builder.load(
-                        bound_info.global_var, name=self._fresh(".cls.recv")
-                    )
+                    obj_val = self._emit_class_receiver(bound_info)
                 method_fn = info.methods[attr.name]
                 return self._emit_direct_method_call(
                     method_fn,
@@ -2930,11 +2905,7 @@ class MethodCallExpressionLoweringMixin:
                         if self._method_receiver_is_owned(attr.obj, obj_val):
                             self._gc_release(obj_val)
                         receiver_expr = None
-                        obj_val = self.builder.load(
-                            candidate_info.global_var,
-                            name=self._fresh(".cls.recv"),
-                        )
-                        self._note_global_backed_value(obj_val, candidate_info.global_var)
+                        obj_val = self._emit_class_receiver(candidate_info)
                     method_fn = candidate_info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,

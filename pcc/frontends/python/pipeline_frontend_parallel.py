@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import json
 import subprocess
@@ -386,6 +387,7 @@ def _build_vthread_effect_summaries(
     pipeline_error,
     export_batch_size: int = 8,
     run_worker_manifest_in_process=None,
+    kept_exports=None,
 ) -> tuple[list[str], int]:
     summary_dir = os.path.join(tmp, "summaries")
     os.makedirs(summary_dir, exist_ok=True)
@@ -400,10 +402,20 @@ def _build_vthread_effect_summaries(
     width = 8
     if len(worker_prefix) > 1 and export_batch_size > width:
         width = min(32, export_batch_size)
-    summary_chunks = [list(range(index, min(index + width, len(module_names))))
-                      for index in range(0, len(module_names), width)]
+    summary_by_index: list[Optional[str]] = [None for _name in module_names]
+    pending = list(range(len(module_names)))
+    exports_digest = ""
+    if kept_exports is not None:
+        with open(exports_path, "rb") as stream:
+            exports_digest = hashlib.sha256(stream.read()).hexdigest()
+        for index in range(len(module_names)):
+            summary_path = os.path.join(summary_dir, "summary_" + str(index) + ".wire")
+            if kept_exports.restore_summary(index, exports_digest, summary_path):
+                summary_by_index[index] = summary_path
+        pending = [index for index in pending if summary_by_index[index] is None]
+    summary_chunks = [pending[start:start + width] for start in range(0, len(pending), width)]
     selected_worker_environment = ""
-    if len(worker_prefix) == 1 and _worker_tree_budget_bytes(
+    if pending and len(worker_prefix) == 1 and _worker_tree_budget_bytes(
         os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
     ) <= 0:
         ast_sizes = [
@@ -459,7 +471,6 @@ def _build_vthread_effect_summaries(
             raise pipeline_error(
                 _failed_worker_message("summary", exc, list(zip(commands, result_paths)))
             ) from exc
-    summary_by_index: list[Optional[str]] = [None for _name in module_names]
     for result_index, result_path in enumerate(result_paths):
         if not os.path.isfile(result_path):
             raise pipeline_error(
@@ -493,6 +504,8 @@ def _build_vthread_effect_summaries(
             ):
                 raise pipeline_error("frontend summary worker ownership mismatch")
             summary_by_index[index] = parts[3]
+            if kept_exports is not None:
+                kept_exports.store_summary(index, exports_digest, parts[3])
     summaries: list[str] = []
     for index, path in enumerate(summary_by_index):
         if path is None:
@@ -579,6 +592,45 @@ def _contextual_modules_with_host(module_names, native_exports, contextual_host_
     return selected
 
 
+def _export_result_files(result_path: str) -> tuple:
+    """The exports and edges files of a one-line export result, or ()."""
+    if not os.path.exists(result_path):
+        return ()  # reported with the results
+    with open(result_path, "r", encoding="utf-8") as stream:
+        parts = stream.read().rstrip("\n").split("\t")
+    return (parts[1], parts[2]) if len(parts) >= 3 and parts[0] == "EXPORT" else ()
+
+
+def _restore_kept_export(kept_exports, export_dir, tmp, index: int) -> str:
+    """The path of a module's result that an earlier compile kept, or ""."""
+    stem = "kept_" + str(index)
+    exports_path = os.path.join(export_dir, "exports_" + stem + ".json")
+    edges_path = os.path.join(export_dir, "reexports_" + stem + ".json")
+    if not kept_exports.restore(index, exports_path, edges_path):
+        return ""
+    result_path = os.path.join(tmp, "export_" + stem + ".tsv")
+    with open(result_path, "w", encoding="utf-8") as stream:
+        stream.write("EXPORT\t" + exports_path + "\t" + edges_path + "\n")
+    return result_path
+
+
+def _restore_kept_exports(kept_exports, export_dir, tmp, chunks, oversized_count, result_by_module):
+    """Write the results that are kept; return the other modules' chunks, one
+    module each, and how many of them come from the first ``oversized_count``."""
+    pending = []
+    pending_oversized = 0
+    for position, chunk in enumerate(chunks):
+        for index in chunk:
+            result_path = _restore_kept_export(kept_exports, export_dir, tmp, index)
+            if result_path:
+                result_by_module[index] = result_path
+                continue
+            pending.append([index])
+            if position < oversized_count:
+                pending_oversized += 1
+    return pending, pending_oversized
+
+
 def build_shared_exports(
     tmp: str,
     src_paths,
@@ -596,7 +648,6 @@ def build_shared_exports(
     ast_dir: str = "",
     profile: Optional[dict] = None,
     module_dependency_map=None,
-    build_unique_class_preload_index=None,
     contextual_host_for_module=None,
     build_contextual_host_export_surface=None,
     write_manifest,
@@ -625,6 +676,7 @@ def build_shared_exports(
     profile_counter,
     pipeline_error,
     run_worker_manifest_in_process=None,
+    kept_exports=None,
 ) -> str:
     manifest_started = _phase_begin(profile)
     export_dir = os.path.join(tmp, "exports")
@@ -632,10 +684,25 @@ def build_shared_exports(
     result_paths: list[str] = []
     manifest_paths: list[str] = []
     commands: list[str] = []
+    worker_modules: list[int] = []
     export_batch_size = 0
-    for worker_index, chunk in enumerate(chunks):
-        if len(chunk) > export_batch_size:
-            export_batch_size = len(chunk)
+    result_by_module: dict[int, str] = {}
+    oversized_modules = set()
+    for chunk in chunks[:oversized_chunk_count]:
+        oversized_modules.update(chunk)
+    if kept_exports is not None:
+        # A result that an earlier compile kept needs no worker. The others
+        # get one worker each, whose result can be kept.
+        kept_started = _phase_begin(profile)
+        chunks, oversized_chunk_count = _restore_kept_exports(
+            kept_exports, export_dir, tmp, chunks, oversized_chunk_count, result_by_module,
+        )
+        profile_counter(profile, "multi_frontend_kept_export_hits", len(result_by_module))
+        _phase_end(profile, "multi_frontend_kept_exports_read", kept_started)
+    serial_workers = set(range(oversized_chunk_count))
+
+    def add_worker(chunk) -> int:
+        worker_index = len(manifest_paths)
         manifest_path = os.path.join(
             tmp,
             "export_" + str(worker_index) + ".manifest",
@@ -662,16 +729,23 @@ def build_shared_exports(
         _retain_stage2_export_manifest(manifest_path, module_names, chunk, worker_prefix)
         manifest_paths.append(manifest_path)
         result_paths.append(result_path)
+        worker_modules.append(chunk[0])
+        if kept_exports is not None:
+            result_by_module[chunk[0]] = result_path
         command_parts = [shell_quote_arg(part) for part in worker_prefix]
         command_parts.append(shell_quote_arg(worker_arg))
         command_parts.append(shell_quote_arg(manifest_path))
         commands.append(
             worker_env_prefix() + " " + join_strings(command_parts, " ")
         )
+        return worker_index
+
+    for chunk in chunks:
+        if len(chunk) > export_batch_size:
+            export_batch_size = len(chunk)
+        add_worker(chunk)
 
     _phase_end(profile, "multi_frontend_export_manifests", manifest_started)
-
-    result_bindings = list(zip(commands, result_paths))
 
     def run_chunks(indices):
         if run_worker_manifest_in_process is not None:
@@ -681,8 +755,8 @@ def build_shared_exports(
                 run_worker_manifest_in_process, pipeline_error, "export",
             )
             return
-        oversized = [commands[index] for index in indices if index < oversized_chunk_count]
-        safe = [commands[index] for index in indices if index >= oversized_chunk_count]
+        oversized = [commands[index] for index in indices if index in serial_workers]
+        safe = [commands[index] for index in indices if index not in serial_workers]
         try:
             if oversized:
                 run_worker_commands(oversized, max_parallel=1)
@@ -690,22 +764,48 @@ def build_shared_exports(
                 run_worker_commands(safe, max_parallel=safe_parallel)
         except subprocess.CalledProcessError as exc:
             raise pipeline_error(
-                _failed_worker_message("export", exc, result_bindings)) from exc
+                _failed_worker_message("export", exc, list(zip(commands, result_paths)))) from exc
+
+    def store_results(workers):
+        for worker_index in workers:
+            export_files = _export_result_files(result_paths[worker_index])
+            if export_files:
+                kept_exports.store(worker_modules[worker_index], export_files[0], export_files[1])
 
     run_chunks(list(range(len(chunks))))
+    program_results = result_paths
+    if kept_exports is not None:
+        store_results(range(len(chunks)))
+        # The modules' order decides that of every table made from them.
+        program_results = [result_by_module[index] for index in sorted(result_by_module)]
     # Only now is it known which definitions other modules assign. The
     # modules that have them are lifted again, with variables instead.
-    replaced = _replaced_by_other_modules(result_paths) if ast_dir else {}
+    replaced = _replaced_by_other_modules(program_results) if ast_dir else {}
     if replaced:
         write_replaced_definitions(ast_dir, replaced)
         again = []
-        for worker_index, chunk in enumerate(chunks):
-            for index in chunk:
-                if module_names[index] in replaced:
-                    again.append(worker_index)
-                    os.remove(result_paths[worker_index])
-                    break
+        if kept_exports is not None:
+            for index in sorted(result_by_module):
+                if module_names[index] not in replaced:
+                    continue
+                kept_exports.replace_definitions(index, replaced[module_names[index]])
+                result_path = _restore_kept_export(kept_exports, export_dir, tmp, index)
+                if result_path:
+                    result_by_module[index] = result_path
+                    continue
+                again.append(add_worker([index]))
+                if index in oversized_modules:
+                    serial_workers.add(again[-1])
+        else:
+            for worker_index, chunk in enumerate(chunks):
+                for index in chunk:
+                    if module_names[index] in replaced:
+                        again.append(worker_index)
+                        os.remove(result_paths[worker_index])
+                        break
         run_chunks(again)
+        if kept_exports is not None:
+            store_results(again)
     # An export worker that produced no result file is a hard failure, not a
     # cache miss.  The caller wraps this whole region in `except Exception` to
     # fall back when the ACTION CACHE is unusable, so a bare FileNotFoundError
@@ -720,6 +820,8 @@ def build_shared_exports(
             "frontend export worker produced no result for "
             + join_strings(missing, ", ")
         )
+    if kept_exports is not None:
+        result_paths = [result_by_module[index] for index in sorted(result_by_module)]
     profiled_gc_collect(
         profile,
         "multi_frontend_export_worker_collect",
@@ -867,6 +969,7 @@ def build_shared_exports(
             run_worker_commands=run_worker_commands,
             pipeline_error=pipeline_error,
             run_worker_manifest_in_process=run_worker_manifest_in_process,
+            kept_exports=kept_exports,
         )
         _phase_end(profile, "multi_frontend_summary_workers", summary_workers_started)
         summary_merge_started = _phase_begin(profile)
@@ -891,10 +994,10 @@ def build_shared_exports(
     # The final indexed export publication must coexist with the merged export
     # graph, but it no longer needs worker command/result paths, re-export
     # edges, function-object use rows, or summary paths.  Under pcc1, leaving
-    # those dead containers for the next debt-triggered collection forced the
-    # preload index to acquire fresh allocator slabs and left the coordinator
+    # those dead containers for the next debt-triggered collection made the
+    # publication acquire fresh allocator slabs and left the coordinator
     # within kilobytes of the 8 GiB process-tree breaker.  Collect once at the
-    # phase boundary so the index reuses those slots; native_exports remains
+    # phase boundary so it reuses those slots; native_exports remains
     # live and unchanged. A small program has nothing to reclaim there, and
     # the collection walks the whole loaded compiler (34 ms).
     commands = []
@@ -913,7 +1016,6 @@ def build_shared_exports(
     class_map = derived_class_map(native_exports)
     _phase_end(profile, "multi_frontend_derived_class_map", class_map_started)
     exports_path = os.path.join(tmp, "native_exports.json")
-    unique_class_preload_index = None
     contextual_modules = []
     contextual_host_exports = None
     if module_dependency_map is not None:
@@ -929,21 +1031,6 @@ def build_shared_exports(
                     "frontend module dependency row is missing"
                 )
             module_dependency_map[module_name] = dependencies
-        if build_unique_class_preload_index is None:
-            raise pipeline_error(
-                "indexed native exports require a class preload builder"
-            )
-        preload_phase_started = _phase_begin(profile)
-        preload_started = time.monotonic()
-        unique_class_preload_index = build_unique_class_preload_index(
-            native_exports, tmp
-        )
-        profile_counter(
-            profile,
-            "multi_frontend_unique_class_preload_ms",
-            int((time.monotonic() - preload_started) * 1000),
-        )
-        _phase_end(profile, "multi_frontend_unique_class_preload", preload_phase_started)
         contextual_started = _phase_begin(profile)
         if (
             contextual_host_for_module is None
@@ -968,7 +1055,6 @@ def build_shared_exports(
         native_exports,
         class_map,
         module_dependencies=module_dependency_map,
-        unique_class_preload_index=unique_class_preload_index,
         contextual_modules=tuple(contextual_modules),
         contextual_host_exports=contextual_host_exports,
     )
@@ -1548,6 +1634,17 @@ def compile_parallel_uncached(
             and not stage2_checkpoint_root
             and _small_native_program(src_paths)
         )
+        # A module whose compiler, settings and source are unchanged has its
+        # exports already, and one whose exports are unchanged its object.
+        keeps_modules = action_cache_plan is None and not host_indexed_split and host_batch_limit != 2
+        kept_exports = None
+        if keeps_modules:
+            from pcc.frontends.python import module_export_cache
+
+            kept_exports = module_export_cache.open_program(
+                src_paths, module_names, ast_dir,
+                ir_scaffold_mode=ir_scaffold_mode, executable=str(worker_prefix[0]),
+            )
         exports_path = build_shared_exports_callback(
             tmp,
             src_paths,
@@ -1567,7 +1664,10 @@ def compile_parallel_uncached(
             run_worker_manifest_in_process=(
                 run_worker_manifest_in_process if small_program else None
             ),
+            kept_exports=kept_exports,
         )
+        if kept_exports is not None:
+            kept_exports.limit_size()
         profile_end(profile, "multi_frontend_export_parallel", started)
         coordinator_memory_phase("exports-returned")
 
@@ -1648,6 +1748,32 @@ def compile_parallel_uncached(
                 module_asm_by_index = [None for _source in src_paths]
                 module_native_object_by_index = [None for _source in src_paths]
                 action_hits = 0
+
+        kept_objects = None
+        if keeps_modules:
+            from pcc.frontends.python import module_object_cache
+
+            kept_objects = module_object_cache.open_program(
+                src_paths, module_names, exports_path, ast_dir,
+                entry_module=entry_module, sibling_inits=sibling_inits,
+                ir_scaffold_mode=ir_scaffold_mode, executable=str(worker_prefix[0]),
+            )
+        object_hits = 0
+        if kept_objects is not None:
+            reuse_started = profile_begin(profile)
+            for index, module_name in enumerate(module_names):
+                kept = kept_objects.read(index)
+                if kept is None:
+                    continue
+                object_path = os.path.join(ir_dir, "module_" + str(index) + ".direct.pco")
+                with open(object_path, "wb") as stream:
+                    stream.write(kept[3])
+                module_ir_by_index[index] = (module_name, "")
+                module_meta_by_index[index] = (kept[0], kept[1], kept[2])
+                module_native_object_by_index[index] = (module_name, object_path)
+                object_hits += 1
+            profile_end(profile, "multi_frontend_kept_objects_read", reuse_started)
+        profile_counter(profile, "multi_frontend_kept_object_hits", object_hits)
 
         pending_indices = []
         for index, item in enumerate(module_ir_by_index):
@@ -2091,6 +2217,18 @@ def compile_parallel_uncached(
                         module_name,
                         native_object_path,
                     )
+        if kept_objects is not None:
+            store_started = profile_begin(profile)
+            for index in pending_indices:
+                native_item = module_native_object_by_index[index]
+                module_meta_item = module_meta_by_index[index]
+                if native_item is not None and module_meta_item is not None:
+                    kept_objects.store(
+                        index, ir_dir, native_item[1],
+                        module_meta_item[0], module_meta_item[1], module_meta_item[2],
+                    )
+            kept_objects.limit_size()
+            profile_end(profile, "multi_frontend_kept_objects_store", store_started)
         module_ir_texts = []
         for index, item in enumerate(module_ir_by_index):
             if item is None:

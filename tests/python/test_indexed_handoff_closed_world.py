@@ -24,7 +24,8 @@ SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
 # of them is linked.
 WARNINGS_MODULES = {
     "warnings", "_py_warnings", "_warnings", "_contextvars", "_thread", "linecache", "_pcc_type_alias",
-    "sys", "_namespace", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
+    # sys.implementation is built by the owned SimpleNamespace provider.
+    "sys", "_namespace", "_pcc_site", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
 }
 # What the first and the second need, functools and inspect with traceback,
 # is linked for a program that uses warnings.deprecated or runs coroutines.
@@ -81,6 +82,19 @@ def _function(text, symbol):
     return match
 
 
+def _check_namespace_provider_linkage(text, markers, names):
+    # The owned provider defines the class descriptor and real constructor;
+    # sys imports that identity rather than defining a competing class.
+    def module_text(name):
+        index = names.index(name)
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+        return text[markers[index].end():end]
+    namespace_text = module_text("_namespace")
+    assert re.search(r'^@"?\.class\._namespace\.SimpleNamespace"? = global ptr null$', namespace_text, re.M)
+    assert re.search(r'^@"?\.class\._namespace\.SimpleNamespace"? = external global ptr$', module_text("sys"), re.M)
+    _function(namespace_text, "user__namespace_SimpleNamespace___init__")
+
+
 def _check_body_guard(provider_text, symbol):
     """Negative controls mutate an actual emitted helper, not a fake export."""
     original = _function(provider_text, symbol)
@@ -127,7 +141,7 @@ def test_handoff_owned_import_census_source_policy():
         "posixpath": {"errno", "genericpath", "os", "posix", "pwd", "stat", "sys"},
         "genericpath": {"_pcc_warn", "os", "stat"},
         "stat": {"_stat"},
-        "errno": {"__future__", "sys"},
+        "errno": {"sys"},
         "warnings": {"_py_warnings", "_warnings", "sys"},
         "_py_warnings": {"_contextvars", "_thread", "builtins", "functools", "inspect", "linecache", "re",
                          "sys", "traceback", "tracemalloc", "types"},
@@ -138,9 +152,10 @@ def test_handoff_owned_import_census_source_policy():
         "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
         # sys.__getattr__ imports _sys_tools; no provider here reads one of its names.
-        "sys": {"__future__", "_namespace", "_sys_tools", "pcc.driver.python_target", "pcc.extern", "sys"},
+        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "_sys_tools", "_sys_windows", "pcc.driver.python_target", "pcc.extern", "sys"},
         "_namespace": {"__future__", "pcc.extern"},
-        "_sitebuiltins": {"sys"},
+        "_pcc_site": {"_sitebuiltins", "sys"},
+        "_sitebuiltins": {"os", "pydoc", "pydoc", "sys", "_pyrepl.pager"},
         "_pcc_audit": set(),
         "pcc.driver.python_target": set(),
     }
@@ -170,6 +185,21 @@ def test_handoff_owned_import_census_source_policy():
     assert any(isinstance(node, ast.ImportFrom) and node.module == "pcc.stdlib"
                and [alias.name for alias in node.names] == ["_structseq"]
                for node in ast.walk(trees["posix"]))
+    # sys constructs its implementation object from this provider, not a
+    # second private class or the broader types module. Bind the exact edge.
+    assert any(isinstance(node, ast.ImportFrom) and node.module == "_namespace"
+               and [(alias.name, alias.asname) for alias in node.names] == [("SimpleNamespace", "_SimpleNamespace")]
+               for node in trees["sys"].body)
+    assert any(isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id == "implementation" for target in node.targets)
+               and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+               and node.value.func.id == "_SimpleNamespace" for node in trees["sys"].body)
+    namespace_class, = [node for node in trees["_namespace"].body
+                        if isinstance(node, ast.ClassDef) and node.name == "SimpleNamespace"]
+    assert any(isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id == "__module__" for target in node.targets)
+               and isinstance(node.value, ast.Constant) and node.value.value == "types"
+               for node in namespace_class.body)
     # Both sys wrappers dispatch to the same implicit audit provider.
     assert {"audit", "addaudithook"} <= {
         node.func.attr for node in ast.walk(trees["sys"])
@@ -277,6 +307,7 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         assert set(names) == set(sources), (
             "unexpected/missing owned provider", set(names) ^ set(sources))
         receipt["closure_modules"] = names
+        _check_namespace_provider_linkage(text, markers, names)
         # Reject native fallback stubs and executed CPython dependencies in
         # the entire closure. Legitimate provider exception branches remain
         # legal; NotImplementedError rejection is specific to helper bodies.

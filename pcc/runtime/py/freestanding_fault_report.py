@@ -45,7 +45,7 @@ current_thread_record = extern("pcc_thread_current_record", (), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 mutex_new = extern("pcc_mutex_new", (), c_ptr)
 cond_new = extern("pcc_cond_new", (), c_ptr)
-pthread_create = extern("pthread_create", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+thread_create = extern("pcc_os_thread_create", (c_ptr, c_ptr, c_ptr), c_int64)
 pthread_join = extern("pthread_join", (c_ptr, c_ptr), c_int64)
 pthread_mutex_lock = extern("pthread_mutex_lock", (c_ptr,), c_int64)
 pthread_mutex_unlock = extern("pthread_mutex_unlock", (c_ptr,), c_int64)
@@ -319,8 +319,7 @@ def pcc_fault_watch_start(timeout_us: i64, header, fd: i64, repeat: i64, leave: 
     store_i32(global_addr("pcc_fault_watch_exit"), 0, leave)
     store_i64(global_addr("pcc_fault_watch_max_threads"), 0, max_threads)
     store_i32(global_addr("pcc_fault_watch_cancelled"), 0, 0)
-    if pthread_create(global_addr("pcc_fault_watch_thread"), null(),
-                      function_addr("pcc_fault_watch"), null()) != 0:
+    if thread_create(global_addr("pcc_fault_watch_thread"), function_addr("pcc_fault_watch"), null()) != 0:
         return -1
     store_i32(global_addr("pcc_fault_watch_active"), 0, 1)
     return 0

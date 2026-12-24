@@ -1,11 +1,11 @@
 # A shared layer for functions, closures and data
 
-Status 2026-12-24: built, and used by OCaml, Scheme, Prolog, TypeScript and
-Haskell. Their programs run in tests on macOS arm64, and those of Haskell that
-need no C library also ran on x86-64 Linux. The tests replace the managed runtime
-by an [observer](../../tests/java/object_execution.py) that counts every object.
-The layer has not run on the real managed runtime, and no command of pcc reaches
-it. "What is missing" below lists the rest.
+Status 2026-12-25: built, and used by OCaml, Scheme, Prolog, TypeScript and
+Haskell. Their test programs run on macOS arm64 twice: with an
+[observer](../../tests/java/object_execution.py) that counts every object, and on
+pcc's managed runtime with its collector. Those of Haskell that need no C library
+also ran on x86-64 Linux, with the observer only. No command of pcc reaches the
+layer. "What is missing" below lists the rest.
 
 ## Why it exists
 
@@ -51,9 +51,10 @@ of a function also holds the code, so a closure has only its captured values.
 Most objects live briefly, so these rules keep them cheap:
 
 - Generated code counts owners itself, without a call of the runtime.
-- The program keeps some dead objects of each size up to 16 words, and a new
-  object takes the last one of its size. The runtime sets the limit and gets all
-  of them back at the end.
+- The program keeps up to 1024 dead objects of each size up to 16 words, and a
+  new object takes the last one of its size. The runtime sets the limit and gets
+  all of them back at the end. To the collector a kept object is a live one
+  without slots.
 - When the last owner takes an object apart, the fields move to it. Nothing is
   counted.
 - Texts, floating-point constants and functions without captured values are
@@ -61,6 +62,16 @@ Most objects live briefly, so these rules keep them cheap:
 - A delayed value gives its captured values to its code, so a long list can be
   freed while it is computed.
 - Data of any depth is freed without recursion.
+
+**The collector.** The [runtime](../../pcc/runtime/py/py_counted_objects.py)
+allocates and frees these objects and finds the cycles among them. It collects
+only when a program asks it for an object, never between two instructions of
+generated code. Counts are not atomic, so the collector's own thread ends before
+the first such object exists and does not come back. A collection starts after
+2000 new objects by default. With three million live objects, collections took
+0.66 of 1.05 seconds; a threshold of 20000 brought the whole run to 0.68.
+[Proofs](../research/agda-class-proof-checker-exploration.md#objects-that-compiled-code-counts)
+cover the runtime's source.
 
 **Bytes.** A text is an object whose elements are bytes, and arrays of numbers use the
 same one. Objects never move, so the bytes have an address that C code can take.
@@ -135,11 +146,9 @@ is not a tail call needs a stack that grows, which is separate work.
 
 ## What is missing
 
-- **The real runtime.** It does not have the functions and the descriptor of
-  counted objects yet, which only the observer supplies. pcc links the managed
-  runtime only on Linux x86-64, and no command links it for these languages.
-  Before one does, the time of Stage1 and Stage2 with and without them has to be
-  measured.
+- **A command.** No command compiles or links these languages. Before one does, the
+  time of Stage1 and Stage2 with and without them has to be measured. The tests
+  have not linked the layer with the real runtime on Linux.
 - **Speed.** Allocation no longer dominates. The table below shows where three
   programs of `nofib` stand. The rest of the distance to `ghc -O0` is mostly
   calls of functions that are known only at run time, such as the methods of a
@@ -147,8 +156,8 @@ is not a tail call needs a stack that grows, which is separate work.
   be written in place.
 - **Large integers** exist only in Haskell's library, written in Haskell.
   [One kernel](shared-integers.md) for all languages exists, but the layer does not use it yet.
-- **Cycles** wait for the collector's scan.
-- **Threads.** A raised value is kept in one global.
+- **Threads.** Counts are not atomic and a raised value is kept in one global, so
+  only one thread may use these objects.
 - **A recursion that is too deep** ends the process without a message.
 - **Platforms.** Windows has no output yet. Functions such as `sin` come from the
   platform's library.
