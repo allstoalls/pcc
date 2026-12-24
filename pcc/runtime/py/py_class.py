@@ -159,6 +159,7 @@ py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
+py_weakref_first = extern("py_weakref_first", (c_ptr,), c_ptr)
 py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr), c_ptr)
 py_func_new_bound = extern(
     "py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
@@ -6467,6 +6468,10 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, gene
             return _object_member_value(member, inst, cls, name)
         if py_err_occurred() != 0:
             return null()
+    if _strs_eq(name, cstr("__weakref__")) != 0:
+        first_ref = py_weakref_first(inst)
+        if ptr_is_null(first_ref) == 0 or py_err_occurred() != 0:
+            return first_ref
     getattr_method = _instance_lookup_hold(
         slots, owned, 4, _class_lookup_in_mro(cls, cstr("__getattr__")), 1,
     )
