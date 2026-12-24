@@ -170,13 +170,42 @@ def _run_owned_c_build(command):
     return subprocess.CompletedProcess(command, 0, "", "")
 
 
+# Names that Windows code needs besides its own: a function probes a large frame
+# through one of the first two, and finds thread-local storage through the third.
+COMPILER_SUPPORT = frozenset({"chkstk", "pcc_chkstk", "tls_index"}) if sys.platform == "win32" else frozenset()
+
+
 def run_assembler(command, **options):
     """Run a ``clang -c`` command over the self backend's output or its IR.
 
     Its arm64 assembly is written for pcc's own assembler, whose directives
     match Darwin's; on Linux that assembler writes the ELF object. There clang
-    must also inline atomics instead of calling libgcc's helpers.
+    must also inline atomics instead of calling libgcc's helpers. The x86-64
+    assembly carries ELF symbol directives on every system, so on Windows too
+    pcc's assembler writes the object.
     """
+    if sys.platform == "win32":
+        source = next(part for part in command if part.endswith((".s", ".ll", ".c")))
+        text = Path(source).read_text(encoding="utf-8")
+        # LLVM reads a Windows va_list as a plain pointer; pcc's is a structure.
+        if source.endswith(".s") or source.endswith(".ll") and " va_arg " in text:
+            from pcc.backend.owned_object_emit import emit_owned_object, encode_assembly_object
+            from pcc.frontends.python.pipeline_targets import host_target_triple
+
+            encode = encode_assembly_object if source.endswith(".s") else emit_owned_object
+            Path(command[command.index("-o") + 1]).write_bytes(encode(text, host_target_triple()))
+            return subprocess.CompletedProcess(command, 0, "", "")
+    if sys.platform == "linux" and platform.machine() not in ("aarch64", "arm64"):
+        for index, part in enumerate(command):
+            if part.endswith(".ll"):
+                # The names clang 18 knows. Later versions still read them.
+                text = Path(part).read_text(encoding="utf-8")
+                renamed = text.replace("@llvm.va_start.p0(", "@llvm.va_start(").replace(
+                    "@llvm.va_end.p0(", "@llvm.va_end(")
+                if renamed != text:
+                    copy = Path(part).with_suffix(".renamed.ll")
+                    copy.write_text(renamed, encoding="utf-8")
+                    command = [*command[:index], str(copy), *command[index + 1:]]
     if sys.platform != "linux" or platform.machine() not in ("aarch64", "arm64"):
         return subprocess.run(command, **options)
     source = next(part for part in command if part.endswith((".s", ".ll", ".c")))

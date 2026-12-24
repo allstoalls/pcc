@@ -50,8 +50,8 @@ def _within(root, candidate):
     if candidate == root:
         return True
     prefix = root
-    if not prefix.endswith("/"):
-        prefix += "/"
+    if not prefix.endswith(os.sep):
+        prefix += os.sep
     return candidate.startswith(prefix)
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -73,4 +74,5 @@ def test_os_makedirs_runtime_and_exist_ok(
     assert run.returncode == 0, run.stderr
     assert run.stdout == "True\nexists\n"
     assert target.is_dir()
-    assert target.stat().st_mode & 0o777 == 0o700
+    if sys.platform != "win32":  # it has no permission bits
+        assert target.stat().st_mode & 0o777 == 0o700

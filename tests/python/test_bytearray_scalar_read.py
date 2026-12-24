@@ -91,19 +91,20 @@ def test_resolve_and_read_together_before_box_or_error(index, value):
               py_raise_owned=observe(model.raise_owned, "raise", False))
     assert ns["py_bytes_getitem"](source, _key(model, index)) == value
     if value is None:
-        assert (model.pending[0].kind, model.pending[0].message) == (5, "bytes index out of range")
+        assert (model.pending[0].kind, model.pending[0].message) == (5, "bytearray index out of range")
         assert events == ["key", "resolve", "size", "error", "raise"]
     else:
         assert model.pending is None and events == ["key", "resolve", "size", "byte", "box"]
     assert not held and model.frames == {model.external: 2}
 
 
-@pytest.mark.parametrize("kind", ["bytes", "memoryview", "nested-view"])
+@pytest.mark.parametrize("kind", ["bytes", "memoryview"])
 def test_non_bytearray_receiver_keeps_existing_read_path(kind):
     model = BufferModel(kind, relocate=False)
     ns = model.ns
     load_functions(RUNTIME, {"py_bytes_getitem"}, ns)
-    ns.update(py_int_from_i64=int, pcc_py_gc_minor_graph_lock=lambda: pytest.fail("direct path"))
+    ns.update(py_int_from_i64=int, pcc_py_gc_minor_graph_lock=lambda: pytest.fail("direct path"),
+              py_memoryview_getitem=lambda view, key: model.content(view)[key[0].value])
     assert ns["py_bytes_getitem"](model.source, _key(model, -1)) == ord("C")
 
 

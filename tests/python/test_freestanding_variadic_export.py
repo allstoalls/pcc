@@ -1,9 +1,10 @@
 from pathlib import Path
 import inspect
 import subprocess
+import sys
 
 from pcc.frontends.python import pipeline
-from tests.owned_c_execution import run_assembler
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 def test_variadic_decorator_scan_uses_bootstrap_safe_explicit_loop():
@@ -200,7 +201,8 @@ int main(void) {
 """,
         encoding="utf-8",
     )
-    link = subprocess.run(
+    # A Windows va_list differs between pcc and the system compiler.
+    link = (run_c_build if sys.platform == "win32" else subprocess.run)(
         ["clang", str(harness), str(obj), "-o", str(executable)],
         capture_output=True,
         text=True,

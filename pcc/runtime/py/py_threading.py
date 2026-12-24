@@ -120,6 +120,7 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
+py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
@@ -581,16 +582,16 @@ def _condition_enqueue(cond_root, vthread_root, state: int):
 
 def _condition_deadline(timeout) -> int:
     """Condition.wait(timeout=None) as CPython: None waits without a deadline
-    (-1); ``timeout > 0`` waits that long (waiter.acquire(True, timeout));
-    any other timeout tries once (0). -2 with the comparison or conversion
+    (-1); ``timeout <= 0`` tries once (0); any other timeout waits that long
+    (waiter.acquire(True, timeout)). -2 with the comparison or conversion
     error raised."""
     if _is_none_or_omitted(timeout) != 0:
         return -1
-    positive: int = py_obj_gt(timeout, py_int_from_i64(0))
+    elapsed: int = py_obj_le(timeout, py_int_from_i64(0))
     deadline: int = -2
     if py_err_occurred() == 0:
         deadline = 0
-        if positive != 0:
+        if elapsed == 0:
             converted = stack_alloc(8)
             if _timeout_ns(timeout, converted) == 0:
                 deadline = _deadline_after_ns(load_i64(converted, 0))

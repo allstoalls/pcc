@@ -130,9 +130,8 @@ Fix (host-parity, in `pcc/cli_bootstrap.py`):
   optional); `Python.framework` is case-sensitive with boundaries on both
   sides; `python<digits>.dll`. `_native_text_has_libpython` /
   `_native_libpython_edge` are thin wrappers over the shared span, so has/edge
-  can never drift; the digit-aware `_native_libpython_grep_pattern` keeps
-  `grep -m 1` from surfacing the diagnostic line and hiding a real edge later
-  in the output.
+  can never drift. The scan reads the artifact's own bytes, so the diagnostic
+  cannot hide a real edge later in the file.
 - Separate pre-existing report divergence fixed while the gate finally ran:
   the shim reported `effective_include_dirs` (internally materialized
   pcc-capi-include appended) where the host contract (`build_exec.py`) echoes

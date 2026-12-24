@@ -4982,6 +4982,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constexpr-constructors-at-run-time]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lists-and-delegation]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

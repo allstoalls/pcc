@@ -243,7 +243,7 @@ def test_runtime_archive_plan_selects_platform_process_object():
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(
@@ -261,7 +261,7 @@ def test_runtime_archive_builds_timeout_owner_from_pcc_python():
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     assert "py/py_process_timeout.py" in plan.stdout

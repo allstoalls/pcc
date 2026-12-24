@@ -10,7 +10,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
-from tests.owned_c_execution import run_assembler
+from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -164,7 +164,7 @@ def test_public_collection_object_has_exact_raw_closure(
     # The collector thread's TLS marker (bcdd222c2) is a thread local.
     if sys.platform == "darwin":
         expected_undefined = expected_undefined | {"tlv_bootstrap"}
-    assert undefined == expected_undefined
+    assert undefined - COMPILER_SUPPORT == expected_undefined
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

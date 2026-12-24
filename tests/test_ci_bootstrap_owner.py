@@ -60,8 +60,10 @@ def test_every_integration_job_has_the_same_watchdog_caps(tmp_path, platform):
                 for name in ("bootstrap", "pressure", "remainder")}
     for name, cmd in commands.items():
         assert cmd[cmd.index("--timeout") + 1] == "3600"
-        assert cmd[cmd.index("--") + 1:] == gate.execution_command(tmp_path, "integration", name)
-        assert "-n" not in cmd and "--collect-only" not in cmd and "--no-performance-lock" in cmd
+        assert cmd[cmd.index("--") + 1:] == gate.execution_command(tmp_path, "integration", name, platform)
+        # Only a shard of many tests has a width of its own; the owners of single tests keep the default.
+        assert ("-n" in cmd) == (platform in gate.WORKERS and name == "remainder")
+        assert "--collect-only" not in cmd and "--no-performance-lock" in cmd
         if platform == "macos-arm64":
             assert cmd[cmd.index("--auto-tree-rss-ceiling-bytes") + 1] == "4294967296"
             assert cmd[cmd.index("--min-tree-rss-bytes") + 1] == "2147483648"

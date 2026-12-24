@@ -7,6 +7,7 @@ import io
 import os
 import subprocess
 import sys
+from pathlib import Path
 import zipapp as host_zipapp
 import zipfile
 from profiling import tracing as host_tracing
@@ -190,7 +191,7 @@ def test_devtool_ports_are_selected_by_recursive_stdlib_registry(module_name):
 
     source = pipeline._locate_native_stdlib_module_source(module_name)
     assert source is not None
-    assert source.endswith("/pcc/stdlib/" + module_name + ".py")
+    assert Path(source).as_posix().endswith("/pcc/stdlib/" + module_name + ".py")
     assert module_name not in pipeline._NATIVE_BUILTIN_IMPORTS
 
 

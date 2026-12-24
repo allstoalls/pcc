@@ -59,6 +59,7 @@ def test_host_default_uses_actual_interpreter_with_conflicting_path(
     assert not shadow_marker.exists()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("kind", ["origin", "roots"])
 def test_explicit_host_interpreter_is_actually_executed(monkeypatch, tmp_path, kind):
     shadow_marker = tmp_path / "shadow-was-run"
@@ -74,6 +75,7 @@ def test_explicit_host_interpreter_is_actually_executed(monkeypatch, tmp_path, k
     assert not shadow_marker.exists()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_probe_cache_reuses_same_interpreter_and_separates_override(monkeypatch, tmp_path):
     first_marker, second_marker = tmp_path / "first.log", tmp_path / "second.log"
     first = _shim(tmp_path / "first-python", first_marker, delegate=True)

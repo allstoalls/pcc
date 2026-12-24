@@ -141,6 +141,7 @@ UNSAFE_INTRINSICS = frozenset(
         "open_file_flags",
         "mkdir_at",
         "rename_file",
+        "rename_new_file",
         "chmod_file",
         "utime_file",
         "symlink_file",
@@ -429,6 +430,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'open_file_flags',
         'mkdir_at',
         'rename_file',
+        'rename_new_file',
         'chmod_file',
         'utime_file',
         'symlink_file',
@@ -3580,6 +3582,10 @@ class UnsafeIntrinsicMixin:
             raise NotImplementedError(
                 "pcc.unsafe.open_file supports Darwin libSystem and Linux x86_64 raw syscalls"
             )
+        if intrinsic == "rename_new_file":
+            # Windows is selected above through windows_platform.
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            return ir.Constant(_I64, -38)
         if intrinsic == "rename_file":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             source = self._unsafe_ptr_arg(expr.args[0])

@@ -56,8 +56,8 @@ def test_literal_append_has_no_input_root_but_dynamic_fallback_remains():
 @pytest.mark.parametrize("expression,absent,helper", (
     ("{1: None, 'key': True, 1267650600228229401496703205376: 7}",
      (".key.operand", ".value.operand"), "py_dict_set"),
-    ("value[1:7:2]", (".slice.bound.operand",), "py_slice_new"),
-    ("value[:]", (".slice.bound.operand",), "py_slice_new"),
+    ("value[1:7:2]", (".slice.bound.operand",), "py_obj_slice"),
+    ("value[:]", (".slice.bound.operand",), "py_obj_slice"),
     ("value['key']", (".key.operand",), "py_obj_subscript"),
     ("(1 << 100) + 7", (".left.left.operand", ".left.right.operand", ".right.operand"),
      "py_int_add"),

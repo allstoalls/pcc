@@ -42,6 +42,7 @@ class _ClassLoweringProbe:
             bases_ast=(),
             methods={m["name"]: object() for m in methods},
             method_kinds={m["name"]: m.get("kind", "instance") for m in methods},
+            binds_attribute=lambda name: False,
             dynamic_layout=False,
         )
         self.classes[local_name] = info
@@ -248,7 +249,7 @@ def test_frozen_mro_misses_share_export_index_but_see_new_local_classes():
         assert probe._resolve_method_mro("Unknown", "hook") is None
     assert exports.scans == 1
 
-    local = SimpleNamespace(methods={"hook": object()}, field_names=[])
+    local = SimpleNamespace(methods={"hook": object()}, field_names=[], binds_attribute=lambda name: False)
     probe.class_lowering.classes["Unknown"] = local
     assert probe._resolve_method_mro("Unknown", "hook") is local
     assert exports.scans == 1
@@ -269,7 +270,8 @@ def test_leaf_mro_miss_does_not_allocate_walk_set_and_stays_live(monkeypatch):
     from pcc.frontends.python.codegen import class_model_lowering as lowering
     from pcc.frontends.python.py_ast import DynType, Name
     probe = _ClassExportProbe()
-    leaf = SimpleNamespace(methods={}, field_names=[], dynamic_layout=False, bases_ast=(
+    leaf = SimpleNamespace(methods={}, field_names=[], dynamic_layout=False,
+                           binds_attribute=lambda name: False, bases_ast=(
         Name(span=None, ty=DynType('dyn'), ident='object'),
     ))
     probe.class_lowering.classes['Leaf'] = leaf
@@ -289,6 +291,7 @@ def test_lazy_mro_walk_keeps_breadth_first_order_and_cycles():
     probe.ast_module = SimpleNamespace(body=())
     def info(*bases, method=False):
         return SimpleNamespace(methods={'hook': object()} if method else {}, field_names=[], dynamic_layout=False,
+                               binds_attribute=lambda name: False,
             bases_ast=tuple(Name(span=None, ty=DynType('dyn'), ident=base) for base in bases))
     first = info('Grand')
     second = info(method=True)

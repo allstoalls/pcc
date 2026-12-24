@@ -63,6 +63,11 @@ def test_scalar_bounds_and_byte_write_share_one_window():
         assert (model.pending[0].kind if model.pending is not None else None) == error
         assert model.content(source) == expected
         assert not active and model.frames == {model.external: 2}
+        if error == 2:
+            # CPython converts the byte before the size check (GH-91153):
+            # its __index__ can change the size.
+            assert not roots and not visited
+            continue
         assert [op for op, _ in visited] == (["size", "write"] if error is None else ["size"])
         observations.append((index, byte, roots, visited))
     assert all(len(roots) == 1 and all(window == roots[0] for _, window in visited)

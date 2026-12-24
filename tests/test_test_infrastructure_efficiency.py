@@ -9,6 +9,7 @@ repository build products to force a rebuild.
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 import subprocess
 from types import SimpleNamespace
@@ -398,8 +399,11 @@ def test_runtime_and_self_host_oracles_share_one_heavy_xdist_lane():
     from tests.python import test_runtime_oracle_diff as runtime_oracle
     from tests.python import test_self_host_oracle_diff as self_host_oracle
 
-    assert runtime_oracle.pytestmark.mark.kwargs["name"] == "pcc_heavy_self"
-    assert self_host_oracle.pytestmark.mark.kwargs["name"] == "pcc_heavy_self"
+    for oracle in (runtime_oracle, self_host_oracle):
+        assert oracle.HEAVY_LANE.mark.kwargs["name"] == "pcc_heavy_self"
+        # A CI job has an admitted Stage1; nothing is left to build in one lane.
+        admitted = bool(os.environ.get("PCC_CI_STAGE1_MANIFEST"))
+        assert oracle.pytestmark == ([] if admitted else [oracle.HEAVY_LANE])
 
 
 def test_stateless_gc_compile_suites_are_not_forced_onto_one_worker():

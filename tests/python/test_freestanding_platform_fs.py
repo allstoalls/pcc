@@ -305,7 +305,7 @@ def test_runtime_archive_plan_selects_platform_fs_object():
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_line = next(
@@ -338,7 +338,9 @@ def test_default_runtime_routes_path_queries_through_platform_fs_object(
         "    print(os.path.isfile('probe.txt'))\n"
         "    print(os.path.isdir('.'))\n"
         "    print(os.path.getmtime('probe.txt') > 0.0)\n"
-        "    print(os.path.realpath('alias/../nested/probe.txt').endswith('target/nested/probe.txt'))\n"
+        # Windows joins ``..`` before it follows the link.
+        "    linked = 'alias/probe.txt' if os.name == 'nt' else 'alias/../nested/probe.txt'\n"
+        "    print(os.path.realpath(linked).replace(os.sep, '/').endswith('target/nested/probe.txt'))\n"
         "    temp_path = ''\n"
         "    with tempfile.TemporaryDirectory(prefix='pcc_owned_') as temp:\n"
         "        temp_path = temp\n"

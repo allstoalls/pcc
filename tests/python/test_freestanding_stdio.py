@@ -12,6 +12,10 @@ from tests.owned_runtime_c_fixture import (
     runtime_ir, runtime_member, object_symbols, link_c_harness,
 )
 
+# These C harnesses drive descriptors and pipes through unistd.h, which a
+# Windows program does not have.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STDIO_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_stdio.py"
@@ -220,6 +224,7 @@ int main(int argc, char **argv) {
     assert file_path.read_bytes() == b"owned"
 
 
+@POSIX_HOST
 def test_append_positioning_matches_guarded_c_stdio_oracle(tmp_path):
     obj = _build_stdio_object(tmp_path)
     allocator = _build_allocator_object(tmp_path)
@@ -602,6 +607,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@POSIX_HOST
 def test_owned_float_formatting_fixed_scientific_general_and_specials(tmp_path):
     obj = _build_stdio_object(tmp_path)
     allocator = _build_allocator_object(tmp_path)
@@ -646,6 +652,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@POSIX_HOST
 def test_owned_hexadecimal_float_formatting(tmp_path):
     harness = tmp_path / "stdio_hex_float_harness.c"
     executable = tmp_path / "stdio_hex_float_harness"
@@ -824,6 +831,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@POSIX_HOST
 def test_owned_output_buffer_flush_and_close_ordering(tmp_path):
     obj = _build_stdio_object(tmp_path)
     allocator = _build_allocator_object(tmp_path)
@@ -886,6 +894,7 @@ int main(int argc, char **argv) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@POSIX_HOST
 def test_owned_fwrite_reports_partial_nonblocking_pipe_and_error_state(tmp_path):
     obj = _build_stdio_object(tmp_path)
     allocator = _build_allocator_object(tmp_path)

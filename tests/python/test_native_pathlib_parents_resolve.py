@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -185,7 +186,8 @@ def test_resolve_does_not_follow_symlinks(tmp_path):
         timeout=180,
         check=True,
     )
-    # pcc keeps the link path; CPython reports the target.
-    assert run.stdout.strip() == str(link)
+    # pcc keeps the link path; CPython reports the target. On Windows both
+    # ask the file system for the final path.
+    assert run.stdout.strip() == str(target.resolve() if sys.platform == "win32" else link)
     assert reference.stdout.strip() == str(target.resolve())
     assert run.stdout != reference.stdout

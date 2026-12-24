@@ -101,7 +101,7 @@ def test_functools_partial_with_bound_kwargs_no_libpython(tmp_path: Path):
     )
 
 
-def test_min_max_promotes_boxed_int_literal_with_float_no_libpython(tmp_path: Path):
+def test_min_max_of_int_literal_and_float_keep_the_chosen_operand_no_libpython(tmp_path: Path):
     run = _build_and_run(
         tmp_path,
         "def main():\n"
@@ -113,7 +113,7 @@ def test_min_max_promotes_boxed_int_literal_with_float_no_libpython(tmp_path: Pa
         "main()\n",
     )
     assert run.returncode == 0, run.stderr
-    assert run.stdout.splitlines() == ["2.7", "30.0"]
+    assert run.stdout.splitlines() == ["2.7", "30"]
 
 
 def test_dynamic_string_replace_does_not_route_to_bytes_no_libpython(tmp_path: Path):

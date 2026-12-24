@@ -176,7 +176,7 @@ def _classification():
     )
     lower = ClassLowering(parent)
     info = SimpleNamespace(
-        name="Holder", valueclass=False, metaclass_name=None, expanded_cd=None,
+        name="Holder", valueclass=False, metaclass_name=None, calls_metaclass=False, expanded_cd=None,
         owning_module=None, export_class_name="Holder", bases_ast=(),
         enum_members={}, enum_string_members={},
         class_attrs={"value": (object(), DynType(name="dyn"))},

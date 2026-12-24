@@ -55,6 +55,9 @@ class GccTortureComparisonOptions:
     standard: str
     link_args: tuple[str, ...]
     unmodeled_directives: tuple[str, ...] = ()
+    # The reference's own spelling of the case's dialect. pcc emits a body for
+    # every inline function it calls, as GNU89 does, and takes no option.
+    reference_args: tuple[str, ...] = ()
 
 
 def _gcc_directives(source: str):
@@ -92,7 +95,7 @@ def gcc_torture_comparison_options(
 ) -> GccTortureComparisonOptions:
     """Share the explicit dialect and Linux libm across reference/PCC lanes.
 
-    Only unconditional language-standard options are interpreted. Target
+    Only unconditional language-standard and inline options are interpreted. Target
     selectors, prerequisites and other compiler options remain visible as
     unmodeled directives; they must not become unconditional flags or implied
     qualification. Conditional standards and malformed options fail explicitly.
@@ -102,6 +105,7 @@ def gcc_torture_comparison_options(
     base_standard = None
     additional_standards = []
     unmodeled = []
+    reference_args = []
     seen_options = False
     for name, body in _gcc_directives(source):
         if name not in ("dg-options", "dg-additional-options"):
@@ -142,6 +146,9 @@ def gcc_torture_comparison_options(
                 )
             unmodeled.append(name + " " + body)
             continue
+        if "-fgnu89-inline" in other_options:
+            other_options.remove("-fgnu89-inline")
+            reference_args.append("-fgnu89-inline")
         if other_options:
             unmodeled.append(name + " " + shlex.join(other_options))
         if name == "dg-options":
@@ -158,7 +165,7 @@ def gcc_torture_comparison_options(
         standard = additional_standards[-1]
     target_platform = sys.platform if platform is None else platform
     link_args = ("-lm",) if target_platform.startswith("linux") else ()
-    return GccTortureComparisonOptions(standard, link_args, tuple(unmodeled))
+    return GccTortureComparisonOptions(standard, link_args, tuple(unmodeled), tuple(reference_args))
 
 
 def gcc_torture_case_options(case_path: Path) -> GccTortureComparisonOptions:
@@ -243,7 +250,7 @@ def compile_native(case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIME
         binary = Path(tmpdir) / "a.out"
         return subprocess.run(
             [
-                cc, options.standard, *_NATIVE_CC_FLAGS, *map(str, program),
+                cc, options.standard, *options.reference_args, *_NATIVE_CC_FLAGS, *map(str, program),
                 "-o", str(binary), *gcc_torture_link_args(program),
             ],
             cwd=repo_root,
@@ -266,7 +273,7 @@ def _run_native_program(program: tuple[Path, ...], repo_root: Path, timeout: int
         objects = [Path(tmpdir) / f"{index}.o" for index in range(len(program))]
         binary = Path(tmpdir) / "a.out"
         commands = (
-            *(("compile", [cc, options.standard, *_NATIVE_CC_FLAGS,
+            *(("compile", [cc, options.standard, *options.reference_args, *_NATIVE_CC_FLAGS,
                            "-c", str(source), "-o", str(object_path)])
               for source, object_path in zip(program, objects)),
             ("link", [cc, options.standard, *map(str, objects), "-o", str(binary),

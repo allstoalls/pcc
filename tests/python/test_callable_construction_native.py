@@ -37,6 +37,10 @@ import os, sys
 for fd, path in ((1, sys.argv[1]), (2, sys.argv[2])):
     with open(path, 'xb', buffering=0) as stream:
         os.dup2(stream.fileno(), fd)
+if os.name == 'nt':
+    # exec would end this process, which the caller waits for, at once.
+    import subprocess
+    sys.exit(subprocess.run(sys.argv[3:]).returncode)
 os.execve(sys.argv[3], sys.argv[3:], dict(os.environ))
 """
 

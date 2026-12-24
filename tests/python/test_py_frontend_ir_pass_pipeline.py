@@ -765,6 +765,7 @@ def test_python_ir_pass_pipeline_many_timeout_is_bounded(monkeypatch):
     assert calls[0][1]["timeout"] == 0.25
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_compile_python_emit_llvm_applies_python_ir_pass_pipeline(
     tmp_path,
     monkeypatch,
@@ -808,6 +809,7 @@ def executable_link_owner(monkeypatch, request):
     return "_link_with_self_backend_direct_artifacts"
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_compile_python_link_args_reach_only_the_final_native_link(
     tmp_path,
     monkeypatch,
@@ -851,6 +853,7 @@ def test_compile_python_link_args_reach_only_the_final_native_link(
     assert emitted_ir.is_file()
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_compile_python_package_link_args_reach_the_multi_file_link(
     tmp_path,
     monkeypatch,
@@ -926,6 +929,7 @@ def test_string_literals_emit_immortal_globals_not_py_str_new(tmp_path):
     assert "i32 4, i32 1" in text
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_compile_python_multi_batches_python_ir_pass_pipeline(
     tmp_path,
     monkeypatch,
@@ -978,6 +982,7 @@ def test_compile_python_multi_batches_python_ir_pass_pipeline(
     assert "; pass marker helper" in text
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_compile_python_multi_strict_no_libpython_fails_after_first_fallback_module(
     tmp_path,
     monkeypatch,
@@ -1120,6 +1125,7 @@ def test_compile_python_multi_reuses_export_pass_ast(tmp_path, monkeypatch):
     assert calls == []
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_parallel_frontend_codegen_uses_shared_export_context(tmp_path, monkeypatch):
     # This worker model publishes LLVM text records.
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
@@ -1274,6 +1280,7 @@ def test_parallel_frontend_codegen_uses_shared_export_context(tmp_path, monkeypa
     assert out.read_text(encoding="utf-8") == "linked"
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_self_backend_native_compile_defaults_to_bounded_python_ir_pass_manifest(
     tmp_path,
     monkeypatch,
@@ -1344,6 +1351,7 @@ def test_self_backend_native_compile_defaults_to_bounded_python_ir_pass_manifest
         assert defaults == ["default"]
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_self_backend_emit_llvm_defaults_to_bounded_python_ir_pass_manifest(
     tmp_path,
     monkeypatch,

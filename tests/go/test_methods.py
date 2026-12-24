@@ -5,11 +5,40 @@ import os
 
 import pytest
 
-from pcc.frontends.go import GoDiagnostic, compile_go, compile_go_packages
+from pcc.frontends.go import GoDiagnostic, UnsupportedGo, compile_go, compile_go_packages
+from pcc.frontends.go.syntax import GoParser, PointerSyntax
 from tests.go.owned_execution import Execution, compile_owned, compile_reference, run, write_artifact
 from tests.go.owned_execution import compile_reference_rejection
 from tests.go.test_execution import forbid_external_compiler, units
 from tests.go.test_records import source
+
+
+def test_concrete_method_type_parameters_are_not_receiver_type_arguments():
+    # https://go.dev/ref/spec#Method_declarations (Go 1.27, e.g. math/rand/v2.Rand.N)
+    program = source("type Rand int;func (r *Rand) N[Int ~int](n Int) Int{return n}")
+    method = GoParser().parse(program).functions[0]
+    receiver, receiver_type = method.receiver
+    assert receiver.text == "r" and isinstance(receiver_type, PointerSyntax)
+    assert receiver_type.element.token.text == "Rand"
+    [(param, constraint)] = method.type_parameters
+    assert param.text == "Int" and [t.text for t in constraint.tokens] == ["~", "int"]
+    assert method.params[0][1].token.text == method.result.token.text == "Int"
+    assert method.body[0].kind == "return"
+
+    # Do not run a generic method through the free-function instantiator.
+    with pytest.raises(UnsupportedGo, match="receiver-aware instantiation") as caught:
+        compile_go(program)
+    assert caught.value.code == "go.unsupported.generic-boundaries"
+
+
+@pytest.mark.parametrize("declaration,message", [
+    ("type Rand int;func (r Rand) N[Int](n Int) Int{return n}", "expected"),
+    ("type I interface{N[Int ~int](n Int) Int}", "interface methods must not"),
+])
+def test_invalid_generic_method_syntax_remains_a_source_error(declaration, message):
+    with pytest.raises(GoDiagnostic, match=message) as caught:
+        GoParser().parse(source(declaration))
+    assert not isinstance(caught.value, UnsupportedGo)
 
 
 # Both original pointer-receiver declarations now live byte-for-byte in

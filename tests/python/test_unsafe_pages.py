@@ -36,6 +36,7 @@ def _compile_page_probe(tmp_path: Path) -> Path:
     return llvm_ir
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_page_provider_roundtrips_without_malloc_family(tmp_path):
     llvm_ir = _compile_page_probe(tmp_path)
     obj = tmp_path / "page_probe.o"
@@ -89,6 +90,7 @@ def test_freestanding_page_provider_roundtrips_without_malloc_family(tmp_path):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_backend_page_provider_roundtrips_through_platform_boundary(tmp_path):
     supported_darwin = sys.platform == "darwin" and platform.machine() == "arm64"
     supported_linux = sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
@@ -144,6 +146,7 @@ def test_self_backend_page_provider_roundtrips_through_platform_boundary(tmp_pat
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_linux_x86_64_page_provider_lowers_to_raw_syscalls(tmp_path, monkeypatch):
     from pcc.backend.self_backend_dispatch import emit_self_asm
     from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin

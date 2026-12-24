@@ -13,6 +13,7 @@ from tests.python.test_shared_call_binding import _emit
 _LINUX_WRONLY_CREAT_EXCL = 0o1 | 0o100 | 0o200
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_os_open_close_create_permissions_inheritance_and_errno(tmp_path):
     runtime=FileRuntime();path=tmp_path/'lease'
     args=Obj('tuple',[runtime.string(str(path)),_LINUX_WRONLY_CREAT_EXCL,0o600,runtime.none])
@@ -25,6 +26,7 @@ def test_os_open_close_create_permissions_inheritance_and_errno(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_os_open_dir_fd_and_bytes(tmp_path):
     runtime=FileRuntime();directory=os.open(tmp_path,os.O_RDONLY)
     try:

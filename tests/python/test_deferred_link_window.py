@@ -68,6 +68,7 @@ def _max_count(tmp_path: Path) -> int:
     return max(values) if values else 0
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_window_caps_width_and_completes(tmp_path: Path, monkeypatch):
     tool = _load_tool()
     monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
@@ -80,6 +81,7 @@ def test_window_caps_width_and_completes(tmp_path: Path, monkeypatch):
     assert 1 <= _max_count(tmp_path) <= 3
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_window_fails_closed_and_stops_launching(tmp_path: Path, monkeypatch):
     tool = _load_tool()
     monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
@@ -96,6 +98,7 @@ def test_window_fails_closed_and_stops_launching(tmp_path: Path, monkeypatch):
     assert launched < len(manifests)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pressure_blocks_admission_but_never_deadlocks(
     tmp_path: Path, monkeypatch
 ):
@@ -114,6 +117,7 @@ def test_pressure_blocks_admission_but_never_deadlocks(
     assert _max_count(tmp_path) == 1
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pressure_ladder_suspends_then_resumes(tmp_path: Path, monkeypatch):
     tool = _load_tool()
     # Exercise the default scheduler window regardless of the test runner's
@@ -147,6 +151,7 @@ def test_pressure_ladder_suspends_then_resumes(tmp_path: Path, monkeypatch):
     assert stats["resumes"] >= 1
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_hung_worker_hits_the_deadline_and_fails_closed(
     tmp_path: Path, monkeypatch
 ):
@@ -175,12 +180,14 @@ def test_budget_env_parsing(monkeypatch):
     assert tool._worker_tree_budget_bytes() == 8 * 1024**3
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_live_rss_reads_real_processes():
     tool = _load_tool()
     assert tool._live_rss_bytes([]) == 0
     assert tool._live_rss_bytes([os.getpid()]) > 0
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_fresh_workers_are_charged_their_floor_not_their_live_rss(
     tmp_path: Path, monkeypatch
 ):
@@ -206,6 +213,7 @@ def test_fresh_workers_are_charged_their_floor_not_their_live_rss(
     assert stats["peak_charged_bytes"] == 6 << 30
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_small_floors_never_deny_the_full_width(tmp_path: Path, monkeypatch):
     tool = _load_tool()
     monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
@@ -312,6 +320,7 @@ def test_indexed_frontend_floor_covers_the_complete_v48_boundary_samples():
         assert floor >= int(measured_peak * 1.05) + 100_000_000
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_per_worker_records_and_incremental_receipt(tmp_path: Path, monkeypatch):
     """Every worker leaves wall/peak/floor evidence, rewritten after each exit.
 

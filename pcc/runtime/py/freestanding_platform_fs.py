@@ -256,6 +256,8 @@ def _create_temporary_suffix(path_template, suffix_length: i64, regular_file: i6
                 status = open_file_flags(path_template, 2 | 64 | 128 | 524288, 384, -100)
             elif platform_byte == 100:  # Darwin O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC.
                 status = open_file_flags(path_template, 2 | 512 | 2048 | 16777216, 384, -2)
+            elif platform_byte == 119:  # Windows _O_RDWR|_O_CREAT|_O_EXCL|_O_NOINHERIT|_O_BINARY.
+                status = open_file_flags(path_template, 2 | 256 | 1024 | 128 | 32768, 384, -100)
             if status >= 0:
                 return status
         else:

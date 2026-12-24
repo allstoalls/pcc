@@ -90,6 +90,7 @@ py_class_setattr = extern("py_class_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_weakref_new = extern("py_weakref_new", (c_ptr, c_ptr), c_ptr)
 py_os_path_abspath = extern("py_os_path_abspath", (c_ptr,), c_ptr)
+py_os_path_dirname = extern("py_os_path_dirname", (c_ptr,), c_ptr)
 py_os_path_join = extern("py_os_path_join", (c_ptr,), c_ptr)
 py_os_path_exists = extern("py_os_path_exists", (c_ptr,), c_int64)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
@@ -1211,9 +1212,6 @@ def _opener_returned(slots, descriptor: int) -> None:
 def _open_with_opener(slots, buffering: int) -> None:
     """io.open of a path with an opener: ``fd = opener(path, flags)``, then a
     file on that descriptor, closed with the file, named by the path."""
-    if load_i8(target_sys_platform(), 0) == 119:
-        _td_error(11, cstr("native open with an opener requires an owned Windows provider"))
-        return
     mode = load_ptr(slots, _FDOPEN_MODE * C_POINTER_SIZE)
     encoding = load_ptr(slots, _FDOPEN_ENCODING * C_POINTER_SIZE)
     errors = load_ptr(slots, _FDOPEN_ERRORS * C_POINTER_SIZE)
@@ -1270,8 +1268,6 @@ def py_file_open_parameters(args):
     # An opener opens a path only; open() of a descriptor does not call it.
     opener: int = 0 if ptr_eq(load_ptr(slots, _FDOPEN_OPENER * C_POINTER_SIZE), _td_none()) else 1
     descriptor: int = _open_names_descriptor(slots)
-    if not py_err_occurred() and descriptor != 0 and load_i8(target_sys_platform(), 0) == 119:
-        _td_error(11, cstr("native open of a descriptor requires an owned Windows provider"))
     if not py_err_occurred() and descriptor == 0 and closefd == 0:
         _td_error(2, cstr("Cannot use closefd=False with file name"))
     if not py_err_occurred():
@@ -1295,8 +1291,6 @@ def py_file_open_parameters(args):
 def _fdopen_entry(captures, args):
     if py_tuple_len(args) != _FDOPEN_ARGUMENT_COUNT:
         return _td_error(3, cstr("fdopen expects eight bound arguments"))
-    if load_i8(target_sys_platform(), 0) == 119:
-        return _td_error(11, cstr("native fdopen requires an owned Windows provider"))
     slots = stack_alloc(_TD_SLOTS * C_POINTER_SIZE)
     memset(slots, 0, _TD_SLOTS * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_tempdir_frame_map"), slots)
@@ -1487,8 +1481,6 @@ def _os_descriptor_signature(slots, operation: int):
 def _os_open_entry(captures, args):
     if py_tuple_len(args) != 4:
         return _td_error(3, cstr("os.open expects four bound arguments"))
-    if load_i8(target_sys_platform(), 0) == 119:
-        return _td_error(11, cstr("native os.open requires an owned Windows provider"))
     slots = stack_alloc(_TD_SLOTS * C_POINTER_SIZE)
     memset(slots, 0, _TD_SLOTS * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_tempdir_frame_map"), slots)
@@ -1507,7 +1499,10 @@ def _os_open_entry(captures, args):
     if not py_err_occurred():
         permissions = _file_c_int_argument(slots, _OS_OPEN_MODE)
     if not py_err_occurred() and not ptr_eq(load_ptr(slots, _OS_OPEN_DIR_FD * C_POINTER_SIZE), _td_none()):
-        directory_fd = _file_c_int_argument(slots, _OS_OPEN_DIR_FD)
+        if load_i8(target_sys_platform(), 0) == 119:
+            _td_error(11, cstr("dir_fd unavailable on this platform"))
+        else:
+            directory_fd = _file_c_int_argument(slots, _OS_OPEN_DIR_FD)
     if not py_err_occurred():
         path = load_ptr(slots, _OS_OPEN_NORMALIZED * C_POINTER_SIZE)
         data = null()
@@ -1525,7 +1520,12 @@ def _os_open_entry(captures, args):
                 break
             index = index + 1
         if not py_err_occurred():
-            flags = flags | (16777216 if load_i8(target_sys_platform(), 0) == 100 else 524288)
+            # O_CLOEXEC; on Windows every descriptor is not inheritable.
+            platform: int = load_i8(target_sys_platform(), 0)
+            if platform == 100:
+                flags = flags | 16777216
+            elif platform != 119:
+                flags = flags | 524288
             descriptor: int = open_file_flags(data, flags, permissions, directory_fd)
             while descriptor == -4:
                 descriptor = open_file_flags(data, flags, permissions, directory_fd)
@@ -1706,9 +1706,25 @@ def _td_posix_default_root(directory):
     return root
 
 
+def _td_windows_default_root():
+    """The absolute directory in which mkdtemp() makes its directories on
+    Windows, a new string; or NULL with the exception set."""
+    slots = stack_alloc(_TD_SLOTS * C_POINTER_SIZE)
+    memset(slots, 0, _TD_SLOTS * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_tempdir_frame_map"), slots)
+    owner = stack_alloc(C_POINTER_SIZE)
+    _td_hold(slots, 6, _td_mkdtemp(_td_none(), _td_none(), _td_none(), slots, owner))
+    if not py_err_occurred():
+        removed: int = _td_remove_created(null(), owner)
+        if removed < 0:
+            _td_os_error(removed, load_ptr(slots, 6 * C_POINTER_SIZE))
+        else:
+            _td_hold(slots, _TD_OUTPUT, py_os_path_dirname(load_ptr(slots, 6 * C_POINTER_SIZE)))
+    return _td_finish(slots)
+
+
 def _nt_create_name(slots, descriptor_out):
-    if load_i8(target_sys_platform(), 0) == 119:
-        return _td_error(11, cstr("native NamedTemporaryFile requires an owned Windows provider"))
+    windows: int = 1 if load_i8(target_sys_platform(), 0) == 119 else 0
     suffix = _td_text(load_ptr(slots, _NT_SUFFIX * C_POINTER_SIZE), cstr(""))
     prefix = _td_text(load_ptr(slots, _NT_PREFIX * C_POINTER_SIZE), cstr("tmp"))
     if ptr_is_null(suffix) or ptr_is_null(prefix):
@@ -1720,14 +1736,21 @@ def _nt_create_name(slots, descriptor_out):
         if py_err_occurred():
             return null()
         root = _td_text(load_ptr(slots, _NT_NORMALIZED_DIRECTORY * C_POINTER_SIZE), null())
+    elif windows:
+        _td_hold(slots, _NT_NORMALIZED_DIRECTORY, _td_windows_default_root())
+        if py_err_occurred():
+            return null()
+        root = _td_text(load_ptr(slots, _NT_NORMALIZED_DIRECTORY * C_POINTER_SIZE), null())
     else:
         root = _td_posix_default_root(directory)
     if ptr_is_null(root):
         if not py_err_occurred():
             _td_os_error(-2, directory)
         return null()
-    path = _td_path_template(root, prefix, suffix)
+    path = _td_windows_path_template(root, prefix, suffix) if windows else _td_path_template(root, prefix, suffix)
     if ptr_is_null(path):
+        if py_err_occurred():
+            return null()
         return _td_error(19, cstr("cannot allocate temporary filename"))
     descriptor: int = mkstemps(path, strlen(suffix))
     _td_hold(slots, _NT_RAW_NAME, py_str_new(path, strlen(path)))
@@ -1800,16 +1823,19 @@ def py_tempfile_gettempdir():
     pcc_mutex_unlock(mutex)
     if not ptr_is_null(cached):
         return py_str_new(cached, strlen(cached))
+    text = null()
+    root = null()
     if load_i8(target_sys_platform(), 0) == 119:
-        return _td_error(11, cstr("native tempfile.gettempdir requires an owned Windows provider"))
-    root = _td_posix_default_root(_td_none())
-    if ptr_is_null(root):
-        return null()
-    text = py_str_new(root, strlen(root))
+        text = _td_windows_default_root()
+    else:
+        root = _td_posix_default_root(_td_none())
+        if ptr_is_null(root):
+            return null()
+        text = py_str_new(root, strlen(root))
     if ptr_is_null(text):
         return null()
     # CPython keeps the current directory as "." and makes the rest absolute.
-    if load_i8(root, 0) != 46 or load_i8(root, 1) != 0:
+    if not ptr_is_null(root) and (load_i8(root, 0) != 46 or load_i8(root, 1) != 0):
         absolute = py_os_path_abspath(text)
         py_decref(text)
         if ptr_is_null(absolute):

@@ -1,9 +1,10 @@
 """pcc-native CPython extension loading under strict no-libpython.
 
 On macOS arm64 pcc's own linker makes every program here. It exports the C API
-that an extension calls back. The other platforms still use the platform linker
+that an extension calls back. An x86_64 Mac still uses the platform linker
 (``PCC_SELF_LINK=cc``), because the owned link of these programs is not checked
-there.
+there. A Linux program starts and runs without the host C library, so neither
+linker gives it a loader for extensions (see ``cext_link_oracle``).
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pcc1_gate import repo_root
 REPO = repo_root()
 if not (REPO / "utils" / "fake_libc_include" / "Python.h").exists():
     REPO = REPO / "pcc"
+
+pytestmark = pytest.mark.pcc_gate(platforms=("darwin",))
 
 _SELF_LINK = "pcc" if sys.platform == "darwin" and platform.machine() == "arm64" else "cc"
 
@@ -8401,8 +8404,6 @@ def test_pcc_native_extension_tuple_dict_attr_helpers(tmp_path):
     ]
 
 
-# Darwin host-extension errno is a named libSystem boundary
-@pytest.mark.pcc_gate(probe=lambda: not (sys.platform != "darwin"))
 def test_pcc_native_extension_errno_messages_use_saved_thread_errno(tmp_path):
     site = _compile_errno_extension(tmp_path)
     main = tmp_path / "main.py"

@@ -37,26 +37,28 @@ _alarm: "extern" = extern("alarm", (c_uint32,), c_uint32)
 SIG_DFL = 0
 SIG_IGN = 1
 
-SIGHUP = 1
 SIGINT = 2
-SIGQUIT = 3
 SIGILL = 4
-SIGTRAP = 5
-SIGABRT = 6
-SIGIOT = SIGABRT
 SIGFPE = 8
-SIGKILL = 9
 SIGSEGV = 11
-SIGPIPE = 13
-SIGALRM = 14
 SIGTERM = 15
-SIGTTIN = 21
-SIGTTOU = 22
-SIGXCPU = 24
-SIGXFSZ = 25
-SIGVTALRM = 26
-SIGPROF = 27
-SIGWINCH = 28
+
+if sys.platform != "win32":
+    SIGHUP = 1
+    SIGQUIT = 3
+    SIGTRAP = 5
+    SIGABRT = 6
+    SIGIOT = SIGABRT
+    SIGKILL = 9
+    SIGPIPE = 13
+    SIGALRM = 14
+    SIGTTIN = 21
+    SIGTTOU = 22
+    SIGXCPU = 24
+    SIGXFSZ = 25
+    SIGVTALRM = 26
+    SIGPROF = 27
+    SIGWINCH = 28
 
 if sys.platform.startswith("darwin"):
     SIGEMT = 7
@@ -94,6 +96,7 @@ elif sys.platform.startswith("linux"):
     NSIG = 65
 elif sys.platform == "win32":
     SIGBREAK = 21
+    SIGABRT = 22
     CTRL_C_EVENT = 0
     CTRL_BREAK_EVENT = 1
     NSIG = 23
@@ -102,6 +105,18 @@ else:
 
 
 def _signal_name(number):
+    if sys.platform == "win32":
+        return {
+            0: "CTRL_C_EVENT",
+            1: "CTRL_BREAK_EVENT",
+            2: "SIGINT",
+            4: "SIGILL",
+            8: "SIGFPE",
+            11: "SIGSEGV",
+            15: "SIGTERM",
+            21: "SIGBREAK",
+            22: "SIGABRT",
+        }.get(number)
     common = {
         1: "SIGHUP",
         2: "SIGINT",
@@ -280,7 +295,11 @@ def strsignal(signalnum):
         if text is None:
             return "Unknown signal: " + str(number)
         return text + ": " + str(number)
+    if sys.platform == "win32" and number == SIGFPE:
+        return "Floating-point exception"
     text = _DESCRIPTIONS.get(name)
+    if text is None and sys.platform == "win32":
+        return None
     if text is None:
         if name is None and number < 34:
             return "Unknown signal " + str(number)
@@ -441,26 +460,12 @@ __all__ = [
     "SIG_DFL",
     "SIG_IGN",
     "NSIG",
-    "SIGHUP",
     "SIGINT",
-    "SIGQUIT",
     "SIGILL",
-    "SIGTRAP",
     "SIGABRT",
-    "SIGIOT",
     "SIGFPE",
-    "SIGKILL",
     "SIGSEGV",
-    "SIGPIPE",
-    "SIGALRM",
     "SIGTERM",
-    "SIGTTIN",
-    "SIGTTOU",
-    "SIGXCPU",
-    "SIGXFSZ",
-    "SIGVTALRM",
-    "SIGPROF",
-    "SIGWINCH",
     "signal",
     "getsignal",
     "valid_signals",
@@ -475,6 +480,24 @@ __all__ = [
     "sigwait",
     "set_wakeup_fd",
 ]
+
+if sys.platform != "win32":
+    __all__ += [
+        "SIGHUP",
+        "SIGQUIT",
+        "SIGTRAP",
+        "SIGIOT",
+        "SIGKILL",
+        "SIGPIPE",
+        "SIGALRM",
+        "SIGTTIN",
+        "SIGTTOU",
+        "SIGXCPU",
+        "SIGXFSZ",
+        "SIGVTALRM",
+        "SIGPROF",
+        "SIGWINCH",
+    ]
 
 if sys.platform.startswith("darwin"):
     __all__ += [

@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from pcc import build
 from pcc.backend.elf_x86_64 import emit_relocatable
 from pcc.backend.x86_64_asm_driver import assemble_file
 from scripts.verify_nolibpython import check_native_linkage
@@ -91,3 +92,37 @@ int main(void) {
     )
     assert check_native_linkage(binary) == []
     subprocess.run([binary], env={"PATH": "/nonexistent"}, check=True, timeout=10)
+
+
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64", "aarch64", "arm64"))
+@pytest.mark.integration
+def test_linux_binary32_sine_cosine_and_tangent(tmp_path, monkeypatch, pcc_runtime_archive):
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    source = tmp_path / "trig.c"
+    source.write_text(r'''
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+static uint32_t bits(float f) { uint32_t x; memcpy(&x, &f, 4); return x; }
+static const struct { float x; uint32_t sine, cosine, tangent; } rows[] = {
+    {0x1.0000000000000p-1f, 0x3ef57744u, 0x3f60a940u, 0x3f0bda7bu},
+    {0x1.0000000000000p+0f, 0x3f576aa4u, 0x3f0a5140u, 0x3fc75923u},
+    {-0x1.8000000000000p+1f, 0xbe1081c3u, 0xbf7d7026u, 0x3e11f7b9u},
+    {0x1.9000000000000p+6f, 0xbf01a12eu, 0x3f5cc0eeu, 0xbf1653a7u},
+    {0x1.4f8b580000000p-17f, 0x3727c5acu, 0x3f800000u, 0x3727c5acu},
+    {0x1.5af1d80000000p+66f, 0x3f281569u, 0x3f411723u, 0x3f5ed890u},
+};
+int main(void) {
+    for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        volatile float x = rows[i].x;
+        if (bits(sinf(x)) != rows[i].sine) return 10 + i;
+        if (bits(cosf(x)) != rows[i].cosine) return 20 + i;
+        if (bits(tanf(x)) != rows[i].tangent) return 30 + i;
+    }
+    volatile float zero = -0.0f;
+    return bits(sinf(zero)) == 0x80000000u && bits(tanf(zero)) == 0x80000000u ? 0 : 40;
+}
+''', encoding="utf-8")
+    artifact = build(source, kind="exe", backend="self", out_dir=tmp_path / "output", use_compile_cache=False)
+    result = subprocess.run([artifact.output_path], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)

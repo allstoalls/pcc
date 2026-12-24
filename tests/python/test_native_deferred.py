@@ -422,26 +422,57 @@ def test_native_unsupported_link_surface_never_resolves_host_python(monkeypatch)
         )
 
 
+def _exit_42_object():
+    """The host's packed object of a program that only exits with status 42."""
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    if sys.platform == "darwin":
+        from pcc.backend.arm64_asm_driver import assemble_file
+        from pcc.backend.native_object import NativeObject, encode_native_object
+
+        sections, undefined = assemble_file(
+            ".section __TEXT,__text,regular,pure_instructions\n"
+            ".globl _main\n.p2align 2\n_main:\n movz w0, #42\n ret\n"
+        )
+        return encode_native_object(NativeObject.from_sections(sections, undefined=undefined))
+
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.ir import ir
+
+    # ELF and COFF compilers pass their object files under the same tag.
+    target = host_target_triple()
+    module = ir.Module(name="exit_42")
+    module.triple = target
+    word = ir.IntType(64)
+    windows = sys.platform == "win32"
+    entry = ir.Function(
+        module,
+        ir.FunctionType(ir.IntType(32), []) if windows
+        else ir.FunctionType(ir.VoidType(), [ir.IntType(8).as_pointer()]),
+        name="pcc_windows_start" if windows else "_start",
+    )
+    builder = ir.IRBuilder(entry.append_basic_block("entry"))
+    if windows:
+        builder.ret(ir.Constant(ir.IntType(32), 42))
+    else:
+        exit_number = 93 if target.startswith("aarch64") else 60
+        zero = ir.Constant(word, 0)
+        builder.syscall6(ir.Constant(word, exit_number), ir.Constant(word, 42), zero, zero, zero, zero, zero)
+        builder.unreachable()
+    return emit_owned_object(str(module), target)
+
+
 @pytest.mark.integration
 def test_native_deferred_link_plan_executes_under_all_collectors(
     tmp_path, python_program_compiler, pcc_runtime_archive,
 ):
-    from pcc.backend.arm64_asm_driver import assemble_file
-    from pcc.backend.native_object import NativeObject, encode_native_object
-
     helper = tmp_path / "native-deferred"
     python_program_compiler(
         str(Path(driver.__file__)), str(helper), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    sections, undefined = assemble_file(
-        ".section __TEXT,__text,regular,pure_instructions\n"
-        ".globl _main\n.p2align 2\n_main:\n movz w0, #42\n ret\n"
-    )
     packed = tmp_path / "main.pco"
-    packed.write_bytes(encode_native_object(
-        NativeObject.from_sections(sections, undefined=undefined),
-    ))
+    packed.write_bytes(_exit_42_object())
     inputs = tmp_path / "inputs"
     inputs.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(packed) + "\n")
     for gc in (0,):
@@ -460,6 +491,8 @@ def test_native_deferred_link_plan_executes_under_all_collectors(
 
 
 @pytest.mark.integration
+# Deferral needs the forked frontend workers and the /bin tools below.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
     tmp_path, native_pcc1_compiler, pcc_runtime_archive,
 ):
@@ -482,7 +515,6 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
                PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive),
                PCC_RUNTIME_CC="/usr/bin/false", PCC_HOST_PYTHON="/usr/bin/false",
                PCC_HOST_PCC="/usr/bin/false", PCC_PY_FRONTEND_JOBS="auto",
-               PCC_WORKER_TREE_BUDGET_BYTES="4294967296",
                PCC_SELF_BACKEND_JOBS="2", PCC_PYTHON_IR_PASSES="off",
                PCC_DIRECT_INDEXED_KERNEL_CAPTURE="1", PCC_DIRECT_INDEXED_KERNEL_EMIT="1",
                PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK="1",
@@ -491,6 +523,8 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
                PCC_DIRECT_INDEXED_NATIVE_OBJECT="1",
                PCC_DEFER_FRONTEND_CODEGEN_PLAN=str(codegen),
                PCC_DEFER_FRONTEND_OUTPUT=str(output), PCC_DEFER_SELF_LINK_PLAN=str(link))
+    # A supervised run has measured its process tree against its own budget.
+    env.setdefault("PCC_WORKER_TREE_BUDGET_BYTES", "4294967296")
     env.pop("LC_ALL", None)
     script = SCRIPTS / "run_pcc_native_deferred.py"
     result = run_process_group_timeout(
@@ -512,16 +546,10 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
 def test_pcc1_native_deferred_link_entry_executes(
     tmp_path, native_pcc1_compiler, gc_backend,
 ):
-    from pcc.backend.arm64_asm_driver import assemble_file
-    from pcc.backend.native_object import NativeObject, encode_native_object
     from tests.python.process_timeout import run_process_group_timeout
 
-    sections, undefined = assemble_file(
-        ".section __TEXT,__text,regular,pure_instructions\n"
-        ".globl _main\n.p2align 2\n_main:\n movz w0, #42\n ret\n"
-    )
     packed = tmp_path / "main.pco"
-    packed.write_bytes(encode_native_object(NativeObject.from_sections(sections, undefined=undefined)))
+    packed.write_bytes(_exit_42_object())
     inputs = tmp_path / "inputs"
     inputs.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(packed) + "\n")
     output = tmp_path / "out"

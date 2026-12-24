@@ -22,6 +22,14 @@ LEASE = {"repository": "owner/pcc", "workflow": ".github/workflows/pcc1-package-
          "run_id": 123, "run_attempt": 2, "sha": COMMIT}
 
 
+# A Windows host has no execute or group mode bits, so it can export its own
+# layout only.
+HOST_LAYOUT = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
+LAYOUTS = tuple(name if name == "windows-x86_64" else
+                pytest.param(name, marks=pytest.mark.pcc_gate(platforms=("linux", "darwin")))
+                for name in bundle.PLATFORMS)
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -43,7 +51,7 @@ def product(tmp_path, monkeypatch):
     admitted = []
     monkeypatch.setattr(exporter, "_admit_runtime", lambda *args: admitted.append(args))
 
-    def make(platform_id="linux-x86_64"):
+    def make(platform_id=HOST_LAYOUT):
         root = tmp_path / "producer"
         root.mkdir()
         paths, files = bundle.layout(platform_id)
@@ -114,12 +122,12 @@ def repack(directory, edit):
             archive.addfile(member, io.BytesIO(content))
 
 
-def admit(args, platform_id="linux-x86_64", lease=None):
+def admit(args, platform_id=HOST_LAYOUT, lease=None):
     directory, root, _, _ = args
     return bundle.import_bundle(root, directory, COMMIT, platform_id, LEASE if lease is None else lease)
 
 
-@pytest.mark.parametrize("platform_id", tuple(bundle.PLATFORMS))
+@pytest.mark.parametrize("platform_id", LAYOUTS)
 def test_real_roundtrip_all_four_abi_layouts_preserves_original_receipts(product, platform_id):
     args = product(platform_id)
     directory, root, expected, originals = args
@@ -252,5 +260,5 @@ def test_import_rejects_relocated_checkout_without_rewriting_receipts(product,tm
     directory,root,manifest,originals=product()
     relocated=tmp_path/'relocated';relocated.mkdir()
     with pytest.raises(ValueError,match='relocation is not admitted'):
-        bundle.import_bundle(relocated,directory,COMMIT,'linux-x86_64',LEASE)
+        bundle.import_bundle(relocated,directory,COMMIT,HOST_LAYOUT,LEASE)
     assert not list(relocated.iterdir())

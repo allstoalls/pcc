@@ -1671,8 +1671,13 @@ def _td_scale(a, exponent: i64, subnormal_errno: bool, negative: i64) -> float:
     store_f64(shifted, 8, factor * load_f64(a, 8))
     store_f64(shifted, 16, factor * load_f64(a, 16))
     _td_add(shifted, shifted, sign, 0.0, 0.0)
+    grid: float = _td_round(shifted)
     # A zero result keeps the sign: -1 + 1 is +0.
-    result: float = pcc_copysign(_scale_binary64(_td_round(shifted) - sign, -1022, False), sign)
+    result: float = pcc_copysign(_scale_binary64(grid - sign, -1022, False), sign)
+    if (load_f64(shifted, 0) - grid) + load_f64(shifted, 8) + load_f64(shifted, 16) != 0.0:
+        # The scaling back is exact, so the inexact subnormal needs its
+        # underflow raised.
+        _math_underflow_value(negative)
     if result == 0.0 or (subnormal_errno and _absolute(result) < 2.2250738585072014e-308):
         pcc_errno_set(34)
     return result
@@ -5769,6 +5774,29 @@ def pcc_acoshf(value: float) -> float:
     # acosh on binary32 values fits in the normal binary32 range. Domain
     # and signaling-NaN handling are owned by the binary64 kernel.
     return f32_narrow(pcc_acosh(f32_widen(value)))
+
+
+@c_abi_typed_export("sinf", "f32", ("f32",))
+def pcc_sinf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # The result is between x and the midpoint toward zero, as in asinhf.
+        return f32_narrow(wide - wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_sin(wide))
+
+
+@c_abi_typed_export("cosf", "f32", ("f32",))
+def pcc_cosf(value: float) -> float:
+    return f32_narrow(pcc_cos(f32_widen(value)))
+
+
+@c_abi_typed_export("tanf", "f32", ("f32",))
+def pcc_tanf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # The result is between x and the midpoint away from zero, as in asinf.
+        return f32_narrow(wide + wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_tan(wide))
 
 
 @c_abi_typed_export("rintf", "f32", ("f32",))

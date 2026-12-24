@@ -382,6 +382,7 @@ def test_local_install_overlays_pcc_meson_build_payload(tmp_path):
     assert (tmp_path / "cache" / "demo_pkg" / "generated.py").exists()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.pcc_gate(unavailable=None if shutil.which("ninja") else "host-reference source-build test requires real Ninja")
 def test_local_install_can_build_source_before_overlay(tmp_path):
     if shutil.which("ninja") is None:

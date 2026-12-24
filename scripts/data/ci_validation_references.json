@@ -816,7 +816,7 @@
           "Direct C++17 reference compiler subprocess"
         ]
       },
-      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+      "test_explicit_reference_rejects_invalid_originals": {
         "activity": "external-reference",
         "reason": [
           "Direct C++17 reference compiler -fsyntax-only subprocess"

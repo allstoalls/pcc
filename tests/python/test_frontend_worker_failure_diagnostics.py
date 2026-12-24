@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import ast
+import inspect
 import io
 import os
 import subprocess
@@ -348,6 +349,44 @@ def test_parallel_failure_keeps_cause_when_command_is_unavailable(
         case.run()
     assert str(caught.value) == "parallel frontend codegen worker failed"
     assert caught.value.__cause__ is case.error
+
+
+@pytest.mark.parametrize("oversized", [0, 2], ids=["shared-lane", "single-lane"])
+@pytest.mark.parametrize("payload,detail", [
+    ("ERR\tValueError: unsupported default\n", ": ValueError: unsupported default"), (None, "")])
+def test_export_failure_uses_exact_failed_command_result(tmp_path, oversized, payload, detail):
+    results = []
+    errors = []
+
+    def write_manifest(path, result, *_args, **_kwargs):
+        results.append(result)
+        Path(path).write_text("fixture manifest", encoding="utf-8")
+
+    def run_commands(commands, **_kwargs):
+        Path(results[0]).write_text("ERR\twrong peer failure\n", encoding="utf-8")
+        if payload is not None:
+            Path(results[1]).write_text(payload, encoding="utf-8")
+        errors.append(subprocess.CalledProcessError(7, commands[1]))
+        raise errors[0]
+
+    # The failing stage comes before every other collaborator is called.
+    required = {
+        name: None for name, parameter in inspect.signature(parallel.build_shared_exports).parameters.items()
+        if parameter.kind is parameter.KEYWORD_ONLY and parameter.default is parameter.empty
+    }
+    required.update(
+        entry_module="first", sibling_inits=(), ir_scaffold_mode="on", verbose=False,
+        max_parallel=2, oversized_chunk_count=oversized, safe_parallel=2,
+        write_manifest=write_manifest, shell_quote_arg=str, worker_arg="--worker",
+        worker_env_prefix=lambda: "PCC_PY_FRONTEND_JOBS=1",
+        join_strings=lambda values, separator: separator.join(values),
+        run_worker_commands=run_commands, pipeline_error=RuntimeError,
+    )
+    with pytest.raises(RuntimeError) as caught:
+        parallel.build_shared_exports(
+            str(tmp_path), ["first.py", "second.py"], ["first", "second"], [[0], [1]], ["pcc1"], **required)
+    assert str(caught.value) == "parallel frontend export worker failed" + detail
+    assert caught.value.__cause__ is errors[0]
 
 
 def _configure_host_indexed_split(case, monkeypatch, failure_kind):

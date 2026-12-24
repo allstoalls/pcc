@@ -63,6 +63,12 @@ def pcc_memcpy(dst, src, size: i64) -> c_ptr:
     return dst
 
 
+@c_abi_typed_export("mempcpy", "ptr", ("ptr", "ptr", "i64"))
+def pcc_mempcpy(dst, src, size: i64) -> c_ptr:
+    pcc_memcpy(dst, src, size)
+    return ptr_add(dst, size)
+
+
 @c_abi_export("memmove")
 def pcc_memmove(dst, src, size: i64) -> c_ptr:
     # Below 16 bytes every word is read before any is stored, so overlap in

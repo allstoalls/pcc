@@ -26,7 +26,9 @@ ARGS = ["oracle-arg-1", "oracle-arg-2"]
 PROGRAM_NAME = "ORACLE"
 
 # Share the reduced self-GC heavy lane: every case is a full native compile.
-pytestmark = pytest.mark.xdist_group(name="pcc_heavy_self")
+# A CI job runs few of these files, so its workers share the cases.
+HEAVY_LANE = pytest.mark.xdist_group(name="pcc_heavy_self")
+pytestmark = [] if os.environ.get("PCC_CI_STAGE1_MANIFEST") else [HEAVY_LANE]
 
 
 def _corpus_programs() -> list[Path]:

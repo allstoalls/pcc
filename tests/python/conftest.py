@@ -123,7 +123,7 @@ def compiler_program_compiler(python_program_compiler, tmp_path, monkeypatch):
         if not tree.exists():
             shutil.copytree(
                 Path(__file__).resolve().parents[2] / "pcc", tree / "pcc",
-                ignore=shutil.ignore_patterns("__pycache__", "*.a", "*.o", "build"),
+                ignore=shutil.ignore_patterns("__pycache__", "*.a", "*.o", "build", "build_owned"),
             )
         program = tree / "pcc" / Path(source).name
         assert not program.exists(), f"{program.name} would replace a module of pcc"

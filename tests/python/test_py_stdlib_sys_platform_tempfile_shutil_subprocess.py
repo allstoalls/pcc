@@ -84,7 +84,8 @@ def test_tempfile_and_shutil_file_ops(tmp_path):
     try:
         ntf.write("x")
         ntf.flush()
-        assert Path(ntf.name).read_text(encoding="utf-8") == "x"
+        # Windows does not open the file a second time.
+        assert Path(ntf.name).stat().st_size == 1
     finally:
         ntf.close()
 

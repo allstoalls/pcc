@@ -3961,7 +3961,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_runtime.py",
-            "sha256": "8771f38a0eac11849c9db367ff2f02cd2444b642c5119a019926d7d8431d6b7d"
+            "sha256": "2b6a78cf38b17b65bc1bff4f229fab3cb886ba78089b7ae7aa4882d6dc957f71"
           },
           {
             "path": "pcc/frontends/java/source_object_sema.py",

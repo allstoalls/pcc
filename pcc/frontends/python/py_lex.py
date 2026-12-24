@@ -602,8 +602,12 @@ class Lexer:
         while self.pos < self._src_len:
             ch = self._peek_code(0)
             if ch == 92:
+                if self._peek_code(1) == 10:
+                    self.line += 1
+                    self.col = 1
+                else:
+                    self.col += 2
                 self.pos += 2
-                self.col += 2
                 continue
             if ch == quote_code:
                 self.pos += 1

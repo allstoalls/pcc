@@ -166,6 +166,35 @@ def test_archive_images_and_first_errors_match_frozen_policy(mode):
     assert _outcome(pe.link_executable, objects, archives) == expected
 
 
+def test_program_replaces_a_c_function_and_the_library_keeps_its_own():
+    def calls(name, target):
+        text = coff.CoffSection(".text", b"\xe8\0\0\0\0\xc3", 0x60000020, 1,
+                                (coff.CoffRelocation(1, 1, coff.REL32),))
+        return coff.CoffObject((text,), (coff.CoffSymbol(name, 1), coff.CoffSymbol(target, 0)))
+
+    def returns(value, *names):
+        text = coff.CoffSection(".text", b"\xb8" + value.to_bytes(4, "little") + b"\xc3", 0x60000020, 1)
+        return coff.CoffObject((text,), tuple(coff.CoffSymbol(name, 1) for name in names))
+
+    def callers(image, value):
+        body = image.index(b"\xb8" + value.to_bytes(4, "little") + b"\xc3")
+        return sum(1 for at in range(len(image) - 5) if image[at] == 0xE8
+                   and at + 5 + int.from_bytes(image[at + 1:at + 5], "little", signed=True) == body)
+
+    library = _archive([calls("pcc_windows_start", "main"), returns(0x1111, "memcpy", "memmove"),
+                        calls("printf", "memcpy")])
+    program = [calls("main", "printf"), returns(0x2222, "memcpy"),
+               calls("copy", "memcpy"), calls("move", "memmove")]
+    image = pe.link_executable(program, archives=[library])
+    # printf and move reach the library's object, copy reaches the program's.
+    assert (callers(image, 0x1111), callers(image, 0x2222)) == (2, 1)
+
+    # An archive that is not the C library still has two definitions.
+    with pytest.raises(coff.CoffError, match="duplicate COFF symbol: memcpy"):
+        pe.link_executable([calls("pcc_windows_start", "memmove"), returns(0x2222, "memcpy")],
+                           archives=[_archive([returns(0x1111, "memcpy", "memmove")])])
+
+
 def test_unused_archive_parse_still_precedes_initial_duplicate_check():
     objects = [_object("pcc_windows_start"), _object("pcc_windows_start")]
     # The indexed writer rejects malformed objects itself; use its framing

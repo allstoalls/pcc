@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MEM_STR_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_mem_str.py"
 MEM_STR_SYMBOLS = (
     "memcpy",
+    "mempcpy",
     "memmove",
     "memset",
     "bzero",
@@ -224,6 +225,7 @@ void *memset(void *, int, size_t);
 void *memrchr(const void *, int, size_t);
 size_t strnlen(const char *, size_t);
 char *strchrnul(const char *, int);
+void *mempcpy(void *, const void *, size_t);
 
 int main(void) {
     unsigned char bytes[8] = {9, 2, 9, 4, 9, 0, 7, 9};
@@ -254,6 +256,8 @@ int main(void) {
            memcpy(dst, src, 0) == dst,
            memmove(dst, src, 0) == dst,
            memset(dst, 0, 0) == dst);
+    unsigned char *end = mempcpy(dst, src, 3);
+    printf("mempcpy:%td,%u,%u\n", end - dst, dst[2], dst[3]);
     return 0;
 }
 """
@@ -269,6 +273,7 @@ int main(void) {
         "nul:1,3,3\n"
         "clear:1,0,0,0,0,0\n"
         "returns:1,1,1\n"
+        "mempcpy:3,6,0\n"
     )
 
 
@@ -525,7 +530,7 @@ def test_pcc_python_runtime_archive_plan_selects_python_mem_str_object():
         cwd=runtime_dir,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

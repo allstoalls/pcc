@@ -1258,6 +1258,7 @@ def _runtime_signatures_part_29():
     "py_os_unlink": (_PYOBJ, [_PYOBJ], False),
     "py_os_rmdir": (_PYOBJ, [_PYOBJ], False),
     "py_os_replace": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_os_rename": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_os_chmod": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_os_fsync": (_PYOBJ, [_I64], False),
     "py_os_access": (_I32, [_PYOBJ, _I32], False),

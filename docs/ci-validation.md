@@ -40,6 +40,11 @@ only for zero selected nodes; a globally empty raw inventory remains an error.
 Completed shard receipts and modules still awaiting complete inventory survive
 a later collection failure. Collection alone is never execution PASS.
 
+All guards of a job share one bytecode cache beside its evidence directory, so
+workers do not compile pcc from source again. The source check before and after
+each guard reads a file again only when its inode state, which includes the
+change time, differs. The checks at the start and end of a job read every file.
+
 Only the exact complete canonical-node union feeds the existing global batch
 planner, so undeclared xdist groups spanning collection shards still execute
 together, including transitive module/group components above the target size.
@@ -66,9 +71,10 @@ In the C++ source campaign, `cpp-darwin-native` serializes reference
 compiler calls that use separate test directories. The runner may place
 different modules in successive guarded batches. The grouped Mach-O cases
 share the `cpp-darwin-owned` group with the Apple arm64 alignment check
-that requires the platform headers. Keep the original xdist group for
-local runs. Assign each new Darwin-only node, including parameter IDs, in
-`scripts/data/ci_validation_owners.json`. The floating-point exception
+that requires the platform headers. They are resource-exclusion groups, so
+the runner also places their modules in successive batches. Keep the
+original xdist group for local runs. Assign each new Darwin-only node,
+including parameter IDs, in `scripts/data/ci_validation_owners.json`. The floating-point exception
 and TargetConditionals checks run in the macOS integration lane with the
 audited `clang++`. The Linux integration lane retains the cases that use
 the Linux runtime archive.

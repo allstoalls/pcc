@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -41,6 +42,9 @@ def reference_syntax(tmp_path, name, source):
     original = tmp_path / (name + '.cpp')
     original.write_bytes(source.encode('utf-8'))
     command = [compiler, '-std=c++17', '-pedantic-errors', '-fsyntax-only', str(original)]
+    if sys.platform == 'win32':
+        # Clang for the MSVC target looks up friends as that compiler does.
+        command[1:1] = ['-fno-ms-compatibility', '-fno-ms-extensions']
     result = subprocess.run(command, capture_output=True, timeout=20)
     (tmp_path / 'reference.stdout.bin').write_bytes(result.stdout)
     (tmp_path / 'reference.stderr.bin').write_bytes(result.stderr)

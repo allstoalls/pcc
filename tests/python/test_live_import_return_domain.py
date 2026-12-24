@@ -11,6 +11,8 @@ import sys
 
 import pytest
 
+from tests.python.missing_module_ir import missing_modules
+
 
 NATIVE_IMPORT = "import mixed_package.native\n"
 MISSING_IMPORT = "try:\n    import mixed_package.unavailable\nexcept ImportError:\n    pass\n"
@@ -85,10 +87,7 @@ def test_live_package_result_is_managed_despite_foreign_sibling_metadata(tmp_pat
     assert bool('@py_obj_call_slots' in consume)
     assert not re.search(r'call [^\n]*@py_cpy_', produce + consume)
     # The unavailable sibling retains its explicit failed-import route.
-    error_message = "No module named 'mixed_package.unavailable'"
-    encoded_error = ''.join('\\' + format(byte, '02X') for byte in error_message.encode())
-    assert bool(encoded_error in text), 'unavailable sibling lost its explicit ImportError'
-    assert bool(re.search(r'call [^\n]*@py_exc_new', _body(text, 'main')))
+    assert missing_modules(text, _body(text, 'main')) == ['mixed_package.unavailable']
     # The failed import binds the same module global as the live one; no
     # CPython module object stands for the package.
     assert 'mixed_package' in codegen._module_globals

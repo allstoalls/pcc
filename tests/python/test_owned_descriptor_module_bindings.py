@@ -59,6 +59,7 @@ def stubs(text):
         'user__py_warnings_deprecated___call__','user__py_warnings__warn_unawaited_coroutine')]
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize('target,platform',[(None,'linux'),('arm64-apple-darwin','darwin')])
 def test_real_os_initializer_publishes_owned_callables_and_target_constants(tmp_path,monkeypatch,target,platform):
     text=emit(tmp_path,monkeypatch,'''import os
@@ -79,6 +80,7 @@ def probe(path):
     assert not stubs(text) and not re.search(r'\bcall [^\n]*@py_cpy_',text)
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_compiled_context_value_and_getattr_reads_use_live_namespace(tmp_path,monkeypatch):
     text=emit(tmp_path,monkeypatch,'''import os
 from os import open as imported
@@ -93,6 +95,7 @@ def probe():
     assert not re.search(r'\bcall [^\n]*@py_cpy_',text)
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_user_module_named_os_keeps_its_own_definitions(tmp_path,monkeypatch):
     port=tmp_path/'os.py';port.write_text('def open():\n    return 17\n')
     text=emit(tmp_path,monkeypatch,'import os\ndef probe():\n    return os.open()\n',port=port)
@@ -111,6 +114,7 @@ def test_module_initializer_helper_is_in_native_method_contract():
     assert any(row['name']=='_emit_owned_stdlib_module_bindings' for row in L1_CODEGEN_STATIC_METHODS)
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_mkdir_alias_attribute_and_keyword_calls_use_callable_binding(tmp_path, monkeypatch):
     text = emit(tmp_path, monkeypatch, '''import os
 from os import mkdir as create
@@ -129,6 +133,7 @@ def probe(path):
     assert not bool(re.search(r'\bcall [^\n]*@py_cpy_', text)), 'mkdir used a CPython bridge'
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize('setting', ['PCC_PY_STDLIB_ROOT', 'PCC_REPO_ROOT'])
 def test_configured_native_provider_root_publishes_owned_values(tmp_path, monkeypatch, setting):
     configured = tmp_path / 'configured'

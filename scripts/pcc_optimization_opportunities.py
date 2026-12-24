@@ -73,7 +73,7 @@ def stage_samples(folder, number, result, identity, hashes):
         return rows, None
     output = command[command.index("--out-dir") + 1:][:1]
     stage = command[command.index("--stage") + 1:][:1]
-    require(stage == [str(number)] and output == [str(Path(result["output"]).parent)],
+    require(stage == [str(number)] and output == [result["output"].rpartition("/")[0]],
             f"stale Stage{number} guard")
     if number == 1:
         identity["guard_disables_bytecode_writes"] = bool(env.get("PYTHONDONTWRITEBYTECODE"))

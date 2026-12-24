@@ -1,5 +1,7 @@
 """Declaration lowering for the C frontend."""
 
+import re
+
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError, is_thread_local_storage
@@ -7,6 +9,9 @@ from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
 from pcc.frontends.c.codegen.c_types import get_ir_type, int8_t, int32_t, int64_t
 from pcc.frontends.c.ast import c_ast as c_ast
+
+
+_COUNTED_ALLOCA = re.compile(r"= alloca .+, i\d+ %")
 
 
 def _vla_tree_has(node, kinds):
@@ -20,6 +25,47 @@ def _vla_tree_has(node, kinds):
                 pending.extend(child)
             elif child is not None:
                 pending.append(child)
+    return False
+
+
+class VLAPlan:
+    """How one function definition bounds the storage of its variable length arrays.
+
+    ``lifetime`` holds the body-level declarations that run at most once: their
+    storage lasts until return. Any other one may run again, after control
+    left its scope or went back across it, so the stack is first restored to
+    where it was with only the arrays that are in scope there (C17 6.2.4p7).
+    ``alloca`` storage lasts until return even when it was allocated in such a
+    scope, so a function that calls it keeps all its storage instead.
+    """
+
+    def __init__(self, definition) -> None:
+        self.lifetime = _function_lifetime_vla_declarations(definition)
+        self.restores = not _calls_alloca(definition)
+        self.has_scoped = self.restores and _has_scoped_array(definition, self.lifetime)
+
+
+def _calls_alloca(definition):
+    pending = [definition.body]
+    while pending:
+        current = pending.pop()
+        if (isinstance(current, c_ast.FuncCall) and isinstance(current.name, c_ast.ID)
+                and current.name.name in ("alloca", "__builtin_alloca")):
+            return True
+        pending.extend(child for _name, child in current.children())
+    return False
+
+
+def _has_scoped_array(definition, lifetime):
+    """Whether some declaration outside ``lifetime`` may be a variable length array."""
+    pending = [definition.body]
+    while pending:
+        current = pending.pop()
+        if (isinstance(current, c_ast.Decl) and isinstance(current.type, c_ast.ArrayDecl)
+                and current.type.dim is not None and not isinstance(current.type.dim, c_ast.Constant)
+                and id(current) not in lifetime):
+            return True
+        pending.extend(child for _name, child in current.children())
     return False
 
 
@@ -48,6 +94,32 @@ def _function_lifetime_vla_declarations(definition):
 
 
 class CDeclarationLoweringMixin:
+    def _variable_length_array_plan(self):
+        if self._vla_plan is None:
+            self._vla_plan = VLAPlan(self._vla_definition)
+        return self._vla_plan
+
+    def _save_vla_stack(self, builder):
+        save = self._get_or_declare_intrinsic("llvm.stacksave", ir.PointerType(int8_t), [])
+        return builder.call(save, [], name="vlastack")
+
+    def _restore_vla_stack(self, base):
+        """Release every array above ``base``, or all of them when it is None."""
+        if base is None:
+            base = self._vla_entry_stack
+            if base is None:
+                entry = self.function.entry_basic_block
+                builder = ir.IRBuilder(entry)
+                first = next((inst for inst in entry.instructions if inst.opname not in ("phi", "alloca")
+                              or _COUNTED_ALLOCA.search(str(inst))), None)
+                if first is None:
+                    builder.position_at_end(entry)
+                else:
+                    builder.position_before(first)
+                base = self._vla_entry_stack = self._save_vla_stack(builder)
+        restore = self._get_or_declare_intrinsic("llvm.stackrestore", ir.VoidType(), [ir.PointerType(int8_t)])
+        self.builder.call(restore, [base])
+
     def codegen_Decl(self, node):
         """Lower a declaration, then apply C17 6.7.5 object alignment to its storage.
 
@@ -78,6 +150,8 @@ class CDeclarationLoweringMixin:
                         "volatile" in element.quals)):
                 raise CodegenError("external_odr data requires a public initialized scalar, pointer, "
                                    "array, structure or union")
+        if isinstance(node.type, c_ast.FuncDecl):
+            self._check_function_alignment(node)
         requested = self._declared_alignment(node)
         is_local = (not self.in_global and node.name is not None
                     and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))
@@ -601,14 +675,11 @@ class CDeclarationLoweringMixin:
                                 dynamic_dim_val, ir.IntType(64)
                             )
                         from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
-                        context = getattr(self, "_direct_vla_context", None)
-                        lifetime = False
-                        if (context is not None and context[1] is node
-                                and is_x86_64_linux_triple(self.module.triple)):
-                            if context[2] is None:
-                                context[2] = _function_lifetime_vla_declarations(context[0])
-                            lifetime = context[2].get(id(node)) is node
-                        if lifetime:
+                        plan = self._variable_length_array_plan()
+                        lifetime = id(node) in plan.lifetime
+                        if plan.restores and not lifetime:
+                            self._restore_vla_stack(self._vla_stack_base)
+                        if (plan.restores or lifetime) and is_x86_64_linux_triple(self.module.triple):
                             var_addr = self.builder.alloca_function_lifetime(
                                 elem_ir_type, dynamic_dim_val, node.name,
                             )
@@ -616,6 +687,8 @@ class CDeclarationLoweringMixin:
                             var_addr = self.builder.alloca(
                                 elem_ir_type, size=dynamic_dim_val, name=node.name,
                             )
+                        if plan.has_scoped:
+                            self._vla_stack_base = self._save_vla_stack(self.builder)
                         self.define(node.name, (ir.PointerType(elem_ir_type), var_addr))
                         self._mark_vla_binding(var_addr, dynamic_dim_val)
                         if self._has_unsigned_scalar_pointee(node.type):
@@ -699,6 +772,8 @@ class CDeclarationLoweringMixin:
                             const_init = self._build_const_init(node.init, var_ir_type)
                             str(const_init)
                             var_addr.initializer = const_init
+                        except CodegenError:
+                            raise
                         except Exception as exc:
                             raise ValueError(
                                 "global array initializer could not be lowered as "

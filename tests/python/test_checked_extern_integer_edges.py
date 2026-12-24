@@ -174,3 +174,93 @@ def test_native_checked_integer_edges_preserve_callee_and_buffer_state(
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, (backend, result.stdout, result.stderr)
         assert result.stdout == "CHECKED_EXTERN_EDGE_OK\n", (backend, result.stdout, result.stderr)
+
+
+INDEX_SOURCE = '''
+from pcc.extern import extern, c_ptr, c_int32, c_int64, c_obj
+from pcc.unsafe import stack_alloc, store_i8
+
+make_bytes = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
+narrow = extern("py_bool_from_bit", (c_int32,), c_obj)
+
+class Count:
+    def __init__(self, value):
+        self.value = value
+    def __index__(self):
+        return self.value
+
+class Plain:
+    pass
+
+def main():
+    storage = stack_alloc(32)
+    store_i8(storage, 0, 65)
+    store_i8(storage, 1, 66)
+    print(make_bytes(storage, Count(2)))
+    try:
+        make_bytes(storage, Plain())
+    except TypeError as error:
+        print(error)
+    try:
+        make_bytes(storage, Count("two"))
+    except TypeError as error:
+        print(error)
+    try:
+        narrow(Count(1 << 40))
+    except OverflowError as error:
+        print(error)
+
+main()
+'''
+
+
+@pytest.mark.integration
+def test_native_extern_integer_takes_the_index_of_an_instance(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "extern_index.py"
+    binary = tmp_path / ("extern_index.exe" if os.name == "nt" else "extern_index")
+    source.write_text(INDEX_SOURCE)
+    python_program_compiler(str(source), str(binary), backend="self",
+                            ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == [
+        "b'AB'",
+        "'Plain' object cannot be interpreted as an integer",
+        "Count.__index__() must return an int, not str",
+        "Python int too large to convert to c_int32",
+    ]
+
+
+UNSIGNED_SOURCE = '''
+from pcc.extern import extern, c_int32, c_int64, c_ptr, c_str, c_uint32, c_uint64
+
+narrow = extern("abs", (c_int32,), c_uint32)
+wide = extern("llabs", (c_int64,), c_uint64)
+parse = extern("strtoull", (c_str, c_ptr, c_int32), c_uint64)
+
+def main():
+    print(narrow(-(1 << 31)), narrow(-7) + 1)
+    print(wide(-(1 << 63)), wide(-7) + 1)
+    print(parse("17375808111204089983", 0, 10), parse("12", 0, 10) * 2)
+    wide(-(1 << 63))
+    total = 0
+    for step in range(1000):
+        total += wide(-(1 << 63))
+    print(total == 1000 << 63)
+
+main()
+'''
+
+
+@pytest.mark.integration
+def test_native_extern_unsigned_result_keeps_its_top_bit(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "extern_unsigned.py"
+    binary = tmp_path / ("extern_unsigned.exe" if os.name == "nt" else "extern_unsigned")
+    source.write_text(UNSIGNED_SOURCE)
+    python_program_compiler(str(source), str(binary), backend="self",
+                            ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == [
+        "2147483648 8", "9223372036854775808 8", "17375808111204089983 24", "True",
+    ]

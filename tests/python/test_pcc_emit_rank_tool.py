@@ -8,6 +8,9 @@ import sys
 
 import pytest
 
+# The tool reads its counters from macOS's /usr/bin/time -lp.
+pytestmark = pytest.mark.pcc_gate(platforms=("darwin",))
+
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()

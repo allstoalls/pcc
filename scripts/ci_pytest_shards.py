@@ -13,11 +13,16 @@ import os
 from pathlib import Path
 import re
 
-SHARD_COUNTS = {"not integration": 16, "integration": 12}
+SHARD_COUNTS = {"not integration": 20, "integration": 16}
+# pyproject.toml starts six workers. Each holds about 300 MiB after collection,
+# so on a hosted macOS runner, which has three cores and leaves the tests less
+# than 3 GiB, six of them leave no room for the programs they start.
+WORKERS = {"macos-arm64": 3}
+DEFAULT_WORKERS = 6
 FILE_PATTERNS = ("test_*.py", "*_test.py")  # pytest's python_files default
 
 # Worker seconds of setup, call and teardown per file, averaged over the
-# platforms of validation run 51358018420, and the average of all shorter
+# platforms of validation run 51515681022, and the average of all shorter
 # files. They only balance the jobs. A missing or stale number cannot drop a
 # test. No file counts for more than one job's share.
 SECONDS = Path(__file__).resolve().parent / "data/ci_pytest_seconds.json"
@@ -31,7 +36,7 @@ def require(condition, message):
 
 
 def parse_shard(text, marker):
-    """``2/16`` is the second of sixteen jobs."""
+    """``2/20`` is the second of twenty jobs."""
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text or "")
     require(match is not None and int(match[2]) == SHARD_COUNTS[marker]
             and int(match[1]) <= SHARD_COUNTS[marker], "invalid pytest shard")

@@ -125,7 +125,7 @@ def main(root):
     require_error(ValueError, saved_path.relpath, "")
     require_error(TypeError, saved_abspath, object())
 
-    with open(source, "w", encoding="utf-8") as stream:
+    with open(source, "w", encoding="utf-8", newline="\n") as stream:
         stream.write("provider witness\n")
     assert saved_path.exists(source) and saved_path.isfile(source)
     assert not saved_path.isdir(source)

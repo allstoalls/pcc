@@ -2,11 +2,15 @@
 
 from . import BackendUnavailable
 from .self_backend_call_flags import CALL_FLAG_FRAME_PROTOCOL, CALL_FLAG_INDIRECT
-from .self_backend_dynamic_alloca import X86_DYNAMIC_ARRAY
+from .self_backend_dynamic_alloca import STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC, X86_DYNAMIC_ARRAY
+
+
+_DYNAMIC_STACK_CALLEES = (X86_DYNAMIC_ARRAY, STACK_SAVE_INTRINSIC, STACK_RESTORE_INTRINSIC)
 
 
 def has_checked_dynamic_stack(func, kernel):
-    if X86_DYNAMIC_ARRAY not in kernel.call_texts:
+    if (X86_DYNAMIC_ARRAY not in kernel.call_texts and STACK_SAVE_INTRINSIC not in kernel.call_texts
+            and STACK_RESTORE_INTRINSIC not in kernel.call_texts):
         return False
     uses = False
     registered = False
@@ -15,7 +19,7 @@ def has_checked_dynamic_stack(func, kernel):
         header = kernel.call_header(call_id)
         if header.third & CALL_FLAG_FRAME_PROTOCOL:
             registered = True
-        if not (header.third & CALL_FLAG_INDIRECT) and kernel.call_texts[header.second] == X86_DYNAMIC_ARRAY:
+        if not (header.third & CALL_FLAG_INDIRECT) and kernel.call_texts[header.second] in _DYNAMIC_STACK_CALLEES:
             uses = True
         call_id += 1
     if uses and (func.type_context is None or not func.type_context.x86_dynamic_layout_supported):
@@ -28,6 +32,23 @@ def has_checked_dynamic_stack(func, kernel):
             f"x86_64 dynamic alloca with managed frame registration is not supported in {func.name!r}"
         )
     return uses
+
+
+def emit_stack_pointer_call(func, dest, ret_type, callee, args):
+    """``llvm.stacksave`` and ``llvm.stackrestore``: read and set RSP."""
+    from .self_backend_x86_64_linux import _materialize_value, _store_reg_to_slot
+
+    if not func.x86_dynamic_stack:
+        raise BackendUnavailable(f"x86_64 {callee} outside a dynamic-stack frame in {func.name!r}")
+    if callee == STACK_SAVE_INTRINSIC:
+        if args or not ret_type.is_ptr:
+            raise BackendUnavailable(f"x86_64 {callee} expects ptr () in {func.name!r}")
+        if dest is None or dest not in func.value_slots:
+            return []
+        return ["  mov r10, rsp", *_store_reg_to_slot("r10", func.value_slots[dest].offset, ret_type)]
+    if len(args) != 1 or not args[0][0].is_ptr or not ret_type.is_void:
+        raise BackendUnavailable(f"x86_64 {callee} expects void (ptr) in {func.name!r}")
+    return [*_materialize_value(func, args[0][1], args[0][0], "r10"), "  mov rsp, r10"]
 
 
 def emit_checked_dynamic_array(func, dest, ret_type, args):

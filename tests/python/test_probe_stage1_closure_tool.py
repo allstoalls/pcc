@@ -8,6 +8,9 @@ import pytest
 
 from scripts import probe_stage1_closure as tool
 
+# Every test observes the host compiler's own discovery.
+pytestmark = pytest.mark.usefixtures("host_compiler")
+
 
 class DiscoveryFinished(Exception):
     pass

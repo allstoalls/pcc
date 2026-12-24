@@ -23,8 +23,8 @@ def recorded(tmp_path):
         path = (build if generated else source) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
-        arg = str(rel if generated else path)
-        output = str(rel) + ".c"
+        arg = (rel if generated else path).as_posix()
+        output = rel.as_posix() + ".c"
         entries.append({"command": f"cython -M -3 {arg} -o {output}",
                         "file": arg, "output": output, "directory": str(build)})
         entries.append({"command": f"cc -c {output} -o {output}.o", "file": output,
