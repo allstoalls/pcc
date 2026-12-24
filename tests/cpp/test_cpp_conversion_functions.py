@@ -163,7 +163,7 @@ int cpp_test_entry() {
     ('class-destinations', 333333, '''
 struct T { int v; };
 struct U { int v; U() : v(9) {} U(int x) : v(x) {} };
-struct S { int x; operator T() const { return T{x}; } operator U() const { return U(x); } };
+struct S { int x; operator T() const { return {x}; } operator U() const { return U(x); } };
 struct M { T t; U u; M(const S &s) : t(s), u(s) {} };
 int copied(T t) { return t.v; }
 int bound(const U &u) { return u.v; }
