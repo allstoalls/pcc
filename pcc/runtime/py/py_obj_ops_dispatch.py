@@ -473,6 +473,7 @@ py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, c_ptr), c_ptr)
+py_function_call_member = extern("py_function_call_member", (), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
 py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
@@ -2048,7 +2049,14 @@ def py_builtin_generic_alias(cls, key):
     """``cls[key]`` for list, tuple, dict, set, type, memoryview and
     ReferenceType: a types.GenericAlias (NEW). NULL without an exception for
     anything else."""
-    tag: int = py_builtin_type_class_tag(cls)
+    return py_inherited_generic_alias(cls, cls, key)
+
+
+@c_abi_export("py_inherited_generic_alias")
+def py_inherited_generic_alias(base, cls, key):
+    """``cls[key]`` where ``cls`` gets ``__class_getitem__`` from its builtin
+    ``base``; py_builtin_generic_alias's answer."""
+    tag: int = py_builtin_type_class_tag(base)
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT
             and tag != PY_TYPE_SET and tag != -6 and tag != PY_TYPE_CLASS
             and tag != PY_TYPE_MEMORYVIEW and tag != PY_TYPE_WEAKREF):
@@ -4858,6 +4866,12 @@ _BOUND_METHOD_ERROR = 7
 _BOUND_METHOD_SLOT_COUNT = 8
 _BOUND_METHOD_INPUT_COUNT = 2
 _BOUND_METHOD_FUNCTION_GET = 39
+# The operations of a property object's methods, which only its type binds.
+_PROPERTY_SET = 60
+_PROPERTY_DELETE = 61
+_PROPERTY_GETTER = 62
+_PROPERTY_SETTER = 63
+_PROPERTY_DELETER = 64
 
 define_global_i32("pcc_bound_method_borrowed_map", -2)
 define_global_i32("pcc_bound_method_owned_map", 8)
@@ -5042,6 +5056,16 @@ def _bound_method_operation(tag: int, name) -> int:
 def _bound_method_name(operation: int):
     if operation == _BOUND_METHOD_FUNCTION_GET:
         return cstr("__get__")
+    if operation == _PROPERTY_SET:
+        return cstr("__set__")
+    if operation == _PROPERTY_DELETE:
+        return cstr("__delete__")
+    if operation == _PROPERTY_GETTER:
+        return cstr("getter")
+    if operation == _PROPERTY_SETTER:
+        return cstr("setter")
+    if operation == _PROPERTY_DELETER:
+        return cstr("deleter")
     if operation == 1:
         return cstr("get")
     if operation == 2:
@@ -5596,6 +5620,16 @@ def _unbound_type_name(tag: int):
         return cstr("frozenset")
     if tag == PY_TYPE_BYTEARRAY:
         return cstr("bytearray")
+    if tag == PY_TYPE_FUNC:
+        return cstr("function")
+    if tag == -5:
+        return cstr("method")
+    if tag == PY_TYPE_PROPERTY:
+        return cstr("property")
+    if tag == PY_TYPE_STATICMETHOD:
+        return cstr("staticmethod")
+    if tag == PY_TYPE_CLASSMETHOD:
+        return cstr("classmethod")
     return cstr("bytes")
 
 
@@ -5650,6 +5684,8 @@ def _py_unbound_method_entry(captures, args):
         receiver_tag = load_i32(receiver, 8)  # the header type tag
         if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
             receiver_tag = -6  # frozenset's descriptors take only frozensets
+        elif receiver_tag == PY_TYPE_FUNC and py_func_kind(receiver) == 2:
+            receiver_tag = -5
     if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == -6):
         # A subclass instance: act on the container it holds, past an override.
         held = py_container_subclass_storage(receiver, tag)
@@ -5662,7 +5698,10 @@ def _py_unbound_method_entry(captures, args):
         _raise_unbound_method_error(tag, operation, receiver)
         py_decref(receiver)
         return null()
-    bound = _py_bound_method(receiver, operation)
+    if operation == _BOUND_METHOD_FUNCTION_GET or operation >= _PROPERTY_SET:
+        bound = py_obj_getattr(receiver, _bound_method_name(operation))
+    else:
+        bound = _py_bound_method(receiver, operation)
     py_decref(receiver)
     if ptr_is_null(bound) != 0:
         return null()
@@ -5682,6 +5721,20 @@ def _py_unbound_method_entry(captures, args):
     return result
 
 
+def _descriptor_type_operation(tag: int, name) -> int:
+    """The operation behind ``name`` of a builtin descriptor type: function,
+    method, property, staticmethod or classmethod."""
+    if strcmp(name, cstr("__get__")) == 0:
+        return _BOUND_METHOD_FUNCTION_GET
+    if tag == PY_TYPE_PROPERTY:
+        operation: int = _PROPERTY_SET
+        while operation <= _PROPERTY_DELETER:
+            if strcmp(name, _bound_method_name(operation)) == 0:
+                return operation
+            operation = operation + 1
+    return 0
+
+
 def _builtin_type_unbound_method(cls, name):
     """A builtin container type's method is its unbound descriptor
     (``set.intersection``), for the methods its instances bind; NULL
@@ -5695,10 +5748,16 @@ def _builtin_type_unbound_method(cls, name):
         if _set_mutator_name(name) != 0:
             return null()
         builtin_tag = PY_TYPE_SET
-    # bytes and bytearray, too, keep every method in their namespaces.
-    if builtin_tag != PY_TYPE_LIST and builtin_tag != PY_TYPE_SET:
-        return null()
-    operation: int = _bound_method_operation(builtin_tag, name)
+    operation: int = 0
+    if ((builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -4)
+            and strcmp(name, cstr("__call__")) == 0):
+        return py_function_call_member()
+    if (builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == PY_TYPE_PROPERTY
+            or builtin_tag == PY_TYPE_STATICMETHOD or builtin_tag == PY_TYPE_CLASSMETHOD):
+        operation = _descriptor_type_operation(builtin_tag, name)
+    elif builtin_tag == PY_TYPE_LIST or builtin_tag == PY_TYPE_SET:
+        # bytes and bytearray, too, keep every method in their namespaces.
+        operation = _bound_method_operation(builtin_tag, name)
     if operation == 0:
         return null()
     return _py_unbound_method(descriptor_tag, operation)

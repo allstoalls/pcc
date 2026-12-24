@@ -142,6 +142,7 @@ py_str_member_call = extern("py_str_member_call", (c_int64, c_ptr, c_ptr), c_ptr
 py_str_member_name = extern("py_str_member_name", (c_int64,), c_ptr)
 py_str_member_signature = extern("py_str_member_signature", (c_int64,), c_ptr)
 py_str_member_is_slot = extern("py_str_member_is_slot", (c_int64,), c_int64)
+py_str_maketrans_member = extern("py_str_maketrans_member", (c_ptr,), c_ptr)
 py_bytes_member_call = extern("py_bytes_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_bytes_member_name = extern("py_bytes_member_name", (c_int64,), c_ptr)
 py_bytes_member_signature = extern("py_bytes_member_signature", (c_int64,), c_ptr)
@@ -522,20 +523,23 @@ def _str_type_install_method(slots, tokens, operation: int) -> int:
 # value in the payload owner (py_str_payload), so the members reach its
 # instances as well.
 _STR_MEMBER_FIRST = 5
-_STR_MEMBER_LAST = 65
+_STR_MEMBER_LAST = 66
+_STR_MEMBER_STATIC = 66  # maketrans
 _STR_TYPE_SIGNATURE = 4
 _STR_TYPE_WRAPPER = 5
 
 
 def _str_type_member_names():
     """Every str method the str type answers for an exact str receiver."""
-    return cstr(' count startswith endswith find __len__ upper lower capitalize swapcase title casefold strip lstrip rstrip split rsplit partition rpartition translate removeprefix removesuffix rjust ljust center zfill expandtabs join replace rfind index rindex encode splitlines isdigit isalpha isspace isalnum isupper islower isascii isidentifier isprintable isnumeric isdecimal istitle format format_map __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __format__ __getnewargs__ ')
+    return cstr(' count startswith endswith find __len__ upper lower capitalize swapcase title casefold strip lstrip rstrip split rsplit partition rpartition translate removeprefix removesuffix rjust ljust center zfill expandtabs join replace rfind index rindex encode splitlines isdigit isalpha isspace isalnum isupper islower isascii isidentifier isprintable isnumeric isdecimal istitle format format_map __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __format__ __getnewargs__ maketrans ')
 
 
 @c_abi_export("pcc_str_member_entry")
 def _str_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # Operation is an immediate tagged integer; read it before any safepoint.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
+    if operation == _STR_MEMBER_STATIC:
+        return py_str_maketrans_member(args)
     receiver = py_tuple_get(args, 0)
     if ptr_is_null(receiver) != 0:
         return null()
@@ -577,15 +581,26 @@ def _str_type_install_member(slots, tokens, operation: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("string member allocation failed"))
+    value_slot = ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)
+    if operation == _STR_MEMBER_STATIC:
+        store_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE, py_staticmethod_new(load_ptr(value_slot, 0)))
+        if _special_adopt(slots, tokens, _NUMBER_TYPE_DESCRIPTOR) != 0:
+            return -1
+        value_slot = ptr_add(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE)
+        if ptr_is_null(load_ptr(value_slot, 0)) != 0:
+            return _special_error(cstr("string member descriptor allocation failed"))
     if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), name,
-            ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
+            value_slot, 0) != 0:
         return -1
-    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-    before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
-    py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
-    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-    if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
-        return _special_error(cstr("string member table publication failed"))
+    if operation != _STR_MEMBER_STATIC:
+        # A staticmethod is a namespace entry only.
+        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+        before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
+        py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
+        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+        if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
+            return _special_error(cstr("string member table publication failed"))
+    _special_drop(slots, tokens, _NUMBER_TYPE_DESCRIPTOR)
     _special_drop(slots, tokens, _STR_TYPE_FUNCTION)
     _special_drop(slots, tokens, _STR_TYPE_WRAPPER)
     _special_drop(slots, tokens, _STR_TYPE_SIGNATURE)
@@ -1097,8 +1112,9 @@ def _member_capture_int(captures, index: int) -> int:
 @c_abi_export("py_native_member_is_static")
 def py_native_member_is_static(fn: c_ptr) -> int:
     """Whether the native member ``fn`` (py_native_member_owner) is the
-    function of a staticmethod, bytes.maketrans or bytearray.maketrans."""
-    if ptr_eq(load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_bytes_member_entry")) == 0:
+    function of a staticmethod: maketrans of str, bytes or bytearray."""
+    text: int = ptr_eq(load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_str_member_entry"))
+    if text == 0 and ptr_eq(load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_bytes_member_entry")) == 0:
         return 0
     operation: int = 0
     pcc_py_gc_minor_graph_lock()
@@ -1107,6 +1123,8 @@ def py_native_member_is_static(fn: c_ptr) -> int:
         inner = pcc_gc_resolve_root_slot_unlocked(ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET), 0)
         operation = _member_capture_int(inner, 0)
     pcc_py_gc_minor_graph_unlock()
+    if text != 0:
+        return 1 if operation == _STR_MEMBER_STATIC else 0
     return 1 if operation > 0 and py_bytes_member_binding(operation) == 2 else 0
 
 

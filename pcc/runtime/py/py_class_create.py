@@ -279,6 +279,7 @@ _class_method_alias_index = extern("pcc_class_method_alias_index", (c_ptr, c_ptr
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_class_set_metaclass = extern("py_class_set_metaclass", (c_ptr, c_ptr), c_void)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
+py_inherited_generic_alias = extern("py_inherited_generic_alias", (c_ptr, c_ptr, c_ptr), c_ptr)
 _type_new_message_append = extern("pcc_class_type_new_message_append", (c_ptr, c_int64, c_ptr), c_int64)
 py_class_resolve_bases = extern("py_class_resolve_bases", (c_ptr,), c_ptr)
 _value_is_class = extern("pcc_class_value_is_class", (c_ptr,), c_int64)
@@ -2645,6 +2646,14 @@ def py_class_getitem(cls, key):
     if ptr_is_null(method) != 0:
         if py_err_occurred() != 0:
             return null()
+        # A subclass of dict, list, ... inherits the member of its base.
+        mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+        at: int = 1
+        while at < load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET):
+            alias = py_inherited_generic_alias(pcc_gc_load_ptr(cls, ptr_add(mro, at * C_POINTER_SIZE)), cls, key)
+            if ptr_is_null(alias) == 0 or py_err_occurred() != 0:
+                return alias
+            at = at + 1
         parts = stack_alloc(3 * C_POINTER_SIZE)
         store_ptr(parts, 0, cstr("type '"))
         store_ptr(parts, C_POINTER_SIZE, _super_class_name(cls))

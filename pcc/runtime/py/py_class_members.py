@@ -1410,6 +1410,32 @@ def _property_deleter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _property_copy_entry(args, cstr("deleter"), PYPROPERTYOBJECT_FDEL_OFFSET)
 
 
+def _function_call_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # function.__call__(self, *args, **kwargs), also of a method and of a
+    # builtin function.
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    receiver = load_ptr(slots, 0)
+    if _member_tag(receiver) != PY_TYPE_FUNC:
+        _member_receiver_error(0, cstr("function"), cstr("__call__"), receiver)
+    else:
+        result = py_obj_call(receiver, load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE))
+    _object_call_release(slots)
+    return result
+
+
+@c_abi_export("py_function_call_member")
+def py_function_call_member():
+    """The ``__call__`` of the function types, NEW, or NULL."""
+    captures = _object_member_captures(cstr("self"))
+    if ptr_is_null(captures) != 0:
+        return null()
+    function = py_func_new_bound(_function_call_entry, captures, cstr("__call__"), null())
+    py_decref(captures)
+    return function
+
+
 @c_abi_export("py_descriptor_protocol_method")
 def py_descriptor_protocol_method(descriptor, name):
     """``__get__`` of a property, classmethod or staticmethod object, or a
