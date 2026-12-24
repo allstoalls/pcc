@@ -226,6 +226,7 @@ class Layer1InitMixin:
         self._module_assigned_names: Optional[set] = None
         self._module_declared_names: Optional[set] = None
         self._module_import_origins: Optional[dict] = None
+        self._module_import_conflicts: Optional[frozenset] = None
         # Source keys of local loads bound on every path (no check needed).
         self._definitely_bound_loads: set = set()
         self._entry_alloca_insert_index = -1

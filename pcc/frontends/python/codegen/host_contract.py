@@ -91,6 +91,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_module_assigned_names",
     "_module_declared_names",
     "_module_import_origins",
+    "_module_import_conflicts",
     "_definitely_bound_loads",
     "_entry_alloca_insert_index",
     "_entry_inline_edge_anchor_function",
