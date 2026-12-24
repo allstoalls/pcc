@@ -188,6 +188,7 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_system_thread_signal": ("(c_int64,c_int64)", "c_int64"),
     # faulthandler and tracemalloc follow the frame records of a thread and
     # write or keep them without the managed runtime.
+    "pcc_allocator_set_trace_function": ("(c_ptr,)", "c_void"),
     "pcc_cond_new": ("()", "c_ptr"),
     "pcc_mutex_new": ("()", "c_ptr"),
     "pthread_cond_signal": ("(c_ptr,)", "c_int64"),

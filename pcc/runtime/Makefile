@@ -104,6 +104,7 @@ FREESTANDING_PY_MODULES += freestanding_sequence_snapshot
 FREESTANDING_PY_MODULES += freestanding_gateway_control
 FREESTANDING_PY_MODULES += freestanding_signal_flags
 FREESTANDING_PY_MODULES += freestanding_fault_report
+FREESTANDING_PY_MODULES += freestanding_memory_trace
 FREESTANDING_PY_MODULES += freestanding_library_call
 FREESTANDING_PY_MODULES += freestanding_time_calendar
 FREESTANDING_PY_MODULES += freestanding_runtime_traps
@@ -281,8 +282,8 @@ $(OBJDIR_PY)/freestanding_thread_kernel_pthread.o: $(PYDIR)/freestanding_thread_
 
 # The process entries run before the runtime is initialized, a new process
 # runs the POSIX call modules between fork and exec, and a signal handler
-# runs the fault modules.
-$(OBJDIR_PY)/freestanding_process_main.o $(OBJDIR_PY)/freestanding_darwin_main.o $(OBJDIR_PY)/freestanding_posix_process.o $(OBJDIR_PY)/freestanding_darwin_posix.o $(OBJDIR_PY)/freestanding_linux_posix.o $(OBJDIR_PY)/freestanding_fault_report.o $(OBJDIR_PY)/freestanding_posix_faults.o: $(OBJDIR_PY)/%.o: $(PYDIR)/%.py | $(OBJDIR_PY)
+# runs the fault modules. The allocator calls the memory trace anywhere.
+$(OBJDIR_PY)/freestanding_process_main.o $(OBJDIR_PY)/freestanding_darwin_main.o $(OBJDIR_PY)/freestanding_posix_process.o $(OBJDIR_PY)/freestanding_darwin_posix.o $(OBJDIR_PY)/freestanding_linux_posix.o $(OBJDIR_PY)/freestanding_fault_report.o $(OBJDIR_PY)/freestanding_posix_faults.o $(OBJDIR_PY)/freestanding_memory_trace.o: $(OBJDIR_PY)/%.o: $(PYDIR)/%.py | $(OBJDIR_PY)
 	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/$*.ll $<
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_RUNTIME_IR_PASSES)" $(OBJDIR_PY)/$*.ll $(OBJDIR_PY)/$*.opt.ll
 	mv $(OBJDIR_PY)/$*.opt.ll $(OBJDIR_PY)/$*.ll

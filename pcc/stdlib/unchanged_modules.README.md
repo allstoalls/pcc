@@ -70,6 +70,7 @@ modules are not here.
 | `Lib/timeit.py` | 14642 | `70b6223460556d89eb9455f8c79d8c8d3de993189f31e3e586621d4f7e2465a3` |
 | `Lib/tokenize.py` | 23365 | `3253bdce27b31649cc31c04e9bae6a74f5a59abd89077153f405aa77c792dfcb` |
 | `Lib/trace.py` | 29631 | `914775ca3a1ddc86c3bbdeadeb0389d553c8d672517a8555fb70c494722e7839` |
+| `Lib/tracemalloc.py` | 18047 | `c2cc84a05b824df79840c98729a0e94ef8909b11c528a1b2c5a00aa436b97b25` |
 | `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
 | `Lib/types.py` | 11744 | `9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58` |
 | `Lib/warnings.py` | 1966 | `142225786de63c593f1c9abdacf5b4fc0b05dd847f6bed0ebb4b4aa2d4d93b02` |

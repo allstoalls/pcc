@@ -31,6 +31,8 @@ _NO_IMPLICIT_POLL_MODULES = (
     "freestanding_posix_process", "freestanding_darwin_posix", "freestanding_linux_posix",
     # A signal handler and a thread unknown to the runtime run these.
     "freestanding_fault_report", "freestanding_posix_faults",
+    # The allocator calls this one under any lock.
+    "freestanding_memory_trace",
 )
 
 

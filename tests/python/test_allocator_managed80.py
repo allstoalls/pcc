@@ -64,7 +64,7 @@ def test_managed80_alloc_charges_actual_carve(actual_usable):
        pcc_allocator_refill_small_object=lambda usable:0x100030,
        atomic_store_i64=lambda *a:pub.append(a),store_i64=lambda *a:requested.append(a),
        load_i64=lambda p,o:(-3 if actual_usable==80 else -2) if o==-32 else actual_usable,pcc_allocator_account_allocate=lambda *a:acc.append(a),
-       global_addr=lambda n:n,atomic_rmw_i64=lambda *a:counted.append(a))
+       global_addr=lambda n:n,global_load_ptr=lambda n:0,atomic_rmw_i64=lambda *a:counted.append(a))
     assert ns['pcc_allocator_alloc_object'](72)==0x100030
     assert chosen==[80] and acc==[(72,actual_usable,0)] and len(pub)==len(requested)==1
     assert counted==[('add','pcc_allocator_object_allocations',0,1,'relaxed')]

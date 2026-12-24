@@ -26,7 +26,7 @@ _UNCHANGED = (
     "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
     "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
     "shlex", "shutil", "signal", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "tarfile",
-    "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "warnings", "wave",
+    "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc", "tty", "types", "urllib/parse", "warnings", "wave",
     "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
@@ -210,7 +210,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "zipapp_module", "collections_module", "contextlib_module", "copy_module", "enum_module",
               "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
               "builtin_docs", "complex_math", "float_signed_zeros", "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings",
-              "types_module", "warnings_module"):
+              "tracemalloc_module", "types_module", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("faulthandler_module", "file_control", "mmap_module", "signal_module", "system_log", "terminal_control", "posix_subprocess"):
