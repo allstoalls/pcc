@@ -9,8 +9,7 @@ statement did not show that its base is an enum has no record: its members
 come from its namespace.
 
 ``enum.property`` is no types.DynamicClassAttribute here: a program that only
-declares an enum does not link types.
-"""
+declares an enum does not link types. """
 
 __all__ = [
     "EnumType", "EnumMeta", "EnumDict", "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum",
@@ -599,11 +598,13 @@ def _expands_literals(cls, subclass):
     return cls is Enum or cls is IntEnum and type.__subclasscheck__(int, subclass)
 
 
-def _caller_module():
-    """The name of the module that called ``Enum("Name", names)``."""
-    # An import here, read only for that function, adds no module to the program.
+def _caller_module(wanted=None):
+    """The module ``wanted``, or the name of the one that called ``Enum("Name", names)``."""
+    # An import here, read only for these two, adds no module to the program.
     import sys
 
+    if wanted is not None:
+        return sys.modules[wanted]
     frame = sys._getframe(1)
     while frame is not None:
         name = frame.f_globals.get("__name__")
@@ -1232,15 +1233,13 @@ def global_enum(cls, update_str=False):
     instead of its class; also exports all members to the enum's module's
     global namespace
     """
-    import sys
-
     if issubclass(cls, Flag):
         cls.__repr__ = global_flag_repr
     else:
         cls.__repr__ = global_enum_repr
     if not issubclass(cls, ReprEnum) or update_str:
         cls.__str__ = global_str
-    sys.modules[cls.__module__].__dict__.update(cls.__members__)
+    _caller_module(cls.__module__).__dict__.update(cls.__members__)
     return cls
 
 

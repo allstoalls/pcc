@@ -168,8 +168,6 @@ def linked_codec_modules(source):
         found.append("warnings")
     if "codecs.open" in source or ("hashlib" in source and "string=" in source):
         found.append("warnings")
-    if "filterwarnings(" in source or "warnings.filters" in source:
-        found.append("re")
     if not text_call and "str(" not in source and "open(" not in source:
         return found
     spelled = _spelled_names(source)

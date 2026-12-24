@@ -2553,6 +2553,7 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
+    "_py_warnings": ("builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     "base64": ("getopt", "io", "sys"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "contextlib": ("os",),
@@ -2571,6 +2572,11 @@ _NAMED_PROVIDER_EDGES = (
     ("contextlib", "chdir", "os"),
     ("functools", "cache_info", "collections"),
     ("operator", "methodcaller", "functools"),
+    ("warnings", "_setoption", "builtins"),
+    ("warnings", "filterwarnings", "re"),
+    ("warnings", ".deprecated", "functools"),
+    ("warnings", ".deprecated", "inspect"),
+    ("warnings", ".deprecated", "types"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("weakref", "finalize", "atexit"),
@@ -2589,7 +2595,8 @@ def _named_provider_edges(module_name, source):
     found = []
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
-        if module_name in (provider, "_" + provider) or provider not in source.replace("__weakref__", ""):
+        if (module_name == provider or module_name.endswith("_" + provider)
+                or provider not in source.replace("__weakref__", "")):
             continue
         if (_reads_module_member(source, provider, name[1:]) if name[0] == "." else name in source):
             found.append(target)
@@ -2597,18 +2604,30 @@ def _named_provider_edges(module_name, source):
 
 
 def _reads_module_member(source, module, name):
-    if module + "." + name in source:
+    if _has_word(source, module + "." + name):
         return True
-    if "import " + module + " as " in source and "." + name in source:
+    if "import " + module + " as " in source and _has_word(source, "." + name):
         return True
     start = source.find("from " + module + " import ")
     while start >= 0:
         opening = start + len("from " + module + " import ")
         closing = source.find(")" if source.startswith("(", opening) else "\n", opening)
         names = source[opening:closing if closing >= 0 else len(source)]
-        if name in names or names.startswith("*"):
+        if _has_word(names, name) or names.startswith("*"):
             return True
         start = source.find("from " + module + " import ", opening)
+    return False
+
+
+def _has_word(text, word):
+    """Whether ``text`` has ``word`` where no longer name continues it."""
+    at = text.find(word)
+    while at >= 0:
+        end = at + len(word)
+        if ((at == 0 or not (text[at - 1].isalnum() or text[at - 1] == "_") or word[0] == ".")
+                and (end == len(text) or not (text[end].isalnum() or text[end] == "_"))):
+            return True
+        at = text.find(word, end)
     return False
 
 
