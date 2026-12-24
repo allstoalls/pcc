@@ -1,9 +1,10 @@
 """Ask the host Python which modules and library directories it has.
 
-Host only. Every answer comes from a fresh child of one interpreter: finding
-``package.name`` imports ``package``, and what that leaves behind must not
-change a later answer. Starting an interpreter for each question instead took
-0.4 s of a program that imports a few standard modules.
+Host only. One interpreter answers every question. Finding ``package.name``
+imports ``package``, and what that leaves behind must not change a later
+answer, so a fresh child of the interpreter looks for it. Starting an
+interpreter for each question instead took 0.4 s of a program that imports a
+few standard modules.
 """
 
 from __future__ import annotations
@@ -41,6 +42,15 @@ def roots(*keys):
 
 for line in questions:
     words = os.fsdecode(line[:-1]).split("\0")
+    if words[0] == "origin" and "." not in words[1]:
+        # This imports nothing.
+        try:
+            os.write(answers, b"+" + os.fsencode(origin(words[1])[0]) + b"\n")
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+            sys.stderr.flush()
+            os.write(answers, b"-\n")
+        continue
     child = os.fork()
     if not child:
         status = 1
