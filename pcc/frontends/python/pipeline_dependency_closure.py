@@ -2878,13 +2878,60 @@ def _linked_provider_edges(module_name, names):
     return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
 
-def _named_provider_edges(module_name, source):
+def _only_locally_imported_regex_compile(source):
+    """Conservatively recognize compile names belonging to a local re import.
+
+    Do not treat an AST or builtins import/alias as a regex call. A compile
+    occurrence is accounted for only by a bare call or a simple assignment
+    immediately after an equally indented import re. Unknown forms keep the
+    original conservative tree edge.
+    """
+    for name in ("ast", "_ast", "builtins"):
+        if _has_word(source, name):
+            return False
+    previous = ""
+    found = False
+    for line in source.splitlines():
+        if _has_word(line, "compile"):
+            code = line.lstrip()
+            marker = code.find("re.compile(")
+            if (previous.strip() != "import re" or marker < 0
+                    or len(previous) - len(previous.lstrip()) != len(line) - len(code)):
+                return False
+            prefix = code[:marker].rstrip()
+            if prefix and (not prefix.endswith("=") or not prefix[:-1].strip().isidentifier()):
+                return False
+            if _has_word(prefix, "compile") or _has_word(code[marker + len("re.compile("):], "compile"):
+                return False
+            found = True
+        previous = line
+    return found
+
+
+def _owned_ipaddress_regex_compile(module_name, source, source_path):
+    # CPython's ipaddress uses last.* names and re.compile for address
+    # formatting. Their unrelated spellings match the textual ast./compile
+    # rule. Only elide the edge for the actual owned provider and a confirmed
+    # regex-only source, never for a same-name application or dynamic reader.
+    if (type(module_name) is not str or module_name != "ipaddress"
+            or type(source) is not str or type(source_path) is not str or not source_path):
+        return False
+    owned = _locate_native_stdlib_module_source("ipaddress")
+    return (owned is not None and os.path.abspath(owned) == os.path.abspath(source_path)
+            and _native_stdlib_root_for_path(source_path) is not None
+            and _only_locally_imported_regex_compile(source))
+
+
+def _named_provider_edges(module_name, source, source_path=""):
     found = []
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
         if (module_name == provider or module_name.endswith("_" + provider)
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
                 or provider not in source.replace("__weakref__", "")):
+            continue
+        if (provider == "ast." and name == "compile" and target == "_pcc_tree"
+                and _owned_ipaddress_regex_compile(module_name, source, source_path)):
             continue
         if name[0] == ".":
             used = _reads_module_member(source, provider, name[1:])
@@ -3075,7 +3122,7 @@ def _expand_recursive_stdlib(
                 import_names.append(lazy_name)
         if _native_stdlib_root_for_path(cur_src) is not None:
             import_names = _linked_provider_edges(cur_mod, import_names)
-        import_names.extend(_named_provider_edges(cur_mod, source))
+        import_names.extend(_named_provider_edges(cur_mod, source, cur_src))
         import_names.extend(_pipeline_codec_links.needed_codec_modules(cur_mod))
         for import_name in import_names:
             top = import_name.split(".")[0]
@@ -3180,7 +3227,7 @@ def _expand_required_native_builtin_providers(
             import_names.extend(_own_import_system_modules(mod_name, source, import_names, seen))
         else:
             import_names = _linked_provider_edges(mod_name, import_names)
-        import_names.extend(_named_provider_edges(mod_name, source))
+        import_names.extend(_named_provider_edges(mod_name, source, src_path))
         import_names.extend(_pipeline_codec_links.needed_codec_modules(mod_name))
         for import_name in import_names:
             provider_name = import_name.split(".", 1)[0]
