@@ -11,6 +11,8 @@ import ast
 import dataclasses
 import glob
 import os
+from pathlib import Path
+import re
 import warnings
 
 import pytest
@@ -149,18 +151,67 @@ def test_syntax_outside_the_library(source):
     assert [item for item in found if not (unpacked and item[1] == "Starred")] == []
 
 
+# A later stage refuses these: an escape when its literal is lifted, and a
+# statement outside its function, loop or module when it is lowered.
+REFUSED_LATER = {
+    r"'\x4'", r"'\N{x y z}'", r"'\u12'", r"'\U00110000'", r"b'\x4'", r"f'\x4'",
+    "async def f(): yield from a", "break", "continue", "def f(): break", "if a: break",
+    "while a: b\nelse: break", "while a:\n class A: break", "while a:\n def f(): break",
+    "nonlocal a", "return", "return a", "x += yield",
+}
+# Scope rules that no stage of pcc checks yet: these programs compile.
+UNCHECKED = {
+    "a = yield", "x: t = yield", "yield", "yield a", "class A: yield a", "class A: return a",
+    "await a", "def f(): await a", "async for a in b: c",
+    "a\nfrom __future__ import annotations", "from __future__ import braces", "from __future__ import nope",
+    "def f(): from a import *", "def f(): nonlocal a", "def f(a): global a", "def f():\n a = 1\n global a",
+    "def f():\n global a\n nonlocal a", "def f():\n print(a)\n global a",
+}
+
+
+def parses(source):
+    try:
+        py_parse.parse(source, "case.py")
+    except (py_parse.ParseError, py_parse.LexError):
+        return False
+    return True
+
+
+def test_small_programs_get_cpythons_verdict():
+    text = Path(__file__).with_name("py_parse_syntax_cases.txt").read_text(encoding="ascii")
+    sources = [line.encode("ascii").decode("unicode_escape") for line in text.splitlines()]
+    accepted = {source for source in sources if parses(source)}
+    valid = {source for source in sources if compiles(source)}
+    assert len(valid) > 200 and len(sources) - len(valid) > 200
+    assert valid - accepted == set()
+    assert accepted - valid == REFUSED_LATER | UNCHECKED
+
+
 @pytest.mark.parametrize("source", [
     "ft'a'", "bt'a'", "bf'a'", "uf'a'", "ut'a'", "rr'a'", "tt'a'", "t'a' 'b'", "t'a' f'b'", "f'a' t'b'", "'a' b'b'",
-    "b'a' f'b'", "t'{}'", "t'{a!q}'", "t'{a", "f(**a for a in b)", "f(a=b for b in c)", "f(a for a in b, c)",
-    "with (a as b), c: d", "with (a b): c", "for x in *a: c", "lazy", "lazy import", "lazy x", "lazy from a", "elif a: b",
+    "b'a' f'b'", "t'{}'", "t'{a!q}'", "t'{a", "f(a=b for b in c)", "with (a as b), c: d", "with (a b): c",
+    "with a, b := c: d", "with (a, b as c := d): e", "lazy import", "lazy x", "lazy from a",
+    "return a := b", "f(**a := b)", "{a: b := c}", "lambda: a := b", "a, b := c", "{a: b, c := d: e}", "{**a, c := d: e}", "a = b = *c", "a = b, *c = d()  = e", "0xf_", "0x_", "1_.5",
 ])
 def test_cpython_and_the_parser_reject(source):
-    if source == "lazy":
-        assert compiles(source)  # An ordinary name.
-        py_parse.parse(source, "case.py")
-        return
     assert not compiles(source)
-    with pytest.raises((py_parse.ParseError, py_parse.LexError)):
+    assert not parses(source)
+
+
+@pytest.mark.parametrize("source", [
+    "f(a=1, b)", "f(**a, b)", "f(**a, *b)", "f(a=1, a=2)", "class A(b=1, c): d", "f'{f(a=1, b)}'",
+    "def f(a=1, b): c", "def f(**a, b): c", "def f(*a, *b): c", "lambda *: a", "def f(a, a): b",
+    "a() = b", "a = 1 = b", "a + 1 += 2", "\n\ndel a, b + c", "for a, *b, *c in d: e", "(a, b): c", "f(): a",
+    "try: a\nb", "try: a\nexcept: b\nexcept c: d", "a = *b", "(*a)", "a = 007", "a = b'\u00e9'",
+])
+def test_refusals_are_worded_and_placed_as_cpythons(source):
+    with pytest.raises(SyntaxError) as expected:
+        compile(source, "case.py", "exec")
+    with pytest.raises(SyntaxError) as actual:
+        _pcc_eval.run_compile((source, "case.py", "exec"), {})
+    assert (actual.value.msg, actual.value.lineno) == (expected.value.msg, expected.value.lineno)
+    # The compiler's own diagnostic carries the same text.
+    with pytest.raises(py_parse.ParseError, match=re.escape(expected.value.msg)):
         py_parse.parse(source, "case.py")
 
 

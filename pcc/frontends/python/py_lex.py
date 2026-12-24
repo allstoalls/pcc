@@ -503,7 +503,7 @@ class Lexer:
                 has_dot = True
                 self.pos += 1
                 self.col += 1
-            elif (ch == 101 or ch == 69) and not has_exp:
+            elif (ch == 101 or ch == 69) and not has_exp and self._exponent_follows():
                 has_exp = True
                 self.pos += 1
                 self.col += 1
@@ -523,6 +523,13 @@ class Lexer:
             else:
                 break
         return Token(TK_NUMBER, self._slice(start, self.pos), self.line, start_col)
+
+    def _exponent_follows(self) -> bool:
+        """Whether the ``e`` here has digits: ``1e5`` and ``1e-5``, not ``1else``."""
+        after = self._peek_code(1)
+        if after == 43 or after == 45:
+            after = self._peek_code(2)
+        return _is_digit_code(after)
 
     def _read_string(self) -> Token:
         start = self.pos

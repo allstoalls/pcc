@@ -366,6 +366,16 @@
       "id": "library.asyncio.streams",
       "title": "StreamWriter.start_tls",
       "url": "https://docs.python.org/3.15/library/asyncio-stream.html#asyncio.StreamWriter.start_tls"
+    },
+    {
+      "id": "statements.lazy-imports",
+      "title": "Lazy imports",
+      "url": "https://docs.python.org/3.15/reference/simple_stmts.html#lazy-imports"
+    },
+    {
+      "id": "lexical.tstrings",
+      "title": "Template string literals",
+      "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#t-strings"
     }
   ],
   "features": [
@@ -421,6 +431,39 @@
       ],
       "diagnostics": [
         "PCC-PY-TYPE-ALIAS-UNIMPLEMENTED"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "python.imports.lazy",
+      "title": "Lazy import statements",
+      "chapter_ids": [
+        "statements.lazy-imports"
+      ],
+      "scope": "The parser reads lazy import and lazy from-import as CPython does. Deferred loading is not implemented; lowering rejects the statement rather than importing at once.",
+      "status": "explicitly_unimplemented",
+      "tests": [
+        "tests/python/test_py_parse_cpython_parity.py::test_parsed_but_unimplemented_syntax_has_its_own_diagnostic"
+      ],
+      "diagnostics": [
+        "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "python.lexical.template-strings",
+      "title": "Template string literals",
+      "chapter_ids": [
+        "lexical.tstrings"
+      ],
+      "scope": "The parser keeps each field's expression, source text, conversion and format spec. string.templatelib objects are not implemented; lowering rejects the literal.",
+      "status": "explicitly_unimplemented",
+      "tests": [
+        "tests/python/test_py_parse_cpython_parity.py::test_template_string_fields_keep_their_source",
+        "tests/python/test_py_parse_cpython_parity.py::test_parsed_but_unimplemented_syntax_has_its_own_diagnostic"
+      ],
+      "diagnostics": [
+        "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED"
       ],
       "evidence": []
     },
@@ -2937,7 +2980,7 @@
         "feature_id": "python.typing.annotation-scopes",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "32681602088a4fc0fa42f9749d873e780b0a627201c00f7264e6ad249a7233b6"
+          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
         }
       },
       {
@@ -2945,7 +2988,23 @@
         "feature_id": "python.typing.lazy-aliases",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "32681602088a4fc0fa42f9749d873e780b0a627201c00f7264e6ad249a7233b6"
+          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
+        }
+      },
+      {
+        "code": "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED",
+        "feature_id": "python.imports.lazy",
+        "source": {
+          "path": "pcc/frontends/python/py_lift.py",
+          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
+        }
+      },
+      {
+        "code": "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED",
+        "feature_id": "python.lexical.template-strings",
+        "source": {
+          "path": "pcc/frontends/python/py_lift.py",
+          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
         }
       },
       {
