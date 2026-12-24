@@ -32,7 +32,7 @@ class AST:
     ``Load()``; every other field is required.
     """
 
-    _fields = ()
+    _fields = __match_args__ = ()
     _attributes = ()
     _list_fields = ()
     _optional_fields = ()
@@ -108,21 +108,21 @@ class mod(AST):
 
 
 class Module(mod):
-    _fields = ("body", "type_ignores")
+    _fields = __match_args__ = ("body", "type_ignores")
     _list_fields = ("body", "type_ignores")
 
 
 class Interactive(mod):
-    _fields = ("body",)
+    _fields = __match_args__ = ("body",)
     _list_fields = ("body",)
 
 
 class Expression(mod):
-    _fields = ("body",)
+    _fields = __match_args__ = ("body",)
 
 
 class FunctionType(mod):
-    _fields = ("argtypes", "returns")
+    _fields = __match_args__ = ("argtypes", "returns")
     _list_fields = ("argtypes",)
 
 
@@ -131,135 +131,135 @@ class stmt(AST):
 
 
 class FunctionDef(stmt):
-    _fields = ("name", "args", "body", "decorator_list", "returns", "type_comment", "type_params")
+    _fields = __match_args__ = ("name", "args", "body", "decorator_list", "returns", "type_comment", "type_params")
     _list_fields = ("body", "decorator_list", "type_params")
     _optional_fields = ("returns", "type_comment")
 
 
 class AsyncFunctionDef(stmt):
-    _fields = ("name", "args", "body", "decorator_list", "returns", "type_comment", "type_params")
+    _fields = __match_args__ = ("name", "args", "body", "decorator_list", "returns", "type_comment", "type_params")
     _list_fields = ("body", "decorator_list", "type_params")
     _optional_fields = ("returns", "type_comment")
 
 
 class ClassDef(stmt):
-    _fields = ("name", "bases", "keywords", "body", "decorator_list", "type_params")
+    _fields = __match_args__ = ("name", "bases", "keywords", "body", "decorator_list", "type_params")
     _list_fields = ("bases", "keywords", "body", "decorator_list", "type_params")
 
 
 class Return(stmt):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
     _optional_fields = ("value",)
 
 
 class Delete(stmt):
-    _fields = ("targets",)
+    _fields = __match_args__ = ("targets",)
     _list_fields = ("targets",)
 
 
 class Assign(stmt):
-    _fields = ("targets", "value", "type_comment")
+    _fields = __match_args__ = ("targets", "value", "type_comment")
     _list_fields = ("targets",)
     _optional_fields = ("type_comment",)
 
 
 class TypeAlias(stmt):
-    _fields = ("name", "type_params", "value")
+    _fields = __match_args__ = ("name", "type_params", "value")
     _list_fields = ("type_params",)
 
 
 class AugAssign(stmt):
-    _fields = ("target", "op", "value")
+    _fields = __match_args__ = ("target", "op", "value")
 
 
 class AnnAssign(stmt):
-    _fields = ("target", "annotation", "value", "simple")
+    _fields = __match_args__ = ("target", "annotation", "value", "simple")
     _optional_fields = ("value",)
 
 
 class For(stmt):
-    _fields = ("target", "iter", "body", "orelse", "type_comment")
+    _fields = __match_args__ = ("target", "iter", "body", "orelse", "type_comment")
     _list_fields = ("body", "orelse")
     _optional_fields = ("type_comment",)
 
 
 class AsyncFor(stmt):
-    _fields = ("target", "iter", "body", "orelse", "type_comment")
+    _fields = __match_args__ = ("target", "iter", "body", "orelse", "type_comment")
     _list_fields = ("body", "orelse")
     _optional_fields = ("type_comment",)
 
 
 class While(stmt):
-    _fields = ("test", "body", "orelse")
+    _fields = __match_args__ = ("test", "body", "orelse")
     _list_fields = ("body", "orelse")
 
 
 class If(stmt):
-    _fields = ("test", "body", "orelse")
+    _fields = __match_args__ = ("test", "body", "orelse")
     _list_fields = ("body", "orelse")
 
 
 class With(stmt):
-    _fields = ("items", "body", "type_comment")
+    _fields = __match_args__ = ("items", "body", "type_comment")
     _list_fields = ("items", "body")
     _optional_fields = ("type_comment",)
 
 
 class AsyncWith(stmt):
-    _fields = ("items", "body", "type_comment")
+    _fields = __match_args__ = ("items", "body", "type_comment")
     _list_fields = ("items", "body")
     _optional_fields = ("type_comment",)
 
 
 class Match(stmt):
-    _fields = ("subject", "cases")
+    _fields = __match_args__ = ("subject", "cases")
     _list_fields = ("cases",)
 
 
 class Raise(stmt):
-    _fields = ("exc", "cause")
+    _fields = __match_args__ = ("exc", "cause")
     _optional_fields = ("exc", "cause")
 
 
 class Try(stmt):
-    _fields = ("body", "handlers", "orelse", "finalbody")
+    _fields = __match_args__ = ("body", "handlers", "orelse", "finalbody")
     _list_fields = ("body", "handlers", "orelse", "finalbody")
 
 
 class TryStar(stmt):
-    _fields = ("body", "handlers", "orelse", "finalbody")
+    _fields = __match_args__ = ("body", "handlers", "orelse", "finalbody")
     _list_fields = ("body", "handlers", "orelse", "finalbody")
 
 
 class Assert(stmt):
-    _fields = ("test", "msg")
+    _fields = __match_args__ = ("test", "msg")
     _optional_fields = ("msg",)
 
 
 class Import(stmt):
-    _fields = ("names", "is_lazy")
+    _fields = __match_args__ = ("names", "is_lazy")
     _list_fields = ("names",)
     _optional_fields = ("is_lazy",)
 
 
 class ImportFrom(stmt):
-    _fields = ("module", "names", "level", "is_lazy")
+    _fields = __match_args__ = ("module", "names", "level", "is_lazy")
     _list_fields = ("names",)
     _optional_fields = ("module", "level", "is_lazy")
 
 
 class Global(stmt):
-    _fields = ("names",)
+    _fields = __match_args__ = ("names",)
     _list_fields = ("names",)
 
 
 class Nonlocal(stmt):
-    _fields = ("names",)
+    _fields = __match_args__ = ("names",)
     _list_fields = ("names",)
 
 
 class Expr(stmt):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
 
 
 class Pass(stmt):
@@ -279,137 +279,137 @@ class expr(AST):
 
 
 class BoolOp(expr):
-    _fields = ("op", "values")
+    _fields = __match_args__ = ("op", "values")
     _list_fields = ("values",)
 
 
 class NamedExpr(expr):
-    _fields = ("target", "value")
+    _fields = __match_args__ = ("target", "value")
 
 
 class BinOp(expr):
-    _fields = ("left", "op", "right")
+    _fields = __match_args__ = ("left", "op", "right")
 
 
 class UnaryOp(expr):
-    _fields = ("op", "operand")
+    _fields = __match_args__ = ("op", "operand")
 
 
 class Lambda(expr):
-    _fields = ("args", "body")
+    _fields = __match_args__ = ("args", "body")
 
 
 class IfExp(expr):
-    _fields = ("test", "body", "orelse")
+    _fields = __match_args__ = ("test", "body", "orelse")
 
 
 class Dict(expr):
-    _fields = ("keys", "values")
+    _fields = __match_args__ = ("keys", "values")
     _list_fields = ("keys", "values")
 
 
 class Set(expr):
-    _fields = ("elts",)
+    _fields = __match_args__ = ("elts",)
     _list_fields = ("elts",)
 
 
 class ListComp(expr):
-    _fields = ("elt", "generators")
+    _fields = __match_args__ = ("elt", "generators")
     _list_fields = ("generators",)
 
 
 class SetComp(expr):
-    _fields = ("elt", "generators")
+    _fields = __match_args__ = ("elt", "generators")
     _list_fields = ("generators",)
 
 
 class DictComp(expr):
-    _fields = ("key", "value", "generators")
+    _fields = __match_args__ = ("key", "value", "generators")
     _list_fields = ("generators",)
     _optional_fields = ("value",)
 
 
 class GeneratorExp(expr):
-    _fields = ("elt", "generators")
+    _fields = __match_args__ = ("elt", "generators")
     _list_fields = ("generators",)
 
 
 class Await(expr):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
 
 
 class Yield(expr):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
     _optional_fields = ("value",)
 
 
 class YieldFrom(expr):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
 
 
 class Compare(expr):
-    _fields = ("left", "ops", "comparators")
+    _fields = __match_args__ = ("left", "ops", "comparators")
     _list_fields = ("ops", "comparators")
 
 
 class Call(expr):
-    _fields = ("func", "args", "keywords")
+    _fields = __match_args__ = ("func", "args", "keywords")
     _list_fields = ("args", "keywords")
 
 
 class FormattedValue(expr):
-    _fields = ("value", "conversion", "format_spec")
+    _fields = __match_args__ = ("value", "conversion", "format_spec")
     _optional_fields = ("format_spec",)
 
 
 class Interpolation(expr):
-    _fields = ("value", "str", "conversion", "format_spec")
+    _fields = __match_args__ = ("value", "str", "conversion", "format_spec")
     _optional_fields = ("format_spec",)
 
 
 class JoinedStr(expr):
-    _fields = ("values",)
+    _fields = __match_args__ = ("values",)
     _list_fields = ("values",)
 
 
 class TemplateStr(expr):
-    _fields = ("values",)
+    _fields = __match_args__ = ("values",)
     _list_fields = ("values",)
 
 
 class Constant(expr):
-    _fields = ("value", "kind")
+    _fields = __match_args__ = ("value", "kind")
     _optional_fields = ("kind",)
 
 
 class Attribute(expr):
-    _fields = ("value", "attr", "ctx")
+    _fields = __match_args__ = ("value", "attr", "ctx")
 
 
 class Subscript(expr):
-    _fields = ("value", "slice", "ctx")
+    _fields = __match_args__ = ("value", "slice", "ctx")
 
 
 class Starred(expr):
-    _fields = ("value", "ctx")
+    _fields = __match_args__ = ("value", "ctx")
 
 
 class Name(expr):
-    _fields = ("id", "ctx")
+    _fields = __match_args__ = ("id", "ctx")
 
 
 class List(expr):
-    _fields = ("elts", "ctx")
+    _fields = __match_args__ = ("elts", "ctx")
     _list_fields = ("elts",)
 
 
 class Tuple(expr):
-    _fields = ("elts", "ctx")
+    _fields = __match_args__ = ("elts", "ctx")
     _list_fields = ("elts",)
 
 
 class Slice(expr):
-    _fields = ("lower", "upper", "step")
+    _fields = __match_args__ = ("lower", "upper", "step")
     _optional_fields = ("lower", "upper", "step")
 
 
@@ -562,7 +562,7 @@ class NotIn(cmpop):
 
 
 class comprehension(AST):
-    _fields = ("target", "iter", "ifs", "is_async")
+    _fields = __match_args__ = ("target", "iter", "ifs", "is_async")
     _list_fields = ("ifs",)
 
 
@@ -571,42 +571,42 @@ class excepthandler(AST):
 
 
 class ExceptHandler(excepthandler):
-    _fields = ("type", "name", "body")
+    _fields = __match_args__ = ("type", "name", "body")
     _list_fields = ("body",)
     _optional_fields = ("type", "name")
 
 
 class arguments(AST):
-    _fields = ("posonlyargs", "args", "vararg", "kwonlyargs", "kw_defaults", "kwarg", "defaults")
+    _fields = __match_args__ = ("posonlyargs", "args", "vararg", "kwonlyargs", "kw_defaults", "kwarg", "defaults")
     _list_fields = ("posonlyargs", "args", "kwonlyargs", "kw_defaults", "defaults")
     _optional_fields = ("vararg", "kwarg")
 
 
 class arg(AST):
-    _fields = ("arg", "annotation", "type_comment")
+    _fields = __match_args__ = ("arg", "annotation", "type_comment")
     _optional_fields = ("annotation", "type_comment")
     _attributes = _POSITION
 
 
 class keyword(AST):
-    _fields = ("arg", "value")
+    _fields = __match_args__ = ("arg", "value")
     _optional_fields = ("arg",)
     _attributes = _POSITION
 
 
 class alias(AST):
-    _fields = ("name", "asname")
+    _fields = __match_args__ = ("name", "asname")
     _optional_fields = ("asname",)
     _attributes = _POSITION
 
 
 class withitem(AST):
-    _fields = ("context_expr", "optional_vars")
+    _fields = __match_args__ = ("context_expr", "optional_vars")
     _optional_fields = ("optional_vars",)
 
 
 class match_case(AST):
-    _fields = ("pattern", "guard", "body")
+    _fields = __match_args__ = ("pattern", "guard", "body")
     _list_fields = ("body",)
     _optional_fields = ("guard",)
 
@@ -616,41 +616,41 @@ class pattern(AST):
 
 
 class MatchValue(pattern):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
 
 
 class MatchSingleton(pattern):
-    _fields = ("value",)
+    _fields = __match_args__ = ("value",)
 
 
 class MatchSequence(pattern):
-    _fields = ("patterns",)
+    _fields = __match_args__ = ("patterns",)
     _list_fields = ("patterns",)
 
 
 class MatchMapping(pattern):
-    _fields = ("keys", "patterns", "rest")
+    _fields = __match_args__ = ("keys", "patterns", "rest")
     _list_fields = ("keys", "patterns")
     _optional_fields = ("rest",)
 
 
 class MatchClass(pattern):
-    _fields = ("cls", "patterns", "kwd_attrs", "kwd_patterns")
+    _fields = __match_args__ = ("cls", "patterns", "kwd_attrs", "kwd_patterns")
     _list_fields = ("patterns", "kwd_attrs", "kwd_patterns")
 
 
 class MatchStar(pattern):
-    _fields = ("name",)
+    _fields = __match_args__ = ("name",)
     _optional_fields = ("name",)
 
 
 class MatchAs(pattern):
-    _fields = ("pattern", "name")
+    _fields = __match_args__ = ("pattern", "name")
     _optional_fields = ("pattern", "name")
 
 
 class MatchOr(pattern):
-    _fields = ("patterns",)
+    _fields = __match_args__ = ("patterns",)
     _list_fields = ("patterns",)
 
 
@@ -659,7 +659,7 @@ class type_ignore(AST):
 
 
 class TypeIgnore(type_ignore):
-    _fields = ("lineno", "tag")
+    _fields = __match_args__ = ("lineno", "tag")
 
 
 class type_param(AST):
@@ -667,17 +667,17 @@ class type_param(AST):
 
 
 class TypeVar(type_param):
-    _fields = ("name", "bound", "default_value")
+    _fields = __match_args__ = ("name", "bound", "default_value")
     _optional_fields = ("bound", "default_value")
 
 
 class ParamSpec(type_param):
-    _fields = ("name", "default_value")
+    _fields = __match_args__ = ("name", "default_value")
     _optional_fields = ("default_value",)
 
 
 class TypeVarTuple(type_param):
-    _fields = ("name", "default_value")
+    _fields = __match_args__ = ("name", "default_value")
     _optional_fields = ("default_value",)
 
 
