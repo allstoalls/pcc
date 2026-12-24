@@ -15,6 +15,7 @@ import pytest
 from pcc.backend.elf_x86_64 import ElfError
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.outside_members import has_body
 from pcc.frontends.cpp.retained_class_templates import DeferredMember
 from pcc.frontends.cpp.types import ConstType, ReferenceType
 from tests.cpp.owned_execution import compile_host_cpp
@@ -101,7 +102,7 @@ def test_specializations_project_only_exact_declared_copy_symbols():
         assert {method.c_name for method in copies} == names
         assert all(method.parameters == (ReferenceType(ConstType(dtype)),) for method in copies)
         assert all(method.class_owner is dtype and method.access == 'private' for method in copies)
-        assert all(getattr(method, 'class_template_instance', None) is None and not method.defined for method in copies)
+        assert all(not has_body(method) and not method.defined for method in copies)
     declarations = {node.name: node for node in tree.ext if isinstance(node, c_ast.Decl)}
     for name in set.union(*expected.values()):
         assert isinstance(declarations[name].type, c_ast.FuncDecl)

@@ -129,6 +129,13 @@ class Symbol:
         # initializer of an object that its first use defines.
         self.constant_node = None
         self.inline_object = None
+        # Reads the definition of a static member of a class template at its first
+        # use, and whether a use came first (outside_members.py).
+        self.template_definition = None
+        self.used_before_definition = False
+        # What binds the body of this member function of a class template.
+        self.class_template_instance = None
+        self.explicitly_specialized = False
         self.inline_variable = False
 
     @property

@@ -11,7 +11,7 @@ belong to implicit_members.py and default_constructors.py.
 
 from pcc.frontends.cpp.array_references import argument_types
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import is_class_type, require_complete, require_enclosing_scope
 from pcc.frontends.cpp.declarators import DeclaratorParser, QualifiedName, parse_qualified_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_methods import define_outside, own_definition, static_definitions
@@ -95,11 +95,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         owner = unqualified(target.dtype)
         require_complete(owner, name.coord)
         definition = owner.definition
-        enclosing = owner.declaration_scope
-        while enclosing is not None and enclosing is not parent:
-            enclosing = enclosing.parent
-        if enclosing is None:
-            raise CppDiagnostic("cpp.member-definition-namespace", "constructor definition must be in an enclosing namespace", name.coord)
+        require_enclosing_scope(parser, owner, parent, name.coord)
     else:
         owner = definition.dtype
         if name.global_scope or len(name.parts) != 1:
@@ -224,6 +220,11 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     if not outside:
         parser._expect(";")
         return declaration
+    if parser.kept_definition is not None:
+        from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition
+        from pcc.frontends.cpp.outside_members import keep
+        return keep(parser, DeferredConstructor(
+            symbol, parameter_scope, declaration, this, collect_definition(parser), name.coord))
     define_outside(parser, symbol, declaration, inline, name.coord)
     return bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, name.coord)
 

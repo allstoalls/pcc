@@ -11,7 +11,7 @@ without a declared destructor gets one from implicit_members.py if it needs it.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import element_class, is_class_type, require_complete
+from pcc.frontends.cpp.classes import element_class, is_class_type, require_complete, require_enclosing_scope
 from pcc.frontends.cpp.declarators import QualifiedName, _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
@@ -165,11 +165,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         owner = unqualified(target.dtype)
         require_complete(owner, name.coord)
         definition = owner.definition
-        enclosing = owner.declaration_scope
-        while enclosing is not None and enclosing is not parent:
-            enclosing = enclosing.parent
-        if enclosing is None:
-            raise CppDiagnostic("cpp.member-definition-namespace", "destructor definition must be in an enclosing namespace", name.coord)
+        require_enclosing_scope(parser, owner, parent, name.coord)
     else:
         parser._expect("~")
         name = parser._identifier()
@@ -250,6 +246,9 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     if not outside:
         parser._expect(";")
         return function_declaration
+    if parser.kept_definition is not None:
+        from pcc.frontends.cpp.outside_members import keep_function
+        return keep_function(parser, symbol, "void", parameter_scope, [], function_declaration, this, name.coord)
     from pcc.frontends.cpp.inline_methods import define_outside
     define_outside(parser, symbol, function_declaration, inline, name.coord)
     return bind_destructor_body(parser, definition, symbol, parameter_scope, function_declaration, this, name.coord)

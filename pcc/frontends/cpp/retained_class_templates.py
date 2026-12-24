@@ -390,8 +390,10 @@ def _check_redeclarations(parser, pattern, arguments, definition):
 class Instantiation:
     """The bindings that one specialization's members are bound with."""
 
-    def __init__(self, dtype, pattern, scope):
-        self.dtype, self.pattern, self.scope = dtype, pattern, scope
+    def __init__(self, dtype, pattern, arguments, scope, declaration_scope):
+        self.dtype, self.pattern, self.arguments = dtype, pattern, arguments
+        # The scope of the template parameters, and that which the class is declared in.
+        self.scope, self.declaration_scope = scope, declaration_scope
         self.members = []
 
     def defer(self, parser, definition):
@@ -401,6 +403,9 @@ class Instantiation:
             pending.symbol.class_template_instance = member
             bind_member(parser, member)
             self.members.append(member)
+        if not self.pattern.full_specialization:
+            from pcc.frontends.cpp.outside_members import await_definitions
+            await_definitions(definition)
 
     def request_all(self, parser):
         for member in self.members:
@@ -408,30 +413,33 @@ class Instantiation:
 
 
 class DeferredMember:
-    """One in-class member body of a specialization, bound on request."""
+    """One member body of a specialization, bound on request. `outside` is its definition after the class."""
 
-    def __init__(self, instantiation, definition, pending):
+    def __init__(self, instantiation, definition, pending, outside=None):
         self.instantiation, self.definition, self.pending = instantiation, definition, pending
-        self.bound = None
+        self.outside = outside
+        self.bound, self.requested = None, False
 
     def request(self, parser, coord):
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
-        symbol = self.pending.symbol
+        symbol, self.requested = self.pending.symbol, True
         if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
                              unnamed_namespaces=False):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
     def bind(self, parser):
-        if self.bound is None:
-            self.bound = self._bind(parser)
+        if self.bound is None and self.outside is None:
+            self.bound = self._bind(parser, self.instantiation.pattern.definition_serial)
+        elif self.bound is None:
+            with self.outside.names(self.instantiation):
+                self.bound = self._bind(parser, self.outside.serial)
         return self.bound
 
-    def _bind(self, parser):
+    def _bind(self, parser, serial):
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, project_definition
-        pending, pattern = self.pending, self.instantiation.pattern
-        saved = enter(parser, pending.tokens, pending.parameter_scope, self.instantiation.scope,
-                      pattern.definition_serial)
+        pending = self.pending
+        saved = enter(parser, pending.tokens, pending.parameter_scope, self.instantiation.scope, serial)
         try:
             if isinstance(pending, DeferredConstructor):
                 from pcc.frontends.cpp.constructors import bind_constructor_body
@@ -478,7 +486,7 @@ _CONTEXT = (
     ("retained_signature", False), ("encoding_signature", False),
     ("free_scalar_reference_parameters", False), ("class_array_alias", False),
     ("default_initializer_receivers", None),
-    ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
+    ("outside_member", None), ("kept_definition", None), ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
 )
 
 
@@ -569,6 +577,16 @@ def _member_class(parser, symbol):
     return False
 
 
+def _alignment(parser, pattern, scope, parameters):
+    """[dcl.align], for each specialization."""
+    from pcc.frontends.cpp.classes import requested_alignment
+    saved = enter(parser, pattern.alignment, scope, parameters, pattern.definition_serial)
+    try:
+        return requested_alignment(parser, "class")
+    finally:
+        leave(parser, saved)
+
+
 def instantiate(parser, dtype, pattern, arguments, coord):
     """Complete the specialization `dtype` from the tokens of its definition."""
     from pcc.frontends.cpp.classes import _parse_class_definition, project_class_declarations
@@ -581,8 +599,10 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     injected.class_declaration = True
     injected.injected_template = dtype.template_origin
     dtype.declaration_symbol = injected
-    dtype.instantiation = Instantiation(dtype, pattern, parameters)
+    dtype.instantiation = Instantiation(dtype, pattern, arguments, parameters, scope)
     parser.retained_class_records = True
+    if pattern.alignment:
+        dtype.requested_alignment = _alignment(parser, pattern, scope, parameters)
     body = pattern.member_tokens if pattern.retained_body is None else pattern.retained_body
     tokens = bind_pack(parser, parameters, pattern, arguments, body, pattern.definition_serial, "class")
     saved = enter(parser, tokens, scope, parameters, pattern.definition_serial)
@@ -597,6 +617,8 @@ def instantiate(parser, dtype, pattern, arguments, coord):
                             + " requested at " + str(coord) + ")", error.coord)
     finally:
         leave(parser, saved)
+    from pcc.frontends.cpp.outside_members import complete
+    complete(parser, dtype.instantiation)
 
 
 def _contained_records(node):

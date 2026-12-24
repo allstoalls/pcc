@@ -113,13 +113,12 @@ also check that `restrict` remains an ordinary C++ identifier. Restricted
 references and member function qualifiers remain outside this support.
 
 Named non-template records accept `alignas` on the class declaration.
-The strongest nonzero request up to 16 bytes applies to the complete
+The strongest nonzero request up to 4096 bytes applies to the complete
 record, including arrays and derived records with empty bases. The
 [layout tests](../tests/cpp/test_cpp_record_alignment.py) compare actual
 member addresses and array stride with a separate C++17 build. A request
-below the natural alignment is invalid (`cpp.invalid-alignment`). Larger
-requests still need extended storage support
-(`cpp.unsupported.extended-alignment`).
+below the natural alignment is invalid (`cpp.invalid-alignment`). `new` and
+`throw` of a class with an alignment above 16 bytes are diagnosed.
 
 Objects of block scope accept `alignas` with any power of two
 (`block_alignment.py`). The [tests](../tests/cpp/test_cpp_block_alignment.py)
@@ -368,9 +367,24 @@ checked once for errors that do not depend on the parameters, as far as
 `class_templates.py` has rules for its members. A member body is bound when
 something uses it, so an error in an unused member is not reported. A member that
 is used and has no definition is an external reference, because another unit can
-instantiate it explicitly. `alignas` applies to data members, and `decltype(...)`
-can name a base class ([forms](../tests/cpp/test_cpp_class_template_forms.py),
+instantiate it explicitly. `alignas` applies to data members and to the class, also
+in a partial specialization, and `decltype(...)` can name a base class ([forms](../tests/cpp/test_cpp_class_template_forms.py),
 [bodies](../tests/cpp/test_cpp_specialization_bodies.py)).
+
+Members can be defined after the class (`outside_members.py`): functions, constructors,
+destructors, conversion functions, member templates and static data members, also those
+of a partial specialization, and with other parameter names than the class has. The
+template keeps the tokens of the definition, and each specialization reads them when
+it is complete. The use of a member can come first. Each unit that uses a static data
+member has a weak definition of it, whose initializer must be constant. `template <>` before
+`int C<int>::f() { ... }` or `int C<int>::n = 2;` replaces one member of an implicit
+instantiation, and the members of an explicit specialization are defined without it.
+`template class C<int>;` emits every member that has a definition there, and
+`extern template class C<int>;` is accepted. A later declaration of a class template can
+add default template arguments. Diagnosed are a member of a class template with a pack, a member template with one, a
+member function defined as defaulted after its class, a constexpr one that the class only
+declares, and the mere declaration of an explicitly specialized member
+([tests](../tests/cpp/test_cpp_outside_members.py)).
 
 The base of a class template may be a template parameter, `typename T::type` or a
 template-id of the parameters (`inheritance.py`). It is bound with the
@@ -382,7 +396,7 @@ same template. The compiler uses the host stack for them, and reports
 
 Member function templates are bound the same way if the class is, or if they
 are `constexpr`, have default arguments or use one of the forms listed for
-function templates (`retained_member_templates.py`). They must be defined inside the class, unless they have a pack.
+function templates (`retained_member_templates.py`).
 Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
 Partial ordering between member templates, and overload sets with an ellipsis,
 are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
@@ -401,8 +415,7 @@ The arguments of a specialization tell which lengths are possible, and each beco
 ordinary partial specialization. Between two that match, a parameter that is no pack is
 more specialized than an expansion ([temp.class.order]). `<utility>` builds
 `make_index_sequence` on these forms. Several bases `T...`, template-template parameters
-and member class templates with a pack are diagnosed, and so is a member of a class
-template that is defined outside its class
+and member class templates with a pack are diagnosed, and so is a member that is defined outside its class
 ([class pack tests](../tests/cpp/test_cpp_class_parameter_packs.py)).
 
 A function template, a member template or a constructor template can have packs of
@@ -596,7 +609,9 @@ never a static address constant. A block may declare a scalar or an array of
 scalars `thread_local` with a constant initializer
 ([block tests](../tests/cpp/test_cpp_block_thread_local.py)). The object of an
 inline function or a template specialization is one weak definition for all
-units. External TLS, thread-exit actions and
+units. A static data member can be `thread_local` in its class and its definition. It is
+accessed directly, not through the wrapper function that the C++ ABI has for other
+compilers. Other external TLS, thread-exit actions and
 unproved class initializers remain `explicitly_unimplemented` under
 `cpp.unsupported.static-class-lifetime` or
 `cpp.unsupported.static-initialization-analysis`.

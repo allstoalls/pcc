@@ -29,7 +29,7 @@ from pcc.frontends.cpp.classes import ClassType
 from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.template_defaults import has_default
+from pcc.frontends.cpp.template_defaults import check_defaults, has_default, merge_defaults
 from pcc.frontends.cpp.templates import (
     ArrayBoundPattern, IntegralArgument, Pattern, TypeParameter, ValueParameter,
     convert_integral_argument, dependent, substitute, type_key, value_dependent,
@@ -68,6 +68,9 @@ class ClassTemplatePattern:
         self.expansions = {}  # The definition for each number of elements.
         self.pack_elements = frozenset()  # The parameters of a partial specialization that a pack stands for.
         self.constant_redeclarations = []
+        self.alignment = ()  # The tokens of `alignas(...)` before the name.
+        # The members that are defined after the class, and the complete specializations.
+        self.outside_definitions, self.instantiations = [], []
         self.full_specialization = False
         self.clear_definition()
 
@@ -322,6 +325,11 @@ def named_template(parser, scope, path):
 def parse_declaration(parser, parameters, parent, *, explicit=False):
     from pcc.frontends.cpp.declarators import parse_qualified_name
     keyword = parser.cursor.take()
+    start, tokens = parser.cursor.position, parser.cursor.tokens
+    while parser._peek().value == 'alignas' and tokens[parser.cursor.position + 1].value == '(':
+        from pcc.frontends.cpp.parameter_packs import balanced_end
+        parser.cursor.position = balanced_end(tokens, parser.cursor.position + 1)
+    alignment = tokens[start:parser.cursor.position]
     path = parse_qualified_name(parser.cursor, parser._identifier, reject_template_ids=False)
     name, namespace = path.identifier, parent
     if path.global_scope or len(path.parts) > 1 or parser._peek().value == '<' and name.value not in parent.names:
@@ -339,12 +347,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         from pcc.frontends.cpp.class_template_partials import parse_partial
         pattern = parse_partial(parser, previous, parameters, namespace, keyword, name, packs)
     elif previous is None:
-        seen_default = False
-        for parameter in parameters:
-            if seen_default and not has_default(parameter):
-                raise CppDiagnostic('cpp.invalid-template-default-order',
-                                    'class template parameters following a default require defaults', parameter.coord)
-            seen_default = seen_default or has_default(parameter)
+        check_defaults(parameters)
         pattern = ClassTemplatePattern(name.value, parameters, parent, keyword.value, name.coord)
         previous = parent.declare(Symbol(name.value, 'class-template', name.coord, dtype=pattern))
     elif previous.kind != 'class-template':
@@ -355,9 +358,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         pattern = previous.dtype
         if parameter_key(pattern.parameters) != parameter_key(parameters):
             raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
-        if any(map(has_default, parameters)):
-            raise CppDiagnostic('cpp.unsupported.template-default-arguments',
-                                'class template default redeclarations require a merge owner', name.coord)
+        merge_defaults(pattern.parameters, parameters)
     if pattern.variadic:
         raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
     if namespace is not parent:
@@ -369,7 +370,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         return
     if pattern.members is not None:
         raise CppDiagnostic('cpp.class-redefinition', 'class template is already defined', name.coord)
-    pattern.class_key, pattern.body_parameters = keyword.value, parameters
+    pattern.class_key, pattern.body_parameters, pattern.alignment = keyword.value, parameters, alignment
     from pcc.frontends.cpp.retained_class_templates import belongs, retain
     if packs is not None or belongs(parser, pattern, partial):
         retain(parser, pattern, previous)

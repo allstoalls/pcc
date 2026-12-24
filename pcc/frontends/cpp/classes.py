@@ -651,14 +651,14 @@ def _unnamed_typedef(parser, keyword, declarations):
     return dtype
 
 
-def _requested_alignment(parser, entity):
+def requested_alignment(parser, entity):
     """[dcl.align] The strictest nonzero alignment applies to the record or the member."""
     from pcc.frontends.cpp.block_alignment import take_specifiers
     token = parser._peek()
     requested = take_specifiers(parser)
-    if requested > 16:
+    if requested > 4096:
         raise CppDiagnostic("cpp.unsupported.extended-alignment",
-                            entity + " alignment above 16 bytes requires extended storage support", token.coord)
+                            entity + " alignment above 4096 bytes is not implemented", token.coord)
     return requested
 
 
@@ -672,7 +672,7 @@ def parse_class(parser):
         _unsupported(keyword, "class template semantics are not implemented")
     if parser.scope.kind not in ("namespace", "class"):
         _unsupported(keyword, "local and nested class semantics are not implemented")
-    requested = _requested_alignment(parser, "class") if parser._peek().value == "alignas" else 0
+    requested = requested_alignment(parser, "class") if parser._peek().value == "alignas" else 0
     name = parser._identifier()
     dtype = _declare_class(parser, keyword, name)
     if requested:
@@ -830,7 +830,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.static_data_members import declare_placeholder
                 if declare_placeholder(parser, definition):
                     continue
-            if (token.value == "constexpr" or token.value == "__attribute__" and _internal_linkage_ahead(parser)
+            if (token.value in ("constexpr", "thread_local") or token.value == "__attribute__" and _internal_linkage_ahead(parser)
                     or token.value in ("auto", "const", "decltype") and deduced_results.ahead(parser)):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
@@ -843,7 +843,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(parser, definition))
                 continue
-            alignment = _requested_alignment(parser, "member") if token.value == "alignas" else 0
+            alignment = requested_alignment(parser, "member") if token.value == "alignas" else 0
             member_start = parser.cursor.position
             mutable = parser._accept("mutable") is not None
             if alignment and parser._peek().value in ("static", "extern", "inline", "constexpr", "class", "struct", "union"):
@@ -1102,6 +1102,18 @@ def _special_member_specifiers(parser, dtype):
     return "explicit" in words, "inline" in words, "constexpr" in words
 
 
+def require_enclosing_scope(parser, owner, scope, coord):
+    """[class.mfct]/2, [class.static.data]/2: where a member of the class `owner` can be defined."""
+    if parser.outside_member is not None and parser.outside_member.dtype is owner:
+        return  # Checked for the class template.
+    enclosing = owner.declaration_scope
+    while enclosing is not None and enclosing is not scope:
+        enclosing = enclosing.parent
+    if enclosing is None:
+        raise CppDiagnostic("cpp.member-definition-namespace", "a member definition must be in an enclosing namespace",
+                            coord)
+
+
 def _prepare_completed_class_tree(parser, definition):
     for nested in definition.nested_definitions:
         _prepare_completed_class_tree(parser, nested)
@@ -1126,11 +1138,18 @@ def _bind_completed_class_tree(parser, definition):
         if definition.dynamic:
             from pcc.frontends.cpp.class_template_members import request_table_bodies
             request_table_bodies(parser, definition)
+            _request_table_destructor(parser, definition)
         return
     from pcc.frontends.cpp.inline_constructors import bind_definitions
     bind_definitions(parser, definition)
     from pcc.frontends.cpp.inline_methods import bind_methods
     bind_methods(parser, definition)
+    _request_table_destructor(parser, definition)
+    from pcc.frontends.cpp.member_templates import bind_member_templates
+    bind_member_templates(parser, definition)
+
+
+def _request_table_destructor(parser, definition):
     # A non-pure virtual destructor is ODR-used through the table even
     # when no local variable of this class is constructed. Complete its
     # body after the member declarations, access and effects are bound.
@@ -1139,8 +1158,6 @@ def _bind_completed_class_tree(parser, definition):
             and getattr(destructor, "destructor_defaulted", False)):
         from pcc.frontends.cpp.default_destructors import request_definition
         request_definition(parser, destructor, destructor.coord)
-    from pcc.frontends.cpp.member_templates import bind_member_templates
-    bind_member_templates(parser, definition)
 
 
 def _nested_record_declarations(definition):

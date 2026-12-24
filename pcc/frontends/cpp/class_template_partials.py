@@ -21,21 +21,27 @@ def unsupported(coord, message):
     raise CppDiagnostic('cpp.unsupported.class-templates', message, coord)
 
 
+def parse_arguments(parser, primary, parameters, parent):
+    """The arguments ahead, which can name these template parameters."""
+    from pcc.frontends.cpp.class_templates import bind_arguments
+    parser.partial_template_patterns = (parameters, parent)
+    try:
+        return bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
+                              partial_pattern=True)
+    finally:
+        parser.partial_template_patterns = None
+
+
 def parse_partial(parser, previous, parameters, parent, keyword, name, packs=None):
     """The pattern of the template-id ahead. `packs` is the PartialPack that it is a variant of."""
-    from pcc.frontends.cpp.class_templates import ClassTemplatePattern, bind_arguments
+    from pcc.frontends.cpp.class_templates import ClassTemplatePattern
     if previous is None or previous.kind != 'class-template' or previous.owner is not parent:
         unsupported(name.coord, 'partial class template requires its primary declaration in this namespace')
     primary = previous.dtype
     from pcc.frontends.cpp.template_defaults import has_default
     if any(map(has_default, parameters)):
         unsupported(name.coord, 'partial class template defaults are not implemented')
-    parser.partial_template_patterns = (parameters, parent)
-    try:
-        args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
-                              partial_pattern=True)
-    finally:
-        parser.partial_template_patterns = None
+    args = parse_arguments(parser, primary, parameters, parent)
     if len(args) != len(primary.parameters) and not primary.variadic:
         unsupported(name.coord, 'partial class template requires complete direct argument list')
     seen = set()

@@ -22,7 +22,6 @@ NEGATIVE={
  'private-inherited-enumerator':('template<int N>struct B{enum{K=N};};template<class T>class X:B<42>{};int main(){return X<int>::K;}','cpp.member-access'),
  'private-inherited-alias':('template<class T>struct B{using type=T;};template<class T>class X:B<int>{};using I=typename X<double>::type;','cpp.member-access'),
  'private-base-member':('template<int N>class B{enum{K=N};};template<class T>struct X:B<42>{};int main(){return X<int>::K;}','cpp.member-access'),
- 'inherited-function-owner':('template<int N>struct B{static int f(){return N;}};template<class T>struct X:B<42>{};int main(){return X<int>::f();}','cpp.unsupported.class-templates'),
 }
 @pytest.mark.parametrize('name',POSITIVE)
 def test_concrete_template_id_bases_lower(name):

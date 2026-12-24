@@ -294,8 +294,9 @@ def argument_here(parser):
     (after, half), _, _ = reader._argument((start, 0))
     if not reader.needs_arguments:
         return None
-    parser.cursor.position = after if half else after - 1
-    kept = RetainedArgument(parser, parser.cursor.tokens[start:parser.cursor.position], parameters, scope)
+    end = after if half else after - 1
+    argument = _take_argument(parser, start, end, not half)
+    kept = RetainedArgument(parser, argument, parameters, scope)
     return _in_encoding(parser, kept, scope)
 
 
@@ -320,12 +321,18 @@ def partial_argument_here(parser):
             and _hides_parameters(named_symbol(parser, index))
             for index, token in enumerate(argument, start)):
         return None
+    return NonDeducedArgument(parser, _take_argument(parser, start, end, not after[1]), parameters, scope)
+
+
+def _take_argument(parser, start, end, whole):
+    """The tokens of an argument. If a `>>` ends it as a `whole`, its first half belongs to them."""
+    from pcc.frontends.cpp.parser import CppToken
+    tokens = parser.cursor.tokens
     parser.cursor.position = end
-    if not after[1] and tokens[end].value == ">>":
-        from pcc.frontends.cpp.parser import CppToken
-        argument = [*argument, CppToken(tokens[end].kind, ">", tokens[end].coord)]
-        parser.cursor.take_half()
-    return NonDeducedArgument(parser, argument, parameters, scope)
+    if not whole or tokens[end].value != ">>":
+        return tokens[start:end]
+    parser.cursor.take_half()
+    return [*tokens[start:end], CppToken(tokens[end].kind, ">", tokens[end].coord)]
 
 
 def _hides_parameters(symbol):
@@ -489,9 +496,7 @@ class _Reader:
 
     def _value_of_list(self, name, position, first):
         """Whether the template-id that ends at `position` begins an expression."""
-        if position[1]:
-            return False
-        if self._separator(position[0]) != position[0]:
+        if not position[1] and self._separator(position[0]) != position[0]:
             return first != "typename"
         symbol = named_symbol(self.parser, name)
         return symbol is None or symbol.kind not in ("class-template", "alias-template", "type")
