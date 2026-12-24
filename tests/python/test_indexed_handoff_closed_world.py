@@ -141,7 +141,7 @@ def test_handoff_owned_import_census_source_policy():
         "posixpath": {"errno", "genericpath", "os", "posix", "pwd", "stat", "sys"},
         "genericpath": {"_pcc_warn", "os", "stat"},
         "stat": {"_stat"},
-        "errno": {"__future__", "sys"},
+        "errno": {"sys"},
         "warnings": {"_py_warnings", "_warnings", "sys"},
         "_py_warnings": {"_contextvars", "_thread", "builtins", "functools", "inspect", "linecache", "re",
                          "sys", "traceback", "tracemalloc", "types"},
