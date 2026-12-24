@@ -34,7 +34,8 @@ _CSTR = _I8.as_pointer()
 
 # What CPython calls when the main program ends, in this order, if the
 # module was imported.
-_PROGRAM_END_CALLS = (("threading", "_shutdown"), ("atexit", "_run_exitfuncs"))
+_PROGRAM_END_CALLS = (
+    ("threading", "_shutdown"), ("atexit", "_run_exitfuncs"), ("_posix_programs", "_forget_fork_hooks"))
 # What a program with the module calls before its own module runs: the
 # processes that multiprocessing starts are the program again, with a command
 # to do instead.
