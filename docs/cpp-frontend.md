@@ -657,6 +657,12 @@ follows the convention that the types give: the address of the result object, an
 argument that is not passed as a C aggregate
 ([tests](../tests/cpp/test_cpp_indirect_class_calls.py)). An incomplete class in the type is diagnosed.
 
+A function can be declared with a parameter or a result of an incomplete class
+(`pending_signatures.py`). The class must be complete where the function is defined or called.
+Its C declaration follows the class, because the convention depends on the layout. A virtual
+function with such a type is diagnosed
+([tests](../tests/cpp/test_cpp_pending_signatures.py)).
+
 A pointer to a non-static member function has the layout that the Itanium C++
 ABI gives it on each target (`member_pointers.py`). `&C::f`, null values, tables
 of such pointers and calls through `.*` and `->*` work. A call also follows a

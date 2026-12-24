@@ -47,7 +47,6 @@ def test_original_record_declaration_matches_real_cpp17_reference(units,tmp_path
 
 
 @pytest.mark.parametrize('source',[
-    'struct R; R make();',
     'struct R{int value;};R make();template<class T>int g(T x){make();return 0;}',
 ])
 def test_declarations_do_not_bypass_class_value_or_record_shape_boundaries(source):

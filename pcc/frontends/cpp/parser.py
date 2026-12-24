@@ -2053,7 +2053,7 @@ class CppParser:
         unit_local = (explicit_static or function_scope.internal_linkage
                       or befriending and parent.kind == "friend" and parent.definition.dtype.internal_linkage
                       or member_owner is not None and member_owner.dtype.internal_linkage)
-        internal_signature = own_value_parameter = False
+        internal_signature = own_value_parameter = awaiting = False
         for signature_index, signature_type in enumerate((result_type,) + tuple(dtype for param, dtype in params)):
             plain = unqualified(signature_type)
             if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
@@ -2066,6 +2066,9 @@ class CppParser:
                     # The class is complete where a member function is defined
                     # or called; materialize_completed_class checks it then.
                     own_value_parameter = True
+                elif (not plain.complete and not template_parameters and not self.parsing_template
+                      and self._peek().value == ";"):
+                    awaiting = True  # [dcl.fct]/9
                 elif not available(self, plain) and not self._class_value_parameter(
                         plain, name, signature_index, member_owner, variadic, retained, template_parameters):
                     raise CppDiagnostic("cpp.unsupported.class-value-abi",
@@ -2319,13 +2322,13 @@ class CppParser:
             finish_deleted(self, symbol, name.coord, redeclaration=symbol is not new_symbol)
             return None
         if template_parameters:
-            if deleted_template:
-                self._expect("=")
-                self._expect("delete")
             if deleted_template and member_owner is not None:
                 from pcc.frontends.cpp.retained_member_templates import retain_deleted
                 retain_deleted(self, member_owner, symbol, parameter_symbols)
                 return None
+            if deleted_template:
+                self._expect("=")
+                self._expect("delete")
                 self._expect(";")
                 from pcc.frontends.cpp.retained_templates import declare
                 declare(self, symbol)  # There is no body that a Pattern could hold.
@@ -2367,6 +2370,15 @@ class CppParser:
             finally:
                 self.template_function, self.return_type = previous_template, previous_return
                 self.scope = parent
+            return None
+        if awaiting:
+            if getattr(symbol, "method_virtual", False):
+                raise CppDiagnostic("cpp.unsupported.virtual-functions",
+                                    "a virtual function with an incomplete class in its signature is not implemented",
+                                    name.coord)
+            from pcc.frontends.cpp.pending_signatures import defer
+            defer(symbol)
+            self._expect(";")
             return None
         # An unnamed definition parameter still occupies its ABI position,
         # but introduces no C++ binding. Only the C projection needs a private
@@ -2487,6 +2499,7 @@ class CppParser:
         for dtype in map(unqualified, signature):
             complete_layout = getattr(dtype, "complete_layout", None)
             if (is_class_type(dtype) and not dtype.complete and complete_layout is not None
+                    and dtype.layout_pattern.members is not None
                     and (member_definition is None or dtype is not member_definition.dtype)):
                 complete_layout(None)
 

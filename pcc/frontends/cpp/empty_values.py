@@ -62,7 +62,7 @@ def left_out(parser, dtype, coord):
         return False
     complete_layout = getattr(owner, "complete_layout", None)
     if (complete_layout is not None and getattr(owner, "layout_state", None) == "incomplete"
-            and owner.template_origin.dtype.members is not None):
+            and owner.layout_pattern.members is not None):
         complete_layout(coord)
     triple = parser.types.target_triple
     return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))

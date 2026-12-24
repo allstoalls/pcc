@@ -144,6 +144,7 @@ ADMITTED = (
     'template<class T> struct A { template<class U> struct R { typedef U type; }; }; int f();',
     'template<class T> struct D { template<class U> static U get(U u) { return u; } }; template<class T> int f(T) { return D<T>::template get<int>(1); } int g() { return f(1L); }',
     'template<class T> struct W; template<class T> typename W<T>::type f(T); int f(long); int g() { return f(1); }',
+    'struct L; int f(L); struct L { int x; };',
 )
 INVALID = (
     ('template<class T> struct B { }; struct D1 : B<int> {}; struct E {}; template<class T> int f(const B<T> &); int g() { return f(E()); }', 'cpp.no-viable-overload'),
@@ -153,7 +154,6 @@ INVALID = (
 GAPS = (
     ('struct S { int &&r; };', 'cpp.unsupported.references'),
     ('struct S { template<class U> S &operator=(const U &) = delete; }; void f(S &a, const S &b) { a = b; }', 'cpp.unsupported.references'),
-    ('struct L; int f(L); struct L { int x; };', 'cpp.unsupported.class-value-abi'),
 )
 
 

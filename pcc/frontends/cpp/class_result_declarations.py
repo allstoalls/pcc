@@ -18,6 +18,7 @@ def admitted_signature(parser, dtype, member_definition, template_parameters, co
     # The only incomplete result we defer is the actual enclosing class. Other
     # forward declarations keep the old unsupported result diagnostic.
     if (not plain.complete and getattr(plain, 'complete_layout', None) is not None
+            and plain.layout_pattern.members is not None
             and (member_definition is None or plain is not member_definition.dtype)):
         plain.complete_layout(coord)
     if not plain.complete:
@@ -71,7 +72,7 @@ class DeferredClassResultDeclaration:
         from pcc.frontends.cpp.class_values import trivially_copied
         from pcc.frontends.cpp.empty_values import empty_value
         if trivially_copied(symbol.dtype) or symbol.conversion_type is not None and empty_value(symbol.dtype):
-            return self._ordinary(parser)
+            return self.ordinary(parser)
         plan = plan_for(parser, symbol, self.coord)
         hidden = getattr(symbol, 'class_result_hidden_name', None)
         if hidden is None:
@@ -85,7 +86,7 @@ class DeferredClassResultDeclaration:
         return declaration
 
 
-    def _ordinary(self, parser):
+    def ordinary(self, parser):
         """The completed class is returned as a C aggregate: no hidden object."""
         declaration = parser._decl(self.symbol.c_name, self.symbol.dtype, self.coord)
         if self.symbol.noreturn:

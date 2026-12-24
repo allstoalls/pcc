@@ -24,7 +24,7 @@ def indirect(parser, dtype, coord):
         return False
     complete_layout = getattr(owner, "complete_layout", None)
     if (complete_layout is not None and getattr(owner, "layout_state", None) == "incomplete"
-            and owner.template_origin.dtype.members is not None):
+            and owner.layout_pattern.members is not None):
         complete_layout(coord)
     if not owner.complete or trivially_copied(owner) or empty_value(owner):
         return False

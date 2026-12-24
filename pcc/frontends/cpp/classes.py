@@ -72,6 +72,8 @@ class ClassType:
         self.closure = None
         # The classes that name this class as a friend.
         self.friend_of = []
+        # Functions declared with this class before its definition (pending_signatures.py).
+        self.awaiting_functions = []
 
     @property
     def complete(self):
@@ -178,6 +180,7 @@ class ClassDefinition:
         self.access = "private" if class_key == "class" else "public"
         self.members = []
         self.method_declarations = []
+        self.awaited_declarations = []  # Of functions that are no members (pending_signatures.py).
         self.nested_definitions = []
         self.nested_declarations = []
         self.inline_constructors = []
@@ -796,8 +799,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 explicit, inline, constexpr = special
                 if parser._peek().value == "operator":
                     from pcc.frontends.cpp.conversion_functions import parse as parse_conversion
-                    definition.method_declarations.append(parse_conversion(
-                        parser, definition, explicit, constexpr, inline))
+                    _append_member(definition, parse_conversion(parser, definition, explicit, constexpr, inline))
                     continue
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(
@@ -1130,6 +1132,8 @@ def _bind_completed_class_tree(parser, definition):
         _bind_completed_class_tree(parser, nested)
     from pcc.frontends.cpp.class_result_declarations import materialize_completed_class
     materialize_completed_class(parser, definition)
+    from pcc.frontends.cpp.pending_signatures import declarations
+    definition.awaited_declarations = declarations(parser, definition.dtype)
     from pcc.frontends.cpp.exception_specifications import bind_class
     bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
@@ -1169,7 +1173,7 @@ def _nested_record_declarations(definition):
 
 
 def _class_method_declarations(definition):
-    methods = list(definition.method_declarations)
+    methods = [*definition.method_declarations, *definition.awaited_declarations]
     for nested in definition.nested_definitions:
         methods.extend(_class_method_declarations(nested))
     return methods
