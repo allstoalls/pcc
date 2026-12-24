@@ -410,6 +410,8 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_native_os_call",
     "_emit_virtual_thread_callback_call",
     "_emit_may_park_import_call",
+    "_emit_may_park_value_call",
+    "_maybe_emit_looked_up_may_park_call",
     "_drive_or_take_frame_result",
     "_move_call_result_to_frame",
     "_emit_virtual_thread_current_fd_wait",

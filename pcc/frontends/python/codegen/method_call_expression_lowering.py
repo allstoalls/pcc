@@ -438,6 +438,10 @@ class MethodCallExpressionLoweringMixin:
         call_expr: Optional[Call] = None,
     ) -> ir.Value:
         """The override fallback: one MRO lookup when that is provably enough."""
+        if call_expr is not None:
+            parked = self._maybe_emit_looked_up_may_park_call(call_expr)
+            if parked is not None:
+                return parked
         if call_expr is not None and self._slot_call_result_sink(call_expr) is not None:
             return self._emit_slot_method_call(call_expr, "method." + attr_name)
         if (
@@ -455,6 +459,31 @@ class MethodCallExpressionLoweringMixin:
             kwargs,
             span,
         )
+
+    def _maybe_emit_looked_up_may_park_call(self, expr: Call) -> Optional[ir.Value]:
+        """Call a method that can park, but that a subclass or a run-time
+        base may replace, so that only the live lookup finds it. Return None
+        for a call that the frame plan does not expect to park.
+        """
+        if len(getattr(self, "_generator_ctx_stack", ())) == 0:
+            return None
+        from pcc.frontends.python.codegen.generator_lowering import _spill_function
+        from pcc.frontends.python.codegen.vthread_effect_analysis import (
+            vthread_proven_export_method_call_key, vthread_proven_method_call_key,
+        )
+        context = _spill_function(self)
+        if context is None:
+            return None
+        cache = getattr(self, "_vthread_binding_cache", None)
+        name = vthread_proven_method_call_key(
+            expr, context[1], getattr(self, "_vthread_may_park_method_keys", set()),
+            self.ast_module, context[0], proof_cache=cache,
+        )
+        if name is None:
+            name = vthread_proven_export_method_call_key(
+                expr, getattr(self, "_native_module_exports", None), self.ast_module, cache,
+            )
+        return None if name is None else self._emit_may_park_value_call(expr, name)
 
     def _emit_closure_method_call(self, obj_expr, attr_name, args, kwargs, span, call_expr):
         """Call a function-local class closure method through its function object.
@@ -477,6 +506,9 @@ class MethodCallExpressionLoweringMixin:
         call_expr: Optional[Call] = None,
     ) -> ir.Value:
         if call_expr is not None:
+            parked = self._maybe_emit_looked_up_may_park_call(call_expr)
+            if parked is not None:
+                return parked
             # Preserve the original Call identity through lookup and invocation.
             # The shared object-call ABI roots the callable before its arguments
             # and publishes the NEW result before retiring any of those owners.
@@ -1531,6 +1563,9 @@ class MethodCallExpressionLoweringMixin:
                     expr, binding_fd, bound_receiver, sink_requires_object,
                 ):
                     if binding_fn is not None:
+                        parked = self._maybe_emit_looked_up_may_park_call(expr)
+                        if parked is not None:
+                            return parked
                         return self._emit_runtime_bound_user_call(
                             expr, binding_owner.name + "." + attr.name, binding_fn,
                             loaded_positional_method=(
