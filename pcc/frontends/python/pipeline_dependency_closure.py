@@ -2541,6 +2541,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "base64": ("getopt", "io", "sys"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "random": ("hashlib",),  # the alternative to _sha2
+    "weakref": ("atexit", "copy"),  # finalize; copy.deepcopy of a weak dictionary
 }
 
 
@@ -2549,6 +2550,18 @@ def _linked_provider_edges(module_name, names):
     if skipped is None:
         return names
     return [name for name in names if name.split(".", 1)[0] not in skipped]
+
+
+def _named_provider_edges(module_name, source):
+    """The modules that a use of weakref in ``source`` adds: whoever calls
+    copy.deepcopy links copy already."""
+    found = []
+    if module_name not in ("weakref", "_weakref") and "weakref" in source and "weakref" in source.replace("__weakref__", ""):
+        if "finalize" in source:
+            found.append("atexit")
+        if "__deepcopy__" in source:
+            found.append("copy")
+    return found
 
 
 def _expand_recursive_stdlib(
@@ -2632,6 +2645,7 @@ def _expand_recursive_stdlib(
                 import_names.append(lazy_name)
         if _native_stdlib_root_for_path(cur_src) is not None:
             import_names = _linked_provider_edges(cur_mod, import_names)
+        import_names.extend(_named_provider_edges(cur_mod, source))
         for import_name in import_names:
             top = import_name.split(".")[0]
             if (import_name in ("builtins", "weakref") and import_name not in seen
@@ -2727,6 +2741,7 @@ def _expand_required_native_builtin_providers(
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
         else:
             import_names = _linked_provider_edges(mod_name, import_names)
+        import_names.extend(_named_provider_edges(mod_name, source))
         for import_name in import_names:
             provider_name = import_name.split(".", 1)[0]
             component = (

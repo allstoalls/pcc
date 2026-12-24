@@ -67,13 +67,9 @@ def test_inspect_signature_predicates_members_and_docs():
     assert ("x", 1) in inspect.getmembers(C)
 
 
-def test_weakref_provider_holds_only_true_weak_containers():
-    """The provider holds CPython's WeakSet; builtin dispatch owns ref/proxy.
-
-    Its former strong-reference stand-ins (proxy returning its referent,
-    dictionaries and finalize holding strong references) are gone: a name the
-    provider lacks fails instead of silently keeping objects alive.
-    """
+def test_weakref_is_cpythons_module():
+    """The provider is CPython's weakref.py: every container and finalize
+    hold their objects weakly."""
     import gc
 
     class Box:
@@ -81,9 +77,13 @@ def test_weakref_provider_holds_only_true_weak_containers():
 
     b = Box()
     ws = weakref.WeakSet([b])
-    assert b in ws and len(ws) == 1
+    values = weakref.WeakValueDictionary(b=b)
+    keys = weakref.WeakKeyDictionary({b: 1})
+    done = []
+    weakref.finalize(b, done.append, "done")
+    assert b in ws and len(ws) == len(values) == len(keys) == 1
+    assert weakref.proxy(b) is weakref.proxy(b)
     del b
     gc.collect()
-    assert len(ws) == 0
-    for stand_in in ("proxy", "WeakValueDictionary", "WeakKeyDictionary", "finalize"):
-        assert not hasattr(weakref, stand_in), stand_in
+    assert len(ws) == len(values) == len(keys) == 0
+    assert done == ["done"]

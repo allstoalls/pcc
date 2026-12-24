@@ -823,7 +823,8 @@ def _dict_probe_rooted(d, key, hash_val: int, found, result_slot, taken, graph: 
     one moment of the call. A negative result is one of the _DICT_PROBE_
     codes, with nothing retained. Each of these may be NULL: ``result_slot``
     gets the matching entry's value, retained. ``taken`` gets the entry
-    itself, removed in the same transaction (_dict_take_entry_locked).
+    itself, removed in the same transaction (_dict_take_entry_locked); if it
+    comes with a value, an entry with another value stays and is no match.
     ``found`` describes the tables and the slot to a commit, which checks
     them again.
     """
@@ -910,7 +911,12 @@ def _dict_probe_rooted(d, key, hash_val: int, found, result_slot, taken, graph: 
             ) == 0:
                 status = _DICT_PROBE_NEEDS_GRAPH
         elif ptr_is_null(taken) == 0:
-            _dict_take_entry_locked(d, entry, taken)
+            wanted = load_ptr(taken, C_POINTER_SIZE)
+            if (ptr_is_null(wanted) != 0
+                    or ptr_eq(load_ptr(entries, entry * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET), wanted) != 0):
+                _dict_take_entry_locked(d, entry, taken)
+            else:
+                status = 0
     elif first_tombstone >= 0:
         slot = first_tombstone
     if ptr_is_null(found) == 0:
@@ -935,8 +941,8 @@ _DICT_OP_POP = 3
 
 def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_context: int = 0):
     # Get returns an owned value.  Pop deletes and returns the removed value,
-    # owned.  Delete and set (a fresh insert or a value replacement) return
-    # null().  All but get report through status_slot when it is non-null: 1
+    # owned.  Delete (only of an entry with ``value``, unless that is null())
+    # and set (a fresh insert or a value replacement) return null().  All but get report through status_slot when it is non-null: 1
     # when done, -2 when the class namespace is no longer the class's.
     if ptr_is_null(status_slot) == 0:
         store_i64(status_slot, 0, 0)
@@ -954,6 +960,7 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
     found_space = stack_alloc(_DICT_FOUND_COUNT * 8)
     result_space = stack_alloc(8)
     taken_space = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(taken_space, C_POINTER_SIZE, value)
     found = null()
     result_slot = null()
     taken = null()
@@ -1784,6 +1791,12 @@ def py_dict_take(d, key):
         if status == 0:
             return null()
     return _dict_rooted_op(d, key, null(), _DICT_OP_POP, null())
+
+
+@c_abi_export("py_dict_discard")
+def py_dict_discard(d, key, value) -> None:
+    """Remove ``key`` if its value is the object ``value``, in one step."""
+    _dict_rooted_op(d, key, value, _DICT_OP_DELETE, null())
 
 
 @c_abi_export("py_dict_pop")

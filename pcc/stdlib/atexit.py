@@ -1,10 +1,8 @@
 """Functions that run when the program ends, as CPython's C module ``atexit``."""
 
-import sys as _sys
+from pcc.extern import c_obj, c_void, extern
 
-from pcc.extern import c_obj, extern
-
-_format_exception = extern("py_exc_traceback_format_exc", (c_obj,), c_obj)
+_report_ignored = extern("py_err_report_ignored", (c_obj, c_obj, c_obj), c_void)
 
 # (function, positional arguments, keyword arguments), the oldest first.
 _callbacks = []
@@ -39,7 +37,5 @@ def _run_exitfuncs():
         try:
             func(*args, **kwargs)
         except BaseException as error:
-            stderr = _sys.stderr
-            if stderr is not None:
-                print("Exception ignored in atexit callback " + repr(func) + ":", file=stderr)
-                stderr.write(_format_exception(error))
+            error.__traceback__ = error.__traceback__.tb_next  # without this frame
+            _report_ignored(error, "Exception ignored in atexit callback " + repr(func), None)

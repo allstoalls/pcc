@@ -107,7 +107,12 @@ py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
 py_weakref_new = extern("py_weakref_new", (c_ptr, c_ptr), c_ptr)
 
 _EXC_TYPE_ERROR = 3
@@ -469,11 +474,22 @@ def py_abc_subclass_check(cls, subclass) -> int:
 @c_abi_export("py_abc_instance_check")
 def py_abc_instance_check(cls, value) -> int:
     """``ABCMeta.__instancecheck__(cls, value)``: 1, 0, or -1 with an
-    exception."""
-    subclass = py_type_builtin(value)
+    exception. The class ``value`` says it has counts, and so does its own."""
+    subclass = py_obj_getattr(value, cstr("__class__"))
     if ptr_is_null(subclass) != 0:
-        return -1 if py_err_occurred() != 0 else 0
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
+            return -1
+        py_clear_exception()
+        subclass = py_type_builtin(value)
+        if ptr_is_null(subclass) != 0:
+            return -1 if py_err_occurred() != 0 else 0
     matched: int = _issubclass_for_abc(subclass, cls)
+    if matched == 0:
+        subtype = py_type_builtin(value)
+        if ptr_is_null(subtype) == 0:
+            if ptr_eq(subtype, subclass) == 0:
+                matched = _issubclass_for_abc(subtype, cls)
+            py_decref(subtype)
     py_decref(subclass)
     return matched
 

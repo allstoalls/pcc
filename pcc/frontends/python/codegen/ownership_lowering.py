@@ -1736,7 +1736,6 @@ class OwnershipLoweringMixin:
         self.env_class_hint.pop(target.ident, None)
         self.env_list_elem_class_hint.pop(target.ident, None)
         self._cpy_env_flags.pop(target.ident, None)
-        self._weak_dict_env_flags.pop(target.ident, None)
         return True
 
     def _emit_owned_local_cleanup(

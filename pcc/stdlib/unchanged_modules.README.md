@@ -1,14 +1,16 @@
 # Modules copied from CPython unchanged
 
 These files are CPython 3.15.3's own. What CPython writes in C below them is
-a Python port here: `_codecs`, `binascii`, `_hashlib`, `_blake2` and the
-`_md5`, `_sha1`, `_sha2` and `_sha3` modules. `hashlib` itself is pcc's,
-because CPython's writes functions with `exec`. A program holds the
-single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
-`encodings.<name>` modules are not here.
+a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
+of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
+`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules. `hashlib`
+itself is pcc's, because CPython's writes functions with `exec`. A program
+holds the single-byte codecs as tables (`_codec_tables`, `_codec_fallback`),
+so their `encodings.<name>` modules are not here.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
+| `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
 | `Lib/colorsys.py` | 4062 | `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d` |
@@ -21,19 +23,44 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/reprlib.py` | 8064 | `b04872e10d76252e44eae50cc785eb0fe478491afc4d7f0825a93f82b2eaba5f` |
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
+| `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |
 | `Lib/encodings/ascii.py` | 1248 | `578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3` |
 | `Lib/encodings/base64_codec.py` | 1533 | `cf9ac7a464f541492486241d1b4bf33e37b45c6499275cc4d69c5a8e564e5976` |
+| `Lib/encodings/big5.py` | 1019 | `98fac6f86a20dd05da197e2058176ebfd47edee7074c3248f5f48fe0fb672d7c` |
+| `Lib/encodings/big5hkscs.py` | 1039 | `21d051a00fb5c6a86ba187e0c50e811d659ce00991fd5f5b408f71ebb2ef0f16` |
 | `Lib/encodings/bz2_codec.py` | 2249 | `1181a2a89102a2b1d2b2f1f4473236d5d1ececdd0be8fdaa498a3dbe21a185ab` |
 | `Lib/encodings/charmap.py` | 2084 | `1b8b5fdb36ce3becc62a6115ed904a17083949ec8aaef5a80f7078cec232f43b` |
+| `Lib/encodings/cp932.py` | 1023 | `99748e28113d2d49f5d666b49b78accd2c6e10a7852f7dd6dece9b5b71aa83c4` |
+| `Lib/encodings/cp949.py` | 1023 | `950a7d29467ce0590b4a1137830d43d88d8f20e4035dcaaa8b2a5c3c3f1de962` |
+| `Lib/encodings/cp950.py` | 1023 | `27811178b450731fc955b1247656a605d04e5ee98e0d585e4596b94b703a27f6` |
+| `Lib/encodings/euc_jis_2004.py` | 1051 | `9fa426cd9f17629f6320700ed18baa94839304cf1bcabbee7edb501747dc055d` |
+| `Lib/encodings/euc_jisx0213.py` | 1051 | `e28315910da20218dae8b7d5becd81de1e283dfd8b0415a4980d67065de73a0b` |
+| `Lib/encodings/euc_jp.py` | 1027 | `b453a439787b0efa031e43416a7d852a6be705c985e1200693eb96d87ea79cdc` |
+| `Lib/encodings/euc_kr.py` | 1027 | `633a1a5504bfad04b1ec9c96d44d4ebb3bb99066a218318e7d67d866e20887a6` |
+| `Lib/encodings/gb18030.py` | 1031 | `6c10b4dc49bc63724e539137ede6936304fcca1c97c28d16d89f381e10849521` |
+| `Lib/encodings/gb2312.py` | 1027 | `3d2d567d8d079b78f3f3b566ed52ad2f38af61bf832b7dc28858b0039a032d6b` |
+| `Lib/encodings/gbk.py` | 1015 | `eff9b8cbc9ad2ef2e10e96afa83d3db1f775ea044aed275b7a35574ae0d8645b` |
 | `Lib/encodings/hex_codec.py` | 1508 | `fc5f0a31b59efe990b86efb98936769f33dd91d912ce55b49a5a4cfc516cd047` |
+| `Lib/encodings/hz.py` | 1011 | `025a9531e3046e52d3e039c0be04f9a5a74651d7683a13c7c7ebd4c7dfb5996a` |
 | `Lib/encodings/idna.py` | 13315 | `1999184eda1e9ce4617dfe60d48eaf9afc856747c66c760256789d166a6d691e` |
+| `Lib/encodings/iso2022_jp.py` | 1053 | `461a0e7f72eccb8b29f351c4e7926cfbda58e0edd6d0770bd82e0b36c5febe77` |
+| `Lib/encodings/iso2022_jp_1.py` | 1061 | `63bacad13a979a5519fcaa4f1e1e07b2c7415005167fac3a689408c7d886fabd` |
+| `Lib/encodings/iso2022_jp_2.py` | 1061 | `5d4248181548b0fc89a9f5ee9cf52ebecb235708ba87d47896ad14130884ef9f` |
+| `Lib/encodings/iso2022_jp_2004.py` | 1073 | `b4d1468bcd608b46f38cb0c6ef115510dcf9aa0f71e590792f407efc6e165164` |
+| `Lib/encodings/iso2022_jp_3.py` | 1061 | `3aceaa5661909de14e2861d864443b8472460ce39b99cce5c6965346d47aa5ac` |
+| `Lib/encodings/iso2022_jp_ext.py` | 1069 | `f4c9ed8f3031995faa224bcb10153d2b6144944477d1f27d1a6cc4a879fac34c` |
+| `Lib/encodings/iso2022_kr.py` | 1053 | `1c86362e17944f0bcf68db02f4995bdeea605867795fff7ab4079073f96705e4` |
+| `Lib/encodings/johab.py` | 1023 | `9586615917afd3d848c1c4328656603b2834af6115f2aec932fccc935e1a60fb` |
 | `Lib/encodings/latin_1.py` | 1264 | `b75503e532a27c636477396c855209ff5f3036536d2a4bede0a576c89382b60c` |
 | `Lib/encodings/punycode.py` | 7643 | `3c89c0d87227daf0cb3eb988a30e3ebbe8c282ea46e8282c2b52d01dbe2155d0` |
 | `Lib/encodings/quopri_codec.py` | 1525 | `502a213c34c05a94ed063ee03f47680bd6efbb35036e06fb4dc809bf398cfa64` |
 | `Lib/encodings/raw_unicode_escape.py` | 1332 | `fa6328486b8f5a5cbd10e377e80adb8cf94acbbe19c38b4e1bf708d831a80a3a` |
 | `Lib/encodings/rot_13.py` | 2448 | `14767f475acdc0bf48e6272280dd15b80efaecafb93c06be21136f83dd1ee7e4` |
+| `Lib/encodings/shift_jis.py` | 1039 | `ad4ac50ebf58294304e412cc0f1b12980988dd6edc414e4110029c0a1abbe966` |
+| `Lib/encodings/shift_jis_2004.py` | 1059 | `d21c5930f21063ea78fea3b0f76dfb8fd92858d2a4a200064a52126a43dd1a99` |
+| `Lib/encodings/shift_jisx0213.py` | 1059 | `2c8d0b93bb36edf31c1236b1b4d1c0008553868bd2fc9137570115b96b834f2e` |
 | `Lib/encodings/undefined.py` | 1301 | `0e1e3e7c1dbc4690b71494099541e73de23c9010a54b6822f3867aec35a74a62` |
 | `Lib/encodings/unicode_escape.py` | 1304 | `507e7ca8f18df639fd823d7cc23ce4028a3550ceefdfa40b3c76f81d1a94531d` |
 | `Lib/encodings/utf_16.py` | 5280 | `08437559c8d255a5ba1449c1c75beaa62b0834fe4259d161ecf8699381e4c8e1` |
@@ -51,5 +78,5 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
 
-`tests/python/test_native_library_ports.py` checks the digests and compares a
-program that uses all of them, compiled, with CPython.
+`tests/python/test_native_library_ports.py` checks the digests and compares
+programs that use all of them, compiled, with CPython.

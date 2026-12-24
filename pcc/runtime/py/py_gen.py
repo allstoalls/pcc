@@ -63,6 +63,7 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_coroutine_run = extern("py_coroutine_run", (c_ptr,), c_ptr)
 py_coroutine_send = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_clear_exception   = extern("py_clear_exception",   (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
@@ -618,9 +619,9 @@ def _gen_finalize_mode(gen, invalidate_weakrefs: int) -> None:
     closed = py_gen_close(gen)
     if ptr_is_null(closed) == 0:
         py_decref(closed)
+    else:
+        py_err_report_unraisable(cstr("Exception ignored while closing generator"), gen)
     # As with __del__, a cleanup error must not replace the caller's error.
-    # Reporting finalizer errors through the unraisable channel remains a
-    # shared diagnostics boundary.
     py_clear_exception()
     if ptr_is_null(saved) == 0:
         # Clearing TLS consumed its original owner. Transfer our saved owner

@@ -395,7 +395,6 @@ class BuiltinTypeAttrLoweringMixin:
         if len(expr.args) != 1:
             raise L1CodegenError(f"len() takes exactly 1 arg, got {len(expr.args)}")
         arg = expr.args[0]
-        weak_dict_kind = self._weak_dict_kind_for_expr(arg)
         # Class-based ``__len__`` fast path.
         target = self._dunder_dispatch_target(arg, "__len__")
         if target is not None:
@@ -427,18 +426,6 @@ class BuiltinTypeAttrLoweringMixin:
                 self.builder.call(self.runtime["py_cpy_decref"], [obj])
                 self._forget_owned_cpy_value(obj)
             return result
-        if weak_dict_kind == "value":
-            return self.builder.call(
-                self.runtime["py_weak_value_dict_len"],
-                [obj],
-                name=self._fresh("weak.value.dict.len"),
-            )
-        if weak_dict_kind == "key":
-            return self.builder.call(
-                self.runtime["py_weak_key_dict_len"],
-                [obj],
-                name=self._fresh("weak.key.dict.len"),
-            )
         aty = arg.ty
         # ``len`` consumes its operand: an owned temporary (a call result, a
         # literal, a concatenation) must be released here or it leaks once per

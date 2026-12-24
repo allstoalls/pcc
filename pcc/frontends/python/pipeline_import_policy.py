@@ -112,9 +112,9 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     the provider through ``sys.modules``.
 
     The live namespace publishes eval and exec, which require the full source
-    parser. A type value is already the runtime's canonical object. The
-    weakref provider adds WeakSet, while direct ref calls use the native
-    weak reference constructor. Preserve module bindings for other uses.
+    parser. A type value is already the runtime's canonical object. Direct
+    ``weakref.ref`` calls use the native weak reference constructor. Preserve
+    module bindings for other uses.
     """
     if provider not in ("builtins", "weakref") or type(source) is not str or provider not in source:
         return False
@@ -352,10 +352,8 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # ``shlex``: intrinsic dispatch owns the narrow split call, while quote,
     # join and imported callable values belong to the existing source provider.
     # Worker command construction needs those values in the native closure.
-    # ``weakref``: builtin dispatch owns ref/proxy and the no-argument weak
-    # dictionaries; ``WeakSet`` is CPython's pure-Python ``_weakrefset``
-    # class compiled from the provider. ``c_gnu_attributes`` keeps one, so a
-    # pcc1 carrying the C frontend needs it in the native closure.
+    # ``weakref``: builtin dispatch owns the call ``weakref.ref(...)``; every
+    # value of the module, ``ref`` included, is CPython's own weakref.py's.
     # ``shutil``: builtin dispatch owns rmtree and which, while the copy
     # family (copyfileobj, copy2, copytree) and move are the provider's.
     # Without it ``pcc.package`` install and uv.lock sync each lost whole
@@ -415,9 +413,9 @@ def owned_base(module_name: str, name: str) -> bool:
     return owned_base_module(module_name)
 
 
-_WEAKREF_DISPATCH_OWNED = frozenset(
-    {"ref", "proxy", "WeakValueDictionary", "WeakKeyDictionary"}
-)
+# ``weakref.ref(...)`` called through the module. As a value, ``ref`` is the
+# class ReferenceType, which the provider binds; both make the same objects.
+_WEAKREF_DISPATCH_OWNED = frozenset({"ref"})
 
 _SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
 
@@ -429,8 +427,7 @@ THREADING_DISPATCH_OWNED = frozenset(
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
     """Whether builtin dispatch lowers ``module.attribute(...)`` although the
-    module also has a compiled provider binding. The weakref runtime owns
-    true weak references; its provider holds only WeakSet.
+    module also has a compiled provider binding.
     shutil's runtime owns rmtree and which: the provider's own definitions
     of them only route a first-class use back to that dispatch, so a call
     reaching them would recurse."""
@@ -443,14 +440,10 @@ def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
 
 def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
     """Whether ``from module import attribute`` binds builtin dispatch's
-    value although the module has a compiled provider. The weakref provider
-    holds only WeakSet: ``from weakref import ref`` must name the runtime's
-    true weak reference, exactly as ``weakref.ref(...)`` does."""
+    value although the module has a compiled provider."""
     if module_name == "string":
         return attribute in _STRING_CONSTANTS
-    if module_name == "threading":
-        return attribute in THREADING_DISPATCH_OWNED
-    return module_name == "weakref" and attribute in _WEAKREF_DISPATCH_OWNED
+    return module_name == "threading" and attribute in THREADING_DISPATCH_OWNED
 
 
 # A shallow explicit multi-file compile normally admits every directly
@@ -531,7 +524,6 @@ NATIVE_IMPORT_FROMS = {
             "get_referrers",
         }
     ),
-    "weakref": frozenset({"ref"}),
     "threading": THREADING_DISPATCH_OWNED,
     "pcc.virtual_thread": frozenset(
         {
