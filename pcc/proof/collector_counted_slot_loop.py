@@ -333,17 +333,17 @@ def row_same(
             ))
 
 
-class Given[a: Heap, m: Memory, v: Nat, items: List[Nat], waiting: List[Nat], live: Fn[Nat, Bool], out: Out[Word]](Data):
-    """``out`` is a normal end, and the memory is that of the model after every slot."""
+class Given[a: Heap, m: Memory, v: Nat, items: List[Nat], waiting: List[Nat], live: Fn[Nat, Bool], out: Fn[Nat, Out[Word]]](Data):
+    """``out`` is a normal end for any spare fuel, and the memory is that of the model after every slot."""
 
 
 @dataclass(frozen=True)
-class Gives[a: Heap, m: Memory, v: Nat, items: List[Nat], waiting: List[Nat], live: Fn[Nat, Bool], out: Out[Word]](
+class Gives[a: Heap, m: Memory, v: Nat, items: List[Nat], waiting: List[Nat], live: Fn[Nat, Bool], out: Fn[Nat, Out[Word]]](
     Given[a, m, v, items, waiting, live, out]
 ):
     after: Memory
     first: Word
-    ended: Eq[out, Done(after, first)]
+    ended: Pi[Nat, lambda spare: Eq[out(spare), Done(after, first)]]
     chain: Chain[after, first, all_waiting(a, v, items, waiting)]
     counts: Counts(all_dropped(a, v, items), after, all_waiting(a, v, items, waiting))
     quiet: Quiet(live, m, after)
@@ -420,28 +420,28 @@ def naming_slot(
 
 
 def slots_give(
-    a: Heap, m: Memory, v: Nat, at: Nat, n: Nat, items: List[Nat], waiting: List[Nat], live: Fn[Nat, Bool], head: Word, stop: Nat, spare: Nat,
+    a: Heap, m: Memory, v: Nat, at: Nat, n: Nat, items: List[Nat], waiting: List[Nat], live: Fn[Nat, Bool], head: Word, stop: Nat,
     w: World, h: Host, empty: Nat, pools: Nat, good: Sound[a], bare: Bare(a), line: Line[a, Cons(v, waiting)], row: Row[m, v, at, n, items],
     slots: Kids[a.edges, v, items], chain: Chain[m, head, waiting], counts: Counts(a, m, waiting), lives: Lives(a, live),
     high: Eq[32 <= at, True], where: Eq[stop, at + n * 8],
 ) -> Given[
-    a, m, v, items, waiting, live, end_slot(spare + suc(n), w, h, m, empty, pools, Address(At(v, stop)), Address(At(v, at)), head)
+    a, m, v, items, waiting, live, lambda spare: end_slot(spare + suc(n), w, h, m, empty, pools, Address(At(v, stop)), Address(At(v, at)), head)
 ]:
     """The compiled loop goes through the slots as the model does."""
     match n, items, row:
         case (0, Nil(), NoSlots()):
             return Gives(
-                m, head, step(left(m, v, at, stop, False, at_end(at, stop, where)), Refl()), chain, counts, lambda b: lambda o: lambda _: Refl()
+                m, head, lambda spare: step(left(m, v, at, stop, False, at_end(at, stop, where)), Refl()), chain, counts, lambda b: lambda o: lambda _: Refl()
             )
         case (_, _, Marked(number, word, mark, more)):
             match slots_give(
-                a, m, v, at + 8, n - 1, items, waiting, live, head, stop, spare, w, h, empty, pools, good, bare, line, more, slots, chain, counts,
+                a, m, v, at + 8, n - 1, items, waiting, live, head, stop, w, h, empty, pools, good, bare, line, more, slots, chain, counts,
                 lives, eight_more(at, high), next_place(at, n - 1, stop, where),
             ):
                 case Gives(after, first, ended, chain2, counts2, quiet):
-                    return Gives(after, first, constant_slot(
+                    return Gives(after, first, lambda spare: constant_slot(
                         spare + n, w, h, m, empty, pools, v, at, stop, head, number, Done(after, first), word, mark,
-                        not_yet(at, n - 1, stop, where), ended
+                        not_yet(at, n - 1, stop, where), ended(spare)
                     ), chain2, counts2, quiet)
         case (_, Cons(c, rest), Holding(word, more)):
             match slots, line:
@@ -453,7 +453,7 @@ def slots_give(
                     ):
                         case SlotDone(middle, second, done, chain1, counts1, quiet1):
                             match slots_give(
-                                dropped(a, v, c), middle, v, at + 8, n - 1, rest, waits(a, c, waiting), live, second, stop, spare, w, h, empty, pools,
+                                dropped(a, v, c), middle, v, at + 8, n - 1, rest, waits(a, c, waiting), live, second, stop, w, h, empty, pools,
                                 run_good(a, dropped(a, v, c), drop_run(a.counts(c) == 1, a, v, c, good, edge), good),
                                 drop_bare(a.counts(c) == 1, a, v, c, bare),
                                 queue_line(a.counts(c) == 1, a, v, c, waiting, good, edge, bare, line, lambda yes: nat_eq_true(a.counts(c), 1, yes)),
@@ -463,7 +463,7 @@ def slots_give(
                                 next_place(at, n - 1, stop, where),
                             ):
                                 case Gives(after, first, ended, chain2, counts2, quiet2):
-                                    return Gives(after, first, naming_slot(
+                                    return Gives(after, first, lambda spare: naming_slot(
                                         spare + n, w, h, m, empty, pools, v, at, stop, head, c, middle, second, Done(after, first), word,
-                                        not_yet(at, n - 1, stop, where), done, ended
+                                        not_yet(at, n - 1, stop, where), done, ended(spare)
                                     ), chain2, counts2, quiet_twice(live, m, middle, after, quiet1, quiet2))
