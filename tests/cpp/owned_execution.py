@@ -136,7 +136,7 @@ def compile_host_cpp(
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
     from pcc.frontends.c.passes.context import PassContext
     from pcc.frontends.cpp import CppParser
-    from tests.cpp.static_runtime import runtime_objects
+    from tests.cpp.static_runtime import memory_objects, runtime_objects
 
     if not units:
         raise ValueError("C++ project has no translation units")
@@ -172,7 +172,7 @@ def compile_host_cpp(
         object_bytes.append(emit_relocatable(assemble_file(assembly)))
     objects = [parse_relocatable(data) for data in object_bytes]
     support = runtime_objects(TARGET, ir_texts)
-    objects.extend(parse_relocatable(data) for data in support)
+    objects.extend(parse_relocatable(data) for data in (*support, *memory_objects(TARGET, ir_texts)))
     # This start routine replaces the platform's, which calls the initializers before main.
     initializers = any(section.name.startswith(".init_array") for item in objects for section in item.sections)
     # Linux starts with 16-byte aligned rsp; retain SysV call alignment. The

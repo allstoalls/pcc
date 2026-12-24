@@ -104,6 +104,16 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
             return None
         destination = destination.referent
     dtype = unqualified(destination)
+    if initializer.designators is not None:
+        from pcc.frontends.cpp.designated_initializers import ordered
+        if not is_class_type(dtype) or not user_conversions:
+            return None
+        try:
+            initializer = ordered(initializer, dtype)
+        except CppDiagnostic as error:
+            if error.code != "cpp.invalid-designator":
+                raise
+            return None
     clauses = initializer.clauses
     element = list_element(dtype)
     if element is not None:
@@ -193,6 +203,8 @@ def compare(source, first, second, types):
     b = rank(source.initializer, second, types, excluded=source.excluded)
     if a != b:
         return -1 if a < b else 1
+    if source.initializer.designators is not None:
+        return 0
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
     if first_ref and second_ref and unqualified(first.referent) == unqualified(second.referent):
         return 0 if first.rvalue == second.rvalue else -1 if first.rvalue else 1
@@ -254,8 +266,10 @@ def initialized(parser, initializer, dtype, coord):
     from pcc.frontends.cpp.constants import converted_fact
     from pcc.frontends.cpp.initializers import _lower_scalar
     from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.designated_initializers import ordered
     dtype = unqualified(dtype)
     element = list_element(dtype)
+    initializer = ordered(initializer, dtype)
     clauses = initializer.clauses
     if element is not None and not _copies(clauses, dtype):
         return value(_backed(parser, dtype, element, clauses, coord), dtype, coord)

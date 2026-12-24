@@ -182,7 +182,6 @@ INVALID = (
 )
 GAPS = (
     ('struct B{int x;};struct D:B{};int f(B b){return b.x;}int run(){D d;d.x=4;return f(d);}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{~E(){}};int f(E){return 1;}int run(){return f(E{});}', 'cpp.unsupported.class-initialization'),
     ('union E{};int f(E){return 1;}int run(){E e;return f(e);}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);struct E{};int f(E){return 5;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);int run(){return 1;}', 'cpp.unsupported.class-value-abi'),

@@ -97,11 +97,6 @@ def test_a_result_call_is_an_ordinary_call_beside_live_objects():
         plan.emit_into(CppParser(target_triple='x86_64-unknown-linux-gnu'),destination,None)
 
 
-def test_implicit_member_constructor_still_has_its_own_gate():
-    with pytest.raises(CppDiagnostic, match='constructor-subobjects'):
-        parsed('struct Inner{int n=1;};struct H{Inner value;H(const H&);};')
-
-
 def test_call_preserves_qualified_source_type_separately_from_physical_storage():
     from pcc.frontends.cpp.class_result_calls import selected_call
     from pcc.frontends.cpp.types import ConstType

@@ -64,8 +64,6 @@ NEGATIVE_CASES = (
     ("int f(){int x=1;int *p=&x;return p==1;}", "cpp.invalid-operands"),
     ("int f(){int x=1;long y=2;return &x==&y;}", "cpp.invalid-operands"),
     # Exact p+1 and p<p originals are positive in the additive/order modules.
-    ("int f(){volatile int x=1;return x;}", "cpp.unsupported.volatile"),
-    ("int f(int *volatile p);", "cpp.unsupported.volatile"),
     # The allocating `new int` original moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.
     ("int f(int *);int f(const int *);int g(){return f(nullptr);}", "cpp.ambiguous-overload"),
     ("int f(int *);int f(void *);int g(){return f(0);}", "cpp.ambiguous-overload"),

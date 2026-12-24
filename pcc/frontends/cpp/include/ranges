@@ -1,0 +1,14 @@
+// C++20 [ranges.syn] as far as __pcc_ranges.h has it: the access functions,
+// the types of a range, borrowed ranges, dangling and subrange.
+#ifndef _PCC_CXX_RANGES
+#define _PCC_CXX_RANGES
+
+#pragma GCC system_header
+
+#if __cplusplus >= 202002L
+#include <__pcc_ranges.h>
+#include <compare>
+#include <initializer_list>
+#include <iterator>
+#endif
+#endif

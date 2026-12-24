@@ -55,6 +55,19 @@ def class_expression(parser, owner, coord):
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member.value + "'",
                             member.coord)
     from pcc.frontends.cpp.members import call_static_member, is_static_group
+    if group.kind == "type" and is_enum_type(group.dtype) and _scope_separator(parser.cursor) is not None:
+        # [basic.lookup.qual]/1: an enumeration qualifies its enumerators.
+        if declaring is owner:
+            parser.scope.check_member_access(group, member.coord)
+        else:
+            require_member_access(parser.scope, group, owner, None, member.coord)
+        member = parser._identifier()
+        named = unqualified(group.dtype).scope.lookup_qualified(member.value, member.coord)
+        if named is None or named.kind != "enumerator":
+            raise CppDiagnostic("cpp.no-member", "the enumeration has no enumerator '" + member.value + "'", member.coord)
+        result = parser._enum_constant_expression(named.dtype, named.enum_value, member.coord)
+        result.decltype_entity = named.dtype
+        return result
     if group.kind == "enumerator":
         if declaring is owner:
             parser.scope.check_member_access(group, member.coord)
@@ -85,30 +98,28 @@ def class_expression(parser, owner, coord):
         result = named_data_member(parser, group, owner, member.coord)
         result.qualified_member = group
         return result
-    if declaring is not owner:
-        raise CppDiagnostic("cpp.unsupported.class-templates",
-                            "inherited template-id value members require a separate static/object owner", member.coord)
     from pcc.frontends.cpp.member_template_calls import call as call_template, has_templates
     if group.kind == "function" and has_templates(group) and ordinary_class_result_context(parser):
         explicit = parser._explicit_template_arguments(allow_class_types=True) if parser._peek().value == "<" else None
         parser._expect("(")
         return call_template(parser, group, None, parser._call_arguments(), member.coord, explicit=explicit,
-                             named=True, virtual_dispatch=False)
+                             named=True, virtual_dispatch=False, naming=owner)
     if group.kind == "function" and not is_static_group(group) and parser._peek().value == "(":
         from pcc.frontends.cpp.members import call_named_member
         if ordinary_class_result_context(parser):
             parser._expect("(")
-            return call_named_member(parser, group, parser._call_arguments(), member.coord, virtual_dispatch=False)
+            return call_named_member(parser, group, parser._call_arguments(), member.coord,
+                                     virtual_dispatch=False, naming=owner)
         parser._implicit_object(owner, member.coord)
     if (group.kind == "function" and is_static_group(group) and parser._peek().value != "("
             and ordinary_class_result_context(parser)):
         from pcc.frontends.cpp.function_pointers import designator
-        return designator(parser, group, member.coord)
+        return designator(parser, group, member.coord, owner)
     if group.kind != "function" or not is_static_group(group) or parser._peek().value != "(":
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "only static member calls through a class template-id are implemented", member.coord)
     parser._expect("(")
-    return call_static_member(parser, group, parser._call_arguments(), member.coord)
+    return call_static_member(parser, group, parser._call_arguments(), member.coord, naming=owner)
 
 
 class TemplateMemberTypePattern:

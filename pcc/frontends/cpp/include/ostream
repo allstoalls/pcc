@@ -1,92 +1,298 @@
-// C++17 [ostream], [ostream.inserters.arithmetic], [ostream.unformatted].
-// Narrow output with the initial decimal format and stream buffer dispatch.
-// Floating values have the default format, six significant digits as with %g,
-// and pointers the one of %p. The C library formats both, with the decimal
-// point of its current locale. No manipulators, locale changes or exception
-// masks, and no binary128 long double.
+// C++17 [output.streams]. The C library formats floating-point numbers, with the
+// decimal point of its current locale. There is no binary128 long double.
 #ifndef _PCC_CXX_OSTREAM
 #define _PCC_CXX_OSTREAM
-#include <cstddef>
-#include <streambuf>
-// <cstdio> needs the target's va_list, which some targets do not have yet.
-extern "C" int snprintf(char *, size_t, const char *, ...);
-namespace std {
-template<class CharT, class Traits>
-class basic_ostream {
-    using __buffer = basic_streambuf<CharT, Traits>;
-    __buffer *__buf;
-    bool __bad;
 
-    basic_ostream &__decimal(unsigned long long __value, bool __negative) {
-        char __digits[21];
-        int __i = 21;
-        do {
-            __digits[--__i] = static_cast<char>('0' + __value % 10);
-            __value /= 10;
-        } while (__value);
-        if (__negative) __digits[--__i] = '-';
-        return write(__digits + __i, 21 - __i);
-    }
-    basic_ostream &__signed_decimal(long long __value) {
-        unsigned long long __magnitude = static_cast<unsigned long long>(__value);
-        if (__value < 0) __magnitude = 0ULL - __magnitude;
-        return __decimal(__magnitude, __value < 0);
-    }
- public:
-    using char_type = CharT;
-    using traits_type = Traits;
-    explicit basic_ostream(__buffer *__sb) : __buf(__sb), __bad(__sb == nullptr) {}
-    basic_ostream(const basic_ostream &) = delete;
-    basic_ostream &operator=(const basic_ostream &) = delete;
-    __buffer *rdbuf() const { return __buf; }
-    bool good() const { return !__bad; }
-    bool bad() const { return __bad; }
-    bool fail() const { return __bad; }
-    basic_ostream &put(CharT __c) {
-        if (!__bad && __buf->sputc(__c) == -1) __bad = true;
+#pragma GCC system_header
+
+#include <__pcc_number_text.h>
+#include <ios>
+#include <streambuf>
+#include <string>
+
+namespace std {
+enum __pcc_without_init { __pcc_no_init };
+
+template<class CharT, class Traits>
+class basic_ostream : virtual public basic_ios<CharT, Traits> {
+    typedef basic_ios<CharT, Traits> __ios_type;
+
+public:
+    typedef CharT char_type;
+    typedef Traits traits_type;
+    typedef typename Traits::int_type int_type;
+    typedef typename Traits::pos_type pos_type;
+    typedef typename Traits::off_type off_type;
+
+    explicit basic_ostream(basic_streambuf<CharT, Traits> *__sb) { this->init(__sb); }
+    explicit basic_ostream(__pcc_without_init) {}
+    virtual ~basic_ostream() {}
+
+    class sentry {
+        basic_ostream &__stream;
+        bool __ready;
+
+    public:
+        explicit sentry(basic_ostream &__s) : __stream(__s), __ready(false) {
+            if (__s.good() && __s.tie() != nullptr) __s.tie()->flush();
+            __ready = __s.good();
+        }
+        ~sentry() {
+            if ((__stream.flags() & ios_base::unitbuf) == 0 || !__stream.good()) return;
+            try {
+                if (__stream.rdbuf()->pubsync() == -1) __stream.setstate(ios_base::badbit);
+            }
+            catch (...) {}
+        }
+        explicit operator bool() const { return __ready; }
+        sentry(const sentry &) = delete;
+        sentry &operator=(const sentry &) = delete;
+    };
+
+    basic_ostream &operator<<(basic_ostream &(*__f)(basic_ostream &)) { return __f(*this); }
+    basic_ostream &operator<<(__ios_type &(*__f)(__ios_type &)) {
+        __f(*this);
         return *this;
     }
-    basic_ostream &write(const CharT *__s, streamsize __n) {
-        if (!__bad && __buf->sputn(__s, __n) != __n) __bad = true;
+    basic_ostream &operator<<(ios_base &(*__f)(ios_base &)) {
+        __f(*this);
         return *this;
     }
-    basic_ostream &operator<<(bool __v) { return __signed_decimal(__v); }
-    basic_ostream &operator<<(short __v) { return __signed_decimal(__v); }
-    basic_ostream &operator<<(unsigned short __v) { return __decimal(__v, false); }
+    basic_ostream &operator<<(bool __v) {
+        if ((this->flags() & ios_base::boolalpha) == 0) return __signed_number(__v, __v);
+        bool __done = true;
+        const sentry __s(*this);
+        // [facet.num.put.virtuals]/6: the name is not padded, and width() stays.
+        if (__s) try { __done = __copy(__v ? "true" : "false", __v ? 4 : 5); } _PCC_STREAM_CATCH(*this)
+        if (!__done) this->setstate(ios_base::badbit);
+        return *this;
+    }
+    basic_ostream &operator<<(short __v) { return __signed_number(__v, static_cast<unsigned short>(__v)); }
+    basic_ostream &operator<<(unsigned short __v) { return __number(__v, 0); }
+    basic_ostream &operator<<(int __v) { return __signed_number(__v, static_cast<unsigned>(__v)); }
+    basic_ostream &operator<<(unsigned __v) { return __number(__v, 0); }
+    basic_ostream &operator<<(long __v) { return __signed_number(__v, static_cast<unsigned long>(__v)); }
+    basic_ostream &operator<<(unsigned long __v) { return __number(__v, 0); }
+    basic_ostream &operator<<(long long __v) { return __signed_number(__v, static_cast<unsigned long long>(__v)); }
+    basic_ostream &operator<<(unsigned long long __v) { return __number(__v, 0); }
     basic_ostream &operator<<(float __v) { return *this << static_cast<double>(__v); }
     basic_ostream &operator<<(double __v) {
-        char __text[32];
-        return write(__text, ::snprintf(__text, sizeof(__text), "%.6g", __v));
+        __pcc_number_text __t;
+        __t.__floating(__v, "", this->precision(), this->flags());
+        return __insert(__t.__text, __t.__size, __t.__prefix);
     }
 #if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
     basic_ostream &operator<<(long double __v) {
-        char __text[32];
-        return write(__text, ::snprintf(__text, sizeof(__text), "%.6Lg", __v));
+        __pcc_number_text __t;
+        __t.__floating(__v, "L", this->precision(), this->flags());
+        return __insert(__t.__text, __t.__size, __t.__prefix);
     }
 #endif
     basic_ostream &operator<<(const void *__v) {
-        char __text[32];
-        return write(__text, ::snprintf(__text, sizeof(__text), "%p", __v));
+        __pcc_number_text __t;
+        const unsigned long long __address = reinterpret_cast<__UINTPTR_TYPE__>(__v);
+        __t.__integer(__address, 0, ios_base::hex | ios_base::showbase);
+        return __insert(__t.__text, __t.__size, __t.__prefix);
     }
-    basic_ostream &operator<<(int __v) { return __signed_decimal(__v); }
-    basic_ostream &operator<<(long __v) { return __signed_decimal(__v); }
-    basic_ostream &operator<<(long long __v) { return __signed_decimal(__v); }
-    basic_ostream &operator<<(unsigned __v) { return __decimal(__v, false); }
-    basic_ostream &operator<<(unsigned long __v) { return __decimal(__v, false); }
-    basic_ostream &operator<<(unsigned long long __v) { return __decimal(__v, false); }
+    basic_ostream &operator<<(nullptr_t) { return __insert("nullptr", 7); }
+    basic_ostream &operator<<(basic_streambuf<CharT, Traits> *__from) {
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this);
+        if (__s) {
+            if (__from == nullptr) __new = ios_base::badbit;
+            else try {
+                size_t __count = 0;
+                for (int_type __c = __from->sgetc(); !Traits::eq_int_type(__c, Traits::eof()); __c = __from->snextc()) {
+                    if (Traits::eq_int_type(this->rdbuf()->sputc(Traits::to_char_type(__c)), Traits::eof())) break;
+                    ++__count;
+                }
+                if (__count == 0) __new = ios_base::failbit;
+            } _PCC_STREAM_CATCH(*this)
+        }
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+
+    // [ostream.unformatted]
+    basic_ostream &put(CharT __c) {
+        bool __done = true;
+        const sentry __s(*this);
+        if (__s) try {
+            __done = !Traits::eq_int_type(this->rdbuf()->sputc(__c), Traits::eof());
+        } _PCC_STREAM_CATCH(*this)
+        if (!__done) this->setstate(ios_base::badbit);
+        return *this;
+    }
+    basic_ostream &write(const CharT *__text, streamsize __n) {
+        bool __done = true;
+        const sentry __s(*this);
+        if (__s) try {
+            __done = this->rdbuf()->sputn(__text, __n) == __n;
+        } _PCC_STREAM_CATCH(*this)
+        if (!__done) this->setstate(ios_base::badbit);
+        return *this;
+    }
+    basic_ostream &flush() {
+        if (this->rdbuf() == nullptr) return *this;
+        bool __done = true;
+        const sentry __s(*this);
+        if (__s) try {
+            __done = this->rdbuf()->pubsync() != -1;
+        } _PCC_STREAM_CATCH(*this)
+        if (!__done) this->setstate(ios_base::badbit);
+        return *this;
+    }
+    pos_type tellp() {
+        return this->fail() ? pos_type(off_type(-1)) : this->rdbuf()->pubseekoff(0, ios_base::cur, ios_base::out);
+    }
+    basic_ostream &seekp(pos_type __to) {
+        if (!this->fail() && off_type(this->rdbuf()->pubseekpos(__to, ios_base::out)) == off_type(-1))
+            this->setstate(ios_base::failbit);
+        return *this;
+    }
+    basic_ostream &seekp(off_type __off, ios_base::seekdir __way) {
+        if (!this->fail() && off_type(this->rdbuf()->pubseekoff(__off, __way, ios_base::out)) == off_type(-1))
+            this->setstate(ios_base::failbit);
+        return *this;
+    }
+
+    // [ostream.formatted.reqmts]: text of this or of the narrow character type, padded to width(). The padding
+    // of ios_base::internal goes after `__prefix` characters.
+    template<class C> basic_ostream &__insert(const C *__text, streamsize __n, streamsize __prefix = 0) {
+        bool __done = true;
+        const sentry __s(*this);
+        if (__s) try {
+            const ios_base::fmtflags __adjust = this->flags() & ios_base::adjustfield;
+            const streamsize __before = __adjust == ios_base::left ? __n
+                : __adjust == ios_base::internal ? __prefix : 0;
+            streamsize __pad = this->width() - __n;
+            this->width(0);
+            __done = __copy(__text, __before);
+            const CharT __fill = this->fill();
+            for (; __done && __pad > 0; --__pad)
+                __done = !Traits::eq_int_type(this->rdbuf()->sputc(__fill), Traits::eof());
+            __done = __done && __copy(__text + __before, __n - __before);
+        } _PCC_STREAM_CATCH(*this)
+        if (!__done) this->setstate(ios_base::badbit);
+        return *this;
+    }
+
+protected:
+    basic_ostream(const basic_ostream &) = delete;
+    basic_ostream &operator=(const basic_ostream &) = delete;
+    basic_ostream(basic_ostream &&__other) { this->move(__other); }
+    basic_ostream &operator=(basic_ostream &&__other) {
+        swap(__other);
+        return *this;
+    }
+    void swap(basic_ostream &__other) { __ios_type::swap(__other); }
+
+private:
+    template<class C> bool __copy(const C *__text, streamsize __n) {
+        if constexpr (is_same<C, CharT>::value) {
+            return __n == 0 || this->rdbuf()->sputn(__text, __n) == __n;
+        } else {
+            for (streamsize __i = 0; __i < __n; ++__i)
+                if (Traits::eq_int_type(this->rdbuf()->sputc(this->widen(__text[__i])), Traits::eof())) return false;
+            return true;
+        }
+    }
+    basic_ostream &__number(unsigned long long __v, char __sign) {
+        __pcc_number_text __t;
+        __t.__integer(__v, __sign, this->flags());
+        return __insert(__t.__text, __t.__size, __t.__prefix);
+    }
+    // `__bits` is the value of the unsigned type, which the octal and hexadecimal forms show.
+    basic_ostream &__signed_number(long long __v, unsigned long long __bits) {
+        const ios_base::fmtflags __base = this->flags() & ios_base::basefield;
+        if (__base == ios_base::oct || __base == ios_base::hex) return __number(__bits, 0);
+        if (__v < 0) return __number(0ULL - static_cast<unsigned long long>(__v), '-');
+        return __number(__v, (this->flags() & ios_base::showpos) != 0 ? '+' : 0);
+    }
 };
 
-inline ostream &operator<<(ostream &__out, char __c) { return __out.put(__c); }
-inline ostream &operator<<(ostream &__out, signed char __c) {
-    return __out.put(static_cast<char>(__c));
+// [ostream.inserters.character]
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, CharT __c) {
+    return __out.__insert(&__c, 1);
 }
-inline ostream &operator<<(ostream &__out, unsigned char __c) {
-    return __out.put(static_cast<char>(__c));
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, char __c) {
+    return __out.__insert(&__c, 1);
 }
-inline ostream &operator<<(ostream &__out, const char *__text) {
-    streamsize __size = 0;
-    while (__text[__size]) ++__size;
-    return __out.write(__text, __size);
+template<class Traits>
+inline basic_ostream<char, Traits> &operator<<(basic_ostream<char, Traits> &__out, char __c) {
+    return __out.__insert(&__c, 1);
+}
+template<class Traits>
+inline basic_ostream<char, Traits> &operator<<(basic_ostream<char, Traits> &__out, signed char __c) {
+    return __out << static_cast<char>(__c);
+}
+template<class Traits>
+inline basic_ostream<char, Traits> &operator<<(basic_ostream<char, Traits> &__out, unsigned char __c) {
+    return __out << static_cast<char>(__c);
+}
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, const CharT *__text) {
+    return __out.__insert(__text, Traits::length(__text));
+}
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, const char *__text) {
+    return __out.__insert(__text, char_traits<char>::length(__text));
+}
+template<class Traits>
+inline basic_ostream<char, Traits> &operator<<(basic_ostream<char, Traits> &__out, const char *__text) {
+    return __out.__insert(__text, Traits::length(__text));
+}
+template<class Traits>
+inline basic_ostream<char, Traits> &operator<<(basic_ostream<char, Traits> &__out, const signed char *__text) {
+    return __out << reinterpret_cast<const char *>(__text);
+}
+template<class Traits>
+inline basic_ostream<char, Traits> &operator<<(basic_ostream<char, Traits> &__out, const unsigned char *__text) {
+    return __out << reinterpret_cast<const char *>(__text);
+}
+#if __cplusplus >= 202002L
+#define _PCC_NO_INSERTER(stream, character) \
+template<class Traits> basic_ostream<stream, Traits> &operator<<(basic_ostream<stream, Traits> &, character) = delete; \
+template<class Traits> basic_ostream<stream, Traits> &operator<<(basic_ostream<stream, Traits> &, const character *) = delete;
+_PCC_NO_INSERTER(char, wchar_t)
+_PCC_NO_INSERTER(char, char16_t)
+_PCC_NO_INSERTER(char, char32_t)
+_PCC_NO_INSERTER(wchar_t, char16_t)
+_PCC_NO_INSERTER(wchar_t, char32_t)
+#undef _PCC_NO_INSERTER
+#endif
+
+// [string.io], [string.view.io]
+template<class CharT, class Traits, class Allocator>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out,
+                                                const basic_string<CharT, Traits, Allocator> &__text) {
+    return __out.__insert(__text.data(), __text.size());
+}
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out,
+                                                basic_string_view<CharT, Traits> __text) {
+    return __out.__insert(__text.data(), __text.size());
+}
+
+// [ostream.manip]
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &endl(basic_ostream<CharT, Traits> &__out) {
+    return __out.put(__out.widen('\n')).flush();
+}
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &ends(basic_ostream<CharT, Traits> &__out) { return __out.put(CharT()); }
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &flush(basic_ostream<CharT, Traits> &__out) { return __out.flush(); }
+
+// [ostream.rvalue]
+template<class Stream, class T,
+         enable_if_t<!is_lvalue_reference<Stream>::value && is_base_of<ios_base, Stream>::value, int> = 0,
+         class = decltype(declval<Stream &>() << declval<const T &>())>
+inline Stream &&operator<<(Stream &&__out, const T &__value) {
+    __out << __value;
+    return std::move(__out);
 }
 }
 #endif

@@ -153,18 +153,12 @@ INVALID = (
 )
 GAPS = (
     ('#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}', 'cpp.unsupported.dynamic-initialization'),
-    ('#include <mutex>\nint f(){static std::mutex m;m.lock();return 0;}', 'cpp.unsupported.static-initialization-analysis'),
     ('#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g(m);return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::mutex m;std::lock_guard g(m);return 0;}', 'cpp.unsupported.class-templates'),
     ('#include <mutex>\nint f(){std::mutex m;m.lock();std::lock_guard<std::mutex> g(m,std::adopt_lock);return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::recursive_mutex m;m.lock();return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::once_flag o;return 0;}', 'cpp.undeclared'),
     ('#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_lock<std::shared_mutex> g(m);return 0;}', 'cpp.undeclared'),
-    ('#include <vector>\nint f(){std::vector<bool> v;return 0;}', 'cpp.static-assertion-failed'),
-    ('#include <vector>\nstruct D{~D(){}};int f(){std::vector<D> v;return 0;}', 'cpp.static-assertion-failed'),
-    ('#include <vector>\nint f(){std::vector<int> v;v.emplace_back(1);return v[0];}', 'cpp.no-member'),
-    ('#include <vector>\nint f(){std::vector<int> v(3);v.insert(v.begin(),1);return v[0];}', 'cpp.no-member'),
-    ('#include <vector>\nint f(){std::vector<int> v(3);return v.at(1);}', 'cpp.no-member'),
 )
 
 

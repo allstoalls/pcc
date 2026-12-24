@@ -77,9 +77,8 @@ def make_candidate(parser, origin, bindings):
 
 
 def request_selected(parser, candidate, coord):
-    """Only winning, accessible, potentially evaluated calls become ODR uses."""
+    """Only winning, potentially evaluated calls become ODR uses. The caller checks access."""
     from pcc.backend.definition_linkage import supports_external_odr_function_definitions
-    parser.scope.check_member_access(candidate, coord)
     if candidate.deleted_template:
         raise CppDiagnostic('cpp.deleted-function', 'selected member template is deleted', coord)
     if parser.unevaluated_depth:
@@ -104,7 +103,8 @@ def instantiate_body(parser, instance, request_coord):
         from pcc.frontends.cpp.retained_member_templates import instantiate_body as instantiate_retained
         return instantiate_retained(parser, instance, request_coord)
     if origin.pattern is None:
-        raise CppDiagnostic('cpp.template-definition', 'selected member template has no available definition', request_coord)
+        from pcc.frontends.cpp.retained_templates import external_declaration
+        return external_declaration(parser, instance, request_coord)
     fields = ('return_type', 'instantiating_template', 'template_function', 'member_function',
               'this_symbol', 'current_function', 'scope', 'lifetimes')
     saved = {key: getattr(parser, key) for key in fields}

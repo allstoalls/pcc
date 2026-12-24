@@ -119,7 +119,7 @@ INVALID = (
     ('struct R{int x;R()=delete;};struct Q{R r;};int main(){Q q;return 0;}', 'cpp.deleted-default-constructor'),
     ('struct R{int x;R()=delete;};struct Q{R r;Q(){}};int main(){Q q;return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{int x;R()=delete;};int main(){R*p=new R();return 0;}', 'cpp.use-of-deleted-function'),
-    ('struct R{int x;R()=delete;};int main(){static R r;return 0;}', 'cpp.unsupported.static-initialization-analysis'),
+    ('struct R{int x;R()=delete;};int main(){static R r;return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{int x;R()=delete;};R r;int main(){return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{int x;R(int a=0)=delete;};struct Q{R r;};int main(){Q q;return 0;}', 'cpp.deleted-default-constructor'),
     ('struct R{R&operator=(R&&)=delete;int x;};int main(){R a;a.x=1;R b=a;return b.x-1;}', 'cpp.use-of-deleted-function'),
@@ -145,7 +145,7 @@ INVALID = (
     ('struct R{~R()=delete;int x;};int main(){R*p=0;delete p;return 0;}', 'cpp.invalid-destructor'),
     ('struct R{~R()=delete;int x;};struct Q{R r;};int main(){Q q;return 0;}', 'cpp.invalid-destructor'),
     ('struct R{~R()=delete;int x;};struct Q{R r;~Q(){}};int main(){return 0;}', 'cpp.invalid-destructor'),
-    ('struct R{~R()=delete;int x;};int main(){static R r;return 0;}', 'cpp.unsupported.static-initialization-analysis'),
+    ('struct R{~R()=delete;int x;};int main(){static R r;return 0;}', 'cpp.invalid-destructor'),
     ('struct R{~R()=delete;int x;};R r;int main(){return 0;}', 'cpp.invalid-destructor'),
     ('struct R{~R();int x;};R::~R()=delete;int main(){return 0;}', 'cpp.deleted-definition-not-first'),
     ('struct R{~R()=delete;~R();};int main(){return 0;}', 'cpp.redeclaration'),
@@ -173,7 +173,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S{static void*operator new(unsigned long)=delete;};int main(){return 0;}', 'cpp.unsupported.class-allocation-functions'),
-    ('int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;};int main(){R a[3];return g_-3;}', 'cpp.unsupported.class-array-lifetime'),
     ('int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;};int f(int k){R a;while(k--){R b;if(k==2)goto out;}return 5;out:return g_;}int main(){return f(4)-1+g_;}', 'cpp.unsupported.goto-lifetime'),
     ('struct S{operator int()=delete;};int main(){S a;return 0;}', 'cpp.unsupported.classes'),
     ('struct S{virtual void f()=delete;};int main(){return 0;}', 'cpp.unsupported.virtual-functions'),

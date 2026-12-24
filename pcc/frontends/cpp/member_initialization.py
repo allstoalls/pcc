@@ -8,7 +8,7 @@ arrays remain gaps.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
+from pcc.frontends.cpp.classes import element_class, is_class_type, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, PointerType, array_type, unqualified
 
@@ -33,15 +33,13 @@ def requires_destruction(dtype):
     if not is_class_type(dtype):
         return False
     definition = unqualified(dtype).definition
-    base = getattr(definition, "base", None)
     return (definition.destructor is not None
             and not getattr(definition.destructor, 'destructor_trivial', False)) or any(
-        requires_destruction(member.dtype) for member in definition.members) or (
-        base is not None and requires_destruction(base.dtype))
+        requires_destruction(part.dtype) for part in (*definition.bases, *definition.members))
 
 
 def require_declared_constructor(member):
-    definition = unqualified(member.dtype).definition
+    definition = element_class(member.dtype).definition
     if requires_destruction(member.dtype) and definition.destructor is None:
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
                             "member construction requires a declared destructor, not implicit D1 synthesis", member.coord)

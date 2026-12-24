@@ -38,9 +38,6 @@ def define_outside(parser, symbol, declaration, inline, coord):
     """
     if not (inline or symbol.explicit_inline) or symbol.internal_linkage:
         return
-    if getattr(symbol, 'method_virtual', False):
-        raise CppDiagnostic('cpp.unsupported.inline-declarations',
-                            'an inline definition of a virtual function after its class is not implemented', coord)
     from pcc.backend.definition_linkage import supports_external_odr_function_definitions
     if not supports_external_odr_function_definitions(parser.types.target_triple):
         raise CppDiagnostic('cpp.unsupported.inline-declarations',

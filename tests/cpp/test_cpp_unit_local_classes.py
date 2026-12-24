@@ -138,8 +138,6 @@ INVALID = (
 GAPS = (
     ('namespace{struct A{static int n;};int A::n=4;}int main(){return A::n;}', 'cpp.unsupported.static-data-members'),
     ('int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}', 'cpp.unsupported.class-linkage'),
-    ('inline int f(){static int n=0;return ++n;}int main(){return f();}', 'cpp.unsupported.static-initialization-analysis'),
-    ('inline int f(int a){if(a){static const int n=1;return n;}static const int n=2;return n;}int main(){return f(1);}', 'cpp.unsupported.static-initialization-analysis'),
     ('template<class T>int f(T x){static const double d=1.5;return x*d;}int main(){return f(1);}', 'cpp.unsupported.static-initialization-analysis'),
 )
 

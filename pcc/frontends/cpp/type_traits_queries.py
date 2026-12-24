@@ -51,11 +51,12 @@ def standard_layout(parser, dtype, coord):
     from pcc.frontends.cpp.inheritance import base_chain
     definition, bases = plain.definition, base_chain(plain)
     members = definition.members
-    return (not definition.polymorphic
+    return (not definition.dynamic
             and len({member.access for member in members}) <= 1
             and sum(bool(owner.definition.members) for owner in [plain, *bases]) <= 1
             and all(standard_layout(parser, dtype, coord)
-                    for dtype in [*(member.dtype for member in members), *bases[:1]]))
+                    for dtype in [*(member.dtype for member in members),
+                                  *(specifier.dtype for specifier in definition.bases)]))
 
 
 def _class_fact(fact):

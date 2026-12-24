@@ -55,8 +55,6 @@ def lvalue_reference(referent, coord):
         raise CppDiagnostic('cpp.unsupported.references', 'reference collapsing requires declaration provenance', coord)
     if unqualified(referent) == 'void':
         raise CppDiagnostic('cpp.invalid-reference-type', 'a reference cannot refer to void', coord)
-    if function_type(referent):
-        raise CppDiagnostic('cpp.unsupported.references', 'function reference binding is not implemented', coord)
     return ReferenceType(referent)
 
 
@@ -72,14 +70,13 @@ def check_result(dtype, coord, *, allow_class=False):
     A reference to an array is the address of the array in C.
     """
     from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.types import array_type, contains_array, function_type
+    from pcc.frontends.cpp.types import array_type, contains_array
     if not isinstance(dtype, ReferenceType):
         return
     if is_class_type(dtype.referent) and volatile_qualified(dtype.referent):
         raise CppDiagnostic('cpp.unsupported.volatile', 'volatile class objects are not implemented', coord)
     if ((is_class_type(dtype.referent) and not allow_class)
-            or contains_array(dtype.referent) and not array_type(dtype.referent)
-            or function_type(unqualified(dtype.referent))):
+            or contains_array(dtype.referent) and not array_type(dtype.referent)):
         raise CppDiagnostic('cpp.unsupported.references', 'reference results require scalar or object-pointer referents', coord)
 
 
@@ -121,7 +118,15 @@ def xvalue(denoted, coord):
     only by the owners that check for a trivial copy.
     """
     if unqualified(denoted.dtype) == 'nullptr':
-        raise CppDiagnostic('cpp.unsupported.references', 'an xvalue of type nullptr_t is not implemented', coord)
+        # [conv.lval]/3.1: its value is nullptr, whatever the object holds.
+        from pcc.frontends.cpp.parser import CppParser
+        target = c_ast.Typename(None, [], CppParser._scalar_type(None, 'nullptr', coord), coord)
+        node = c_ast.Cast(target, c_ast.Constant('int', '0', coord), coord)
+        evaluated = denoted.discarded_node if denoted.discarded_known else c_ast.UnaryOp('&', denoted.node, coord)
+        result = type(denoted)(node if evaluated is None else c_ast.ExprList([evaluated, node], coord), 'nullptr',
+                               constant_fact=denoted.constant_fact, null_pointer=True)
+        result.xvalue_object = denoted
+        return result
     result = type(denoted)(denoted.node, denoted.dtype, constant_fact=denoted.constant_fact,
                            discarded_known=denoted.discarded_known, discarded_node=denoted.discarded_node)
     result.xvalue_object = denoted
@@ -179,7 +184,10 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, u
         from pcc.frontends.cpp.braced_lists import rank as list_rank
         return list_rank(source.initializer, destination, types, user_conversions=user_conversions,
                          excluded=source.excluded)
-    if destination.rvalue:
+    if getattr(source, "cpp_overload_set", False):
+        from pcc.frontends.cpp.overload_sets import rank as overload_rank
+        return overload_rank(source, destination)
+    if destination.rvalue and not function_type(destination.referent):  # [dcl.init.ref]/5.2.1: a function is an lvalue.
         # [over.ics.ref]/3, [dcl.init.ref]/5.4: an rvalue reference does not
         # bind to an lvalue of its type or remove a const. It binds to the
         # temporary that any other conversion gives.
@@ -200,6 +208,10 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, u
         # not silently select a worse by-value overload by dropping them here.
         return value_conversion_rank(source, destination.referent, types, null_pointer,
                                      lvalue=lvalue, user_conversions=user_conversions)
+    if user_conversions:
+        from pcc.frontends.cpp.conversion_functions import select_referent
+        if select_referent(source, destination):
+            return USER_CONVERSION
     return None
 
 
@@ -209,7 +221,7 @@ USER_CONVERSION = 4
 
 def value_conversion_rank(source, destination, types, null_pointer=False, *, lvalue=False, user_conversions=True):
     """[over.best.ics]/6: the rank of initializing a parameter or a temporary."""
-    if getattr(source, "cpp_braced_list", False):
+    if getattr(source, "cpp_braced_list", False) or getattr(source, "cpp_overload_set", False):
         return conversion_rank(source, destination, lvalue, types, null_pointer, user_conversions=user_conversions)
     from pcc.frontends.cpp.inheritance import derived_to_base
     if derived_to_base(source, destination):
@@ -227,11 +239,14 @@ def compare(source, first, second, types, null_pointer=False):
     if getattr(source, "cpp_braced_list", False):
         from pcc.frontends.cpp.braced_lists import compare as compare_lists
         return compare_lists(source, first, second, types)
+    if getattr(source, "cpp_overload_set", False):
+        return 0
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
     a = first.referent if first_ref else first
     b = second.referent if second_ref else second
     if first_ref and second_ref and first.rvalue != second.rvalue and unqualified(a) == unqualified(b):
-        return -1 if first.rvalue else 1  # [over.ics.rank]/3.2.3: both bind to an rvalue here.
+        # [over.ics.rank]/3.2.3-4: both bind to an rvalue here, or to a function, which is an lvalue.
+        return -1 if first.rvalue is not function_type(a) else 1
     if first_ref and second_ref and unqualified(a) == unqualified(b):
         # [over.ics.rank]/3.2.6: the less cv-qualified referent is better.
         return int(retains_qualifiers(b, a)) - int(retains_qualifiers(a, b))
@@ -262,9 +277,14 @@ def compare(source, first, second, types, null_pointer=False):
 
 
 def bind(parser, expression, destination, coord, *, allow_class=False):
+    from pcc.frontends.cpp.conversion_functions import referent
+    expression = referent(parser, expression, destination, coord)
     reject_pending('reference binding', coord, expression)
+    if function_type(destination.referent):
+        from pcc.frontends.cpp.function_pointers import select
+        expression = select(parser, expression, destination, coord)
     expression = referred_object(expression, destination)
-    if destination.rvalue:
+    if destination.rvalue and not function_type(destination.referent):
         if not expression.lvalue:
             if conversion_rank(expression.dtype, destination, False, parser.types, expression.null_pointer) is None:
                 raise CppDiagnostic('cpp.invalid-reference-binding',
@@ -371,7 +391,9 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             argument = initialized(parser, argument.dtype.initializer,
                                    target.referent if isinstance(target, ReferenceType) else target, coord)
         if target is not None:
-            from pcc.frontends.cpp.conversion_functions import converted
+            from pcc.frontends.cpp.conversion_functions import converted, referent
+            if isinstance(target, ReferenceType):
+                argument = referent(parser, argument, target, coord)
             if not isinstance(target, ReferenceType) or target.rvalue or binds_temporary(target.referent):
                 argument = converted(parser, argument, unqualified(
                     target.referent if isinstance(target, ReferenceType) else target), coord)
@@ -456,14 +478,10 @@ def declare_local(parser, name, dtype):
     responsible for cleanup. Other initialization forms keep their old gate.
     """
     from pcc.frontends.cpp.sema import Symbol
-    from pcc.frontends.cpp.types import function_type
 
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
         raise CppDiagnostic('cpp.unsupported.references',
                             'local reference template replay requires binding patterns', name.coord)
-    if function_type(unqualified(dtype.referent)):
-        raise CppDiagnostic('cpp.unsupported.function-pointers',
-                            'a reference to a function is not implemented', name.coord)
     # [basic.scope.pdecl]: the reference hides any outer spelling during its
     # initializer. In particular, do not silently bind a self-reference to it.
     symbol = parser.scope.declare(Symbol(
@@ -476,7 +494,8 @@ def declare_local(parser, name, dtype):
                                 'a local reference requires an initializer', name.coord)
         raise CppDiagnostic('cpp.unsupported.references',
                             'local references currently require an equals initializer', name.coord)
-    expression = parser._expression()
+    from pcc.frontends.cpp.function_pointers import select
+    expression = select(parser, parser._expression(), dtype, name.coord)
     parser._require_value(expression, allow_class=True, object_address=True)
     from pcc.frontends.cpp.class_temporaries import end_value, extended
     statements = []

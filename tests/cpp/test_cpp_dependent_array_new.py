@@ -98,9 +98,9 @@ USED_ALLOCATIONS = (
     ('pointer-element-allocation', 'template<class T>struct S{T**f(int n){return new T*[n];}};int run(){S<int>s;s.f(2);return 0;}'),
     ('destructor-allocation-use', 'template<class T>struct Box{T*p;~Box(){p=new T[2];}};int run(){Box<int>b{nullptr};return 0;}'),
 )
-USED_GAPS = (
-    ('class-element-lifetime', 'struct E{E();~E();};template<class T>struct S{T*f(){return new T[2];}};int run(){S<E>s;s.f();return 0;}', 'cpp.unsupported.class-array-lifetime'),
-)
+NO_DEFAULT_CONSTRUCTOR = (
+    'element-without-default-constructor',
+    'struct E{E(int);};template<class T>struct S{T*f(){return new T[2];}};int run(){S<E>s;s.f();return 0;}', 'cpp.no-viable-overload')
 
 
 @pytest.mark.parametrize('name,source', USED_ALLOCATIONS, ids=[row[0] for row in USED_ALLOCATIONS])
@@ -118,6 +118,7 @@ def _walk(node):
         yield current
         pending.extend(child for _name, child in current.children())
 INVALID = (
+    NO_DEFAULT_CONSTRUCTOR,
     ('negative-known-count', 'template<class T>struct S{T*f(){return new T[-1];}};int run(){S<int>s;s.f();return 0;}', 'cpp.invalid-new-array-bound'),
     ('negative-substituted-count', 'template<int N>struct S{int*f(){return new int[N];}};int run(){S<-1>s;s.f();return 0;}', 'cpp.invalid-new-array-bound'),
     ('void-element', 'template<class T>struct S{T*f(){return new T[2];}};int run(){S<void>s;s.f();return 0;}', 'cpp.invalid-new-type'),
@@ -127,15 +128,14 @@ INVALID = (
     ('pointer-count', 'template<class T>struct S{T*f(int*n){return new T[n];}};int run(){S<int>s;s.f(nullptr);return 0;}', 'cpp.invalid-new-array-bound'),
 )
 SYNTAX_GAPS = (
-    ('initialized-array-new', 'template<class T>struct S{T*f(int n){return new T[n]();}};', 'cpp.unsupported.array-new'),
-    ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2];}};', 'cpp.unsupported.array-new'),
-    ('unevaluated-array-new', 'template<class T>struct S{int f(){return sizeof(new T[2]);}};', 'cpp.unsupported.array-new'),
+    ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2];}};void run(S<int>*p){p->f(2);}', 'cpp.unsupported.array-new'),
+    ('unevaluated-array-new', 'template<class T>struct S{int f(){return sizeof(new T[2]);}};void run(S<int>*p){p->f();}', 'cpp.unsupported.allocation'),
     ('function-template-new', 'template<class T>int f(){new T[2];return 0;}', 'cpp.unsupported.allocation-templates'),
 )
 
 
-@pytest.mark.parametrize('name,source,code', USED_GAPS + INVALID + SYNTAX_GAPS,
-                         ids=[row[0] for row in USED_GAPS + INVALID + SYNTAX_GAPS])
+@pytest.mark.parametrize('name,source,code', INVALID + SYNTAX_GAPS,
+                         ids=[row[0] for row in INVALID + SYNTAX_GAPS])
 def test_array_new_actual_uses_and_remaining_boundaries_fail_before_ir(name, source, code, monkeypatch, owned_only):
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
     def forbidden(*args, **kwargs):
@@ -149,8 +149,8 @@ def test_array_new_actual_uses_and_remaining_boundaries_fail_before_ir(name, sou
 def test_used_array_new_failure_is_sticky_in_the_shared_instance_registry():
     parser = CppParser(TARGET)
     with pytest.raises(CppDiagnostic) as first:
-        parser.parse(USED_GAPS[0][1])
-    assert first.value.code == 'cpp.unsupported.class-array-lifetime'
+        parser.parse(NO_DEFAULT_CONSTRUCTOR[1])
+    assert first.value.code == NO_DEFAULT_CONSTRUCTOR[2]
     failed = [entry for entry in parser.instance_registry.entries.values() if entry.state is InstanceState.FAILED]
     assert len(failed) == 1 and failed[0].failure is first.value
     with pytest.raises(CppDiagnostic) as repeated:

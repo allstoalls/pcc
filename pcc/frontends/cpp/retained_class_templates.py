@@ -1,20 +1,18 @@
 """Class templates whose members are bound for each specialization.
 
-N4659 [temp.class], [temp.inst]/1-2, [temp.class.spec], [temp.expl.spec]. The
-typed Pattern lane of class_templates.py binds a class template once, at its
-definition. This lane keeps the tokens of the class body. Completing a
-specialization parses them as an ordinary class whose template parameters are
-declared as the argument types and constants. It owns the forms that the
-Pattern lane has no rules for: operators other than `[]` and `=`, member
-templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
-deleted members, defaulted destructors, template-ids with an expression over
-the parameters, members with reference parameters, friends, bodies with `try` or
-`throw`, subobjects whose type is a class template-id, uses of alias
-templates, non-type parameters of enumeration type, and partial or explicit
-specializations with storage or member functions.
+N4659 [temp.class], [temp.inst]/1-2, [temp.class.spec], [temp.expl.spec]. This
+lane keeps the tokens of the class body. Completing a specialization parses
+them as an ordinary class whose template parameters are declared as the
+argument types and constants.
+
+The typed Pattern lane of class_templates.py also binds the members of a
+primary template once, at its definition, where it has rules for them. That
+finds errors that depend on no parameter ([temp.res]/8) and gives constant
+evaluation and deduction the types of the members. A form without rules there
+is kept as tokens only, so an error in it shows in its first specialization.
 
 [temp.inst]/2: completing a class instantiates its member declarations. A
-member function body is bound when a use requests it, as for the Pattern lane.
+member function body is bound when a use requests it.
 
 Deferred binding must not change what a name means ([temp.nondep]/1), so
 ordinary lookup in namespaces sees only the declarations that precede the
@@ -24,6 +22,7 @@ specialization is not a template: its class and bodies are bound where it is
 defined.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.deduced_results import bind_member
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 from pcc.frontends.cpp.types import is_enum_type
@@ -258,8 +257,7 @@ def belongs(parser, pattern, partial):
         end += 1
     for at in range(index, end - 1):
         named = named_symbol(parser, at) if tokens[at + 1].value == "<" else None
-        if named is not None and (named.kind == "alias-template"
-                                  or getattr(named, "retained_variable", None) is not None):
+        if named is not None and named.kind in ("alias-template", "variable-template"):
             return True
     from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
@@ -305,7 +303,8 @@ def retain(parser, pattern, primary):
     parser._expect(";")
     if pattern is primary.dtype:
         return
-    primary.dtype.partial_patterns.append(pattern)
+    from pcc.frontends.cpp.class_template_partials import declared
+    declared(parser, primary, pattern, pattern.coord)
     if pattern.full_specialization:
         from pcc.frontends.cpp.class_templates import specialization
         dtype = specialization(parser, primary, pattern.partial_arguments, pattern.coord)
@@ -395,11 +394,12 @@ class Instantiation:
         self.dtype, self.pattern, self.scope = dtype, pattern, scope
         self.members = []
 
-    def defer(self, definition):
+    def defer(self, parser, definition):
         """Give each in-class body to the request that first uses it."""
         for pending in definition.inline_constructors + definition.inline_methods:
             member = DeferredMember(self, definition, pending)
             pending.symbol.class_template_instance = member
+            bind_member(parser, member)
             self.members.append(member)
 
     def request_all(self, parser):
@@ -412,16 +412,22 @@ class DeferredMember:
 
     def __init__(self, instantiation, definition, pending):
         self.instantiation, self.definition, self.pending = instantiation, definition, pending
+        self.bound = None
 
     def request(self, parser, coord):
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol = self.pending.symbol
         if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
-                             unnamed_namespaces=not symbol.internal_linkage):
+                             unnamed_namespaces=False):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
     def bind(self, parser):
+        if self.bound is None:
+            self.bound = self._bind(parser)
+        return self.bound
+
+    def _bind(self, parser):
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, project_definition
         pending, pattern = self.pending, self.instantiation.pattern
         saved = enter(parser, pending.tokens, pending.parameter_scope, self.instantiation.scope,
@@ -460,7 +466,7 @@ _CONTEXT = (
     ("partial_variant", None),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
-    ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),
+    ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0),
     ("function_jumps", None), ("constexpr_if_depth", 0),
     ("class_result_projection", None), ("class_result_constructed_returns", None),
     ("class_result_object", None), ("full_expression", None),
@@ -563,44 +569,12 @@ def _member_class(parser, symbol):
     return False
 
 
-def binds_tokens(pattern, arguments):
-    """Whether the tokens of the definition form this specialization, not typed members.
-
-    A typed member has no rule for each type that an argument can be: a class
-    or an array as a value, a reference, a function type or an enumeration.
-    """
-    if pattern.retained_body is not None:
-        return True
-    if pattern.member_tokens is None:
-        return False
-    signatures = [dtype for record in pattern.methods
-                  for dtype in (record.symbol.dtype, *[dtype for _, dtype in record.parameters])]
-    return (any([_beyond_typed_member(dtype, arguments, True) for dtype in signatures])
-            or any([_beyond_typed_member(member[1], arguments, False) for member in pattern.members]))
-
-
-def _beyond_typed_member(dtype, arguments, signature):
-    from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.templates import TypeParameter
-    from pcc.frontends.cpp.types import ReferenceType, array_type, contains_function, pointer_type, unqualified
-    plain, value = unqualified(dtype), True
-    while array_type(plain) or pointer_type(plain) or isinstance(plain, ReferenceType):
-        value = value and array_type(plain)
-        plain = unqualified(plain.element if array_type(plain) else plain.referent
-                            if isinstance(plain, ReferenceType) else plain.pointee)
-    if not isinstance(plain, TypeParameter):
-        return signature and value and is_class_type(plain)
-    argument = unqualified(arguments[plain.index])
-    return (value and is_class_type(argument) or array_type(argument) or isinstance(argument, ReferenceType)
-            or contains_function(argument) or signature and is_enum_type(argument))
-
-
 def instantiate(parser, dtype, pattern, arguments, coord):
     """Complete the specialization `dtype` from the tokens of its definition."""
     from pcc.frontends.cpp.classes import _parse_class_definition, project_class_declarations
     from pcc.frontends.cpp.parser import CppToken
     from pcc.frontends.cpp.variadic_templates import bind_pack
-    parameters = parameter_scope(pattern.scope, pattern.parameters, arguments)
+    parameters = parameter_scope(pattern.scope, pattern.body_parameters, arguments)
     scope = Scope(parameters)
     # [temp.local]/1: the injected-class-name, which also names the template.
     injected = scope.declare(Symbol(pattern.name, "type", pattern.coord, dtype=dtype))
@@ -635,11 +609,12 @@ def _contained_records(node):
     return []
 
 
-def order_records(declarations):
+def order_records(declarations, following=()):
     """Place each record definition after those of the records it contains.
 
     A specialization can contain a class that the source defines later than
-    the first declaration that this lane emits for it.
+    the first declaration that this lane emits for it. `following` stands after
+    all records.
     """
     records, others = {}, []
     for item in declarations:
@@ -661,4 +636,4 @@ def order_records(declarations):
 
     for tag in records:
         place(tag)
-    return ordered + others
+    return ordered + list(following) + others

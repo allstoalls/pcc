@@ -191,9 +191,7 @@ INVALID = (
 GAPS = (
     ('template<class... A, class... B> int f(A... a, B... b) { return 1; } int main() { return f(1); }', 'cpp.unsupported.variadic-templates'),
     ('template<class... A> int f(A... a, A *... b) { return 1; } int main() { return f(); }', 'cpp.unsupported.variadic-templates'),
-    ('template<class R, class... A> int f(R (*g)(A...)) { return sizeof...(A); } int h(int, int); int main() { return f(h); }', 'cpp.unsupported.function-pointers'),
-    ('template<class... A> int f(A... a) { return 1; } int main() { int (*p)(int) = f; return p(1); }', 'cpp.unsupported.function-pointers'),
-    ('template<class... A> auto f(A... a) { return (a + ...); } int main() { return f(1, 2); }', 'cpp.unsupported.syntax'),
+    ('template<class... A> int f(A... a) { return 1; } int main() { int (*p)(int) = f; return p(1); }', 'cpp.unsupported.non-type-template-deduction'),
 )
 HEAD = '''
 #include <utility>

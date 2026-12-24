@@ -32,7 +32,7 @@ def _construct(parser, dtype, node, coord, statements):
     from pcc.frontends.cpp.constructors import constructor_call
     from pcc.frontends.cpp.default_member_initializers import has_initializers
     definition = unqualified(dtype).definition
-    if definition.base is not None or definition.polymorphic or has_initializers(definition):
+    if definition.bases or definition.dynamic or has_initializers(definition):
         _unsupported(coord, "an implicit default constructor of this class requires its own definition")
     if definition.default_constructor_deleted:
         raise CppDiagnostic("cpp.deleted-default-constructor",

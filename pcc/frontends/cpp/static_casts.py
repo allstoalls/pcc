@@ -123,17 +123,19 @@ def parse(parser, token):
 def _convert_reference(parser, dtype, expression, coord):
     """/1, /2 and /4: an lvalue for `T &`, an xvalue for `T &&`. Neither makes an object."""
     from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.conversion_functions import referent as converted_referent
     from pcc.frontends.cpp.references import bind, direct_binding, xvalue
     referent = dtype.referent
+    expression = converted_referent(parser, expression, dtype, coord, direct=True)
     source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
     if not source.lvalue or source.bit_field:
         raise CppDiagnostic('cpp.unsupported.static-cast',
                             'static_cast of this expression to a reference requires a temporary object', coord)
     target = ReferenceType(referent)
     if _to_derived(parser, PointerType(source.dtype), PointerType(referent), coord):
-        address = parser._unary_expression('&', source, coord).node
-        typename = c_ast.Typename(None, [], parser._scalar_type(None, PointerType(referent), coord), coord)
-        node = c_ast.UnaryOp('*', c_ast.Cast(typename, address, coord), coord)
+        from pcc.frontends.cpp.inheritance import derived_pointer
+        address = parser._unary_expression('&', source, coord)
+        node = c_ast.UnaryOp('*', derived_pointer(parser, address, PointerType(referent), coord, nullable=False), coord)
     elif direct_binding(source, target):
         node = (source.node if unqualified(source.dtype) == unqualified(referent)
                 else c_ast.UnaryOp('*', bind(parser, source, target, coord, allow_class=True), coord))

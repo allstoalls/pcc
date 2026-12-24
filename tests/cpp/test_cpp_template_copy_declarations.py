@@ -12,9 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from pcc.backend.elf_x86_64 import ElfError
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from pcc.frontends.cpp.class_template_members import MethodInstance
+from pcc.frontends.cpp.retained_class_templates import DeferredMember
 from pcc.frontends.cpp.types import ConstType, ReferenceType
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -96,11 +97,11 @@ def test_specializations_project_only_exact_declared_copy_symbols():
         assert len(dtype.definition.constructors.overloads) == 2
         assert len(dtype.definition.scope.names['operator='].overloads) == 1
         methods = dtype.definition.constructors.overloads + dtype.definition.scope.names['operator='].overloads
-        copies = [method for method in methods if method.template_copy_declaration]
+        copies = [method for method in methods if method.c_name in names]
         assert {method.c_name for method in copies} == names
         assert all(method.parameters == (ReferenceType(ConstType(dtype)),) for method in copies)
         assert all(method.class_owner is dtype and method.access == 'private' for method in copies)
-        assert all(method.class_template_instance.record.body is None and not method.defined for method in copies)
+        assert all(getattr(method, 'class_template_instance', None) is None and not method.defined for method in copies)
     declarations = {node.name: node for node in tree.ext if isinstance(node, c_ast.Decl)}
     for name in set.union(*expected.values()):
         assert isinstance(declarations[name].type, c_ast.FuncDecl)
@@ -108,28 +109,36 @@ def test_specializations_project_only_exact_declared_copy_symbols():
         assert len(parameters) == 2 and all(isinstance(item.type, c_ast.PtrDecl) for item in parameters)
         assert parameters[1].type.type.quals == ['const']
     assert not any(isinstance(node, c_ast.FuncDef) and node.decl.name in set.union(*expected.values()) for node in tree.ext)
-    assert not any(isinstance(entry.context, MethodInstance) for entry in parser.instance_registry.entries.values())
+    assert not any(isinstance(entry.context, DeferredMember) for entry in parser.instance_registry.entries.values())
 
 
 @pytest.mark.parametrize('source,code', (
     ('template<class T>class Box{Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}', 'cpp.member-access'),
-    ('template<class T>struct Box{Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}', 'cpp.template-definition'),
     ('template<class T>class Box{Box(Box&);public:Box(const Box&);};void f(Box<int>*p){Box<int>b(*p);}', 'cpp.member-access'),
-    ('template<class T>class Box{Box(Box&);public:Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}', 'cpp.template-definition'),
-    ('template<class T>struct Box{void operator=(const Box&){}};', 'cpp.unsupported.member-templates'),
     ('template<class T>struct Box{static void operator=(const Box&);};', 'cpp.invalid-assignment-operator'),
-    ('template<class T>struct Box{void operator=(int);};', 'cpp.unsupported.class-templates'),
     ('template<class T>struct Box{void operator=(const Box&);};void f(Box<int>*p,Box<int>*q){*p=*q;}', 'cpp.unsupported.class-assignment'),
     ('struct S{int&operator[];};', 'cpp.invalid-subscript-operator'),
     ('struct S{static int&operator[](int);};', 'cpp.invalid-subscript-operator'),
     ('struct S{int&operator[](int,int);};', 'cpp.invalid-subscript-operator'),
     ('struct S{int&operator[](int=0);};', 'cpp.invalid-subscript-operator'),
-    ('template<class T>int select(int);template<class T>struct S{int f(int n){return select<T>(n);}};', 'cpp.unsupported.dependent-lookup'),
+    ('template<class T>int select(int);template<class T>struct S{int f(int n){return select<T>(n);}};int g(S<int>&s){return s.f(1);}', 'cpp.template-definition'),
 ))
 def test_copy_and_call_boundaries_still_fail_closed(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse(source)
     assert error.value.code == code
+
+
+@pytest.mark.parametrize('source,symbol', (
+    ('template<class T>struct Box{Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}', '_ZN3BoxIiEC1ERKS0_'),
+    ('template<class T>class Box{Box(Box&);public:Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}',
+     '_ZN3BoxIiEC1ERKS0_'),
+    ('template<class T>struct Box{T get(int);};int f(Box<int>*p){return p->get(1);}', '_ZN3BoxIiE3getEi'),
+))
+def test_a_member_without_a_definition_is_an_external_reference(source, symbol):
+    # Another unit can define it with an explicit instantiation.
+    with pytest.raises(ElfError, match='undefined static ELF symbols: ' + symbol):
+        compile_host_cpp((('unit.cpp', source + 'int cpp_test_entry(){return 0;}'),))
 
 
 def test_private_copy_access_is_checked_before_any_body_request(monkeypatch):

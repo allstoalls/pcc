@@ -1,13 +1,14 @@
 """Typed builtin conditional/comma expressions, N4659 [expr.cond]/[expr.comma].
 
 Sema checks both arms; the ordinary C control-flow projection evaluates only
-the selected arm. Lvalue results select addresses, never copies of objects.
-Class conversions, temporary materialization and bit-fields keep their existing
-explicit capability boundaries. Constant facts are separate
+the selected arm. Lvalue results select addresses, never copies of objects,
+and so do xvalues. A class prvalue whose operands need functions is a plan
+(SelectedPrvalue): the owner of its result object constructs that object in the
+selected arm. Bit-fields keep their existing explicit capability boundary. Constant facts are separate
 from runtime AST and do not delete an operand before its static checks.
 """
 
-from pcc.frontends.cpp.class_result_guards import reject_pending
+from pcc.frontends.cpp.class_result_guards import PendingClassResult, pending_node, reject_pending
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -90,21 +91,93 @@ def _sequence_fact(parser, first, second, dtype, coord):
     return converted_fact(second, dtype, parser.types, coord)
 
 
-def _class_value(parser, condition, consequent, alternative, coord):
-    """[expr.cond]/6: operands of one class type, not both lvalues, give a prvalue.
+class SelectedPrvalue(PendingClassResult):
+    """`c ? a : b` as a prvalue of a class that is not copied trivially."""
 
-    The selected operand initializes the result object, so only classes that
-    are copied as C aggregates have such a value here. Operands whose types
-    differ, also in const alone, need the conversions of paragraph 4.
-    """
-    from pcc.frontends.cpp.class_values import same_class_value, value
-    if consequent.dtype != alternative.dtype or consequent.assignment_result or alternative.assignment_result:
+    def __init__(self, dtype, condition, consequent, alternative, coord):
+        self.dtype, self.condition, self.coord = dtype, condition, coord
+        self.arms = consequent, alternative
+
+    def emit_into(self, parser, destination, coord):
+        """Construct the result object at `destination` in the selected arm."""
+        from pcc.frontends.cpp.class_result_lifetimes import construct
+        consequent, alternative = (
+            c_ast.Compound([construct(parser, arm, self.dtype, destination, coord)], coord) for arm in self.arms)
+        return c_ast.If(self.condition, consequent, alternative, coord)
+
+
+class SequencedPrvalue(PendingClassResult):
+    """`a, b` where b is a prvalue of a class that is not copied trivially."""
+
+    def __init__(self, dtype, discarded, result, coord):
+        self.dtype, self.discarded, self.result, self.coord = dtype, discarded, result, coord
+
+    def emit_into(self, parser, destination, coord):
+        from pcc.frontends.cpp.class_result_lifetimes import construct
+        return c_ast.Compound([self.discarded, construct(parser, self.result, self.dtype, destination, coord)], coord)
+
+
+def _class_operand(parser, operand, dtype, coord):
+    """This operand as a prvalue of class `dtype`: its C value, or a plan that constructs it."""
+    from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.class_values import available, converted_value, same_class_value
+    from pcc.frontends.cpp.conversion_functions import converted as from_function
+    from pcc.frontends.cpp.parser import Expression
+    operand = from_function(parser, operand, dtype, coord)
+    if available(parser, dtype):
+        if operand.assignment_result:
+            from pcc.frontends.cpp.assignment_results import lvalue
+            operand = lvalue(parser, operand, coord)
+        value = same_class_value(parser, operand, dtype)
+        if value is None:
+            value = converted_value(parser, operand, dtype, coord)
+        if value is not None:
+            return Expression(value, dtype)
+    if pending_node(operand.node) and unqualified(operand.dtype) is dtype:
+        return operand
+    return converted(parser, dtype, [parser._decay_array(operand)], coord, copy_initialization=True)
+
+
+def _class_value(parser, condition, consequent, alternative, coord):
+    """[expr.cond]/6: operands of one class type, not both lvalues, give a prvalue."""
+    from pcc.frontends.cpp.class_values import value
+    from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.parser import Expression
+    if parser.template_function is not None:
         return None
-    first = same_class_value(parser, consequent, consequent.dtype)
-    second = same_class_value(parser, alternative, consequent.dtype)
-    if first is None or second is None:
-        return None
-    return value(c_ast.TernaryOp(condition, first, second, coord), consequent.dtype, coord)
+    dtype = unqualified(consequent.dtype)
+    if empty_value(dtype) and not pending_node(consequent.node) and not pending_node(alternative.node):
+        return value(c_ast.TernaryOp(condition, consequent.node, alternative.node, coord), dtype, coord)
+    first, second = (_class_operand(parser, operand, dtype, coord) for operand in (consequent, alternative))
+    if not pending_node(first.node) and not pending_node(second.node):
+        return value(c_ast.TernaryOp(condition, first.node, second.node, coord), dtype, coord)
+    parser.has_class_result_plans = True
+    return Expression(SelectedPrvalue(dtype, condition, first, second, coord), dtype)
+
+
+def _to_class(parser, consequent, alternative, coord):
+    """[expr.cond]/4: the operand that converts to the class type of the other one, converted."""
+    from pcc.frontends.cpp.class_temporaries import converts
+    from pcc.frontends.cpp.conversion_functions import select
+    from pcc.frontends.cpp.inheritance import derived_to_base
+
+    def possible(source, target):
+        wanted = unqualified(target.dtype)
+        if not is_class_type(wanted):
+            return False
+        if is_class_type(source.dtype) and derived_to_base(source.dtype, wanted):
+            return not const_qualified(source.dtype) or const_qualified(target.dtype)
+        source = parser._decay_array(source)
+        return bool(is_class_type(source.dtype) and select(source.dtype, wanted, parser.types)
+                    or converts(source.dtype, wanted, source.lvalue, parser.types, source.null_pointer))
+    first, second = possible(consequent, alternative), possible(alternative, consequent)
+    if first and second:
+        raise CppDiagnostic('cpp.invalid-operands', 'each conditional operand converts to the type of the other', coord)
+    if first:
+        return _class_operand(parser, consequent, unqualified(alternative.dtype), coord), alternative
+    if second:
+        return consequent, _class_operand(parser, alternative, unqualified(consequent.dtype), coord)
+    return consequent, alternative
 
 
 def _to_scalar(parser, consequent, alternative, coord):
@@ -125,11 +198,15 @@ def _to_scalar(parser, consequent, alternative, coord):
 
 
 def conditional_expression(parser, condition, consequent, alternative, coord):
-    reject_pending('conditional expression', coord, condition, consequent, alternative)
+    reject_pending('conditional expression', coord, condition)
     from pcc.frontends.cpp.parser import Expression
 
-    if consequent.xvalue_object is not None and alternative.xvalue_object is not None:
-        raise CppDiagnostic('cpp.unsupported.references', 'a conditional xvalue is not implemented', coord)
+    if (consequent.xvalue_object is not None and alternative.xvalue_object is not None
+            and _lvalue_type(consequent.xvalue_object, alternative.xvalue_object) is not None):
+        # [expr.cond]/5: an xvalue, which refers to the selected object.
+        from pcc.frontends.cpp.references import xvalue
+        return xvalue(conditional_expression(parser, condition, consequent.xvalue_object, alternative.xvalue_object,
+                                             coord), coord)
     condition_node = parser._convert(condition, 'bool', coord, contextual=True)
     parser._require_value(consequent, allow_void=True, allow_class=True)
     parser._require_value(alternative, allow_void=True, allow_class=True)
@@ -160,9 +237,14 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
             consequent, alternative = _to_scalar(parser, consequent, alternative, coord)
             first, second = unqualified(consequent.dtype), unqualified(alternative.dtype)
         if is_class_type(first) or is_class_type(second):
-            value = _class_value(parser, condition_node, consequent, alternative, coord)
-            if value is not None:
-                return value
+            if first != second:
+                consequent, alternative = _to_class(parser, consequent, alternative, coord)
+            if unqualified(consequent.dtype) == unqualified(alternative.dtype):
+                value = _class_value(parser, condition_node, consequent, alternative, coord)
+                if value is not None:
+                    return value
+            else:
+                raise CppDiagnostic('cpp.invalid-operands', 'incompatible conditional operands', coord)
             raise CppDiagnostic('cpp.unsupported.class-conversions',
                                 'conditional class conversions/materialization are not implemented', coord)
         consequent, alternative = parser._decay_array(consequent), parser._decay_array(alternative)
@@ -228,17 +310,34 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
     return Expression(node, dtype, constant_fact=fact)
 
 
+def _discarded_operand(parser, expression, coord):
+    """The C expression of a left operand, which can be a class prvalue."""
+    if pending_node(expression.node):
+        from pcc.frontends.cpp.class_temporaries import materialize
+        _held, construction = materialize(parser, expression, coord)
+        return construction
+    return _discarded_node(parser, expression, coord)
+
+
 def comma_expression(parser, first, second, coord):
-    reject_pending('comma expression', coord, first, second)
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.types import is_enum_type
+    if any(is_class_type(operand.dtype) or is_enum_type(unqualified(operand.dtype)) for operand in (first, second)):
+        from pcc.frontends.cpp.operators import call
+        called = call(parser, ',', (first, second), coord)
+        if called is not None:
+            return called
+    if pending_node(second.node):
+        dtype = unqualified(second.dtype)
+        return Expression(SequencedPrvalue(dtype, _discarded_operand(parser, first, coord), second, coord), dtype)
+    if pending_node(first.node):
+        from pcc.frontends.cpp.class_temporaries import through_object
+        return through_object(parser, first, coord, lambda held: comma_expression(parser, held, second, coord))
     if second.xvalue_object is not None:
         raise CppDiagnostic('cpp.unsupported.references', 'a comma expression with an xvalue result is not implemented',
                             coord)
-    from pcc.frontends.cpp.parser import Expression
-
     parser._require_value(first, allow_void=True, allow_class=True)
     parser._require_value(second, allow_void=True, allow_class=True)
-    if is_class_type(first.dtype) or is_class_type(second.dtype):
-        raise CppDiagnostic('cpp.unsupported.class-operators', 'class comma requires operator lookup', coord)
     fact = _sequence_fact(parser, first, parser._constant_fact(second), second.dtype, coord)
     if parser.template_function is not None:
         return Expression(Pattern('comma', coord, children=[first, second]), second.dtype,

@@ -4,11 +4,13 @@ The implicit object participates in overload ranking, not in deduction of the
 source template's explicit parameter list. Do not register or emit a body while
 forming candidates. The selected concrete member reuses the ordinary call path.
 """
+from copy import copy
+
 from pcc.frontends.cpp.array_references import argument_types, separate
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import deduce, names_member_types
-from pcc.frontends.cpp.types import PointerType
+from pcc.frontends.cpp.types import PointerType, unqualified
 
 
 def has_templates(group):
@@ -75,9 +77,13 @@ def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
             if immediate_reference_to_void(origin, bindings) or not names_member_types(origin, bindings):
                 continue
             try:
-                method = make_candidate(parser, origin, bindings)
+                method = make_candidate(parser, origin.used_member or origin, bindings)
             except SubstitutionFailure:
                 continue
+            if origin.used_member is not None:
+                view = copy(method)
+                view.used_member, view.class_owner, view.access = method, origin.class_owner, origin.access
+                method = view
         elif explicit is not None:
             continue
         # Reuse ordinary conversion ranking, including reference value category
@@ -101,8 +107,25 @@ def selected_member(parser, group, receiver, arguments, coord):
     return choose(parser, group, receiver, arguments, coord)
 
 
+def _check_access(parser, selected, receiver, owner, coord, naming=None):
+    """[class.access.base]/5, [class.protected]: through the class of the object, or of the qualified name."""
+    if receiver is None and getattr(selected, 'method_static', False):
+        from pcc.frontends.cpp.members import check_static_access
+        check_static_access(parser.scope, selected, naming, coord)
+        return
+    if receiver is None:
+        parser.scope.check_named_member_access(selected, coord)
+        return
+    owner = owner or unqualified(unqualified(receiver.dtype).pointee)
+    if owner is selected.class_owner:
+        parser.scope.check_member_access(selected, coord)
+        return
+    from pcc.frontends.cpp.inheritance import require_member_access
+    require_member_access(parser.scope, selected, owner, owner, coord)
+
+
 def call(parser, group, receiver, arguments, coord, *, explicit=None, named=False,
-         virtual_dispatch=True):
+         virtual_dispatch=True, object_class=None, naming=None):
     from pcc.frontends.cpp.member_template_instances import request_selected
     from pcc.frontends.cpp.members import call_member, call_static_member, single_overload
     from pcc.frontends.cpp.parser import Expression
@@ -122,10 +145,12 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     actuals = [parser._decay_array(arg) for arg in arguments]
     probe = receiver if receiver is not None else Expression(None, PointerType(group.class_owner))
     selected = select(parser, group, probe, actuals, coord, explicit)
-    parser.scope.check_member_access(selected, coord)
+    _check_access(parser, selected, None if named else receiver, object_class, coord, naming)
     is_static = getattr(selected, 'method_static', False)
     if receiver is None and not is_static:
         raise missing
+    from pcc.frontends.cpp.member_using import selected as used_member
+    selected, receiver = used_member(parser, selected, receiver, coord)
     parser._check_call_value_abi(selected, coord)
     if (parser.constant_manifest and selected.template_origin is not None
             and selected.template_origin.constexpr_function):
@@ -135,9 +160,9 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     single = single_overload(group, selected, coord)
     if is_static:
         return call_static_member(parser, single, actuals, coord,
-                                  None if named or receiver is None else receiver.node)
+                                  None if named or receiver is None else receiver.node, check_access=False)
     return call_member(parser, single, receiver, actuals, coord, True,
-                       virtual_dispatch=virtual_dispatch)
+                       virtual_dispatch=virtual_dispatch, check_access=False)
 
 
 def signature_operation(parser, operation, *args, **kwargs):

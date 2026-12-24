@@ -1,0 +1,640 @@
+// C++17 [input.streams], [iostreamclass]. Numbers and white space are those of
+// the "C" locale. The C library converts floating-point numbers.
+#ifndef _PCC_CXX_ISTREAM
+#define _PCC_CXX_ISTREAM
+
+#pragma GCC system_header
+
+#include <ios>
+#include <limits>
+#include <ostream>
+#include <streambuf>
+#include <string>
+extern "C" {
+float strtof(const char *__restrict, char **__restrict);
+double strtod(const char *__restrict, char **__restrict);
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+long double strtold(const char *__restrict, char **__restrict);
+#endif
+}
+
+namespace std {
+struct __pcc_scanned_integer {
+    unsigned long long __magnitude;
+    bool __negative;
+    bool __valid;
+    bool __overflow;
+};
+
+template<class CharT, class Traits>
+class basic_istream : virtual public basic_ios<CharT, Traits> {
+    typedef basic_ios<CharT, Traits> __ios_type;
+    typedef basic_streambuf<CharT, Traits> __buffer_type;
+
+public:
+    typedef CharT char_type;
+    typedef Traits traits_type;
+    typedef typename Traits::int_type int_type;
+    typedef typename Traits::pos_type pos_type;
+    typedef typename Traits::off_type off_type;
+
+    explicit basic_istream(__buffer_type *__sb) : __count(0) { this->init(__sb); }
+    virtual ~basic_istream() {}
+
+    class sentry {
+        bool __ready;
+
+    public:
+        explicit sentry(basic_istream &__s, bool __noskipws = false) : __ready(false) {
+            if (!__s.good()) {
+                __s.setstate(ios_base::failbit);
+                return;
+            }
+            if (__s.tie() != nullptr) __s.tie()->flush();
+            if (!__noskipws && (__s.flags() & ios_base::skipws) != 0) {
+                bool __end = false;
+                try { __end = !__s.__skip_space(); } _PCC_STREAM_CATCH(__s)
+                if (__end) __s.setstate(ios_base::eofbit | ios_base::failbit);
+            }
+            __ready = __s.good();
+        }
+        ~sentry() {}
+        explicit operator bool() const { return __ready; }
+        sentry(const sentry &) = delete;
+        sentry &operator=(const sentry &) = delete;
+    };
+
+    basic_istream &operator>>(basic_istream &(*__f)(basic_istream &)) { return __f(*this); }
+    basic_istream &operator>>(__ios_type &(*__f)(__ios_type &)) {
+        __f(*this);
+        return *this;
+    }
+    basic_istream &operator>>(ios_base &(*__f)(ios_base &)) {
+        __f(*this);
+        return *this;
+    }
+    basic_istream &operator>>(short &__v) { return __integer(__v); }
+    basic_istream &operator>>(unsigned short &__v) { return __integer(__v); }
+    basic_istream &operator>>(int &__v) { return __integer(__v); }
+    basic_istream &operator>>(unsigned &__v) { return __integer(__v); }
+    basic_istream &operator>>(long &__v) { return __integer(__v); }
+    basic_istream &operator>>(unsigned long &__v) { return __integer(__v); }
+    basic_istream &operator>>(long long &__v) { return __integer(__v); }
+    basic_istream &operator>>(unsigned long long &__v) { return __integer(__v); }
+    basic_istream &operator>>(float &__v) { return __floating(__v); }
+    basic_istream &operator>>(double &__v) { return __floating(__v); }
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+    basic_istream &operator>>(long double &__v) { return __floating(__v); }
+#endif
+    basic_istream &operator>>(bool &__v) {
+        if ((this->flags() & ios_base::boolalpha) == 0) {
+            long __n = 0;
+            const ios_base::iostate __before = this->rdstate();
+            __integer(__n);
+            if (__before != ios_base::goodbit) return *this;
+            __v = __n != 0;
+            if (__n != 0 && __n != 1) this->setstate(ios_base::failbit);
+            return *this;
+        }
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this);
+        if (__s) try {
+            __buffer_type *const __from = this->rdbuf();
+            int __c = __code(__from->sgetc());
+            const bool __true = __c == 't';
+            const char *__word = __true ? "true" : "false";
+            for (; *__word != 0 && __c == *__word; ++__word) __c = __code(__from->snextc());
+            if (__c == -1) __new = ios_base::eofbit;
+            if (*__word != 0) __new |= ios_base::failbit;
+            __v = *__word == 0 && __true;
+        } _PCC_STREAM_CATCH(*this)
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+    basic_istream &operator>>(void *&__v) {
+        __UINTPTR_TYPE__ __address = 0;
+        const ios_base::fmtflags __flags = this->flags();
+        this->setf(ios_base::hex, ios_base::basefield);
+        __integer(__address);
+        this->flags(__flags);
+        __v = reinterpret_cast<void *>(__address);
+        return *this;
+    }
+    basic_istream &operator>>(__buffer_type *__to) {
+        __count = 0;
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this);
+        if (__s) {
+            if (__to != nullptr) try {
+                __new = __transfer(*__to, false, CharT());
+            } _PCC_STREAM_CATCH(*this)
+            if (__count == 0) __new |= ios_base::failbit;
+        }
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+
+    // [istream.unformatted]
+    streamsize gcount() const { return __count; }
+    int_type get() {
+        __count = 0;
+        int_type __c = Traits::eof();
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this, true);
+        if (__s) try {
+            __c = this->rdbuf()->sbumpc();
+            if (Traits::eq_int_type(__c, Traits::eof())) __new = ios_base::eofbit | ios_base::failbit;
+            else __count = 1;
+        } _PCC_STREAM_CATCH(*this)
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return __c;
+    }
+    basic_istream &get(CharT &__c) {
+        const int_type __i = get();
+        if (!Traits::eq_int_type(__i, Traits::eof())) __c = Traits::to_char_type(__i);
+        return *this;
+    }
+    basic_istream &get(CharT *__to, streamsize __n, CharT __delim) { return __line(__to, __n, __delim, false); }
+    basic_istream &get(CharT *__to, streamsize __n) { return get(__to, __n, this->widen('\n')); }
+    basic_istream &get(__buffer_type &__to, CharT __delim) {
+        __count = 0;
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this, true);
+        if (__s) {
+            try { __new = __transfer(__to, true, __delim); } _PCC_STREAM_CATCH(*this)
+            if (__count == 0) __new |= ios_base::failbit;
+        }
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+    basic_istream &get(__buffer_type &__to) { return get(__to, this->widen('\n')); }
+    basic_istream &getline(CharT *__to, streamsize __n, CharT __delim) { return __line(__to, __n, __delim, true); }
+    basic_istream &getline(CharT *__to, streamsize __n) { return getline(__to, __n, this->widen('\n')); }
+    basic_istream &ignore(streamsize __n = 1) { return ignore(__n, Traits::eof()); }
+    basic_istream &ignore(streamsize __n, int_type __delim) {
+        __count = 0;
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this, true);
+        if (__s) try {
+            const streamsize __all = numeric_limits<streamsize>::max();
+            while (__n == __all || __count < __n) {
+                const int_type __c = this->rdbuf()->sbumpc();
+                if (Traits::eq_int_type(__c, Traits::eof())) {
+                    __new = ios_base::eofbit;
+                    break;
+                }
+                if (__count != __all) ++__count;
+                if (Traits::eq_int_type(__c, __delim)) break;
+            }
+        } _PCC_STREAM_CATCH(*this)
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+    int_type peek() {
+        __count = 0;
+        int_type __c = Traits::eof();
+        const sentry __s(*this, true);
+        if (__s) {
+            try { __c = this->rdbuf()->sgetc(); } _PCC_STREAM_CATCH(*this)
+            if (Traits::eq_int_type(__c, Traits::eof()) && this->good()) this->setstate(ios_base::eofbit);
+        }
+        return __c;
+    }
+    basic_istream &read(CharT *__to, streamsize __n) {
+        __count = 0;
+        bool __all = true;
+        const sentry __s(*this, true);
+        if (__s) try {
+            __count = this->rdbuf()->sgetn(__to, __n);
+            __all = __count == __n;
+        } _PCC_STREAM_CATCH(*this)
+        if (!__all) this->setstate(ios_base::eofbit | ios_base::failbit);
+        return *this;
+    }
+    streamsize readsome(CharT *__to, streamsize __n) {
+        __count = 0;
+        bool __end = false;
+        const sentry __s(*this, true);
+        if (__s) try {
+            const streamsize __ready = this->rdbuf()->in_avail();
+            __end = __ready == -1;
+            if (__ready > 0) __count = this->rdbuf()->sgetn(__to, __ready < __n ? __ready : __n);
+        } _PCC_STREAM_CATCH(*this)
+        if (__end) this->setstate(ios_base::eofbit);
+        return __count;
+    }
+    basic_istream &putback(CharT __c) { return __back(__c, true); }
+    basic_istream &unget() { return __back(CharT(), false); }
+    int sync() {
+        if (this->rdbuf() == nullptr) return -1;
+        int __result = 0;
+        const sentry __s(*this, true);
+        if (!__s) return -1;
+        try { __result = this->rdbuf()->pubsync(); } _PCC_STREAM_CATCH(*this)
+        if (__result == -1) this->setstate(ios_base::badbit);
+        return __result;
+    }
+    pos_type tellg() {
+        const sentry __s(*this, true);
+        return this->fail() ? pos_type(off_type(-1)) : this->rdbuf()->pubseekoff(0, ios_base::cur, ios_base::in);
+    }
+    basic_istream &seekg(pos_type __to) {
+        this->clear(this->rdstate() & ~ios_base::eofbit);
+        const sentry __s(*this, true);
+        if (!this->fail() && off_type(this->rdbuf()->pubseekpos(__to, ios_base::in)) == off_type(-1))
+            this->setstate(ios_base::failbit);
+        return *this;
+    }
+    basic_istream &seekg(off_type __off, ios_base::seekdir __way) {
+        this->clear(this->rdstate() & ~ios_base::eofbit);
+        const sentry __s(*this, true);
+        if (!this->fail() && off_type(this->rdbuf()->pubseekoff(__off, __way, ios_base::in)) == off_type(-1))
+            this->setstate(ios_base::failbit);
+        return *this;
+    }
+
+    // The code of a character that the "C" locale classifies, 128 for any other one, -1 for the end.
+    static int __code(int_type __c) {
+        if (Traits::eq_int_type(__c, Traits::eof())) return -1;
+        const long long __value = Traits::to_char_type(__c);
+        return __value >= 0 && __value < 128 ? static_cast<int>(__value) : 128;
+    }
+    static bool __space(int __c) { return __c == ' ' || __c >= '\t' && __c <= '\r'; }
+    // Whether a character follows the white space ahead.
+    bool __skip_space() {
+        int_type __c = this->rdbuf()->sgetc();
+        while (__space(__code(__c))) __c = this->rdbuf()->snextc();
+        return !Traits::eq_int_type(__c, Traits::eof());
+    }
+    void __set_count(streamsize __n) { __count = __n; }
+
+protected:
+    basic_istream(const basic_istream &) = delete;
+    basic_istream &operator=(const basic_istream &) = delete;
+    basic_istream(basic_istream &&__other) : __count(__other.__count) {
+        __other.__count = 0;
+        this->move(__other);
+    }
+    basic_istream &operator=(basic_istream &&__other) {
+        swap(__other);
+        return *this;
+    }
+    void swap(basic_istream &__other) {
+        std::swap(__count, __other.__count);
+        __ios_type::swap(__other);
+    }
+
+private:
+    streamsize __count;
+
+    // Moves characters to another buffer, up to a delimiter that stays.
+    ios_base::iostate __transfer(__buffer_type &__to, bool __delimited, CharT __delim) {
+        int_type __c = this->rdbuf()->sgetc();
+        for (; !Traits::eq_int_type(__c, Traits::eof()); __c = this->rdbuf()->snextc()) {
+            const CharT __char = Traits::to_char_type(__c);
+            if (__delimited && Traits::eq(__char, __delim)) return ios_base::goodbit;
+            if (Traits::eq_int_type(__to.sputc(__char), Traits::eof())) return ios_base::goodbit;
+            ++__count;
+        }
+        return ios_base::eofbit;
+    }
+    basic_istream &__line(CharT *__to, streamsize __n, CharT __delim, bool __extract) {
+        __count = 0;
+        streamsize __stored = 0;
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this, true);
+        if (__s) {
+            try {
+                int_type __c = this->rdbuf()->sgetc();
+                for (;; __c = this->rdbuf()->snextc()) {
+                    if (Traits::eq_int_type(__c, Traits::eof())) {
+                        __new = ios_base::eofbit;
+                        break;
+                    }
+                    if (Traits::eq(Traits::to_char_type(__c), __delim)) {
+                        if (__extract) {
+                            this->rdbuf()->sbumpc();
+                            ++__count;
+                        }
+                        break;
+                    }
+                    if (__stored + 1 >= __n) {
+                        if (__extract) __new = ios_base::failbit;
+                        break;
+                    }
+                    __to[__stored++] = Traits::to_char_type(__c);
+                    ++__count;
+                }
+            } _PCC_STREAM_CATCH(*this)
+        }
+        if (__n > 0) __to[__stored] = CharT();
+        if (__count == 0) __new |= ios_base::failbit;
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+    basic_istream &__back(CharT __c, bool __given) {
+        this->clear(this->rdstate() & ~ios_base::eofbit);
+        __count = 0;
+        bool __done = true;
+        const sentry __s(*this, true);
+        if (__s) try {
+            __done = !Traits::eq_int_type(__given ? this->rdbuf()->sputbackc(__c) : this->rdbuf()->sungetc(),
+                                          Traits::eof());
+        } _PCC_STREAM_CATCH(*this)
+        if (!__done) this->setstate(ios_base::badbit);
+        return *this;
+    }
+
+    static unsigned __digit(int __c) {
+        if (__c >= '0' && __c <= '9') return __c - '0';
+        const int __letter = __c | 32;
+        return __letter >= 'a' && __letter <= 'f' ? __letter - 'a' + 10 : 99;
+    }
+    // [facet.num.get.virtuals]: takes the longest text that starts an integer of basefield.
+    __pcc_scanned_integer __scan(ios_base::iostate &__new) {
+        __buffer_type *const __from = this->rdbuf();
+        __pcc_scanned_integer __r = {0, false, false, false};
+        const ios_base::fmtflags __field = this->flags() & ios_base::basefield;
+        unsigned __base = __field == ios_base::hex ? 16 : __field == ios_base::oct ? 8 : __field == 0 ? 0 : 10;
+        int __c = __code(__from->sgetc());
+        if (__c == '+' || __c == '-') {
+            __r.__negative = __c == '-';
+            __c = __code(__from->snextc());
+        }
+        if ((__base == 0 || __base == 16) && __c == '0') {
+            __r.__valid = true;
+            __c = __code(__from->snextc());
+            if (__c == 'x' || __c == 'X') {
+                __r.__valid = false;
+                __base = 16;
+                __c = __code(__from->snextc());
+            } else if (__base == 0) {
+                __base = 8;
+            }
+        } else if (__base == 0) {
+            __base = 10;
+        }
+        for (; __digit(__c) < __base; __c = __code(__from->snextc())) {
+            const unsigned __value = __digit(__c);
+            __r.__valid = true;
+            if (__r.__magnitude > (~0ULL - __value) / __base) __r.__overflow = true;
+            __r.__magnitude = __r.__magnitude * __base + __value;
+        }
+        if (__c == -1) __new |= ios_base::eofbit;
+        return __r;
+    }
+    template<class Int> basic_istream &__integer(Int &__v) {
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this);
+        if (__s) try {
+            const __pcc_scanned_integer __r = __scan(__new);
+            const Int __max = numeric_limits<Int>::max();
+            const bool __signed_negative = numeric_limits<Int>::is_signed && __r.__negative;
+            if (!__r.__valid) {
+                __v = 0;
+                __new |= ios_base::failbit;
+            } else if (__r.__overflow || __r.__magnitude > static_cast<unsigned long long>(__max) + __signed_negative) {
+                __v = __signed_negative ? numeric_limits<Int>::min() : __max;
+                __new |= ios_base::failbit;
+            } else {
+                __v = static_cast<Int>(__r.__negative ? 0ULL - __r.__magnitude : __r.__magnitude);
+            }
+        } _PCC_STREAM_CATCH(*this)
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+
+    static float __convert(const char *__s, char **__end, float) { return ::strtof(__s, __end); }
+    static double __convert(const char *__s, char **__end, double) { return ::strtod(__s, __end); }
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+    static long double __convert(const char *__s, char **__end, long double) { return ::strtold(__s, __end); }
+#endif
+    int __take(string &__field, int __c) {
+        __field.push_back(static_cast<char>(__c));
+        return __code(this->rdbuf()->snextc());
+    }
+    void __scan(string &__field, ios_base::iostate &__new) {
+        int __c = __code(this->rdbuf()->sgetc());
+        if (__c == '+' || __c == '-') __c = __take(__field, __c);
+        unsigned __base = 10;
+        if (__c == '0') {
+            __c = __take(__field, __c);
+            if (__c == 'x' || __c == 'X') {
+                __base = 16;
+                __c = __take(__field, __c);
+            }
+        }
+        while (__digit(__c) < __base) __c = __take(__field, __c);
+        if (__c == '.') __c = __take(__field, __c);
+        while (__digit(__c) < __base) __c = __take(__field, __c);
+        if ((__c | 32) == (__base == 16 ? 'p' : 'e')) {
+            __c = __take(__field, __c);
+            if (__c == '+' || __c == '-') __c = __take(__field, __c);
+            while (__digit(__c) < 10) __c = __take(__field, __c);
+        }
+        if (__c == -1) __new |= ios_base::eofbit;
+    }
+    template<class Float> basic_istream &__floating(Float &__v) {
+        ios_base::iostate __new = ios_base::goodbit;
+        const sentry __s(*this);
+        if (__s) try {
+            string __field;
+            __scan(__field, __new);
+            char *__end = nullptr;
+            __v = __convert(__field.c_str(), &__end, Float());
+            const Float __max = numeric_limits<Float>::max();
+            if (__field.empty() || *__end != 0) {
+                __v = 0;
+                __new |= ios_base::failbit;
+            } else if (__v > __max || __v < -__max) {
+                __v = __v > 0 ? __max : -__max;
+                __new |= ios_base::failbit;
+            }
+        } _PCC_STREAM_CATCH(*this)
+        if (__new != ios_base::goodbit) this->setstate(__new);
+        return *this;
+    }
+};
+
+// [istream.extractors]
+template<class CharT, class Traits>
+inline basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in, CharT &__c) {
+    ios_base::iostate __new = ios_base::goodbit;
+    const typename basic_istream<CharT, Traits>::sentry __s(__in);
+    if (__s) try {
+        const typename Traits::int_type __i = __in.rdbuf()->sbumpc();
+        if (Traits::eq_int_type(__i, Traits::eof())) __new = ios_base::eofbit | ios_base::failbit;
+        else __c = Traits::to_char_type(__i);
+    } _PCC_STREAM_CATCH(__in)
+    if (__new != ios_base::goodbit) __in.setstate(__new);
+    return __in;
+}
+template<class Traits>
+inline basic_istream<char, Traits> &operator>>(basic_istream<char, Traits> &__in, signed char &__c) {
+    return __in >> reinterpret_cast<char &>(__c);
+}
+template<class Traits>
+inline basic_istream<char, Traits> &operator>>(basic_istream<char, Traits> &__in, unsigned char &__c) {
+    return __in >> reinterpret_cast<char &>(__c);
+}
+
+// Takes a word of at most `__limit` characters, or of width() if that is less, and gives each one to `__store`.
+template<class CharT, class Traits, class Store>
+inline basic_istream<CharT, Traits> &__pcc_get_word(basic_istream<CharT, Traits> &__in, streamsize __limit,
+                                                    Store __store) {
+    ios_base::iostate __new = ios_base::goodbit;
+    streamsize __taken = 0;
+    const typename basic_istream<CharT, Traits>::sentry __s(__in);
+    if (__s) {
+        try {
+            typename Traits::int_type __c = __in.rdbuf()->sgetc();
+            for (; __taken < __limit; __c = __in.rdbuf()->snextc()) {
+                const int __code = basic_istream<CharT, Traits>::__code(__c);
+                if (__code == -1) __new = ios_base::eofbit;
+                if (__code == -1 || basic_istream<CharT, Traits>::__space(__code)) break;
+                __store(Traits::to_char_type(__c));
+                ++__taken;
+            }
+        } _PCC_STREAM_CATCH(__in)
+        __in.width(0);
+        if (__taken == 0) __new |= ios_base::failbit;
+    }
+    if (__new != ios_base::goodbit) __in.setstate(__new);
+    return __in;
+}
+template<class CharT, class Traits>
+inline basic_istream<CharT, Traits> &__pcc_get_array(basic_istream<CharT, Traits> &__in, CharT *__to, streamsize __n) {
+    const streamsize __width = __in.width();
+    if (__width > 0 && __width < __n) __n = __width;
+    CharT *__at = __to;
+    __pcc_get_word(__in, __n - 1, [&__at](CharT __c) { *__at++ = __c; });
+    *__at = CharT();
+    return __in;
+}
+#if __cplusplus >= 202002L
+template<class CharT, class Traits, size_t N>
+inline basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in, CharT (&__to)[N]) {
+    return __pcc_get_array(__in, __to, N);
+}
+template<class Traits, size_t N>
+inline basic_istream<char, Traits> &operator>>(basic_istream<char, Traits> &__in, unsigned char (&__to)[N]) {
+    return __pcc_get_array(__in, reinterpret_cast<char *>(__to), N);
+}
+template<class Traits, size_t N>
+inline basic_istream<char, Traits> &operator>>(basic_istream<char, Traits> &__in, signed char (&__to)[N]) {
+    return __pcc_get_array(__in, reinterpret_cast<char *>(__to), N);
+}
+#else
+template<class CharT, class Traits>
+inline basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in, CharT *__to) {
+    return __pcc_get_array(__in, __to, numeric_limits<streamsize>::max());
+}
+template<class Traits>
+inline basic_istream<char, Traits> &operator>>(basic_istream<char, Traits> &__in, unsigned char *__to) {
+    return __in >> reinterpret_cast<char *>(__to);
+}
+template<class Traits>
+inline basic_istream<char, Traits> &operator>>(basic_istream<char, Traits> &__in, signed char *__to) {
+    return __in >> reinterpret_cast<char *>(__to);
+}
+#endif
+
+// [string.io]
+template<class CharT, class Traits, class Allocator>
+inline basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in,
+                                                basic_string<CharT, Traits, Allocator> &__text) {
+    const streamsize __width = __in.width();
+    bool __first = true;  // The text stays if nothing can be read.
+    return __pcc_get_word(__in, __width > 0 ? __width : numeric_limits<streamsize>::max(), [&](CharT __c) {
+        if (__first) __text.clear();
+        __first = false;
+        __text.push_back(__c);
+    });
+}
+template<class CharT, class Traits, class Allocator>
+inline basic_istream<CharT, Traits> &getline(basic_istream<CharT, Traits> &__in,
+                                             basic_string<CharT, Traits, Allocator> &__text, CharT __delim) {
+    ios_base::iostate __new = ios_base::goodbit;
+    bool __any = false;
+    const typename basic_istream<CharT, Traits>::sentry __s(__in, true);
+    if (__s) {
+        try {
+            __text.clear();
+            for (;;) {
+                const typename Traits::int_type __c = __in.rdbuf()->sbumpc();
+                if (Traits::eq_int_type(__c, Traits::eof())) {
+                    __new = ios_base::eofbit;
+                    break;
+                }
+                __any = true;
+                if (Traits::eq(Traits::to_char_type(__c), __delim)) break;
+                __text.push_back(Traits::to_char_type(__c));
+            }
+        } _PCC_STREAM_CATCH(__in)
+        if (!__any) __new |= ios_base::failbit;
+    }
+    if (__new != ios_base::goodbit) __in.setstate(__new);
+    return __in;
+}
+template<class CharT, class Traits, class Allocator>
+inline basic_istream<CharT, Traits> &getline(basic_istream<CharT, Traits> &__in,
+                                             basic_string<CharT, Traits, Allocator> &__text) {
+    return getline(__in, __text, __in.widen('\n'));
+}
+template<class CharT, class Traits, class Allocator>
+inline basic_istream<CharT, Traits> &getline(basic_istream<CharT, Traits> &&__in,
+                                             basic_string<CharT, Traits, Allocator> &__text, CharT __delim) {
+    return getline(__in, __text, __delim);
+}
+template<class CharT, class Traits, class Allocator>
+inline basic_istream<CharT, Traits> &getline(basic_istream<CharT, Traits> &&__in,
+                                             basic_string<CharT, Traits, Allocator> &__text) {
+    return getline(__in, __text, __in.widen('\n'));
+}
+
+// [istream.manip]
+template<class CharT, class Traits>
+inline basic_istream<CharT, Traits> &ws(basic_istream<CharT, Traits> &__in) {
+    bool __more = true;
+    const typename basic_istream<CharT, Traits>::sentry __s(__in, true);
+    if (__s) try { __more = __in.__skip_space(); } _PCC_STREAM_CATCH(__in)
+    if (!__more) __in.setstate(ios_base::eofbit);
+    return __in;
+}
+
+// [istream.rvalue]
+template<class Stream, class T,
+         enable_if_t<!is_lvalue_reference<Stream>::value && is_base_of<ios_base, Stream>::value, int> = 0,
+         class = decltype(declval<Stream &>() >> declval<T>())>
+inline Stream &&operator>>(Stream &&__in, T &&__value) {
+    __in >> std::forward<T>(__value);
+    return std::move(__in);
+}
+
+template<class CharT, class Traits>
+class basic_iostream : public basic_istream<CharT, Traits>, public basic_ostream<CharT, Traits> {
+public:
+    typedef CharT char_type;
+    typedef Traits traits_type;
+    typedef typename Traits::int_type int_type;
+    typedef typename Traits::pos_type pos_type;
+    typedef typename Traits::off_type off_type;
+
+    explicit basic_iostream(basic_streambuf<CharT, Traits> *__sb)
+        : basic_istream<CharT, Traits>(__sb), basic_ostream<CharT, Traits>(__pcc_no_init) {}
+    virtual ~basic_iostream() {}
+
+protected:
+    basic_iostream(const basic_iostream &) = delete;
+    basic_iostream &operator=(const basic_iostream &) = delete;
+    basic_iostream(basic_iostream &&__other)
+        : basic_istream<CharT, Traits>(static_cast<basic_istream<CharT, Traits> &&>(__other)),
+          basic_ostream<CharT, Traits>(__pcc_no_init) {}
+    basic_iostream &operator=(basic_iostream &&__other) {
+        swap(__other);
+        return *this;
+    }
+    void swap(basic_iostream &__other) { basic_istream<CharT, Traits>::swap(__other); }
+};
+}
+#endif

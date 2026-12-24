@@ -116,7 +116,7 @@ def test_pointer_difference_uses_target_ptrdiff_overload(target, expected):
     ('long f(int*p,void*q){return p-q;}', 'cpp.invalid-operands'),
     ('struct S;long f(S*p,S*q){return p-q;}', 'cpp.incomplete-class'),
     ('long f(int(*p)[2],int(*q)[3]){return p-q;}', 'cpp.invalid-operands'),
-    ('long f(int(*p)[],int(*q)[]){return p-q;}', 'cpp.unsupported.unknown-bound-array-pointers'),
+    ('long f(int(*p)[],int(*q)[]){return p-q;}', 'cpp.unsupported.array-bound-deduction'),
     ('long f(int**p,const int**q){return p-q;}', 'cpp.invalid-operands'),
     ('long f(int*p){return p-nullptr;}', 'cpp.invalid-operands'),
     ('long f(){return nullptr-nullptr;}', 'cpp.invalid-operands'),

@@ -224,7 +224,6 @@ GAPS = (
     ('template<class T,class U> static U f(T x){return x;} template<int (*g)(int)> static int h(int x){return g(x);} int main(){ return h<f<int>>(0); }', 'cpp.unsupported.template-id-values'),
     ('template<class T,class U=long> static U f(T x){return x;} int main(){ long (*p)(int)=f<int>; return p(0); }', 'cpp.unsupported.template-id-values'),
     ('template<class T,class U=long> static U f(T x){return x;} int main(){ int (*p)(int)=f<int>; return p(0); }', 'cpp.unsupported.template-id-values'),
-    ('template<class T> static T f(T x){return x;} int main(){ int (*p)(int)=f; return p(0); }', 'cpp.unsupported.function-pointers'),
     ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<(0,w)>(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<true?w:nullptr>(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('int w(int x){return x;} static int (*p)(int)=(0,w); int main(){ return p(0); }', 'cpp.unsupported.static-initialization-analysis'),

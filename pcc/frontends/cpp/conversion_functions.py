@@ -13,7 +13,8 @@ candidates and is diagnosed. An operator function competes with the built-in
 operator, whose operand needs the user-defined conversion.
 
 A function that gives a reference converts to the value of the object that it
-denotes. Binding a reference to that object itself is not implemented.
+denotes. A reference to a type that is not const binds to that object itself
+([over.match.ref]).
 Itanium ABI 5.1.5.3 names a conversion function `cv <type>`.
 """
 from pcc.frontends.c.ast import c_ast
@@ -47,9 +48,9 @@ def _declarator(parser):
     dtype = unqualified(parser._abstract_pointer_type(parser._type(check_lowering=False)))
     given = result_type(dtype)
     if not (parser.types.arithmetic_operand(given) or is_enum_type(given) or is_class_type(given)
-            or pointer_type(given) and not function_type(unqualified(given).pointee)):
-        _unsupported("conversion functions are implemented for arithmetic, enumeration, object pointer and class "
-                     "types only", coord)
+            or pointer_type(given) or isinstance(dtype, ReferenceType) and function_type(given)):
+        _unsupported("conversion functions are implemented for arithmetic, enumeration, pointer and class types only",
+                     coord)
     parser._expect("(")
     if parser._peek().value != ")":
         raise CppDiagnostic("cpp.invalid-conversion-function", "a conversion function has no parameters", coord)
@@ -169,17 +170,17 @@ def parse_definition(parser, inline=False):
 
 def _declared(dtype):
     """The conversion functions of a class that no function of a nearer class hides."""
-    from pcc.frontends.cpp.inheritance import direct_base
-    found, hidden = [], []
-    current = unqualified(dtype)
-    while current is not None and current.definition is not None:
+    from pcc.frontends.cpp.base_graph import direct_bases
+    found, pending = [], [(unqualified(dtype), ())]
+    while pending:
+        current, hidden = pending.pop()
+        if current.definition is None:
+            continue
         functions = current.definition.conversion_functions
-        for function in functions:
-            if function.name not in hidden:
-                found.append(function)
-        for function in functions:
-            hidden.append(function.name)
-        current = direct_base(current)
+        found.extend([function for function in functions if function.name not in hidden
+                      and not any([function is known for known in found])])
+        hidden = (*hidden, *[function.name for function in functions])
+        pending.extend([(base, hidden) for base in direct_bases(current)[::-1]])
     return found
 
 
@@ -216,6 +217,33 @@ def select(source, destination, types, *, direct=False):
         elif rank == best_rank:
             best.append(function)
     return best
+
+
+def select_referent(source, reference, *, direct=False):
+    """[over.match.ref]: the best functions whose result this lvalue reference to a non-const type can refer to."""
+    from pcc.frontends.cpp.references import base_compatible, directly_compatible
+    found = []
+    for function, object_rank in _callable(source):
+        result = function.conversion_type
+        if isinstance(result, ReferenceType) and not result.rvalue and (direct or not function.conversion_explicit):
+            if directly_compatible(result.referent, reference, True):
+                found.append((object_rank, 0, function))
+            elif base_compatible(result.referent, reference, True):
+                found.append((object_rank, 1, function))
+    best = min((rank[:2] for rank in found), default=None)
+    return [function for *rank, function in found if tuple(rank) == best]
+
+
+def referent(parser, expression, reference, coord, *, direct=False):
+    """The object that a conversion function of a class gives to a reference, or the expression itself."""
+    from pcc.frontends.cpp.references import binds_temporary, direct_binding
+    if (reference.rvalue or binds_temporary(reference.referent) or not is_class_type(expression.dtype)
+            or direct_binding(expression, reference) or not _known(parser, expression.dtype)):
+        return expression
+    functions = select_referent(expression.dtype, reference, direct=direct)
+    if len(functions) > 1:
+        raise CppDiagnostic("cpp.ambiguous-conversion", "several conversion functions convert equally well", coord)
+    return _call(parser, expression, functions[0], coord) if functions else expression
 
 
 def _known(parser, dtype):

@@ -82,7 +82,7 @@ def parse(parser, definition, parameters):
     if parser._peek().value not in (":", "{"):
         raise CppDiagnostic("cpp.unsupported.member-templates",
                             "a constructor template requires a definition in its class", name.coord)
-    retain_tokens(parser, definition, symbol, parameter_symbols, collect_definition(parser, definition.dtype))
+    retain_tokens(parser, definition, symbol, parameter_symbols, collect_definition(parser))
     symbol.defined = True
 
 

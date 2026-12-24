@@ -26,7 +26,7 @@ def declare_member_template(definition, symbol, const=False, outside=False, stat
         raise CppDiagnostic('cpp.redeclaration', 'member template conflicts with a member', symbol.coord)
     if group is not None:
         for previous in group.overloads:
-            if not previous.template_parameters or signature_key(previous) != signature_key(symbol):
+            if previous.used_member is not None or not previous.template_parameters or signature_key(previous) != signature_key(symbol):
                 continue
             if previous.variadic != symbol.variadic:
                 continue

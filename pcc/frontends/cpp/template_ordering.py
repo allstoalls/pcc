@@ -11,14 +11,14 @@ arguments, not default arguments or the implicit object.
 
 It orders function templates of a namespace and non-static member templates
 whose parameters are template parameters, types without one, and pointers,
-const, arrays and class template-ids of them. A template-id may have expressions as
+const, arrays, functions and class template-ids of them. A template-id may have expressions as
 arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
 from pcc.frontends.cpp.templates import (
     ArrayBoundParameter, IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key,
 )
-from pcc.frontends.cpp.types import ArrayType, ConstType, PointerType, ReferenceType
+from pcc.frontends.cpp.types import ArrayType, ConstType, FunctionType, PointerType, ReferenceType
 
 
 def _shape(dtype, parameters, packed=()):
@@ -50,6 +50,9 @@ def _shape(dtype, parameters, packed=()):
         # [basic.type.qualifier]/5: an array of const elements is a const array.
         shape = ('array', bound, _unqualified(element))
         return ('const', shape) if element[0] == 'const' else shape
+    if type(dtype) is FunctionType and dependent(dtype):
+        inner = [_shape(part, parameters, packed) for part in (dtype.result, *dtype.parameters)]
+        return None if None in inner else ('template', FunctionType, *inner)  # Matched part by part as well.
     template, arguments = template_id(dtype)
     if template is not None:
         inner = [_shape(argument, parameters, packed) for argument in arguments]

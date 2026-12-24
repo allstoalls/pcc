@@ -70,7 +70,8 @@ def test_header_preprocessing_is_owned_and_byte_stable(header, monkeypatch):
     source = f'#include <{header}>\n#include <{header}>\n'
     first = preprocess_cpp(source, target_triple=LINUX)
     assert first == preprocess_cpp(source, target_triple=LINUX)
-    assert first.count('extern "C"') == 1
+    once = preprocess_cpp(f'#include <{header}>\n', target_triple=LINUX)
+    assert first.count('extern "C"') == once.count('extern "C"') > 0
 
 
 @pytest.mark.parametrize('target', [LINUX, LINUX_ARM, DARWIN])

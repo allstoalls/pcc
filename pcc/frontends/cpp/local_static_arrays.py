@@ -9,7 +9,8 @@ runtime expression or dynamic-initialization guard is projected.
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.arrays import (
-    const_array_elements, deduce_list_bound, lower_array_initializer,
+    const_array_elements, deduce_list_bound, lower_array_initializer, parse_string_initializer,
+    string_initializer_ahead,
 )
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -55,8 +56,12 @@ def declare(parser, name, dtype, *, for_init=False):
                                 'a local static array initializer requires modeled target constants', coord)
         return parser._enum_constant_expression(target, proof.value, coord).node
 
-    equals = parser._accept('=')
-    if parser._peek().value == '{':
+    stored_text = string_initializer_ahead(parser)
+    equals = None if stored_text else parser._accept('=')
+    if stored_text:
+        initializer, dtype = parse_string_initializer(parser, dtype, name.coord)
+        symbol.dtype = dtype
+    elif parser._peek().value == '{':
         initializer = parse_initializer_list(parser)
         if dtype.bound is None:
             dtype = deduce_list_bound(dtype, initializer, parser.types)

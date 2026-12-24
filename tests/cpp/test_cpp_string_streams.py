@@ -2,7 +2,6 @@
 
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
@@ -108,12 +107,3 @@ def test_owned_string_stream(case, tmp_path, monkeypatch):
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_string_stream(case, tmp_path):
     assert run_reference_cpp([("stream.cpp", PROGRAMS[case])], tmp_path) == 42
-
-
-@pytest.mark.parametrize("name", ["wstringbuf", "wostringstream"])
-def test_wide_streams_cannot_use_narrow_storage(name):
-    text = preprocess_cpp(HEADER + "int f() { return sizeof(std::" + name + "); }",
-                          target_triple=TARGET)
-    with pytest.raises(CppDiagnostic) as rejected:
-        CppParser(target_triple=TARGET).parse(text)
-    assert rejected.value.code == "cpp.static-assertion-failed"
