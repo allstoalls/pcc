@@ -1630,8 +1630,6 @@ PyObject *py_func_call_kwargs(
     PyObject *args_tuple,
     PyObject *kwargs
 );
-PyObject *py_functools_partial(PyObject *fn, PyObject *bound_args);
-PyObject *py_functools_partial_kw(PyObject *fn, PyObject *bound_args, PyObject *bound_kwargs);
 PyObject *py_instance_bind_method(PyObject *method, PyObject *self, const char *name);
 /* Owned override result; NULL/no error means use default type construction. */
 PyObject *py_class_metaclass_call(PyObject *cls, PyObject *args, PyObject *kwargs);

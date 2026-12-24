@@ -11,6 +11,7 @@ so their `encodings.<name>` modules are not here.
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
 | `Lib/_markupbase.py` | 14695 | `01046da4883344a898fb1261a0805a7ab1bae371e95ade31311ac03b43b33c98` |
+| `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
@@ -45,6 +46,8 @@ so their `encodings.<name>` modules are not here.
 | `Lib/timeit.py` | 14642 | `70b6223460556d89eb9455f8c79d8c8d3de993189f31e3e586621d4f7e2465a3` |
 | `Lib/tokenize.py` | 23365 | `3253bdce27b31649cc31c04e9bae6a74f5a59abd89077153f405aa77c792dfcb` |
 | `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
+| `Lib/types.py` | 11744 | `9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58` |
+| `Lib/warnings.py` | 1966 | `142225786de63c593f1c9abdacf5b4fc0b05dd847f6bed0ebb4b4aa2d4d93b02` |
 | `Lib/wave.py` | 25114 | `880bdd3146b6a4a54a34b0f03412e8aba0f3ffd18d746773bbd4f34ae9f0fa0e` |
 | `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |
 | `Lib/webbrowser.py` | 30148 | `723aa8f2cfe4838d3710a448e821c7863caaf98f699e078a51a2c47f07a4f3cd` |

@@ -17,7 +17,7 @@ Resizing an array in one thread while another thread uses it is not excluded.
 import sys as _sys
 from collections.abc import MutableSequence as _MutableSequence
 from operator import index as _index
-from types import GenericAlias as _GenericAlias
+from _pcc_type_alias import GenericAlias as _GenericAlias
 
 from pcc.extern import c_obj, c_rawptr, extern
 from pcc.unsafe import abi_constant, ptr_to_int, store_i8

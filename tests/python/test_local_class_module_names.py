@@ -82,6 +82,31 @@ def shadow():
 
 print(shadow().kind, Made(a=1), Made.__name__)
 ''',
+    "outside": r'''
+import sys
+
+
+def local():
+    class Pair:
+        kind = "own"
+
+        def again(self):
+            return Pair.kind
+    return Pair
+
+
+def read():
+    try:
+        return Pair
+    except NameError as error:
+        return str(error)
+
+
+print(read(), local().kind, local()().again(), local().__qualname__)
+print(read())
+sys.modules["__main__"].__dict__.update({"Pair": 2})
+print(read(), Pair, [Pair for _ in range(1)], (lambda: Pair)(), local().kind)
+''',
     "builtin": r'''
 def shadow():
     class list:

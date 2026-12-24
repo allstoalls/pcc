@@ -196,6 +196,8 @@ class AttrLoadLoweringMixin:
         if (self.ast_module.name != "sys" and "sys" in getattr(self, "_sibling_module_inits", ())
                 and name in (self._native_module_exports or {}).get("sys", {})):
             return ("module", "sys", name)
+        if name == "__dict__" and "sys" in getattr(self, "_sibling_module_inits", ()):
+            return ("module_dict", "sys")
         return None
 
     def _sys_attribute_is_assigned(self, name) -> bool:
@@ -244,9 +246,10 @@ class AttrLoadLoweringMixin:
         if kind == "none":
             literal = NoneLit(span=span, ty=NoneType(name="None"))
             return self._emit_slot_call_operand(literal, label)
-        if kind in ("builtin_function", "sys_exit"):
+        if kind in ("builtin_function", "sys_exit", "module_dict"):
             # ``builtins.len`` is the same object as the builtin ``len``;
-            # ``sys.exit`` is one builtin function of module sys.
+            # ``sys.exit`` is one builtin function of module sys. A module's
+            # namespace dict is registered once and stays.
             output = self._new_slot_call_root(label)
             previous = self._current_try_err_block()
             target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -256,6 +259,13 @@ class AttrLoadLoweringMixin:
             try:
                 if kind == "sys_exit":
                     value = self._emit_sys_exit_value()
+                elif kind == "module_dict":
+                    value = self.builder.call(
+                        self.runtime["py_module_attrs_dict"],
+                        [self._pooled_cstr_ptr(projection[1], ".module.dict"), ir.Constant(_I64, 1)],
+                        name=self._fresh("module.dict"),
+                    )
+                    self.builder.call(self.runtime["py_incref"], [value])
                 else:
                     value = self._emit_builtin_function_value(
                         projection[1], self._builtin_function_wrapper(projection[1]),

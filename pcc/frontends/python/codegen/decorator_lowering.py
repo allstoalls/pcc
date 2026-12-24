@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Assign, Attr, Call, Name, StrLit, TupleExpr
+from pcc.frontends.python.pipeline_exports import module_import_origins
 
 
 _NOOP_DECORATOR_QUALIFIED = frozenset(
@@ -317,24 +318,12 @@ class DecoratorLoweringMixin:
             value = stmt.value
             if not isinstance(value, Call):
                 return False
+            origins = module_import_origins(self.ast_module.body)
             partial_func = value.func
-            if isinstance(partial_func, Attr):
-                if partial_func.name != "partial":
-                    return False
-                partial_obj = partial_func.obj
-                return bool(
-                    isinstance(partial_obj, Name)
-                    and self._native_builtin_module_for_name(partial_obj.ident)
-                    == "functools"
-                )
-            if isinstance(partial_func, Name):
-                return bool(
-                    getattr(self, "_native_builtin_value_aliases", {}).get(
-                        partial_func.ident
-                    )
-                    == "functools.partial"
-                )
-            return False
+            if isinstance(partial_func, Attr) and isinstance(partial_func.obj, Name):
+                return partial_func.name == "partial" and origins.get(partial_func.obj.ident) == ("functools", "")
+            return (isinstance(partial_func, Name)
+                    and origins.get(partial_func.ident) == ("functools", "partial"))
         return False
 
     def _decorator_is_external_metadata_factory(self, dec) -> bool:

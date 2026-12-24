@@ -591,6 +591,7 @@ class LambdaHelperLoweringMixin:
         self.current_function = adapter
         self.current_func_def = None
         self._lambda_enclosing_qualname = qualname
+        self._open_python_activation(adapter)
         self.env = {}
         # Receiver facts describe the enclosing locals at this point. The
         # body keeps only those of the values it copies now; a parameter or
@@ -812,7 +813,14 @@ class LambdaHelperLoweringMixin:
         # The adapter is the lambda's function body. A body that needs a
         # CPython value becomes the same fail-closed stub as a def's body:
         # calling the lambda raises NotImplementedError.
-        self._strict_stub_function_with_cpy_fallback(adapter, "<lambda>")
+        fd = FuncDef(
+            span=expr.span, name="<lambda>", args=formals,
+            return_ty=DynType(name="dyn"), body=(),
+        )
+        if not self._strict_stub_function_with_cpy_fallback(adapter, "<lambda>"):
+            # sys._getframe and warnings see the lambda's own frame.
+            self.current_func_def = fd
+            self._instrument_python_activation(adapter, qualname)
 
         self.builder = saved_builder
         self.env = saved_env
@@ -842,10 +850,6 @@ class LambdaHelperLoweringMixin:
             for name in free_var_names
         )
         display_name = self._pooled_cstr_ptr("<lambda>", ".pyfunc.name")
-        fd = FuncDef(
-            span=expr.span, name="<lambda>", args=formals,
-            return_ty=DynType(name="dyn"), body=(),
-        )
         fn_obj = self._emit_rooted_native_callable(
             adapter, formals, capture_exprs, display_name, qualname, fd, "lambda.native",
             nested_scope=True,

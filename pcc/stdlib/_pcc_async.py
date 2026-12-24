@@ -54,6 +54,8 @@ def _error_of(kind, value):
 
 
 class async_generator:
+    __module__ = "builtins"
+
     def __init__(self, function, arguments, name):
         self._function = function
         self._arguments = arguments
@@ -66,6 +68,18 @@ class async_generator:
         self.ag_running = False
         self.__name__ = name
         self.__qualname__ = name
+
+    @property
+    def ag_suspended(self):
+        return self.ag_state == "AGEN_SUSPENDED"
+
+    @property
+    def ag_state(self):
+        if self.ag_running:
+            return "AGEN_RUNNING"
+        if self._finished or self._closed:
+            return "AGEN_CLOSED"
+        return "AGEN_CREATED" if self._body is None else "AGEN_SUSPENDED"
 
     def __repr__(self):
         return "<async_generator object " + self.__qualname__ + " at " + hex(id(self)) + ">"
@@ -157,6 +171,8 @@ class async_generator_asend:
     """What ``__anext__()`` and ``asend(value)`` return: an awaitable whose
     result is the next value the generator yields."""
 
+    __module__ = "builtins"
+
     def __init__(self, generator, value):
         self._generator = generator
         self._value = value
@@ -214,6 +230,8 @@ class async_generator_asend:
 
 class async_generator_athrow:
     """What ``athrow(...)`` and ``aclose()`` return."""
+
+    __module__ = "builtins"
 
     def __init__(self, generator, error):
         self._generator = generator

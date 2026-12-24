@@ -108,8 +108,8 @@ def _field_discovery_classifier_is_original():
 def native_projections_only(source: str, provider: str, library: bool = False) -> bool:
     """Prove that every use of the imported provider has a native owner.
 
-    A module of the library (``library``) can use ``sys``: it does not reach
-    the provider through ``sys.modules``.
+    A module of the library (``library``) can use ``sys`` and the namespace of
+    another object: it does not reach the provider through them.
 
     The live namespace publishes eval and exec, which require the full source
     parser. A type value is already the runtime's canonical object. Direct
@@ -185,7 +185,8 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
                 continue
         if isinstance(node, Attr):
             if node.name in ("__globals__", "__dict__", "modules", "globals", "locals", "vars",
-                             "dir", "eval", "exec", "__import__"):
+                             "dir", "eval", "exec", "__import__"
+                             ) and not (library and node.name in ("__globals__", "__dict__")):
                 return False
             if isinstance(node.obj, Name) and node.obj.ident == provider:
                 if provider != "builtins" or not value_position or node.name not in types:
@@ -202,8 +203,9 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
             pending.append((_py_ast_field_value(node, field, None), read))
     # Unaccounted spellings (including hidden bindings or string lookups)
     # are ambiguous. A bare module import still initializes its provider.
+    # __weakref__ in __slots__ is not a use.
     return (imports > 0 and direct_import == dotted
-            and source.count(provider) == imports + uses)
+            and source.replace("__weakref__", "").count(provider) == imports + uses)
 
 
 def uses_only_native_threading(source: str) -> bool:
@@ -499,7 +501,6 @@ NATIVE_IMPORT_FROMS = {
             "time_ns",
         }
     ),
-    "functools": frozenset({"partial"}),
     "string": _STRING_CONSTANTS,
     "math": frozenset(
         {

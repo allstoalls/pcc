@@ -1469,7 +1469,8 @@ class CallExpressionLoweringMixin:
         # print() has a bespoke kwarg parser (sep=, end=) handled inline.
         if name == "print":
             self._emit_print_call(expr)
-            return ir.Constant(_I1, 0)
+            # A lambda's body has no inferred types: its value is the object.
+            return ir.Constant(_I1, 0) if isinstance(expr.ty, NoneType) else self._emit_none_literal()
         # A consumer's result slot belongs to the call as it was written.
         written = expr
         if name == "__import__" and expr.kwargs:

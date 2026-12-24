@@ -23,7 +23,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_FUNC_ASYNC,
     PY_FLAG_FUNC_AUTO_PARK,
     PY_FLAG_FUNC_CONTINUATION_FACTORY,
-    PY_FLAG_FUNC_TRANSPARENT_CALL,
+    PY_FLAG_FUNC_NATIVE_MEMBER, PY_FLAG_FUNC_TRANSPARENT_CALL,
     PY_FLAG_FUNC_YIELDS,
     PY_TYPE_DICT,
     PY_TYPE_FUNC,
@@ -2703,6 +2703,15 @@ def _bind_signature_no_kwargs(sig, args_tuple, fn):
 
 @c_abi_export("py_func_new_bound")
 def py_func_new_bound(entry, captures_tuple, name, self_obj):
+    """A NEW function of the runtime's own: a method bound to ``self_obj``, or
+    the unbound method of a builtin type when that is NULL."""
+    fn = _func_new(entry, captures_tuple, name, self_obj)
+    if ptr_is_null(fn) == 0 and ptr_is_null(self_obj) != 0:
+        atomic_rmw_i32("or", fn, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FUNC_NATIVE_MEMBER, "relaxed")
+    return fn
+
+
+def _func_new(entry, captures_tuple, name, self_obj):
     if ptr_is_null(entry):
         return null()
     fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)
@@ -2734,7 +2743,7 @@ def py_func_new_bound(entry, captures_tuple, name, self_obj):
 
 @c_abi_export("py_func_new_named")
 def py_func_new_named(entry, captures_tuple, name):
-    return py_func_new_bound(entry, captures_tuple, name, null())
+    return _func_new(entry, captures_tuple, name, null())
 
 
 @c_abi_export("py_func_new")
@@ -3607,149 +3616,6 @@ def _func_call_kwargs_body(slots, output_offset: int, already_bound: int, use_sn
 @c_abi_export("py_func_call")
 def py_func_call(callable_obj, args_tuple):
     return py_func_call_kwargs(callable_obj, args_tuple, null())
-
-
-def _partial_entry_build(slots, has_kwargs: int) -> None:
-    # slots: output0, captures8, call args16, function24, bound32,
-    # kwargs40, full args48, current item56, preserved error64.
-    fn = py_tuple_get(load_ptr(slots, 8), 0)
-    store_ptr(slots, 24, fn)
-    if ptr_is_null(fn):
-        return
-    bound = py_tuple_get(load_ptr(slots, 8), 1)
-    store_ptr(slots, 32, bound)
-    if ptr_is_null(bound):
-        return
-    if has_kwargs:
-        kwargs = py_tuple_get(load_ptr(slots, 8), 2)
-        store_ptr(slots, 40, kwargs)
-        if ptr_is_null(kwargs):
-            return
-    nb: int = py_tuple_len(load_ptr(slots, 32))
-    na: int = py_tuple_len(load_ptr(slots, 16))
-    full = py_tuple_new(nb + na)
-    store_ptr(slots, 48, full)
-    if ptr_is_null(full):
-        return
-    i: int = 0
-    while i < nb + na:
-        if i < nb:
-            item = py_tuple_get(load_ptr(slots, 32), i)
-        else:
-            item = py_tuple_get(load_ptr(slots, 16), i - nb)
-        store_ptr(slots, 56, item)
-        if ptr_is_null(item):
-            return
-        py_tuple_set_item(load_ptr(slots, 48), i, load_ptr(slots, 56))
-        _func_clear_call_root(slots, 56)
-        i = i + 1
-    result = py_obj_call_forward(load_ptr(slots, 24), load_ptr(slots, 48), load_ptr(slots, 40))
-    store_ptr(slots, 0, result)
-
-
-def _partial_entry(captures, args, has_kwargs: int):
-    slots = stack_alloc(88)
-    memset(slots, 0, 88)
-    pcc_gc_frame_enter(global_addr("pcc_native_callable_result_frame_map"), slots)
-    pcc_gc_store_root(ptr_add(slots, 8), captures)
-    pcc_gc_store_root(ptr_add(slots, 16), args)
-    _partial_entry_build(slots, has_kwargs)
-    if ptr_is_null(load_ptr(slots, 0)):
-        _func_keep_call_error(slots, 64)
-    _func_clear_call_root(slots, 56)
-    _func_clear_call_root(slots, 48)
-    _func_clear_call_root(slots, 40)
-    _func_clear_call_root(slots, 32)
-    _func_clear_call_root(slots, 24)
-    _func_clear_call_root(slots, 16)
-    _func_clear_call_root(slots, 8)
-    error = load_ptr(slots, 64)
-    if ptr_is_null(error) == 0:
-        py_raise(error)
-        _func_clear_call_root(slots, 64)
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_slot(slots)
-
-
-def _pcc_partial_entry(captures, args):
-    return _partial_entry(captures, args, 0)
-
-
-def _pcc_partial_kw_entry(captures, args):
-    return _partial_entry(captures, args, 1)
-
-
-@c_abi_export("py_functools_partial")
-def py_functools_partial(fn, bound_args):
-    if ptr_is_null(fn):
-        return null()
-    bound = bound_args
-    made_bound: int = 0
-    if ptr_is_null(bound):
-        bound = py_tuple_new(0)
-        made_bound = 1
-    if ptr_is_null(bound):
-        return null()
-    captures = py_tuple_new(2)
-    if ptr_is_null(captures):
-        if made_bound != 0:
-            py_decref(bound)
-        return null()
-    py_tuple_set_item(captures, 0, fn)
-    py_tuple_set_item(captures, 1, bound)
-    p = py_func_new_bound_raw(_pcc_partial_entry, captures, cstr("partial"), null())
-    if ptr_is_null(p) == 0:
-        atomic_rmw_i32("or", p, 12, PY_FLAG_FUNC_TRANSPARENT_CALL, "relaxed")
-    py_decref(captures)
-    if made_bound != 0:
-        py_decref(bound)
-    return p
-
-
-@c_abi_export("py_functools_partial_kw")
-def py_functools_partial_kw(fn, bound_args, bound_kwargs):
-    if ptr_is_null(fn):
-        return null()
-    bound = bound_args
-    made_bound: int = 0
-    if ptr_is_null(bound):
-        bound = py_tuple_new(0)
-        made_bound = 1
-    if ptr_is_null(bound):
-        return null()
-    kwargs = bound_kwargs
-    made_kwargs: int = 0
-    if ptr_is_null(kwargs):
-        kwargs = py_dict_new()
-        made_kwargs = 1
-    if ptr_is_null(kwargs):
-        if made_bound != 0:
-            py_decref(bound)
-        return null()
-    captures = py_tuple_new(3)
-    if ptr_is_null(captures):
-        if made_bound != 0:
-            py_decref(bound)
-        if made_kwargs != 0:
-            py_decref(kwargs)
-        return null()
-    py_tuple_set_item(captures, 0, fn)
-    py_tuple_set_item(captures, 1, bound)
-    py_tuple_set_item(captures, 2, kwargs)
-    p = py_func_new_bound_raw(
-        _pcc_partial_kw_entry,
-        captures,
-        cstr("partial"),
-        null(),
-    )
-    if ptr_is_null(p) == 0:
-        atomic_rmw_i32("or", p, 12, PY_FLAG_FUNC_TRANSPARENT_CALL, "relaxed")
-    py_decref(captures)
-    if made_bound != 0:
-        py_decref(bound)
-    if made_kwargs != 0:
-        py_decref(kwargs)
-    return p
 
 
 def _update_wrapper_copy_attr(wrapper, wrapped, name) -> int:

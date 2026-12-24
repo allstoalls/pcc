@@ -194,15 +194,15 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
         # against the owned keyword table.
         "collections": (ROOT / "pcc/stdlib/collections.py").resolve(),
         "keyword": (ROOT / "pcc/stdlib/keyword.py").resolve(),
-        # The owned parse module uses builtin list[...] annotations. The
-        # native runtime dependency scanner conservatively includes types.
-        "types": (ROOT / "pcc/stdlib/types.py").resolve(),
-        # types.ModuleType reads the live sys object. Include its owned
-        # dependencies even when the entry never calls sys directly.
-        "sys": (ROOT / "pcc/stdlib/sys.py").resolve(),
+        # Its Counter and ChainMap are classes of collections.abc.
+        "collections.abc": (ROOT / "pcc/stdlib/collections.abc.py").resolve(),
+        "_pcc_async": (ROOT / "pcc/stdlib/_pcc_async.py").resolve(),
+        "_pcc_frozendict": (ROOT / "pcc/stdlib/_pcc_frozendict.py").resolve(),
+        "_thread": (ROOT / "pcc/stdlib/_thread.py").resolve(),
+        # The class of list[...], which the parse module's annotations name.
+        "_pcc_type_alias": (ROOT / "pcc/stdlib/_pcc_type_alias.py").resolve(),
+        # collections reads only native members of sys, so sys is not linked.
         "_sitebuiltins": (ROOT / "pcc/stdlib/_sitebuiltins.py").resolve(),
-        "_pcc_audit": (ROOT / "pcc/stdlib/_pcc_audit.py").resolve(),
-        "pcc.driver.python_target": (ROOT / "pcc/driver/python_target.py").resolve(),
     }
     assert (("top", ""), source) in observations
     for module_name in ("urllib", "urllib.parse"):

@@ -7,7 +7,7 @@ arguments, state and items its ``__reduce_ex__`` or ``__reduce__`` returns.
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_DICT, PY_TYPE_EXC, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
+from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_COROUTINE, PY_TYPE_DICT, PY_TYPE_EXC, PY_TYPE_FILE, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_GEN, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_ITER, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_THREAD_LOCK, PY_TYPE_THREAD_RLOCK, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -99,6 +99,9 @@ py_os_error_get_field = extern("py_os_error_get_field", (c_ptr, c_int64), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
+py_iter_copy = extern("py_iter_copy", (c_ptr, c_ptr), c_ptr)
+py_range_is = extern("py_range_is", (c_ptr,), c_int64)
+py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_value_is_frozendict = extern("py_value_is_frozendict", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 pcc_gc_retain = extern("pcc_gc_retain", (c_ptr,), c_ptr)
@@ -366,21 +369,6 @@ def _copy_list(obj, memo, deep: int):
     if (deep != 0 and _memo_set(memo, obj, out) != 0) or _fill_list(out, obj, memo, deep) != 0:
         py_decref(out)
         return null()
-    return out
-
-
-def _copy_shallow_tuple(obj):
-    length: int = py_tuple_len(obj)
-    out = py_tuple_new(length)
-    if ptr_is_null(out) != 0:
-        return null()
-    i: int = 0
-    while i < length:
-        item = py_tuple_get(obj, i)
-        py_tuple_set_item(out, i, item)
-        if ptr_is_null(item) == 0:
-            py_decref(item)
-        i = i + 1
     return out
 
 
@@ -1052,6 +1040,8 @@ def _copy_instance(obj, memo, deep: int):
         return _copy_by_reduction(obj, memo, deep)
     if py_err_occurred() != 0:
         return null()
+    if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+        return py_raise_type_named_error(cstr("cannot pickle '"), obj, cstr("' object"))
     if _is_exception_instance(obj) != 0:
         out = _copy_exception_new(obj, cls, memo, deep)
         if ptr_is_null(out) != 0:
@@ -1134,6 +1124,28 @@ def _copy_stored_state(obj, out, cls, memo, deep: int) -> int:
     return 0
 
 
+def _copy_other(obj, tag: int, memo, deep: int):
+    """Copy an object of a type that no caller handles: the object itself when
+    it cannot change, a new iterator, else CPython's TypeError."""
+    if tag == PY_TYPE_ITER:
+        held = pcc_gc_load_ptr(obj, ptr_add(obj, 16))
+        own: int = 0
+        if deep != 0 and ptr_is_null(held) == 0:
+            kind: int = _type_of(held)
+            if kind == PY_TYPE_LIST or kind == PY_TYPE_TUPLE:
+                held = _copy_object_deep(held, memo)
+                own = 1
+        copied = null() if py_err_occurred() != 0 else py_iter_copy(obj, held)
+        if own != 0:
+            py_decref(held)
+        return copied
+    if (tag == PY_TYPE_GEN or tag == PY_TYPE_COROUTINE or tag == PY_TYPE_FILE
+            or tag == PY_TYPE_THREAD_LOCK or tag == PY_TYPE_THREAD_RLOCK):
+        return py_raise_type_named_error(cstr("cannot pickle '"), obj, cstr("' object"))
+    py_incref(obj)
+    return obj
+
+
 def _refuse_view_copy():
     py_raise_owned(py_exc_new(3, cstr("cannot pickle memoryview objects")))
     return null()
@@ -1149,7 +1161,8 @@ def _copy_object_shallow(obj):
     if tag == PY_TYPE_LIST:
         return _copy_list(obj, null(), 0)
     if tag == PY_TYPE_TUPLE:
-        return _copy_shallow_tuple(obj)
+        py_incref(obj)
+        return obj
     if tag == PY_TYPE_DICT:
         return _copy_dict(obj, null(), 0)
     if tag == PY_TYPE_SET:
@@ -1157,7 +1170,7 @@ def _copy_object_shallow(obj):
     if tag == PY_TYPE_EXC:
         return _copy_builtin_exception(obj, null(), 0)
     if _is_instance(obj) != 0:
-        if py_value_is_frozendict(obj) != 0:
+        if py_value_is_frozendict(obj) != 0 or py_range_is(obj) != 0 or py_obj_is_slice(obj) != 0:
             py_incref(obj)
             return obj
         return _copy_instance(obj, null(), 0)
@@ -1165,8 +1178,7 @@ def _copy_object_shallow(obj):
         return py_bytearray_from_obj(obj)
     if tag == PY_TYPE_MEMORYVIEW:
         return _refuse_view_copy()
-    py_incref(obj)
-    return obj
+    return _copy_other(obj, tag, null(), 0)
 
 
 def _copy_object_deep(obj, memo):
@@ -1193,6 +1205,9 @@ def _copy_object_deep(obj, memo):
     if tag == PY_TYPE_EXC:
         return _copy_builtin_exception(obj, memo, 1)
     if _is_instance(obj) != 0:
+        if py_range_is(obj) != 0:
+            py_incref(obj)
+            return obj
         return _copy_instance(obj, memo, 1)
     if tag == PY_TYPE_BYTEARRAY:
         copied = py_bytearray_from_obj(obj)
@@ -1202,8 +1217,7 @@ def _copy_object_deep(obj, memo):
         return copied
     if tag == PY_TYPE_MEMORYVIEW:
         return _refuse_view_copy()
-    py_incref(obj)
-    return obj
+    return _copy_other(obj, tag, memo, 1)
 
 
 @c_abi_export("py_copy_copy")

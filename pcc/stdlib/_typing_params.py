@@ -1,11 +1,8 @@
 """typing's ParamSpec, TypeVarTuple, Unpack and Concatenate at run time."""
 
-import types
-
+from _pcc_type_alias import GenericAlias
 from _typing import NoDefault, TypeVar, _GenericAlias, _SpecialForm, _type_check, _type_repr
 from _typing_forms import _is_param_expr
-
-GenericAlias = types.GenericAlias
 
 
 class ParamSpecArgs:

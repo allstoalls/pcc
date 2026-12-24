@@ -127,3 +127,18 @@ class Holder:
 
 
 print(Holder.call(1, 2), Holder[3].a is Holder, Holder[3].b)
+
+
+class Static:
+    """A static function of a builtin type takes no receiver from an instance."""
+    table = str.maketrans
+    raw_table = bytes.maketrans
+    allocate = object.__new__
+    from_hex = bytes.fromhex
+    keys = dict.fromkeys
+    size = len
+
+
+static = Static()
+print(static.table("a", "b"), Static.table({"a": 1}), static.raw_table(b"a", b"b")[97])
+print(type(static.allocate(Static)).__name__, static.from_hex("41"), static.keys("ab"), static.size([1]))

@@ -478,6 +478,37 @@ def _closed_world_reexport_round_changed(changes) -> bool:
     return False
 
 
+def _closed_world_replaced_imports(src_path, module_name, body) -> dict:
+    """The names of a module's top-level from-imports that an import inside a
+    block of the module binds to something else: after ``from _slow import f``
+    a ``try: from _fast import f`` decides what ``f`` is only when it runs."""
+    from pcc.frontends.python.py_ast import For, If, ImportFrom, Try, While, With
+
+    blocks = (For, If, Try, While, With)
+    first = {}
+    pending = []
+    for stmt in body:
+        if _closed_world_is_node(stmt, ImportFrom):
+            source = _resolve_ast_import_from_module(src_path, module_name, stmt)
+            for name, alias in _py_ast_field_value(stmt, "names", ()):
+                first[alias or name] = (source, name)
+        elif _closed_world_is_node(stmt, blocks):
+            pending.append(stmt)
+    replaced = {}
+    while pending:
+        node = pending.pop()
+        if _closed_world_is_node(node, ImportFrom):
+            source = _resolve_ast_import_from_module(src_path, module_name, node)
+            for name, alias in _py_ast_field_value(node, "names", ()):
+                local = alias or name
+                if local in first and first[local] != (source, name):
+                    replaced[local] = True
+        elif _closed_world_is_node(node, blocks):
+            for field in ("body", "else_body", "finally_body"):
+                pending.extend(_py_ast_field_value(node, field, ()) or ())
+            for handler in _py_ast_field_value(node, "handlers", ()) or ():
+                pending.extend(_py_ast_field_value(handler, "body", ()))
+    return replaced
 def _platform_star_branches(stmt):
     """The star imports of each branch of ``if sys.platform ...`` and its
     ``elif`` and ``else``, those of the branch that runs on the platform of
@@ -569,6 +600,7 @@ def _merge_closed_world_reexports(
         mod_name: src_path for mod_name, src_path in zip(module_names, src_paths)
     }
 
+    replaced_names = {}
     changed = True
     while changed:
         round_changes = {}
@@ -578,6 +610,9 @@ def _merge_closed_world_reexports(
             if ast_mod is None:
                 continue
             exports = native_exports.setdefault(mod_name, {})
+            if mod_name not in replaced_names:
+                replaced_names[mod_name] = _closed_world_replaced_imports(
+                    src_path, mod_name, _py_ast_field_value(ast_mod, "body", ()))
             for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
                 src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
                 if not src_mod:
@@ -603,6 +638,8 @@ def _merge_closed_world_reexports(
                             exports[export_name] = info
                         continue
                     local_name = as_name or attr_name
+                    if local_name in replaced_names[mod_name]:
+                        continue
                     src_exports = native_exports.get(src_mod)
                     if src_exports and attr_name in src_exports:
                         previous = exports.get(local_name)
@@ -627,6 +664,7 @@ def _closed_world_reexport_edges(
     for mod_name, ast_mod, src_path in zip(module_names, parsed_modules, src_paths):
         if ast_mod is None:
             continue
+        replaced = _closed_world_replaced_imports(src_path, mod_name, _py_ast_field_value(ast_mod, "body", ()))
         for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
             src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
             if not src_mod:
@@ -637,7 +675,7 @@ def _closed_world_reexport_edges(
                     continue
                 local_name = as_name or attr_name
                 full_submodule = f"{src_mod}.{attr_name}"
-                if full_submodule in module_set:
+                if full_submodule in module_set or local_name in replaced:
                     continue
                 edges.append((mod_name, src_mod, attr_name, local_name, False))
     return edges

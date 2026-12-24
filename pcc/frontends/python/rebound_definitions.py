@@ -25,7 +25,8 @@ and every read of it gets the value it holds::
         Empty = __pcc_def2__Empty
 
 A name with two class statements, or a class and a ``def``, is ambiguous in
-the same way. Functions alone are not: codegen reads a function name with
+the same way. So is a class that an assignment replaces, in the module
+(``C = decorated(C)``) or in a function that declares the name global. Functions alone are not: codegen reads a function name with
 several definitions as a variable. A name imported from a module whose
 members the compiler lowers itself (typing, threading's locks) has no value
 to assign, so its statements stay as they are.
@@ -50,7 +51,9 @@ from dataclasses import replace
 from pcc.frontends.python.codegen.module_block_definitions import map_statement_blocks
 from pcc.frontends.python.pipeline_import_policy import owned_base
 from pcc.frontends.python.private_names import source_name
-from pcc.frontends.python.py_ast import Assign, ClassDef, Delete, DynType, FuncDef, Import, ImportFrom, Name
+from pcc.frontends.python.py_ast import (
+    Assign, ClassDef, Delete, DynType, FuncDef, Global, Import, ImportFrom, ListExpr, Name, TupleExpr,
+)
 
 # The module's namespace gets no class whose name starts so.
 REBOUND_NAME_PREFIX = "__pcc_def"
@@ -66,6 +69,12 @@ def lower_rebound_definitions(module, star_names, replaced_names):
     for name in star_names:
         if name in bindings:
             bindings[name].append("import")
+    if any("class" in kinds for kinds in bindings.values()):
+        shared = set()
+        _collect_global_names(module.body, shared)
+        for name in shared:
+            if name in bindings:
+                bindings[name].append("value")
     names = set()
     for name in bindings:
         kinds = bindings[name]
@@ -89,7 +98,9 @@ def defined_names(module) -> list:
     _collect_bindings(module.body, bindings)
     names = []
     for name in bindings:
-        if "owned" not in bindings[name] and not name.startswith(REBOUND_NAME_PREFIX):
+        kinds = bindings[name]
+        if ("owned" not in kinds and kinds.count("value") < len(kinds)
+                and not name.startswith(REBOUND_NAME_PREFIX)):
             names.append(name)
     if not _can_hold_raw_pointers(module):
         for stmt in module.body:
@@ -144,6 +155,27 @@ def replaced_definitions(attribute_writes, definitions) -> dict:
     return replaced
 
 
+def _collect_global_names(body, names):
+    """Add the names that functions in ``body`` declare global to ``names``."""
+    for stmt in body:
+        if isinstance(stmt, Global):
+            names.update(stmt.names)
+        elif isinstance(stmt, (FuncDef, ClassDef)):
+            _collect_global_names(stmt.body, names)
+        else:
+            map_statement_blocks(stmt, lambda block: _collect_global_names(block, names) or block)
+
+
+def _assigned_names(target):
+    if isinstance(target, Name):
+        return [target.ident]
+    names = []
+    if isinstance(target, (TupleExpr, ListExpr)):
+        for elem in target.elems:
+            names.extend(_assigned_names(elem))
+    return names
+
+
 def _collect_bindings(body, bindings):
     """Add the kinds of statements that bind each name to ``bindings``."""
     for stmt in body:
@@ -158,6 +190,10 @@ def _collect_bindings(body, bindings):
             for imported, alias in stmt.names:
                 owned = not stmt.level and owned_base(stmt.module or "", imported)
                 bindings.setdefault(alias or imported, []).append("owned" if owned else "import")
+        elif isinstance(stmt, Assign):
+            for target in stmt.targets if stmt.has_value else ():
+                for name in _assigned_names(target):
+                    bindings.setdefault(name, []).append("value")
         else:
             map_statement_blocks(stmt, lambda block: _collect_bindings(block, bindings) or block)
 

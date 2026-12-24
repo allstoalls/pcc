@@ -3722,7 +3722,11 @@ class UserFunctionLoweringMixin:
                     or self._decorator_is_functools_applied(dec)
                     or self._decorator_reads_decorated_binding(dec)):
                 factories[index] = self._emit_expr(dec)
-            elif self._decorator_is_runtime_value(dec):
+            elif (self._decorator_is_runtime_value(dec)
+                    or isinstance(dec, Name) and dec.ident in self.functions
+                    and self._decorators_are_native_functions(self._find_user_funcdef(dec.ident))):
+                # The second kind is a function that is decorated itself: its
+                # name is bound to what its decorators returned.
                 factories[index] = self._emit_expr(dec)
                 borrowed_values.add(index)
         fn_obj = self._emit_native_func_value(name, name, fn, ())

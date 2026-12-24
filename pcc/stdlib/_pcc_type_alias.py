@@ -1,0 +1,260 @@
+"""``list[int]`` and ``int | str``: types.GenericAlias and typing.Union.
+
+CPython writes both classes in C. The runtime imports this module when a
+program first evaluates one of them, and a source that does links it.
+"""
+from __future__ import annotations
+
+from pcc.extern import c_obj, c_void, extern
+
+_NoneType = type(None)
+
+
+def _type_repr(obj):
+    """CPython's _Py_typing_type_repr for one generic or union argument."""
+    if obj is Ellipsis:
+        return "..."
+    if obj is _NoneType or obj is None:
+        return "None"
+    if isinstance(obj, (GenericAlias, Union)):
+        return repr(obj)
+    if isinstance(obj, type):
+        module = getattr(obj, "__module__", "builtins")
+        qualname = getattr(obj, "__qualname__", None) or obj.__name__
+        if module == "builtins":
+            return qualname
+        return module + "." + qualname
+    return repr(obj)
+
+
+def _make_parameters(args):
+    """The type variables in ``args`` in order of first appearance: an
+    argument with ``__typing_subst__`` (a TypeVar) or the ``__parameters__``
+    of another alias; a type contributes none (CPython _Py_make_parameters)."""
+    parameters = []
+    for argument in args:
+        if isinstance(argument, type):
+            continue
+        if isinstance(argument, tuple):
+            found = _make_parameters(argument)
+        elif hasattr(argument, "__typing_subst__"):
+            found = (argument,)
+        else:
+            found = getattr(argument, "__parameters__", ())
+            if not isinstance(found, tuple):
+                found = ()
+        for parameter in found:
+            if parameter not in parameters:
+                parameters.append(parameter)
+    return tuple(parameters)
+
+
+class GenericAlias:
+    """Represent a PEP 585 generic type
+
+E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,)."""
+
+    __module__ = "types"
+
+    def __init__(self, origin, args):
+        if not isinstance(args, tuple):
+            args = (args,)
+        self.__origin__ = origin
+        self.__args__ = args
+        self.__parameters__ = _make_parameters(args)
+        self.__unpacked__ = False
+
+    def __getitem__(self, items):
+        """``list[T][int]``: substitute the type variables (CPython
+        _Py_subs_parameters)."""
+        parameters = self.__parameters__
+        if not parameters:
+            raise TypeError(repr(self) + " is not a generic class")
+        if not isinstance(items, tuple):
+            items = (items,)
+        for parameter in parameters:
+            prepare = getattr(parameter, "__typing_prepare_subst__", None)
+            if prepare is not None:
+                items = prepare(self, items)
+        if len(items) != len(parameters):
+            many = "many" if len(items) > len(parameters) else "few"
+            raise TypeError("Too " + many + " arguments for " + repr(self) + "; actual "
+                            + str(len(items)) + ", expected " + str(len(parameters)))
+        substitution = {}
+        for index in range(len(parameters)):
+            substitution[parameters[index]] = items[index]
+        arguments = []
+        for argument in self.__args__:
+            if isinstance(argument, type):
+                arguments.append(argument)
+                continue
+            subst = getattr(argument, "__typing_subst__", None)
+            if subst is not None:
+                arguments.append(subst(substitution[argument]))
+                continue
+            inner = getattr(argument, "__parameters__", ())
+            if isinstance(inner, tuple) and inner:
+                arguments.append(argument[tuple(substitution[x] for x in inner)])
+            else:
+                arguments.append(argument)
+        return GenericAlias(self.__origin__, tuple(arguments))
+
+    def __iter__(self):
+        unpacked = GenericAlias(self.__origin__, self.__args__)
+        unpacked.__unpacked__ = True
+        yield unpacked
+
+    @property
+    def __typing_unpacked_tuple_args__(self):
+        if self.__unpacked__ and self.__origin__ is tuple:
+            return self.__args__
+        return None
+
+    def __repr__(self):
+        star = "*" if self.__unpacked__ else ""
+        if not self.__args__:
+            return star + _type_repr(self.__origin__) + "[()]"
+        parts = []
+        for argument in self.__args__:
+            parts.append(_type_repr(argument))
+        return star + _type_repr(self.__origin__) + "[" + ", ".join(parts) + "]"
+
+    def __instancecheck__(self, obj):
+        raise TypeError("isinstance() argument 2 cannot be a parameterized generic")
+
+    def __subclasscheck__(self, cls):
+        raise TypeError("issubclass() argument 2 cannot be a parameterized generic")
+
+    def __reduce__(self):
+        if self.__unpacked__:
+            return next, (iter(GenericAlias(self.__origin__, self.__args__)),)
+        return GenericAlias, (self.__origin__, self.__args__)
+
+    def __eq__(self, other):
+        if not isinstance(other, GenericAlias):
+            return NotImplemented
+        return (self.__origin__ == other.__origin__ and self.__args__ == other.__args__
+                and self.__unpacked__ == other.__unpacked__)
+
+    def __hash__(self):
+        return hash(self.__origin__) ^ hash(self.__args__)
+
+    def __call__(self, *args, **kwargs):
+        result = self.__origin__(*args, **kwargs)
+        try:
+            result.__orig_class__ = self
+        except (AttributeError, TypeError):
+            pass
+        return result
+
+    def __mro_entries__(self, bases):
+        return (self.__origin__,)
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
+
+    def __getattr__(self, name):
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        return getattr(self.__origin__, name)
+
+
+def _union_member(value):
+    """The member that ``Union[..., value]`` has; _typing_forms, which a
+    program that names Union contains, puts typing's check here."""
+    return _NoneType if value is None else value
+
+
+class Union:
+    """Represent a union type
+
+E.g. for int | str"""
+
+    __module__ = "typing"
+
+    def __init__(self, args):
+        self.__args__ = args
+        self.__parameters__ = _make_parameters(args)
+
+    def __class_getitem__(cls, items):
+        if items == ():
+            raise TypeError("Cannot take a Union of no types.")
+        if not isinstance(items, tuple):
+            items = (items,)
+        return _union_of(tuple(_union_member(item) for item in items))
+
+    @property
+    def __origin__(self):
+        return Union
+
+    def __getitem__(self, items):
+        """``(int | T)[str]``: substitute the type variables."""
+        alias = GenericAlias(tuple, self.__args__)
+        if not self.__parameters__:
+            raise TypeError(repr(self) + " is not a generic class")
+        return _union_of(alias[items].__args__)
+
+    def __repr__(self):
+        parts = []
+        for argument in self.__args__:
+            parts.append(_type_repr(argument))
+        return " | ".join(parts)
+
+    def __eq__(self, other):
+        if not isinstance(other, Union):
+            return NotImplemented
+        return frozenset(self.__args__) == frozenset(other.__args__)
+
+    def __hash__(self):
+        return hash(frozenset(self.__args__))
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
+
+    def __instancecheck__(self, obj):
+        return isinstance(obj, self.__args__)
+
+    def __subclasscheck__(self, cls):
+        return issubclass(cls, self.__args__)
+
+
+def _union_operand(value):
+    # An object of the _typing module has the class attribute _union_member.
+    return (value is None or isinstance(value, (type, GenericAlias, Union))
+            or getattr(type(value), "_union_member", False) is True)
+
+
+def _union(left, right):
+    """``left | right`` for types, None, generic aliases and unions."""
+    if not _union_operand(left) or not _union_operand(right):
+        return NotImplemented
+    return _union_of((left, right))
+
+
+def _union_of(operands):
+    members = []
+    for operand in operands:
+        if isinstance(operand, Union):
+            items = operand.__args__
+        else:
+            items = (_NoneType if operand is None else operand,)
+        for item in items:
+            seen = False
+            for member in members:
+                if member is item or (type(member) is type(item) and member == item):
+                    seen = True
+            if not seen:
+                members.append(item)
+    if len(members) == 1:
+        return members[0]
+    return Union(tuple(members))
+
+
+_register = extern("py_register_type_alias_constructors", (c_obj, c_obj, c_obj), c_void)
+_register(GenericAlias, _union, Union)

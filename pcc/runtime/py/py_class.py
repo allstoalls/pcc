@@ -24,6 +24,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_FUNC_BUILTIN,
+    PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_TYPE_NONE,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -351,6 +352,7 @@ py_frozenset_from_iterable = extern("py_frozenset_from_iterable", (c_ptr,), c_pt
 _class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
+py_mappingproxy_new = extern("py_mappingproxy_new", (c_ptr,), c_ptr)
 _builtin_member_code = extern("pcc_class_builtin_member_code", (c_ptr, c_ptr), c_int64)
 _builtin_member = extern("pcc_class_builtin_member", (c_ptr, c_ptr, c_int64), c_ptr)
 
@@ -1634,11 +1636,17 @@ def _function_binds_instance(fn) -> int:
     """Whether a verified PY_TYPE_FUNC acts as a function descriptor.
 
     Methods already own their receiver. Builtin and extension functions
-    have no function descriptor either. An unbound native descriptor such
+    have no function descriptor either, nor have the static functions of a
+    builtin type, __new__ and maketrans. An unbound native descriptor such
     as dict.get has none of these markers and still needs its receiver.
     """
-    if (load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_BUILTIN) != 0:
+    flags: int = load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & PY_FLAG_FUNC_BUILTIN) != 0:
         return 0
+    if (flags & PY_FLAG_FUNC_NATIVE_MEMBER) != 0:
+        name = load_ptr(fn, 72)
+        if ptr_is_null(name) == 0 and (_strs_eq(name, cstr("__new__")) != 0 or _strs_eq(name, cstr("maketrans")) != 0):
+            return 0
     if ptr_is_null(load_ptr(fn, 16)) == 0 or ptr_is_null(load_ptr(fn, 80)) == 0:
         return 0
     return 1
@@ -2764,7 +2772,7 @@ def py_obj_vars(o):
     if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
         return py_obj_getattr(o, cstr("__dict__"))
     if _ptr_is_class(o):
-        attrs = _class_vars(o)
+        attrs = _class_vars_proxy(o)
         if ptr_is_null(attrs) == 0 or py_err_occurred() != 0:
             return attrs
     if _is_c_object(o) != 0 or pcc_capi_is_type_object_value(o) != 0:
@@ -2802,12 +2810,24 @@ def _public_members(attrs):
     return shown
 
 
+def _class_vars_proxy(cls):
+    """``cls.__dict__``: a read-only view of its namespace. NEW reference."""
+    namespace = _class_vars(cls)
+    if ptr_is_null(namespace) != 0:
+        return null()
+    view = py_mappingproxy_new(namespace)
+    py_decref(namespace)
+    return view
+
+
 def _class_vars(cls):
-    """``cls.__dict__``: its own namespace, the descriptors of its slots
-    included. NEW reference."""
+    """The class's own namespace, the descriptors of its slots included, as a
+    dict that nothing may write. NEW reference."""
     if pcc_class_slot_members_fill(cls) != 0:
         return null()
-    attrs = py_class_attrs_dict(cls, 1)
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        attrs = py_class_attrs_dict(cls, 1)
     if ptr_is_null(attrs) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
         if ptr_is_null(attrs) == 0:
             if _class_own_member(cls, cstr("__pcc_dataclass_fields__")) != 0:
@@ -3882,6 +3902,48 @@ def _class_new_lookup(cls) -> c_ptr:
     return null()
 
 
+@c_abi_export("py_class_new_override")
+def py_class_new_override(cls):
+    """A NEW reference to the ``__new__`` that a program assigned to ``cls``
+    or a base after the class body ran (``C.__new__ = staticmethod(f)``), or
+    NULL: py_class_lookup answers with the function of the class body."""
+    name = cstr("__new__")
+    owned: int = 0
+    key = pcc_cached_name_key(name)
+    if ptr_is_null(key) != 0:
+        key = py_str_new(name, 7)
+        if ptr_is_null(key) != 0:
+            return null()
+        owned = 1
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    found = null()
+    method = null()
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        index = index + 1
+        if ptr_is_null(owner) != 0 or (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            break  # A builtin class: its own allocator follows.
+        attrs = py_class_attrs_dict(owner, 0)
+        if ptr_is_null(attrs) == 0:
+            found = py_dict_get(attrs, key)
+        method = _own_method(owner, name)
+        if ptr_is_null(found) == 0 or ptr_is_null(method) == 0:
+            break
+    if owned != 0:
+        py_decref(key)
+    if _member_tag(found) == PY_TYPE_STATICMETHOD:
+        function = pcc_gc_load_ptr(found, ptr_add(found, PYSTATICMETHODOBJECT_FUNC_OFFSET))
+        py_incref(function)
+        py_decref(found)
+        found = function
+    if ptr_is_null(found) == 0 and ptr_eq(found, method) != 0:
+        py_decref(found)
+        return null()
+    return found
+
+
 def _metaclass_call_body(slots, owned):
     # The namespace owns descriptors; the native method table can also
     # contain a raw entry point. Preserve that distinction while binding.
@@ -4058,7 +4120,7 @@ def _class_getattr_found(cls, name):
         return null()
     cls = cls
     if _cstr_is_dunder_dict(name) != 0:
-        return _class_vars(cls)
+        return _class_vars_proxy(cls)
     metaclass = _metaclass(cls)
     meta_attr = null()
     if ptr_is_null(metaclass) == 0:
@@ -5084,7 +5146,7 @@ def py_class_metaclass_init(cls, unseen: int) -> int:
     if ptr_is_null(namespace) != 0:
         py_decref(args)
         return -1
-    own = py_obj_getattr(cls, cstr("__dict__"))
+    own = _class_vars(cls)
     if ptr_is_null(own) == 0:
         py_dict_update(namespace, own)
         py_decref(own)
