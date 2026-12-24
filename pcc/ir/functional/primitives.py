@@ -1,0 +1,338 @@
+"""Operations on values that need no function of the program.
+
+Operand kinds: `i` is a known integer, `v` is consumed, `b` is borrowed: the
+operation reads it, and it is dropped afterwards when nothing else needs it.
+A result of kind `i` is a known integer; a condition is the integer 0 or 1.
+An operation trusts its operands. A language that checks types at run time
+tests them first, with `is_integer` and `has_tag`.
+"""
+from pcc.ir.compat import ir
+from pcc.ir.managed import I1, I8, I32, I64, word
+
+from .runtime import FLOAT, FUNCTION, PARTIAL, TEXT, special_word
+
+CONDITIONS = {}
+OPERATIONS = {}
+
+
+def operation(name, operands, result="v", *, table=OPERATIONS):
+    def add(function):
+        table[name] = (operands, result, function)
+        return function
+    return add
+
+
+def condition(name, operands):
+    return operation(name, operands, "i", table=CONDITIONS)
+
+
+def _compare(name, symbol, unsigned=False):
+    @condition(name, "ii")
+    def emit(runtime, builder, left, right):
+        # Both words carry the same low bit, so their order is that of the integers.
+        compare = builder.icmp_unsigned if unsigned else builder.icmp_signed
+        return compare(symbol, left, right)
+
+
+for _name, _symbol in (("equal", "=="), ("not_equal", "!="), ("less", "<"), ("less_equal", "<="),
+                       ("greater", ">"), ("greater_equal", ">=")):
+    _compare(_name, _symbol)
+_compare("below", "<", unsigned=True)  # 0 <= left < right for right >= 0.
+
+
+@condition("same_word", "bb")
+def _same_word(runtime, builder, left, right):
+    """The same constant. Two objects never compare equal; see `identical`."""
+    return builder.icmp_unsigned("==", left, right)
+
+
+@condition("is_integer", "b")
+def _is_integer(runtime, builder, value):
+    return builder.trunc(value, I1)
+
+
+@condition("identical", "bb")
+def _identical(runtime, builder, left, right):
+    def emit(function, b):
+        left, right = function.args
+        constants = runtime.when(function, b, b.and_(runtime.is_managed(b, left), runtime.is_managed(b, right)))
+        equal = b.call(runtime.external("pcc_rt_managed_identity_equal", I32, [runtime.pointer(b, left).type] * 2),
+                       [runtime.pointer(b, left), runtime.pointer(b, right)])
+        b.ret(b.zext(b.icmp_unsigned("!=", equal, ir.Constant(I32, 0)), I64))
+        b.position_at_end(constants)
+        b.ret(b.zext(b.icmp_unsigned("==", left, right), I64))
+    result = builder.call(runtime.helper("identical", I64, [I64, I64], emit), [left, right])
+    return builder.icmp_unsigned("!=", result, word(0))
+
+
+def has_tag(runtime, builder, value, tag):
+    def emit(function, b):
+        value, tag = function.args
+        constant = runtime.when(function, b, runtime.is_managed(b, value))
+        b.ret(b.zext(b.icmp_signed("==", runtime.tag_of(b, value), tag), I64))
+        b.position_at_end(constant)
+        b.ret(word(0))
+    result = builder.call(runtime.helper("has_tag", I64, [I64, I64], emit), [value, word(tag)])
+    return builder.icmp_unsigned("!=", result, word(0))
+
+
+for _name, _tag in (("is_text", TEXT), ("is_float", FLOAT), ("is_array", -4)):
+    def _add(name, tag):
+        @condition(name, "b")
+        def emit(runtime, builder, value):
+            return has_tag(runtime, builder, value, tag)
+    _add(_name, _tag)
+
+
+@condition("is_function", "b")
+def _is_function(runtime, builder, value):
+    return builder.or_(has_tag(runtime, builder, value, FUNCTION), has_tag(runtime, builder, value, PARTIAL))
+
+
+# Integers. A result wraps to 63 bits, like OCaml's int.
+
+@operation("add", "ii", "i")
+def _add_integers(runtime, builder, left, right):
+    return builder.sub(builder.add(left, right), word(1))
+
+
+@operation("subtract", "ii", "i")
+def _subtract(runtime, builder, left, right):
+    return builder.add(builder.sub(left, right), word(1))
+
+
+@operation("multiply", "ii", "i")
+def _multiply(runtime, builder, left, right):
+    return builder.add(builder.mul(builder.sub(left, word(1)), runtime.native(builder, right)), word(1))
+
+
+@operation("quotient", "ii", "i")
+def _quotient(runtime, builder, left, right):
+    """Rounded toward zero. The divisor must not be zero; -2**62 / -1 wraps."""
+    return runtime.integer(builder, builder.sdiv(runtime.native(builder, left), runtime.native(builder, right)))
+
+
+@operation("remainder", "ii", "i")
+def _remainder(runtime, builder, left, right):
+    return runtime.integer(builder, builder.srem(runtime.native(builder, left), runtime.native(builder, right)))
+
+
+@operation("bit_and", "ii", "i")
+def _bit_and(runtime, builder, left, right):
+    return builder.and_(left, right)
+
+
+@operation("bit_or", "ii", "i")
+def _bit_or(runtime, builder, left, right):
+    return builder.or_(left, right)
+
+
+@operation("bit_xor", "ii", "i")
+def _bit_xor(runtime, builder, left, right):
+    return builder.or_(builder.xor(left, right), word(1))
+
+
+@operation("shift_left", "ii", "i")
+def _shift_left(runtime, builder, left, right):
+    """The count must be from 0 to 63."""
+    return builder.or_(builder.shl(builder.sub(left, word(1)), runtime.native(builder, right)), word(1))
+
+
+@operation("shift_right", "ii", "i")
+def _shift_right(runtime, builder, left, right):
+    return builder.or_(builder.ashr(left, runtime.native(builder, right)), word(1))
+
+
+@operation("shift_right_logical", "ii", "i")
+def _shift_right_logical(runtime, builder, left, right):
+    """Of the 63-bit pattern."""
+    return builder.or_(builder.lshr(left, runtime.native(builder, right)), word(1))
+
+
+def _overflows(name, combine):
+    @condition(name, "ii")
+    def emit(runtime, builder, left, right):
+        """Whether the exact result needs more than 63 bits."""
+        return combine(runtime, builder, left, right)
+
+
+def _sum_overflow(runtime, builder, left, right):
+    total = builder.add(builder.sub(left, word(1)), right)
+    return builder.icmp_signed("<", builder.and_(builder.xor(left, total), builder.xor(right, total)), word(0))
+
+
+def _difference_overflow(runtime, builder, left, right):
+    left, right = builder.sub(left, word(1)), builder.sub(right, word(1))
+    total = builder.sub(left, right)
+    return builder.icmp_signed("<", builder.and_(builder.xor(left, right), builder.xor(left, total)), word(0))
+
+
+def _product_overflow(runtime, builder, left, right):
+    def emit(function, b):
+        left, right = function.args
+        # left is doubled, so the machine product overflows exactly when 63 bits do.
+        left, right = b.sub(left, word(1)), runtime.native(b, right)
+        product = b.mul(left, right)
+        zero = runtime.when(function, b, b.icmp_signed("!=", right, word(0)))
+        minus = runtime.when(function, b, b.icmp_signed("!=", right, word(-1)))
+        b.ret(b.zext(b.icmp_signed("!=", b.sdiv(product, right), left), I64))
+        b.position_at_end(minus)
+        b.ret(b.zext(b.icmp_signed("==", left, word(-1 << 63)), I64))
+        b.position_at_end(zero)
+        b.ret(word(0))
+    result = builder.call(runtime.helper("product_overflow", I64, [I64, I64], emit), [left, right])
+    return builder.icmp_unsigned("!=", result, word(0))
+
+
+_overflows("sum_overflows", _sum_overflow)
+_overflows("difference_overflows", _difference_overflow)
+_overflows("product_overflows", _product_overflow)
+
+
+# Objects.
+
+@operation("tag", "b", "i")
+def _tag(runtime, builder, value):
+    """The tag of an object. The language must know that it is one."""
+    return runtime.integer(builder, runtime.tag_of(builder, value))
+
+
+@operation("assign_field", "biv", "i")
+def _assign_field(runtime, builder, target, index, value):
+    slot = runtime.native(builder, index)
+    runtime.assign(builder, runtime.pointer(builder, target), slot, slot, value)
+    return word(1)
+
+
+@operation("field_at", "bi")
+def _field_at(runtime, builder, value, index):
+    slot = runtime.native(builder, index)
+    return runtime.fetch(builder, runtime.pointer(builder, value), slot, slot)
+
+
+@operation("field_count", "b", "i")
+def _field_count(runtime, builder, value):
+    from .runtime import FIELDS_WORD
+    return runtime.integer(builder, runtime.descriptor_word(builder, runtime.pointer(builder, value), FIELDS_WORD))
+
+
+@operation("new_array", "iv")
+def _new_array(runtime, builder, count, value):
+    return runtime.new_array(builder, runtime.native(builder, count), value)
+
+
+@operation("length", "b", "i")
+def _length(runtime, builder, value):
+    """Elements of an array or bytes of a text."""
+    return runtime.integer(builder, runtime.length(builder, value))
+
+
+# Bytes.
+
+@operation("text_byte", "bi", "i")
+def _text_byte(runtime, builder, value, index):
+    data = runtime.payload(builder, runtime.pointer(builder, value))
+    byte = builder.load(builder.gep(data, [runtime.native(builder, index)]))
+    return runtime.integer(builder, builder.zext(byte, I64))
+
+
+@operation("set_text_byte", "bii", "i")
+def _set_text_byte(runtime, builder, value, index, byte):
+    data = runtime.payload(builder, runtime.pointer(builder, value))
+    builder.store(builder.trunc(runtime.native(builder, byte), I8),
+                  builder.gep(data, [runtime.native(builder, index)]))
+    return word(1)
+
+
+@operation("new_text", "i")
+def _new_text(runtime, builder, count):
+    """Zero bytes."""
+    return builder.ptrtoint(runtime.new_bytes(builder, runtime.native(builder, count)), I64)
+
+
+@operation("copy_text", "bibii", "i")
+def _copy_text(runtime, builder, target, at, source, start, count):
+    """Copy bytes between texts, which may be the same one."""
+    into = builder.gep(runtime.payload(builder, runtime.pointer(builder, target)), [runtime.native(builder, at)])
+    out = builder.gep(runtime.payload(builder, runtime.pointer(builder, source)), [runtime.native(builder, start)])
+    runtime.move(builder, into, out, runtime.native(builder, count))
+    return word(1)
+
+
+# Output and the end of the process.
+
+@operation("write", "b", "i")
+def _write(runtime, builder, value):
+    runtime.write_text(builder, 1, value)
+    return word(1)
+
+
+@operation("write_error", "b", "i")
+def _write_error(runtime, builder, value):
+    runtime.write_text(builder, 2, value)
+    return word(1)
+
+
+@operation("write_integer", "i", "i")
+def _write_integer(runtime, builder, value):
+    builder.call(runtime.output.integer_helper(),
+                 [ir.Constant(I32, 1), runtime.native(builder, value), ir.Constant(I1, 1)])
+    return word(1)
+
+
+# Floating point.
+
+def _float_operation(name, method):
+    @operation(name, "bb")
+    def emit(runtime, builder, left, right):
+        return runtime.float_box(builder, getattr(builder, method)(runtime.float_value(builder, left),
+                                                                   runtime.float_value(builder, right)))
+
+
+for _name, _method in (("float_add", "fadd"), ("float_subtract", "fsub"), ("float_multiply", "fmul"),
+                       ("float_divide", "fdiv")):
+    _float_operation(_name, _method)
+
+
+def _float_compare(name, symbol):
+    @condition(name, "bb")
+    def emit(runtime, builder, left, right):
+        return builder.fcmp_ordered(symbol, runtime.float_value(builder, left), runtime.float_value(builder, right))
+
+
+for _name, _symbol in (("float_equal", "=="), ("float_less", "<"), ("float_less_equal", "<=")):
+    _float_compare(_name, _symbol)
+
+
+@operation("float_of_integer", "i")
+def _float_of_integer(runtime, builder, value):
+    return runtime.float_box(builder, builder.sitofp(runtime.native(builder, value), ir.DoubleType()))
+
+
+@operation("integer_of_float", "b", "i")
+def _integer_of_float(runtime, builder, value):
+    """Toward zero. The value must fit."""
+    return runtime.integer(builder, builder.fptosi(runtime.float_value(builder, value), I64))
+
+
+@operation("special_payload", "b", "i")
+def _special_payload(runtime, builder, value):
+    return runtime.integer(builder, builder.lshr(value, word(8)))
+
+
+@operation("special_kind", "b", "i")
+def _special_kind(runtime, builder, value):
+    """The kind of a special constant, or -1."""
+    special = builder.icmp_unsigned("==", builder.and_(value, word(3)), word(2))
+    kind = builder.lshr(builder.and_(value, word(255)), word(2))
+    return runtime.integer(builder, builder.select(special, kind, word(-1)))
+
+
+def _make_special(kind):
+    @operation("special_" + str(kind), "i")
+    def emit(runtime, builder, payload):
+        return builder.or_(builder.shl(runtime.native(builder, payload), word(8)), word(special_word(kind, 0)))
+
+
+for _kind in range(8):
+    _make_special(_kind)
