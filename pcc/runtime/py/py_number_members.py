@@ -695,8 +695,7 @@ def _to_float(value):
         py_incref(value)
         return value
     number: float = py_float_to_f64(value)
-    if number != 0.0 and number == number * 2.0:
-        py_raise_owned(py_exc_new(15, cstr("int too large to convert to float")))
+    if py_err_occurred() != 0:
         return null()
     return py_float_from_f64(number)
 

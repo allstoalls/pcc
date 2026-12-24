@@ -24,6 +24,7 @@ _handled_current = extern("py_exc_handled_current", (), c_obj)
 _intern_string = extern("py_str_intern", (c_obj,), c_obj)
 _print_unhandled = extern("py_exc_print_unhandled", (c_obj,), None)
 _reference_count = extern("py_sys_getrefcount", (c_obj,), c_int64)
+_memory_size = extern("py_obj_sizeof", (c_obj,), c_int64)
 _digits_limit = extern("py_int_max_str_digits", (), c_int64)
 _digits_set_limit = extern("py_int_set_max_str_digits", (c_int64,), None)
 
@@ -256,12 +257,16 @@ def _getframemodulename(depth=0):
 
 def getsizeof(object, default=_NO_DEFAULT, /):
     """The size of ``object`` in bytes as its ``__sizeof__`` answers."""
+    method = getattr(type(object), "__sizeof__", None)
+    if method is None:
+        # A builtin type here has no such method; the runtime knows its layout.
+        return _memory_size(object)
     try:
-        size = type(object).__sizeof__(object)
-    except (AttributeError, TypeError):
+        size = _index_value(method(object))
+    except TypeError:
         if default is not _NO_DEFAULT:
             return default
-        raise TypeError("Type " + type(object).__name__ + " doesn't define __sizeof__") from None
+        raise
     if size < 0:
         raise ValueError("__sizeof__() should return >= 0")
     return size

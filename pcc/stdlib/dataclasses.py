@@ -24,6 +24,7 @@ __all__ = [
 _frozen_instance_error_class = extern("py_frozen_instance_error_class", (), c_obj)
 _freeze_fields = extern("py_class_freeze_fields", (c_obj, c_str), c_int64)
 _with_signature = extern("py_func_with_signature", (c_obj, c_obj, c_str), c_obj)
+_own_member = extern("pcc_class_own_member", (c_obj, c_str), c_int64)
 
 try:
     # The class the runtime raises for a store to a frozen dataclass.
@@ -209,8 +210,9 @@ def _declared_of(cls):
         found = namespace.get("__dataclass_fields__")
         if found is not None:
             break
-        spec = namespace.get("__pcc_dataclass_fields__")
-        if spec is not None:
+        # The class __dict__ does not show the compiler's own entries.
+        if _HAS_RUNTIME and _own_member(owner, "__pcc_dataclass_fields__"):
+            spec = owner.__pcc_dataclass_fields__
             found = _DECLARED.get(owner)
             if found is None:
                 found = {}
@@ -287,6 +289,16 @@ def _set_new_attribute(cls, name, function):
         return True
     setattr(cls, name, _set_qualname(cls, function, name))
     return False
+
+
+def _init_fields(cls):
+    """The Fields that the ``__init__`` of a compiled dataclass takes, in the
+    order of its parameters; None for another class."""
+    if not (_HAS_RUNTIME and _own_member(cls, "__pcc_dataclass_fields__")):
+        return None
+    accepted = [item for item in _declared_of(cls).values()
+                if item.init and item._field_type is not _FIELD_CLASSVAR]
+    return [item for item in accepted if not item.kw_only] + [item for item in accepted if item.kw_only]
 
 
 def _init_function(cls, declared, frozen, has_post_init):

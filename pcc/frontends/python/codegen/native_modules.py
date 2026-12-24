@@ -2669,7 +2669,7 @@ class NativeModuleAliasMixin:
                 self._attr_name_ptr(attr_name),
                 self._fresh(f"compiled.module.value.{attr_name}"),
             )
-            self._emit_attribute_error_if_null(value, attr_name, span)
+            self._emit_attribute_error_if_null(value, attr_name, span, module_name)
             return value
         if kind == "class" and hasattr(self, "class_lowering"):
             owning_module = info.get("owning_module", module_name)

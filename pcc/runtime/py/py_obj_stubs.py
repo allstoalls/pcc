@@ -243,7 +243,11 @@ def py_float_to_f64(o) -> float:
     if tag == PY_TYPE_FLOAT:  # PY_TYPE_FLOAT
         return load_f64(o, 16)
     if tag == PY_TYPE_INT:  # PY_TYPE_INT (bignum)
-        return py_bigint_to_double(o)
+        wide: float = py_bigint_to_double(o)
+        if wide - wide != 0.0:
+            # Too large for a float: infinity, with CPython's error pending.
+            py_raise_owned(py_exc_new(15, cstr("int too large to convert to float")))
+        return wide
     if tag == PY_TYPE_BOOL:  # Header-only immutable singletons have no value payload.
         return 1.0 if ptr_eq(o, global_load_ptr("py_True")) != 0 else 0.0
     # An int or float subclass instance converts by the value its payload
@@ -330,8 +334,15 @@ def py_float_add(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) + py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) + py_float_to_f64(b))
     return null()
+
+
+def _float_result(value: float):
+    """NEW float, or NULL when an int operand was too large for a float."""
+    if value - value != 0.0 and py_err_occurred() != 0:
+        return null()
+    return py_float_from_f64(value)
 
 
 @c_abi_export("py_float_sub")
@@ -346,7 +357,7 @@ def py_float_sub(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) - py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) - py_float_to_f64(b))
     return null()
 
 
@@ -362,7 +373,7 @@ def py_float_mul(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) * py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) * py_float_to_f64(b))
     return null()
 
 

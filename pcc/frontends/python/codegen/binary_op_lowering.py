@@ -1283,12 +1283,20 @@ class BinaryOpLoweringMixin:
         # Python ``/`` always returns float even if both operands are
         # integers.
         if op == "/":
+            ints = (isinstance(lhs_ty, (IntType, BoolType)) and isinstance(rhs_ty, (IntType, BoolType))
+                    and not _raw_int_name(lhs_ty) and not _raw_int_name(rhs_ty)
+                    and not getattr(self, "_freestanding_module", False)
+                    and not getattr(self, "_runtime_port_module", False))
+            if ints and (isinstance(lhs.type, ir.PointerType) or isinstance(rhs.type, ir.PointerType)):
+                return self._emit_boxed_int_ratio(lhs, lhs_ty, rhs, rhs_ty)
             lf = self._to_double(lhs, lhs_ty)
             rf = self._to_double(rhs, rhs_ty)
             rf_is_zero = self.builder.fcmp_ordered(
                 "==", rf, ir.Constant(_DOUBLE, 0.0), name=self._fresh("td_bz")
             )
             self._emit_zero_division_check(rf_is_zero, "division by zero")
+            if ints:
+                return self._emit_int_ratio(lf, rf, lhs, rhs)
             return self.builder.fdiv(lf, rf, name=self._fresh("fdiv"))
 
         # Pick the result's IR type: float if either operand is float.
@@ -1991,6 +1999,120 @@ class BinaryOpLoweringMixin:
             _CSTR,
             name=self._fresh("tag.ptr"),
         )
+    def _emit_boxed_int_ratio(self, lhs, lhs_ty, rhs, rhs_ty) -> ir.Value:
+        """``lhs / rhs`` of two ints, one of them an object of any size."""
+        operands = []
+        boxed = []
+        for value, ty in ((lhs, lhs_ty), (rhs, rhs_ty)):
+            operand = marshal.marshal_to_object(self.builder, self.module, self.runtime, value, ty)
+            operands.append(operand)
+            if not isinstance(value.type, ir.PointerType):
+                boxed.append(operand)
+        result = self.builder.call(
+            self.runtime["py_int_truediv"], operands, name=self._fresh("ratio.object"),
+        )
+        for operand in boxed:
+            self.builder.call(self.runtime["py_decref"], [operand])
+        self._emit_post_call_err_check(None, error_value=result)
+        ratio = marshal.marshal_from_object(
+            self.builder, self.module, self.runtime, result, FloatType(name="float"),
+        )
+        self.builder.call(self.runtime["py_decref"], [result])
+        return ratio
+
+    def _emit_int_ratio(self, lf, rf, lhs, rhs) -> ir.Value:
+        """``lhs / rhs`` of two machine ints whose doubles are ``lf`` and
+        ``rf``. Below 2**53 those are exact and one division rounds once; the
+        runtime divides anything larger from the exact quotient."""
+        exact = None
+        for value in (lf, rf):
+            if isinstance(value, ir.Constant):
+                continue
+            for operator, limit in (("<", 9007199254740992.0), (">", -9007199254740992.0)):
+                inside = self.builder.fcmp_ordered(
+                    operator, value, ir.Constant(_DOUBLE, limit), name=self._fresh("ratio.exact"),
+                )
+                exact = inside if exact is None else self.builder.and_(
+                    exact, inside, name=self._fresh("ratio.exact"),
+                )
+        if exact is None:
+            return self.builder.fdiv(lf, rf, name=self._fresh("fdiv"))
+        fast_bb = self.current_function.append_basic_block(name=self._fresh("ratio.fast"))
+        wide_bb = self.current_function.append_basic_block(name=self._fresh("ratio.wide"))
+        done_bb = self.current_function.append_basic_block(name=self._fresh("ratio.done"))
+        self.builder.cbranch(exact, fast_bb, wide_bb)
+        self.builder.position_at_end(fast_bb)
+        fast = self.builder.fdiv(lf, rf, name=self._fresh("fdiv"))
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(wide_bb)
+        operands = []
+        for value in (lhs, rhs):
+            operands.append(self.builder.call(
+                self.runtime["py_int_from_i64"], [self._to_int64(value, IntType(name="int"))],
+                name=self._fresh("ratio.operand"),
+            ))
+        # Neither is so large that the quotient could leave the float range.
+        wide = self.builder.call(
+            self.runtime["py_int_ratio"], operands, name=self._fresh("ratio.wide"),
+        )
+        for operand in operands:
+            self.builder.call(self.runtime["py_decref"], [operand])
+        wide_end = self.builder.block
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(done_bb)
+        result = self.builder.phi(_DOUBLE, name=self._fresh("ratio"))
+        result.add_incoming(fast, fast_bb)
+        result.add_incoming(wide, wide_end)
+        return result
+
+    def _emit_float_floor_quotient(self, lv: ir.Value, rv: ir.Value) -> ir.Value:
+        """``lv // rv`` for a nonzero divisor, by CPython's _float_div_mod.
+
+        The quotient comes from the exact fmod remainder: ``1.0 // 0.1`` is
+        9.0, while the rounded ``1.0 / 0.1`` already is 10.0.
+        """
+        zero = ir.Constant(_DOUBLE, 0.0)
+        one = ir.Constant(_DOUBLE, 1.0)
+        rest = self.builder.call(
+            self._get_fmod_function(), [lv, rv], name=self._fresh("ffloor_rest"))
+        quotient = self.builder.fdiv(
+            self.builder.fsub(lv, rest, name=self._fresh("ffloor_whole")), rv,
+            name=self._fresh("ffloor_div"),
+        )
+        differs = self.builder.xor(
+            self.builder.fcmp_ordered("<", rest, zero, name=self._fresh("ffloor_rest_neg")),
+            self.builder.fcmp_ordered("<", rv, zero, name=self._fresh("ffloor_div_neg")),
+            name=self._fresh("ffloor_signs"),
+        )
+        below = self.builder.and_(
+            self.builder.fcmp_ordered("!=", rest, zero, name=self._fresh("ffloor_inexact")),
+            differs, name=self._fresh("ffloor_below"),
+        )
+        quotient = self.builder.select(
+            below, self.builder.fsub(quotient, one, name=self._fresh("ffloor_less")), quotient,
+            name=self._fresh("ffloor_div"),
+        )
+        floor = self.builder.call(
+            self._get_floor_intrinsic(), [quotient], name=self._fresh("ffloor"))
+        # The quotient is within rounding of an integer; take the nearest.
+        above = self.builder.fcmp_ordered(
+            ">", self.builder.fsub(quotient, floor, name=self._fresh("ffloor_left")),
+            ir.Constant(_DOUBLE, 0.5), name=self._fresh("ffloor_above"),
+        )
+        floor = self.builder.select(
+            above, self.builder.fadd(floor, one, name=self._fresh("ffloor_next")), floor,
+            name=self._fresh("ffloor"),
+        )
+        # A zero has the sign of the true quotient, which is below one here.
+        signed_zero = self.builder.fmul(
+            self.builder.fdiv(lv, rv, name=self._fresh("ffloor_true")), zero,
+            name=self._fresh("ffloor_zero"),
+        )
+        return self.builder.select(
+            self.builder.fcmp_ordered("==", quotient, zero, name=self._fresh("ffloor_is_zero")),
+            signed_zero, floor, name=self._fresh("ffloor"),
+        )
+
     def _emit_binop_float(self, op: str, lv: ir.Value, rv: ir.Value) -> ir.Value:
         if op == "+":
             return self.builder.fadd(lv, rv, name=self._fresh("fadd"))
@@ -2008,10 +2130,7 @@ class BinaryOpLoweringMixin:
                 ),
                 "division by zero",
             )
-            q = self.builder.fdiv(lv, rv, name=self._fresh("fdiv_q"))
-            # Inline llvm.floor.f64 intrinsic.
-            floor_fn = self._get_floor_intrinsic()
-            return self.builder.call(floor_fn, [q], name=self._fresh("ffloor"))
+            return self._emit_float_floor_quotient(lv, rv)
         if op == "%":
             # ``x % 0.0`` raises ZeroDivisionError (fmod would yield nan).
             self._emit_zero_division_check(

@@ -47,6 +47,11 @@ from pcc.frontends.python.assignment_expressions import (
     spell_lambda_locals,
     walrus_declarations,
 )
+from pcc.frontends.python.lazy_import_lowering import (
+    LazyImports,
+    lower_lazy_imports,
+    refused_lazy_import,
+)
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.enum_class_bodies import report_enum_members
@@ -130,7 +135,6 @@ class LiftError(Exception):
 
 
 # The import would have to wait for the name's first use, and raise there.
-LAZY_IMPORT_GAP = "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED: lazy imports are not implemented"
 
 
 def _parse_float_literal_lift(text: str) -> float:
@@ -159,6 +163,9 @@ def _is_raw(body) -> bool:
 
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     lower_annotation_scopes(mod)
+    refused = refused_lazy_import(mod.body)
+    if refused is not None:
+        raise LiftError(refused[1] + " (" + filename + ", line " + str(refused[0].line) + ")")
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
     L.enter_marker_scope(mod.body, False, None)
@@ -235,6 +242,8 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         docstring = flat[0].expr.value
     if L.names_package_path and os.path.basename(filename) == "__init__.py":
         flat = _with_package_path_binding(flat, filename, docstring is not None)
+    if L.lazy_imports.names:
+        flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
     module = pa.Module(
         module_name,
         drop_superseded_overloads(tuple(flat), L.overload_names, L.typing_aliases),
@@ -246,6 +255,11 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     if L.uses_async:
         module = lower_async_generators(module, filename)
     return module
+
+
+def _lift_function(source: str) -> pa.Stmt:
+    """The definition of the one function that ``source`` holds."""
+    return lift_module(pp.parse(source, filename="<lazy import>"), "<lazy import>", "").body[0]
 
 
 def _defaults_move_freely(args) -> bool:
@@ -294,6 +308,7 @@ def _with_package_path_binding(
 class _Lifter:
     def __init__(self, filename: str) -> None:
         self.filename = filename
+        self.lazy_imports = LazyImports()
         # Function bodies being lifted around the current statement; a class
         # body's global declarations depend on whether one encloses it.
         self.function_depth = 0
@@ -809,8 +824,6 @@ class _Lifter:
         )
 
     def _s_Import(self, s: pp._Import) -> pa.Import:
-        if s.is_lazy:
-            raise LiftError(LAZY_IMPORT_GAP)
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
@@ -820,11 +833,10 @@ class _Lifter:
             if m == "pcc" or m.startswith("pcc."):
                 self.pcc_names.add(a if a else m.split(".")[0])
         names = tuple(names_list)
-        return pa.Import(self._span(s.line), names)
+        lifted = pa.Import(self._span(s.line), names)
+        return self.lazy_imports.place(lifted) if s.is_lazy else lifted
 
     def _s_ImportFrom(self, s: pp._ImportFrom) -> pa.ImportFrom:
-        if s.is_lazy:
-            raise LiftError(LAZY_IMPORT_GAP)
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
@@ -839,7 +851,8 @@ class _Lifter:
             if not s.level and s.module and (s.module == "pcc" or s.module.startswith("pcc.")):
                 self.pcc_names.add(a if a else m)
         names = tuple(names_list)
-        return pa.ImportFrom(self._span(s.line), s.module, names, s.level)
+        lifted = pa.ImportFrom(self._span(s.line), s.module, names, s.level)
+        return self.lazy_imports.place(lifted) if s.is_lazy else lifted
 
     def _s_Raise(self, s: pp._Raise) -> pa.Raise:
         exc = self.lift_expr(s.exc) if s.exc is not None else None

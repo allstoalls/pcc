@@ -1285,6 +1285,7 @@ class ExceptionLoweringMixin:
         value: ir.Value,
         attr_name: str,
         span: Optional[SourceSpan],
+        module_name: str = "",
     ) -> None:
         missing = self.builder.icmp_signed(
             "==",
@@ -1292,7 +1293,7 @@ class ExceptionLoweringMixin:
             ir.Constant(_CSTR, None),
             name=self._fresh(f"attr.{attr_name}.missing"),
         )
-        self._emit_attribute_failure(missing, attr_name, span, False)
+        self._emit_attribute_failure(missing, attr_name, span, False, module_name=module_name)
 
     def _emit_attribute_error_if_status_failed(
         self,
@@ -1311,9 +1312,12 @@ class ExceptionLoweringMixin:
 
     def _emit_attribute_failure(
         self, failed: ir.Value, attr_name: str, span: Optional[SourceSpan], setting: bool,
-        release_on_error: tuple[ir.Value, ...] = (),
+        release_on_error: tuple[ir.Value, ...] = (), module_name: str = "",
     ) -> None:
         prefix = "setattr" if setting else "attr"
+        text = f"object has no attribute {attr_name}"
+        if module_name:
+            text = "module '" + module_name + "' has no attribute '" + attr_name + "'"
         err_bb = self.current_function.append_basic_block(
             name=self._fresh(f"{prefix}.{attr_name}.err"),
         )
@@ -1326,7 +1330,7 @@ class ExceptionLoweringMixin:
             self.builder.position_at_end(err_bb)
             self._emit_error_releases(release_on_error)
             self._emit_failure_report(
-                f"object has no attribute {attr_name}", self._error_site_span(span), True,
+                text, self._error_site_span(span), True,
             )
             self.builder.position_at_end(resume)
             return
@@ -1371,7 +1375,7 @@ class ExceptionLoweringMixin:
         self.builder.position_at_end(raise_bb)
         self._emit_builtin_exception_and_branch(
             "AttributeError",
-            f"object has no attribute {attr_name}",
+            text,
             span,
         )
         self.builder.position_at_end(ok_bb)

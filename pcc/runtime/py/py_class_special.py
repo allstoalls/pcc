@@ -356,6 +356,20 @@ def _special_close(slots, tokens, handles, count: int, suspended: int) -> None:
 
 
 @c_abi_export("pcc_class_special_name_equal")
+def _special_name_private(key) -> int:
+    """1 for the str ``__pcc_...``."""
+    if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
+        return 0
+    if load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return 0
+    if load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET) <= 6:
+        return 0
+    if load_i32(key, PYSTROBJECT_DATA_OFFSET) != 0x63705F5F:  # "__pc"
+        return 0
+    return 1 if (load_i8(key, PYSTROBJECT_DATA_OFFSET + 4) == 99
+                 and load_i8(key, PYSTROBJECT_DATA_OFFSET + 5) == 95) else 0
+
+
 def _special_name_equal(key, name, length: int) -> int:
     if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
         return 0
@@ -2009,7 +2023,9 @@ def _dir_add_keys(slots, tokens, class_body: int) -> int:
             return -1
         # The compiler keeps the type's qualified name in its own dictionary.
         # CPython consumes that class-body entry into the type descriptor.
-        if class_body == 0 or _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0:
+        # Its private entries (__pcc_dataclass_fields__) are not members either.
+        if class_body == 0 or (_special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0
+                               and _special_name_private(load_ptr(key, 0)) == 0):
             py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE),
                         load_ptr(key, 0), global_load_ptr("py_None"))
         _special_drop(slots, tokens, _DIR_KEY)

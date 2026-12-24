@@ -2094,7 +2094,8 @@ def _format_int_value(value, spec, length: int, type_name):
     meta = stack_alloc(24)
     text = _int_digit_text(value, base, meta)
     if ptr_is_null(text) != 0:
-        py_raise_owned(py_exc_new(19, cstr("out of memory")))
+        if py_err_occurred() == 0:  # else the digit limit refused it
+            py_raise_owned(py_exc_new(19, cstr("out of memory")))
         return null()
     store_i64(parts, _NUM_NEGATIVE, load_i64(meta, 0))
     store_ptr(parts, _NUM_DIGITS, ptr_add(text, load_i64(meta, 8)))
@@ -3268,7 +3269,8 @@ def _percent_integer_body(output, argument, data, cursor, conversion: int, flags
     if owned != 0:
         _percent_drop(slots, _PERCENT_TEMP)
     if ptr_is_null(digits_text) != 0:
-        py_raise_owned(py_exc_new(19, cstr("out of memory")))
+        if py_err_occurred() == 0:  # else the digit limit refused it
+            py_raise_owned(py_exc_new(19, cstr("out of memory")))
         return -1
     count: int = load_i64(meta, 16)
     body = _buffer_new(count + precision + 8)

@@ -171,6 +171,7 @@ pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
 pcc_class_builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
 pcc_class_object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
@@ -2749,6 +2750,32 @@ def py_obj_vars(o):
     return null()
 
 
+def _public_members(attrs):
+    """NEW dict: ``attrs`` without the ``__pcc_`` entries, which a compiled
+    dataclass keeps for pcc's own dataclasses module."""
+    shown = py_dict_new()
+    pair = stack_alloc(2 * C_POINTER_SIZE)
+    position: int = 0
+    while ptr_is_null(shown) == 0 and position >= 0:
+        store_ptr(pair, 0, null())
+        store_ptr(pair, C_POINTER_SIZE, null())
+        position = py_dict_entry_step(attrs, position, 1, pair, ptr_add(pair, C_POINTER_SIZE))
+        if position >= 0:
+            key = load_ptr(pair, 0)
+            text = null()
+            if is_tagged_int(key) == 0 and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                text = py_str_utf8(key)
+            private: int = 0
+            if ptr_is_null(text) == 0 and strlen(text) > 6 and load_i32(text, 0) == 0x63705F5F:  # "__pc"
+                private = 1 if load_i8(text, 4) == 99 and load_i8(text, 5) == 95 else 0
+            if private == 0:
+                py_dict_set(shown, key, load_ptr(pair, C_POINTER_SIZE))
+            py_decref(key)
+            py_decref(load_ptr(pair, C_POINTER_SIZE))
+            position = position + 1
+    return shown
+
+
 def _class_vars(cls):
     """``cls.__dict__``: its own namespace, the descriptors of its slots
     included. NEW reference."""
@@ -2757,6 +2784,8 @@ def _class_vars(cls):
     attrs = py_class_attrs_dict(cls, 1)
     if ptr_is_null(attrs) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
         if ptr_is_null(attrs) == 0:
+            if _class_own_member(cls, cstr("__pcc_dataclass_fields__")) != 0:
+                return _public_members(attrs)
             py_incref(attrs)
         return attrs
     # The members of a builtin type that live beside the class (vars(list)).

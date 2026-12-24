@@ -1352,6 +1352,19 @@ def _without_inactive_runtime_imports(source):
     )
 
 
+def _without_lazy_keyword(text: str) -> str:
+    """Spell ``lazy import m`` as the import it becomes at the first use."""
+    if "lazy" not in text:
+        return text
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        words = line.split(None, 2)
+        if len(words) == 3 and words[0] == "lazy" and words[1] in ("import", "from"):
+            line = line[:len(line) - len(line.lstrip())] + line.lstrip()[4:].lstrip()
+        lines.append(line)
+    return "".join(lines)
+
+
 def _source_import_discovery_text(source: str) -> str:
     """Mask strings/comments while preserving source layout.
 
@@ -1379,7 +1392,7 @@ def _source_import_discovery_text(source: str) -> str:
         )
         out.append(masked_line)
         out.append("\n")
-    masked = "".join(out)
+    masked = _without_lazy_keyword("".join(out))
     if _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:

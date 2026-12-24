@@ -153,14 +153,17 @@ class CoercionLoweringMixin:
                 # to i64 first truncates it (float(2**70) -> 0.0). py_float_to_f64
                 # (reached via marshal_from_object FloatType) handles tagged ints
                 # AND bignums (py_bigint_to_double), so go object -> double
-                # directly, matching the DynType-pointer branch below.
-                return marshal.marshal_from_object(
+                # directly, matching the DynType-pointer branch below. One
+                # beyond the float range raises OverflowError.
+                converted = marshal.marshal_from_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     v,
                     FloatType(name="float"),
                 )
+                self._emit_post_call_err_check(None)
+                return converted
             if ty.name == "pcc.u64":
                 return self.builder.uitofp(
                     v,

@@ -322,6 +322,7 @@ def _runtime_signatures_part_8():
     "py_int_mul": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_int_floordiv": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_int_truediv": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_int_ratio": (_DOUBLE, [_PYOBJ, _PYOBJ], False),
     "py_int_mod": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_int_pow": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_int_pow_mod": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
