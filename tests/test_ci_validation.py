@@ -281,6 +281,111 @@ def test_reviewed_reference_functions_exist_and_rust_negative_controls_stay():
     assert not any(path.startswith("tests/java/test_classfile") for path in data)
 
 
+def _assert_dependent_call_reference_migration(programs, execution, registry):
+    # The two formerly syntax-only DEFERRED inputs now run in the unchanged
+    # owned + external C++17 comparison. Bind their original input bytes and
+    # current executable owner, rather than only deleting a stale registry key.
+    expected = {
+        "dependent-explicit-template-argument":
+            "70e506c01b6e48c3544150ef3ee4626e8d2ba6d50bdbdcac7cc178f4ca3868f2",
+        "adl-only-dependent-call":
+            "5c9b5f14347795980b39314ad95b77d35515eb22a49c737e761677b8621d77e7",
+    }
+    assert len(dict(programs)) == len(programs)
+    by_name = dict(programs)
+    for name, digest in expected.items():
+        assert name in by_name
+        (filename, source), = by_name[name]
+        assert filename == name + ".cpp"
+        assert hashlib.sha256(source.encode("utf-8")).hexdigest() == digest
+    module = "tests/cpp/test_cpp_dependent_call_adl_execution.py"
+    owner = "test_dependent_calls_match_cpp17"
+    entries = registry[module]
+    assert "test_deferred_dependent_calls_remain_valid_cpp17" not in entries
+    assert owner in entries and entries[owner]["activity"] == "external-reference"
+    assert classify(module, owner, True, registry) == "reference"
+    function, = [node for node in execution.body
+                 if isinstance(node, ast.FunctionDef) and node.name == owner]
+    assert any(ast.unparse(mark) == "pytest.mark.integration" for mark in function.decorator_list)
+    assert any(isinstance(mark, ast.Call) and ast.unparse(mark.func) == "pytest.mark.parametrize"
+               and [ast.unparse(arg) for arg in mark.args] == ["'name,units'", "PROGRAMS"]
+               for mark in function.decorator_list)
+    statement, = function.body
+    assert isinstance(statement, ast.Expr)
+    assert ast.unparse(statement.value) == "execute_row_pair(tmp_path, monkeypatch, units)"
+
+
+@pytest.mark.parametrize("mutation", [None, "missing-explicit", "missing-adl",
+                                       "changed-bytes", "missing-reference-owner", "reference-only"])
+def test_dependent_call_reference_migration_preserves_original_rows(mutation):
+    from tests.cpp.test_cpp_dependent_call_adl import PROGRAMS
+
+    module = "tests/cpp/test_cpp_dependent_call_adl_execution.py"
+    registry = json.loads(run.REFERENCES.read_text())["functions"]
+    execution = ast.parse((ROOT / module).read_text())
+    _assert_dependent_call_reference_migration(PROGRAMS, execution, registry)
+    if mutation is None:
+        return
+    programs = list(PROGRAMS)
+    if mutation == "missing-explicit":
+        programs = [row for row in programs if row[0] != "dependent-explicit-template-argument"]
+    elif mutation == "missing-adl":
+        programs = [row for row in programs if row[0] != "adl-only-dependent-call"]
+    elif mutation == "changed-bytes":
+        programs = [(name, ((filename, source + " "),))
+                    if name == "adl-only-dependent-call" else (name, ((filename, source),))
+                    for name, ((filename, source),) in programs]
+    elif mutation == "missing-reference-owner":
+        del registry[module]["test_dependent_calls_match_cpp17"]
+    else:
+        function, = [node for node in execution.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "test_dependent_calls_match_cpp17"]
+        function.body[0] = ast.parse("syntax_reference(tmp_path, name, units)").body[0]
+    with pytest.raises(AssertionError):
+        _assert_dependent_call_reference_migration(programs, execution, registry)
+
+
+def test_template_local_pointer_reference_gap_ledger_registers_only_real_rows(monkeypatch, tmp_path):
+    import runpy
+    from tests.cpp import test_cpp_template_local_pointers as ledger
+
+    module = "tests/cpp/test_cpp_template_local_pointer_execution.py"
+    gap_name = "test_remaining_template_local_pointer_gaps_are_cpp17_valid"
+    paired_name = "test_template_local_pointer_originals_match_cpp17"
+    registry = json.loads(run.REFERENCES.read_text())["functions"]
+    assert classify(module, gap_name, True, registry) == "reference"
+    assert classify(module, paired_name, True, registry) == "reference"
+    monkeypatch.setattr(ledger, "GAPS", ())
+    empty = runpy.run_path(str(ROOT / module))
+    assert gap_name not in empty
+    paired = {mark.name: mark for mark in empty[paired_name].pytestmark}
+    assert paired["parametrize"].args == ("name,units", ledger.PROGRAMS)
+    assert {"function-template-pointer-local", "function-template-cv-local", "volatile-local",
+            "reference-local", "array-local", "dependent-class-local", "callback-local"} <= set(dict(ledger.PROGRAMS))
+
+    # Adding a real gap must still register all rows and actually require a
+    # successful reference verdict; do not turn a nonempty ledger into a skip.
+    gaps = (("valid", "int accepted;", "test.gap"),
+            ("invalid", "int rejected = ;", "test.gap"))
+    monkeypatch.setattr(ledger, "GAPS", gaps)
+    check = runpy.run_path(str(ROOT / module))[gap_name]
+    marks = {mark.name: mark for mark in check.pytestmark}
+    assert "integration" in marks
+    assert marks["parametrize"].args == ("name,source,code", gaps)
+    assert marks["parametrize"].kwargs["ids"] == ["valid", "invalid"]
+    observed = []
+
+    def reference(directory, name, source):
+        observed.append((directory, name, source))
+        return SimpleNamespace(returncode=int(name == "invalid"), stderr="reference diagnostic")
+
+    monkeypatch.setitem(check.__globals__, "syntax_reference", reference)
+    check(*gaps[0], tmp_path)
+    with pytest.raises(AssertionError, match="reference diagnostic"):
+        check(*gaps[1], tmp_path)
+    assert observed == [(tmp_path, name, source) for name, source, _ in gaps]
+
+
 def row(module, index, *, group=(), selected=True, lane="ordinary"):
     return {"file": module, "canonical_nodeid": f"{module}::test_{index}", "nodeid": f"{module}::test_{index}",
             "function": f"test_{index}", "groups": list(group), "gates": [], "reference_activity": "fixture",
@@ -1821,6 +1926,54 @@ def test_cpp_reference_group_allows_serial_module_batches():
     assert planned(small, "linux-x86_64") == [small[:10], small[10:]]
 
 
+@pytest.mark.parametrize("domain,lane,platform,expected", [
+    ("cpp", "ordinary", "linux-x86_64", 4),
+    ("cpp", "ordinary", "macos-arm64", 6),
+    ("cpp", "ordinary", None, 6),
+    ("cpp", "integration", "linux-x86_64", 6),
+    ("cpp", "reference", "linux-x86_64", 6),
+    ("go", "ordinary", "linux-x86_64", 6),
+    ("rust", "ordinary", "linux-x86_64", 6),
+    ("shared", "ordinary", "linux-x86_64", 6),
+])
+def test_linux_cpp_ordinary_worker_ceiling_preserves_other_policies(
+        domain, lane, platform, expected):
+    path = "tests/cpp/test_ordinary_model.py"
+    batch = [row(path, index, lane=lane) for index in range(8)]
+    original = json.dumps(batch, sort_keys=True)
+    assert run.campaign_batch_workers(batch, domain, lane, (), 2, platform=platform) == expected
+    assert run.campaign_batch_workers(batch, domain, lane, (path,), 2, platform=platform) == 2
+    assert run.campaign_batch_workers(batch, domain, lane, (path,), 1, platform=platform) == 1
+    assert json.dumps(batch, sort_keys=True) == original
+
+
+def test_linux_cpp_ordinary_worker_ceiling_preserves_batch_plan_and_guard(tmp_path):
+    # Retain every node, module, resource group, and existing compile width.
+    compile_file = "tests/cpp/test_compile_model.py"
+    ordinary_file = "tests/cpp/test_ordinary_model.py"
+    entries = [row(ordinary_file, i, group=("cpp-darwin-native",)) for i in range(318)]
+    entries += [row(compile_file, i) for i in range(9)]
+    resources = ("cpp-darwin-native",)
+    original = json.dumps(entries, sort_keys=True)
+    plan = run.campaign_batches(entries, "cpp", "ordinary", resource_groups=resources,
+                                compile_files=(compile_file,), platform="linux-x86_64")
+    assert plan == run.batches(entries, "ordinary", resource_groups=resources,
+                               compile_files=(compile_file,), ordinary_target=450)
+    assert len(plan) == 2
+    assert [r["canonical_nodeid"] for b in plan for r in b] == [
+        r["canonical_nodeid"] for r in entries]
+    assert json.dumps(entries, sort_keys=True) == original
+    assert [run.campaign_batch_workers(b, "cpp", "ordinary", (compile_file,), 2,
+                                        platform="linux-x86_64") for b in plan] == [4, 2]
+    command = run.pytest_command(tmp_path, [ordinary_file], workers=4)
+    assert command[command.index("-n") + 1] == "4"
+    guarded = run.guarded_command(tmp_path, command)
+    assert guarded[guarded.index("--timeout") + 1] == "90"
+    assert guarded[guarded.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
+    assert guarded[guarded.index("--min-tree-rss-bytes") + 1] == "1073741824"
+    assert "--performance-lock" in guarded and "--process-rss-history" in guarded
+
+
 @pytest.mark.parametrize("stop", [False, True])
 def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path, monkeypatch, stop):
     """Orchestration model only; real process-tree exclusion remains a CI gate."""
@@ -2408,7 +2561,7 @@ def test_cpp_algorithm_copy_original_integration_uses_bounded_workers_only():
                                        platform="linux-x86_64")
         scheduled = {entry["canonical_nodeid"]: run.campaign_batch_workers(batch, "cpp", lane, policy,
                         workers, platform="linux-x86_64") for batch in batches for entry in batch}
-        expected = {entry["canonical_nodeid"]: (2 if lane == "integration" and entry["file"] == path else 6)
+        expected = {entry["canonical_nodeid"]: (4 if lane == "ordinary" else 2 if entry["file"] == path else 6)
                     for entry in authored if entry["lane"] == lane}
         assert scheduled == expected
     assert run.RSS == 1073741824 and run.TIMEOUT == 90
@@ -2453,7 +2606,7 @@ def test_cpp_class_template_static_constants_native_integration_uses_bounded_wor
                                        platform="linux-x86_64")
         scheduled = {entry["canonical_nodeid"]: run.campaign_batch_workers(batch, "cpp", lane, policy,
                      workers, platform="linux-x86_64") for batch in batches for entry in batch}
-        expected = {entry["canonical_nodeid"]: (2 if lane == "integration" and entry["file"] == path else 6)
+        expected = {entry["canonical_nodeid"]: (4 if lane == "ordinary" else 2 if entry["file"] == path else 6)
                     for entry in authored if entry["lane"] == lane}
         assert scheduled == expected
     assert run.RSS == 1073741824 and run.TIMEOUT == 90
@@ -2547,7 +2700,7 @@ def test_cpp_reference_partial_owner_exact_two_worker_batch_and_prior_lanes():
     assert scheduled[authored[-2]["canonical_nodeid"]] == 6
     assert scheduled[authored[-1]["canonical_nodeid"]] == 2  # old compile owner unchanged
     assert run.campaign_batches(authored,"cpp","reference",compile_files=compile_files,platform="macos-arm64") == before
-    assert run.campaign_batch_workers([authored[-3]],"cpp","ordinary",compile_files,workers,platform="linux-x86_64") == 6
+    assert run.campaign_batch_workers([authored[-3]],"cpp","ordinary",compile_files,workers,platform="linux-x86_64") == 4
 
 
 @pytest.mark.parametrize("fault", ("missing","extra","group","deselected","wrong-function","mixed-width"))

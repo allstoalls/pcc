@@ -295,7 +295,7 @@ class CoreHelperMixin:
                     qualname = self._hoisted_qualnames.get(fd.name) or source_name(fd)
                 if captured is None:
                     captured = function_captures(self, fd)
-            descriptor = code_descriptor_pointer(self, fd, qualname, captured)
+            descriptor = code_descriptor_pointer(self, fd, qualname or "", captured or ())
         if module_frame:
             builder.call(self.runtime["py_frame_push"], [record, descriptor])
             builder.branch(original_entry)

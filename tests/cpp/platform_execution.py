@@ -16,6 +16,7 @@ from tests.cpp.owned_execution import (
     HostArtifact,
     compile_host_cpp,
     entry_definition,
+    generate_owned_cpp_unit,
 )
 
 DARWIN_TARGET = "arm64-apple-darwin"
@@ -45,8 +46,6 @@ def native_target() -> str:
 def compile_target_objects(units, *, target: str) -> TargetObjects:
     """Only parse/lower/emit; never pretend a cross object was executed."""
     from pcc.backend.owned_object_emit import emit_owned_object
-    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
-    from pcc.frontends.c.passes.context import PassContext
     from pcc.frontends.cpp import CppParser
 
     if target not in TARGETS:
@@ -63,11 +62,7 @@ def compile_target_objects(units, *, target: str) -> TargetObjects:
             if entry is not None:
                 raise ValueError("C++ project defines its entry more than once")
             entry = selected
-        generator = CCodeGenerator(
-            translation_unit_name=filename,
-            pass_ctx=PassContext(opt_level=0, target_triple=target),
-        )
-        generator.generate_code(ast)
+        generator = generate_owned_cpp_unit(ast, source, filename, target)
         ir = str(generator.module)
         ir_texts.append(ir)
         objects.append(emit_owned_object(ir, target))
