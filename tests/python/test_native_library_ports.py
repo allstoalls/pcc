@@ -21,15 +21,16 @@ _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "__hello__", "__phello__/__init__", "__phello__/spam", "_colorize", "_markupbase", "_opcode_metadata",
     "_py_warnings", "_sitebuiltins", "_strptime", "_weakrefset", "antigravity", "argparse", "base64", "bz2",
-    "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser", "difflib", "dis", "filecmp",
-    "fileinput", "fnmatch", "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac",
-    "html/__init__", "html/entities", "html/parser", "io", "json/__main__", "json/tool", "keyword", "locale", "lzma",
-    "mailbox", "mimetypes", "netrc", "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pstats",
-    "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets", "selectors", "shelve", "shlex", "shutil",
-    "signal", "socket", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
-    "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
-    "trace", "tracemalloc", "tty", "types", "urllib/parse", "uuid", "warnings", "wave", "weakref",
-    "webbrowser", "zipapp",
+    "cProfile", "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser", "difflib", "dis",
+    "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq",
+    "hmac", "html/__init__", "html/entities", "html/parser", "io", "json/__main__", "json/tool", "keyword",
+    "locale", "lzma", "mailbox", "mimetypes", "netrc", "nturl2path", "numbers", "opcode", "optparse",
+    "pickletools", "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
+    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
+    "selectors", "shelve", "shlex", "shutil", "signal", "socket", "stat", "statistics", "string/__init__",
+    "string/templatelib", "stringprep", "subprocess", "symtable", "tabnanny", "tarfile", "tempfile",
+    "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc", "tty", "types", "urllib/parse", "uuid",
+    "warnings", "wave", "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ("compression", "dbm", "email", "encodings", "pathlib", "unittest", "zipfile", "zoneinfo") for path in (_STDLIB / folder).rglob("*.py")))

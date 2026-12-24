@@ -96,7 +96,8 @@ that bring them back.
 | `signal`, `_signal` | port | CPython's file, see `unchanged_modules.README.md`, over a Python `_signal`. The main thread runs a handler at the next function entry, loop back edge or return from an interruptible wait. |
 | `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
-| `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
+| `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` counts the lines of source that `exec` runs; compiled code has no trace events |
+| `cProfile`, `profiling`, `profiling.tracing` | CPython's file | see `unchanged_modules.README.md`. `_lsprof` below them is `Modules/_lsprof.c` over `sys.monitoring`: a report has the functions of the source that `exec` runs and what they call. A compiled function is one line of it, and compiled code that nothing of that source calls is not in it. `profiling.sampling` is absent |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | CPython's file | see `unchanged_modules.README.md` |
