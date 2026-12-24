@@ -18,9 +18,39 @@ import pytest
 
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
-_UNCHANGED = ("colorsys", "getopt", "graphlib", "nturl2path", "optparse", "quopri", "reprlib", "sched")
+_UNCHANGED = (
+    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "nturl2path", "optparse", "quopri",
+    "reprlib", "sched", "secrets", "weakref",
+) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
+    "random": r'''
+import random
+random.seed(5)
+print(random.random(), random.getrandbits(200), random.randint(1, 100), random.choice("abcdef"), random.sample(range(100), 5), random.gauss(0, 1))
+random.seed("text"); print(random.random()); random.seed(b"b"); print(random.random()); random.seed(-7); print(random.random()); random.seed(2 ** 100); print(random.random()); random.seed(1.5); print(random.random())
+r = random.Random(3); s = r.getstate(); a = [r.random() for _ in range(700)]; r.setstate(s); print(a == [r.random() for _ in range(700)], sum(a))
+x = list(range(10)); r.shuffle(x); print(x, r.choices([1, 2, 3], [5, 1, 1], k=6), r.uniform(1, 2), r.triangular(0, 1, 0.5), r.betavariate(1, 2), r.expovariate(2), r.gammavariate(2, 3), r.lognormvariate(0, 1), r.normalvariate(0, 1), r.vonmisesvariate(0, 1), r.paretovariate(3), r.weibullvariate(1, 2), r.binomialvariate(10, 0.3), r.randbytes(5))
+try: r.getrandbits(-1)
+except ValueError as e: print(e)
+try: r.setstate((3, (1,), None))
+except ValueError as e: print(e)
+print(random.randrange(0, 10 ** 30), random.getrandbits(0))
+print(random.SystemRandom().random() < 1)
+''',
+    "marshal": r'''
+import marshal, io
+vals = [None, True, 5, -5, 2 ** 40, -2 ** 70, 1.5, float("inf"), 3 - 2j, "abc", "é" * 3, "x" * 300, b"ab", (1, 2), [1, [2]], {"a": 1, 2: (3,)}, {1, 2, 3}, frozenset("ab"), ..., slice(1, None, 2), (), "", tuple(range(300)), bytearray(b"q"), frozendict(a=1)]
+for v in vals:
+    d = marshal.dumps(v); print(marshal.loads(d) == v, len(d) if not isinstance(v, (set, frozenset)) else 0, marshal.loads(marshal.dumps(v, 1)) == v if not isinstance(v, (slice, frozendict)) else "-")
+f = io.BytesIO(); marshal.dump([1, 2], f); marshal.dump("z", f); f.seek(0); print(marshal.load(f), marshal.load(f))
+for b in (b"", b"i\1", b"q", b"r\0\0\0\0", b"0", b"[\xff\xff\xff\xff"):
+    try: print(marshal.loads(b))
+    except (EOFError, ValueError, TypeError) as e: print(type(e).__name__, e)
+try: marshal.dumps(object())
+except ValueError as e: print(e)
+print(marshal.loads(b'\xdb\x02\x00\x00\x00\xda\x01ar\x01\x00\x00\x00'), marshal.version)
+''',
     "ipaddress": r'''
 import ipaddress as ip
 for text in ("127.0.0.1", "10.1.2.3", "8.8.8.8", "::1", "2001:db8::ff00:42:8329", "::ffff:1.2.3.4"):
@@ -161,7 +191,16 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-_PROGRAMS["small_modules"] = (_FIXTURES / "small_library_modules.py").read_text(encoding="utf-8")
+for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
+              "unicode_database", "weakref_references", "weakref_containers"):
+    _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))
+def test_generated_codec_and_character_tables_are_current(name):
+    checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
+                             capture_output=True, text=True, timeout=300)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 @pytest.mark.integration

@@ -1297,7 +1297,6 @@ class UserFunctionLoweringMixin:
         saved_planned_object_local_names = self._planned_object_local_names
         saved_ir_builder_flags = self._ir_builder_env_flags
         saved_threading_list_elem_flags = self._threading_list_elem_flags
-        saved_weak_dict_flags = self._weak_dict_env_flags
         saved_cpy_env_flags = dict(self._cpy_env_flags)
         saved_cpy_values = set(self._cpy_values)
         saved_owned_cpy_values = set(getattr(self, "_owned_cpy_values", set()))
@@ -1477,7 +1476,6 @@ class UserFunctionLoweringMixin:
             self.env_class_object_hint = {}
             self.env_list_elem_class_hint = {}
             self._threading_list_elem_flags = dict(saved_threading_list_elem_flags)
-            self._weak_dict_env_flags = dict(saved_weak_dict_flags)
             self._cpy_env_flags = {}
             self._cpy_values = set()
             self._owned_cpy_values = set()
@@ -1861,7 +1859,6 @@ class UserFunctionLoweringMixin:
             self.env_class_object_hint = saved_env_class_object_hint
             self.env_list_elem_class_hint = saved_env_list_elem_class_hint
             self._threading_list_elem_flags = saved_threading_list_elem_flags
-            self._weak_dict_env_flags = saved_weak_dict_flags
             self._cpy_env_flags = saved_cpy_env_flags
             self._cpy_values = saved_cpy_values
             self._owned_cpy_values = saved_owned_cpy_values

@@ -9,6 +9,7 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_bool
 from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
+    PY_TYPE_WEAKREF,
     PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS,
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
@@ -105,6 +106,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -159,7 +161,9 @@ pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
 py_user_del_dispatch = extern("py_user_del_dispatch", (c_ptr,), c_void)
+py_weakref_disown = extern("py_weakref_disown", (c_ptr,), c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
+py_weakref_is_proxy_class = extern("py_weakref_is_proxy_class", (c_ptr,), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 
 # py_raise increfs; a caller that created the exception must release it.
@@ -346,9 +350,9 @@ def _dealloc_ptr_is_instance(o) -> bool:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float, bytes, dict, list, set and frozenset
-    ``cls``'s MRO holds: each keeps its value or its items in the one
-    appended payload owner, so two conflict."""
+    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset
+    and ReferenceType ``cls``'s MRO holds: each keeps its value or its items
+    in the one appended payload owner, so two conflict."""
     if not _ptr_is_class(cls):
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -359,7 +363,7 @@ def _class_payload_bases(cls) -> int:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
                 or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
-                or tag == _FROZENSET_CLASS_TAG):
+                or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_WEAKREF):
             count = count + 1
         index = index + 1
     return count
@@ -510,6 +514,10 @@ def py_instance_dealloc(o) -> None:
         pcc_gc_store_ptr(o, _instance_reserved_owner_slot(o, cls), null())
         payload_slot = _instance_builtin_payload_slot(o, cls)
         if ptr_is_null(payload_slot) == 0:
+            payload = pcc_gc_load_ptr(o, payload_slot)
+            if (ptr_is_null(payload) == 0 and is_tagged_int(payload) == 0
+                    and load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_WEAKREF):
+                py_weakref_disown(payload)
             pcc_gc_store_ptr(o, payload_slot, null())
         # Release the class (py_instance_new) once its layout is no longer
         # read. Reload it: the releases above may have run code that moved it.
@@ -739,7 +747,7 @@ def _class_new_over_classes(name, bases, n_bases: int):
     """
     out = stack_alloc(C_POINTER_SIZE)
     store_ptr(out, 0, null())
-    layout_n: int = _runtime_bases_layout(bases, n_bases, out)
+    layout_n: int = _runtime_bases_layout(name, bases, n_bases, out)
     if layout_n < 0:
         return null()
     if _runtime_native_base_count(bases, n_bases) != 0:
@@ -779,7 +787,7 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     """
     out = stack_alloc(C_POINTER_SIZE)
     store_ptr(out, 0, null())
-    layout_n: int = _runtime_bases_layout(bases, n_bases, out)
+    layout_n: int = _runtime_bases_layout(name, bases, n_bases, out)
     if layout_n < 0:
         return null()
     layout = load_ptr(out, 0)
@@ -848,7 +856,44 @@ def _runtime_native_base_count(bases, n_bases: int) -> int:
     return native_n
 
 
-def _runtime_bases_layout(bases, n_bases: int, out) -> int:
+def _refuse_instance_base(name, bases, n_bases: int, base) -> None:
+    """``class name(base)`` for a ``base`` that is no class: the statement
+    calls ``type(base)``, whose own TypeError it then reports."""
+    kind = py_type_builtin(base)
+    args = py_tuple_new(3)
+    parents = py_tuple_new(n_bases)
+    text = py_str_new(name, strlen(name))
+    namespace = py_dict_new()
+    made = null()
+    if (ptr_is_null(kind) == 0 and ptr_is_null(args) == 0 and ptr_is_null(parents) == 0
+            and ptr_is_null(text) == 0 and ptr_is_null(namespace) == 0):
+        index: int = 0
+        while index < n_bases:
+            py_tuple_set_item(parents, index, pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE)))
+            index = index + 1
+        py_tuple_set_item(args, 0, text)
+        py_tuple_set_item(args, 1, parents)
+        py_tuple_set_item(args, 2, namespace)
+        made = py_obj_call(kind, args, null())
+    for_release = stack_alloc(6 * C_POINTER_SIZE)
+    store_ptr(for_release, 0, made)
+    store_ptr(for_release, 8, namespace)
+    store_ptr(for_release, 16, text)
+    store_ptr(for_release, 24, parents)
+    store_ptr(for_release, 32, args)
+    store_ptr(for_release, 40, kind)
+    position: int = 0
+    while position < 6:
+        held = load_ptr(for_release, position * C_POINTER_SIZE)
+        if ptr_is_null(held) == 0:
+            py_decref(held)
+        position = position + 1
+    if py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(11, cstr(
+            "a class statement whose base is an instance of a class that accepts it is not implemented")))
+
+
+def _runtime_bases_layout(name, bases, n_bases: int, out) -> int:
     """The field layout run-time ``bases`` share: its length, with its names
     stored at ``out``; -1, with the exception set, when there is none. A C
     extension type base lays out no field here."""
@@ -862,7 +907,7 @@ def _runtime_bases_layout(bases, n_bases: int, out) -> int:
                     and pcc_capi_is_type_object_value(base) != 0):
                 index = index + 1
                 continue
-            py_raise_owned(py_exc_new(3, cstr("bases must be types")))
+            _refuse_instance_base(name, bases, n_bases, base)
             return -1
         count: int = load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET)
         if count > 0:
@@ -963,10 +1008,13 @@ def _refuse_final_base(base) -> int:
             and tag != -4 and tag != -5
             # slice, range and the iterators CPython does not name (kinds 5-8).
             and ptr_eq(base, global_load_ptr("pcc_slice_cls")) == 0
-            and py_iter_adapter_class_kind(base) < 5):
+            and py_iter_adapter_class_kind(base) < 5
+            and py_weakref_is_proxy_class(base) == 0):
         return 0
     message = stack_alloc(200)
     length: int = _type_new_message_append(message, 0, cstr("type '"))
+    if py_weakref_is_proxy_class(base) != 0:
+        length = _type_new_message_append(message, length, cstr("weakref."))
     length = _type_new_message_append(message, length, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
     length = _type_new_message_append(message, length, cstr("' is not an acceptable base type"))
     store_i8(message, length, 0)

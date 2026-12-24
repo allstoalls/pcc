@@ -108,6 +108,7 @@ PROGRAM = textwrap.dedent("""\
             gc.collect()
             if len(observations) == 2:
                 break
+        # A reference without a callback is cleared after the callbacks have run.
         assert observations == [True, False], observations
         assert finalized == [False, True], finalized
         assert refs[0]() is None and refs[1]() is None

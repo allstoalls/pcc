@@ -31,26 +31,7 @@ class NativeWeakrefLoweringMixin:
     ) -> Optional[ir.Value]:
         if kwargs:
             return None
-        if kind == "weakref.WeakValueDictionary":
-            if args:
-                return None
-            return self.builder.call(
-                self.runtime["py_weak_value_dict_new"],
-                [],
-                name=self._fresh("weak.value.dict"),
-            )
-        if kind == "weakref.WeakKeyDictionary":
-            if args:
-                return None
-            return self.builder.call(
-                self.runtime["py_weak_key_dict_new"],
-                [],
-                name=self._fresh("weak.key.dict"),
-            )
-        if not (
-            kind == "weakref.ref" and len(args) in (1, 2)
-            or kind == "weakref.proxy" and len(args) == 1
-        ):
+        if kind != "weakref.ref" or len(args) not in (1, 2):
             return None
 
         # The runtime borrows both arguments. A captured name is an owned
@@ -94,21 +75,6 @@ class NativeWeakrefLoweringMixin:
             self._prefer_native_callable_values = saved_preference
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
-
-    def _weak_dict_constructor_kind_for_expr(self, expr: Expr) -> Optional[str]:
-        if not isinstance(expr, Call) or expr.kwargs or expr.args:
-            return None
-        kind = self._native_builtin_value_kind_for_expr(expr.func)
-        if kind == "weakref.WeakValueDictionary":
-            return "value"
-        if kind == "weakref.WeakKeyDictionary":
-            return "key"
-        return None
-
-    def _weak_dict_kind_for_expr(self, expr: Expr) -> Optional[str]:
-        if isinstance(expr, Name):
-            return getattr(self, "_weak_dict_env_flags", {}).get(expr.ident)
-        return None
 
     def _weakref_constructor_kind_for_expr(self, expr: Expr) -> Optional[str]:
         if not isinstance(expr, Call) or expr.kwargs:

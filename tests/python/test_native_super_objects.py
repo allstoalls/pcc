@@ -144,6 +144,35 @@ for i in range(300):
 print(names[-1], len(names), Base.count, Leaf.__name__, Shape._is_protocol, Box.__parameters__)
 print(Base.__name__, Mid.__mro__[1].__name__, Generic.__name__, Protocol.__name__)
 ''',
+    'super_new_of_a_known_base': '''\
+class Base:
+    def __new__(cls, value="0", context=None, *, scale=1):
+        self = object.__new__(cls)
+        self.value = value, context, scale
+        return self
+class Middle(Base): pass
+class Short(Middle):
+    def __new__(cls, value, unit="EUR"):
+        self = super().__new__(cls, value)
+        self.unit = unit
+        return self
+class Named(Base):
+    def __new__(cls, value): return super(Named, cls).__new__(cls, scale=2, value=value)
+class Packed(Base):
+    def __new__(cls, *args, **kwargs): return super().__new__(cls, *args, **kwargs)
+class Mixin:
+    def extra(self): return "extra"
+class Mixed(Base, Mixin):
+    def __new__(cls, value): return super().__new__(cls, value)
+class Other(Base):
+    def __new__(cls, value): return super().__new__(Short, value)
+class Lower(Short):
+    def __new__(cls): return super().__new__(cls, 3, unit="USD")
+for cls, args in ((Short, (1,)), (Named, (2,)), (Packed, (3, 4)), (Packed, ()), (Mixed, (5,)), (Other, (6,)), (Lower, ())):
+    made = cls(*args)
+    print(cls.__name__, type(made).__name__, made.value, getattr(made, "unit", None))
+print(Mixed(1).extra(), Short(2, "GBP").unit)
+''',
     'super_new_result_stored': '''\
 class NotConstant:
     _obj = None

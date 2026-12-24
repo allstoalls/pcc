@@ -662,7 +662,6 @@ class AssignmentStatementLoweringMixin:
         self.builder.store(ir.Constant(_CSTR, None), alloca)
         self._virtual_literal_dict_expr_bindings.add(target.ident)
         self._cpy_env_flags.pop(target.ident, None)
-        self._weak_dict_env_flags.pop(target.ident, None)
         self._weakref_env_flags.pop(target.ident, None)
         self._owned_local_names.discard(target.ident)
         self._owned_local_has_value.discard(target.ident)
@@ -1051,7 +1050,6 @@ class AssignmentStatementLoweringMixin:
             self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint.pop(target.ident, None)
             self._cpy_env_flags.pop(target.ident, None)
-            self._weak_dict_env_flags.pop(target.ident, None)
             self._weakref_env_flags.pop(target.ident, None)
             return
         self._clear_native_module_object_alias(target.ident)
@@ -1072,7 +1070,6 @@ class AssignmentStatementLoweringMixin:
             self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint.pop(target.ident, None)
             self._cpy_env_flags.pop(target.ident, None)
-            self._weak_dict_env_flags.pop(target.ident, None)
             self._weakref_env_flags.pop(target.ident, None)
             module_global_alias = target.ident in self._module_globals and (
                 self.current_func_def is None
@@ -1151,11 +1148,6 @@ class AssignmentStatementLoweringMixin:
             self._threading_env_flags[target.ident] = threading_kind
         else:
             self._threading_env_flags.pop(target.ident, None)
-        weak_dict_kind = self._weak_dict_constructor_kind_for_expr(stmt.value)
-        if weak_dict_kind is not None:
-            self._weak_dict_env_flags[target.ident] = weak_dict_kind
-        else:
-            self._weak_dict_env_flags.pop(target.ident, None)
         weakref_kind = self._weakref_constructor_kind_for_expr(stmt.value)
         if weakref_kind is not None:
             self._weakref_env_flags[target.ident] = True
@@ -2645,6 +2637,14 @@ class AssignmentStatementLoweringMixin:
                     not isinstance(target.ty, (FloatType, ComplexType))
                     and not isinstance(stmt.value.ty, (FloatType, ComplexType)))):
                 self._guard_integer_power_operand_provenance(target, stmt.value)
+            if (typed_self and isinstance(target.ty, IntType)
+                    and isinstance(stmt.value.ty, (IntType, BoolType))
+                    and self._int_expr_needs_exact_object_boundary(stmt.value)):
+                # Neither the field nor the sum need fit a machine integer.
+                self._emit_attr_store(target, BinOp(
+                    span=stmt.span, ty=target.ty, op=op_bare, lhs=target, rhs=stmt.value,
+                ))
+                return
             if typed_self:
                 cur = self._emit_attr(target)
                 rhs = self._emit_expr(stmt.value)
@@ -2679,7 +2679,7 @@ class AssignmentStatementLoweringMixin:
                     target.ty,
                 ))
                 owned = self._owned_operands(((cur_obj, target),))
-                rhs = self._emit_expr(stmt.value)
+                rhs = self._emit_expr_for_type(stmt.value, DynType(name="dyn"))
                 rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                     self.builder,
                     self.module,
@@ -2740,7 +2740,7 @@ class AssignmentStatementLoweringMixin:
             )
             self._emit_attribute_error_if_null(cur_obj, target.name, target.span)
             owned = self._owned_operands(((obj_val, target.obj), (cur_obj, None)))
-            rhs = self._emit_expr(stmt.value)
+            rhs = self._emit_expr_for_type(stmt.value, DynType(name="dyn"))
             rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                 self.builder,
                 self.module,

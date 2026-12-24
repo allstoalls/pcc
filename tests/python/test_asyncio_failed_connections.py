@@ -85,7 +85,10 @@ asyncio.run(main())
 '''
 
 
-def test_loop_reports_callback_errors_and_keeps_running(model, capsys):
+def test_loop_reports_callback_errors_and_keeps_running(model, capsys, monkeypatch):
+    # A program that has not imported logging gets the reports on stderr.
+    monkeypatch.delitem(sys.modules, "logging")
+
     async def main():
         loop = model.get_running_loop()
 
@@ -117,34 +120,48 @@ class _Transport:
     def close(self):
         self.closed = True
 
+    def is_closing(self):
+        return self.closed
 
-@pytest.mark.parametrize("ending", ["error", "cancel", "return"])
-def test_failed_callback_closes_its_connection(model, monkeypatch, ending):
-    monkeypatch.setattr(model, "_is_coroutine", asyncio.iscoroutine)
+    def get_extra_info(self, name, default=None):
+        return default
+
+
+@pytest.mark.parametrize("ending", ["error", "cancel", "return", "plain error", "plain return"])
+def test_failed_callback_closes_its_connection(model, ending):
+    # A writer that nobody keeps closes its connection too.
+    writers = []
 
     async def handler(reader, writer):
+        writers.append(writer)
         await model.sleep(0)
         if ending == "error":
             raise ValueError("handler")
         if ending == "cancel":
             raise model.CancelledError()
 
+    def plain_handler(reader, writer):
+        writers.append(writer)
+        if ending == "plain error":
+            raise ValueError("handler")
+
     async def main():
         loop = model.get_running_loop()
         reports = []
         loop.set_exception_handler(lambda loop, context: reports.append(context))
-        server = object.__new__(model._Server)
-        server._loop = loop
-        server._handler = handler
+        reader = model.StreamReader()
+        protocol = model.StreamReaderProtocol(reader, plain_handler if ending.startswith("plain") else handler)
         transport = _Transport()
-        server._connection_made(transport, None, None)
+        protocol.connection_made(transport)
         for _ in range(4):
             await model.sleep(0)
-        return transport, reports
+        closed = transport.closed
+        transport.closed = True
+        return closed, transport, reports
 
-    transport, reports = model.run(main())
-    assert transport.closed == (ending != "return")
-    if ending == "error":
+    closed, transport, reports = model.run(main())
+    assert closed == (not ending.endswith("return"))
+    if ending.endswith("error"):
         assert reports[0]["message"] == "Unhandled exception in client_connected_cb"
         assert str(reports[0]["exception"]) == "handler"
         assert reports[0]["transport"] is transport

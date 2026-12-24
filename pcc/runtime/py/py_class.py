@@ -171,6 +171,7 @@ pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
 pcc_class_builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
 pcc_class_object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
@@ -319,6 +320,7 @@ _class_has_container_base = extern("pcc_class_has_container_base", (c_ptr, c_int
 py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
 _super_mro_index = extern("pcc_class_super_mro_index", (c_ptr, c_ptr), c_int64)
 _class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
+pcc_class_object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
 _class_new_from_objects = extern("pcc_class_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_mark_exception_subclass = extern("py_class_mark_exception_subclass", (c_ptr,), c_void)
@@ -479,7 +481,9 @@ def _note_class_defines_del() -> None:
 # holds a data descriptor, such as a property, under the name of a field.
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
 # the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
-# from 16 up belong to py_match_runtime.py.
+# 16 to 64 belong to py_match_runtime.py, 256 and 512 to py_weakref_type.py.
+# _ANSWERS_CLASS: the class itself defines ``__class__`` or
+# ``__getattribute__``, so an instance may claim another class than its own.
 #
 # A subclass takes the other bits from its bases when it is made. Both writers
 # update one word, so one of them sees the other. A bit only says that the
@@ -495,8 +499,27 @@ _STORES_MAY_HOOK = 1
 _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
+_ANSWERS_CLASS = 128
 _LATE_STORE_HOOKS_SHIFT = 8
 define_global_i32("pcc_class_store_hooks", 0)
+define_global_i32("pcc_class_answers_class", 0)
+
+
+@c_abi_export("pcc_class_answers_dunder_class")
+def _answers_dunder_class(cls) -> int:
+    """Whether reading ``__class__`` of an instance of ``cls`` may give
+    something else than ``cls``."""
+    if load_i32(global_addr("pcc_class_answers_class"), 0) == 0 or ptr_is_null(cls) != 0:
+        return 0
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if (load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _ANSWERS_CLASS) != 0:
+            return 1
+        index = index + 1
+    return 0
 
 
 @c_abi_export("pcc_class_note_class_store_hook")
@@ -506,7 +529,11 @@ def _note_class_store_hook(cls, name, describes: int) -> None:
     flags: int = 0
     if _strs_eq(name, cstr("__setattr__")) != 0 or _strs_eq(name, cstr("__delattr__")) != 0:
         flags = _STORES_MAY_HOOK
-    elif describes != 0:
+    elif ((_strs_eq(name, cstr("__class__")) != 0 or _strs_eq(name, cstr("__getattribute__")) != 0)
+            and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0):
+        atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _ANSWERS_CLASS, "acq_rel")
+        store_i32(global_addr("pcc_class_answers_class"), 0, 1)
+    if flags == 0 and describes != 0:
         flags = _HAS_DATA_DESCRIPTOR
         if _lookup_field_index(cls, name) >= 0:
             flags = _HAS_DATA_DESCRIPTOR | _FIELD_MAY_BE_DESCRIPTOR
@@ -2749,6 +2776,32 @@ def py_obj_vars(o):
     return null()
 
 
+def _public_members(attrs):
+    """NEW dict: ``attrs`` without the ``__pcc_`` entries, which a compiled
+    dataclass keeps for pcc's own dataclasses module."""
+    shown = py_dict_new()
+    pair = stack_alloc(2 * C_POINTER_SIZE)
+    position: int = 0
+    while ptr_is_null(shown) == 0 and position >= 0:
+        store_ptr(pair, 0, null())
+        store_ptr(pair, C_POINTER_SIZE, null())
+        position = py_dict_entry_step(attrs, position, 1, pair, ptr_add(pair, C_POINTER_SIZE))
+        if position >= 0:
+            key = load_ptr(pair, 0)
+            text = null()
+            if is_tagged_int(key) == 0 and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                text = py_str_utf8(key)
+            private: int = 0
+            if ptr_is_null(text) == 0 and strlen(text) > 6 and load_i32(text, 0) == 0x63705F5F:  # "__pc"
+                private = 1 if load_i8(text, 4) == 99 and load_i8(text, 5) == 95 else 0
+            if private == 0:
+                py_dict_set(shown, key, load_ptr(pair, C_POINTER_SIZE))
+            py_decref(key)
+            py_decref(load_ptr(pair, C_POINTER_SIZE))
+            position = position + 1
+    return shown
+
+
 def _class_vars(cls):
     """``cls.__dict__``: its own namespace, the descriptors of its slots
     included. NEW reference."""
@@ -2757,6 +2810,8 @@ def _class_vars(cls):
     attrs = py_class_attrs_dict(cls, 1)
     if ptr_is_null(attrs) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
         if ptr_is_null(attrs) == 0:
+            if _class_own_member(cls, cstr("__pcc_dataclass_fields__")) != 0:
+                return _public_members(attrs)
             py_incref(attrs)
         return attrs
     # The members of a builtin type that live beside the class (vars(list)).
@@ -5843,7 +5898,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 if py_err_occurred() != 0:
                     return null()
     outcome_epoch: int = _class_attr_cache_epoch()
-    if _cstr_is_dunder_class(name) != 0:
+    if _cstr_is_dunder_class(name) != 0 and (
+            _answers_dunder_class(cls) == 0 or pcc_class_object_overrides(cls, name) == 0):
         if ptr_is_null(cls) == 0:
             py_incref(cls)
         return cls

@@ -114,6 +114,7 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_err_report_ignored = extern("py_err_report_ignored", (c_ptr, c_ptr, c_ptr), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_handled_context_set = extern("py_handled_context_set", (c_ptr,), c_void)
@@ -988,7 +989,16 @@ def PyErr_WarnFormat(category, stack_level: int, format) -> int:
 
 @c_abi_typed_export("PyErr_WriteUnraisable", "void", ("ptr",))
 def PyErr_WriteUnraisable(obj) -> None:
-    PyErr_Clear()
+    exc = py_current_exception()
+    if ptr_is_null(exc) != 0:
+        return
+    none = global_load_ptr("py_None")
+    if ptr_is_null(obj) != 0:
+        obj = none
+    py_incref(exc)
+    py_clear_exception()
+    py_err_report_ignored(exc, none, obj)
+    py_decref(exc)
 
 
 @c_abi_typed_export("PyErr_Print", "void", ())

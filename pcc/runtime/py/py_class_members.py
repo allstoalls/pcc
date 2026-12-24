@@ -13,7 +13,21 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_TYPE_NONE,
+    PYBYTEARRAYOBJECT_CAPACITY_OFFSET,
+    PYBYTEARRAYOBJECT_DATA_OFFSET,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PYBYTESOBJECT_DATA_OFFSET,
+    PYDICTOBJECT_CAPACITY_OFFSET,
+    PYDICTOBJECT_SIZE,
+    DICTENTRY_SIZE,
+    PYINTOBJECT_DIGITS_OFFSET,
+    PYINTOBJECT_NDIGITS_OFFSET,
+    PYLISTOBJECT_CAPACITY_OFFSET,
+    PYLISTOBJECT_SIZE,
     PYSTROBJECT_BYTE_LEN_OFFSET,
+    PYSTROBJECT_DATA_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
+    PYTUPLEOBJECT_SIZE,
     C_POINTER_SIZE,
     PYCLASSMETHOD_FUNC_OFFSET,
     PYCLASSMETHOD_NAME_OFFSET,
@@ -42,9 +56,12 @@ from pcc.runtime.py.py_abi_constants import (
     PYPROPERTYOBJECT_FGET_OFFSET,
     PYPROPERTYOBJECT_FSET_OFFSET,
     PY_TYPE_BOOL,
+    PY_TYPE_BYTEARRAY,
+    PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
+    PY_TYPE_FROZENSET,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -1631,17 +1648,41 @@ def _object_delattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+@c_abi_export("py_obj_sizeof")
+def py_obj_sizeof(o) -> int:
+    """The bytes of ``o`` and of the storage it owns in pcc's layout, as each
+    implementation reports its own; the objects it refers to are not counted."""
+    if is_tagged_int(o) != 0:
+        return PYINTOBJECT_DIGITS_OFFSET + 8
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_INT:
+        return PYINTOBJECT_DIGITS_OFFSET + load_i32(o, PYINTOBJECT_NDIGITS_OFFSET) * 4
+    if tag == PY_TYPE_STR:
+        return PYSTROBJECT_DATA_OFFSET + load_i64(o, PYSTROBJECT_BYTE_LEN_OFFSET) + 1
+    if tag == PY_TYPE_BYTES:
+        return PYBYTESOBJECT_DATA_OFFSET + load_i64(o, PYBYTESOBJECT_BYTE_LEN_OFFSET) + 1
+    if tag == PY_TYPE_BYTEARRAY:
+        return PYBYTEARRAYOBJECT_DATA_OFFSET + 8 + load_i64(o, PYBYTEARRAYOBJECT_CAPACITY_OFFSET)
+    if tag == PY_TYPE_LIST:
+        return PYLISTOBJECT_SIZE + load_i64(o, PYLISTOBJECT_CAPACITY_OFFSET) * C_POINTER_SIZE
+    if tag == PY_TYPE_TUPLE:
+        return PYTUPLEOBJECT_SIZE + load_i64(o, PYTUPLEOBJECT_LEN_OFFSET) * C_POINTER_SIZE
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET or tag == PY_TYPE_FROZENSET:
+        # An index word and an entry for each place of the table.
+        return PYDICTOBJECT_SIZE + load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) * (DICTENTRY_SIZE + 8)
+    size: int = PYINSTANCEOBJECT_SIZE
+    cls = _object_receiver_class(o)
+    if ptr_is_null(cls) == 0:
+        size = load_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET)
+    return size
+
+
 def _object_sizeof_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # pcc's own instance layout size, as each implementation reports its own.
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
     result = null()
     if _object_call_check(slots, cstr("__sizeof__"), 1, 0) == 0:
-        size: int = PYINSTANCEOBJECT_SIZE
-        cls = _object_receiver_class(load_ptr(slots, 0))
-        if ptr_is_null(cls) == 0:
-            size = load_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET)
-        result = py_int_from_i64(size)
+        result = py_int_from_i64(py_obj_sizeof(load_ptr(slots, 0)))
     _object_call_release(slots)
     return result
 

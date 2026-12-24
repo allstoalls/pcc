@@ -50,33 +50,24 @@ def test_canonical_object_class_is_slots_only_before_publication():
     assert events[-1] == ('retain', cls) and events.count('root') == 1
 
 
-@pytest.mark.parametrize('kind', ('base', 'subclass', 'non-instance', 'extension'))
-def test_weakref_exact_base_check_reads_class_in_one_graph_transaction(kind):
-    state = {'depth': 0, 'base': 2000, 'target': 1000, 'class': 2000 if kind == 'base' else 3000}
-    tag = abi.PY_TYPE_STR if kind == 'non-instance' else 65536 if kind == 'extension' else abi.PY_TYPE_USER_CLASS_START
-    reads = []
-    def lock():
-        state['depth'] += 1
-    def unlock():
-        state['depth'] -= 1
-    def load(owner, slot):
-        assert state['depth'] == 1
-        reads.append(slot)
-        if slot == 'py_object_root_cache':
-            return state['base']
-        assert slot == state['target'] + abi.PYINSTANCEOBJECT_CLS_OFFSET
-        return state['class']
+@pytest.mark.parametrize('kind,refused', (
+    ('int', True), ('text', True), ('base', True), ('subclass', False), ('extension', False), ('function', False),
+))
+def test_weakref_asks_the_class_of_an_instance_only(kind, refused):
+    target, base, child = 1000, 2000, 3000
+    tag = {'text': abi.PY_TYPE_STR, 'extension': 65536, 'function': abi.PY_TYPE_FUNC}.get(kind, abi.PY_TYPE_USER_CLASS_START)
+    asked, refusals = [], []
     ns = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
-    ns.update(load_i32=lambda value, offset: tag,
-              pcc_capi_is_cext_type_tag=lambda value: int(kind == 'extension'),
-              pcc_py_gc_minor_graph_lock=lock, pcc_py_gc_minor_graph_unlock=unlock,
-              pcc_gc_load_ptr=load, ptr_add=lambda value, offset: value + offset,
-              global_addr=lambda name: name, null=lambda: None,
-              ptr_is_null=lambda value: int(value is None), ptr_eq=lambda a, b: int(a == b))
-    _functions(RUNTIME / 'py_weakref.py', {'_weakref_target_is_base_object'}, ns)
-    assert ns['_weakref_target_is_base_object'](1000) == (kind == 'base')
-    assert state['depth'] == 0
-    assert len(reads) == (2 if kind in ('base', 'subclass') else 0)
+    ns.update(load_i32=lambda value, offset: tag, is_tagged_int=lambda value: int(kind == 'int'),
+              pcc_capi_is_cext_type_tag=lambda value: int(value >= 65536),
+              pcc_gc_load_ptr=lambda owner, slot: child if kind == 'subclass' else base,
+              ptr_add=lambda value, offset: value + offset, py_err_occurred=lambda: 0,
+              py_class_takes_weakrefs=lambda cls: asked.append(cls) or int(cls == child),
+              _weakref_refuse=refusals.append)
+    _functions(RUNTIME / 'py_weakref.py', {'_weakref_target_refused'}, ns)
+    assert ns['_weakref_target_refused'](target) == int(refused)
+    assert refusals == [target] * refused
+    assert asked == {'base': [base], 'subclass': [child]}.get(kind, [])
 
 
 PROGRAM = textwrap.dedent('''\

@@ -260,8 +260,6 @@ def test_template_string_fields_keep_their_source():
 
 
 @pytest.mark.parametrize("source,code", [
-    ("lazy import os.path as p, sys", "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED"),
-    ("lazy from ..a import (b, c as d)", "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED"),
     ("x = t'a{b}'", "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED"),
     ("x = f'{t\"{a}\"}'", "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED"),
 ])
@@ -269,5 +267,10 @@ def test_parsed_but_unimplemented_syntax_has_its_own_diagnostic(source, code):
     module = py_parse.parse(source, "case.py")
     with pytest.raises(LiftError, match=code):
         lift_module(module, "case.py", "case")
-    with pytest.raises(NotImplementedError, match="lazy imports|template strings"):
+    with pytest.raises(NotImplementedError, match="template strings"):
         _pcc_eval.run_exec((source, {}), {})
+
+
+def test_evaluated_source_refuses_lazy_imports():
+    with pytest.raises(NotImplementedError, match="lazy imports"):
+        _pcc_eval.run_exec(("lazy import os.path as p, sys", {}), {})

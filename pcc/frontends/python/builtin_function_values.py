@@ -172,7 +172,33 @@ def _positional(name, low, high, bodies):
     return (("positional",), "".join(lines))
 
 
+def _no_frame(name):
+    """The body of a call that would read the caller's locals: a wrapper has
+    no way to them."""
+    return ("raise NotImplementedError(\"" + name + "() called through a value cannot read"
+            " the caller's locals\")")
+
+
 _SOURCES = {
+    "dir": _positional("dir", 0, 1, {0: _no_frame("dir"), 1: "return dir(args[0])"}),
+    # Each module has its own wrapper, so this is the module that names it.
+    "globals": ((),
+                "def " + BUILTIN_VALUE_PREFIX + "globals(*args, **kwargs):\n"
+                "    if kwargs:\n"
+                "        raise TypeError(\"globals() takes no keyword arguments\")\n"
+                "    if args:\n"
+                "        raise TypeError(\"globals() takes no arguments (\" + str(len(args)) + \" given)\")\n"
+                "    return globals()\n"),
+    # Only a module that the program holds can be imported.
+    "__import__": ((),
+                   "def " + BUILTIN_VALUE_PREFIX + "__import__(name, globals=None, locals=None, fromlist=(), level=0):\n"
+                   "    if level != 0:\n"
+                   "        raise NotImplementedError(\"__import__() called through a value takes no level\")\n"
+                   "    return __import__(name, globals, locals, fromlist, 0)\n"),
+    "locals": ((),
+               "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
+               "    " + _no_frame("locals") + "\n"),
+    "vars": _positional("vars", 0, 1, {0: _no_frame("vars"), 1: "return vars(args[0])"}),
     "abs": _exactly_one("abs"),
     "all": _exactly_one("all"),
     "any": _exactly_one("any"),

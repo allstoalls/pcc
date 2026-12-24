@@ -75,6 +75,7 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_decimal_text = extern("py_str_decimal_text", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_slice = extern("py_str_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
@@ -143,29 +144,31 @@ def _parse_bigint(s: c_ptr, start: int, base: int, negative: int):
     # Bigint fallback for decimals/values that exceed int64. Accumulates with
     # the general int ops (py_int_mul / py_int_add), which handle bignum.
     # ``start`` is the first digit position (after sign/prefix).
-    base_obj = py_int_from_i64(base)
     acc = py_int_from_i64(0)
     i: int = start
     done: int = 0
     while done == 0:
-        ch: int = _byte_at(s, i)
-        if ch == 0:
-            done = 1
-        else:
-            d: int = _digit_value(ch)
-            if d < 0:
-                done = 1
-            elif d >= base:
+        # As many digits as keep the scale below 2**62, for one step of the
+        # long arithmetic: 2**62 // 36 leaves room for a digit of any base.
+        part: int = 0
+        scale: int = 1
+        while done == 0 and scale < 128102389400760775:
+            d: int = _digit_value(_byte_at(s, i))
+            if d < 0 or d >= base:
                 done = 1
             else:
-                prod = py_int_mul(acc, base_obj)
-                py_decref(acc)
-                dobj = py_int_from_i64(d)
-                acc = py_int_add(prod, dobj)
-                py_decref(prod)
-                py_decref(dobj)
+                part = part * base + d
+                scale = scale * base
                 i = i + 1
-    py_decref(base_obj)
+        if scale > 1:
+            scale_obj = py_int_from_i64(scale)
+            prod = py_int_mul(acc, scale_obj)
+            py_decref(acc)
+            py_decref(scale_obj)
+            part_obj = py_int_from_i64(part)
+            acc = py_int_add(prod, part_obj)
+            py_decref(prod)
+            py_decref(part_obj)
     # Trailing: optional whitespace then NUL, matching the int64 path.
     while _is_space(_byte_at(s, i)) != 0:
         i = i + 1
@@ -643,6 +646,15 @@ def _needs_counted_parse(s: c_ptr, base: int) -> int:
     return 0
 
 
+def _beyond_ascii(source: c_ptr, length: int) -> int:
+    i: int = 0
+    while i < length:
+        if load_i8(source, i) & 128 != 0:
+            return 1
+        i = i + 1
+    return 0
+
+
 def _too_many_digits(source: c_ptr, length: int, base: int) -> int:
     """1, with ValueError raised, if ``source`` has more digits than a
     conversion that takes quadratic time may read."""
@@ -681,6 +693,13 @@ def _int_from_text(value, text, base: int):
         return null()
     source = py_str_utf8(text)
     length: int = py_str_byte_len(text)
+    if _beyond_ascii(source, length) != 0:
+        plain = py_str_decimal_text(text)
+        if ptr_is_null(plain):
+            return null()
+        number = _int_from_text(value, plain, base)
+        py_decref(plain)
+        return number
     if _too_many_digits(source, length, base) != 0:
         return null()
     if _cstr_length(source) == length:
@@ -747,6 +766,13 @@ def py_int_from_cstr_or_raise(s: c_ptr, base: int):
             py_raise_owned(py_exc_new(2, cstr("int() base must be >= 2 and <= 36, or 0")))
             return null()
     v = null()
+    if ptr_is_null(s) == 0 and _beyond_ascii(s, _cstr_length(s)) != 0:
+        text = py_str_new(s, _cstr_length(s))
+        if ptr_is_null(text) != 0:
+            return null()
+        v = _int_from_text(text, text, base)
+        py_decref(text)
+        return v
     if ptr_is_null(s) == 0 and _too_many_digits(s, _cstr_length(s), base) != 0:
         return null()
     if ptr_is_null(s) == 0 and _needs_counted_parse(s, base) != 0:

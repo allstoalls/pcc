@@ -1286,7 +1286,10 @@ def py_obj_floordiv(a, b):
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
         quotient = stack_alloc(16)
-        _float_div_mod(py_float_to_f64(a), divisor, quotient)
+        dividend: float = py_float_to_f64(a)
+        if py_err_occurred() != 0:
+            return null()
+        _float_div_mod(dividend, divisor, quotient)
         return py_float_from_f64(load_f64(quotient, 0))
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 11)
@@ -1362,6 +1365,8 @@ def _divmod_numeric(a, b, at: int, bt: int) -> c_ptr:
         bv: float = py_float_to_f64(b)
         if bv == 0.0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
+            return null()
+        if py_err_occurred() != 0:
             return null()
         parts = stack_alloc(16)
         _float_div_mod(av, bv, parts)

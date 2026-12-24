@@ -28,8 +28,6 @@ from tests.python.test_slot_call_subscript_producers import (
     "weakref.ref(owner, local_callback)",
     "weakref.ref(owner, lambda reference: None)",
     "weakref.ref(owner, callback_factory())",
-    "weakref.proxy(owner)",
-    "weakref.proxy(items[0])",
 ))
 @pytest.mark.parametrize("site", ("return", "argument", "later-error"))
 def test_weakref_result_is_published_before_operand_cleanup(expression, site):

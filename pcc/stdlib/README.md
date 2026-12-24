@@ -19,12 +19,14 @@ not rebuilding all of CPython.
 | `errno` | finite port | The names that Linux and macOS share, with each system's values |
 | `os.path` | skeleton | join, basename, dirname, exists |
 | `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
-| `asyncio` | port | Native TCP streams use kqueue on macOS arm64, epoll on Linux x86_64 and arm64, and WSAPoll on Windows x86_64. [Stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
+| `asyncio` | port | CPython 3.15's `Lib/asyncio` on kqueue (macOS arm64), epoll (Linux x86_64 and arm64) or WSAPoll (Windows x86_64); see `asyncio.README.md` for what is absent. [Programs for each part](../../tests/python/test_native_asyncio_package.py) are compared with CPython; [stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
 | `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
 | `colorsys`, `getopt`, `graphlib`, `nturl2path`, `optparse`, `quopri`, `reprlib`, `sched` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
+| `random`, `_random` | port | CPython 3.15 `Lib/random.py` without its test program and command line, over a port of the Mersenne Twister; see `random.README.md` |
+| `marshal` | finite port | Format version 6 for data. A CPython code object raises `NotImplementedError`. |
 | `ipaddress`, `queue` | port | CPython 3.15's files, unchanged; see `ipaddress.README.md` and `queue.README.md` |
-| `_queue` | finite port | `Empty`, for `queue`. No `SimpleQueue`: `queue` defines its own; see `queue.README.md` |
+| `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
 | `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
@@ -46,7 +48,8 @@ not rebuilding all of CPython.
 | `collections` | skeleton | OrderedDict, defaultdict, Counter without its multiset operators, deque; `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.3's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.3/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |
-| `decimal` | skeleton | Decimal type identity; construction fails explicitly |
+| `decimal` | port | CPython 3.15 `Lib/_pydecimal.py` with the results and messages of the C module; see `decimal.README.md` |
+| `array` | port | `array` with every type code of CPython 3.15, over a bytearray; `memoryview(a)` shares its items. Not safe to resize while another thread uses it. |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
 | `ntpath` | finite port | lexical Windows path operations used by cross-platform build tools |
@@ -72,8 +75,9 @@ not rebuilding all of CPython.
 | `enum` | finite port | `Enum`, `IntEnum`, `StrEnum`, `Flag`, `IntFlag`, `ReprEnum`, `auto`, `member`, `nonmember`, `unique`, `verify`, the `Enum("Name", ...)` call and base enums of another module. A module that uses `enum` only for literal `Enum` and `IntEnum` classes has them expanded in place (`intenum_classes`) and does not compile this module in. No `enum.property`, `global_enum`, `EnumDict` or `bin` |
 | Literal `IntEnum` subclasses | finite port | Direct module definitions with integer literals preserve member methods, aliases and value lookup. Custom construction and decorated classes are outside this lowering. |
 | `inspect` | skeleton | signature, predicates including isbuiltin, dynamic getmro, getmembers/getdoc/unwrap |
-| `weakref` | provider | builtin dispatch owns ref/proxy and the no-argument weak dictionaries; WeakSet from `_weakrefset` |
-| `_weakrefset` | port | CPython 3.15 `Lib/_weakrefset.py` over the native `ref` |
+| `weakref`, `_weakrefset` | CPython's file | see `unchanged_modules.README.md`; a call `weakref.ref(x)` goes to the runtime directly |
+| `_weakref` | port | `ref` is the runtime's class; `proxy` and the two proxy types are Python classes |
+| `_collections_abc` | names | the ABCs that `collections.abc` defines |
 | `dataclasses` | finite port | The compiler expands `@dataclass` and its field options; `fields`, `is_dataclass`, `asdict`, `astuple`, `replace`, `ClassVar`, `InitVar`, `KW_ONLY` and the generated docstring. A docstring needs every annotation to be a name, a subscript or a union the compiler can write; `__replace__` is missing. |
 | `ast` | finite port | Node classes, `parse` through `_ast_parser`, `dump`, `literal_eval`, walkers, visitors and location helpers for the Python 3.15 grammar. No `unparse`, type comments, `feature_version` or `optimize`. |
 | `builtins` | skeleton | int/str/bytes/bool/list/dict/... constructors |

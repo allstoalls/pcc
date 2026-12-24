@@ -47,6 +47,7 @@ py_bigint_mul = extern("py_bigint_mul", (c_ptr, c_ptr), c_ptr)
 py_bigint_neg = extern("py_bigint_neg", (c_ptr,), c_ptr)
 py_bigint_divmod = extern("py_bigint_divmod", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_bigint_pow = extern("py_bigint_pow", (c_ptr, c_ptr), c_ptr)
+py_bigint_true_divide = extern("py_bigint_true_divide", (c_ptr, c_ptr), c_double)
 py_bigint_to_double = extern("py_bigint_to_double", (c_ptr,), c_double)
 py_bigint_and = extern("py_bigint_and", (c_ptr, c_ptr), c_ptr)
 py_bigint_or = extern("py_bigint_or", (c_ptr, c_ptr), c_ptr)
@@ -395,7 +396,34 @@ def py_int_truediv(a, b):
             return _zero_division()
     elif load_i32(b, PYINTOBJECT_SIGN_OFFSET) == 0:
         return _zero_division()
-    return _float_new(_int_to_double(a) / _int_to_double(b))
+    left: float = _int_to_double(a)
+    right: float = _int_to_double(b)
+    if _exact_double(left) and _exact_double(right):
+        return _float_new(left / right)
+    left = py_int_ratio(a, b)
+    if py_err_occurred() != 0:
+        return null()
+    return _float_new(left)
+
+
+def _exact_double(value: float) -> bool:
+    """An integer this small is its own double."""
+    return -9007199254740992.0 < value and value < 9007199254740992.0
+
+
+@c_abi_export("py_int_ratio")
+def py_int_ratio(a, b) -> float:
+    """``a / b`` of two ints of any size, ``b`` not zero; may raise."""
+    dividend = py_bigint_from_any(a)
+    divisor = py_bigint_from_any(b)
+    result: float = 0.0
+    if ptr_is_null(dividend) == 0 and ptr_is_null(divisor) == 0:
+        result = py_bigint_true_divide(dividend, divisor)
+    elif py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(19, cstr("out of memory")))
+    free(dividend)
+    free(divisor)
+    return result
 
 
 @c_abi_export("py_int_pow")

@@ -1,15 +1,14 @@
-"""Owned Unicode category and normalization data, bounded East Asian width.
+"""CPython's ``unicodedata`` for Unicode 17.0.0.
 
-General categories cover all Unicode 17.0.0 code points, from a pinned original
-UnicodeData.txt (including unassigned code points and surrogate characters).
-Canonical combining classes, decomposition mappings and the NFC, NFD, NFKC
-and NFKD normalization forms (Unicode Standard Annex #15) cover all code
-points too, from CPython 3.15's Unicode 17.0.0 database. Character lookup
-includes Unicode names, aliases and named sequences for that version.
-Meson's terminal formatter uses only :func:`east_asian_width`; that width
-provider remains bounded. Other Unicode database APIs are not claimed.
+General categories come from a pinned original UnicodeData.txt; combining
+classes, decompositions, the four normalization forms (Unicode Standard Annex
+#15) and names from the scripts named in the generated blocks. The other
+properties, grapheme clusters' among them, and what Unicode 3.2.0 said
+(``ucd_3_2_0``) are in ``_unicodedata_properties``.
 """
 from __future__ import annotations
+
+import _unicodedata_properties as _properties
 
 
 # BEGIN GENERATED GENERAL CATEGORY DATA
@@ -9344,103 +9343,29 @@ _NAME_DATA = (
 )
 # END GENERATED NAME DATA
 
-_WIDE_RANGES = (
-    (0x1100, 0x115F),
-    (0x231A, 0x231B),
-    (0x2329, 0x232A),
-    (0x23E9, 0x23EC),
-    (0x23F0, 0x23F0),
-    (0x23F3, 0x23F3),
-    (0x25FD, 0x25FE),
-    (0x2614, 0x2615),
-    (0x2648, 0x2653),
-    (0x267F, 0x267F),
-    (0x2693, 0x2693),
-    (0x26A1, 0x26A1),
-    (0x26AA, 0x26AB),
-    (0x26BD, 0x26BE),
-    (0x26C4, 0x26C5),
-    (0x26CE, 0x26CE),
-    (0x26D4, 0x26D4),
-    (0x26EA, 0x26EA),
-    (0x26F2, 0x26F3),
-    (0x26F5, 0x26F5),
-    (0x26FA, 0x26FA),
-    (0x26FD, 0x26FD),
-    (0x2705, 0x2705),
-    (0x270A, 0x270B),
-    (0x2728, 0x2728),
-    (0x274C, 0x274C),
-    (0x274E, 0x274E),
-    (0x2753, 0x2755),
-    (0x2757, 0x2757),
-    (0x2795, 0x2797),
-    (0x27B0, 0x27B0),
-    (0x27BF, 0x27BF),
-    (0x2B1B, 0x2B1C),
-    (0x2B50, 0x2B50),
-    (0x2B55, 0x2B55),
-    (0x2E80, 0x303E),
-    (0x3041, 0xA4CF),
-    (0xAC00, 0xD7A3),
-    (0xF900, 0xFAFF),
-    (0xFE10, 0xFE19),
-    (0xFE30, 0xFE6F),
-    (0x1F004, 0x1F004),
-    (0x1F0CF, 0x1F0CF),
-    (0x1F18E, 0x1F18E),
-    (0x1F191, 0x1F19A),
-    (0x1F200, 0x1F202),
-    (0x1F210, 0x1F23B),
-    (0x1F240, 0x1F248),
-    (0x1F250, 0x1F251),
-    (0x1F300, 0x1FAFF),
-    (0x20000, 0x3FFFD),
-)
+_NOT_GIVEN = object()
 
 
-def east_asian_width(character):
-    if not isinstance(character, str) or len(character) != 1:
-        raise TypeError("east_asian_width() argument must be a unicode character")
-    codepoint = ord(character)
-    if 0xFF01 <= codepoint <= 0xFF60 or 0xFFE0 <= codepoint <= 0xFFE6:
-        return "F"
-    if 0xFF61 <= codepoint <= 0xFFDC or 0xFFE8 <= codepoint <= 0xFFEE:
-        return "H"
-    for lower, upper in _WIDE_RANGES:
-        if lower <= codepoint <= upper:
-            return "W"
-    if 0x20 <= codepoint <= 0x7E:
-        return "Na"
-    # Ambiguous, narrow and neutral characters are all one column in Meson's
-    # mapping.  This bounded provider does not claim their complete UCD label.
-    return "N"
-
-
-def category(character):
-    """Return the two-letter Unicode General_Category of one character."""
-    if not isinstance(character, str):
-        raise TypeError("category() argument must be a unicode character")
-    # ord checks the underlying single-character string, even for subclasses
-    # with a custom __len__; it rejects strings with zero or multiple characters.
-    codepoint = ord(character)
-    if codepoint < 128:
-        return _CATEGORY_NAMES[_CATEGORY_ASCII[codepoint]]
-    # Locate the last run whose start is no greater than the code point.
-    # This uses the same packed little-endian lookup pattern as the owned
-    # compiler's Unicode identifier data; no host Unicode module is needed.
+def _run_value(table, names, codepoint):
+    """The value of the last four-byte run that starts at or before a character."""
     low = 0
-    high = len(_CATEGORY_RUNS) // 4
+    high = len(table) // 4
     while low + 1 < high:
         middle = (low + high) // 2
         offset = middle * 4
-        first = (_CATEGORY_RUNS[offset] | (_CATEGORY_RUNS[offset + 1] << 8)
-                 | (_CATEGORY_RUNS[offset + 2] << 16))
-        if first <= codepoint:
+        if table[offset] | (table[offset + 1] << 8) | (table[offset + 2] << 16) <= codepoint:
             low = middle
         else:
             high = middle
-    return _CATEGORY_NAMES[_CATEGORY_RUNS[low * 4 + 3]]
+    return names[table[low * 4 + 3]]
+
+
+def category(chr, /):
+    """Returns the general category assigned to the character chr as string."""
+    codepoint = _character_code("category", chr)
+    if codepoint < 128:
+        return _CATEGORY_NAMES[_CATEGORY_ASCII[codepoint]]
+    return _run_value(_CATEGORY_RUNS, _CATEGORY_NAMES, codepoint)
 
 
 _HANGUL_S_BASE = 0xAC00
@@ -9473,14 +9398,14 @@ def _argument_type_name(value):
     return type(value).__name__
 
 
-def _character_code(name, character):
+def _character_code(name, character, argument="argument"):
     if not isinstance(character, str):
-        raise TypeError(name + "() argument must be a unicode character, not "
+        raise TypeError(name + "() " + argument + " must be a unicode character, not "
                         + _argument_type_name(character))
     # Use the underlying string, as CPython does, not a subclass's __len__.
     text = str.__str__(character)
     if len(text) != 1:
-        raise TypeError(name + "(): argument must be a unicode character, "
+        raise TypeError(name + "(): " + argument + " must be a unicode character, "
                         "not a string of length " + str(len(text)))
     return ord(text)
 
@@ -9536,12 +9461,14 @@ def _hangul_decompose_into(result, codepoint):
         result.append(_HANGUL_T_BASE + trailing)
 
 
-def _decompose_into(result, codepoint, compatibility):
+def _decompose_into(result, codepoint, compatibility, old):
     if _HANGUL_S_BASE <= codepoint < _HANGUL_S_BASE + _HANGUL_S_COUNT:
         _hangul_decompose_into(result, codepoint)
         return
+    if old and codepoint in _properties.CORRECTED:
+        codepoint = _properties.CORRECTED[codepoint]
     index = -1
-    if codepoint >= _QUICK_CHECK_FIRST:
+    if codepoint >= _QUICK_CHECK_FIRST and not (old and _old_category(codepoint) == "Cn"):
         index = _decomposition_index(codepoint)
     if index < 0 or (_DECOMPOSITION_KINDS[index] != 0 and not compatibility):
         result.append(codepoint)
@@ -9549,15 +9476,15 @@ def _decompose_into(result, codepoint, compatibility):
     end = _u16(_DECOMPOSITION_OFFSETS, index + 1)
     position = _u16(_DECOMPOSITION_OFFSETS, index)
     while position < end:
-        _decompose_into(result, _u24(_DECOMPOSITION_VALUES, position), compatibility)
+        _decompose_into(result, _u24(_DECOMPOSITION_VALUES, position), compatibility, old)
         position += 1
 
 
-def _decompose(text, compatibility):
+def _decompose(text, compatibility, old):
     """Return the code points and classes of the canonically ordered decomposition."""
     codes = []
     for character in text:
-        _decompose_into(codes, ord(character), compatibility)
+        _decompose_into(codes, ord(character), compatibility, old)
     classes = [_combining_class(code) for code in codes]
     # Canonical ordering: a stable sort of each run of non-starters by class.
     for index in range(1, len(codes)):
@@ -9670,9 +9597,9 @@ def _quick_check(text, table):
     return True
 
 
-def _normalized(form, text):
+def _normalized(form, text, old=False):
     compatibility = form == "NFKC" or form == "NFKD"
-    codes, classes = _decompose(text, compatibility)
+    codes, classes = _decompose(text, compatibility, old)
     if form == "NFC" or form == "NFKC":
         codes = _compose(codes, classes)
     return "".join([chr(code) for code in codes])
@@ -9727,17 +9654,6 @@ def decomposition(chr, /):
     return " ".join(fields)
 
 
-__all__ = [
-    "category",
-    "combining",
-    "decomposition",
-    "east_asian_width",
-    "is_normalized",
-    "normalize",
-    "unidata_version",
-]
-
-
 def _lookup_name_block(key):
     # Each sorted block starts with a full name. Subsequent entries keep
     # the common prefix length (biased by 32) and only store the suffix.
@@ -9775,37 +9691,506 @@ def _lookup_name_block(key):
     return None
 
 
-def lookup(name, /):
-    """Return the character or sequence identified by a Unicode name."""
+def _name_bytes(name):
     if isinstance(name, str):
-        data = name.encode("utf-8")
-    elif isinstance(name, bytes):
-        data = name
-    elif isinstance(name, (bytearray, memoryview)):
+        return name.encode("utf-8")
+    if isinstance(name, bytes):
+        return name
+    if isinstance(name, (bytearray, memoryview)):
         raise TypeError("lookup() argument must be read-only bytes-like object, not " + type(name).__name__)
-    else:
-        raise TypeError("a bytes-like object is required, not '" + type(name).__name__ + "'")
+    raise TypeError("a bytes-like object is required, not '" + type(name).__name__ + "'")
+
+
+def _undefined_name(data):
+    display = data.split(b"\0", 1)[0].decode("utf-8", "replace")
+    return KeyError("undefined character name '" + display + "'")
+
+
+def _find_name(data):
+    """The character or sequence, or None."""
     if len(data) > 256:
         raise KeyError("name too long")
     # Only the ASCII letters of a Unicode name are case insensitive.
     key = data.upper()
-    if key.isascii():
-        text = key.decode("ascii")
-        for prefix, first, last in _NAME_RANGES:
-            if text.startswith(prefix):
-                digits = text[len(prefix):]
-                if 4 <= len(digits) <= 6 and digits[0] != "0":
-                    point = 0
-                    for digit in digits:
-                        value = "0123456789ABCDEF".find(digit)
-                        if value < 0:
-                            break
-                        point = point * 16 + value
-                    else:
-                        if first <= point <= last:
-                            return chr(point)
-        value = _lookup_name_block(key)
+    if not key.isascii():
+        return None
+    text = key.decode("ascii")
+    for prefix, first, last in _NAME_RANGES:
+        if text.startswith(prefix):
+            digits = text[len(prefix):]
+            if 4 <= len(digits) <= 6 and digits[0] != "0":
+                point = 0
+                for digit in digits:
+                    value = "0123456789ABCDEF".find(digit)
+                    if value < 0:
+                        break
+                    point = point * 16 + value
+                else:
+                    if first <= point <= last:
+                        return chr(point)
+    return _lookup_name_block(key)
+
+
+def lookup(name, /):
+    """Look up character by name.
+
+If a character with the given name is found, return the
+corresponding character.  If not found, KeyError is raised."""
+    data = _name_bytes(name)
+    value = _find_name(data)
+    if value is None:
+        raise _undefined_name(data)
+    return value
+
+
+def _name_at(position):
+    """The name whose record has its codes at ``position``."""
+    low = 0
+    high = len(_NAME_OFFSETS) // 3
+    while low + 1 < high:
+        middle = (low + high) // 2
+        if _u24(_NAME_OFFSETS, middle) < position:
+            low = middle
+        else:
+            high = middle
+    at = _u24(_NAME_OFFSETS, low)
+    name = b""
+    while True:
+        stop = _NAME_DATA.find(b":", at + 1)
+        name = name[:_NAME_DATA[at] - 32] + _NAME_DATA[at + 1:stop]
+        if stop >= position:
+            return name
+        at = _NAME_DATA.find(b";", stop) + 1
+
+
+def _name_of(codepoint):
+    """The name of a character, or None."""
+    for prefix, first, last in _NAME_RANGES:
+        if first <= codepoint <= last:
+            return prefix + "%04X" % codepoint
+    codes = b":%X;" % codepoint
+    position = _NAME_DATA.find(codes)
+    while position >= 0:
+        name = _name_at(position)
+        if _properties.ALIASES.find(b";" + name + b";") < 0:
+            return name.decode("ascii")
+        position = _NAME_DATA.find(codes, position + 1)
+    return None
+
+
+def name(chr, default=_NOT_GIVEN, /):
+    """Returns the name assigned to the character chr as a string.
+
+If no name is defined, default is returned, or, if not given,
+ValueError is raised."""
+    found = _name_of(_character_code("name", chr, "argument 1"))
+    if found is not None:
+        return found
+    if default is _NOT_GIVEN:
+        raise ValueError("no such name")
+    return default
+
+
+def _number(codepoint):
+    """(kind, value) of a numeric character: kind 3 for a decimal, 2 for a
+    digit and 1 for any other number; 0 when it is none."""
+    table = _properties.NUMBERS
+    low = 0
+    high = len(table)
+    while low < high:
+        middle = (low + high) // 2
+        if table[middle][1] < codepoint:
+            low = middle + 1
+        else:
+            high = middle
+    if low < len(table):
+        first, last, kind, value, step = table[low]
+        if first <= codepoint:
+            return kind, value + (codepoint - first) * step
+    return 0, None
+
+
+def decimal(chr, default=_NOT_GIVEN, /):
+    """Converts a Unicode character into its equivalent decimal value.
+
+Returns the decimal value assigned to the character chr as integer.
+If no such value is defined, default is returned, or, if not given,
+ValueError is raised."""
+    kind, value = _number(_character_code("decimal", chr, "argument 1"))
+    if kind == 3:
+        return value
+    if default is _NOT_GIVEN:
+        raise ValueError("not a decimal")
+    return default
+
+
+def digit(chr, default=_NOT_GIVEN, /):
+    """Converts a Unicode character into its equivalent digit value.
+
+Returns the digit value assigned to the character chr as integer.
+If no such value is defined, default is returned, or, if not given,
+ValueError is raised."""
+    kind, value = _number(_character_code("digit", chr, "argument 1"))
+    if kind >= 2:
+        return value
+    if default is _NOT_GIVEN:
+        raise ValueError("not a digit")
+    return default
+
+
+def numeric(chr, default=_NOT_GIVEN, /):
+    """Converts a Unicode character into its equivalent numeric value.
+
+Returns the numeric value assigned to the character chr as float.
+If no such value is defined, default is returned, or, if not given,
+ValueError is raised."""
+    kind, value = _number(_character_code("numeric", chr, "argument 1"))
+    if kind:
+        return float(value)
+    if default is _NOT_GIVEN:
+        raise ValueError("not a numeric character")
+    return default
+
+
+def bidirectional(chr, /):
+    """Returns the bidirectional class assigned to the character chr as string.
+
+If no such value is defined, an empty string is returned."""
+    codepoint = _character_code("bidirectional", chr)
+    return _run_value(_properties.BIDIRECTIONAL, _properties.BIDIRECTIONAL_NAMES, codepoint)
+
+
+def east_asian_width(chr, /):
+    """Returns the east asian width assigned to the character chr as string."""
+    return _run_value(_properties.WIDTH, _properties.WIDTH_NAMES, _character_code("east_asian_width", chr))
+
+
+def mirrored(chr, /):
+    """Returns the mirrored property assigned to the character chr as integer.
+
+Returns 1 if the character has been identified as a "mirrored"
+character in bidirectional text, 0 otherwise."""
+    return int(_in_ranges(_properties.MIRRORED, _character_code("mirrored", chr)))
+
+
+def isxidstart(chr, /):
+    """Return True if the character has the XID_Start property, else False."""
+    codepoint = _character_code("isxidstart", chr)
+    return codepoint != 95 and str.__str__(chr).isidentifier()
+
+
+def isxidcontinue(chr, /):
+    """Return True if the character has the XID_Continue property, else False."""
+    _character_code("isxidcontinue", chr)
+    return ("a" + str.__str__(chr)).isidentifier()
+
+
+def block(chr, /):
+    """Return block assigned to the character chr."""
+    codepoint = _character_code("block", chr)
+    table = _properties.BLOCKS
+    low = 0
+    high = len(table)
+    while low + 1 < high:
+        middle = (low + high) // 2
+        if table[middle][0] <= codepoint:
+            low = middle
+        else:
+            high = middle
+    return table[low][1]
+
+
+def _grapheme_class(codepoint):
+    return _run_value(_properties.GRAPHEME, _properties.GRAPHEME_NAMES, codepoint)
+
+
+def _conjunct_class(codepoint):
+    return _run_value(_properties.CONJUNCT, _properties.CONJUNCT_NAMES, codepoint)
+
+
+def grapheme_cluster_break(chr, /):
+    """Returns the Grapheme_Cluster_Break property assigned to the character."""
+    return _grapheme_class(_character_code("grapheme_cluster_break", chr))
+
+
+def indic_conjunct_break(chr, /):
+    """Returns the Indic_Conjunct_Break property assigned to the character."""
+    return _conjunct_class(_character_code("indic_conjunct_break", chr))
+
+
+def extended_pictographic(chr, /):
+    """Returns the Extended_Pictographic property assigned to the character, as boolean."""
+    return _in_ranges(_properties.PICTOGRAPHIC, _character_code("extended_pictographic", chr))
+
+
+class Segment:
+    """One grapheme cluster of a string."""
+
+    __slots__ = ("_text", "_start", "_end")
+
+    def __new__(cls, *args, **kwds):
+        raise TypeError("cannot create 'unicodedata.Segment' instances")
+
+    @property
+    def start(self):
+        """grapheme start"""
+        return self._start
+
+    @property
+    def end(self):
+        """grapheme end"""
+        return self._end
+
+    def __str__(self):
+        return self._text[self._start:self._end]
+
+    def __repr__(self):
+        return f"<Segment {self._start}:{self._end}>"
+
+
+def _breaks_between(before, after, pictures, second_flag, conjunct):
+    """Whether a cluster ends between two classes (Unicode Standard Annex #29)."""
+    if before == "CR" and after == "LF":
+        return False
+    if before in ("CR", "LF", "Control") or after in ("CR", "LF", "Control"):
+        return True
+    if before == "L" and after in ("L", "V", "LV", "LVT"):
+        return False
+    if before in ("LV", "V") and after in ("V", "T"):
+        return False
+    if before in ("LVT", "T") and after == "T":
+        return False
+    if after in ("Extend", "ZWJ", "SpacingMark") or before == "Prepend":
+        return False
+    if conjunct == 3 or pictures == 3:
+        return False
+    if before == "Regional_Indicator" and after == before:
+        return second_flag
+    return True
+
+
+class GraphemeBreakIterator:
+    """Iterates over the grapheme clusters of a string."""
+
+    def __new__(cls, *args, **kwds):
+        raise TypeError("cannot create 'unicodedata.GraphemeBreakIterator' instances")
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        start = self._start
+        if start >= self._stop:
+            raise StopIteration
+        end = self._advance()
+        segment = object.__new__(Segment)
+        segment._text = self._text
+        segment._start = start
+        segment._end = end
+        return segment
+
+    def _advance(self):
+        while self._at < self._stop:
+            codepoint = ord(self._text[self._at])
+            kind = _grapheme_class(codepoint)
+            # A picture, its extenders and a joiner, then another picture.
+            pictures = self._pictures
+            if _in_ranges(_properties.PICTOGRAPHIC, codepoint):
+                pictures = 3 if pictures == 2 else 1
+            elif (pictures == 1 or pictures == 3) and kind == "Extend":
+                pictures = 1
+            elif (pictures == 1 or pictures == 3) and kind == "ZWJ":
+                pictures = 2
+            else:
+                pictures = 0
+            self._pictures = pictures
+            self._flag = kind == "Regional_Indicator" and not self._flag
+            # A consonant, linkers among its extenders, then another consonant.
+            conjunct = self._conjunct
+            link = _conjunct_class(codepoint)
+            if link == "Consonant":
+                conjunct = 3 if conjunct == 2 else 1
+            elif conjunct and link == "Extend":
+                conjunct = 2 if conjunct == 2 else 1
+            elif conjunct and link == "Linker":
+                conjunct = 2
+            else:
+                conjunct = 0
+            self._conjunct = conjunct
+            before = self._kind
+            self._kind = kind
+            at = self._at
+            self._at = at + 1
+            if at != self._start and _breaks_between(before, kind, pictures, self._flag, conjunct):
+                self._start = at
+                return at
+        self._start = self._at
+        return self._at
+
+
+def iter_graphemes(unistr, start=0, end=0x7FFFFFFFFFFFFFFF, /):
+    """Returns an iterator to iterate over grapheme clusters.
+
+It uses extended grapheme cluster rules from TR29."""
+    text = _form_text("iter_graphemes", 1, unistr)
+    start, end, _ = slice(start, end).indices(len(text))
+    clusters = object.__new__(GraphemeBreakIterator)
+    clusters._text = text
+    clusters._start = clusters._at = start
+    clusters._stop = end
+    clusters._kind = "Other"
+    clusters._pictures = clusters._conjunct = 0
+    clusters._flag = False
+    return clusters
+
+
+def _old_category(codepoint):
+    return _run_value(_properties.CATEGORY_3_2, _properties.CATEGORY_3_2_NAMES, codepoint)
+
+
+class UCD:
+    """The database of an earlier Unicode version."""
+
+    __slots__ = ()
+
+    def __new__(cls, *args, **kwds):
+        raise TypeError("cannot create 'unicodedata.UCD' instances")
+
+    @property
+    def unidata_version(self):
+        return "3.2.0"
+
+    def category(self, chr, /):
+        """Returns the general category assigned to the character chr as string."""
+        return _old_category(_character_code("category", chr))
+
+    def bidirectional(self, chr, /):
+        """Returns the bidirectional class assigned to the character chr as string.
+
+If no such value is defined, an empty string is returned."""
+        codepoint = _character_code("bidirectional", chr)
+        return _run_value(_properties.BIDIRECTIONAL_3_2, _properties.BIDIRECTIONAL_3_2_NAMES, codepoint)
+
+    def combining(self, chr, /):
+        """Returns the canonical combining class assigned to the character chr as integer.
+
+Returns 0 if no combining class is defined."""
+        codepoint = _character_code("combining", chr)
+        return 0 if _old_category(codepoint) == "Cn" else _combining_class(codepoint)
+
+    def mirrored(self, chr, /):
+        """Returns the mirrored property assigned to the character chr as integer.
+
+Returns 1 if the character has been identified as a "mirrored"
+character in bidirectional text, 0 otherwise."""
+        return int(_in_ranges(_properties.MIRRORED_3_2, _character_code("mirrored", chr)))
+
+    def east_asian_width(self, chr, /):
+        """Returns the east asian width assigned to the character chr as string."""
+        codepoint = _character_code("east_asian_width", chr)
+        return _run_value(_properties.WIDTH_3_2, _properties.WIDTH_3_2_NAMES, codepoint)
+
+    def decomposition(self, chr, /):
+        """Returns the character decomposition mapping assigned to the character chr as string.
+
+An empty string is returned in case no such mapping is defined."""
+        codepoint = _character_code("decomposition", chr)
+        return "" if _old_category(codepoint) == "Cn" else decomposition(chr)
+
+    def normalize(self, form, unistr, /):
+        """Return the normal form 'form' for the Unicode string unistr.
+
+Valid values for form are 'NFC', 'NFKC', 'NFD', and 'NFKD'."""
+        form = _form_text("normalize", 1, form)
+        text = _form_text("normalize", 2, unistr)
+        if len(text) == 0:
+            return text
+        _quick_check_table(form)
+        return _normalized(form, text, True)
+
+    def is_normalized(self, form, unistr, /):
+        """Return whether the Unicode string unistr is in the normal form 'form'.
+
+Valid values for form are 'NFC', 'NFKC', 'NFD', and 'NFKD'."""
+        form = _form_text("is_normalized", 1, form)
+        text = _form_text("is_normalized", 2, unistr)
+        if len(text) == 0:
+            return True
+        _quick_check_table(form)
+        return _normalized(form, text, True) == text
+
+    def _old_number(self, codepoint):
+        """(decimal value, numeric value) as 3.2.0 has them."""
+        if _old_category(codepoint) == "Cn":
+            return None, None
+        changed = _properties.NUMBERS_3_2.get(codepoint)
+        if changed is not None:
+            return changed
+        kind, value = _number(codepoint)
+        return (value if kind == 3 else None), (float(value) if kind else None)
+
+    def decimal(self, chr, default=_NOT_GIVEN, /):
+        """Converts a Unicode character into its equivalent decimal value.
+
+Returns the decimal value assigned to the character chr as integer.
+If no such value is defined, default is returned, or, if not given,
+ValueError is raised."""
+        value = self._old_number(_character_code("decimal", chr, "argument 1"))[0]
         if value is not None:
             return value
-    display = data.split(b"\0", 1)[0].decode("utf-8", "replace")
-    raise KeyError("undefined character name '" + display + "'")
+        if default is _NOT_GIVEN:
+            raise ValueError("not a decimal")
+        return default
+
+    def digit(self, chr, default=_NOT_GIVEN, /):
+        """Converts a Unicode character into its equivalent digit value.
+
+Returns the digit value assigned to the character chr as integer.
+If no such value is defined, default is returned, or, if not given,
+ValueError is raised."""
+        kind, value = _number(_character_code("digit", chr, "argument 1"))
+        if kind >= 2:
+            return value
+        if default is _NOT_GIVEN:
+            raise ValueError("not a digit")
+        return default
+
+    def numeric(self, chr, default=_NOT_GIVEN, /):
+        """Converts a Unicode character into its equivalent numeric value.
+
+Returns the numeric value assigned to the character chr as float.
+If no such value is defined, default is returned, or, if not given,
+ValueError is raised."""
+        value = self._old_number(_character_code("numeric", chr, "argument 1"))[1]
+        if value is not None:
+            return value
+        if default is _NOT_GIVEN:
+            raise ValueError("not a numeric character")
+        return default
+
+    def name(self, chr, default=_NOT_GIVEN, /):
+        """Returns the name assigned to the character chr as a string.
+
+If no name is defined, default is returned, or, if not given,
+ValueError is raised."""
+        codepoint = _character_code("name", chr, "argument 1")
+        found = None if _old_category(codepoint) == "Cn" else _name_of(codepoint)
+        if found is not None:
+            return found
+        if default is _NOT_GIVEN:
+            raise ValueError("no such name")
+        return default
+
+    def lookup(self, name, /):
+        """Look up character by name.
+
+If a character with the given name is found, return the
+corresponding character.  If not found, KeyError is raised."""
+        data = _name_bytes(name)
+        value = _find_name(data)
+        if value is None or len(value) != 1 or _properties.ALIASES.find(b";" + data.upper() + b";") >= 0:
+            raise _undefined_name(data)
+        return value
+
+
+ucd_3_2_0 = object.__new__(UCD)

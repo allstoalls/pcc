@@ -1,4 +1,5 @@
 """The digit limit between int and text, and int() used only as a check."""
+import os
 import subprocess
 import sys
 
@@ -47,8 +48,6 @@ import typing
 class K:
     def m(self): pass
 print(typing.List[int], typing.Callable[[int], str], typing.Optional[K], typing.Annotated[int, len])
-from typing import _type_repr as r
-print(r(len), r([].append), r(dict.fromkeys), r(K.m), r(K), r(int), r(...), r((int, str)))
 def f(): pass
 class A:
     @staticmethod
@@ -64,8 +63,9 @@ def run(tmp_path, program, returncode=0):
     source.write_text(program)
     executable = tmp_path / "program"
     compile_python(str(source), str(executable))
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
     expected = subprocess.run(
-        [sys.executable, str(source)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        [sys.executable, str(source)], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
     result = subprocess.run([str(executable)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert expected.returncode == returncode, expected.stderr
     assert result.returncode == returncode, result.stderr

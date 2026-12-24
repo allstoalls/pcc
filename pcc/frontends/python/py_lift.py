@@ -47,11 +47,17 @@ from pcc.frontends.python.assignment_expressions import (
     spell_lambda_locals,
     walrus_declarations,
 )
+from pcc.frontends.python.lazy_import_lowering import (
+    LazyImports,
+    lower_lazy_imports,
+    refused_lazy_import,
+)
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
 from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
+from pcc.frontends.python.vthread_loop_lowering import lower_vthread_loops
 from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
 from pcc.frontends.python.class_body_statements import (
     lower_class_body_statements,
@@ -130,7 +136,6 @@ class LiftError(Exception):
 
 
 # The import would have to wait for the name's first use, and raise there.
-LAZY_IMPORT_GAP = "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED: lazy imports are not implemented"
 
 
 def _parse_float_literal_lift(text: str) -> float:
@@ -159,6 +164,9 @@ def _is_raw(body) -> bool:
 
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     lower_annotation_scopes(mod)
+    refused = refused_lazy_import(mod.body)
+    if refused is not None:
+        raise LiftError(refused[1] + " (" + filename + ", line " + str(refused[0].line) + ")")
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
     L.enter_marker_scope(mod.body, False, None)
@@ -235,6 +243,8 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         docstring = flat[0].expr.value
     if L.names_package_path and os.path.basename(filename) == "__init__.py":
         flat = _with_package_path_binding(flat, filename, docstring is not None)
+    if L.lazy_imports.names:
+        flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
     module = pa.Module(
         module_name,
         drop_superseded_overloads(tuple(flat), L.overload_names, L.typing_aliases),
@@ -246,6 +256,11 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     if L.uses_async:
         module = lower_async_generators(module, filename)
     return module
+
+
+def _lift_function(source: str) -> pa.Stmt:
+    """The definition of the one function that ``source`` holds."""
+    return lift_module(pp.parse(source, filename="<lazy import>"), "<lazy import>", "").body[0]
 
 
 def _defaults_move_freely(args) -> bool:
@@ -294,6 +309,7 @@ def _with_package_path_binding(
 class _Lifter:
     def __init__(self, filename: str) -> None:
         self.filename = filename
+        self.lazy_imports = LazyImports()
         # Function bodies being lifted around the current statement; a class
         # body's global declarations depend on whether one encloses it.
         self.function_depth = 0
@@ -809,8 +825,6 @@ class _Lifter:
         )
 
     def _s_Import(self, s: pp._Import) -> pa.Import:
-        if s.is_lazy:
-            raise LiftError(LAZY_IMPORT_GAP)
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
@@ -820,11 +834,10 @@ class _Lifter:
             if m == "pcc" or m.startswith("pcc."):
                 self.pcc_names.add(a if a else m.split(".")[0])
         names = tuple(names_list)
-        return pa.Import(self._span(s.line), names)
+        lifted = pa.Import(self._span(s.line), names)
+        return self.lazy_imports.place(lifted) if s.is_lazy else lifted
 
     def _s_ImportFrom(self, s: pp._ImportFrom) -> pa.ImportFrom:
-        if s.is_lazy:
-            raise LiftError(LAZY_IMPORT_GAP)
         names_list = []
         for m, a in s.names:
             names_list.append((m, a))
@@ -839,7 +852,8 @@ class _Lifter:
             if not s.level and s.module and (s.module == "pcc" or s.module.startswith("pcc.")):
                 self.pcc_names.add(a if a else m)
         names = tuple(names_list)
-        return pa.ImportFrom(self._span(s.line), s.module, names, s.level)
+        lifted = pa.ImportFrom(self._span(s.line), s.module, names, s.level)
+        return self.lazy_imports.place(lifted) if s.is_lazy else lifted
 
     def _s_Raise(self, s: pp._Raise) -> pa.Raise:
         exc = self.lift_expr(s.exc) if s.exc is not None else None
@@ -1186,10 +1200,12 @@ class _Lifter:
     def _e_None(self, e: pp._None) -> pa.NoneLit:
         return pa.NoneLit(self._espan(e), pa.NoneType("None"))
 
-    def _e_Name(self, e: pp._Name) -> pa.Name:
+    def _e_Name(self, e: pp._Name) -> pa.Expr:
         ident = _node_ident(e)
         if ident == "__path__":
             self.names_package_path = True
+        if ident == "__debug__":
+            return pa.BoolLit(self._espan(e), pa.BoolType("bool"), True)
         return pa.Name(self._espan(e), _DYN, ident)
 
     def _e_BinOp(self, e: pp._BinOp) -> pa.BinOp:
@@ -2112,7 +2128,8 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
 def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
-    ``with vt.scope()`` waits through a method call that can park, a
+    ``with vt.scope()`` waits through a method call that can park, and so does
+    ``asyncio.run(..., loop_factory=vt.event_loop)``, a
     TypedDict class statement makes its class, a name of typing used as a
     value reads the run-time object, an enum class statement
     reports its members, a definition whose name an import also binds gets a
@@ -2122,6 +2139,7 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     that lifts a module for compilation must finish it here.
     """
     lifted = lower_vthread_scopes(lifted)
+    lifted = lower_vthread_loops(lifted)
     lifted = lower_typeddict_classes(lifted)
     lifted = lower_typing_values(lifted)
     lifted = lower_namedtuple_classes(lifted)

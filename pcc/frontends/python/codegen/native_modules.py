@@ -12,7 +12,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
-from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
+from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import (
@@ -162,6 +162,7 @@ def _is_virtual_thread_export(name: str) -> bool:
         name in _VIRTUAL_THREAD_CONSTANTS
         or name == "spawn"
         or name == "scope"
+        or name == "event_loop"
         or name == "continuation"
         or name == "completed"
         or name == "continuation_factory"
@@ -413,15 +414,9 @@ class NativeModuleAliasMixin:
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "weakref"
-            and expr.name
-            in (
-                "ref",
-                "proxy",
-                "WeakValueDictionary",
-                "WeakKeyDictionary",
-            )
+            and expr.name == "ref"
         ):
-            return "weakref." + expr.name
+            return "weakref.ref"
         if (
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
@@ -1233,11 +1228,6 @@ class NativeModuleAliasMixin:
                 )
                 for attr_name, _as_name in stmt.names
             )
-        if import_module == "weakref":
-            return all(
-                attr_name in ("ref", "WeakValueDictionary", "WeakKeyDictionary")
-                for attr_name, _as_name in stmt.names
-            )
         if import_module == "copy":
             return all(
                 attr_name in ("copy", "deepcopy") for attr_name, _as_name in stmt.names
@@ -1495,15 +1485,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "gc." + attr_name,
-                )
-                continue
-            if (
-                attr_name in ("ref", "WeakValueDictionary", "WeakKeyDictionary")
-                and import_module == "weakref"
-            ):
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "weakref." + attr_name,
                 )
                 continue
             if attr_name in ("copy", "deepcopy") and import_module == "copy":
@@ -2090,12 +2071,17 @@ class NativeModuleAliasMixin:
             local_gv.value_type,
             source_gv.value_type,
         ):
-            imported_value = self._bridge_cross_module_int_global(
-                imported_value,
-                local_gv.value_type,
-                src_module,
-                attr_name,
-            )
+            if isinstance(value_ty, (FloatType, BoolType)) and isinstance(local_gv.value_type, ir.PointerType):
+                imported_value = marshal.marshal_to_object(
+                    self.builder, self.module, self.runtime, imported_value, value_ty,
+                )
+            else:
+                imported_value = self._bridge_cross_module_int_global(
+                    imported_value,
+                    local_gv.value_type,
+                    src_module,
+                    attr_name,
+                )
         self._store_module_global_root_value(
             local_gv,
             imported_value,
@@ -2197,7 +2183,11 @@ class NativeModuleAliasMixin:
             int_shaped = isinstance(
                 local_gv.value_type, (ir.IntType, ir.PointerType)
             ) and isinstance(ir_ty, (ir.IntType, ir.PointerType))
-            if not (isinstance(value_ty, IntType) and int_shaped):
+            # A name that another statement also binds holds an object; the
+            # import boxes the exporter's float or bool.
+            boxed = (isinstance(local_gv.value_type, ir.PointerType)
+                     and isinstance(value_ty, (FloatType, BoolType)))
+            if not boxed and not (isinstance(value_ty, IntType) and int_shaped):
                 raise NotImplementedError(
                     "cross-module global representation mismatch for "
                     + owning_module
@@ -2669,7 +2659,7 @@ class NativeModuleAliasMixin:
                 self._attr_name_ptr(attr_name),
                 self._fresh(f"compiled.module.value.{attr_name}"),
             )
-            self._emit_attribute_error_if_null(value, attr_name, span)
+            self._emit_attribute_error_if_null(value, attr_name, span, module_name)
             return value
         if kind == "class" and hasattr(self, "class_lowering"):
             owning_module = info.get("owning_module", module_name)

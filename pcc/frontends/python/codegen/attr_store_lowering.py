@@ -692,7 +692,10 @@ class AttrStoreLoweringMixin:
                         self._release_expr_label("owned", value_expr),
                     )
                     return
-            if isinstance(target.ty, (IntType, FloatType, BoolType)):
+            if self._int_expr_needs_exact_object_boundary(value_expr):
+                # The field holds an object: an int of any size stays one.
+                value = self._emit_exact_int_operand_object(value_expr)
+            elif isinstance(target.ty, (IntType, FloatType, BoolType)):
                 value = self._emit_expr(value_expr)
             else:
                 value = self._emit_expr_keeping_object(value_expr)

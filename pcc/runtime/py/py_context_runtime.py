@@ -140,12 +140,21 @@ def _call_exit_method(method, manager, exc_type, exc, traceback):
     )
 
 
-def _context_method(manager, name, missed):
+def _has_method(manager, name) -> bool:
+    method = py_obj_getattr_maybe(manager, name)
+    if ptr_is_null(method):
+        py_clear_exception()
+        return False
+    py_decref(method)
+    return True
+
+
+def _context_method(manager, name, missed, missed_with_hint):
     """NEW reference to ``manager``'s ``name`` method, or NULL with
     CPython's TypeError ``'<type>' object does not support the context
     manager protocol (missed <name> method)`` (``missed`` is that text from
-    `` object``); an error other than AttributeError from the lookup
-    propagates."""
+    `` object``, ``missed_with_hint`` the one for an asynchronous context
+    manager); an error other than AttributeError from the lookup propagates."""
     method = py_obj_getattr_maybe(manager, name)
     if not ptr_is_null(method):
         return method
@@ -153,6 +162,8 @@ def _context_method(manager, name, missed):
         if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
             return null()
         py_clear_exception()
+    if _has_method(manager, cstr("__aenter__")) and _has_method(manager, cstr("__aexit__")):
+        missed = missed_with_hint
     py_raise_type_named_error(cstr("'"), manager, missed)
     return null()
 
@@ -171,6 +182,7 @@ def py_context_check(manager) -> int:
         manager,
         cstr("__exit__"),
         cstr("' object does not support the context manager protocol (missed __exit__ method)"),
+        cstr("' object does not support the context manager protocol (missed __exit__ method) but it supports the asynchronous context manager protocol. Did you mean to use 'async with'?"),
     )
     if ptr_is_null(exit_method):
         return -1
@@ -179,6 +191,7 @@ def py_context_check(manager) -> int:
         manager,
         cstr("__enter__"),
         cstr("' object does not support the context manager protocol (missed __enter__ method)"),
+        cstr("' object does not support the context manager protocol (missed __enter__ method) but it supports the asynchronous context manager protocol. Did you mean to use 'async with'?"),
     )
     if ptr_is_null(enter_method):
         return -1
@@ -205,6 +218,7 @@ def py_context_enter(manager):
         manager,
         cstr("__exit__"),
         cstr("' object does not support the context manager protocol (missed __exit__ method)"),
+        cstr("' object does not support the context manager protocol (missed __exit__ method) but it supports the asynchronous context manager protocol. Did you mean to use 'async with'?"),
     )
     if ptr_is_null(exit_method):
         return null()
@@ -213,6 +227,7 @@ def py_context_enter(manager):
         manager,
         cstr("__enter__"),
         cstr("' object does not support the context manager protocol (missed __enter__ method)"),
+        cstr("' object does not support the context manager protocol (missed __enter__ method) but it supports the asynchronous context manager protocol. Did you mean to use 'async with'?"),
     )
     if ptr_is_null(method):
         return null()

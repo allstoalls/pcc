@@ -1347,13 +1347,6 @@ PyObject *py_bytes_mod(PyObject *fmt, PyObject *args);
 PyObject *py_weakref_new(PyObject *target, PyObject *callback);
 PyObject *py_weakref_call(PyObject *ref);
 void      py_weakref_invalidate(PyObject *target);
-PyObject *py_weak_value_dict_new(void);
-int64_t   py_weak_value_dict_set(PyObject *dict, PyObject *key, PyObject *value);
-int64_t   py_weak_value_dict_contains(PyObject *dict, PyObject *key);
-int64_t   py_weak_value_dict_len(PyObject *dict);
-PyObject *py_weak_key_dict_new(void);
-int64_t   py_weak_key_dict_set(PyObject *dict, PyObject *key, PyObject *value);
-int64_t   py_weak_key_dict_len(PyObject *dict);
 void      py_dealloc_weakref(PyObject *ref);
 PyObject *py_obj_getattr(PyObject *o, const char *name);
 PyObject *py_obj_getattr_with_default(PyObject *o, PyObject *fallback, const char *name);
@@ -2223,6 +2216,15 @@ PyObject   *py_md5_state_new(void);
 PyObject   *py_md5_state_update(PyObject *state, PyObject *data);
 PyObject   *py_md5_state_digest(PyObject *state);
 PyObject   *py_md5_bytes_digest(PyObject *data);
+
+/* Block compression for the hash modules (py_hash_blocks.py): a state after
+ * the whole blocks of data, PBKDF2's chain, and scrypt's mixing. */
+void        pcc_sha256_transform(void *context, const void *block);
+void        pcc_md5_transform(void *context, const void *block);
+PyObject   *py_hash_blocks(int64_t kind, PyObject *state, PyObject *data, int64_t detail);
+PyObject   *py_hash_hmac_iterations(int64_t kind, PyObject *inner, PyObject *outer,
+                                    PyObject *value, int64_t count);
+PyObject   *py_hash_scrypt_mix(PyObject *block, int64_t n, int64_t r);
 
 /* ---- Exceptions (Phase 3) --------------------------------------------- */
 

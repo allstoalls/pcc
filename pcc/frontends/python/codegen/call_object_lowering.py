@@ -587,7 +587,7 @@ class CallObjectLoweringMixin:
             )
             self._publish_slot_call_owned(output, value, label="published callable")
             current = self.builder.load(output, name=self._fresh(label + ".current"))
-            self._emit_attribute_error_if_null(current, attr_name, span)
+            self._emit_attribute_error_if_null(current, attr_name, span, module_name)
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy

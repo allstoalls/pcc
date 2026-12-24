@@ -378,7 +378,11 @@ py_func_get_kwdefaults_metadata = extern(
     "py_func_get_kwdefaults_metadata", (c_ptr,), c_ptr
 )
 pcc_capi_function_text = extern("pcc_capi_function_text", (c_ptr, c_int64), c_ptr)
-py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
+pcc_class_answers_dunder_class = extern("pcc_class_answers_dunder_class", (c_ptr,), c_int64)
+py_weakref_call_object = extern("py_weakref_call_object", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_weakref_getattr = extern("py_weakref_getattr", (c_ptr, c_ptr), c_ptr)
+py_weakref_type = extern("py_weakref_type", (), c_ptr)
+py_weakref_type_call = extern("py_weakref_type_call", (c_ptr, c_ptr), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 pcc_capi_call_cext_object = extern(
@@ -435,6 +439,7 @@ pcc_capi_builtin_object_getattr = extern(
 pcc_capi_call_type_object = extern(
     "pcc_capi_call_type_object", (c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_int_truediv = extern("py_int_truediv", (c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -1397,9 +1402,8 @@ def _complex_pow_operand(o) -> int:
     if tag != PY_TYPE_INT:
         return 0
     if is_tagged_int(o) == 0:
-        number: float = py_float_to_f64(o)
-        if number != 0.0 and number == number * 2.0:
-            py_raise_owned(py_exc_new(15, cstr("int too large to convert to float")))
+        py_float_to_f64(o)
+        if py_err_occurred() != 0:
             return -1
     return 1
 
@@ -2041,12 +2045,13 @@ def py_register_type_alias_constructors(alias_ctor, union_ctor, union_class) -> 
 
 @c_abi_export("py_builtin_generic_alias")
 def py_builtin_generic_alias(cls, key):
-    """``cls[key]`` for list, tuple, dict, set, type and memoryview: a
-    types.GenericAlias (NEW). NULL without an exception for anything else."""
+    """``cls[key]`` for list, tuple, dict, set, type, memoryview and
+    ReferenceType: a types.GenericAlias (NEW). NULL without an exception for
+    anything else."""
     tag: int = py_builtin_type_class_tag(cls)
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT
             and tag != PY_TYPE_SET and tag != -6 and tag != PY_TYPE_CLASS
-            and tag != PY_TYPE_MEMORYVIEW):
+            and tag != PY_TYPE_MEMORYVIEW and tag != PY_TYPE_WEAKREF):
         return null()
     ctor = _type_ctor(0)
     if ptr_is_null(ctor) != 0:
@@ -2168,11 +2173,15 @@ def py_obj_truediv(a, b):
     if bt == PY_TYPE_INT or bt == PY_TYPE_BOOL or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
+        if at != PY_TYPE_FLOAT and bt != PY_TYPE_FLOAT:
+            return py_int_truediv(a, b)
         bd: float = py_float_to_f64(b)
         if bd == 0.0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
         ad: float = py_float_to_f64(a)
+        if py_err_occurred() != 0:
+            return null()
         return py_float_from_f64(ad / bd)
     if _complex_numeric_pair(at, bt) != 0:
         return py_complex_div(a, b)
@@ -2248,6 +2257,8 @@ def _type_name_cstr_for_tag(tag: int):
         return cstr("property")
     if tag == PY_TYPE_CONTINUATION:
         return cstr("continuation")
+    if tag == PY_TYPE_WEAKREF:
+        return cstr("weakref.ReferenceType")
     if tag == PY_TYPE_VIRTUAL_THREAD:
         return cstr("virtual_thread")
     if tag == PY_TYPE_VTHREAD_CHANNEL:
@@ -2289,6 +2300,21 @@ def _library_c_type(cls, name):
     elif strcmp(name, cstr("Decimal")) == 0:
         module = cstr("decimal")
         full = cstr("decimal.Decimal")
+    elif strcmp(name, cstr("Match")) == 0:
+        module = cstr("re")
+        full = cstr("re.Match")
+    elif strcmp(name, cstr("Pattern")) == 0:
+        module = cstr("re")
+        full = cstr("re.Pattern")
+    elif strcmp(name, cstr("array")) == 0:
+        module = cstr("array")
+        full = cstr("array.array")
+    elif strcmp(name, cstr("ProxyType")) == 0:
+        module = cstr("weakref")
+        full = cstr("weakref.ProxyType")
+    elif strcmp(name, cstr("CallableProxyType")) == 0:
+        module = cstr("weakref")
+        full = cstr("weakref.CallableProxyType")
     if ptr_is_null(full) != 0:
         return name
     attrs = py_class_attrs_dict(cls, 0)
@@ -3447,6 +3473,8 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_property", cls)
         return _return_builtin_type(cls)
+    if tag == PY_TYPE_WEAKREF:
+        return py_weakref_type()
     cls = global_load_ptr("pcc_type_cls_object")
     if ptr_is_null(cls) != 0:
         # The builtin object is the same immortal, stable root that terminates
@@ -3724,6 +3752,8 @@ def py_builtin_type_class_tag(value) -> int:
         return PY_TYPE_CLASSMETHOD
     if ptr_eq(value, global_load_ptr("pcc_type_cls_property")) != 0:
         return PY_TYPE_PROPERTY
+    if ptr_eq(value, global_load_ptr("pcc_weakref_type_class")) != 0:
+        return PY_TYPE_WEAKREF
     if ptr_eq(value, global_load_ptr("py_object_root_cache")) != 0:
         return -1
     return -2
@@ -5915,7 +5945,8 @@ def _builtin_type_special(o, name):
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
             and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
-            and tag != PY_TYPE_COMPLEX and tag != PY_TYPE_NONE and tag != PY_TYPE_FUNC):
+            and tag != PY_TYPE_COMPLEX and tag != PY_TYPE_NONE and tag != PY_TYPE_FUNC
+            and tag != PY_TYPE_WEAKREF):
         return null()
     kind: int = _type_special_kind(name)
     if kind == 0:
@@ -5976,12 +6007,22 @@ def _c_attribute_or_fallback(result, fallback):
     return fallback
 
 
+def _answers_dunder_class(o) -> int:
+    """Whether ``o.__class__`` has to be looked up like another attribute."""
+    if is_tagged_int(o) != 0:
+        return 0
+    tag: int = load_i32(o, 8)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    return pcc_class_answers_dunder_class(pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)))
+
+
 def _py_obj_getattr_impl(o, name, fallback):
     if ptr_is_null(o) != 0:
         return _raise_attribute_error(o, name)
     if ptr_is_null(name) != 0:
         return _raise_attribute_error(o, name)
-    if _cstr_is_dunder_class(name) != 0:
+    if _cstr_is_dunder_class(name) != 0 and _answers_dunder_class(o) == 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
         result = py_number_getattr(o, name, PY_TYPE_INT)
@@ -6219,26 +6260,11 @@ def _py_obj_getattr_impl(o, name, fallback):
                 py_incref(self_obj)
                 return self_obj
         return _getattr_missing(o, name, fallback)
-    if tag == PY_TYPE_WEAKREF:  # PY_TYPE_WEAKREF
-        target = py_weakref_call(o)
-        if ptr_is_null(target) != 0:
-            exc = py_exc_new(
-                18,  # PY_EXC_REFERENCEERROR
-                cstr("weakly-referenced object no longer exists"),
-            )
-            py_raise_owned(exc)
-            return null()
-        if ptr_eq(target, global_load_ptr("py_None")) != 0:
-            py_decref(target)
-            exc = py_exc_new(
-                18,
-                cstr("weakly-referenced object no longer exists"),
-            )
-            py_raise_owned(exc)
-            return null()
-        result = py_obj_getattr(target, name)
-        py_decref(target)
-        return result
+    if tag == PY_TYPE_WEAKREF:
+        result = py_weakref_getattr(o, name)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+        return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_GEN:
         if _cstr_is_send(name) != 0:
             return py_coroutine_bound_method(o, 0)
@@ -6265,6 +6291,17 @@ def _py_obj_getattr_impl(o, name, fallback):
             return py_coroutine_bound_method(o, 1)
         elif strcmp(name, cstr("close")) == 0:
             return py_coroutine_bound_method(o, 2)
+        elif strcmp(name, cstr("__qualname__")) == 0:
+            coro_name = load_ptr(o, 16)
+            return py_str_new(coro_name, strlen(coro_name))
+        elif strcmp(name, cstr("__name__")) == 0:
+            coro_name = _cstr_after_last_dot(load_ptr(o, 16))
+            return py_str_new(coro_name, strlen(coro_name))
+        elif strcmp(name, cstr("cr_running")) == 0:
+            # -3 is the state of a coroutine that runs (py_coroutine.py).
+            result = global_load_ptr("py_False")
+            if load_i32(o, 60) == -3:
+                result = global_load_ptr("py_True")
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result
@@ -6505,7 +6542,7 @@ def py_obj_getattr_default(o, name):
         return _raise_attribute_error(o, name)
     if ptr_is_null(name) != 0:
         return _raise_attribute_error(o, name)
-    if _cstr_is_dunder_class(name) != 0:
+    if _cstr_is_dunder_class(name) != 0 and _answers_dunder_class(o) == 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
         result = py_number_getattr(o, name, PY_TYPE_INT)
@@ -6555,7 +6592,7 @@ def py_obj_getattr_maybe(o, name):
         return null()
     if ptr_is_null(name) != 0:
         return null()
-    if _cstr_is_dunder_class(name) != 0:
+    if _cstr_is_dunder_class(name) != 0 and _answers_dunder_class(o) == 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
         # NULL without an error when int has no such member.
@@ -8320,6 +8357,8 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             return _descriptor_type_call(args, kwargs, descriptor_tag)
         if descriptor_tag == PY_TYPE_CLASS:
             return _type_object_call(args, kwargs, nargs, nkwargs)
+        if descriptor_tag == PY_TYPE_WEAKREF:
+            return py_weakref_type_call(args, kwargs)
         # int, float, str, dict, bytes, bytearray and complex parse their
         # arguments in the leased constructor frame; bool, list, tuple and
         # set take at most one positional argument.
@@ -8488,11 +8527,7 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             py_runtime_error_if_unset(cstr('py_func_call_kwargs'), cstr('py_func_call_kwargs returned NULL without setting an exception'))
         return checked_result
     if tag == PY_TYPE_WEAKREF:  # PY_TYPE_WEAKREF
-        checked_result = py_weakref_call(callable)
-        # Keep a fresh non-NULL result out of a polling diagnostic helper.
-        if ptr_is_null(checked_result):
-            py_runtime_error_if_unset(cstr('py_weakref_call'), cstr('py_weakref_call returned NULL without setting an exception'))
-        return checked_result
+        return py_weakref_call_object(callable, args, kwargs)
     if pcc_capi_is_cext_type_tag(tag) != 0:
         # Construction/extension invocation is itself a semantic callee,
         # unlike transparent staticmethod or instance __call__ dispatch.
@@ -8812,6 +8847,26 @@ def _obj_isinstance(o, cls, hooks: int) -> int:
         class_special: int = _instance_special_check(cls, o, cstr("__instancecheck__"))
         if class_special != -2:
             return class_special
+    matched: int = _instance_of_class(o, cls)
+    if matched != 0 or _answers_dunder_class(o) == 0:
+        return matched
+    # object_isinstance: the class that the object says it has counts too.
+    claimed = py_obj_getattr_maybe(o, cstr("__class__"))
+    if ptr_is_null(claimed) != 0:
+        if py_err_occurred() == 0:
+            return 0
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
+            return -1
+        py_clear_exception()
+        return 0
+    if is_tagged_int(claimed) == 0 and load_i32(claimed, 8) == PY_TYPE_CLASS:
+        matched = _obj_issubclass(claimed, cls, 0)
+    py_decref(claimed)
+    return matched
+
+
+def _instance_of_class(o, cls) -> int:
+    """Whether the type of ``o`` is class ``cls`` or derives from it."""
     # Every Python value, including tagged integers and class objects, is an
     # object. Those values do not carry an instance-class/MRO payload.
     if ptr_eq(cls, global_load_ptr("py_object_root_cache")) != 0:
@@ -8898,7 +8953,8 @@ def _obj_isinstance(o, cls, hooks: int) -> int:
     elif cls_tag == PY_TYPE_COMPLEX or cls_tag == PY_TYPE_BYTES:
         if tag == cls_tag:
             return 1
-    elif cls_tag == PY_TYPE_BYTEARRAY or cls_tag == PY_TYPE_MEMORYVIEW or cls_tag == PY_TYPE_NONE:
+    elif (cls_tag == PY_TYPE_BYTEARRAY or cls_tag == PY_TYPE_MEMORYVIEW or cls_tag == PY_TYPE_NONE
+            or cls_tag == PY_TYPE_WEAKREF):
         if tag == cls_tag:
             return 1
     if tag == PY_TYPE_CLASS:

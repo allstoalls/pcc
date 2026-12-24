@@ -18,6 +18,7 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
+    PY_TYPE_WEAKREF,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -162,6 +163,7 @@ py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
+py_weakref_repr = extern("py_weakref_repr", (c_ptr,), c_ptr)
 py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_complex_repr = extern("py_complex_repr", (c_ptr,), c_ptr)
@@ -243,7 +245,11 @@ def py_float_to_f64(o) -> float:
     if tag == PY_TYPE_FLOAT:  # PY_TYPE_FLOAT
         return load_f64(o, 16)
     if tag == PY_TYPE_INT:  # PY_TYPE_INT (bignum)
-        return py_bigint_to_double(o)
+        wide: float = py_bigint_to_double(o)
+        if wide - wide != 0.0:
+            # Too large for a float: infinity, with CPython's error pending.
+            py_raise_owned(py_exc_new(15, cstr("int too large to convert to float")))
+        return wide
     if tag == PY_TYPE_BOOL:  # Header-only immutable singletons have no value payload.
         return 1.0 if ptr_eq(o, global_load_ptr("py_True")) != 0 else 0.0
     # An int or float subclass instance converts by the value its payload
@@ -330,8 +336,15 @@ def py_float_add(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) + py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) + py_float_to_f64(b))
     return null()
+
+
+def _float_result(value: float):
+    """NEW float, or NULL when an int operand was too large for a float."""
+    if value - value != 0.0 and py_err_occurred() != 0:
+        return null()
+    return py_float_from_f64(value)
 
 
 @c_abi_export("py_float_sub")
@@ -346,7 +359,7 @@ def py_float_sub(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) - py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) - py_float_to_f64(b))
     return null()
 
 
@@ -362,7 +375,7 @@ def py_float_mul(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) * py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) * py_float_to_f64(b))
     return null()
 
 
@@ -627,6 +640,32 @@ def py_float_pow(a, b):
     if negate != 0:
         result = 0.0 - result
     return py_float_from_f64(result)
+
+
+@c_abi_export("py_float_pow_double")
+def py_float_pow_double(x: float, y: float) -> float:
+    """``x ** y`` where the C function gave no finite value: the value Python
+    defines, or its exception pending."""
+    base = py_float_from_f64(x)
+    exponent = py_float_from_f64(y)
+    power = null()
+    if ptr_is_null(base) == 0 and ptr_is_null(exponent) == 0:
+        power = py_float_pow(base, exponent)
+    if ptr_is_null(base) == 0:
+        py_decref(base)
+    if ptr_is_null(exponent) == 0:
+        py_decref(exponent)
+    if ptr_is_null(power) != 0:
+        return 0.0
+    if load_i32(power, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FLOAT:
+        py_decref(power)
+        py_raise_owned(py_exc_new(11, cstr(
+            "a negative float to a fractional power is complex, which a value of type float cannot hold; "
+            "write complex(x) ** y")))
+        return 0.0
+    value: float = py_float_to_f64(power)
+    py_decref(power)
+    return value
 
 
 @c_abi_export("py_complex_pow")
@@ -3079,6 +3118,7 @@ py_unicode_decode_error_from_buffer = extern(
 )
 py_text_decode_codec_id = extern("py_text_decode_codec_id", (c_ptr,), c_int64)
 py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
+pcc_text_decode_linked = extern("pcc_text_decode_linked", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_ptr)
 
 
@@ -3413,6 +3453,13 @@ def _bytes_decode_body(slots, codec: int, mode: int) -> int:
     elif _view_has_no_buffer(value) != 0:
         return _decode_operand_type_error(value)
     if codec < 0:
+        store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, pcc_text_decode_linked(
+            load_ptr(source, 0), load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES),
+            load_ptr(slots, _BUFFER_ITEM * _BUFFER_BYTES)))
+        if ptr_is_null(load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)) == 0:
+            return _buffer_adopt(slots, _BUFFER_RESULT)
+        if py_err_occurred() != 0:
+            return -1
         codec = py_text_decode_codec_id(load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES))
         if py_err_occurred() != 0:
             return -1
@@ -3443,6 +3490,9 @@ def _bytes_decode_exact(value, encoding, errors, codec: int, mode: int):
     the decoded str is the call's new reference.
     """
     if codec < 0:
+        decoded = pcc_text_decode_linked(value, encoding, errors)
+        if ptr_is_null(decoded) == 0 or py_err_occurred() != 0:
+            return decoded
         codec = py_text_decode_codec_id(encoding)
         if py_err_occurred() != 0:
             return null()
@@ -5250,6 +5300,7 @@ def _class_display_name(cls):
     return _cat_take(_cat_take(module, _str_lit1(46)), qual)  # '.'
 
 
+@c_abi_export("py_identity_hex")
 def _identity_hex(o):
     """NEW str of ``hex(id(o))``."""
     value: int = py_obj_id(o)
@@ -5669,6 +5720,8 @@ def py_obj_repr(o):
     if tag == PY_TYPE_MEMORYVIEW:
         head = py_str_new(cstr("<memory at "), 11)
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_WEAKREF:
+        return py_weakref_repr(o)
     return _default_object_repr(o, tag)
 
 

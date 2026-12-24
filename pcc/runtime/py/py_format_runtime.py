@@ -131,6 +131,7 @@ py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_str_decimal_text = extern("py_str_decimal_text", (c_ptr,), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -390,7 +391,18 @@ def _raise_float_text(value) -> None:
 def _float_from_text(value, source) -> float:
     """Parse the str ``source``; ``value`` is the object an error names."""
     text = py_str_utf8(source)
-    limit = ptr_add(text, py_str_byte_len(source))
+    size: int = py_str_byte_len(source)
+    at: int = 0
+    while at < size and (load_i8(text, at) & 128) == 0:
+        at = at + 1
+    if at < size:
+        plain = py_str_decimal_text(source)
+        if ptr_is_null(plain) != 0:
+            return 0.0
+        number: float = _float_from_text(value, plain)
+        py_decref(plain)
+        return number
+    limit = ptr_add(text, size)
     while (
         load_i8(text, 0) == 32
         or load_i8(text, 0) == 9
@@ -2094,7 +2106,8 @@ def _format_int_value(value, spec, length: int, type_name):
     meta = stack_alloc(24)
     text = _int_digit_text(value, base, meta)
     if ptr_is_null(text) != 0:
-        py_raise_owned(py_exc_new(19, cstr("out of memory")))
+        if py_err_occurred() == 0:  # else the digit limit refused it
+            py_raise_owned(py_exc_new(19, cstr("out of memory")))
         return null()
     store_i64(parts, _NUM_NEGATIVE, load_i64(meta, 0))
     store_ptr(parts, _NUM_DIGITS, ptr_add(text, load_i64(meta, 8)))
@@ -3268,7 +3281,8 @@ def _percent_integer_body(output, argument, data, cursor, conversion: int, flags
     if owned != 0:
         _percent_drop(slots, _PERCENT_TEMP)
     if ptr_is_null(digits_text) != 0:
-        py_raise_owned(py_exc_new(19, cstr("out of memory")))
+        if py_err_occurred() == 0:  # else the digit limit refused it
+            py_raise_owned(py_exc_new(19, cstr("out of memory")))
         return -1
     count: int = load_i64(meta, 16)
     body = _buffer_new(count + precision + 8)

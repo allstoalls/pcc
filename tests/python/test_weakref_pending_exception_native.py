@@ -156,8 +156,17 @@ def test_weakref_pending_exception_pcc0_native_single_collector(
         tmp_path, 'single-collector', [str(binary)], environment,
     )
     receipt['executions'].append({'collector': 'single', **result})
-    observed = (result['returncode'], result['stdout'], result['stderr'])
-    expected = (0, 'WEAKREF_PENDING_EXCEPTION_OK\n', '')
+    # Each error of a callback is reported once, as CPython does.
+    reports = [line for line in result['stderr'].splitlines()
+               if not line.startswith(' ') and not line.startswith('Traceback ')]
+    reports = [line.split(' at 0x')[0] for line in reports]
+    observed = (result['returncode'], result['stdout'], reports)
+    expected = (0, 'WEAKREF_PENDING_EXCEPTION_OK\n', [
+        'Exception ignored while calling weakref callback <function raising',
+        'RuntimeError: discard this weakref callback error',
+        'Exception ignored while calling weakref callback <function raising_weakrefable_error',
+        'CallbackError: callback-local weakrefable error',
+    ])
     if observed != expected:
         receipt['status'] = 'NATIVE_EXECUTION_FAILED'
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')

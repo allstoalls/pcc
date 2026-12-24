@@ -1324,6 +1324,76 @@ def _str_encode_signed(s, mode: int):
     return result
 
 
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+
+
+@c_abi_export("pcc_linked_module")
+def pcc_linked_module(name):
+    """The program's module called ``name``, imported now if it was not, or
+    None. A library module asks this way for one that only a rare branch
+    needs, so that its own import does not link it everywhere."""
+    if ptr_is_null(name) or is_tagged_int(name) or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        py_raise_owned(py_exc_new(3, cstr("module name must be a string")))
+        return null()
+    module = py_compiled_module_import_by_name(ptr_add(name, PYSTROBJECT_DATA_OFFSET))
+    if ptr_is_null(module) and py_err_occurred() == 0:
+        module = global_load_ptr("py_None")
+        py_incref(module)
+    return module
+
+
+def _codecs_call(function, value, encoding, errors):
+    """``_codecs.<function>(value, encoding, errors)``, for a codec or an
+    error handler without native code. NULL without an exception when the
+    program holds no such module."""
+    module = py_compiled_module_import_by_name(cstr("_codecs"))
+    if ptr_is_null(module):
+        return null()
+    callee = py_obj_getattr(module, function)
+    py_decref(module)
+    if ptr_is_null(callee):
+        return null()
+    arguments = py_tuple_new(3)
+    if ptr_is_null(arguments):
+        py_decref(callee)
+        return null()
+    index: int = 0
+    while index < 3:
+        argument = value
+        if index == 1:
+            argument = encoding
+        elif index == 2:
+            argument = errors
+        if ptr_is_null(argument):
+            argument = global_load_ptr("py_None")
+        py_tuple_set_item(arguments, index, argument)
+        index = index + 1
+    result = py_obj_call(callee, arguments, null())
+    py_decref(arguments)
+    py_decref(callee)
+    return result
+
+
+def _is_exact_name(value) -> int:
+    if ptr_is_null(value):
+        return 1
+    if is_tagged_int(value):
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR else 0
+
+
+@c_abi_export("pcc_text_decode_linked")
+def pcc_text_decode_linked(value, encoding, errors):
+    """bytes.decode through ``_codecs`` for a codec or an error handler
+    without native code. NULL without an exception leaves the call, and its
+    error, to the native path."""
+    if _is_exact_name(encoding) == 0 or _is_exact_name(errors) == 0:
+        return null()
+    if _encode_codec_id(encoding) >= 0 and _encode_error_id(errors) >= 0:
+        return null()
+    return _codecs_call(cstr("_decode_text"), value, encoding, errors)
+
+
 def _escape_codec_id(encoding) -> int:
     """0 for unicode_escape, 1 for raw_unicode_escape, else -1."""
     if _encode_codec_equal(encoding, cstr("unicode_escape"), 14):
@@ -1402,15 +1472,22 @@ def _str_encode_names_leased(s, encoding, errors):
     if _encode_validate_named(errors, cstr("encode() argument 'errors' must be str, not ")) == 0:
         return null()
     codec: int = _encode_codec_id(encoding)
+    escape: int = -1
     if codec < 0:
-        escape: int = _escape_codec_id(encoding)
-        if escape >= 0:
-            return _str_encode_escaped(s, escape)
+        escape = _escape_codec_id(encoding)
+    if escape >= 0:
+        return _str_encode_escaped(s, escape)
+    mode: int = _encode_error_id(errors)
+    if codec < 0 or mode < 0 or mode == 7:
+        result = _codecs_call(cstr("_encode_text"), s, encoding, errors)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+    if codec < 0:
         _codec_lookup_error(encoding, 1)
         return null()
     if codec == 5:
-        return _str_encode_signed(s, _encode_error_id(errors))
-    return _str_encode_codec(s, codec, _encode_error_id(errors))
+        return _str_encode_signed(s, mode)
+    return _str_encode_codec(s, codec, mode)
 
 
 @c_abi_export("_pcc_str_encode_guarded")
@@ -2153,6 +2230,51 @@ def py_str_isdecimal(s) -> int:
                 i = i + (packed & 7)
         return 1
     return py_str_isdigit(s)
+
+
+def _decimal_digit(codepoint: int) -> int:
+    """The digit a decimal character stands for. Every set of digits is ten
+    adjacent code points from its zero, and adjacent sets follow each other."""
+    first: int = codepoint
+    while _unicode_is_decimal(first - 1) != 0:
+        first = first - 1
+    return (codepoint - first) % 10
+
+
+@c_abi_export("py_str_decimal_text")
+def py_str_decimal_text(s):
+    """The str ``s`` as int() and float() read it, NEW: every space is a
+    blank and every decimal digit its ASCII one. The text ends in ``?`` at
+    the first other character outside ASCII
+    (_PyUnicode_TransformDecimalAndSpaceToASCII)."""
+    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    out = malloc(n + 1)
+    if ptr_is_null(out) != 0:
+        py_raise_owned(py_exc_new(19, cstr("number text conversion: out of memory")))
+        return null()
+    count: int = 0
+    i: int = 0
+    while i < n:
+        c: int = load_i8(data, i) & 0xFF
+        width: int = 1
+        if c >= 128:
+            width = _utf8_ws_width(data, i, n)
+            c = 32
+            if width == 0:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                width = packed & 7
+                c = 63
+                if packed != 0 and _unicode_is_decimal(packed >> 3) != 0:
+                    c = 48 + _decimal_digit(packed >> 3)
+        store_i8(out, count, c)
+        count = count + 1
+        i = i + width
+        if width == 0 or c == 63:
+            i = n
+    result = py_str_new(out, count)
+    free(out)
+    return result
 
 
 @c_abi_export("py_str_istitle")

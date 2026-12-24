@@ -1827,15 +1827,10 @@ class CompareMembershipLoweringMixin:
                 )
             return contains
         container_ty = expr.rhs.ty
-        weak_dict_kind = self._weak_dict_kind_for_expr(expr.rhs)
-        if weak_dict_kind == "value":
-            frame_helper = "py_weak_value_dict_contains"
-        else:
-            # A list or dict annotation admits a subclass instance, whose
-            # __contains__ answers; py_obj_contains reaches the exact
-            # container's own search after one type check.
-            frame_helper = "py_obj_contains"
-        rooted = self._emit_frame_rooted_membership(expr, frame_helper)
+        # A list or dict annotation admits a subclass instance, whose
+        # __contains__ answers; py_obj_contains reaches the exact
+        # container's own search after one type check.
+        rooted = self._emit_frame_rooted_membership(expr, "py_obj_contains")
         if rooted is not None:
             return rooted
         if (
@@ -1876,7 +1871,6 @@ class CompareMembershipLoweringMixin:
         if (not lhs_is_cpy
                 and isinstance(expr.lhs, StrLit)
                 and self._value_is_never_gc_object(lhs)
-                and weak_dict_kind != "value"
                 and not isinstance(container_ty, (ListType, DictType))):
             from pcc.frontends.python.codegen.call_object_lowering import (
                 stable_parameter_operand_source,
@@ -1942,9 +1936,7 @@ class CompareMembershipLoweringMixin:
                     lhs, expr.lhs.ty, "membership.cpy.needle",
                     pinned_pcc_on_error=((rhs, True),),
                 )
-            if weak_dict_kind == "value":
-                helper = "py_weak_value_dict_contains"
-            elif isinstance(container_ty, StrType) and isinstance(expr.rhs, StrLit):
+            if isinstance(container_ty, StrType) and isinstance(expr.rhs, StrLit):
                 # The needle's type is not known to be str here: the checked
                 # search reads a str subclass by its value and raises
                 # PyUnicode_Contains's TypeError for anything else. Any other
@@ -2292,7 +2284,7 @@ class CompareMembershipLoweringMixin:
         # should collapse to i1.
         fn = self.current_function
 
-        lhs = self._emit_expr(expr.left)
+        lhs = self._emit_expr_for_type(expr.left, expr.ty)
         lhs_is_cpy = lhs in self._cpy_values
         lhs_owned = False
         lhs_pcc_owned = False
@@ -2345,7 +2337,7 @@ class CompareMembershipLoweringMixin:
                 self.builder.call(self.runtime["py_cpy_decref"], [lhs])
             elif lhs_pcc_owned:
                 self._gc_release(lhs_val)
-            rhs = self._emit_expr(expr.right)
+            rhs = self._emit_expr_for_type(expr.right, expr.ty)
             rhs_is_cpy = rhs in self._cpy_values
             rhs_owned = False
             rhs_pcc_owned = False

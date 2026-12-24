@@ -6404,7 +6404,6 @@ class ClassLowering:
         saved_ir_builder_flags = parent._ir_builder_env_flags
         saved_threading_flags = parent._threading_env_flags
         saved_threading_list_flags = parent._threading_list_elem_flags
-        saved_weak_dict_flags = parent._weak_dict_env_flags
         saved_weakref_flags = parent._weakref_env_flags
         saved_native_file_flags = parent._native_file_env_flags
         saved_native_fileinput_flags = parent._native_fileinput_env_flags
@@ -6482,7 +6481,6 @@ class ClassLowering:
             parent._ir_builder_env_flags = {}
             parent._threading_env_flags = {}
             parent._threading_list_elem_flags = {}
-            parent._weak_dict_env_flags = {}
             parent._weakref_env_flags = {}
             parent._native_file_env_flags = {}
             parent._native_fileinput_env_flags = {}
@@ -6572,7 +6570,6 @@ class ClassLowering:
             parent._ir_builder_env_flags = saved_ir_builder_flags
             parent._threading_env_flags = saved_threading_flags
             parent._threading_list_elem_flags = saved_threading_list_flags
-            parent._weak_dict_env_flags = saved_weak_dict_flags
             parent._weakref_env_flags = saved_weakref_flags
             parent._native_file_env_flags = saved_native_file_flags
             parent._native_fileinput_env_flags = saved_native_fileinput_flags

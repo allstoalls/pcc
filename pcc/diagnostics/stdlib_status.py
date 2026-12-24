@@ -108,9 +108,16 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
     "decimal": StdlibModuleStatus(
         "decimal",
         MODE_NATIVE_DYNAMIC,
-        "native Decimal type identity; value construction is unsupported",
-        ("tests/python/test_native_decimal_import_no_libpython.py",),
-        ("raises NotImplementedError instead of approximating decimal arithmetic",),
+        "CPython 3.15 _pydecimal.py with the results and messages of the C module",
+        ("tests/python/test_native_decimal_module.py",),
+        ("the last digit of an inexact power can differ from the C module's",),
+    ),
+    "array": StdlibModuleStatus(
+        "array",
+        MODE_NATIVE_DYNAMIC,
+        "every type code of CPython 3.15; memoryview shares the items",
+        ("tests/python/test_native_array_module.py",),
+        ("resizing an array while another thread uses it is not excluded",),
     ),
     "typing": StdlibModuleStatus(
         "typing", MODE_NATIVE_STATIC, "mostly compile-time annotations", ()

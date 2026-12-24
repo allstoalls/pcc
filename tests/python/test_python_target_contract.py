@@ -25,6 +25,9 @@ class VersionEmitter(NativeSystemLoweringMixin):
     def _note_owned_object_value(self, value):
         self.owned_values.append(value)
 
+    def _emit_str_literal(self, value):
+        return value
+
     def _fresh(self, name):
         return name
 
@@ -57,7 +60,7 @@ def test_version_literals_emission_and_provider_agree():
     assert python_target.PYTHON_TARGET_FULL_VERSION == "3.15.3"
     assert python_target.PYTHON_TARGET_VERSION_PARTS == ("3", "15", "3")
     emitter = VersionEmitter()
-    assert tuple(emitter._emit_sys_version_info_tuple()) == target
+    assert tuple(emitter._emit_sys_version_info_tuple()) == target + ("final", 0)
     assert (
         tuple(
             emitter._emit_sys_version_info_attr(name)
@@ -66,7 +69,7 @@ def test_version_literals_emission_and_provider_agree():
         == target
     )
     assert tuple(emitter.owned_values) == target
-    assert tuple(sys.version_info) == target
+    assert tuple(sys.version_info) == target + ("final", 0)
     assert (
         sys.version_info.major,
         sys.version_info.minor,
@@ -83,8 +86,12 @@ def test_version_literals_emission_and_provider_agree():
         ("sys.version_info >= (3, 15)", True),
         ("sys.version_info < (3, 15)", False),
         ("sys.version_info >= (3, 16)", False),
-        ("sys.version_info == (3, 15, 3)", True),
-        ("sys.version_info != (3, 15, 3)", False),
+        ("sys.version_info == (3, 15, 3)", False),
+        ("sys.version_info != (3, 15, 3)", True),
+        ("sys.version_info > (3, 15, 3)", True),
+        ("sys.version_info <= (3, 15, 3)", False),
+        ("sys.version_info < (3, 15, 4)", True),
+        ("sys.version_info < (3, 15, 3, 0)", None),
     ],
 )
 def test_version_branch_folding_agrees_with_runtime_tuple(condition, expected):
@@ -106,7 +113,7 @@ def test_runtime_sysconfig_version_is_independent_of_package_selection(
     assert sysconfig.get_python_version() == "3.15"
     assert sysconfig.get_config_var("VERSION") == "3.15"
     assert sysconfig.get_config_var("py_version") == "3.15.3"
-    assert tuple(sys.version_info) == (3, 15, 3)
+    assert tuple(sys.version_info) == (3, 15, 3, "final", 0)
 
 
 @pytest.mark.parametrize("expansion", ["required", "recursive"])

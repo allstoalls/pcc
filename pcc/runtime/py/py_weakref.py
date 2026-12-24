@@ -1,8 +1,11 @@
 """pcc-Python port of weakref.ref runtime support.
 
-A weakref object is 56 bytes: header, target @16 (a weak edge), callback @24
-(a strong edge), prev @32 / next @40 links and the referent's cached hash @48
-(-1 until first hashed, as CPython's ``wr_hash``).
+A weakref object is 64 bytes: header, target @16 (a weak edge), callback @24
+(a strong edge), prev @32 / next @40 links, the referent's cached hash @48
+(-1 until first hashed, as CPython's ``wr_hash``) and owner @56. The owner
+(a borrowed edge, or null) is the instance of a ReferenceType subclass or the
+proxy that keeps this object in its payload slot and stands for it: callbacks
+and getweakrefs() see the owner. Nothing but the owner holds such a weakref.
 
 Live weakrefs sit on one of two lists. ``py_weakref_head`` holds them
 ordinarily. A collection's weak window (its early pass to its late clear)
@@ -18,22 +21,30 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     PYINSTANCEOBJECT_CLS_OFFSET,
+    PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PY_FLAG_GC_DEALLOCATING,
+    PY_FLAG_IMMORTAL,
     PY_FLAG_WEAK_REFERENCED,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_COMPLEX,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
+    PY_TYPE_ELLIPSIS,
+    PY_TYPE_EXC,
     PY_TYPE_FLOAT,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
+    PY_TYPE_ITER,
     PY_TYPE_LIST,
     PY_TYPE_NONE,
+    PY_TYPE_NOTIMPLEMENTED,
+    PY_TYPE_PROPERTY,
+    PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
-    PY_TYPE_GEN,
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
     PY_TYPE_VALUEBOX,
@@ -42,12 +53,13 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
+    atomic_cas_i64,
     atomic_load_i32,
+    atomic_load_i64,
     atomic_rmw_i32,
     atomic_store_i32,
     define_global_i64,
     define_global_ptr_null,
-    calloc,
     cstr,
     define_global_i32,
     free,
@@ -80,20 +92,14 @@ pcc_thread_owns_stopped_world = extern("pcc_thread_owns_stopped_world", (), c_in
 pcc_gc_backend0_is_weak_candidate = extern(
     "pcc_gc_backend0_is_weak_candidate", (c_ptr,), c_int64
 )
-py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
-py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
-py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
-py_dict_new = extern("py_dict_new", (), c_ptr)
-py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
-py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
-py_list_len = extern("py_list_len", (c_ptr,), c_int64)
-py_list_new = extern("py_list_new", (c_int64,), c_ptr)
-py_list_pop = extern("py_list_pop", (c_ptr, c_int64), c_ptr)
-py_list_set = extern("py_list_set", (c_ptr, c_int64, c_ptr), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
-py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
+pcc_class_instance_builtin_payload_slot = extern(
+    "pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
+py_class_takes_weakrefs = extern("py_class_takes_weakrefs", (c_ptr,), c_int64)
+py_weakref_is_proxy = extern("py_weakref_is_proxy", (c_ptr,), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
@@ -106,8 +112,8 @@ pcc_gc_note_frame_leave_local = extern(
 )
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
+py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -128,7 +134,8 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 _PENDING_WEAK_NEXT: int = 0
 _PENDING_WEAK_ROOT: int = 8
-_PENDING_WEAK_BYTES: int = 16
+_PENDING_WEAK_REF: int = 16
+_PENDING_WEAK_BYTES: int = 24
 _PENDING_WEAK_HEAD: int = 0
 _PENDING_WEAK_TAIL: int = 8
 _TRACING_WEAK_SWEEP_CANDIDATE: int = 1024
@@ -143,7 +150,8 @@ _WEAKREF_CALLBACK = 24
 _WEAKREF_PREV = 32
 _WEAKREF_NEXT = 40
 _WEAKREF_HASH = 48
-_WEAKREF_BYTES = 56
+_WEAKREF_OWNER = 56
+_WEAKREF_BYTES = 64
 # Open weak windows: early passes not yet matched by their late clear. A
 # finalizer's nested collection opens its own window inside its caller's.
 define_global_i32("pcc_weakref_late_windows", 0)
@@ -200,6 +208,22 @@ pcc_gc_index_py_insert = extern(
 pcc_gc_index_py_remove = extern(
     "pcc_gc_index_py_remove", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_ptr
 )
+
+
+# What a weakref is to its target. CPython shares one basic ref (exactly
+# ReferenceType, no callback) and one basic proxy among all who ask.
+_BASIC_REF: int = 1
+_BASIC_PROXY: int = 2
+_OTHER_REF: int = 3
+
+
+def _weakref_kind(wr) -> int:
+    if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) == 0:
+        return _OTHER_REF
+    owner = load_ptr(wr, _WEAKREF_OWNER)
+    if ptr_is_null(owner) != 0:
+        return _BASIC_REF
+    return _BASIC_PROXY if py_weakref_is_proxy(owner) != 0 else _OTHER_REF
 
 
 def _target_directory_supported() -> int:
@@ -282,6 +306,32 @@ def _target_directory_link_locked(ref) -> None:
         return
     if ptr_is_null(old) == 0:
         store_ptr(old, _DIR_PREV, entry)
+        if _weakref_kind(ref) != _BASIC_REF:
+            _target_directory_step_back_locked(target, entry)
+
+
+def _target_directory_step_back_locked(target, entry) -> None:
+    """Move a new head record behind the target's basic ref and basic proxy,
+    CPython's list order: a lookup of either stops at the second record."""
+    kind: int = _weakref_kind(load_ptr(entry, _DIR_REF))
+    place = null()
+    nxt = load_ptr(entry, _DIR_NEXT)
+    while ptr_is_null(nxt) == 0:
+        next_kind: int = _weakref_kind(load_ptr(nxt, _DIR_REF))
+        if next_kind == _OTHER_REF or next_kind >= kind:
+            break
+        place = nxt
+        nxt = load_ptr(nxt, _DIR_NEXT)
+    if ptr_is_null(place) != 0:
+        return
+    first = load_ptr(entry, _DIR_NEXT)
+    store_ptr(first, _DIR_PREV, null())
+    store_ptr(place, _DIR_NEXT, entry)
+    store_ptr(entry, _DIR_PREV, place)
+    store_ptr(entry, _DIR_NEXT, nxt)
+    if ptr_is_null(nxt) == 0:
+        store_ptr(nxt, _DIR_PREV, entry)
+    _target_directory_set_head_locked(target, first)
 
 
 def _target_directory_unlink_locked(ref) -> None:
@@ -353,26 +403,6 @@ def _retarget_weak(ref, resolved) -> None:
     else:
         _invalidate_layer_snapshot()
         store_ptr(ref, _WEAKREF_TARGET, resolved)
-
-
-def _weakref_target_is_base_object(target) -> int:
-    tag: int = load_i32(target, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
-        return 0
-    if tag == PY_TYPE_VALUEBOX or pcc_capi_is_cext_type_tag(tag) != 0:
-        return 0
-    # Compare exact classes in one graph transaction. Slots-only subclasses
-    # and ordinary subclasses have their own weak-reference policy; this is
-    # only the canonical builtin object's unconditional exclusion.
-    pcc_py_gc_minor_graph_lock()
-    current = target
-    cls = pcc_gc_load_ptr(current, ptr_add(current, PYINSTANCEOBJECT_CLS_OFFSET))
-    base = pcc_gc_load_ptr(null(), global_addr("py_object_root_cache"))
-    result: int = 0
-    if ptr_is_null(base) == 0:
-        result = ptr_eq(cls, base)
-    pcc_py_gc_minor_graph_unlock()
-    return result
 
 
 def _py_none():
@@ -487,58 +517,154 @@ def _weakref_refuse(target) -> None:
     py_raise_owned(py_exc_new(3, message))
 
 
-def _weakref_tag_refused(tag: int) -> int:
-    """CPython's builtin types without a weak-reference list."""
-    if (tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT
-            or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_LIST
-            or tag == PY_TYPE_DICT or tag == PY_TYPE_TUPLE or tag == PY_TYPE_COMPLEX
-            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
+def _weakref_target_refused(target) -> int:
+    """1 with CPython's TypeError when ``target`` has no weak-reference list."""
+    if is_tagged_int(target) != 0:
+        _weakref_refuse(target)
         return 1
+    tag: int = load_i32(target, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_VALUEBOX:
+        # A box's lifetime is unpredictable: every boxing makes a new one.
+        # The compile-time diagnostic catches the static form.
+        py_raise_owned(py_exc_new(3, cstr("cannot create weak reference to a valueclass payload")))
+        return 1
+    if (tag == PY_TYPE_INSTANCE or tag == PY_TYPE_EXC
+            or (tag >= PY_TYPE_USER_CLASS_START and pcc_capi_is_cext_type_tag(tag) == 0)):
+        # Both keep their class at the same offset.
+        if py_class_takes_weakrefs(pcc_gc_load_ptr(target, ptr_add(target, PYINSTANCEOBJECT_CLS_OFFSET))) != 0:
+            return 0
+    elif not (tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT
+              or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_LIST
+              or tag == PY_TYPE_DICT or tag == PY_TYPE_TUPLE or tag == PY_TYPE_COMPLEX
+              or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_ELLIPSIS
+              or tag == PY_TYPE_NOTIMPLEMENTED or tag == PY_TYPE_ITER or tag == PY_TYPE_WEAKREF
+              or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD or tag == PY_TYPE_PROPERTY):
+        return 0
+    if py_err_occurred() == 0:
+        _weakref_refuse(target)
+    return 1
+
+
+def _retain_live(value) -> int:
+    """Take a reference unless ``value`` is already dying: 1 when taken."""
+    count: int = atomic_load_i64(value, 0, "relaxed")
+    while count > 0:
+        if (load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) != 0:
+            return 0
+        seen: int = atomic_cas_i64(value, 0, count, count + 1, "acquire", "relaxed")
+        if seen == count:
+            return 1
+        count = seen
     return 0
+
+
+def _stands_for(wr):
+    """The object programs see for ``wr``: its owner, or itself."""
+    owner = load_ptr(wr, _WEAKREF_OWNER)
+    if ptr_is_null(owner) != 0:
+        return wr
+    return owner
+
+
+def _basic_ref_find(target, proxy_class):
+    """A NEW reference to the target's basic ref, or to its basic proxy of
+    ``proxy_class``; NULL when it has none. The caller owns ``target``."""
+    if (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_WEAK_REFERENCED) == 0:
+        return null()
+    wanted: int = _BASIC_REF if ptr_is_null(proxy_class) != 0 else _BASIC_PROXY
+    found = null()
+    pcc_py_gc_minor_graph_lock()
+    if _target_directory_available() != 0:
+        # Basic records come first (_target_directory_step_back_locked).
+        entry = _target_directory_head(target)
+        while ptr_is_null(found) != 0 and ptr_is_null(entry) == 0:
+            kind: int = _weakref_kind(load_ptr(entry, _DIR_REF))
+            if kind == wanted:
+                found = _basic_ref_take(load_ptr(entry, _DIR_REF), proxy_class)
+            entry = load_ptr(entry, _DIR_NEXT)
+            if kind == _OTHER_REF:
+                entry = null()
+    else:
+        found = _basic_ref_walk(global_load_ptr("py_weakref_head"), target, wanted, proxy_class)
+    if ptr_is_null(found) != 0:
+        found = _basic_ref_walk(global_load_ptr("py_weakref_late_head"), target, wanted, proxy_class)
+    pcc_py_gc_minor_graph_unlock()
+    return found
+
+
+def _basic_ref_walk(wr, target, wanted: int, proxy_class):
+    while ptr_is_null(wr) == 0:
+        if ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0 and _weakref_kind(wr) == wanted:
+            found = _basic_ref_take(wr, proxy_class)
+            if ptr_is_null(found) == 0:
+                return found
+        wr = load_ptr(wr, _WEAKREF_NEXT)
+    return null()
+
+
+def _basic_ref_take(wr, proxy_class):
+    shown = _stands_for(wr)
+    if ptr_is_null(proxy_class) == 0:
+        if ptr_eq(load_ptr(shown, PYINSTANCEOBJECT_CLS_OFFSET), proxy_class) == 0:
+            return null()
+    if _retain_live(shown) == 0:
+        return null()
+    return shown
 
 
 @c_abi_export("py_weakref_new")
 def py_weakref_new(target, callback):
+    """``weakref.ref(target[, callback])``: a NEW reference to the target's
+    basic ref when there is no callback."""
     if ptr_is_null(target) != 0:
-        return null()
-    if is_tagged_int(target) != 0:
-        _weakref_refuse(target)
-        return null()
-    if _weakref_tag_refused(load_i32(target, PYOBJECTHEADER_TYPE_TAG_OFFSET)) != 0:
-        _weakref_refuse(target)
-        return null()
-    # Value projections are identity-free; a ValueBox's lifetime is
-    # unpredictable (every boxing makes a new box) — mirror CPython's
-    # analogue (weakref.ref(3) -> TypeError). 200 == PY_TYPE_VALUEBOX,
-    # 3 == PY_EXC_TYPEERROR. The compile-time diagnostic catches the
-    # static form; this covers Dyn-path boxes.
-    if load_i32(target, 8) == PY_TYPE_VALUEBOX:
-        py_raise_owned(
-            py_exc_new(
-                3,
-                cstr("cannot create weak reference to a valueclass payload"),
-            )
-        )
-        return null()
-    if _weakref_target_is_base_object(target) != 0:
-        py_raise_owned(py_exc_new(3, cstr("cannot create weak reference to 'object' object")))
         return null()
     if ptr_eq(callback, _py_none()) != 0:
         callback = null()
-    target = target
+    if ptr_is_null(callback) != 0 and is_tagged_int(target) == 0:
+        shared = _basic_ref_find(target, null())
+        if ptr_is_null(shared) == 0:
+            return shared
+    return _weakref_create(target, callback, null())
 
+
+@c_abi_export("py_weakref_new_held")
+def py_weakref_new_held(target, callback, cls, proxy: int):
+    """A NEW instance of ``cls``, a ReferenceType subclass or a proxy class,
+    that holds a weak reference to ``target`` in its payload slot."""
+    if ptr_eq(callback, _py_none()) != 0:
+        callback = null()
+    if proxy != 0 and ptr_is_null(callback) != 0 and is_tagged_int(target) == 0:
+        shared = _basic_ref_find(target, cls)
+        if ptr_is_null(shared) == 0:
+            return shared
+    instance = py_instance_new(cls)
+    if ptr_is_null(instance) != 0:
+        return null()
+    wr = _weakref_create(target, callback, instance)
+    if ptr_is_null(wr) != 0:
+        py_decref(instance)
+        return null()
+    pcc_gc_store_ptr(instance, pcc_class_instance_builtin_payload_slot(instance, cls), wr)
+    py_decref(wr)
+    return instance
+
+
+def _weakref_create(target, callback, owner):
+    if _weakref_target_refused(target) != 0:
+        return null()
     wr = pcc_gc_alloc(_WEAKREF_BYTES, PY_TYPE_WEAKREF, 0)
     if ptr_is_null(wr) != 0:
         return null()
     store_i64(wr, 0, 1)
     store_i32(wr, 8, PY_TYPE_WEAKREF)        # PY_TYPE_WEAKREF
-    store_ptr(wr, 16, target)
-    store_ptr(wr, 24, null())
-    store_ptr(wr, 32, null())
-    store_ptr(wr, 40, null())
+    store_ptr(wr, _WEAKREF_TARGET, target)
+    store_ptr(wr, _WEAKREF_CALLBACK, null())
+    store_ptr(wr, _WEAKREF_PREV, null())
+    store_ptr(wr, _WEAKREF_NEXT, null())
     store_i64(wr, _WEAKREF_HASH, -1)
+    store_ptr(wr, _WEAKREF_OWNER, owner)
     if ptr_is_null(callback) == 0:
-        pcc_gc_store_ptr(wr, ptr_add(wr, 24), callback)
+        pcc_gc_store_ptr(wr, ptr_add(wr, _WEAKREF_CALLBACK), callback)
 
     # The weak target is not a strong edge, but the callback is. GC0
     # must see this owner to distinguish a live callback from a weakref
@@ -566,6 +692,24 @@ def py_weakref_new(target, callback):
     return wr
 
 
+def _incref_unless_dying(target) -> int:
+    """Take a reference; 0 when the last one is gone and none was taken."""
+    if (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 1
+    count: int = atomic_load_i64(target, PYOBJECTHEADER_REFCOUNT_OFFSET, "relaxed")
+    while count > 0:
+        seen: int = atomic_cas_i64(
+            target, PYOBJECTHEADER_REFCOUNT_OFFSET, count, count + 1, "relaxed", "relaxed")
+        if seen == count:
+            return 1
+        count = seen
+    if count == 0:
+        return 0
+    # A collector's state, which only py_incref knows.
+    py_incref(target)
+    return 1
+
+
 @c_abi_export("py_weakref_call")
 def py_weakref_call(ref):
     if ptr_is_null(ref) != 0:
@@ -574,6 +718,19 @@ def py_weakref_call(ref):
         return null()
     if load_i32(ref, 8) != PY_TYPE_WEAKREF:
         return null()
+    if load_i32(global_addr("pcc_gc_refcount_fast"), 0) == 0:
+        # Another thread may drop the target's last reference meanwhile. Its
+        # deallocator clears this reference under the graph lock before the
+        # memory goes away, so the target can be read while the lock is held.
+        pcc_py_gc_minor_graph_lock()
+        target = load_ptr(ref, 16)
+        if ptr_is_null(target) == 0 and _incref_unless_dying(target) == 0:
+            target = null()
+        pcc_py_gc_minor_graph_unlock()
+        if ptr_is_null(target) != 0:
+            target = _py_none()
+            py_incref(target)
+        return target
     target = load_ptr(ref, 16)
     if ptr_is_null(target) != 0:
         none_obj = _py_none()
@@ -585,6 +742,85 @@ def py_weakref_call(ref):
         target = resolved
     py_incref(target)
     return target
+
+
+def _take_ref(wr, target, items, count: int) -> int:
+    """Count ``wr`` if it is a live ref to ``target``, and retain what it
+    stands for in ``items`` unless that is null: the new count."""
+    if ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) == 0:
+        return count
+    shown = _stands_for(wr)
+    if ptr_is_null(items) != 0:
+        return count + 1 if load_i64(shown, 0) > 0 else count
+    if _retain_live(shown) == 0:
+        return count
+    store_ptr(items, count * 8, shown)
+    return count + 1
+
+
+def _take_refs_locked(target, items) -> int:
+    count: int = 0
+    if _target_directory_available() != 0:
+        entry = _target_directory_head(target)
+        while ptr_is_null(entry) == 0:
+            count = _take_ref(load_ptr(entry, _DIR_REF), target, items, count)
+            entry = load_ptr(entry, _DIR_NEXT)
+    else:
+        wr = global_load_ptr("py_weakref_head")
+        while ptr_is_null(wr) == 0:
+            count = _take_ref(wr, target, items, count)
+            wr = load_ptr(wr, _WEAKREF_NEXT)
+    late = global_load_ptr("py_weakref_late_head")
+    while ptr_is_null(late) == 0:
+        count = _take_ref(late, target, items, count)
+        late = load_ptr(late, _WEAKREF_NEXT)
+    return count
+
+
+@c_abi_export("py_weakref_refs_of")
+def py_weakref_refs_of(target, out) -> int:
+    """The number of weak references and proxies to ``target``, each appended
+    to list ``out`` unless that is null, in CPython's order: the basic ref,
+    the basic proxy, then the others, youngest first."""
+    if (ptr_is_null(target) != 0 or is_tagged_int(target) != 0
+            or (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_WEAK_REFERENCED) == 0):
+        return 0
+    items = null()
+    pcc_py_gc_minor_graph_lock()
+    count: int = _take_refs_locked(target, null())
+    if count > 0 and ptr_is_null(out) == 0:
+        items = malloc(count * 8)
+        count = 0
+        if ptr_is_null(items) == 0:
+            count = _take_refs_locked(target, items)
+    pcc_py_gc_minor_graph_unlock()
+    if ptr_is_null(items) == 0:
+        index: int = 0
+        while index < count:
+            shown = load_ptr(items, index * 8)
+            py_list_append(out, shown)
+            py_decref(shown)
+            index += 1
+        free(items)
+    return count
+
+
+@c_abi_export("py_weakref_count")
+def py_weakref_count(target) -> int:
+    return py_weakref_refs_of(target, null())
+
+
+@c_abi_export("py_weakref_callback")
+def py_weakref_callback(wr):
+    """``wr.__callback__``: a NEW reference to the callback, or None."""
+    callback = null()
+    pcc_py_gc_minor_graph_lock()
+    callback = load_ptr(wr, _WEAKREF_CALLBACK)
+    if ptr_is_null(callback) != 0:
+        callback = _py_none()
+    py_incref(callback)
+    pcc_py_gc_minor_graph_unlock()
+    return callback
 
 
 @c_abi_export("py_weakref_hash")
@@ -632,165 +868,16 @@ def py_weakref_eq(a, b) -> int:
     return result
 
 
-@c_abi_export("py_weak_value_dict_new")
-def py_weak_value_dict_new():
-    return py_dict_new()
-
-
-@c_abi_export("py_weak_value_dict_set")
-def py_weak_value_dict_set(d, key, value) -> int:
-    if ptr_is_null(d) != 0:
-        return -1
-    if ptr_is_null(key) != 0:
-        return -1
-    if ptr_is_null(value) != 0:
-        return -1
-    wr = py_weakref_new(value, _py_none())
-    if ptr_is_null(wr) != 0:
-        return -1
-    py_dict_set(d, key, wr)
-    py_decref(wr)
-    return 0
-
-
-@c_abi_export("py_weak_value_dict_contains")
-def py_weak_value_dict_contains(d, key) -> int:
-    if ptr_is_null(d) != 0:
-        return 0
-    if ptr_is_null(key) != 0:
-        return 0
-    wr = py_dict_get(d, key)
-    if ptr_is_null(wr) != 0:
-        return 0
-    target = py_weakref_call(wr)
-    py_decref(wr)
-    if ptr_is_null(target) != 0:
-        return 0
-    if ptr_eq(target, _py_none()) != 0:
-        py_decref(target)
-        py_dict_del(d, key)
-        return 0
-    py_decref(target)
-    return 1
-
-
-@c_abi_export("py_weak_value_dict_len")
-def py_weak_value_dict_len(d) -> int:
-    if ptr_is_null(d) != 0:
-        return 0
-    keys = py_dict_keys(d)
-    if ptr_is_null(keys) != 0:
-        return 0
-    n: int = py_list_len(keys)
-    i: int = 0
-    count: int = 0
-    while i < n:
-        key = py_list_get(keys, i)
-        if ptr_is_null(key) == 0:
-            if py_weak_value_dict_contains(d, key) != 0:
-                count += 1
-            py_decref(key)
-        i += 1
-    py_decref(keys)
-    return count
-
-
-@c_abi_export("py_weak_key_dict_new")
-def py_weak_key_dict_new():
-    return py_list_new(0)
-
-
-def _weak_key_entry_new(key, value):
-    wr = py_weakref_new(key, _py_none())
-    if ptr_is_null(wr) != 0:
-        return null()
-    entry = py_tuple_new(2)
-    if ptr_is_null(entry) != 0:
-        py_decref(wr)
-        return null()
-    py_tuple_set_item(entry, 0, wr)
-    py_tuple_set_item(entry, 1, value)
-    py_decref(wr)
-    return entry
-
-
-@c_abi_export("py_weak_key_dict_set")
-def py_weak_key_dict_set(d, key, value) -> int:
-    if ptr_is_null(d) != 0:
-        return -1
-    if ptr_is_null(key) != 0:
-        return -1
-    if ptr_is_null(value) != 0:
-        return -1
-    n: int = py_list_len(d)
-    i: int = 0
-    while i < n:
-        entry = py_list_get(d, i)
-        if ptr_is_null(entry) == 0:
-            wr = py_tuple_get(entry, 0)
-            live = py_weakref_call(wr)
-            same: int = 0
-            if ptr_is_null(live) == 0:
-                if ptr_eq(live, _py_none()) == 0:
-                    if ptr_eq(live, key) != 0:
-                        same = 1
-                py_decref(live)
-            if ptr_is_null(wr) == 0:
-                py_decref(wr)
-            if same != 0:
-                replacement = _weak_key_entry_new(key, value)
-                if ptr_is_null(replacement) != 0:
-                    py_decref(entry)
-                    return -1
-                py_list_set(d, i, replacement)
-                py_decref(replacement)
-                py_decref(entry)
-                return 0
-            py_decref(entry)
-        i += 1
-    entry2 = _weak_key_entry_new(key, value)
-    if ptr_is_null(entry2) != 0:
-        return -1
-    py_list_append(d, entry2)
-    py_decref(entry2)
-    return 0
-
-
-@c_abi_export("py_weak_key_dict_len")
-def py_weak_key_dict_len(d) -> int:
-    if ptr_is_null(d) != 0:
-        return 0
-    count: int = 0
-    i: int = 0
-    while i < py_list_len(d):
-        entry = py_list_get(d, i)
-        if ptr_is_null(entry) != 0:
-            i += 1
-        else:
-            wr = py_tuple_get(entry, 0)
-            live = py_weakref_call(wr)
-            is_live: int = 0
-            if ptr_is_null(live) == 0:
-                if ptr_eq(live, _py_none()) == 0:
-                    is_live = 1
-                py_decref(live)
-            if ptr_is_null(wr) == 0:
-                py_decref(wr)
-            if is_live != 0:
-                count += 1
-                i += 1
-            else:
-                popped = py_list_pop(d, i)
-                if ptr_is_null(popped) == 0:
-                    py_decref(popped)
-            py_decref(entry)
-    return count
-
-
-def _weakref_run_callback(wr) -> None:
-    """Discard callback errors, preserving the caller's pending exception."""
-    callback = pcc_gc_load_ptr(wr, ptr_add(wr, 24))
+def _weakref_run_callback(wr, forget: int) -> None:
+    """Report callback errors, preserving the caller's pending exception.
+    ``forget``: as in CPython, a ref whose target died by its count has no
+    ``__callback__`` any more, while a collection leaves it."""
+    callback = pcc_gc_load_ptr(wr, ptr_add(wr, _WEAKREF_CALLBACK))
     if ptr_is_null(callback) == 0:
+        py_incref(callback)
+        if forget != 0:
+            pcc_gc_store_ptr(wr, ptr_add(wr, _WEAKREF_CALLBACK), null())
+        shown = _stands_for(wr)
         saved = stack_alloc(_WEAK_CALLBACK_EXCEPTION_BYTES)
         store_ptr(saved, _WEAK_CALLBACK_EXCEPTION_ROOT, null())
         registered: int = 0
@@ -813,21 +900,20 @@ def _weakref_run_callback(wr) -> None:
         args = py_tuple_new(1)
         if ptr_is_null(args) == 0:
             pcc_diagnostics_runtime_log_event_code(4, 3, 0, 0, wr)
-            py_tuple_set_item(args, 0, wr)
-            # The held weakref owns its callback. Reload after allocations or
-            # checked registration may have relocated that owned reference.
-            callback = pcc_gc_load_ptr(wr, ptr_add(wr, 24))
-            # A weakref callback is an unraisable boundary: release its owned
-            # result and arguments, then discard its error.
+            py_tuple_set_item(args, 0, shown)
+            # A weakref callback is an unraisable boundary: report its error.
             result = py_obj_call(callback, args, _py_none())
             if ptr_is_null(result) == 0:
                 py_decref(result)
+            else:
+                py_err_report_unraisable(cstr("Exception ignored while calling weakref callback"), callback)
             py_decref(args)
         py_clear_exception()
         if saved_owner != 0:
             py_tls_exc_swap_slot(saved)
         if registered != 0:
             pcc_gc_note_frame_leave_local(saved)
+        py_decref(callback)
 
 
 def _drop_callback_queue(pending) -> None:
@@ -840,7 +926,7 @@ def _drop_callback_queue(pending) -> None:
 
 
 def _queue_callback_hold(wr, pending_cell) -> int:
-    """Append a counted hold on ``wr`` to a callback queue.
+    """Append a counted hold on what ``wr`` stands for to a callback queue.
 
     ``pending_cell`` holds the queue's head @0 and tail @8. Returns 0, or -1
     after aborting on allocation failure. Every earlier hold is
@@ -855,8 +941,10 @@ def _queue_callback_hold(wr, pending_cell) -> int:
         pcc_platform_abort()
         return -1
     store_ptr(entry, _PENDING_WEAK_NEXT, null())
-    store_ptr(entry, _PENDING_WEAK_ROOT, wr)
-    py_incref(wr)
+    held = _stands_for(wr)
+    store_ptr(entry, _PENDING_WEAK_ROOT, held)
+    store_ptr(entry, _PENDING_WEAK_REF, wr)
+    py_incref(held)
     tail = load_ptr(pending_cell, 8)
     if ptr_is_null(tail) != 0:
         store_ptr(pending_cell, 0, entry)
@@ -866,15 +954,25 @@ def _queue_callback_hold(wr, pending_cell) -> int:
     return 0
 
 
-def _run_callback_queue(pending) -> None:
+def _run_callback_queue(pending, forget: int) -> None:
     """Run each held callback once, then drop its hold."""
     while ptr_is_null(pending) == 0:
         entry = pending
         pending = load_ptr(entry, _PENDING_WEAK_NEXT)
         held = load_ptr(entry, _PENDING_WEAK_ROOT)
-        _weakref_run_callback(held)
+        _weakref_run_callback(load_ptr(entry, _PENDING_WEAK_REF), forget)
         py_decref(held)
         free(entry)
+
+
+def _callback_can_run(wr) -> int:
+    """Whether ``wr`` has a callback and what it stands for is not dying."""
+    if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
+        return 0
+    shown = _stands_for(wr)
+    if (load_i32(shown, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) != 0:
+        return 0
+    return 1 if load_i64(shown, 0) > 0 else 0
 
 
 def _open_late_window() -> None:
@@ -900,7 +998,7 @@ def py_weakref_run_queued_callbacks(pending_cell, gc0: int) -> None:
     pending = load_ptr(pending_cell, 0)
     store_ptr(pending_cell, 0, null())
     store_ptr(pending_cell, 8, null())
-    _run_callback_queue(pending)
+    _run_callback_queue(pending, 0)
 
 
 @c_abi_export("py_weakref_invalidate_gc0_candidates")
@@ -944,9 +1042,8 @@ def py_weakref_queue_gc0_candidates(pending_cell) -> int:
             if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
                 _unlink(wr)
                 _link_late(wr)
-            elif (pcc_gc_backend0_is_weak_candidate(wr) == 0
-                    and (load_i32(wr, 12) & 524288) == 0
-                    and load_i64(wr, 0) > 0):
+            elif (pcc_gc_backend0_is_weak_candidate(_stands_for(wr)) == 0
+                    and _callback_can_run(wr) != 0):
                 if _queue_callback_hold(wr, pending_cell) != 0:
                     return -1
                 count += 1
@@ -1001,9 +1098,8 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
                 if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
                     _unlink(wr)
                     _link_late(wr)
-                elif (pcc_gc_backend0_is_weak_candidate(wr) == 0
-                        and (load_i32(wr, 12) & 524288) == 0
-                        and load_i64(wr, 0) > 0):
+                elif (pcc_gc_backend0_is_weak_candidate(_stands_for(wr)) == 0
+                        and _callback_can_run(wr) != 0):
                     if _queue_callback_hold(wr, pending_cell) != 0:
                         return -1
                     queued += 1
@@ -1053,28 +1149,9 @@ def py_weakref_clear_gc0_candidates() -> int:
     return count
 
 
-
-
-
-
-
-_WEAK_GROUP_BYTES = 16
-_WEAK_GROUP_HEAD = 0
-_WEAK_GROUP_TAIL = 8
-_WEAK_GROUP_START = 8
-_WEAK_ENTRY_BYTES = 16
-_WEAK_ENTRY_REF = 0
-_WEAK_ENTRY_NEXT = 8
-
-
-
-
 def _gc0_hold_target_callbacks(wr, target, pending_cell) -> None:
     while ptr_is_null(wr) == 0:
-        if (ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0
-                and (load_i32(wr, 12) & 524288) == 0
-                and load_i64(wr, 0) > 0
-                and ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) == 0):
+        if ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0 and _callback_can_run(wr) != 0:
             if _queue_callback_hold(wr, pending_cell) != 0:
                 return
         wr = load_ptr(wr, _WEAKREF_NEXT)
@@ -1092,10 +1169,7 @@ def _gc0_hold_entry_callbacks(entry, target, pending_cell) -> None:
     """_gc0_hold_target_callbacks over one target's directory records."""
     while ptr_is_null(entry) == 0:
         wr = load_ptr(entry, _DIR_REF)
-        if (ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0
-                and (load_i32(wr, 12) & 524288) == 0
-                and load_i64(wr, 0) > 0
-                and ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) == 0):
+        if ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0 and _callback_can_run(wr) != 0:
             if _queue_callback_hold(wr, pending_cell) != 0:
                 return
         entry = load_ptr(entry, _DIR_NEXT)
@@ -1140,7 +1214,7 @@ def _weakref_invalidate_gc0_target(target) -> None:
         _gc0_clear_target(global_load_ptr("py_weakref_head"), target)
         _gc0_clear_target(late, target)
     pcc_py_gc_minor_graph_unlock()
-    _run_callback_queue(load_ptr(pending_cell, 0))
+    _run_callback_queue(load_ptr(pending_cell, 0), 1)
 
 
 @c_abi_export("py_weakref_invalidate")
@@ -1154,6 +1228,20 @@ def py_weakref_invalidate(target) -> None:
     if (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_WEAK_REFERENCED) == 0:
         return
     _weakref_invalidate_gc0_target(target)
+
+
+@c_abi_export("py_weakref_disown")
+def py_weakref_disown(wr) -> None:
+    """The instance that ``wr`` stands for is being freed: nobody can find
+    ``wr`` any more, even if its own release comes later."""
+    _unlink(wr)
+    store_ptr(wr, _WEAKREF_OWNER, null())
+
+
+@c_abi_export("py_weakref_is_owned")
+def py_weakref_is_owned(wr) -> int:
+    """Whether a weakref object is the payload of another object."""
+    return 0 if ptr_is_null(load_ptr(wr, _WEAKREF_OWNER)) != 0 else 1
 
 
 @c_abi_export("py_dealloc_weakref")

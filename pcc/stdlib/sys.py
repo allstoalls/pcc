@@ -23,7 +23,9 @@ _error_pending = extern("py_err_occurred", (), c_int64)
 _handled_current = extern("py_exc_handled_current", (), c_obj)
 _intern_string = extern("py_str_intern", (c_obj,), c_obj)
 _print_unhandled = extern("py_exc_print_unhandled", (c_obj,), None)
+_format_exception = extern("py_exc_traceback_format_exc", (c_obj,), c_obj)
 _reference_count = extern("py_sys_getrefcount", (c_obj,), c_int64)
+_memory_size = extern("py_obj_sizeof", (c_obj,), c_int64)
 _digits_limit = extern("py_int_max_str_digits", (), c_int64)
 _digits_set_limit = extern("py_int_set_max_str_digits", (c_int64,), None)
 
@@ -256,12 +258,16 @@ def _getframemodulename(depth=0):
 
 def getsizeof(object, default=_NO_DEFAULT, /):
     """The size of ``object`` in bytes as its ``__sizeof__`` answers."""
+    method = getattr(type(object), "__sizeof__", None)
+    if method is None:
+        # A builtin type here has no such method; the runtime knows its layout.
+        return _memory_size(object)
     try:
-        size = type(object).__sizeof__(object)
-    except (AttributeError, TypeError):
+        size = _index_value(method(object))
+    except TypeError:
         if default is not _NO_DEFAULT:
             return default
-        raise TypeError("Type " + type(object).__name__ + " doesn't define __sizeof__") from None
+        raise
     if size < 0:
         raise ValueError("__sizeof__() should return >= 0")
     return size
@@ -297,8 +303,59 @@ def excepthook(exctype, value, traceback, /):
     _print_unhandled(value)
 
 
+class UnraisableHookArgs(_Info):
+    """Type used to pass arguments to sys.unraisablehook."""
+
+    __slots__ = ()
+    _names = ("exc_type", "exc_value", "exc_traceback", "err_msg", "object")
+
+    def __repr__(self):
+        return super().__repr__().removeprefix("sys.")
+
+
+# Not a name of the module, as in CPython.
+_UnraisableHookArgs = UnraisableHookArgs
+del UnraisableHookArgs
+
+
+def unraisablehook(unraisable, /):
+    """Print an exception that no code could handle, such as one raised by a
+    ``__del__`` method or by the callback of a weak reference."""
+    if type(unraisable) is not _UnraisableHookArgs:
+        raise TypeError("sys.unraisablehook argument type must be UnraisableHookArgs")
+    file = _native_sys.stderr
+    if file is None:
+        return
+    message = unraisable.err_msg
+    if unraisable.object is not None:
+        try:
+            shown = repr(unraisable.object)
+        except Exception:
+            shown = "<object repr() failed>"
+        file.write((message or "Exception ignored in") + ": " + shown + "\n")
+    elif message is not None:
+        file.write(message + ":\n")
+    if unraisable.exc_value is not None:
+        file.write(_format_exception(unraisable.exc_value))
+    file.flush()
+
+
+def _report_unraisable(error, message, object):
+    """What py_err_report_ignored does with an exception."""
+    hook = globals().get("unraisablehook")
+    if hook is None:
+        hook = __unraisablehook__
+    try:
+        hook(_UnraisableHookArgs((type(error), error, error.__traceback__, message, object)))
+    except BaseException as failed:
+        failed.__traceback__ = failed.__traceback__.tb_next  # without this frame
+        __unraisablehook__(_UnraisableHookArgs(
+            (type(failed), failed, failed.__traceback__, "Exception ignored in sys.unraisablehook", hook)))
+
+
 __displayhook__ = displayhook
 __excepthook__ = excepthook
+__unraisablehook__ = unraisablehook
 
 
 def is_finalizing():

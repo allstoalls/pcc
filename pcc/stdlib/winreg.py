@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import sys
+
+if sys.platform != "win32":
+    raise ModuleNotFoundError("No module named 'winreg'", name="winreg")
+
 HKEY_CURRENT_USER = 0
 HKEY_LOCAL_MACHINE = 1
 KEY_ALL_ACCESS = 0xF003F

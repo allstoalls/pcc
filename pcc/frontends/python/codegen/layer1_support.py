@@ -1169,8 +1169,8 @@ def _populate_static_native_exports_8(out):
                 ),
                 ("_Global", ("names", "line")),
                 ("_If", ("cond", "body", "else_body", "line")),
-                ("_Import", ("names", "line")),
-                ("_ImportFrom", ("module", "names", "level", "line")),
+                ("_Import", ("names", "line", "is_lazy")),
+                ("_ImportFrom", ("module", "names", "level", "line", "is_lazy")),
                 (
                     "_Lambda",
                     (
@@ -1221,6 +1221,8 @@ def _populate_static_native_exports_8(out):
                 ),
                 ("_Str", ("parts", "line", "start_line", "col", "end_line", "end_col")),
                 ("_Subscript", ("obj", "idx", "line", "start_line", "col", "end_line", "end_col")),
+                ("_TString", ("parts", "line", "start_line", "col", "end_line", "end_col")),
+                ("_TStringField", ("expr", "source", "conversion", "spec", "line")),
                 (
                     "_Ternary",
                     (

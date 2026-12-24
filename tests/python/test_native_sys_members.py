@@ -1,4 +1,5 @@
 """The members of the sys module."""
+import os
 import subprocess
 import sys
 
@@ -32,7 +33,7 @@ print(sys.maxunicode, sys.hash_info.width, sys.hash_info.modulus, sys.hash_info.
 
 COUNTS = r'''
 import sys
-print(sys.getsizeof(1) > 0, sys.getsizeof([1, 2]) > sys.getsizeof([]), sys.getsizeof("abc") > 0)
+print(sys.getsizeof(1) > 0, sys.getsizeof([0] * 100) > sys.getsizeof([]), sys.getsizeof("abc") > 0)
 print(sys.getrefcount(object()) >= 1, sys.is_finalizing(), sys.getswitchinterval())
 sys.setswitchinterval(0.01); print(sys.getswitchinterval())
 '''
@@ -92,8 +93,9 @@ def run(tmp_path, program, returncode=0):
     source.write_text(program)
     executable = tmp_path / "program"
     compile_python(str(source), str(executable))
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
     expected = subprocess.run(
-        [sys.executable, str(source)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        [sys.executable, str(source)], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
     result = subprocess.run([str(executable)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert expected.returncode == returncode, expected.stderr
     assert result.returncode == returncode, result.stderr

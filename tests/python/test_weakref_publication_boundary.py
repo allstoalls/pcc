@@ -65,9 +65,11 @@ def _create(outcome, callback=0):
         load_i32=lambda ptr, offset: int(outcome == "late")
         if ptr == "pcc_weakref_late_windows" else words[ptr, offset],
         store_ptr=store, store_i64=store, store_i32=store,
-        _weakref_target_is_base_object=lambda _: 0, _py_none=lambda: none,
+        _py_none=lambda: none, py_err_occurred=lambda: 0,
+        pcc_capi_is_cext_type_tag=lambda tag: 0, py_class_takes_weakrefs=lambda cls: 1,
         _weakref_refuse=lambda _: events.append(("refuse",)),
         pcc_gc_alloc=alloc, py_gc_track=track, atomic_rmw_i32=mark,
+        pcc_gc_load_ptr=lambda owner, slot: 0x5000,
         pcc_gc_store_ptr=lambda owner, slot, value: events.append(("barrier", slot - owner, value)),
         py_decref=lambda ref: events.append(("decref", ref)),
         py_exc_new=lambda kind, message: ("exception", kind),
@@ -76,7 +78,7 @@ def _create(outcome, callback=0):
         _link_main=link("main"), _link_late=link("late"),
         pcc_diagnostics_runtime_log_event_code=lambda *_: None,
     )
-    load_functions(RUNTIME, {"_weakref_tag_refused", "py_weakref_new"},
+    load_functions(RUNTIME, {"_weakref_target_refused", "_weakref_create", "_basic_ref_find", "py_weakref_new"},
                    bindings, local_helpers=False)
     out = bindings["py_weakref_new"](referent, none if callback == "none" else callback)
     return out, events, words[referent, abi.PYOBJECTHEADER_FLAGS_OFFSET]
@@ -88,7 +90,7 @@ def test_weakref_is_linked_only_after_allocation_and_tracking(outcome):
     if outcome == "unsupported":
         assert (out, events, referent_flags) == (0, [("refuse",)], 0)
         return
-    allocation = [("alloc", 56, abi.PY_TYPE_WEAKREF)]
+    allocation = [("alloc", 64, abi.PY_TYPE_WEAKREF)]
     if outcome == "oom":
         assert (out, events, referent_flags) == (0, allocation, 0)
         return

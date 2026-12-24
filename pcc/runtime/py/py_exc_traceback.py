@@ -80,6 +80,7 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_get = extern("py_tls_exc_get", (), c_ptr)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
@@ -1826,6 +1827,74 @@ def _run_excepthook(exc) -> int:
     py_cleanup_one_root_preserving_exception(held)
     pcc_gc_frame_leave(slots)
     return ran
+
+
+@c_abi_export("py_err_report_ignored")
+def py_err_report_ignored(exc, text, object) -> None:
+    """Hand an exception that no code can handle to sys.unraisablehook.
+    ``text`` says what was going on (a str, or None), ``object`` is what it
+    happened in, or None. No exception is pending before or after."""
+    module = py_sys_modules_import_cached(cstr("sys"))
+    report = null()
+    if ptr_is_null(module) == 0:
+        report = py_obj_getattr(module, cstr("_report_unraisable"))
+        py_decref(module)
+    py_clear_exception()
+    if ptr_is_null(report) == 0:
+        args = py_tuple_new(3)
+        result = null()
+        if ptr_is_null(args) == 0:
+            py_tuple_set_item(args, 0, exc)
+            py_tuple_set_item(args, 1, text)
+            py_tuple_set_item(args, 2, object)
+            result = py_obj_call(report, args, null())
+            py_decref(args)
+        py_decref(report)
+        if ptr_is_null(result) == 0:
+            py_decref(result)
+            return
+        py_clear_exception()
+    # A program without the sys provider cannot have set a hook.
+    if ptr_eq(text, global_load_ptr("py_None")) == 0:
+        _write_raw(py_str_utf8(text))
+        write(2, cstr(":\n"), 2)
+    py_exc_print_unhandled(exc)
+    py_clear_exception()
+
+
+@c_abi_export("py_err_report_unraisable")
+def py_err_report_unraisable(message, object) -> None:
+    """Report and clear the pending exception, if any. ``message`` is a C
+    string; the repr of ``object``, unless that is null, follows it."""
+    exc = py_current_exception()
+    if ptr_is_null(exc) != 0:
+        return
+    py_incref(exc)
+    py_clear_exception()
+    text = py_str_new(message, strlen(message))
+    if ptr_is_null(object) == 0 and ptr_is_null(text) == 0:
+        space = py_str_new(cstr(" "), 1)
+        shown = py_obj_repr(object)
+        head = text
+        text = null()
+        if ptr_is_null(shown) == 0 and ptr_is_null(space) == 0:
+            part = py_str_concat(head, space)
+            if ptr_is_null(part) == 0:
+                text = py_str_concat(part, shown)
+                py_decref(part)
+        py_decref(head)
+        if ptr_is_null(space) == 0:
+            py_decref(space)
+        if ptr_is_null(shown) == 0:
+            py_decref(shown)
+        py_clear_exception()
+    none = global_load_ptr("py_None")
+    if ptr_is_null(text) != 0:
+        text = none
+        py_incref(text)
+    py_err_report_ignored(exc, text, none)
+    py_decref(text)
+    py_decref(exc)
 
 
 @c_abi_export("py_exc_handle_uncaught")

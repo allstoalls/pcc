@@ -267,6 +267,12 @@ def _sha256_file_hex_bounded(path_object, max_bytes: int):
     return py_str_new(output, 64)
 
 
+@c_abi_export("pcc_sha256_transform")
+def pcc_sha256_transform(context, block) -> None:
+    """One compression, for py_hash_blocks: eight 32-bit words at ``context``."""
+    _sha256_transform(context, block)
+
+
 @c_abi_export("py_sha256_bytes_digest")
 def py_sha256_bytes_digest(data_object):
     """SHA-256 of a bytes-like object, as a 32-byte ``bytes``.
@@ -494,6 +500,12 @@ def _md5_final(context, digest) -> None:
         store_i8(digest, index * 4 + 2, logical_shift_right_i64(value, 16) & 255)
         store_i8(digest, index * 4 + 3, logical_shift_right_i64(value, 24) & 255)
         index = index + 1
+
+
+@c_abi_export("pcc_md5_transform")
+def pcc_md5_transform(context, block) -> None:
+    """One compression, for py_hash_blocks: four 64-bit words at ``context``."""
+    _md5_transform(context, block)
 
 
 @c_abi_export("py_md5_bytes_digest")

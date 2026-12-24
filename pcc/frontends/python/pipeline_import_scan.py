@@ -502,6 +502,26 @@ def _source_uses_vthread_scope(source: str) -> bool:
     return False
 
 
+def _source_uses_vthread_loop(source: str) -> bool:
+    """Whether ``source`` imports ``pcc.virtual_thread`` and may name
+    ``event_loop`` of it or wait for ``asyncio.run_coroutine_threadsafe``.
+
+    vthread_loop_lowering turns both into calls of the owned
+    ``_pcc_vthread_loop`` module, which must then be in the program.
+    """
+    if "virtual_thread" not in source:
+        return False
+    if "event_loop" not in source and "run_coroutine_threadsafe" not in source:
+        return False
+    for raw_line in source.splitlines():
+        line = raw_line.strip()
+        if (line.startswith("from pcc.virtual_thread import")
+                or line.startswith("import ") and "pcc.virtual_thread" in line
+                or line.startswith("from pcc import")):
+            return True
+    return False
+
+
 _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 
 
@@ -681,6 +701,7 @@ def _iter_source_import_specs_with_scope_state(
     the modules of the other names of typing that it evaluates,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
+    ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
@@ -701,6 +722,8 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_audit")
     if _source_uses_vthread_scope(source):
         out.append("_pcc_vthread_scope")
+    if _source_uses_vthread_loop(source):
+        out.append("_pcc_vthread_loop")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
     for name in sorted(PYTHON_BUILTIN_CLASSES):
@@ -1352,6 +1375,19 @@ def _without_inactive_runtime_imports(source):
     )
 
 
+def _without_lazy_keyword(text: str) -> str:
+    """Spell ``lazy import m`` as the import it becomes at the first use."""
+    if "lazy" not in text:
+        return text
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        words = line.split(None, 2)
+        if len(words) == 3 and words[0] == "lazy" and words[1] in ("import", "from"):
+            line = line[:len(line) - len(line.lstrip())] + line.lstrip()[4:].lstrip()
+        lines.append(line)
+    return "".join(lines)
+
+
 def _source_import_discovery_text(source: str) -> str:
     """Mask strings/comments while preserving source layout.
 
@@ -1379,7 +1415,7 @@ def _source_import_discovery_text(source: str) -> str:
         )
         out.append(masked_line)
         out.append("\n")
-    masked = "".join(out)
+    masked = _without_lazy_keyword("".join(out))
     if _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
