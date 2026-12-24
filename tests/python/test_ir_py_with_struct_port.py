@@ -111,8 +111,17 @@ def test_ir_py_shared_float_bits_helpers_are_compiled():
         assert re.search(
             r"@user_pcc_ir_support__float_bits__float64_to_bits\b", text,
         ), "the canonical pcc.ir.support._float_bits helper should be defined"
-        assert "math.copysign.sign.bits" in text
-        assert "@user_pcc_stdlib_math_copysign" not in text
+        # ``math`` has a compiled provider in this closure, so ``math.copysign``
+        # is the module's current attribute. While that is still the provider's
+        # function, the call goes to its body without packing the arguments.
+        sign_bit = re.search(
+            r"^define[^\n]*@user_pcc_ir_support__float_bits__sign_bit\b.*?^}",
+            text, re.DOTALL | re.MULTILINE,
+        )
+        assert sign_bit is not None
+        assert "@py_module_attr_get_site(" in sign_bit[0]
+        assert "@user_math_copysign_native_adapter" in sign_bit[0]
+        assert re.search(r"call double \(ptr, ptr\) @user_math_copysign\(", sign_bit[0])
 
 
 def test_ir_py_recursive_stdlib_pulls_float_bits_but_not_struct_port():
