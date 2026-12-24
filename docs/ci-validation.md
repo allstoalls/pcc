@@ -66,9 +66,10 @@ In the C++ source campaign, `cpp-darwin-native` serializes reference
 compiler calls that use separate test directories. The runner may place
 different modules in successive guarded batches. The grouped Mach-O cases
 share the `cpp-darwin-owned` group with the Apple arm64 alignment check
-that requires the platform headers. Keep the original xdist group for
-local runs. Assign each new Darwin-only node, including parameter IDs, in
-`scripts/data/ci_validation_owners.json`. The floating-point exception
+that requires the platform headers. They are resource-exclusion groups, so
+the runner also places their modules in successive batches. Keep the
+original xdist group for local runs. Assign each new Darwin-only node,
+including parameter IDs, in `scripts/data/ci_validation_owners.json`. The floating-point exception
 and TargetConditionals checks run in the macOS integration lane with the
 audited `clang++`. The Linux integration lane retains the cases that use
 the Linux runtime archive.

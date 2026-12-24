@@ -1782,8 +1782,8 @@ def test_cpp_ordinary_binds_the_cwg96_reference_before_tool_capture():
 def test_cpp_reference_group_allows_serial_module_batches():
     config = run.tomllib.loads((ROOT / "pyproject.toml").read_text())
     resources = run.resource_exclusion_groups(config, "cpp")
-    assert resources == ("cpp-darwin-native",)
-    rows = [row(path, index, group=("cpp-darwin-native",) if index % 2 else ())
+    assert resources == ("cpp-darwin-native", "cpp-darwin-owned")
+    rows = [row(path, index, group=("cpp-darwin-native",) if index % 2 else ("cpp-darwin-owned",))
             for path in ("a.py", "b.py") for index in range(126)]
 
     def planned(items, platform):
@@ -1791,9 +1791,9 @@ def test_cpp_reference_group_allows_serial_module_batches():
                                     resource_groups=resources)
 
     assert planned(rows, "macos-arm64") == [rows[:126], rows[126:]]
-    extra = [row("c.py", index, group=resources) for index in range(199)]
+    extra = [row("c.py", index, group=resources[:1]) for index in range(199)]
     assert planned(rows + extra, "linux-x86_64") == [rows, extra]
-    small = [row(f"file{i:02}.py", 0, group=resources) for i in range(11)]
+    small = [row(f"file{i:02}.py", 0, group=(resources[i % 2],)) for i in range(11)]
     assert planned(small, "linux-x86_64") == [small[:10], small[10:]]
 
 
