@@ -81,6 +81,17 @@ hexversion: int = (
 maxsize: int = 9223372036854775807
 
 
+class _HashInfo:
+    """The parameters of the hash of a number."""
+
+    modulus = 2305843009213693951
+    inf = 314159
+    nan = 0
+
+
+hash_info = _HashInfo()
+
+
 def getdefaultencoding() -> str:
     return "utf-8"
 
