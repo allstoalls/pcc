@@ -118,7 +118,7 @@ def test_actual_abs_body_preserves_custom_new_reference_contract(callback_result
         'ptr_is_null': lambda obj: obj is None, 'null': lambda: None,
         'is_tagged_int': lambda obj: False, '_type_of': lambda obj: 5,
         'pcc_capi_is_cext_type_tag': lambda kind: False,
-        'py_user_abs_dispatch': dispatch, 'py_err_occurred': lambda: bool(errors),
+        '_class_has_methods': lambda value, tag: 1, 'py_user_abs_dispatch': dispatch, 'py_err_occurred': lambda: bool(errors),
     }
     result = runtime_body('py_obj_ops_compare.py', 'py_obj_abs', namespace)(argument)
     refs[argument] -= 1

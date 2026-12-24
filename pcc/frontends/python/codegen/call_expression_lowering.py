@@ -50,7 +50,7 @@ from pcc.frontends.python.py_ast import (
     ValueArrayType,
 )
 from pcc.frontends.python.codegen.bootstrap_trace import bootstrap_trace_enabled
-from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_argument_returned_by_callee
+from pcc.frontends.python.codegen.raw_pointer_provenance import is_typing_cast, reject_raw_argument_returned_by_callee
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_is_gate_free,
@@ -1352,12 +1352,7 @@ class CallExpressionLoweringMixin:
             return emit_guarded_i64_dot(self, expr)
         if pcc_intrinsic == "pcc.guarded_loop_counter":
             return emit_guarded_loop_counter(self, expr)
-        if (
-            (func_name == "cast")
-            or (
-                func_attr_name == "cast" and _call_name_ident(func_attr_obj) == "typing"
-            )
-        ) and len(expr.args) == 2:
+        if is_typing_cast(self, expr):
             source = expr.args[1]
             value = self._emit_expr(source)
             if not getattr(self, "_freestanding_module", False):

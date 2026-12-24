@@ -34,7 +34,7 @@ _UNCHANGED = (
     "warnings", "wave", "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ("compression", "concurrent", "curses", "dbm", "email", "encodings", "pathlib", "sqlite3", "unittest", "zipfile", "zoneinfo")
+    for folder in ("compression", "concurrent", "ctypes", "curses", "dbm", "email", "encodings", "pathlib", "sqlite3", "unittest", "zipfile", "zoneinfo")
     for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
@@ -215,7 +215,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "zipapp_module", "collections_module", "collections_abc_types", "contextlib_module", "copy_module", "enum_module",
               "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
               "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
-              "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings",
+              "gc_module", "opcode_module", "string_module", "struct_complex_formats", "sys_tools", "template_strings",
               "tracemalloc_module", "types_module",
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
@@ -223,7 +223,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess"):
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform == "darwin":
     _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")

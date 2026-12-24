@@ -225,6 +225,7 @@ class Layer1InitMixin:
         # Lazily built set of the names that the module's statements assign.
         self._module_assigned_names: Optional[set] = None
         self._module_declared_names: Optional[set] = None
+        self._module_import_origins: Optional[dict] = None
         # Source keys of local loads bound on every path (no check needed).
         self._definitely_bound_loads: set = set()
         self._entry_alloca_insert_index = -1

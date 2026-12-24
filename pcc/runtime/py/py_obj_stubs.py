@@ -1338,6 +1338,8 @@ def _buffer_object_fill(slots, mutable: int) -> int:
             return _buffer_new_raw(slots, _bytes_data(load_ptr(leaf, 0)), py_bytes_len(load_ptr(leaf, 0)), 1)
         if py_err_occurred() != 0:
             return -1
+    elif tag == PY_TYPE_CLASS and py_obj_has_index(load_ptr(source, 0)) != 0:
+        return _buffer_count_fill(slots, mutable)
     store_ptr(item, 0, py_obj_iter(load_ptr(source, 0)))
     if ptr_is_null(load_ptr(item, 0)) != 0:
         if py_err_occurred() != 0 and _type_error_pending() == 0:

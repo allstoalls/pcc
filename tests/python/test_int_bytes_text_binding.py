@@ -73,7 +73,11 @@ class _IntTextModel:
             "py_bytearray_payload_lock": self.payload_lock,
             "py_bytearray_payload_unlock": self.payload_unlock,
             "py_int_from_i64": lambda value: value,
-            "py_int_mul": self.multiply, "py_int_add": lambda a, b: a + b,
+            "py_bigint_alloc": self.new_big_integer,
+            "py_bigint_to_pyobject": self.big_integer,
+            "wrapping_mul_i64": lambda a, b: a * b, "unsigned_div_i64": lambda a, b: a // b,
+            "logical_shift_left_i64": lambda value, count: (value << count) & (1 << 64) - 1,
+            "logical_shift_right_i64": lambda value, count: (value & (1 << 64) - 1) >> count,
             "py_incref": lambda _obj: None, "py_decref": lambda _obj: None,
             "py_obj_truthy": bool,
             # No operand is an instance of a str or bytes subclass.
@@ -133,7 +137,14 @@ class _IntTextModel:
         return struct.unpack_from("<" + fmt, pointer.owner, pointer.offset + offset)[0]
 
     def set_integer(self, pointer, offset, value, fmt):
-        struct.pack_into("<" + fmt, pointer.owner, pointer.offset + offset, value)
+        size = struct.calcsize("<" + fmt)  # A store keeps the low bits.
+        start = pointer.offset + offset
+        pointer.owner[start:start + size] = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
+
+    def big_integer(self, pointer):
+        size = self.integer(pointer, abi.PYINTOBJECT_NDIGITS_OFFSET, "i")
+        digits = pointer.owner[abi.PYINTOBJECT_DIGITS_OFFSET:][:4 * size]
+        return self.integer(pointer, abi.PYINTOBJECT_SIGN_OFFSET, "i") * int.from_bytes(digits, "little")
 
     def set_pointer(self, pointer, offset, value):
         pointer.fields[pointer.offset + offset] = value
@@ -173,11 +184,11 @@ class _IntTextModel:
         self.locked -= 1
         assert self.locked == 0
 
-    def multiply(self, left, right):
+    def new_big_integer(self, limbs):
         assert not self.locked, "managed integer allocation under graph lock"
         if self.arithmetic_hook:
             self.arithmetic_hook()
-        return left * right
+        return _Pointer(abi.PYINTOBJECT_DIGITS_OFFSET + 4 * limbs)
 
     def exception(self, kind, message):
         assert not self.locked

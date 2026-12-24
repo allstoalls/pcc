@@ -513,6 +513,7 @@ py_user_ternary_dispatch = extern(
 py_user_binop_dispatch = extern(
     "py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_sub = extern("py_int_sub", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
@@ -1106,6 +1107,14 @@ def py_obj_type_tag(o) -> int:
     return _type_of(o)
 
 
+def _has_class_operators(tag: int) -> int:
+    """Whether a class may define the operators of an object with this tag: an
+    instance, or a class, for which its metaclass defines them."""
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_add")
 def py_obj_add(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
@@ -1153,12 +1162,7 @@ def py_obj_add(a, b):
             right_bytes = py_bytes_payload(b)
             if ptr_is_null(right_bytes) == 0:
                 return py_bytes_concat(a, right_bytes)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1228,12 +1232,7 @@ def py_obj_sub(a, b):
         or pcc_capi_is_cext_type_tag(bt) != 0
     ):
         return pcc_capi_cext_binary_number(a, b, 1)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1373,12 +1372,7 @@ def py_obj_pow(a, b):
         return py_complex_pow(a, b)
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 5)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a, b, cstr("__pow__"), cstr("__rpow__"),
             cstr("unsupported operand type(s) for ** or pow()"),
@@ -1398,7 +1392,7 @@ def _pow_slot_kind(tag: int) -> int:
         return 2
     if tag == PY_TYPE_COMPLEX:
         return 3
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         return 4
     return 0
 
@@ -1621,12 +1615,7 @@ def py_obj_mul(a, b):
         # bytes, a count that is no int) takes the sequence repetition
         # protocol, which reaches py_obj_mul again only for no sequence.
         return py_obj_mul_values(a, b)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1727,6 +1716,16 @@ def _bitwise_union_join(slots: c_ptr, tokens: c_ptr, a_len: int, b_len: int, at:
     return 0
 
 
+def _metaclass_joins(a, b, at: int, bt: int) -> int:
+    """Whether a metaclass defines ``a | b``. Its method goes before the one
+    of type, which makes a union."""
+    if at == PY_TYPE_CLASS and py_obj_special_present(a, cstr("__or__")) != 0:
+        return 1
+    if bt == PY_TYPE_CLASS and py_obj_special_present(b, cstr("__ror__")) != 0:
+        return 1
+    return 0
+
+
 def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
     left = ptr_add(slots, _BITWISE_LEFT * C_POINTER_SIZE)
     right = ptr_add(slots, _BITWISE_RIGHT * C_POINTER_SIZE)
@@ -1766,6 +1765,9 @@ def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
         else:
             store_ptr(result, 0, py_int_xor(a, b))
         return _bitwise_adopt(slots, tokens, _BITWISE_RESULT)
+    if op == 1 and _metaclass_joins(a, b, at, bt) != 0:
+        store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__or__"), cstr("__ror__"), cstr("unsupported operand type(s) for |")))
+        return _bitwise_adopt(slots, tokens, _BITWISE_RESULT)
     if op == 1:
         a_union: int = _union_operand_len(a, at)
         b_union: int = _union_operand_len(b, bt)
@@ -1786,7 +1788,7 @@ def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
         if py_dict_update_slots(result, left) != 0:
             return -1
         return py_dict_update_slots(result, right)
-    if at == PY_TYPE_INSTANCE or at >= PY_TYPE_USER_CLASS_START or bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START:
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         if op == 0:
             store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__and__"), cstr("__rand__"), cstr("unsupported operand type(s) for &")))
         elif op == 1:
@@ -1865,7 +1867,8 @@ def py_obj_and(a, b):
 
 @c_abi_export("py_obj_or")
 def py_obj_or(a, b):
-    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) == PY_TYPE_CLASS or _type_of(b) == PY_TYPE_CLASS):
+    if (ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) == PY_TYPE_CLASS or _type_of(b) == PY_TYPE_CLASS)
+            and _metaclass_joins(a, b, _type_of(a), _type_of(b)) == 0):
         # type.__or__ / __ror__: a union of types (types.UnionType); the
         # types module answers NotImplemented for an operand it rejects.
         union = py_type_union_or(a, b)
@@ -2122,12 +2125,7 @@ def _py_obj_shift_dispatch(a, b, op: int):
         if op == 0:
             return py_int_shl(a, b)
         return py_int_shr(a, b)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         if op == 0:
             return py_user_binop_dispatch(
                 a,
@@ -2905,7 +2903,7 @@ def py_obj_setitem(o, k, v) -> int:
         return py_bytearray_setitem(o, k, v)
     if tag == PY_TYPE_MEMORYVIEW:
         return py_memoryview_setitem(o, k, v)
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         return py_user_setitem_dispatch(o, k, v, null())
     return -1
 
@@ -2939,7 +2937,7 @@ def py_obj_setitem_i64(o, idx: int, v) -> int:
         rc: int = py_memoryview_setitem(o, key, v)
         py_decref(key)
         return rc
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         rc: int = py_user_setitem_dispatch(o, key, v, null())
         py_decref(key)
         return rc
@@ -2999,7 +2997,7 @@ def py_obj_delitem(o, k) -> int:
         return py_memoryview_setitem(o, k, null())
     if pcc_capi_is_cext_type_tag(tag) != 0:
         return pcc_capi_cext_object_setitem(o, k, null())
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         return py_user_delitem_dispatch(o, k, null())
     return -1
 
