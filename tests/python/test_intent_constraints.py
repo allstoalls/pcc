@@ -990,11 +990,14 @@ def test_the_source_languages_are_the_closed_list_of_the_project_intent():
             for line in section.splitlines() if line.startswith("| ")][2:]
     assert [row[0] for row in rows] == ["Python", "C", "C++", "Rust", "Go", "Java", "Scala", "TypeScript",
                                         "Scheme", "OCaml", "Prolog", "Haskell"]
-    directories = {"Python": "python", "C": "c", "C++": "cpp", "Rust": "rust", "Go": "go", "Java": "java"}
+    compiled = {"Python": "python", "C": "c", "C++": "cpp", "Rust": "rust", "Go": "go", "Java": "java"}
+    parsed = {name: name.lower() for name in ("TypeScript", "Scheme", "OCaml", "Prolog", "Haskell")}
     frontends = {path.name for path in (root / "pcc/frontends").iterdir() if (path / "__init__.py").is_file()}
-    assert frontends == set(directories.values())
-    assert {row[0] for row in rows if row[2] == "yes"} == set(directories)
-    assert {row[0] for row in rows if row[2] == "no"} == {language for _, language, _ in _PENDING}
+    assert frontends == {*compiled.values(), *parsed.values()}
+    assert {row[0] for row in rows if row[2] == "yes"} == set(compiled)
+    assert {row[0] for row in rows if row[2] == "parser only"} == set(parsed)
+    assert {row[0] for row in rows if row[2] == "no"} == {"Scala"}
+    assert {language for _, language, _ in _PENDING} == {"Scala", *parsed}
 
 
 # =========================================================================== #

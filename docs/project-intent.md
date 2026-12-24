@@ -46,11 +46,11 @@ The maintainer fixed this list on 2026-12-24. No language is added to it.
 | Go | the `math/bits` package of Go | yes |
 | Java | Apache Spark (`projects/spark-4.3.0`) | yes |
 | Scala | Apache Spark (`projects/spark-4.3.0`) | no |
-| TypeScript | the TypeScript runtime sources of pcc-node | no |
-| Scheme | Chez Scheme (`projects/ChezScheme-10.4.1`) | no |
-| OCaml | OCaml (`projects/ocaml-5.5.2`) | no |
-| Prolog | Scryer Prolog (`projects/scryer-prolog-0.10.0`), whose engine is Rust | no |
-| Haskell | GHC (`projects/ghc-9.14.2`) | no |
+| TypeScript | the TypeScript runtime sources of pcc-node | parser only |
+| Scheme | Chez Scheme (`projects/ChezScheme-10.4.1`) | parser only |
+| OCaml | OCaml (`projects/ocaml-5.5.2`) | parser only |
+| Prolog | Scryer Prolog (`projects/scryer-prolog-0.10.0`), whose engine is Rust | parser only |
+| Haskell | GHC (`projects/ghc-9.14.2`) | parser only |
 
 - **Purpose.** The other languages exist to raise pcc's own ability. A project's
   first blocker names the next missing ability. It is added as a general

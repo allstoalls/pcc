@@ -36,9 +36,9 @@ def test_scala_is_named_as_a_missing_frontend(name):
     ("a.ts", "TypeScript"), ("a.tsx", "TypeScript"), ("a.ss", "Scheme"), ("a.ml", "OCaml"), ("a.mli", "OCaml"),
     ("a.pl", "Prolog"), ("A.HS", "Haskell"),
 ])
-def test_other_listed_languages_are_named_as_missing_frontends(name, language):
+def test_the_other_listed_languages_are_named_as_parsed_only(name, language):
     assert pending_language_entry(name)[0] == language
-    assert "pcc has no " + language + " frontend" in pending_language_message(name)
+    assert "pcc parses " + language + " but does not compile it" in pending_language_message(name)
 
 
 @pytest.mark.parametrize("name,predicate", [

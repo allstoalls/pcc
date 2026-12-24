@@ -45,7 +45,7 @@
         "feature_id": "scala.cli.program-entry",
         "source": {
           "path": "pcc/driver/cli_language_entry.py",
-          "sha256": "f29c1a924669dd0b410e5a167afbe3f5e54c9e5e9860d88379a3a6a23c57d7c8"
+          "sha256": "69f691c7eb85bf2d3f6999e8ae649ba0b6a3d12c063a3ff8fcba2fb9b07dbe49"
         },
         "reason": "The CLI boundary for a language without a frontend."
       }

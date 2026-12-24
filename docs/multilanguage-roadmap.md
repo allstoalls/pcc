@@ -22,7 +22,7 @@ Sharing an IR is necessary but insufficient. Agree and test these boundaries bef
 - **Memory:** one owned allocator and shared GC/root machinery. Rust-owned ordinary allocations are not tracing-GC objects. Language-specific object layouts remain valid; do not impose a universal object header that breaks Itanium layout or Java/Go dispatch semantics.
 - **GC metadata:** compiled frames need exact roots and aggregate pointer maps. State when roots become visible and when values are initialized/retired. Moving, concurrent and finalization behavior require actual collector-specific tests, not merely five launches.
 - **Scheduling:** use shared blocking/wakeup mechanisms. Define OS/platform threads separately from logical virtual threads. Carrier-local state is not automatically virtual-thread-local. Explicitly specify errno, TLS, exception state, callbacks, pinning and suspension boundaries.
-- **Exceptions:** one mechanism to walk frames and enter landings ([marks after a call](../pcc/backend/self_backend_unwind.py)), with language-specific handler and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
+- **Exceptions:** one mechanism to walk frames and enter landings ([marks after a call](../pcc/backend/self_backend_unwind.py)), with language-specific handler and cleanup rules. The [design](design/shared-exception-unwinding.md) makes the C++ walker common and gives Java `try`. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
 - **Generics:** reuse instantiation identity, memoization, work queues and cycle handling where correct. C++ overload/SFINAE, Rust traits and Go constraints retain their own rules.
 - **Tests:** reuse project materialization, source/manifest integrity, compile/link/run ownership and exact-output checks. Unsupported source is a capability failure, never a semantic pass just because a reference accepts it.
 
@@ -87,20 +87,25 @@ frontends must resolve names in one project. Neither goes through class files.
 7. Run a local Spark job, then Spark's own JUnit and ScalaTest suites, with
    pcc0 and with pcc1.
 
-### Languages without a frontend
+### Languages with only a parser
 
-Scala is described above. TypeScript, Scheme, OCaml, Prolog and Haskell have
-source pinned under `projects/` or in pcc-node and no parser yet. Each starts
-only after its predecessors in the [work order](status.md#work-order) allow it.
-These are the abilities that the languages add to pcc:
+Scala is described above. TypeScript, Scheme, OCaml, Prolog and Haskell have a
+scanner and a parser written in Python, and nothing else: no names, no types and
+no code. `scripts/source_frontier.py LANGUAGE` parses the whole target and
+compares the first blocker of each file with the record in `tests/LANGUAGE/`.
 
-| Language | New ability | First step |
+Parsing more files does not make pcc more capable. Each language is here for
+what it demands of the shared compiler and runtime, so its next step builds one
+such ability. The order follows the [work order](status.md#work-order), and
+Python comes first.
+
+| Language | Abilities it demands | Next step |
 | --- | --- | --- |
-| Scheme | Proper tail calls, multiple values, first-class continuations, hygienic macros and code generation at run time | Read and expand the small libraries of `projects/ChezScheme-10.4.1/nanopass`. |
-| OCaml | Type inference with modules and functors, algebraic data types, effect handlers | Parse every file of `projects/ocaml-5.5.2/stdlib`. |
-| Prolog | Unification, backtracking, cut, attributed variables | Compile the Rust engine of Scryer Prolog with the Rust frontend, then read `projects/scryer-prolog-0.10.0/src/lib`. |
-| Haskell | Lazy evaluation, type classes, higher-rank types and GHC's extensions | Parse every file of `projects/ghc-9.14.2/libraries/ghc-internal/src`. |
-| TypeScript | Structural types, closures over mutable variables, `async` and generators with JavaScript values | Parse the TypeScript runtime sources of pcc-node. |
+| Scheme | Proper tail calls, multiple values, first-class continuations, hygienic macros and code generation at run time | A tail call that every self backend guarantees. Today only some calls qualify, as an optimization. |
+| OCaml | Type inference with modules and functors, algebraic data types, effect handlers | Infer the types of `stdlib/list.mli` and `list.ml`, then compile their pattern matches. |
+| Prolog | Unification, backtracking, cut, attributed variables | Compile Scryer's Rust engine with the Rust frontend. It then reads `src/lib` itself. |
+| Haskell | Lazy evaluation, type classes, higher-rank types and GHC's extensions | A thunk of the shared managed runtime that is evaluated once and then replaced by its value. |
+| TypeScript | Structural types, closures over mutable variables, `async` and generators with JavaScript values | Check structural types, then compile a closure that shares a variable with its function. |
 
 ### Rust
 
