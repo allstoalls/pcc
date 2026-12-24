@@ -97,11 +97,15 @@ ability. Python comes first in the [work order](status.md#work-order).
 
 These steps serve all five:
 
-1. Run the layer on the managed runtime with its collector, first on Linux x86-64
-   and then on macOS. The tests use an observer in its place.
+1. Give the managed runtime its side of [counted objects](../pcc/ir/objects.py):
+   allocation, freeing, and the descriptor that the collector reads. Run the layer
+   on it, first on Linux x86-64 and then on macOS. The tests use an observer in its
+   place.
 2. Measure the time of Stage1 and Stage2 with and without these frontends. Then
    give `pcc FILE` a route for each language.
-3. Make allocation cheap: a field of one word, and handles that need no cell.
+3. Write a new object over one of the same size that ends just before it. Then
+   measure on real Python programs whether pcc's Python gains from this and from
+   keeping dead objects by size.
 4. Large integers as a part of the layer. Scheme, Prolog and Haskell need them.
 
 | Language | Abilities it demands | Next step |

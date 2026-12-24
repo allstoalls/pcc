@@ -11,8 +11,8 @@ An owned handle is dropped exactly once. So the collector finds every reference
 of a frame without a stack map, and memory that a language frees by its own
 rules is never scanned.
 
-Java and the functional languages use this layer. It emits only what a
-module calls.
+Java uses these handles. The functional languages count references themselves
+(`objects.py`) and share the helpers below. Only what a module calls is emitted.
 """
 from pcc.ir.compat import ir
 
@@ -76,6 +76,13 @@ class ManagedRuntime:
         builder.position_at_end(failed)
         self.fatal(builder, reason)
         builder.position_at_end(ready)
+
+    def when(self, function, builder, condition):
+        """Continue in a block that runs only on `condition`; give the other one."""
+        inside, outside = function.append_basic_block("when"), function.append_basic_block("otherwise")
+        builder.cbranch(condition, inside, outside)
+        builder.position_at_end(inside)
+        return outside
 
     def owning_call(self, name, runtime, parameters):
         """A helper returning the handle that a runtime call stores."""

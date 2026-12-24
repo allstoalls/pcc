@@ -53,10 +53,10 @@ nests the operators. The grammar is that of GHC 9.14.
   ships, without changes.
 
 `tests/haskell/test_execution.py` compares programs with what `ghc` 9.10 prints.
-Of GHC's 61 `nofib` programs under `imaginary` and `spectral`, 51 print the same as
-with `ghc` on small inputs. Eight are too slow: they take `ghc` without
-optimization 0.4 to 4 seconds and pcc more than 8. Of the other two, one needs the
-package `random` and one has no `main`.
+Of GHC's 61 `nofib` programs under `imaginary` and `spectral`, 58 print the same as
+with `ghc` on small inputs. `primetest` is too slow: it computes with numbers of a
+hundred digits, and the library keeps an `Integer` of that size as a list. Of the
+other two, one needs the package `random` and one has no `main`.
 
 ## What does not compile
 

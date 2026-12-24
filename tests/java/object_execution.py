@@ -119,10 +119,11 @@ class Outcome:
 
     def __init__(self, process):
         self.status, self.output = process.returncode, process.stdout.decode("utf-8")
-        self.errors, self.growth = process.stderr.decode("utf-8"), None
-        counts = re.search(r"observed allocations \d+ growth (-?\d+) (-?\d+)\n\Z", self.errors)
+        self.errors, self.growth, self.allocations = process.stderr.decode("utf-8"), None, None
+        counts = re.search(r"observed allocations (\d+) growth (-?\d+) (-?\d+)\n\Z", self.errors)
         if counts:
-            self.errors, self.growth = self.errors[:counts.start()], (int(counts[1]), int(counts[2]))
+            self.errors, self.growth = self.errors[:counts.start()], (int(counts[2]), int(counts[3]))
+            self.allocations = int(counts[1])
 
 
 def compile_and_link(sources, entry_class, directory, assertions=False):

@@ -1,8 +1,8 @@
 """Native execution of a program from the functional middle layer.
 
 The observer, startup and linking are those of the Java object domain. The
-observer counts every handle and object, so a program that leaks, drops twice
-or uses a dropped value fails even when its output is right.
+observer counts every object, so a program that leaks, drops twice or uses a
+dropped value fails even when its output is right.
 """
 import os
 from pathlib import Path
@@ -17,9 +17,19 @@ from tests.java.object_execution import (
 )
 
 
+NO_MATHEMATICS = None if HOST == DARWIN else UNAVAILABLE or "the static test link has no mathematical library"
+
+
+def programs(directory, suffix, *mathematical):
+    """The names of a directory's programs, as parameters of a test."""
+    gate = pytest.mark.pcc_gate(unavailable=NO_MATHEMATICS)
+    return [pytest.param(path.stem, marks=gate) if path.stem in mathematical else path.stem
+            for path in sorted(directory.glob("*" + suffix))]
+
+
 def link(module, entry="run"):
-    if HOST != DARWIN and any(item.name in LIBRARY for item in module.functions if item.is_declaration):
-        pytest.skip("the static test link has no mathematical library")
+    used = sorted(item.name for item in module.functions if item.is_declaration and item.name in LIBRARY)
+    assert not (used and NO_MATHEMATICS), (NO_MATHEMATICS, used)
     program = emit_owned_object(str(module), HOST)
     if HOST == DARWIN:
         from pcc.backend import macho_exec, macho_obj
@@ -36,11 +46,17 @@ def link(module, entry="run"):
 def execute(module, directory, rounds=1, timeout=20, text=""):
     """Run `rounds` times in one process, in `directory`, with `text` as standard input.
 
-    Outcome.growth is what the last round kept.
+    The program first runs without dead objects of its own, so the observer sees
+    the end of every object. Then it may keep three of each size, and must behave
+    alike. Outcome.growth is what the last round kept.
     """
     path = Path(directory) / "program"
     path.unlink(missing_ok=True)  # macOS kills a program whose signed file was rewritten in place.
     path.write_bytes(link(module))
     os.chmod(path, 0o755)
-    return Outcome(subprocess.run([str(path), "0", str(rounds)], input=text.encode(), capture_output=True,
-                                  timeout=timeout, cwd=directory))
+    alone, keeping = (Outcome(subprocess.run(
+        [str(path), "0", str(rounds), kept], input=text.encode(), capture_output=True, timeout=timeout, cwd=directory))
+        for kept in "03")
+    for name in ("status", "output", "errors", "growth"):
+        assert getattr(keeping, name) == getattr(alone, name), "kept dead objects change the " + name
+    return alone

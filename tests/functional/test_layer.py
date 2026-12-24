@@ -8,7 +8,7 @@ from pcc.ir.functional import (
 
 from .execution import HOST, UNAVAILABLE, execute
 
-pytestmark = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+pytestmark = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 V, I, L = Var, Int, Lambda
 
 
@@ -48,7 +48,7 @@ def test_a_loop_neither_allocates_nor_grows_the_stack(tmp_path):
         Call(V("loop"), (p("subtract", V("i"), I(1)), p("add", V("sum"), V("i"))))))),),
         Call(V("loop"), (I(1000000), I(0))))
     module = compile_program(Program(((None, show(loop)),)), HOST)
-    assert "pcc_rt_managed_ref_store" not in str(module)
+    assert "pcc_rt_object_alloc" not in str(module)
     outcome = execute(module, tmp_path)
     assert outcome.output == "500000500000\n" and outcome.growth == (0, 0)
 
@@ -200,11 +200,46 @@ def test_a_loop_over_wide_integers_allocates_only_for_large_ones(tmp_path):
 
 
 def test_texts_arrays_and_mutation(tmp_path):
-    body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), Text(b"abc")), Let(
-        "_", p("copy_text", p("field_at", V("a"), I(1)), I(1), Text(b"QR"), I(0), I(2)), Let(
-            "_", p("write", p("field_at", V("a"), I(1))), show(p("add", p("length", V("a")),
-                                                               p("text_byte", p("field_at", V("a"), I(1)), I(2))))))))
+    text = lambda: p("field_at", V("a"), I(1))
+    body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), p("new_text", I(3))), Let(
+        "_", p("set_text_byte", text(), I(0), I(97)), Let("_", p("copy_text", text(), I(1), Text(b"QR"), I(0), I(2)), Let(
+            "_", p("write", text()), show(p("add", p("length", V("a")), p("text_byte", text(), I(2)))))))))
     check(tmp_path, "aQR85\n", (None, body))
+
+
+def test_constants_are_static_data(tmp_path):
+    body = Let("t", Text(b"hello"), Let("f", Float(2.5), Let("g", Global("same"), Let(
+        "_", p("write", V("t")), show(p("identical", Call(V("g"), (V("f"),)), V("f")))))))
+    outcome = run(tmp_path, ("same", L(("x",), V("x"))), (None, body))
+    assert (outcome.status, outcome.output, outcome.allocations) == (0, "hello1\n" * 2, 0)
+
+
+def test_deep_data_ends_without_a_stack(tmp_path):
+    check(tmp_path, "1\n", UPTO, (None, Let("l", Call(Global("upto"), (I(300000),)), show(Field(V("l"), 0)))))
+
+
+@pytest.mark.parametrize("taken", [(), (0,), (3,), (1, 3), (0, 1), (0, 1, 2, 3)])
+@pytest.mark.parametrize("shared", [False, True])
+def test_taking_an_object_apart(tmp_path, taken, shared):
+    """The last owner moves the fields that it needs and drops the others."""
+    made = Make(5, tuple(Make(1, (I(10 ** index),)) for index in range(4)))
+    result = I(0)
+    for index in taken:
+        result = p("add", result, Field(V(f"part{index}"), 0))
+    for index in reversed(range(4)):
+        result = Let(f"part{index}", Field(V("o"), index), result)
+    total = sum(10 ** index for index in taken)
+    body = ("apart", L(("o",), result))
+    first = Call(Global("apart"), (V("x"),))
+    count = p("field_count", V("x"))
+    program = Let("x", Call(Global("make"), ()), show(p("add", first, count) if shared else first))
+    check(tmp_path, f"{total + 4 * shared}\n", ("make", L((), made)), body, (None, program))
+
+
+def test_an_array_with_owned_fields_is_taken_apart(tmp_path):
+    body = Let("a", p("new_array", I(3), Make(1, (I(7),))), Let("first", Field(V("a"), 0), Let(
+        "last", Field(V("a"), 2), show(p("add", Field(V("first"), 0), Field(V("last"), 0))))))
+    check(tmp_path, "14\n", (None, body))
 
 
 def test_stop_ends_the_process_at_once(tmp_path):
