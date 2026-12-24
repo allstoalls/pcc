@@ -87,16 +87,21 @@ class _AssertRaisesContext:
         self.expected_regex = expected_regex
         self.message = message
         self.exception = None
+        self.obj_name = None
+
+    def calls(self, callable_obj):
+        """Name the callable in the message, as CPython's handle() does."""
+        self.obj_name = getattr(callable_obj, "__name__", None) or str(callable_obj)
+        return self
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is None:
-            self.test_case._fail(
-                "exception " + str(self.expected) + " not raised",
-                self.message,
-            )
+            name = getattr(self.expected, "__name__", None) or str(self.expected)
+            by = " by " + self.obj_name if self.obj_name else ""
+            self.test_case._fail(name + " not raised" + by, self.message)
         if not isinstance(exc_value, self.expected):
             return False
         if self.expected_regex is not None:
@@ -405,7 +410,7 @@ class TestCase:
                 expected_exception, self, message=message
             )
         context = _AssertRaisesContext(expected_exception, self)
-        with context:
+        with context.calls(callable_obj):
             callable_obj(*args, **kwargs)
         return None
 
@@ -434,7 +439,7 @@ class TestCase:
                 message,
             )
         context = _AssertRaisesContext(expected_exception, self, expected_regex)
-        with context:
+        with context.calls(callable_obj):
             callable_obj(*args, **kwargs)
         return None
 

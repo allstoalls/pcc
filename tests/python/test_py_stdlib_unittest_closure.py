@@ -83,6 +83,32 @@ def test_assert_raises_callable_context_and_regex_match_cpython():
         assert str(regex_context.exception) == "bad-9"
 
 
+def test_assert_raises_messages_match_cpython():
+    def unraised(module, *arguments):
+        with pytest.raises(AssertionError) as raised:
+            module.TestCase().assertRaises(*arguments)
+        return str(raised.value)
+
+    def unraised_context(module, **options):
+        with pytest.raises(AssertionError) as raised:
+            with module.TestCase().assertRaises(KeyError, **options):
+                pass
+        return str(raised.value)
+
+    class Callable:
+        def __call__(self, value):
+            return value
+
+        def __str__(self):
+            return "a callable object"
+
+    for arguments in ((ValueError, int, 3), (ValueError, abs, 3), ((KeyError, ValueError), int, 3),
+                      (ValueError, Callable(), 3)):
+        assert unraised(port_unittest, *arguments) == unraised(host_unittest, *arguments)
+    assert unraised_context(port_unittest) == unraised_context(host_unittest) == "KeyError not raised"
+    assert unraised_context(port_unittest, msg="why") == unraised_context(host_unittest, msg="why")
+
+
 def test_skip_decorators_and_unowned_runner_features_fail_closed():
     def value():
         return "kept"
@@ -378,6 +404,10 @@ case.assertRegex("meson-42", r"meson-\\d+")
 with case.assertRaises(ValueError) as raised:
     raise ValueError("owned-error")
 print("assertions", str(raised.exception))
+try:
+    case.assertRaises(ValueError, int, 3)
+except AssertionError as error:
+    print("unraised", error)
 
 @unittest.skipIf(False, "not skipped")
 def kept():
