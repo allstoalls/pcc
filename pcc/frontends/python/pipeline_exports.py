@@ -496,6 +496,69 @@ def class_declares_interface(stmt) -> bool:
     return False
 
 
+def joins_classes_at_run_time(source: str) -> bool:
+    """Whether the text has a call ``type(name, (A, B, ...), namespace)``.
+
+    Such a class takes the fields of several bases, which only the call knows.
+    A field that each base's methods read at a fixed slot could then belong to
+    two bases, so the classes of the module keep their attributes in the
+    instance dictionary (class_is_joined_at_run_time). The text decides: a
+    comment that looks like the call only costs that choice.
+    """
+    at = source.find("type(")
+    while at >= 0:
+        before = source[at - 1] if at > 0 else " "
+        if not (before.isalnum() or before == "_" or before == "."):
+            position = at + 5
+            depth = 0
+            commas = 0
+            tuple_items = 0
+            opened = False
+            while position < len(source):
+                char = source[position]
+                if char in "([{":
+                    if depth == 0 and commas == 1 and char == "(" and not opened:
+                        opened = True
+                        tuple_items = 1
+                    depth += 1
+                elif char in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                    if depth == 0 and opened and commas == 1 and tuple_items >= 2:
+                        return True
+                elif char == ",":
+                    if depth == 0:
+                        commas += 1
+                        if commas == 2:
+                            break
+                    elif depth == 1 and opened and commas == 1:
+                        rest = position + 1
+                        while rest < len(source) and source[rest] in " \t\r\n":
+                            rest += 1
+                        if rest < len(source) and source[rest] != ")":
+                            tuple_items += 1
+                position += 1
+        at = source.find("type(", at + 5)
+    return False
+
+
+def class_is_joined_at_run_time(stmt) -> bool:
+    """Whether a class of such a module keeps its attributes in the instance
+    dictionary. ``__slots__``, decorators and class keywords decide the layout
+    of a class themselves."""
+    from pcc.frontends.python.py_ast import Assign as _Assign, Name as _Name
+
+    if _py_ast_field_value(stmt, "keywords", ()) or _py_ast_field_value(stmt, "decorators", ()):
+        return False
+    for member in _py_ast_field_value(stmt, "body", ()):
+        if _closed_world_is_node(member, _Assign):
+            for target in _py_ast_field_value(member, "targets", ()):
+                if _closed_world_is_node(target, _Name) and _py_ast_field_value(target, "ident", "") == "__slots__":
+                    return False
+    return True
+
+
 def runtime_base_flags(bases, value_names, class_names) -> tuple:
     """Per class base: True when only the class statement's execution knows it.
 

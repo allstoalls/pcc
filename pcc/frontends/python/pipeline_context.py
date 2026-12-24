@@ -43,6 +43,8 @@ from pcc.frontends.python.pipeline_exports import (
     module_value_binding_names,
     protocol_class_names,
     runtime_base_flags,
+    class_is_joined_at_run_time,
+    joins_classes_at_run_time,
 )
 from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
@@ -297,6 +299,7 @@ def build_closed_world_context(
         import_origins = module_import_origins(ast_body)
         rebound_names = module_value_names | top_level_class_names
         module_protocol_names = protocol_class_names(ast_mod)
+        run_time_joins = not raw_pointer_source and joins_classes_at_run_time(source)
 
         def decorator_root_name(expr):
             if _closed_world_is_node(expr, _Call):
@@ -1274,7 +1277,9 @@ def build_closed_world_context(
                 base_export = exports.get(_py_ast_field_value(base, "ident", ""))
                 if isinstance(base_export, dict) and base_export.get("runtime_layout", False):
                     runtime_layout = True
-            if runtime_layout:
+            joined = run_time_joins and class_is_joined_at_run_time(stmt)
+            if runtime_layout or joined:
+                runtime_layout = True
                 dynamic_field_layout = True
                 asks_metaclass = True
             is_protocol = stmt_name in module_protocol_names
@@ -1290,6 +1295,7 @@ def build_closed_world_context(
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,
                 "runtime_layout": runtime_layout,
+                "joined_at_run_time": joined,
                 "asks_metaclass": asks_metaclass or is_protocol,
                 # typing.Protocol's metaclass, which the classes below share.
                 "protocol_metaclass": is_protocol,

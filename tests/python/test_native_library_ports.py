@@ -202,7 +202,7 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
-              "enum_module", "enum_conversions", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
+              "enum_module", "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
               "opcode_module", "string_module", "sys_tools", "template_strings", "types_module",
               "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")

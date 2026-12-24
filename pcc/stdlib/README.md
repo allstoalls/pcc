@@ -75,7 +75,7 @@ that bring them back.
 | `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
 | `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
 | `string`, `string.templatelib`, `_string`, `_templatelib` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_string`; `_templatelib` holds the `Template` and `Interpolation` that a t-string makes. Source text given to `exec` cannot hold a t-string yet |
-| `email` | CPython's files | see `unchanged_modules.README.md`. `EmailMessage` and the header classes of `email.policy.default` raise TypeError: they are made while the program runs, over two classes with fields |
+| `email` | CPython's files | see `unchanged_modules.README.md` |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |

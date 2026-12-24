@@ -3442,10 +3442,16 @@ class ClassLowering:
                     # own class statement has run; so is this one's.
                     runtime_bases = tuple(False for _ in cd.bases)
                     break
+        # ``type(name, (A, B), {})`` may lay this class out after another one
+        # (pipeline_exports.joins_classes_at_run_time).
+        own_facts = self.parent._own_class_descendant_facts.get(cd.name)
+        joined = own_facts is not None and bool(own_facts.get("joined_at_run_time", False))
+        if joined and not runtime_bases:
+            runtime_bases = tuple(False for _ in cd.bases)
         # Seed field_names with the parents' declared fields.
         # Use an order-preserving set-like approach via dict.fromkeys.
         fields_ordered = {}
-        for base_expr in (() if runtime_bases else cd.bases):
+        for base_expr in (() if runtime_bases or joined else cd.bases):
             if not _is_ast_node(base_expr, Name) or base_expr.ident == "object":
                 continue
             parent_info = self.classes.get(base_expr.ident)
@@ -3467,7 +3473,7 @@ class ClassLowering:
         info = ClassInfo(name=cd.name, global_var=gv, bases_ast=cd.bases)
         info.class_cell_var = cell_gv
         info.runtime_bases = runtime_bases
-        info.dynamic_layout = bool(runtime_bases)
+        info.dynamic_layout = joined or bool(runtime_bases)
         info.runtime_decorators = tuple(runtime_decorators)
         for statement in cd.body:
             if _is_ast_node(statement, Assign):
@@ -3494,7 +3500,7 @@ class ClassLowering:
                 from pcc.frontends.python.pipeline_exports import class_reassignment_fields
 
                 self._reassignment_fields = class_reassignment_fields(self.parent.ast_module.body)
-        if not runtime_bases:
+        if not runtime_bases and not joined:
             for shared_name in self._reassignment_fields.get(cd.name, ()):
                 fields_ordered[shared_name] = True
         info.field_names = list(fields_ordered.keys())
