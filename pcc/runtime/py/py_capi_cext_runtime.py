@@ -41,6 +41,7 @@ Owned surface (stable C ABI names):
   pcc_capi_cext_object_str,
   pcc_capi_cext_richcompare_bool, pcc_capi_cext_richcompare_object,
   pcc_capi_cext_unary_number, pcc_capi_cext_binary_number,
+  pcc_capi_cext_number_operands,
   pcc_capi_cext_inplace_number, pcc_capi_cext_ternary_power,
   pcc_capi_type_object_is_callable
 """
@@ -984,6 +985,14 @@ def _sequence_operands(left, right, op: int) -> c_ptr:
     if not ptr_is_null(repeat):
         return _repeated(repeat, right, left)
     return _declined()
+
+
+@c_abi_typed_export("pcc_capi_cext_number_operands", "ptr", ("ptr", "ptr", "i64"))
+def pcc_capi_cext_number_operands(left, right, op: int) -> c_ptr:
+    """The number slots' answer alone to ``left <op> right``, op in the order
+    above: a new reference, NotImplemented when each declined, or NULL with an
+    exception."""
+    return _number_operands(left, right, op)
 
 
 @c_abi_typed_export("pcc_capi_cext_binary_number", "ptr", ("ptr", "ptr", "i64"))

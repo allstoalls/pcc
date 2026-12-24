@@ -3759,6 +3759,7 @@ def test_c_api_cext_dispatch_is_owned_by_pcc_python(
         "pcc_capi_cext_richcompare_object",
         "pcc_capi_cext_unary_number",
         "pcc_capi_cext_binary_number",
+        "pcc_capi_cext_number_operands",
         "pcc_capi_cext_inplace_number",
         "pcc_capi_cext_ternary_power",
         "pcc_capi_type_object_is_callable",
