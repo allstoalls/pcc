@@ -179,7 +179,7 @@ class AttrLoadLoweringMixin:
         if name in calls:
             return ("runtime", calls[name], ())
         if name == "version":
-            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host)")
+            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]")
         if name == "byteorder":
             return ("str", "little")
         if name in ("maxunicode", "maxsize"):
@@ -1340,7 +1340,7 @@ class AttrLoadLoweringMixin:
                     return self._emit_sys_version_info_tuple()
                 if builtin_module == "sys" and expr.name == "version":
                     return self._emit_str_literal(
-                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
                     )
                 if builtin_module == "gc" and expr.name == "callbacks":
                     callbacks = self.builder.call(

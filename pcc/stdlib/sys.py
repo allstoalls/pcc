@@ -119,7 +119,7 @@ del _class, _name
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
 version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
-version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
 # A program has no interpreter options; these are the defaults.
 flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((
@@ -477,4 +477,7 @@ def __getattr__(name):
             return getattr(_sys_tools, name)
     except ImportError:
         pass
+    if name == "getwindowsversion" and platform == "win32":
+        import _sys_windows
+        return _sys_windows.getwindowsversion
     raise AttributeError("module 'sys' has no attribute " + repr(name))
