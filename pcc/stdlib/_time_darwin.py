@@ -33,4 +33,4 @@ def _monotonic_clock():
     """What time.monotonic() reads, and its resolution."""
     ratio = stack_alloc(8)
     _c_timebase(ratio)
-    return "mach_absolute_time()", load_i32(ratio, 0) / load_i32(ratio, 4) * 1e-9
+    return "mach_absolute_time()", load_i32(ratio, 0) / load_i32(ratio, 4) / 1e9

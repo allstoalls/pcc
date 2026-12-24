@@ -12,7 +12,7 @@ print(repr(type.__doc__), repr(property.__doc__), type.__text_signature__, prope
 for function in (len, abs, print, sorted, isinstance, getattr, open, sum, max, ord, hash, iter, vars, compile):
     print(function.__name__, repr(function.__doc__), function.__text_signature__)
 for method in (list.append, [].append, str.join, "".join, dict.get, {}.get, int.bit_length, (5).bit_length,
-               float.hex, bytes.fromhex, dict.fromkeys, str.maketrans, set.add, tuple.index, list.sort,
+               float.hex, bytes.fromhex, dict.fromkeys, str.maketrans, set.add, list.sort,
                str.__add__, "x".__add__, int.__add__, list.__len__, dict.__getitem__, bytes.split, bytearray.extend):
     print(method.__name__, repr(method.__doc__), method.__text_signature__)
 

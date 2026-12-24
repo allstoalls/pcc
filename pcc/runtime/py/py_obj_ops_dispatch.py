@@ -6148,6 +6148,7 @@ def _module_function_text(o, name, part: int):
     a function of another module, which brings its own docstring."""
     module = py_obj_getattr_maybe(o, cstr("__module__"))
     if ptr_is_null(module) != 0:
+        py_clear_exception()
         return null()
     own: int = 1
     if is_tagged_int(module) == 0 and _type_of(module) == PY_TYPE_STR:
@@ -6199,6 +6200,9 @@ def _native_function_attribute(o, tag: int, name):
         py_decref(function)
     else:
         receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
+        owner = py_native_member_owner(o)
+        if part != 0 and ptr_is_null(owner) == 0 and ptr_is_null(text) == 0:
+            return _builtin_text(owner, text, part)  # str.maketrans
         if ptr_is_null(receiver) != 0:
             if part != 0 and ptr_is_null(text) == 0:
                 return _module_function_text(o, text, part)
@@ -6459,6 +6463,11 @@ def _py_obj_getattr_impl(o, name, fallback):
             return result
 
     if tag == PY_TYPE_TUPLE:
+        if _cstr_is_dunder_doc(name) != 0:
+            owner = py_type_builtin(o)
+            result = py_class_getattr(owner, name)
+            py_decref(owner)
+            return result
         result = py_tuple_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
