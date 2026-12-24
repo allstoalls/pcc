@@ -89,17 +89,15 @@ async def threads():
     except LookupError as error:
         print("LookupError", error)
     # The loop serves other tasks while a thread works.
-    ticks = []
+    ticked = threading.Event()
 
     async def ticking():
-        while True:
-            ticks.append(1)
+        for _ in range(6):
             await asyncio.sleep(0.001)
+        ticked.set()
 
     ticker = asyncio.create_task(ticking())
-    await asyncio.to_thread(time.sleep, 0.05)
-    ticker.cancel()
-    print(len(ticks) > 5)
+    print(await asyncio.to_thread(ticked.wait, 30), ticker.done())
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         results = await asyncio.gather(*[loop.run_in_executor(pool, pow, 2, n) for n in range(5)])
         print(results)
@@ -272,8 +270,10 @@ async def generators():
     async for number in numbers():
         if number == 2:
             break
-    # The loop closes the abandoned generator in a task of its own.
-    await asyncio.sleep(0.001)
+    # The loop closes the abandoned generator in a task of its own, which
+    # takes three turns of the loop.
+    for _ in range(3):
+        await asyncio.sleep(0)
     print("after")
     kept = numbers()
     print(await anext(kept), await anext(kept))

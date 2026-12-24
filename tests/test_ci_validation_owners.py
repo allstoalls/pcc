@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CPP_DARWIN_FEATURES = {
     "aggregate_and_string_arrays": 6, "alias_templates": 2, "array_references": 4, "assignment_functions": 4,
     "assignment_lvalues": 5, "assignment_operands": 3, "assignment_order": 6, "atomic_header": 3,
-    "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
+    "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
     "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
     "class_parameters": 5, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
@@ -396,9 +396,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 696 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 749 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 227
+    assert len(grouped_native) == 698 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 751 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 229
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

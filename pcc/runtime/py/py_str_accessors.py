@@ -3942,38 +3942,16 @@ def py_str_maketrans3(x, y, z):
 
 @c_abi_export("py_str_maketrans_member")
 def py_str_maketrans_member(args):
-    """The function str.maketrans, bound to its positional arguments."""
-    given = _member_arg(args, 0)
-    count: int = py_tuple_len(given)
-    if count == 0:
-        py_raise_owned(py_exc_new(3, cstr("maketrans expected at least 1 argument, got 0")))
-        return null()
-    if count > 3:
-        message = stack_alloc(72)
-        prefix = cstr("maketrans expected at most 3 arguments, got ")
-        length: int = strlen(prefix)
-        memcpy(message, prefix, length)
-        digits: int = 1
-        rest: int = count
-        while rest >= 10:
-            rest = rest // 10
-            digits = digits + 1
-        store_i8(message, length + digits, 0)
-        rest = count
-        while digits > 0:
-            digits = digits - 1
-            store_i8(message, length + digits, 48 + rest % 10)
-            rest = rest // 10
-        py_raise_owned(py_exc_new(3, message))
-        return null()
-    x = _member_arg(given, 0)
-    y = null()
-    z = null()
-    if count > 1:
-        y = _member_arg(given, 1)
-    if count > 2:
-        z = _member_arg(given, 2)
-    return _str_maketrans(count, x, y, z)
+    """str.maketrans for its bound argument tuple (py_str_member_signature)."""
+    absent = global_load_ptr("py_NotImplemented")
+    y = _member_arg(args, 1)
+    z = _member_arg(args, 2)
+    nargs: int = 3
+    if ptr_eq(y, absent) != 0:
+        nargs = 1
+    elif ptr_eq(z, absent) != 0:
+        nargs = 2
+    return _str_maketrans(nargs, _member_arg(args, 0), y, z)
 
 
 @c_abi_export("py_str_removeprefix")
@@ -4698,7 +4676,6 @@ _STR_MEMBER_STR = 62
 _STR_MEMBER_ITER = 63
 _STR_MEMBER_DUNDER_FORMAT = 64
 _STR_MEMBER_GETNEWARGS = 65
-# A staticmethod: it has no receiver.
 _STR_MEMBER_MAKETRANS = 66
 
 # Native binder parameter kinds (py_func signature v1).
@@ -4735,7 +4712,7 @@ def _special_member_name(operation: int):
     table = cstr("__add__\x00__mul__\x00__rmul__\x00__mod__\x00__rmod__\x00"
                  "__eq__\x00__ne__\x00__lt__\x00__le__\x00__gt__\x00__ge__\x00"
                  "__contains__\x00__getitem__\x00__hash__\x00__repr__\x00__str__\x00"
-                 "__iter__\x00__format__\x00__getnewargs__\x00maketrans\x00")
+                 "__iter__\x00__format__\x00__getnewargs__\x00")
     skip: int = operation - _STR_MEMBER_ADD
     at: int = 0
     while skip > 0:
@@ -4815,6 +4792,8 @@ def py_str_loop_next(source, cursor: c_ptr):
 @c_abi_export("py_str_member_name")
 def py_str_member_name(operation: int):
     """The method name of str member ``operation`` (a static C string)."""
+    if operation == _STR_MEMBER_MAKETRANS:
+        return cstr("maketrans")
     if operation >= _STR_MEMBER_ADD:
         return _special_member_name(operation)
     if operation == _STR_MEMBER_UPPER:
@@ -4903,6 +4882,8 @@ def py_str_member_name(operation: int):
 
 
 def _member_formal_count(operation: int) -> int:
+    if operation == _STR_MEMBER_MAKETRANS:
+        return 3
     if operation >= _STR_MEMBER_HASH and operation != _STR_MEMBER_DUNDER_FORMAT:
         return 1
     if operation <= _STR_MEMBER_CASEFOLD or (
@@ -4996,7 +4977,12 @@ def py_str_member_signature(operation: int):
         return null()
     none = global_load_ptr("py_None")
     if operation == _STR_MEMBER_MAKETRANS:
-        if py_member_formal(signature, 0, cstr("args"), _SIG_VAR_POSITIONAL, null()) != 0:
+        # A staticmethod. NotImplemented stands for an absent argument.
+        absent = global_load_ptr("py_NotImplemented")
+        failed: int = py_member_formal(signature, 0, cstr("x"), _SIG_POSITIONAL_ONLY, null())
+        failed = failed | py_member_formal(signature, 1, cstr("y"), _SIG_POSITIONAL_ONLY, absent)
+        failed = failed | py_member_formal(signature, 2, cstr("z"), _SIG_POSITIONAL_ONLY, absent)
+        if failed != 0:
             py_decref(signature)
             return null()
         return signature

@@ -3,24 +3,13 @@ from ..inference import Rigid, replace
 from ..source_tree import Node, SourceError
 from .core import (
     Apply, Bang, Binder, Bindings, Build, Choice, Deconstruct, Equals, Failure, Literal, Match, Number, Variable, View,
-    Wildcard, bound_names,
+    Wildcard,
 )
-from .names import ConstructorName, Value
+from .names import ConstructorName, PatternName, Value
 from .types import (
-    CHAR, STRING, Polymorphic, functions, instantiated, is_quantified, list_of, tuple_of, unsupported,
+    CHAR, STRING, UNIT, Polymorphic, applied, constant, function, functions, instantiated, is_quantified, is_state,
+    list_of, tuple_of, unboxed_of, unsupported,
 )
-
-
-def rename(pattern, names):
-    """The pattern with other names for its variables."""
-    if isinstance(pattern, Binder):
-        return Binder(names.get(pattern.name, pattern.name), rename(pattern.pattern, names))
-    if isinstance(pattern, Deconstruct):
-        return Deconstruct(pattern.constructor, pattern.dictionaries,
-                           tuple(rename(field, names) for field in pattern.fields))
-    if isinstance(pattern, Bang):
-        return Bang(rename(pattern.pattern, names))
-    return pattern
 
 
 class Patterns:
@@ -40,7 +29,7 @@ class Patterns:
     def bind(self, name, type_, scope, node):
         if name in scope.values:
             raise SourceError(node.position, f"{name} is bound twice")
-        unique = self.fresh(name)
+        unique = self.fresh("world" if is_state(type_) else name)
         scope.values[name] = Value(unique, Polymorphic((), (), type_), local=True)
         return unique
 
@@ -61,20 +50,24 @@ class Patterns:
         return Bang(self.pattern(node.children[0], type_, scope, later))
 
     def pattern_lazy(self, node, type_, scope, later):
-        place = len(later)
-        pattern = self.pattern(node.children[0], type_, scope, later)
-        if isinstance(pattern, Wildcard) or isinstance(pattern, Binder) and isinstance(pattern.pattern, Wildcard):
+        known, inner = set(scope.values), []
+        pattern = self.pattern(node.children[0], type_, scope, inner)
+        if not inner and (isinstance(pattern, Wildcard) or
+                          isinstance(pattern, Binder) and isinstance(pattern.pattern, Wildcard)):
             return pattern
-        subject = self.fresh("lazy")
-        # Lazy patterns further inside take their values from this one.
-        later[place:place] = self.projections(pattern, Variable(subject), node)
+        subject, visible = self.fresh("lazy"), []
+        for name, value in scope.values.items():
+            if name not in known:
+                visible.append((self.fresh(name), value.name))
+                scope.values[name] = Value(visible[-1][0], value.scheme, local=True)
+        later.extend(self.projections(pattern, inner, Variable(subject), visible, node))
         return Binder(subject)
 
     def pattern_typed(self, node, type_, scope, later):
         inner, written = node.children
         for name in self.types.names(written, scope.variables):
             scope.variables = {**scope.variables, name: self.inference.fresh()}
-        self.unify(self.types.read(written, scope, scope.variables), type_, node)
+        self.unify(self.written_type(written, scope), type_, node)
         return self.pattern(inner, type_, scope, later)
 
     def pattern_view(self, node, type_, scope, later):
@@ -93,8 +86,31 @@ class Patterns:
         return Deconstruct(self.tuple_constructor(len(types)), (), tuple(
             self.pattern(item, item_type, scope, later) for item, item_type in zip(node.children, types)))
 
+    def pattern_unboxed_tuple(self, node, type_, scope, later):
+        if len(node.children) == 1:
+            return self.pattern_paren(node, type_, scope, later)
+        types = tuple(self.inference.fresh() for _ in node.children)
+        self.unify(unboxed_of(types), type_, node)
+        return Deconstruct(self.unboxed_constructor(len(types)), (), tuple(
+            self.pattern(item, item_type, scope, later) for item, item_type in zip(node.children, types)), types)
+
+    def pattern_primitive(self, node, type_, scope, later):
+        kind, value = node.value
+        if kind == "Char#":
+            return self.pattern_char(Node("char", node.position, value), type_, scope, later)
+        self.do_primitive(node, type_, scope)
+        return self.pattern_integer(
+            Node("integer" if isinstance(value, int) else "fraction", node.position, value), type_, scope, later)
+
     def pattern_list(self, node, type_, scope, later):
         item_type = self.inference.fresh()
+        if "OverloadedLists" in self.extensions:
+            convert = self.reference(self.from_module("GHC.IsList", "toList", node), function(type_, list_of(item_type)), node)
+            subject, place = self.fresh("viewed"), len(later)
+            later.append(None)
+            items = self.listed([self.pattern(item, item_type, scope, later) for item in node.children])
+            later[place] = View(Apply(convert, (Variable(subject),)), items)
+            return Binder(subject)
         self.unify(list_of(item_type), type_, node)
         return self.listed([self.pattern(item, item_type, scope, later) for item in node.children])
 
@@ -106,6 +122,8 @@ class Patterns:
         return result
 
     def pattern_con(self, node, type_, scope, later):
+        if node.value == "[]" and "OverloadedLists" in self.extensions:
+            return self.pattern_list(Node("list", node.position), type_, scope, later)
         return self.deconstruct(node, node, [], type_, scope, later)
 
     def pattern_apply(self, node, type_, scope, later):
@@ -120,10 +138,15 @@ class Patterns:
 
     def opened(self, head, type_, scope):
         """(constructor, names of its dictionaries, types of its fields)."""
-        found = scope.value(head.value, head)
+        found = self.lookup(head.value, head, scope)
+        if isinstance(found, PatternName):
+            raise unsupported(head, "a pattern synonym with fields", "pattern-synonym-fields")
         if not isinstance(found, ConstructorName):
             raise SourceError(head.position, f"{head.value} is not a constructor")
-        info = found.info
+        return self.entered(found.info, head, type_)
+
+    def entered(self, info, head, type_):
+        """What `opened` gives for a constructor whose value has this type."""
         count = len(info.data.parameters)
         mapping = {variable: self.inference.fresh() for variable in info.variables[:count]}
         for variable in info.variables[count:]:
@@ -131,17 +154,40 @@ class Patterns:
         self.unify(replace(info.result, mapping), type_, head)
         for left, right in info.equalities:
             self.inference.refine(replace(left, mapping), replace(right, mapping))
+        if info.equalities:
+            self.solver.reveal()
         names = self.solver.assume_context(info.context, mapping)
         return info, names, [replace(item, mapping) for item in info.parameters]
 
     def deconstruct(self, node, head, arguments, type_, scope, later):
         if head.kind not in ("con", "operator"):
             raise SourceError(node.position, "a pattern needs a constructor")
+        found = self.lookup(head.value, head, scope)
+        if isinstance(found, PatternName):
+            return self.matched(found, node, head, arguments, type_, scope, later)
         info, names, types = self.opened(head, type_, scope)
         if len(arguments) != info.arity:
             raise SourceError(node.position, f"the constructor {head.value} has {info.arity} arguments")
         return Deconstruct(info, names, tuple(
             self.pattern(item, item_type, scope, later) for item, item_type in zip(arguments, types)))
+
+    def matched(self, synonym, node, head, arguments, type_, scope, later):
+        """A pattern synonym: `Just` the parts that its function finds."""
+        if len(arguments) != synonym.arity:
+            raise SourceError(node.position, f"the pattern {head.value} has {synonym.arity} arguments")
+        carrier, types = synonym.carrier, [self.inference.fresh() for _ in arguments]
+        parts = self.inference.fresh() if carrier else types[0] if len(types) == 1 else tuple_of(types) if types else UNIT
+        just = self.basis["Just"].info
+        core = self.reference(synonym.matcher, function(type_, applied(constant(just.data.name), parts)), head)
+        subject, place = self.fresh("viewed"), len(later)
+        later.append(None)
+        if carrier:
+            info, names, types = self.entered(carrier.info, head, parts)
+        patterns = tuple(self.pattern(item, part, scope, later) for item, part in zip(arguments, types))
+        inner = Deconstruct(info, names, patterns) if carrier else patterns[0] if len(types) == 1 else \
+            Deconstruct(self.tuple_constructor(len(types)), (), patterns) if types else Wildcard()
+        later[place] = View(Apply(core, (Variable(subject),)), Deconstruct(just, (), (inner,)))
+        return Binder(subject)
 
     def pattern_record(self, node, type_, scope, later):
         head, *fields = node.children
@@ -192,27 +238,25 @@ class Patterns:
 
     # Taking a value apart later ------------------------------------------
 
-    def projections(self, pattern, subject, node):
-        """Bindings for the variables of a pattern that is matched when one is needed."""
-        names = bound_names(pattern)
+    def projections(self, pattern, later, subject, visible, node):
+        """Bindings for the variables of a pattern that is matched when one is needed.
+
+        `visible` pairs the name that others use with the one inside of the pattern.
+        """
         if any(isinstance(item, Deconstruct) and item.dictionaries for item in _inner(pattern)):
             raise SourceError(node.position, "a lazy pattern cannot bind existential types")
-        inner = {name: self.fresh(name.rsplit(".", 1)[0]) for name in names}
         failure = Failure(f"{node.position}: Non-exhaustive patterns")
-        matched = rename(pattern, inner)
-        take = lambda body: Choice(Match((subject,), (((matched,), body),)), failure)
-        if len(names) == 1:
-            return [(names[0], take(Variable(inner[names[0]])))]
-        whole, constructor = self.fresh("parts"), self.tuple_constructor(max(len(names), 2))
-        fields = [Variable(inner[name]) for name in names]
-        if not names:
-            return [(whole, take(Number(0)))]
-        result = [(whole, take(Build(constructor, tuple(fields))))]
-        for index, name in enumerate(names):
-            field = self.fresh(name.rsplit(".", 1)[0])
-            pattern = Deconstruct(constructor, (), tuple(
-                Binder(field) if index == other else Wildcard() for other in range(len(names))))
-            result.append((name, Match((Variable(whole),), (((pattern,), Variable(field)),))))
+        take = lambda body: Choice(Match((subject,), (((pattern,), self.after(later, body)),)), failure)
+        if not visible:
+            return [(self.fresh("parts"), take(Number(0)))]
+        if len(visible) == 1:
+            return [(visible[0][0], take(Variable(visible[0][1])))]
+        whole, constructor = self.fresh("parts"), self.tuple_constructor(len(visible))
+        result = [(whole, take(Build(constructor, tuple(Variable(name) for _, name in visible))))]
+        for index, (name, _) in enumerate(visible):
+            field = self.fresh("part")
+            fields = tuple(Binder(field) if index == other else Wildcard() for other in range(len(visible)))
+            result.append((name, Match((Variable(whole),), (((Deconstruct(constructor, (), fields),), Variable(field)),))))
         return result
 
     @staticmethod

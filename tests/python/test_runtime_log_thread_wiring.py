@@ -507,7 +507,16 @@ def test_raw_sink_keeps_wire_values_and_append_open(format_name):
                                     "value0": -9, "value1": 2, "ptr": "0x12"}]
     else:
         assert model.output.decode() == "[pcc.thread] ts=123 thread=7 event=probe value0=-9 value1=2 ptr=0x12\n"
+    # A traced program makes one write per event, not one per field.
+    assert len(model.write_calls) == 1
     assert model.state["pcc_log_write_lock"] == model.state["pcc_log_emitting"] == 0
+
+
+def test_raw_sink_names_an_event_that_does_not_fit():
+    model = RawLogModel()
+    model.namespace["pcc_diagnostics_runtime_log_event"](b"thread\0", b"x" * 600 + b"\0", 3, 4, None)
+    assert [(row["category"], row["event"], row["value0"], row["value1"]) for row in model.records()] == [
+        ("log", "event_name_too_long", 3, 4)]
 
 
 @pytest.mark.parametrize("path,open_status,opens", [(None, 17, 0), (b"\0", 17, 0), (b"-\0", 17, 0), (b"bad\0", -1, 1)])
@@ -534,7 +543,7 @@ def test_raw_sink_write_failure_is_bounded_and_releases_sink(error):
     model = RawLogModel()
     model.state["pcc_log_write_lock"] = 1
     model.write_results = [error]
-    model.namespace["_write_text"](17, b"hello\0")
+    assert model.namespace["_write_trace_bytes"](17, b"hello", 5) == 0
     assert len(model.write_calls) == 1 and model.output == b""
     model.state["pcc_log_write_lock"] = 0
     model.emit()

@@ -273,15 +273,20 @@ class BuiltinTypeAttrLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
 
     def _emit_setattr_builtin(self, expr: Call, runtime_name: str = "py_obj_setattr") -> ir.Value:
+        if isinstance(expr.args[1], StrLit) and expr.args[1].value.isidentifier():
+            target = Attr(span=expr.span, ty=DynType("dyn"), obj=expr.args[0], name=expr.args[1].value)
+            if self._shared_module_variable(target) is not None:
+                self._emit_attr_store(target, expr.args[2])
+                return self._emit_none_literal()
         if (not self._expr_looks_cpython(expr.args[0])
                 and not self._expr_looks_cpython(expr.args[1])
                 and not self._is_valueclass_payload_type(expr.args[0].ty)
                 and not (isinstance(expr.args[0], Name)
-                         and expr.args[0].ident in getattr(self, "_native_module_aliases", {}))):
+                         and self._native_module_for_name(expr.args[0].ident) is not None)):
             return self._emit_owned_attribute_mutation(expr, runtime_name)
         target = expr.args[0]
         if isinstance(target, Name):
-            module_name = getattr(self, "_native_module_aliases", {}).get(target.ident)
+            module_name = self._native_module_for_name(target.ident)
             if module_name is not None:
                 name_ptr = self._emit_attr_name_ptr_arg(
                     expr.args[1],
@@ -328,7 +333,7 @@ class BuiltinTypeAttrLoweringMixin:
                 and not self._expr_looks_cpython(expr.args[1])
                 and not self._is_valueclass_payload_type(expr.args[0].ty)
                 and not (isinstance(expr.args[0], Name)
-                         and expr.args[0].ident in getattr(self, "_native_module_aliases", {}))):
+                         and self._native_module_for_name(expr.args[0].ident) is not None)):
             return self._emit_owned_attribute_mutation(expr, runtime_name)
         obj = self._emit_as_object(expr.args[0])
         name_ptr = self._emit_attr_name_ptr_arg(

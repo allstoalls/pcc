@@ -371,6 +371,13 @@ def module_value_binding_names(body) -> set:
     return out
 
 
+def function_declared_module_names(body) -> set:
+    """Names that functions and classes declare ``global`` and may rebind."""
+    counts: dict = {}
+    _count_nested_declarations(body, counts, True)
+    return set(counts)
+
+
 def function_bound_module_names(body) -> set:
     """Module names that only a function binds, after a ``global`` statement."""
     counts: dict = {}

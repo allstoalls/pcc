@@ -746,6 +746,8 @@ def _python_method(cls, name):
     for base in cls.__mro__:
         namespace = base.__dict__
         if name in namespace:
+            if base.__module__ == "builtins":
+                return None
             method = namespace[name]
             if isinstance(method, (staticmethod, classmethod)):
                 method = method.__func__

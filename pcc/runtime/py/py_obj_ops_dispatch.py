@@ -82,6 +82,7 @@ from pcc.unsafe import (
     define_global_i32,
     atomic_load_i32,
     atomic_load_i64,
+    atomic_store_i64,
     atomic_cas_i64,
     atomic_rmw_i32,
     call_ptr1,
@@ -587,10 +588,6 @@ define_global_ptr_null("pcc_type_cls_classmethod")
 define_global_ptr_null("pcc_type_cls_property")
 define_global_ptr_null("pcc_type_cls_object")
 define_global_ptr_null("pcc_type_cls_super")
-define_global_ptr_null("pcc_type_cls_textiowrapper")
-define_global_ptr_null("pcc_type_cls_bufferedreader")
-define_global_ptr_null("pcc_type_cls_bufferedwriter")
-define_global_ptr_null("pcc_type_cls_bufferedrandom")
 define_global_ptr_null("pcc_slice_cls")
 
 
@@ -624,10 +621,6 @@ define_global_struct_words(
     "pcc_type_cls_property",
     "pcc_type_cls_object",
     "pcc_type_cls_super",
-    "pcc_type_cls_textiowrapper",
-    "pcc_type_cls_bufferedreader",
-    "pcc_type_cls_bufferedwriter",
-    "pcc_type_cls_bufferedrandom",
     "pcc_slice_cls",
     0,
 )
@@ -2399,12 +2392,14 @@ def _obj_type_name_cstr(o):
     if tag == PY_TYPE_FILE:
         kind: int = py_file_type_kind(o)
         if kind == 1:
-            return cstr("BufferedReader")
+            return cstr("_io.BufferedReader")
         if kind == 2:
-            return cstr("BufferedWriter")
+            return cstr("_io.BufferedWriter")
         if kind == 3:
-            return cstr("BufferedRandom")
-        return cstr("TextIOWrapper")
+            return cstr("_io.BufferedRandom")
+        if kind == 4:
+            return cstr("_io.FileIO")
+        return cstr("_io.TextIOWrapper")
     if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
         return _iter_kind_name(_iter_kind(o))
     if tag == PY_TYPE_FUNC:
@@ -3661,56 +3656,73 @@ def _iter_type_class(o):
     return _return_builtin_type(int_to_ptr(address))
 
 
+# The classes of files by py_file_type_kind: the ``_io`` module's once it has
+# been imported, else plain classes of these names made on first use.
+define_global_null_ptr_array("pcc_file_classes", 5)
+
+
+def _file_class_name(kind: int):
+    if kind == 1:
+        return cstr("BufferedReader")
+    if kind == 2:
+        return cstr("BufferedWriter")
+    if kind == 3:
+        return cstr("BufferedRandom")
+    if kind == 4:
+        return cstr("FileIO")
+    return cstr("TextIOWrapper")
+
+
+def _file_class(kind: int):
+    """BORROW the immortal class of files of a py_file_type_kind."""
+    slot = ptr_add(global_addr("pcc_file_classes"), kind * 8)
+    cls = int_to_ptr(atomic_load_i64(slot, 0, "acquire"))
+    if ptr_is_null(cls) == 0:
+        return cls
+    cls = py_class_new_builtin(_file_class_name(kind), null(), 0, null(), 0)
+    if ptr_is_null(cls) != 0:
+        return null()
+    module = py_str_new(cstr("_io"), 3)
+    if ptr_is_null(module) == 0:
+        py_class_setattr_raw(cls, cstr("__module__"), module)
+        py_decref(module)
+    # Two threads can make two of them; every caller gets the first published.
+    other: int = atomic_cas_i64(slot, 0, 0, ptr_to_int(cls), "acq_rel", "acquire")
+    return cls if other == 0 else int_to_ptr(other)
+
+
 @c_abi_export("py_file_type_class")
 def py_file_type_class(kind: int):
-    """The class of files of a py_file_type_kind: ``type(f)``, and what the io
-    module names BufferedReader, BufferedWriter and BufferedRandom."""
-    cls = null()
-    if kind == 0:
-        cls = global_load_ptr("pcc_type_cls_textiowrapper")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("TextIOWrapper"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_textiowrapper", cls)
-    elif kind == 1:
-        cls = global_load_ptr("pcc_type_cls_bufferedreader")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("BufferedReader"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_bufferedreader", cls)
-    elif kind == 2:
-        cls = global_load_ptr("pcc_type_cls_bufferedwriter")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("BufferedWriter"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_bufferedwriter", cls)
-    else:
-        cls = global_load_ptr("pcc_type_cls_bufferedrandom")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("BufferedRandom"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_bufferedrandom", cls)
-    if ptr_is_null(cls) == 0 and ptr_is_null(_class_own_module(cls)) != 0:
-        module = py_str_new(cstr("_io"), 3)
-        if ptr_is_null(module) == 0:
-            py_class_setattr_raw(cls, cstr("__module__"), module)
-            py_decref(module)
-    return _return_builtin_type(cls)
+    """The class of files of a py_file_type_kind: ``type(f)``."""
+    return _return_builtin_type(_file_class(kind))
 
 
-def _class_own_module(cls):
-    """Borrowed-or-NULL probe: does ``cls`` already carry ``__module__``?"""
-    attrs = py_class_attrs_dict(cls, 0)
-    if ptr_is_null(attrs) != 0:
-        return null()
-    key = py_str_new(cstr("__module__"), 10)
-    if ptr_is_null(key) != 0:
-        return null()
-    value = py_dict_get(attrs, key)
-    py_decref(key)
-    if ptr_is_null(value) == 0:
-        py_decref(value)
-    return value
+@c_abi_export("py_file_publish_class")
+def py_file_publish_class(kind: int, cls) -> int:
+    """Make a class of the ``_io`` module the class of the runtime's files of
+    this kind. Like a builtin class it lasts for the whole run from then on."""
+    if kind < 0 or kind > 4 or ptr_is_null(cls) != 0:
+        return -1
+    py_incref(cls)
+    atomic_store_i64(ptr_add(global_addr("pcc_file_classes"), kind * 8), 0, ptr_to_int(cls), "release")
+    return 0
+
+
+def _file_class_derives(kind: int, cls) -> int:
+    """Whether the class of files of this kind is ``cls`` or derives from it."""
+    own = _file_class(kind)
+    if ptr_is_null(own) != 0:
+        return 0
+    if ptr_eq(own, cls) != 0:
+        return 1
+    count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        if ptr_eq(pcc_gc_load_ptr(own, ptr_add(mro, index * 8)), cls) != 0:
+            return 1
+        index = index + 1
+    return 0
 
 
 @c_abi_export("py_type_builtin")
@@ -3942,39 +3954,11 @@ def _raise_attribute_error(o, name):
         return _raise_module_attribute_error(o, attr)
     type_name = cstr("object")
     if ptr_is_null(o) == 0:
-        if is_tagged_int(o) != 0:
-            type_name = cstr("int")
-        else:
-            tag: int = load_i32(o, 8)
-            # A user instance carries its class name; the tag table only knows
-            # the builtins, so consulting it alone reported every instance as
-            # "object". Same lookup order as py_obj_type_name. Track the hit
-            # with a flag rather than comparing against a second
-            # ``cstr("object")`` -- two identical literals need not be the same
-            # pointer, and that comparison silently lost NoneType.
-            resolved: int = 0
-            if _is_instance_tag(tag) != 0:
-                cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
-                if ptr_is_null(cls) == 0:
-                    cls_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-                    if ptr_is_null(cls_name) == 0:
-                        type_name = _library_c_type(cls, cls_name)
-                        resolved = 1
-            elif tag == PY_TYPE_EXC:
-                # Every exception shares one tag; its class names the type.
-                cls = pcc_gc_load_ptr(o, ptr_add(o, 16))
-                if ptr_is_null(cls) == 0:
-                    cls_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-                    if ptr_is_null(cls_name) == 0:
-                        type_name = cls_name
-                        resolved = 1
-            elif tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
-                type_name = cstr("frozenset")
-                resolved = 1
-            if resolved == 0:
-                candidate = _type_name_cstr_for_tag(tag)
-                if ptr_is_null(candidate) == 0:
-                    type_name = candidate
+        type_name = cstr("int")
+        if is_tagged_int(o) == 0:
+            type_name = _obj_type_name_cstr(o)
+            if ptr_is_null(type_name) != 0:
+                type_name = cstr("object")
     total: int = strlen(type_name) + strlen(attr) + 32
     buf = malloc(total)
     if ptr_is_null(buf) != 0:
@@ -6405,7 +6389,10 @@ def _py_obj_getattr_impl(o, name, fallback):
         if bound_operation != 0:
             return _py_bound_method(o, bound_operation)
         if tag == PY_TYPE_DICT and strcmp(name, cstr("fromkeys")) == 0:
-            return py_class_getattr(_builtin_type_class_for_tag(PY_TYPE_DICT), name)
+            dict_type = py_type_builtin(o)
+            fromkeys = py_class_getattr(dict_type, name)
+            py_decref(dict_type)
+            return fromkeys
 
     if tag == PY_TYPE_STR:
         result = py_str_getattr(o, name)
@@ -9210,7 +9197,7 @@ def _instance_of_class(o, cls) -> int:
         return 1
     if tag == PY_TYPE_FILE:
         # The file classes share one tag too.
-        if ptr_eq(py_file_type_class(py_file_type_kind(o)), cls) != 0:
+        if _file_class_derives(py_file_type_kind(o), cls) != 0:
             return 1
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_ellipsis")) != 0:
         return 1 if tag == PY_TYPE_ELLIPSIS else 0

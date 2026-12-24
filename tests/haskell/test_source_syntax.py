@@ -528,7 +528,7 @@ FILES = ("GHC/Internal/Base.hs", "GHC/Internal/IO.hs-boot", "GHC/Internal/Data/F
          "GHC/Internal/Show.hs", "GHC/Internal/TH/Syntax.hs", "GHC/Internal/Types.hs", "GHC/Internal/Unicode.hs")
 
 
-@pytest.mark.skipif(not SOURCES.is_dir(), reason="the target project is not checked out")
+@pytest.mark.pcc_gate(unavailable=None if SOURCES.is_dir() else "the target project is not checked out")
 def test_record_of_the_target_project():
     record = json.loads((Path(__file__).with_name("source_frontier.json")).read_text(encoding="utf-8"))
     for name in FILES:

@@ -34,6 +34,7 @@ class PlatformOutput:
         self.read_number = 63 if arm else 0
         self.open_number = 56 if arm else 257
         self.close_number = 57 if arm else 3
+        self.seek_number = 62 if arm else 8
         self.exit_number = 94 if arm else 231
         self._write = None
         self._integer = None
@@ -60,17 +61,40 @@ class PlatformOutput:
         return builder.syscall6(_number(self.read_number), builder.sext(descriptor, I64), builder.ptrtoint(address, I64),
                                 count, _number(0), _number(0), _number(0))
 
-    def open(self, builder, path, purpose):
-        """Open the file of a path that ends with a zero byte, for `input`, `output` or `append`.
+    def write(self, builder, descriptor, address, count):
+        """Write once. The number of bytes written, negative after an error."""
+        if self.darwin:
+            write = self.external('write', I64, [I32, I8.as_pointer(), I64])
+            return builder.call(write, [descriptor, address, count])
+        return builder.syscall6(_number(self.write_number), builder.sext(descriptor, I64), builder.ptrtoint(address, I64),
+                                count, _number(0), _number(0), _number(0))
 
-        Returns a descriptor of 32 bits, negative after an error. Darwin's `append` does not create a file.
+    def seek(self, builder, descriptor, offset, start):
+        """Move the place in a file, from its start (0), the place (1) or its end (2). The new place, negative after an error."""
+        if self.darwin:
+            seek = self.external('lseek', I64, [I32, I64, I32])
+            return builder.call(seek, [descriptor, offset, builder.trunc(start, I32)])
+        return builder.syscall6(_number(self.seek_number), builder.sext(descriptor, I64), offset, start,
+                                _number(0), _number(0), _number(0))
+
+    def outcome(self, builder, result):
+        """The 64-bit result of one of these calls, with the system's number of an error negated."""
+        if not self.darwin:
+            return result
+        code = builder.load(builder.call(self.external('__error', I32.as_pointer(), []), []))
+        return builder.select(builder.icmp_signed('<', result, _number(0)), builder.sub(_number(0), builder.sext(code, I64)), result)
+
+    def open(self, builder, path, purpose):
+        """Open the file of a path that ends with a zero byte, for `input`, `output`, `append` or `update`.
+
+        Returns a descriptor of 32 bits, negative after an error. `update` creates no file, nor does Darwin's `append`.
         """
         if self.darwin:
             if purpose == 'output':
                 return builder.call(self.external('creat', I32, [I8.as_pointer(), I32]), [path, ir.Constant(I32, 0o666)])
-            flags = ir.Constant(I32, 0 if purpose == 'input' else 9)
+            flags = ir.Constant(I32, {'input': 0, 'append': 9, 'update': 2}[purpose])
             return builder.call(self.external('open', I32, [I8.as_pointer(), I32]), [path, flags])
-        flags = {'input': 0, 'output': 577, 'append': 1089}[purpose]
+        flags = {'input': 0, 'output': 577, 'append': 1089, 'update': 2}[purpose]
         return builder.trunc(builder.syscall6(
             _number(self.open_number), _number(-100), builder.ptrtoint(path, I64), _number(flags), _number(0o666),
             _number(0), _number(0)), I32)

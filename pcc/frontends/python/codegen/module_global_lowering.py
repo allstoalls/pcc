@@ -133,6 +133,8 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
     if module_name == "sys" and (target.name in SYS_ASSIGNABLE_STREAMS or target.name == "path"):
         # The runtime keeps these for every module of the program.
         return
+    if host._program_module_variable(module_name, target.name):
+        return
     host._native_module_attr_global(module_name, target.name)
 
 
@@ -537,6 +539,7 @@ class ModuleGlobalLoweringMixin:
         if isinstance(target_ty, IntType) and (
             self._should_box_python_ints()
             or name in self._boxed_int_module_global_names
+            or name in self._own_object_globals
         ):
             ir_ty = _CSTR
         else:

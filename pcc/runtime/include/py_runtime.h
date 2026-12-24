@@ -1527,6 +1527,10 @@ int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,
                                            void *init_fn);
+/* The same for a module of the pcc package that belongs to the library:
+ * importing it runs no initializer of the packages around it. */
+int64_t   py_compiled_module_register_component(const char *module_name,
+                                                void *init_fn);
 /* Make the program's module, whose namespace is named storage,
  * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
 int64_t   py_main_module_publish(const char *storage);
@@ -1986,7 +1990,6 @@ PyObject *py_os_open_function(void);
 PyObject *py_os_close_function(void);
 PyObject *py_os_pwrite_function(void);
 PyObject *py_os_ftruncate_function(void);
-int64_t py_fcntl_getfl(int64_t fd, PyObject *keeper);
 PyObject *py_os_mkdir_function(void);
 PyObject *py_file_fdopen_options(PyObject *descriptor, PyObject *mode, PyObject *encoding,
                                 PyObject *errors, PyObject *newline, int64_t closefd,
@@ -2134,7 +2137,6 @@ int       py_os_path_isabs(PyObject *path);
 int       py_os_path_isfile(PyObject *path);
 int       py_os_path_islink(PyObject *path);
 int       py_os_path_isdir(PyObject *path);
-PyObject *py_fcntl_flock(PyObject *fd, PyObject *operation, PyObject *keeper);
 PyObject *py_msvcrt_locking(PyObject *fd, PyObject *mode, PyObject *nbytes);
 PyObject *py_os_path_getmtime(PyObject *path);
 int64_t py_os_path_stat_fields(PyObject *path, void *output, int64_t operation);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import module_bound_names
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 import os
@@ -29,6 +30,7 @@ from pcc.frontends.python.codegen.hoist_analysis import (
     name_in,
 )
 from pcc.frontends.python.codegen.hoist_boxing import (
+    function_binds_one_import,
     function_import_conflict_names,
 )
 from pcc.frontends.python.codegen.self_module_contracts import (
@@ -297,6 +299,12 @@ class NativeModuleAliasMixin:
         local_name: str,
         module_name: str,
     ) -> None:
+        if (module_name in getattr(self, "_sibling_module_inits", ())
+                and module_name in self._NATIVE_BUILTIN_IMPORT_MODULES
+                and self._imported_module_name_is_rebound(local_name)):
+            # The import binds a variable that another statement binds too;
+            # reads load it instead of naming the module.
+            return
         self._native_builtin_module_aliases[local_name] = module_name
 
     def _clear_native_builtin_module_alias(self, local_name: str) -> None:
@@ -332,6 +340,15 @@ class NativeModuleAliasMixin:
         """Whether a module-level statement other than the typing or abc
         import binds ``local_name`` with a computed value."""
         return hasattr(self, "class_lowering") and local_name in self.class_lowering.module_value_names()
+
+    def _imported_module_name_is_rebound(self, local_name: str) -> bool:
+        """Whether an assignment, or a function that declares the name
+        ``global``, can replace the module that an import binds."""
+        if self._module_declared_names is None:
+            from pcc.frontends.python.pipeline_exports import function_declared_module_names
+
+            self._module_declared_names = function_declared_module_names(self.ast_module.body)
+        return local_name in self._module_declared_names or self._compile_time_import_name_is_assigned(local_name)
 
     def _clear_native_builtin_value_alias(self, local_name: str) -> None:
         aliases = self._native_builtin_value_aliases
@@ -1760,6 +1777,17 @@ class NativeModuleAliasMixin:
                 shadowed.add(local_name)
         return shadowed
 
+    def _star_name_is_variable(self, name: str, info: dict) -> bool:
+        """Whether the module also assigns ``name`` of a star import, so
+        that its uses read the module's variable."""
+        if compile_time_export(info):
+            return False
+        if self._module_assigned_names is None:
+            from pcc.frontends.python.pipeline_exports import module_value_binding_names
+
+            self._module_assigned_names = module_value_binding_names(self.ast_module.body)
+        return name in self._module_assigned_names
+
     def _predeclare_native_cross_module(
         self,
         stmt: ImportFrom,
@@ -1780,16 +1808,22 @@ class NativeModuleAliasMixin:
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
+                own_names = module_bound_names(self.ast_module.body)
                 for export_name, export_info in _native_star_export_items(exports):
+                    if self._star_name_is_variable(export_name, export_info):
+                        # Functions are lowered before the import runs, and
+                        # must read the binding that it makes.
+                        slot = self._native_extension_module_global(export_name)
+                        self._native_extension_modules()[export_name] = slot
+                        continue
+                    if export_info.get("kind") == "function" and export_name not in own_names:
+                        self._star_function_names.add(export_name)
                     self._bind_native_cross_module_export(
                         local_name=export_name,
                         src_module=src_module,
                         attr_name=export_name,
                         info=export_info,
                     )
-                    if (export_info.get("kind") == "function"
-                            and not self._runtime_port_module and not self._freestanding_module):
-                        self._star_import_functions.add(export_name)
                 continue
             local_name = as_name or attr_name
             if local_name in shadowed:
@@ -1868,8 +1902,11 @@ class NativeModuleAliasMixin:
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
-                published = []
+                published: list[tuple[str, Optional[str]]] = []
                 for export_name, export_info in _native_star_export_items(exports):
+                    if self._star_name_is_variable(export_name, export_info):
+                        published.append((export_name, None))
+                        continue
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
                         src_module=src_module,
@@ -2262,6 +2299,43 @@ class NativeModuleAliasMixin:
 
     def _native_module_object_for_name(self, local_name: str) -> Optional[str]:
         return self._native_module_object_aliases.get(local_name)
+
+    def _native_module_for_name(self, ident: str) -> Optional[str]:
+        """The compiled module that ``ident`` is an alias of here."""
+        return self._visible_module_alias(self._native_module_aliases, ident)
+
+    def _visible_module_alias(self, aliases: dict, ident: str) -> Optional[str]:
+        """What ``aliases`` has for ``ident``, unless a parameter or local
+        hides it. A local that an import alone binds is the module."""
+        module_name = aliases.get(ident)
+        if (module_name is not None and ident in self.env and self.current_func_def is not None
+                and not function_binds_one_import(self.current_func_def, ident)):
+            return None
+        return module_name
+
+    def _program_module_variable(self, module_name: Optional[str], attr_name: str) -> bool:
+        """Whether every module of the program shares the variable
+        ``attr_name`` of its module ``module_name`` for reads and writes.
+        Reads of sys project its names (_native_sys_attribute_projection)."""
+        if module_name in (None, "sys") or module_name not in getattr(self, "_sibling_module_inits", ()):
+            return False
+        info = (self._native_module_exports or {}).get(module_name, {}).get(attr_name)
+        return (info is not None and info.get("kind") == "module_global"
+                and info.get("storage_owner") == "managed"
+                and info.get("owning_module", module_name) == module_name)
+
+    def _shared_module_variable(self, target) -> Optional[str]:
+        """The module whose variable ``target`` (``module.name``) is, when
+        an assignment to it reaches every module of the program."""
+        if not isinstance(target, Attr) or not isinstance(target.obj, Name):
+            return None
+        # threading is one of the modules whose names the compiler lowers
+        # itself, and a module of the program with variables of its own.
+        for module_name in (self._native_module_for_name(target.obj.ident),
+                            self._visible_module_alias(self._native_builtin_module_aliases, target.obj.ident)):
+            if self._program_module_variable(module_name, target.name):
+                return module_name
+        return None
 
     def _native_module_attr_global(
         self,

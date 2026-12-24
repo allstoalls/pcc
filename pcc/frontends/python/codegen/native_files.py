@@ -8,7 +8,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
     Assign, Attr, AugAssign, Call, Delete, DynType, For, FuncDef, If, Import,
-    Name, NoneLit, NoneType, StrLit, StrType, Try, TupleExpr, While, With,
+    IntLit, Name, NoneLit, NoneType, StrLit, StrType, Try, TupleExpr, While, With,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import (
@@ -27,6 +27,13 @@ _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 # file, mode, buffering, encoding, errors, newline, closefd, opener.
 _OPEN_PARAMETER_COUNT = 8
+
+
+def _literal_seek_operand(argument):
+    """The value of a small integer literal, else None."""
+    if type(argument) is IntLit and 0 <= argument.value < 1 << 62:
+        return argument.value
+    return None
 
 
 def _builtin_open_namespace_can_change(host):
@@ -346,15 +353,15 @@ class NativeFilesLoweringMixin:
             # Publish through the original Call's sink before error checks,
             # lease retirement or disposal, just like other owned producers.
             return self._emit_owned_unary_runtime_call(expr, "py_file_" + attr.name)
-        recv = self._emit_expr(attr.obj)
         if attr.name == "seek" and 1 <= len(expr.args) <= 2:
-            offset_v = self._emit_expr(expr.args[0])
-            offset_i64 = self._to_int64(offset_v, expr.args[0].ty)
-            if len(expr.args) == 2:
-                whence_v = self._emit_expr(expr.args[1])
-                whence_i64 = self._to_int64(whence_v, expr.args[1].ty)
-            else:
-                whence_i64 = ir.Constant(_I64, 0)
+            operands = [_literal_seek_operand(argument) for argument in expr.args]
+            if None in operands:
+                # A position is an index, and that of a text file can need
+                # more than 64 bits: the method converts it.
+                return None
+            recv = self._emit_expr(attr.obj)
+            offset_i64 = ir.Constant(_I64, operands[0])
+            whence_i64 = ir.Constant(_I64, operands[1] if len(operands) == 2 else 0)
             result = self.builder.call(
                 self.runtime["py_file_seek"],
                 [recv, offset_i64, whence_i64],
@@ -364,7 +371,9 @@ class NativeFilesLoweringMixin:
             self._emit_post_call_err_check(getattr(expr, "span", None))
             return result
         if attr.name == "close" and not expr.args:
-            self.builder.call(self.runtime["py_file_close"], [recv])
+            recv = self._emit_expr(attr.obj)
+            self.builder.call(self.runtime["py_file_close_checked"], [recv])
+            self._emit_post_call_err_check(getattr(expr, "span", None))
             return self._emit_none_literal()
         return None
 

@@ -3024,6 +3024,17 @@ class ClassLowering:
         )
         self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
 
+    def emit_struct_sequence_seal(self, class_value) -> None:
+        """Make a class whose body has the literal ``__pcc_struct_sequence__``
+        marker one whose instances only _structseq.new makes."""
+        seal = self.parent.module.globals.get("py_class_mark_structseq")
+        if seal is None:
+            seal = ir.Function(self.parent.module,
+                ir.FunctionType(ir.VoidType(), [_PTR]),
+                name="py_class_mark_structseq")
+        self.parent.builder.call(seal, [class_value])
+        self.parent._emit_post_call_err_check()
+
     def _emit_class_set_names(self, cd: ClassDef, class_root, abort_flag) -> None:
         """Call ``__set_name__`` of each value the class body bound.
 
@@ -7445,15 +7456,8 @@ class ClassLowering:
                     [cls_ptr, self._cname_ptr("__hash__"), none_obj],
                 )
         if info.struct_sequence:
-            seal = self.parent.module.globals.get("py_class_mark_structseq")
-            if seal is None:
-                seal = ir.Function(self.parent.module,
-                    ir.FunctionType(ir.VoidType(), [_PTR]),
-                    name="py_class_mark_structseq")
-            current_class = builder.load(class_body_root,
-                name=self._fresh("structseq.class.current"))
-            builder.call(seal, [current_class])
-            self.parent._emit_post_call_err_check()
+            self.emit_struct_sequence_seal(builder.load(
+                class_body_root, name=self._fresh("structseq.class.current")))
         self._emit_class_set_names(cd, class_body_root, class_abort_flag)
         self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
         self._emit_class_abc_init(cd, info, class_body_root)
@@ -9098,6 +9102,9 @@ class ClassLowering:
             [self_val, name_ptr],
             name=self._fresh(f"self.attr.{attr_name}"),
         )
+        # A statement that ends here, such as ``return self.x`` in a try
+        # block, has no later check.
+        self.parent._emit_attribute_error_if_null(result, attr_name, span)
         self.parent._note_owned_object_value(result)
         return result
 

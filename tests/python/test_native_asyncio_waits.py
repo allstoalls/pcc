@@ -10,7 +10,7 @@ PROGRAM = Path(__file__).with_name("asyncio_waits_program.py")
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.pcc_gate(unavailable="POSIX signals" if sys.platform == "win32" else None)
 def test_waits_match_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

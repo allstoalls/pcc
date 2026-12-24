@@ -3,9 +3,10 @@
 The runtime encodes and decodes UTF-8, UTF-8-SIG, ASCII, Latin-1 and
 UTF-16-LE/BE itself. Every other codec, and every error handler that a
 program registers, is in the linked module ``_codecs``. A program that
-imports ``codecs`` holds it; for the others this module reads the source:
-an encoding that is not one of the native names, or that only the running
-program knows, adds the module. The library modules that a codec needs in a
+imports ``codecs`` holds it; for the others this module reads the source: an
+encoding that is not one of the native names, or that only the running program
+knows, adds the module, and ``_io`` for the files that a program opens with
+one. The library modules that a codec needs in a
 rare case only (``pcc_linked_module`` finds them) are added here as well. The
 CJK codecs carry large tables, so a program holds the ones it names. Text
 inside strings and comments counts too, which costs a link and changes nothing
@@ -71,7 +72,7 @@ _NATIVE_CODECS = (
 )
 
 # Ordinary words and numbers that count as a codec only where the program
-# passes them as one.
+# passes them as one, or names other codecs of the package.
 _ORDINARY = ("chinese", "korean", "932", "936", "949", "950", "zip", "hz")
 
 # The start of a codec name that is distinctive enough to count wherever the
@@ -171,10 +172,15 @@ def linked_codec_modules(source):
     if not text_call and "str(" not in source and "open(" not in source:
         return found
     spelled = _spelled_names(source)
+    ordinary = _ORDINARY
+    for _module, names in _PACKAGE_CODECS:
+        for name in names:
+            if name in spelled and name not in _ORDINARY:
+                ordinary = ()
     modules = []
     for module, names in _PACKAGE_CODECS:
         for name in names:
-            if name in passed or (name in spelled and name not in _ORDINARY):
+            if name in passed or (name in spelled and name not in ordinary):
                 modules.append("encodings." + module)
                 break
     if "search_function" in source:
@@ -190,7 +196,16 @@ def linked_codec_modules(source):
                 break
     if modules:
         needed = True
+    opens = "open(" in source or "read_text(" in source or "write_text(" in source
+    if opens and not needed:
+        # These two have native code for str and bytes, but not for files.
+        for name in ("utf_16_le", "utf_16le", "utf_16_be", "utf_16be"):
+            if name in passed or name in spelled:
+                needed = True
     if needed:
         found.append("_codecs")
+        if opens:
+            # The text layer of a file whose codec has no native code.
+            found.append("_io")
     found.extend(modules)
     return found

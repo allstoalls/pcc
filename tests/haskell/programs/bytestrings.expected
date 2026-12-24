@@ -1,0 +1,12 @@
+"-42 deadbeef s bytes2.5\228\189\160\NUL\NUL\SOH\STX\SOH\STXlazy12676506002282294014967032053763f800000"
+1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,(100000,["x","y","z"],["a","b"])
+("short string",12,"short",111,[99,98,97],True)
+(["a","b","","c"],("dir/","file"),("hay ","needle hay"),3,"a b")
+([196,198],[2,3],["aa","bbb"],True,"x, y","q")
+(Just (123456789012345678901234567890,"z"),Just (-17,""),Nothing,Just "str",("\STX\EOT\ACK\b\n","\SOH\ETX\ENQ\a\t"))
+(98,122,True,False,"\NUL\SOH\ETX\ACK","ehllo",101)
+(Just "ab",Just (97,"bc"),(294,"bcd"),True,("ABCDE",Just 70))
+("z",8875714985665926)
+(12,"hello","setyb ,olleh","ifmmp-!czuft",Just 5,True)
+hello, bytes and more
+--- status 0

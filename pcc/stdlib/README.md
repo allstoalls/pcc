@@ -15,9 +15,13 @@ not rebuilding all of CPython.
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
 | `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
-| `os` | finite port | Environment, paths, files, directories, file descriptors and `pipe`. No `fork`, `exec` or `dup2`. On Windows `dup`, `fstat`, `pipe`, `chdir` and `rename` raise `NotImplementedError`. |
+| `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
+| `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
+| `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
 | `errno` | finite port | The names that Linux and macOS share, with each system's values |
-| `os.path` | skeleton | join, basename, dirname, exists |
+| `posixpath`, `ntpath`, `genericpath` | port | CPython 3.15's files; `expandvars` scans the text without `re`, and `commonprefix` warns without `warnings` |
+| `stat` | port | CPython 3.15's file, unchanged; see `unchanged_modules.README.md` |
+| `pwd`, `grp` | port | macOS: the re-entrant functions of libSystem. Linux: `/etc/passwd` and `/etc/group`, without other name services. |
 | `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
 | `asyncio` | port | CPython 3.15's `Lib/asyncio` on kqueue (macOS arm64), epoll (Linux x86_64 and arm64) or WSAPoll (Windows x86_64); see `asyncio.README.md` for what is absent. [Programs for each part](../../tests/python/test_native_asyncio_package.py) are compared with CPython; [stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
@@ -53,7 +57,6 @@ not rebuilding all of CPython.
 | `array` | port | `array` with every type code of CPython 3.15, over a bytearray; `memoryview(a)` shares its items. Not safe to resize while another thread uses it. |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
-| `ntpath` | finite port | lexical Windows path operations used by cross-platform build tools |
 | `msvcrt` | platform boundary | compile-owned Windows import; non-Windows import parity and unowned CRT operations fail closed |
 | `__future__` | copy | CPython 3.15 `Lib/__future__.py`, unchanged; bound by `import __future__` (a `from __future__` import stays a compiler directive) |
 | `unicodedata` | finite port | Complete Unicode 17.0.0 name lookup, general categories, combining classes, decompositions and NFC/NFD/NFKC/NFKD normalization; bounded East-Asian-width used by Meson terminal formatting |
@@ -64,7 +67,10 @@ not rebuilding all of CPython.
 | `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. No trace or profile hooks. |
 | `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
 | `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
-| `resource` | finite port | `getrusage`, `getrlimit`, `setrlimit` and `getpagesize` on macOS and Linux |
+| `resource` | port | macOS and Linux, with `prlimit` on Linux |
+| `fcntl`, `termios` | port | macOS and Linux |
+| `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
+| `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
 | `string` | finite port | constants, `capwords`, `Template` with the default syntax, `Formatter` |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |

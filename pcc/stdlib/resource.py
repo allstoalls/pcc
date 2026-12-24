@@ -1,26 +1,9 @@
-"""Resource usage and limits of the process (POSIX ``resource``).
+"""Resource usage and limits of the process (POSIX ``resource``)."""
+import sys as _sys
 
-``getrusage``, ``getrlimit`` and ``setrlimit`` call the platform's functions.
-``prlimit`` is not provided.
-"""
-from __future__ import annotations
-
-import operator
-import os as _os
-import sys
-
-from pcc.extern import c_int, c_rawptr, extern
+import _posixcall as _k
 from pcc.stdlib import _structseq
 from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i64
-
-if sys.platform == "win32":
-    raise ImportError("No module named 'resource'")
-
-_getrusage = extern("getrusage", (c_int, c_rawptr), c_int)
-_getrlimit = extern("getrlimit", (c_int, c_rawptr), c_int)
-_setrlimit = extern("setrlimit", (c_int, c_rawptr), c_int)
-_getpagesize = extern("getpagesize", (), c_int)
-_errno_get = extern("pcc_errno_get", (), c_int)
 
 error = OSError
 
@@ -31,7 +14,7 @@ RLIMIT_FSIZE = 1
 RLIMIT_DATA = 2
 RLIMIT_STACK = 3
 RLIMIT_CORE = 4
-if sys.platform == "darwin":
+if _sys.platform == "darwin":
     RLIMIT_AS = 5
     RLIMIT_RSS = 5
     RLIMIT_MEMLOCK = 6
@@ -78,97 +61,35 @@ class struct_rusage(tuple):
     def __new__(cls, sequence, dict={}):
         return _structseq.new(cls, sequence, dict, _FIELDS, 16, "resource.struct_rusage")
 
-    @property
-    def ru_utime(self):
-        return self[0]
-
-    @property
-    def ru_stime(self):
-        return self[1]
-
-    @property
-    def ru_maxrss(self):
-        return self[2]
-
-    @property
-    def ru_ixrss(self):
-        return self[3]
-
-    @property
-    def ru_idrss(self):
-        return self[4]
-
-    @property
-    def ru_isrss(self):
-        return self[5]
-
-    @property
-    def ru_minflt(self):
-        return self[6]
-
-    @property
-    def ru_majflt(self):
-        return self[7]
-
-    @property
-    def ru_nswap(self):
-        return self[8]
-
-    @property
-    def ru_inblock(self):
-        return self[9]
-
-    @property
-    def ru_oublock(self):
-        return self[10]
-
-    @property
-    def ru_msgsnd(self):
-        return self[11]
-
-    @property
-    def ru_msgrcv(self):
-        return self[12]
-
-    @property
-    def ru_nsignals(self):
-        return self[13]
-
-    @property
-    def ru_nvcsw(self):
-        return self[14]
-
-    @property
-    def ru_nivcsw(self):
-        return self[15]
+    ru_utime = _structseq.named(0)
+    ru_stime = _structseq.named(1)
+    ru_maxrss = _structseq.named(2)
+    ru_ixrss = _structseq.named(3)
+    ru_idrss = _structseq.named(4)
+    ru_isrss = _structseq.named(5)
+    ru_minflt = _structseq.named(6)
+    ru_majflt = _structseq.named(7)
+    ru_nswap = _structseq.named(8)
+    ru_inblock = _structseq.named(9)
+    ru_oublock = _structseq.named(10)
+    ru_msgsnd = _structseq.named(11)
+    ru_msgrcv = _structseq.named(12)
+    ru_nsignals = _structseq.named(13)
+    ru_nvcsw = _structseq.named(14)
+    ru_nivcsw = _structseq.named(15)
 
     def __repr__(self):
-        parts = []
-        for index in range(16):
-            parts.append(_FIELDS[index] + "=" + repr(self[index]))
-        return "resource.struct_rusage(" + ", ".join(parts) + ")"
+        return _structseq.described(self, "resource.struct_rusage", _FIELDS)
 
     def __reduce__(self):
         return type(self), (tuple(self), {})
 
 
 def _c_int(value):
-    number = operator.index(value)
-    if number < -2147483648 or number > 2147483647:
-        raise OverflowError("Python int too large to convert to C int")
-    return number
+    return _k.int_argument(value)
 
 
-def getrusage(who, /):
-    """The resources used by RUSAGE_SELF or RUSAGE_CHILDREN."""
-    selector = _c_int(who)
-    # Two timevals, then fourteen C longs.
-    usage = stack_alloc(144)
-    if _getrusage(selector, usage) != 0:
-        number = _errno_get()
-        if number == _EINVAL:
-            raise ValueError("invalid who parameter")
-        raise OSError(number, _os.strerror(number))
+def _usage_result(usage: int):
     values = []
     for index in range(2):
         start = index * 16
@@ -177,6 +98,17 @@ def getrusage(who, /):
     for index in range(14):
         values.append(load_i64(usage, 32 + index * 8))
     return struct_rusage(values)
+
+
+def getrusage(who, /):
+    """The resources used by RUSAGE_SELF or RUSAGE_CHILDREN."""
+    # Two timevals, then fourteen C longs.
+    usage = stack_alloc(144)
+    result = _k.call(98, _c_int(who), usage, 0, 0, 0, 0)
+    if result == -_EINVAL:
+        raise ValueError("invalid who parameter")
+    _k.check(result)
+    return _usage_result(usage)
 
 
 def _limit_kind(value):
@@ -188,11 +120,8 @@ def _limit_kind(value):
 
 def getrlimit(resource, /):
     """The current soft and hard limits of a resource."""
-    kind = _limit_kind(resource)
     limits = stack_alloc(16)
-    if _getrlimit(kind, limits) != 0:
-        number = _errno_get()
-        raise OSError(number, _os.strerror(number))
+    _k.check(_k.call(97, _limit_kind(resource), limits, 0, 0, 0, 0))
     return _from_rlim(load_i64(limits, 0)), _from_rlim(load_i64(limits, 8))
 
 
@@ -204,7 +133,7 @@ def _from_rlim(value):
 
 
 def _to_rlim(value):
-    number = operator.index(value)
+    number = _k.index(value)
     if number < 0:
         # Linux's RLIM_INFINITY is all ones, which older code spells -1.
         if number == -1 and RLIM_INFINITY == 18446744073709551615:
@@ -217,26 +146,48 @@ def _to_rlim(value):
     return number
 
 
-def setrlimit(resource, limits, /):
-    """Set a resource's soft and hard limits from a pair."""
-    kind = _limit_kind(resource)
+def _limits_argument(limits):
     pair = tuple(limits)
     if len(pair) != 2:
         raise ValueError("expected a tuple of 2 integers")
-    soft = _to_rlim(pair[0])
-    hard = _to_rlim(pair[1])
+    return _to_rlim(pair[0]), _to_rlim(pair[1])
+
+
+def _check_new_limits(result):
+    if result == -_EINVAL:
+        raise ValueError("current limit exceeds maximum limit")
+    if result == -_EPERM:
+        raise ValueError("not allowed to raise maximum limit")
+    _k.check(result)
+
+
+def setrlimit(resource, limits, /):
+    """Set a resource's soft and hard limits from a pair."""
+    kind = _limit_kind(resource)
+    soft, hard = _limits_argument(limits)
     buffer = stack_alloc(16)
     store_i64(buffer, 0, soft)
     store_i64(buffer, 8, hard)
-    if _setrlimit(kind, buffer) != 0:
-        number = _errno_get()
-        if number == _EINVAL:
-            raise ValueError("current limit exceeds maximum limit")
-        if number == _EPERM:
-            raise ValueError("not allowed to raise maximum limit")
-        raise OSError(number, _os.strerror(number))
+    _check_new_limits(_k.call(160, kind, buffer, 0, 0, 0, 0))
+
+
+if not _k.DARWIN:
+    def prlimit(pid, resource, limits=None, /):
+        """Set or get a resource's soft and hard limits of a process."""
+        process = _c_int(pid)
+        kind = _limit_kind(resource)
+        old = stack_alloc(16)
+        new = stack_alloc(16)
+        if limits is None:
+            _k.check(_k.call(302, process, kind, 0, old, 0, 0))
+        else:
+            soft, hard = _limits_argument(limits)
+            store_i64(new, 0, soft)
+            store_i64(new, 8, hard)
+            _check_new_limits(_k.call(302, process, kind, new, old, 0, 0))
+        return _from_rlim(load_i64(old, 0)), _from_rlim(load_i64(old, 8))
 
 
 def getpagesize():
     """The number of bytes in a memory page."""
-    return _getpagesize()
+    return _k.page_size()

@@ -11,7 +11,7 @@ from pcc.frontends.python.compiled_module_imports import (
     compiled_module_import_targets_in_globals,
     missing_compiled_module_imports_message,
 )
-from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions
+from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions, _closed_world_object_globals
 from pcc.frontends.python.pipeline_frontend_workers import small_program
 from pcc.frontends.python.worker_resource_plan import publish_worker_resource
 from pcc.frontends.python.pipeline_frontend_metadata_worker import (
@@ -531,6 +531,7 @@ def run_codegen_worker(
                         module_name,
                     )
                 )
+                codegen._own_object_globals = _closed_world_object_globals(native_exports, module_name)
                 codegen._native_boxed_int_functions = _closed_world_boxed_int_functions(
                     native_exports, module_name,
                 )

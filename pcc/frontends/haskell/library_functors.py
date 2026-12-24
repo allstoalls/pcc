@@ -1,10 +1,15 @@
 """Modules about functors, monads and folds."""
 NONEMPTY = r'''
-module Data.List.NonEmpty where
+module Data.List.NonEmpty (module Data.List.NonEmpty, NonEmpty(..)) where
+import Pcc.Base (NonEmpty(..))
 import Prelude hiding (head, tail, map, last, init, length, reverse, zip, zipWith, filter, take, drop, takeWhile, (!!))
 import qualified Data.List as L
-infixr 5 :|, <|
-data NonEmpty a = a :| [a] deriving (Eq, Ord, Show, Read, Functor, Foldable, Traversable)
+deriving instance Show a => Show (NonEmpty a)
+deriving instance Read a => Read (NonEmpty a)
+deriving instance Functor NonEmpty
+deriving instance Foldable NonEmpty
+deriving instance Traversable NonEmpty
+infixr 5 <|
 instance Semigroup (NonEmpty a) where (x :| xs) <> (y :| ys) = x :| (xs ++ y : ys)
 instance Applicative NonEmpty where { pure x = x :| []; fs <*> xs = fromList [f x | f <- toList fs, x <- toList xs] }
 instance Monad NonEmpty where m >>= f = fromList (concatMap (toList . f) (toList m))
@@ -83,9 +88,6 @@ instance MonadFix IO where mfix = fixIO
 instance MonadFix (ST s) where
   mfix f = newSTRef (errorWithoutStackTrace "cyclic evaluation in fixST") >>= \r ->
     unsafeInterleaveST (readSTRef r) >>= \x -> f x >>= \y -> writeSTRef r y >> return y
-fixIO :: (a -> IO a) -> IO a
-fixIO f = newIORef (errorWithoutStackTrace "cyclic evaluation in fixIO") >>= \r ->
-  unsafeInterleaveIO (readIORef r) >>= \x -> f x >>= \y -> writeIORef r y >> return y
 class Monad m => MonadZip m where
   mzip :: m a -> m b -> m (a, b)
   mzip = mzipWith (,)
@@ -101,6 +103,7 @@ instance MonadZip Identity where mzipWith = liftA2
 CLASSES = r'''
 module Data.Functor.Classes where
 import Prelude
+import Data.List.NonEmpty (NonEmpty(..))
 import Data.Functor.Const
 import Data.Functor.Identity
 class Eq1 f where liftEq :: (a -> b -> Bool) -> f a -> f b -> Bool
@@ -146,6 +149,12 @@ instance Ord1 [] where
   liftCompare c (x:xs) (y:ys) = c x y <> liftCompare c xs ys
 instance Show1 [] where liftShowsPrec _ sl _ = sl
 instance Read1 [] where liftReadsPrec _ rl _ = rl
+instance Eq1 NonEmpty where liftEq eq (a :| as) (b :| bs) = eq a b && liftEq eq as bs
+instance Ord1 NonEmpty where liftCompare cmp (a :| as) (b :| bs) = cmp a b <> liftCompare cmp as bs
+instance Show1 NonEmpty where
+  liftShowsPrec sp sl d (a :| as) = showParen (d > 5) (sp 6 a . showString " :| " . sl as)
+instance Read1 NonEmpty where
+  liftReadsPrec rp rl d = readParen (d > 5) (\s -> [(a :| as, u) | (a, r) <- rp 6 s, (":|", t) <- lex r, (as, u) <- rl t])
 instance Eq1 Maybe where { liftEq _ Nothing Nothing = True; liftEq eq (Just x) (Just y) = eq x y; liftEq _ _ _ = False }
 instance Ord1 Maybe where
   liftCompare _ Nothing Nothing = EQ
@@ -234,6 +243,10 @@ class Foldable t => Foldable1 t where
   fold1 = foldMap1 id
   foldMap1 :: Semigroup m => (a -> m) -> t a -> m
   foldMap1 f = foldrMap1 f (\a m -> f a <> m)
+  foldMap1' :: Semigroup m => (a -> m) -> t a -> m
+  foldMap1' f = foldlMap1' f (\m a -> m <> f a)
+  foldrMap1' :: (a -> b) -> (a -> b -> b) -> t a -> b
+  foldrMap1' f g t = case N.reverse (toNonEmpty t) of x :| xs -> let y = f x in y `seq` foldl' (flip g) y xs
   toNonEmpty :: t a -> NonEmpty a
   toNonEmpty = foldMap1 N.singleton
   maximum, minimum :: Ord a => t a -> a
@@ -268,10 +281,14 @@ import Data.Bifunctor
 import Data.Functor.Const
 import Data.Monoid
 class Bifoldable p where
+  bifold :: Monoid m => p m m -> m
+  bifold = bifoldMap id id
   bifoldMap :: Monoid m => (a -> m) -> (b -> m) -> p a b -> m
   bifoldMap f g = bifoldr (mappend . f) (mappend . g) mempty
   bifoldr :: (a -> c -> c) -> (b -> c -> c) -> c -> p a b -> c
   bifoldr f g z t = appEndo (bifoldMap (Endo . f) (Endo . g) t) z
+  bifoldl :: (c -> a -> c) -> (c -> b -> c) -> c -> p a b -> c
+  bifoldl f g z t = appEndo (getDual (bifoldMap (Dual . Endo . flip f) (Dual . Endo . flip g) t)) z
 instance Bifoldable (,) where bifoldMap f g (a, b) = f a <> g b
 instance Bifoldable Either where { bifoldMap f _ (Left a) = f a; bifoldMap _ g (Right b) = g b }
 instance Bifoldable Const where bifoldMap f _ (Const a) = f a
@@ -352,8 +369,14 @@ vacuous = fmap absurd
 '''
 
 DEEPSEQ = r'''
-module Control.DeepSeq where
+module Control.DeepSeq (NFData(..), NFData1(..), NFData2(..), deepseq, force, ($!!), (<$!!>), rwhnf, rnf1, rnf2) where
 import Prelude
+import Data.Array (Array, Ix, bounds, elems)
+import Data.Functor.Identity
+import Data.Int
+import Data.List.NonEmpty (NonEmpty(..))
+import Data.Void
+import Data.Word
 infixr 0 $!!, `deepseq`
 class NFData a where
   rnf :: a -> ()
@@ -366,6 +389,36 @@ force x = x `deepseq` x
 f $!! x = x `deepseq` f x
 rwhnf :: a -> ()
 rwhnf a = a `seq` ()
+class NFData1 f where liftRnf :: (a -> ()) -> f a -> ()
+class NFData2 p where liftRnf2 :: (a -> ()) -> (b -> ()) -> p a b -> ()
+rnf1 :: (NFData1 f, NFData a) => f a -> ()
+rnf1 = liftRnf rnf
+rnf2 :: (NFData2 p, NFData a, NFData b) => p a b -> ()
+rnf2 = liftRnf2 rnf rnf
+instance NFData1 [] where { liftRnf _ [] = (); liftRnf r (x:xs) = r x `seq` liftRnf r xs }
+instance NFData1 Maybe where { liftRnf _ Nothing = (); liftRnf r (Just x) = r x }
+instance NFData1 NonEmpty where liftRnf r (x :| xs) = r x `seq` liftRnf r xs
+instance NFData1 Identity where liftRnf r (Identity a) = r a
+instance NFData a => NFData1 (Either a) where liftRnf = liftRnf2 rnf
+instance NFData a => NFData1 ((,) a) where liftRnf = liftRnf2 rnf
+instance NFData2 Either where { liftRnf2 l _ (Left x) = l x; liftRnf2 _ r (Right x) = r x }
+instance NFData2 (,) where liftRnf2 r s (a, b) = r a `seq` s b
+instance NFData a => NFData (NonEmpty a) where rnf = rnf1
+instance NFData a => NFData (Identity a) where rnf = rnf1
+instance (Ix i, NFData i, NFData e) => NFData (Array i e) where rnf a = rnf (bounds a) `seq` rnf (elems a)
+instance NFData Word
+instance NFData Word8
+instance NFData Word16
+instance NFData Word32
+instance NFData Word64
+instance NFData Int8
+instance NFData Int16
+instance NFData Int32
+instance NFData Int64
+instance NFData Void where rnf = absurd
+(<$!!>) :: (Monad m, NFData b) => (a -> b) -> m a -> m b
+f <$!!> m = m >>= \x -> return $!! f x
+infixl 4 <$!!>
 instance NFData Int
 instance NFData Integer
 instance NFData Double
@@ -381,4 +434,72 @@ instance (NFData a, NFData b) => NFData (Either a b) where { rnf (Left x) = rnf 
 instance (NFData a, NFData b) => NFData (a, b) where rnf (a, b) = rnf a `seq` rnf b
 instance (NFData a, NFData b, NFData c) => NFData (a, b, c) where rnf (a, b, c) = rnf a `seq` rnf b `seq` rnf c
 instance (NFData a, NFData b, NFData c, NFData d) => NFData (a, b, c, d) where rnf (a, b, c, d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
+'''
+
+MONOIDS = r'''
+{-# LANGUAGE FlexibleContexts, StandaloneDeriving #-}
+module Pcc.Monoids where
+import Control.Applicative
+newtype Alt f a = Alt { getAlt :: f a } deriving (Functor, Applicative, Monad, Alternative)
+deriving instance Eq (f a) => Eq (Alt f a)
+deriving instance Ord (f a) => Ord (Alt f a)
+deriving instance Show (f a) => Show (Alt f a)
+instance Alternative f => Semigroup (Alt f a) where Alt a <> Alt b = Alt (a <|> b)
+instance Alternative f => Monoid (Alt f a) where mempty = Alt empty
+instance Foldable f => Foldable (Alt f) where foldr f z (Alt a) = foldr f z a
+instance Traversable f => Traversable (Alt f) where traverse f (Alt a) = Alt <$> traverse f a
+newtype Ap f a = Ap { getAp :: f a } deriving (Functor, Applicative, Monad, Alternative)
+deriving instance Eq (f a) => Eq (Ap f a)
+deriving instance Ord (f a) => Ord (Ap f a)
+deriving instance Show (f a) => Show (Ap f a)
+instance (Applicative f, Semigroup a) => Semigroup (Ap f a) where Ap a <> Ap b = Ap (liftA2 (<>) a b)
+instance (Applicative f, Monoid a) => Monoid (Ap f a) where mempty = Ap (pure mempty)
+instance Foldable f => Foldable (Ap f) where foldr f z (Ap a) = foldr f z a
+instance Traversable f => Traversable (Ap f) where traverse f (Ap a) = Ap <$> traverse f a
+'''
+
+SEMIGROUP = r'''
+module Data.Semigroup (Semigroup(..), Min(..), Max(..), Sum(..), Product(..), All(..), Any(..), Dual(..), Endo(..),
+  First(..), Last(..), WrappedMonoid(..), Arg(..), ArgMin, ArgMax, stimesMonoid, stimesIdempotent, stimesIdempotentMonoid,
+  mtimesDefault, cycle1, diff) where
+import Pcc.Base hiding (First(..), Last(..))
+newtype First a = First { getFirst :: a } deriving (Eq, Ord, Show, Bounded)
+newtype Last a = Last { getLast :: a } deriving (Eq, Ord, Show, Bounded)
+instance Semigroup (First a) where { a <> _ = a; stimes = stimesIdempotent }
+instance Semigroup (Last a) where { _ <> b = b; stimes = stimesIdempotent }
+instance Functor First where fmap f (First x) = First (f x)
+instance Functor Last where fmap f (Last x) = Last (f x)
+newtype WrappedMonoid m = WrapMonoid { unwrapMonoid :: m } deriving (Eq, Ord, Show, Bounded)
+instance Monoid m => Semigroup (WrappedMonoid m) where WrapMonoid a <> WrapMonoid b = WrapMonoid (a `mappend` b)
+instance Monoid m => Monoid (WrappedMonoid m) where mempty = WrapMonoid mempty
+data Arg a b = Arg a b deriving (Show, Read)
+type ArgMin a b = Min (Arg a b)
+type ArgMax a b = Max (Arg a b)
+instance Functor (Arg a) where fmap f (Arg x a) = Arg x (f a)
+instance Foldable (Arg a) where foldMap f (Arg _ a) = f a
+instance Traversable (Arg a) where traverse f (Arg x a) = Arg x <$> f a
+instance Bifunctor Arg where bimap f g (Arg a b) = Arg (f a) (g b)
+instance Eq a => Eq (Arg a b) where Arg a _ == Arg b _ = a == b
+instance Ord a => Ord (Arg a b) where
+  Arg a _ `compare` Arg b _ = compare a b
+  min x@(Arg a _) y@(Arg b _) = if a <= b then x else y
+  max x@(Arg a _) y@(Arg b _) = if a >= b then x else y
+stimesIdempotent :: Integral b => b -> a -> a
+stimesIdempotent n x = if n <= 0 then errorWithoutStackTrace "stimesIdempotent: positive multiplier expected" else x
+stimesIdempotentMonoid :: (Integral b, Monoid a) => b -> a -> a
+stimesIdempotentMonoid n x = case compare n 0 of
+  LT -> errorWithoutStackTrace "stimesIdempotentMonoid: negative multiplier"
+  EQ -> mempty
+  GT -> x
+stimesMonoid :: (Integral b, Monoid a) => b -> a -> a
+stimesMonoid n x = case compare n 0 of
+  LT -> errorWithoutStackTrace "stimesMonoid: expected a non-negative multiplier"
+  EQ -> mempty
+  GT -> stimes n x
+mtimesDefault :: (Integral b, Monoid a) => b -> a -> a
+mtimesDefault n x = if n == 0 then mempty else stimes n x
+cycle1 :: Semigroup m => m -> m
+cycle1 xs = xs' where xs' = xs <> xs'
+diff :: Semigroup m => m -> Endo m
+diff = Endo . (<>)
 '''

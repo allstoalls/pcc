@@ -18,12 +18,17 @@ modules. `hashlib` itself is pcc's, because CPython's writes functions with
 | `Lib/getopt.py` | 8091 | `f42eecb0e854a89b0c08d4c8c10930b49fbde0baea2bfcce9b23e797b7d10a38` |
 | `Lib/graphlib.py` | 12482 | `905c5e625e19dd472d4e960518f51e640b7ee44788cab81cad5bc4a9baaa011b` |
 | `Lib/hmac.py` | 10399 | `534223e79f40ea3907652809850c7f8a4254d2e9816a10ff623a5abe75b0f397` |
+| `Lib/io.py` | 4736 | `1b75584d4efcc612dc0db2ae98619408276585a106f0544879edb5e25b55430a` |
+| `Lib/locale.py` | 87460 | `95fcbdfe551ee96930369721788a07b3f707e8bf381a69345dd3c31fb925475e` |
 | `Lib/nturl2path.py` | 2818 | `2d367c4edde6bdbb85c32a20afaec5a49b3979e8c423896fb41144f04e362f1b` |
 | `Lib/optparse.py` | 60217 | `632248c623b68e40332762c27712154ec25cd34d3965a53e2d2f3286e89a10b3` |
+| `Lib/pty.py` | 5212 | `655814df6302412a3991305d05a301e0a2514d1363b7465a30898513a53bddfc` |
 | `Lib/quopri.py` | 7159 | `744ae69027b180e7155b8be70ea2bb264c2358f7ea4e3af986a215d4c743390f` |
 | `Lib/reprlib.py` | 8064 | `b04872e10d76252e44eae50cc785eb0fe478491afc4d7f0825a93f82b2eaba5f` |
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
+| `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
+| `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
 | `Lib/types.py` | 11744 | `9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58` |
 | `Lib/warnings.py` | 1966 | `142225786de63c593f1c9abdacf5b4fc0b05dd847f6bed0ebb4b4aa2d4d93b02` |
 | `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |

@@ -339,6 +339,34 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
     assert discover(root) == isolated
 
 
+@pytest.mark.parametrize("text", (
+    "import pwd, os\n",  # from pcc.stdlib import _structseq
+    "import threading\nprint(eval(input()))\n",  # the parser's modules import each other
+    "import asyncio\n",
+))
+def test_library_modules_do_not_bring_in_a_visible_compiler(tmp_path, monkeypatch, text):
+    """A program inside the checkout compiled the package pcc with everything
+    its initializer imports, and importing os in a circle then failed."""
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    program = tmp_path / "prog.py"
+    program.write_text(text)
+
+    def discover(site):
+        monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+        paths, names = [str(program)], ["prog"]
+        for recursive in (False, True):  # a build resolves the closure's own sources again
+            paths, names = closure._prepare_multi_source_compile_closure(
+                paths, names, ir_scaffold_mode="on", recursive_stdlib=recursive, entry_module="prog")
+        return set(names)
+
+    isolated = discover(tmp_path)
+    assert "pcc" not in isolated
+    assert discover(Path(closure.__file__).resolve().parents[3]) == isolated
+
+
 @pytest.mark.parametrize("module", ("operator", "types", "copyreg"))
 def test_small_modules_do_not_bring_in_the_parser(tmp_path, monkeypatch, module):
     from pcc.frontends.python import pipeline

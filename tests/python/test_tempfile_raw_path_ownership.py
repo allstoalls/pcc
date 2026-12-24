@@ -112,5 +112,8 @@ def managed_join(first: str, second: str, flag: bool) -> str:
         assert not re.search(r"\bcall[^\n]*@pcc_gc_(?!safepoint)", body), body
     assert "@free(" in _body(text, "user_join_control_raw_consumer")
     managed = _body(text, "user_join_control_managed_join")
-    assert "ternary.then.retain" in managed
-    assert "ternary.else.retain" in managed
+    # Both operands are borrowed parameters: one retain owns the joined value
+    # while they still hold it.
+    joined = re.search(r"(%\S+) = phi ptr ", managed).group(1)
+    retained = managed.index("@pcc_gc_retain(ptr " + joined + ")")
+    assert retained < managed.index("@pcc_gc_frame_leave_local(")

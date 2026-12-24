@@ -1,27 +1,29 @@
 """Values, objects and calls of unknown functions, as helpers in the module.
 
 A value is one word. With its lowest bit set it is an integer. With the two
-lowest bits `10` it is a special constant. Otherwise it is a handle of the
-managed contract (pcc/ir/managed.py), and never null. So only the words with
-both low bits clear are cloned and dropped.
+lowest bits `10` it is a special constant. Otherwise it is the address of an
+object (pcc/ir/objects.py), and never null. So only the words with both low
+bits clear are counted. A field is a slot of its object and holds a value.
 
-A field takes one payload word and one traced slot of its object. A constant
-is stored in the word. A handle is stored in the slot, and the word is zero.
+The descriptor of a closure holds its code and the number of its parameters,
+so the object has only the captured values. A delayed value changes its
+descriptor: while it runs it shows no slots, because its code has taken them,
+and then it shows one, for the result.
 """
 import struct
 
 from pcc.frontends.platform_output import PlatformOutput
 from pcc.ir.compat import ir
-from pcc.ir.managed import (
-    DESCRIPTOR_VERSION, HEADER_BYTES, I1, I8, I32, I64, NULL, POINTER, ManagedRuntime, word,
-)
+from pcc.ir.managed import I8, I32, I64, POINTER, word
+from pcc.ir.objects import COUNT, DESCRIPTOR, ELEMENTS, FIRST, OWN, TAG, CountedObjects
 
-# Tags below zero belong to this layer.
-FUNCTION, TEXT, FLOAT, ARRAY, DELAYED, PARTIAL = -1, -2, -3, -4, -5, -6
-TAG_WORD, FIELDS_WORD, RAW_WORD = HEADER_BYTES, HEADER_BYTES + 8, HEADER_BYTES + 16
+# Tags below zero belong to this layer. The last four are the states of a delayed value.
+FUNCTION, TEXT, FLOAT, ARRAY, PARTIAL, WIDE = -1, -2, -3, -4, -6, -7
+DELAYED, RUNNING, READY, FAILED = -8, -9, -10, -11
+CODE, ARITY = OWN, OWN + 1  # Words of the descriptor of a function.
+STATES = OWN + 1            # Of a delayed value: the address of its next three descriptors.
+STATE_WORDS = OWN
 FAILURES = {"allocation": b"pcc: out of memory\n\0"}
-# States of a delayed value, in its second raw word.
-WAITING, RUNNING, READY, FAILED = 0, 1, 2, 3
 
 
 def integer_word(value):
@@ -32,24 +34,19 @@ def special_word(kind, payload):
     return payload << 8 | kind << 2 | 2
 
 
-class FunctionalRuntime(ManagedRuntime):
+class FunctionalRuntime(CountedObjects):
     def __init__(self, module, prefix, program, registers, raises=False):
         super().__init__(module, prefix, FAILURES)
         self.raises = raises  # Whether a function of the program can return a raised value.
         self.raised = None
         self.program = program
         self.registers = registers
-        self.descriptors = {}
         self.texts = {}
+        self.shared = {}  # constants that every use shares
+        self.states = {}
         self.output = PlatformOutput(module, prefix + "out", None)
 
     # Words ---------------------------------------------------------------
-
-    def pointer(self, builder, value):
-        return builder.inttoptr(value, POINTER)
-
-    def is_managed(self, builder, value):
-        return builder.icmp_unsigned("==", builder.and_(value, word(3)), word(0))
 
     def integer(self, builder, value):
         """The word of a native signed integer."""
@@ -58,117 +55,42 @@ class FunctionalRuntime(ManagedRuntime):
     def native(self, builder, value):
         return builder.ashr(value, word(1))
 
-    def when(self, function, builder, condition):
-        """Continue in a block that runs only on `condition`; give the other one."""
-        inside, outside = function.append_basic_block("when"), function.append_basic_block("otherwise")
-        builder.cbranch(condition, inside, outside)
-        builder.position_at_end(inside)
-        return outside
-
-    def release(self, builder, value):
-        """Drop an owned value."""
-        def emit(function, b):
-            value, = function.args
-            constant = self.when(function, b, self.is_managed(b, value))
-            self.drop(b, self.pointer(b, value))
-            b.ret_void()
-            b.position_at_end(constant)
-            b.ret_void()
-        builder.call(self.helper("release", ir.VoidType(), [I64], emit), [value])
-
-    def copy(self, builder, value):
-        """A second owned value."""
-        def emit(function, b):
-            value, = function.args
-            constant = self.when(function, b, self.is_managed(b, value))
-            b.ret(b.ptrtoint(self.clone(b, self.pointer(b, value)), I64))
-            b.position_at_end(constant)
-            b.ret(value)
-        return builder.call(self.helper("copy", I64, [I64], emit), [value])
-
     # Objects -------------------------------------------------------------
 
-    def descriptor_of(self, tag, raw, fields, element=0, element_slots=0):
-        """`raw` payload words that hold no value precede the words of `fields`."""
-        key = (tag, raw, fields, element, element_slots)
-        if key not in self.descriptors:
-            shape = ir.ArrayType(I64, RAW_WORD // 8 + 1)
-            words = (DESCRIPTOR_VERSION, 8 * (raw + fields), element, 8, fields, element_slots, tag, fields, raw)
-            self.descriptors[key] = self.constant(self.prefix + "type_" + str(len(self.descriptors)), shape,
-                                                  ir.Constant(shape, [word(item) for item in words]))
-        return self.descriptors[key]
-
     def tag_of(self, builder, value):
-        return self.descriptor_word(builder, self.pointer(builder, value), TAG_WORD)
-
-    def words(self, builder, handle):
-        return builder.bitcast(self.payload(builder, handle), I64.as_pointer())
+        return self.described(builder, value, TAG)
 
     def raw_word(self, builder, value, index):
-        return builder.load(builder.gep(self.words(builder, self.pointer(builder, value)), [word(index)]))
+        return self.read(builder, value, FIRST + index)
 
     def make(self, builder, tag, values, raw=()):
         """A new object that takes over `values`; `raw` words come first."""
-        handle = self.allocate(builder, self.descriptor_of(tag, len(raw), len(values)), word(0))
-        if raw:
-            payload = self.words(builder, handle)
-            for index, value in enumerate(raw):
-                builder.store(value, builder.gep(payload, [word(index)]))
-        for index, value in enumerate(values):
-            self.initialize(builder, handle, word(len(raw) + index), word(index), value)
-        return builder.ptrtoint(handle, I64)
+        made = self.fixed(builder, tag, len(raw), len(values))
+        for index, value in enumerate((*raw, *values)):
+            self.write(builder, made, FIRST + index, value)
+        return made
 
-    def initialize(self, builder, handle, position, slot, value):
-        """Store into a field that is still zero."""
-        def emit(function, b):
-            handle, position, slot, value = function.args
-            constant = self.when(function, b, self.is_managed(b, value))
-            child = self.pointer(b, value)
-            self.store_reference(b, handle, slot, child)
-            self.drop(b, child)
-            b.ret_void()
-            b.position_at_end(constant)
-            b.store(value, b.gep(self.words(b, handle), [position]))
-            b.ret_void()
-        builder.call(self.helper("initialize", ir.VoidType(), [POINTER, I64, I64, I64], emit),
-                     [handle, position, slot, value])
+    def assign(self, builder, target, index, value):
+        """Replace a field, given its number among all words. The old value is released last."""
+        place = self.place(builder, target, builder.add(index, word(FIRST)))
+        old = builder.load(place)
+        builder.store(value, place)
+        self.release(builder, old)
 
-    def assign(self, builder, handle, position, slot, value):
-        """Replace a field. The old value is dropped last, by the runtime."""
-        def emit(function, b):
-            handle, position, slot, value = function.args
-            constant = self.when(function, b, self.is_managed(b, value))
-            child = self.pointer(b, value)
-            b.store(word(0), b.gep(self.words(b, handle), [position]))
-            self.store_reference(b, handle, slot, child)
-            self.drop(b, child)
-            b.ret_void()
-            b.position_at_end(constant)
-            b.store(value, b.gep(self.words(b, handle), [position]))
-            self.store_reference(b, handle, slot, NULL)
-            b.ret_void()
-        builder.call(self.helper("assign", ir.VoidType(), [POINTER, I64, I64, I64], emit),
-                     [handle, position, slot, value])
-
-    def fetch(self, builder, handle, position, slot):
-        """An owned copy of a field."""
-        def emit(function, b):
-            handle, position, slot = function.args
-            value = b.load(b.gep(self.words(b, handle), [position]))
-            constant = self.when(function, b, b.icmp_unsigned("==", value, word(0)))
-            b.ret(b.ptrtoint(self.load_reference(b, handle, slot), I64))
-            b.position_at_end(constant)
-            b.ret(value)
-        return builder.call(self.helper("fetch", I64, [POINTER, I64, I64], emit), [handle, position, slot])
+    def fetch(self, builder, target, index):
+        """An owned copy of a field, given its number among all words."""
+        value = self.read(builder, target, FIRST + index if isinstance(index, int) else builder.add(index, word(FIRST)))
+        self.retain(builder, value)
+        return value
 
     def field(self, builder, value, index, raw=0):
-        return self.fetch(builder, self.pointer(builder, value), word(raw + index), word(index))
+        return self.fetch(builder, value, raw + index)
 
     def new_array(self, builder, count, value):
         """`count` elements, each a copy of `value`, which is consumed."""
         def emit(function, b):
             count, value = function.args
-            handle = self.allocate(b, self.descriptor_of(ARRAY, 0, 0, 8, 1), count)
+            made = self.obtain(b, self.describe(b, ARRAY, 0, 0, 8, 1), count)
             check, body, done = (function.append_basic_block(name) for name in ("check", "fill", "done"))
             entry = b.block
             b.branch(check)
@@ -177,21 +99,26 @@ class FunctionalRuntime(ManagedRuntime):
             index.add_incoming(word(0), entry)
             b.cbranch(b.icmp_unsigned("<", index, count), body, done)
             b.position_at_end(body)
-            self.initialize(b, handle, index, index, self.copy(b, value))
+            self.retain(b, value)
+            self.write(b, made, b.add(index, word(FIRST)), value)
             index.add_incoming(b.add(index, word(1)), b.block)
             b.branch(check)
             b.position_at_end(done)
             self.release(b, value)
-            b.ret(b.ptrtoint(handle, I64))
+            b.ret(made)
         return builder.call(self.helper("new_array", I64, [I64, I64], emit), [count, value])
 
     def length(self, builder, value):
-        return self.element_count(builder, self.pointer(builder, value))
+        return self.read(builder, value, ELEMENTS)
 
     # Bytes ---------------------------------------------------------------
 
     def new_bytes(self, builder, count):
-        return self.allocate(builder, self.descriptor_of(TEXT, 0, 0, 1), count)
+        return self.obtain(builder, self.describe(builder, TEXT, 0, 0, 1), count)
+
+    def payload(self, builder, value):
+        """The address of the first byte after the header."""
+        return builder.inttoptr(builder.add(value, word(8 * FIRST)), POINTER)
 
     def bytes_data(self, data):
         if data not in self.texts:
@@ -201,31 +128,35 @@ class FunctionalRuntime(ManagedRuntime):
         return self.texts[data].bitcast(POINTER)
 
     def text(self, builder, data):
-        def emit(function, b):
-            source, count = function.args
-            handle = self.new_bytes(b, count)
-            self.move(b, self.payload(b, handle), source, count)
-            b.ret(b.ptrtoint(handle, I64))
-        return builder.call(self.helper("text", I64, [POINTER, I64], emit), [self.bytes_data(data), word(len(data))])
+        """A constant text."""
+        if ("text", data) not in self.shared:
+            self.shared["text", data] = self.constant_object(
+                self.descriptor(TEXT, 0, 0, 1), elements=len(data), data=data + b"\0")
+        return self.shared_value(builder, "text", data)
+
+    def shared_value(self, builder, *key):
+        value = builder.ptrtoint(self.shared[key], I64)
+        self.retain(builder, value)
+        return value
 
     def write_text(self, builder, descriptor, value):
         """Borrows the text."""
-        handle = self.pointer(builder, value)
-        builder.call(self.output.write_helper(), [ir.Constant(I32, descriptor), self.payload(builder, handle),
-                                                  self.element_count(builder, handle)])
+        builder.call(self.output.write_helper(), [ir.Constant(I32, descriptor), self.payload(builder, value),
+                                                  self.length(builder, value)])
 
     def float_box(self, builder, value):
-        handle = self.allocate(builder, self.descriptor_of(FLOAT, 1, 0), word(0))
-        builder.store(value, builder.bitcast(self.payload(builder, handle), ir.DoubleType().as_pointer()))
-        return builder.ptrtoint(handle, I64)
+        made = self.fixed(builder, FLOAT, 1, 0)
+        builder.store(value, builder.bitcast(self.payload(builder, made), ir.DoubleType().as_pointer()))
+        return made
 
     def float_value(self, builder, value):
-        payload = self.payload(builder, self.pointer(builder, value))
-        return builder.load(builder.bitcast(payload, ir.DoubleType().as_pointer()))
+        return builder.load(builder.bitcast(self.payload(builder, value), ir.DoubleType().as_pointer()))
 
     def float_constant(self, builder, value):
         bits, = struct.unpack("<q", struct.pack("<d", value))
-        return self.float_box(builder, builder.bitcast(word(bits), ir.DoubleType()))
+        if ("float", bits) not in self.shared:
+            self.shared["float", bits] = self.constant_object(self.descriptor(FLOAT, 1, 0), (bits,))
+        return self.shared_value(builder, "float", bits)
 
     # Ends ----------------------------------------------------------------
 
@@ -272,13 +203,34 @@ class FunctionalRuntime(ManagedRuntime):
         """A closure's code takes the closure and `count` arguments, and owns all of them."""
         return ir.FunctionType(I64, [I64] * (count + 1))
 
-    def closure(self, builder, code, arity, captures, delayed):
-        pointer = builder.ptrtoint(code, I64)
-        return self.make(builder, DELAYED if delayed else FUNCTION, captures,
-                         (pointer, word(WAITING if delayed else arity)))
+    def closure(self, builder, code, arity, captures):
+        if not captures:
+            if ("function", code.name) not in self.shared:
+                self.shared["function", code.name] = self.constant_object(
+                    self.descriptor(FUNCTION, 0, 0, own=(code, arity)))
+            return self.shared_value(builder, "function", code.name)
+        descriptor = self.descriptor(FUNCTION, 0, len(captures), own=(code, arity))
+        return self.filled(builder, descriptor, captures)
+
+    def delayed(self, builder, code, captures):
+        """A value that `code` computes from the captured ones, which it takes out of the object."""
+        captures = captures or [word(1)]  # The first field takes the result.
+        size = len(captures)
+        if size not in self.states:
+            prefix = 8 * (FIRST + size)
+            self.states[size] = self.static("states_" + str(size), (
+                *self.description(RUNNING, prefix, 0, 0), *self.description(READY, prefix, 0, 1),
+                *self.description(FAILED, prefix, 0, 1)))
+        return self.filled(builder, self.descriptor(DELAYED, 0, size, own=(code, self.states[size])), captures)
+
+    def filled(self, builder, descriptor, values):
+        made = self.shaped(builder, descriptor, len(values))
+        for index, value in enumerate(values):
+            self.write(builder, made, FIRST + index, value)
+        return made
 
     def enter(self, builder, closure, arguments):
-        code = builder.inttoptr(self.raw_word(builder, closure, 0), self.code_type(len(arguments)).as_pointer())
+        code = builder.inttoptr(self.described(builder, closure, CODE), self.code_type(len(arguments)).as_pointer())
         builder.ret_tail_call(code, [closure, *arguments])
 
     def apply(self, count, arity=0):
@@ -292,13 +244,13 @@ class FunctionalRuntime(ManagedRuntime):
             closure, *arguments = function.args
             wrong = function.append_basic_block("not_callable")
             managed = function.append_basic_block("managed")
-            b.cbranch(self.is_managed(b, closure), managed, wrong)
+            b.cbranch(self.is_reference(b, closure), managed, wrong)
             b.position_at_end(managed)
             tag = self.tag_of(b, closure)
             known, other = function.append_basic_block("function"), function.append_basic_block("other")
             b.cbranch(b.icmp_signed("==", tag, word(FUNCTION)), known, other)
             b.position_at_end(known)
-            arity = self.raw_word(b, closure, 1)
+            arity = self.described(b, closure, ARITY)
             exact, differs = function.append_basic_block("exact"), function.append_basic_block("differs")
             b.cbranch(b.icmp_signed("==", arity, word(arity_of_call)), exact, differs)
             b.position_at_end(exact)
@@ -354,11 +306,11 @@ class FunctionalRuntime(ManagedRuntime):
             closure, rest = function.args
             names = ("managed", "function", "wrong_count", "not_callable", "too_many")
             managed, known, wrong, not_callable, too_many = (function.append_basic_block(name) for name in names)
-            b.cbranch(self.is_managed(b, closure), managed, not_callable)
+            b.cbranch(self.is_reference(b, closure), managed, not_callable)
             b.position_at_end(managed)
             b.cbranch(b.icmp_signed("==", self.tag_of(b, closure), word(FUNCTION)), known, not_callable)
             b.position_at_end(known)
-            choice = b.switch(self.raw_word(b, closure, 1), too_many)
+            choice = b.switch(self.described(b, closure, ARITY), too_many)
             limit = self.registers - 1
             for arity in (*range(-limit, 0), *range(limit + 1)):
                 block = function.append_basic_block("arity")
@@ -385,7 +337,7 @@ class FunctionalRuntime(ManagedRuntime):
         return self.helper("spread", I64, [I64, I64], emit)
 
     def require_pair(self, function, builder, value, wrong):
-        for test in (lambda: self.is_managed(builder, value),
+        for test in (lambda: self.is_reference(builder, value),
                      lambda: builder.icmp_signed("==", self.tag_of(builder, value), word(self.program.pair))):
             block = function.append_basic_block("pair")
             builder.cbranch(test(), block, wrong)
@@ -400,7 +352,7 @@ class FunctionalRuntime(ManagedRuntime):
             block = function.append_basic_block("take_" + str(taken))
             choice.add_case(word(taken), block)
             builder.position_at_end(block)
-            code = builder.inttoptr(self.raw_word(builder, closure, 0), self.code_type(taken).as_pointer())
+            code = builder.inttoptr(self.described(builder, closure, CODE), self.code_type(taken).as_pointer())
             result = self.pass_raised(function, builder, builder.call(code, [closure, *arguments[:taken]]),
                                       *arguments[taken:])
             builder.ret_tail_call(self.apply(count - taken), [result, *arguments[taken:]])
@@ -446,74 +398,76 @@ class FunctionalRuntime(ManagedRuntime):
         """The value itself, or the result of a delayed one. Consumes its argument."""
         def emit(function, b):
             value, = function.args
-            settled = self.when(function, b, self.is_managed(b, value))
-            finished = self.when(function, b, b.icmp_signed("==", self.tag_of(b, value), word(DELAYED)))
-            state = self.raw_word(b, value, 1)
+            settled = self.when(function, b, self.is_reference(b, value))
+            descriptor = self.read(b, value, DESCRIPTOR)
+            tag = self.read(b, descriptor, TAG)
+            finished = self.when(function, b, b.icmp_signed("<=", tag, word(DELAYED)))
+            b.ret_tail_call(self.resume_function(), [value])
+            for block in (settled, finished):
+                b.position_at_end(block)
+                b.ret(value)
+        return self.helper("force", I64, [I64], emit)
+
+    def resume_function(self):
+        """The result of a delayed value, which is computed at the first call."""
+        def emit(function, b):
+            value, = function.args
+            descriptor = self.read(b, value, DESCRIPTOR)
+            tag = self.read(b, descriptor, TAG)
             waiting, running, ready = (function.append_basic_block(name) for name in ("waiting", "running", "ready"))
-            choice = b.switch(state, running)
-            choice.add_case(word(WAITING), waiting)
+            choice = b.switch(tag, running)
             choice.add_case(word(READY), ready)
+            choice.add_case(word(DELAYED), waiting)
             b.position_at_end(running)
             self.stop(b, self.program.loop_message, self.program.failure_status)
             b.position_at_end(ready)
-            result = self.field(b, value, 0, 2)
-            self.release(b, value)
+            result = self.read(b, value, FIRST)
+            self.take(b, value, 1, True)
             b.ret(result)
             b.position_at_end(waiting)
-            handle = self.pointer(b, value)
-            state_at = b.gep(self.words(b, handle), [word(1)])
-            b.store(word(RUNNING), state_at)
-            code = b.inttoptr(self.raw_word(b, value, 0), self.code_type(0).as_pointer())
-            result = b.call(code, [self.copy(b, value)])
+            states = self.read(b, descriptor, STATES)
+            self.write(b, value, DESCRIPTOR, states)
+            code = b.inttoptr(self.read(b, descriptor, CODE), self.code_type(0).as_pointer())
+            result = b.call(code, [value])
             if self.raises:
                 failed = function.append_basic_block("failed")
                 evaluated = self.when(function, b, b.icmp_unsigned("!=", result, word(0)))
-                result = b.call(function, [result])
+                result = b.call(self.force_function(), [result])
                 fine = self.when(function, b, b.icmp_unsigned("==", result, word(0)))
                 b.branch(failed)
                 b.position_at_end(evaluated)
                 b.branch(failed)
                 b.position_at_end(failed)
                 error = self.take_raised(b)
-                self.settle(b, handle, error, FAILED)
-                self.release(b, value)
                 self.store_raised(b, error)
+                self.settle(b, value, error, b.add(states, word(16 * STATE_WORDS)))
                 b.ret(word(0))
                 again = function.append_basic_block("again")
                 choice.add_case(word(FAILED), again)
                 b.position_at_end(again)
-                self.store_raised(b, self.field(b, value, 0, 2))
-                self.release(b, value)
+                error = self.read(b, value, FIRST)
+                self.take(b, value, 1, True)
+                self.store_raised(b, error)
                 b.ret(word(0))
                 b.position_at_end(fine)
             else:
-                result = b.call(function, [result])
-            self.settle(b, handle, result, READY)
-            self.release(b, value)
+                result = b.call(self.force_function(), [result])
+            self.settle(b, value, result, b.add(states, word(8 * STATE_WORDS)))
             b.ret(result)
-            for block in (settled, finished):
-                b.position_at_end(block)
-                b.ret(value)
-        return self.helper("force", I64, [I64], emit)
+        return self.helper("resume", I64, [I64], emit)
 
-    def settle(self, builder, handle, result, state):
-        """Keep the result in the first field and give the other fields back."""
+    def settle(self, builder, value, result, state):
+        """Keep a copy of the result for the other owners of a delayed value, and release it."""
         def emit(function, b):
-            handle, result, state = function.args
-            count = self.descriptor_word(b, handle, FIELDS_WORD)
-            check, body, done = (function.append_basic_block(name) for name in ("check", "clear", "done"))
-            entry = b.block
-            b.branch(check)
-            b.position_at_end(check)
-            index = b.phi(I64)
-            index.add_incoming(word(1), entry)
-            b.cbranch(b.icmp_signed("<", index, count), body, done)
-            b.position_at_end(body)
-            self.assign(b, handle, b.add(index, word(2)), index, word(1))
-            index.add_incoming(b.add(index, word(1)), b.block)
-            b.branch(check)
-            b.position_at_end(done)
-            b.store(state, b.gep(self.words(b, handle), [word(1)]))
-            self.assign(b, handle, word(2), word(0), self.copy(b, result))
+            value, result, state = function.args
+            count = self.read(b, value, COUNT)
+            alone = self.when(function, b, b.icmp_unsigned("!=", count, word(1)))
+            self.write(b, value, COUNT, b.sub(count, word(1)))
+            self.write(b, value, FIRST, result)
+            self.write(b, value, DESCRIPTOR, state)
+            self.retain(b, result)
             b.ret_void()
-        builder.call(self.helper("settle", ir.VoidType(), [POINTER, I64, I64], emit), [handle, result, word(state)])
+            b.position_at_end(alone)
+            self.discard(b, value)
+            b.ret_void()
+        builder.call(self.helper("settle", ir.VoidType(), [I64, I64, I64], emit), [value, result, state])

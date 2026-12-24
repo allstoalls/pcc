@@ -8,11 +8,11 @@ chr :: Int -> Char
 chr n = if leInt 0 n && lessInt n 1114112 then coerce# n else error "Prelude.chr: bad argument"
 unpack :: Text -> Int -> String
 unpack t i = if leInt (textLength# t) i then [] else case byte# t i of
-  !b | lessInt b 128 -> coerce# b : unpack t (plusInt i 1)
-     | lessInt b 224 -> coerce# (plusInt (timesInt (andInt b 31) 64) (low 1)) : unpack t (plusInt i 2)
-     | lessInt b 240 -> coerce# (plusInt (timesInt (andInt b 15) 4096) (plusInt (timesInt (low 1) 64) (low 2))) : unpack t (plusInt i 3)
-     | otherwise -> coerce# (plusInt (timesInt (andInt b 7) 262144) (plusInt (timesInt (low 1) 4096) (plusInt (timesInt (low 2) 64) (low 3)))) : unpack t (plusInt i 4)
-  where low k = andInt (byte# t (plusInt i k)) 63
+  !b | less# b 128 -> coerce# b : unpack t (plus# i 1)
+     | less# b 224 -> coerce# (plus# (times# (and# b 31) 64) (low 1)) : unpack t (plus# i 2)
+     | less# b 240 -> coerce# (plus# (times# (and# b 15) 4096) (plus# (times# (low 1) 64) (low 2))) : unpack t (plus# i 3)
+     | otherwise -> coerce# (plus# (times# (and# b 7) 262144) (plus# (times# (low 1) 4096) (plus# (times# (low 2) 64) (low 3)))) : unpack t (plus# i 4)
+  where low k = and# (byte# t (plus# i k)) 63
 isBetween :: Char -> Char -> Char -> Bool
 isBetween a b c = leInt (ord a) (ord c) && leInt (ord c) (ord b)
 isDigit, isLower, isUpper, isAlpha, isLetter, isAlphaNum, isSpace, isPunctuation, isHexDigit, isOctDigit, isControl, isPrint, isAscii, isAsciiUpper, isAsciiLower, isSymbol :: Char -> Bool
@@ -127,6 +127,24 @@ class Read a where
   readsPrec :: Int -> ReadS a
   readList :: ReadS [a]
   readList s = readBrackets s
+  readPrec :: ReadPrec a
+  readPrec = ReadPrec# readsPrec
+  readsPrec = case readPrec of ReadPrec# f -> f
+  readListPrec :: ReadPrec [a]
+  readListPrec = ReadPrec# (\_ -> readList)
+newtype ReadPrec a = ReadPrec# (Int -> ReadS a)
+instance Functor ReadPrec where fmap f (ReadPrec# g) = ReadPrec# (\d s -> [(f a, r) | (a, r) <- g d s])
+instance Applicative ReadPrec where { pure a = ReadPrec# (\_ s -> [(a, s)]); (<*>) = ap }
+instance Monad ReadPrec where
+  ReadPrec# g >>= k = ReadPrec# (\d s -> [p | (a, r) <- g d s, p <- case k a of ReadPrec# h -> h d r])
+instance MonadFail ReadPrec where fail _ = ReadPrec# (\_ _ -> [])
+instance Alternative ReadPrec where { empty = ReadPrec# (\_ _ -> []); ReadPrec# f <|> ReadPrec# g = ReadPrec# (\d s -> f d s ++ g d s) }
+instance MonadPlus ReadPrec
+prec :: Int -> ReadPrec a -> ReadPrec a
+prec n (ReadPrec# f) = ReadPrec# (\d s -> if d <= n then f n s else [])
+step, reset :: ReadPrec a -> ReadPrec a
+step (ReadPrec# f) = ReadPrec# (\d -> f (d + 1))
+reset (ReadPrec# f) = ReadPrec# (\_ -> f 0)
 readBrackets :: Read a => ReadS [a]
 readBrackets = readParen False (\r -> [pr | ("[", s) <- lex r, pr <- readl s]) where
   readl s = [([], t) | ("]", t) <- lex s] ++ [(x : xs, u) | (x, t) <- reads s, (xs, u) <- readl' t]

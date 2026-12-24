@@ -1884,7 +1884,7 @@ def _member_keywords_rejected(fn, nargs: int) -> int:
     name = load_ptr(fn, 72)
     if ptr_is_null(owner) or ptr_is_null(name):
         return 0
-    if nargs < 1:
+    if nargs < 1 and py_native_member_is_static(fn) == 0:
         _member_unbound(owner, name)
     else:
         _member_no_keywords(_sig_lit(owner), name)

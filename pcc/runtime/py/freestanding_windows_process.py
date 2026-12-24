@@ -408,7 +408,8 @@ def spawn_process_pipe(path: c_ptr, argv: c_ptr, envp: c_ptr,
 
 @c_abi_export("pcc_win_spawn_process_redirect")
 def spawn_process_redirect(path: c_ptr, argv: c_ptr, envp: c_ptr, directory: c_ptr,
-                           stdin_fd: i64, stdout_fd: i64, stderr_fd: i64) -> i64:
+                           stdin_fd: i64, stdout_fd: i64, stderr_fd: i64,
+                           flags: i64, error_fd: i64) -> i64:
     # A negative descriptor inherits the parent's standard handle.
     child_input = GetStdHandle(-10) if stdin_fd < 0 else fd_handle(stdin_fd)
     child_output = GetStdHandle(-11) if stdout_fd < 0 else fd_handle(stdout_fd)

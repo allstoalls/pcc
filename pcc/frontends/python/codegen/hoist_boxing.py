@@ -221,8 +221,16 @@ def function_local_bindings(fd, expression_writes=None):
     return tuple(names)
 
 
+def _note_import_provider(providers, name, key):
+    keys = providers.get(name)
+    if keys is None:
+        providers[name] = [key]
+    else:
+        append_name_once(keys, key)
+
+
 def _collect_import_providers(node, providers, others):
-    """Split this owner's bindings into from-import providers and the rest.
+    """Split this owner's bindings into import providers and the rest.
 
     Mirrors ``collect_scope_bindings``: nested function, class and lambda
     bodies own their bindings, while their headers execute here.
@@ -255,13 +263,14 @@ def _collect_import_providers(node, providers, others):
         prefix = (str(getattr(node, "level", 0) or 0) + ":"
                   + str(getattr(node, "module", "") or "") + ":")
         for imported_name, bound_name in _import_names_from_stmt(node):
-            if imported_name == "*":
-                continue
-            keys = providers.get(bound_name)
-            if keys is None:
-                providers[bound_name] = [prefix + imported_name]
-            else:
-                append_name_once(keys, prefix + imported_name)
+            if imported_name != "*":
+                _note_import_provider(providers, bound_name, prefix + imported_name)
+        return
+    if isinstance(node, Import):
+        for mod_name, asname in node.names:
+            if mod_name:
+                _note_import_provider(providers, asname or mod_name.split(".", 1)[0],
+                                      mod_name if asname else mod_name.split(".", 1)[0])
         return
     if isinstance(node, (Assign, Delete)):
         for target in node.targets:
@@ -274,11 +283,6 @@ def _collect_import_providers(node, providers, others):
         for _, as_var in node.items:
             if as_var is not None:
                 _target_names(as_var, others)
-    elif isinstance(node, Import):
-        for mod_name, asname in node.names:
-            bound = asname or mod_name.split(".", 1)[0]
-            if bound:
-                append_name_once(others, bound)
     if isinstance(node, Try):
         for handler in node.handlers:
             handler_name = _dataclass_field_value(handler, "name", "")
@@ -294,15 +298,7 @@ def _collect_import_providers(node, providers, others):
                 _dataclass_field_value(node, field, None), providers, others)
 
 
-def function_import_conflict_names(fd):
-    """Names whose function-local from-imports need a runtime binding.
-
-    A from-import of a native sibling export is otherwise a static alias that
-    every later use resolves to, independent of control flow.  That is only
-    sound while each binding of the name in this function names one provider.
-    Another provider, any other binding, a parameter, or a global/nonlocal
-    declaration makes the executing binding the only correct source.
-    """
+def _function_import_providers(fd):
     providers = {}
     others = []
     for arg in fd.args:
@@ -311,6 +307,25 @@ def function_import_conflict_names(fd):
     for name in scope_declared_names(fd.body, True, True):
         append_name_once(others, name)
     _collect_import_providers(fd.body, providers, others)
+    return providers, others
+
+
+def function_binds_one_import(fd, name):
+    """Whether imports of one module or export alone bind ``name`` in ``fd``."""
+    providers, others = _function_import_providers(fd)
+    return len(providers.get(name, ())) == 1 and not name_in(others, name)
+
+
+def function_import_conflict_names(fd):
+    """Names whose function-local imports need a runtime binding.
+
+    A from-import of a native sibling export is otherwise a static alias that
+    every later use resolves to, independent of control flow.  That is only
+    sound while each binding of the name in this function names one provider.
+    Another provider, any other binding, a parameter, or a global/nonlocal
+    declaration makes the executing binding the only correct source.
+    """
+    providers, others = _function_import_providers(fd)
     conflicts = []
     for name, keys in providers.items():
         if len(keys) > 1 or name_in(others, name):

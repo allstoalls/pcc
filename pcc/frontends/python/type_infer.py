@@ -806,6 +806,10 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "eventfd_create": TYPE_INT,
     "socket_send": TYPE_INT,
     "socket_recv": TYPE_INT,
+    "socket_sendto": TYPE_INT,
+    "socket_recvfrom": TYPE_INT,
+    "write_no_sigpipe": TYPE_INT,
+    "pidfd_open": TYPE_INT,
     "socket_accept": TYPE_INT,
     "socket_shutdown": TYPE_INT,
     "socket_sockname": TYPE_INT,
@@ -1102,6 +1106,11 @@ class _InferCtx:
             own_exports,
             self.module_name,
         )
+        # Those of them that other modules assign: any object may be there.
+        self.assigned_outside: set = _globals_assigned_outside(own_exports)
+        # Module-scope names that an assignment or a function's ``global``
+        # can rebind: an import of one does not decide what it names.
+        self.rebound_globals: set = _rebound_module_names(module.body)
         # Multi-file compile: ``{base_class_name: (derived_module,
         # derived_class_name)}``. When a class C in this module is the
         # sole base of some derived class D anywhere in the closure,
@@ -4327,6 +4336,9 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 local_name = as_name or "pcc"
                 ctx.pcc_module_aliases.add(local_name)
                 scope.update(local_name, DynType(name="module:pcc"))
+                continue
+            if scope is ctx.globals and (as_name or mod_name.split(".", 1)[0]) in ctx.rebound_globals:
+                scope.update(as_name or mod_name.split(".", 1)[0], TYPE_DYN)
                 continue
             if mod_name == "math":
                 local_name = as_name or mod_name.split(".", 1)[0]
@@ -9960,13 +9972,33 @@ def _published_module_binding_type(ctx: _InferCtx, ident, ty: Type) -> Type:
     (``FLAG = sys.implementation.name == "cpython"``), and importers load
     ``.modvar.<module>.FLAG`` as that object, so an unboxed bool or float
     slot here would be read as a pointer. Ints negotiate their slot through
-    ``box_int_abi`` and keep their inferred type.
+    ``box_int_abi`` and keep their inferred type. A variable that another
+    module assigns can hold any value when this module reads it.
     """
+    if ident in ctx.assigned_outside:
+        return TYPE_DYN
     if ident not in ctx.published_object_globals or isinstance(ty, IntType):
         return ty
     if _typeconf_storage_class(ty) == "object":
         return ty
     return TYPE_DYN
+
+
+def _rebound_module_names(body) -> set:
+    from pcc.frontends.python.pipeline_exports import function_declared_module_names, module_value_binding_names
+
+    return function_declared_module_names(body) | module_value_binding_names(body)
+
+
+def _globals_assigned_outside(own_exports) -> set:
+    """Names of this module that other modules of the program assign."""
+    names = set()
+    if isinstance(own_exports, dict):
+        for export_name, info in own_exports.items():
+            if (isinstance(info, dict) and info.get("assigned_outside")
+                    and info.get("kind") == "module_global" and info.get("storage_owner") == "managed"):
+                names.add(export_name)
+    return names
 
 
 def _published_object_module_globals(own_exports, module_name: str) -> set:

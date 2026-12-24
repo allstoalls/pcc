@@ -788,7 +788,7 @@ def py_subprocess_capture_start(argv, env_map, cwd, stdout_spec: int, stderr_spe
     if status == 0:
         status = spawn_process_redirect(
             path, items, child_env, directory, -1,
-            load_i64(out_fd, 0), load_i64(err_fd, 0),
+            load_i64(out_fd, 0), load_i64(err_fd, 0), 0, -1,
         )
     store_i64(handle, 0, status)
     free(path)

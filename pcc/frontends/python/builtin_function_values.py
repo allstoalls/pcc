@@ -18,7 +18,7 @@ from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.py_ast import (
-    Assign, Attr, AugAssign, BoolLit, Call, ClassDef, Delete, For, FuncDef,
+    Assign, Attr, AugAssign, BoolLit, Call, ClassDef, Delete, ExprStmt, For, FuncDef,
     Global, If, Import, ImportFrom, Lambda, ListExpr, Module, Name, Subscript,
     Try, TupleExpr, While, With,
 )
@@ -724,6 +724,108 @@ def _star_import_modules(body, modules: list) -> None:
             _star_import_modules(node.finally_body, modules)
 
 
+def _binds_here(statement) -> set:
+    """The names ``statement`` of a class body always binds in the class."""
+    names: set = set()
+    if isinstance(statement, Assign):
+        if statement.has_value:
+            for target in statement.targets:
+                _target_names(target, names)
+    elif isinstance(statement, (FuncDef, ClassDef, Import, ImportFrom)):
+        _module_bound_names((statement,), names)
+    return names
+
+
+def _reads_global(node, name: str) -> bool:
+    """Whether ``node`` reads ``name`` where no scope around the read binds it.
+
+    A comprehension's own target counts as a read: the module then imports a
+    builtin that it does not use, and nothing else changes.
+    """
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            if _reads_global(item, name):
+                return True
+        return False
+    if node is None or isinstance(node, (str, int, float, bool)):
+        return False
+    if isinstance(node, Name):
+        return node.ident == name
+    if isinstance(node, Assign):
+        for target in node.targets:
+            found: set = set()
+            _target_names(target, found)
+            if name not in found and _reads_global(target, name):
+                return True
+        return _reads_global(node.value, name) or _reads_global(node.annotation, name)
+    if isinstance(node, ClassDef):
+        if (_reads_global(node.decorators, name) or _reads_global(node.bases, name)
+                or _reads_global(node.keywords, name)):
+            return True
+        bound = False
+        for statement in node.body:
+            if isinstance(statement, FuncDef):
+                if (not bound and _header_reads_global(statement, name)) or _body_reads_global(statement, name):
+                    return True
+            elif (not bound or isinstance(statement, ClassDef)) and _reads_global(statement, name):
+                return True
+            elif bound and _nested_scope_reads_global(statement, name):
+                return True
+            if isinstance(statement, ExprStmt):
+                # A call that runs a compound statement or a ``del`` of the
+                # body, which may unbind the name.
+                bound = False
+            elif name in _binds_here(statement):
+                bound = True
+        return False
+    if isinstance(node, FuncDef):
+        return _header_reads_global(node, name) or _body_reads_global(node, name)
+    if isinstance(node, Lambda):
+        for parameter in node.params:
+            if _reads_global(parameter.default, name):
+                return True
+        for parameter in node.params:
+            if parameter.name == name:
+                return False
+        return _reads_global(node.body, name)
+    for field in _py_ast_field_names(node):
+        if field not in ("span", "ty") and _reads_global(_py_ast_field_value(node, field, None), name):
+            return True
+    return False
+
+
+def _header_reads_global(node: FuncDef, name: str) -> bool:
+    """The same for what a definition evaluates in the scope that holds it."""
+    if _reads_global(node.decorators, name) or _reads_global(node.return_ty, name):
+        return True
+    for parameter in node.args:
+        if _reads_global(parameter.default, name) or _reads_global(parameter.annotation, name):
+            return True
+    return False
+
+
+def _body_reads_global(node: FuncDef, name: str) -> bool:
+    declared: set = set()
+    for statement in node.body:
+        if isinstance(statement, Global):
+            declared.update(statement.names)
+    if name not in declared:
+        for parameter in node.args:
+            if parameter.name == name:
+                return False
+        if name in module_bound_names(node.body):
+            return False
+    return _reads_global(node.body, name)
+
+
+def _nested_scope_reads_global(node, name: str) -> bool:
+    """Whether a lambda or a comprehension in ``node``, a statement of a class
+    body, reads ``name``: the names of the class are not visible there."""
+    from pcc.frontends.python.class_body_statements import nested_scope_reads
+
+    return len(nested_scope_reads(node, {name})) > 0
+
+
 _PARSED: dict = {}
 
 
@@ -845,7 +947,7 @@ def inject_builtin_function_values(module: Module) -> Module:
     for name in sorted(PYTHON_BUILTIN_CLASSES):
         if name in found:
             found.discard(name)
-            if name not in module_bound_names(module.body):
+            if name not in module_bound_names(module.body) and _reads_global(module.body, name):
                 imports.append(ImportFrom(
                     module.body[0].span, PYTHON_BUILTIN_CLASSES[name], ((name, None),)))
     if module.name == "_sitebuiltins":

@@ -1,14 +1,20 @@
 """Data types, classes and instances of a module."""
+import re
+
 from ..inference import Constructed, Variable as TypeVariable, prune, replace, variables_of
 from ..source_tree import Node, SourceError
-from .core import Abstraction, Binder, Choice, Deconstruct, Failure, Match, Named, Selection, Variable, Wildcard
+from .core import (
+    Abstraction, Apply, Binder, Choice, Deconstruct, Failure, Match, Named, Selection, String, Variable, Wildcard,
+)
 from .deriving import instance_text
 from .evaluation import Expressions, apply
+from .families import Families
+from .generics import MODULE as GENERICS, generic, marked
 from .names import ConstructorName, FieldName, Value
 from .solving import size_of
 from .types import (
-    APPLICATION, Class, ConstructorInfo, DataType, Instance, Polymorphic, Synonym, applied, constant, function, functions,
-    instantiated, is_quantified, spine, unsupported,
+    APPLICATION, Class, ConstructorInfo, DataType, Instance, Polymorphic, Synonym, applied, constant, default_type,
+    function, functions, instantiated, is_quantified, spine, unsupported,
 )
 
 
@@ -19,7 +25,7 @@ class Dictionary:
         self.instance, self.parameters, self.methods, self.supers = instance, parameters, methods, supers
 
 
-class Declarations(Expressions):
+class Declarations(Families, Expressions):
     def declare_types(self, nodes, scope, own):
         """Enter every type and class, then read what they contain."""
         data, classes, synonyms = [], [], []
@@ -34,15 +40,20 @@ class Declarations(Expressions):
                 if head.value in own.types:
                     raise SourceError(node.position, f"{head.value} is defined twice")
                 own.types[head.value] = item
+                if isinstance(item, DataType):
+                    self.solver.data[name] = item
                 scope.add("types", head.value, item)
                 scope.add("types", self.module_name + "." + head.value, item)
                 variables = dict(zip((binder.value for binder in head.children), parameters))
                 (classes if node.kind == "class" else synonyms if node.kind == "type-synonym" else data).append(
                     (node, item, variables))
-            elif node.kind in ("type-family", "data-family", "type-instance", "data-instance"):
-                raise unsupported(node, "a type family", "type-family")
-            elif node.kind in ("pattern-signature", "one-way-pattern", "two-way-pattern"):
-                raise unsupported(node, "a pattern synonym", "pattern-synonym")
+                if node.kind == "class":
+                    item.names = tuple(variables)
+                    self.associated_families(node, item, scope, own)
+            elif node.kind in ("type-family", "data-family"):
+                self.declare_family(node, scope, own)
+            elif node.kind == "data-instance":
+                raise unsupported(node, "a data family", "data-family")
             elif node.kind in ("splice-declaration", "foreign-export"):
                 raise unsupported(node, f"the declaration form {node.kind}", node.kind)
         self.read_synonyms(synonyms, scope)
@@ -90,6 +101,7 @@ class Declarations(Expressions):
     # Data types ----------------------------------------------------------
 
     def read_data(self, node, data, variables, scope, own):
+        self.strict_fields = node.kind == "data" and not self.extensions.isdisjoint(("Strict", "StrictData"))
         result = applied(constant(data.name), *data.parameters)
         fields = {}
         for part in node.children:
@@ -132,10 +144,22 @@ class Declarations(Expressions):
                 context = self.types.constraints(item, scope, inside, equalities)
                 continue
             self.read_field(item, scope, inside, types, fields, strict)
+        context, types, further = self.settled_fields(context, types, node)
         return ConstructorInfo(self.module_name + "." + node.value, data, 0, None,
-                               (*data.parameters, *existential.values()), context, tuple(types), result,
+                               (*data.parameters, *existential.values(), *further), context, tuple(types), result,
                                tuple(strict), tuple(fields), tuple(equalities), short=node.value,
                                fixity=self.fixities.get(node.value))
+
+    def settled_fields(self, context, types, node):
+        """(context, types, new variables) of a constructor whose fields may use type families."""
+        further, known = [], []
+
+        def fresh():
+            further.append(self.outer_variable())
+            return further[-1]
+        types = [self.types.settled(item, fresh, known, node) for item in types]
+        context = self.types.settled_context(context, fresh, known, node)
+        return (*known, *context), types, further
 
     def read_field(self, item, scope, inside, types, fields, strict):
         names, written = [None], item
@@ -149,7 +173,7 @@ class Declarations(Expressions):
             bare = written
             while bare.kind in ("unpack", "no-unpack", "paren"):
                 bare = bare.children[0]
-            strict.append(bare.kind == "strict")
+            strict.append(bare.kind == "strict" or bare.kind != "lazy" and self.strict_fields)
 
     def read_general(self, node, data, result, scope):
         """Constructors with a written type. A result such as `T Int` is an equality of the parameter with Int."""
@@ -173,7 +197,8 @@ class Declarations(Expressions):
             else:
                 equalities.append((parameter, argument))
         change = lambda item: replace(item, chosen)
-        variables = (*data.parameters, *(item for item in inside.values() if item not in chosen))
+        context, types, further = self.settled_fields(context, types, node)
+        variables = (*data.parameters, *(item for item in inside.values() if item not in chosen), *further)
         return [ConstructorInfo(
             self.module_name + "." + name.value, data, 0, None, variables,
             tuple((klass, tuple(map(change, given))) for klass, given in context), tuple(map(change, types)), result,
@@ -188,11 +213,17 @@ class Declarations(Expressions):
                 return variables[-1]
             context, type_ = instantiated(type_, fresh)
         dictionaries = tuple(self.fresh("dictionary") for _ in context)
+        used = variables_of(type_)
+        for klass, types in uses[0][0].context:
+            if klass.family is not None and types[-1] in used:  # The field has this type.
+                context, dictionaries = (*context, (klass, types)), (*dictionaries, self.fresh("dictionary"))
+                variables.append(types[-1])
+        passed = dictionaries[:sum(klass.family is None for klass, _ in context)]
         for info, _ in uses:
             found = self.fresh(name)
             patterns = tuple(Binder(found) if other == name else Wildcard() for other in info.fields)
             rows.append(((Deconstruct(info, tuple(self.fresh("dictionary") for _ in info.context), patterns),),
-                         apply(Variable(found), tuple(map(Variable, dictionaries)))))
+                         apply(Variable(found), tuple(map(Variable, passed)))))
         body = Choice(Match((Variable(subject),), tuple(rows)), Failure(f"No match in record selector {name}"))
         unique = self.module_name + "." + name
         self.define(unique, Abstraction((*dictionaries, subject), body))
@@ -212,16 +243,30 @@ class Declarations(Expressions):
         for part in node.children:
             if part.kind == "context":
                 klass.supers = self.types.constraints(part, scope, variables)
+                known = []
+                self.types.settled_context(klass.supers, self.outer_variable, known, part)
+                if known:
+                    raise unsupported(part, "a type family in the context of a class", "class-context-family")
             elif part.kind == "dependencies":
                 position = {name: index for index, name in enumerate(variables)}
                 klass.dependencies = tuple(tuple(tuple(position[item.value] for item in side.children)
                                                  for side in item.children) for item in part.children)
         body = next((part.children for part in node.children if part.kind == "where"), ())
         klass.bodies = [item for item in body if item.kind in ("function", "pattern-binding")]
+        for item in body:
+            if item.kind == "type-instance":
+                head = item.children[0]
+                while head.kind in ("apply", "paren"):
+                    head = head.children[0]
+                family = scope.type(head.value, head)
+                if family not in klass.families:
+                    raise SourceError(item.position, f"{head.value} is not a type family of the class")
+                klass.families[family] = item
         own_constraint = (klass, klass.parameters)
         for item in body:
-            if item.kind in ("type-family", "data-family", "default-signature", "type-instance"):
-                raise unsupported(item, f"the class item {item.kind}", "class-" + item.kind)
+            if item.kind == "default-signature":
+                name, written = item.children
+                klass.signatures[name.value] = self.types.signature(written, scope, variables)[0]
             if item.kind != "signature":
                 continue
             *names, written = item.children
@@ -249,18 +294,24 @@ class Declarations(Expressions):
                 text = f"No instance nor default method for class operation {name}"
                 self.define(unique, Abstraction((self.fresh("dictionary"),), Failure(text)))
                 continue
-            full = Polymorphic((*klass.parameters, *scheme.variables), ((klass, klass.parameters), *scheme.context),
-                               scheme.type)
+            full = default_type(klass, name)
             self.define(unique, self.signed(given[name], full, {}, klass.scope))
 
     # Instances -----------------------------------------------------------
 
+    def associated_families(self, node, klass, scope, own):
+        for part in node.children:
+            for item in part.children if part.kind == "where" else ():
+                if item.kind in ("type-family", "data-family"):
+                    klass.families[self.declare_family(item, scope, own)] = None
+
     def read_instance(self, node, scope):
-        """Enter an instance declaration; its methods are checked later."""
+        """Enter an instance declaration; its methods are checked later. Its type families come with it."""
         head = next(item for item in node.children if item.kind not in ("overlap", "where", "warned"))
         body = next((item.children for item in node.children if item.kind == "where"), ())
         klass, variables, context, types, equalities = self.instance_head(head, scope)
         instance = self.new_instance(klass, tuple(variables.values()), context, types, node, equalities)
+        self.associated(klass, types, body, scope, node)
         return instance, body, scope, variables
 
     def instance_head(self, head, scope):
@@ -270,7 +321,14 @@ class Declarations(Expressions):
         equalities = []
         context = tuple(item for part in contexts for item in self.types.constraints(part, scope, variables, equalities))
         (klass, types), = self.types.constraints(Node("context", body.position, None, [body]), scope, variables)
-        return klass, variables, context, types, tuple(equalities)
+        known = []
+
+        def fresh():
+            variables[f"family {len(variables)}"] = found = self.outer_variable()
+            return found
+        context = self.types.settled_context(context, fresh, known, head)
+        equalities = [tuple(self.types.settled(item, fresh, known, head) for item in pair) for pair in equalities]
+        return klass, variables, (*known, *context), types, tuple(equalities)
 
     def new_instance(self, klass, variables, context, types, node, equalities=()):
         words = []
@@ -278,23 +336,49 @@ class Declarations(Expressions):
             head = spine(type_)[0]
             words.append(head.name if isinstance(head, Constructed) else "any")
         name = self.unique_global(klass.name + " " + " ".join(words))
-        instance = Instance(klass, variables, context, types, name, equalities=equalities)
+        instance = Instance(klass, variables, context, types, name, equalities=equalities, position=node.position)
         klass.instances.append(instance)
         return instance
+
+    def describe(self, name):
+        """Make the instance of Typeable for a type constructor, unless there is one."""
+        klass = self.solver.typeable
+        unique = f"{klass.name} {name}"
+        if unique in self.used:
+            return
+        self.used.add(unique)
+        module, short = re.fullmatch(r"((?:[A-Z][\w']*\.)*)(.+)", name).groups()
+        instance = Instance(klass, (), (), (Constructed(name),), unique, equalities=())
+        klass.instances.append(instance)
+        method = unique + " typeRep#"
+        self.define(method, Abstraction((self.fresh("self"),), Apply(
+            Named(self.basis["typeName#"].name), (String(module[:-1]), String(short)))))
+        self.dictionaries.append(Dictionary(instance, (), (Named(method),), ()))
 
     def instance_methods(self, instance, nodes, scope, names):
         """Check the methods of an instance and make its dictionary."""
         klass, solver = instance.klass, self.solver
-        given = {}
+        given, written = {}, {}
         for node in nodes:
-            if node.kind in ("signature",) or node.kind not in ("function", "pattern-binding"):
+            if node.kind == "signature":
+                written.update((item.value, (item, node.children[-1])) for item in node.children[:-1])
+            if node.kind not in ("function", "pattern-binding"):
                 continue
             if node.kind != "function" or node.value.rsplit(".", 1)[-1] not in klass.methods and \
                     node.value not in klass.methods:
                 raise SourceError(node.position, f"{node.value} is not a method of the class")
             given[node.value] = node
+        for name, (item, type_) in written.items():
+            if name not in given:
+                raise SourceError(item.position, f"the signature of {name} has no method")
+            given[name] = _with_signature(given[name], type_)
         mapping = dict(zip(klass.parameters, instance.types))
         for name, (index, scheme) in klass.methods.items():
+            if name not in given and instance.reuse is None and name in klass.signatures and name in klass.defaults:
+                position = instance.position
+                given[name] = Node("function", position, name, [Node("clause", position, None, [
+                    Node("patterns", position), Node("right-side", position, None, [
+                        Node("default-method", position, (klass, name))])])])
             if name not in given and instance.reuse is None:
                 instance.methods[index] = klass.defaults[name]
                 continue
@@ -327,13 +411,20 @@ class Declarations(Expressions):
         parameters = solver.assume_context(instance.context, skolems)
         # A superclass comes from a smaller type; one of the same size could be the result itself.
         size = size_of(instance.types)
-        solver.givens[mark:] = [given for given in solver.givens[mark:]
-                                if isinstance(given[2], Variable) or size_of(given[1]) < size]
+        every = solver.givens[mark:]
+        solver.givens[mark:] = [given for given in every if isinstance(given[2], Variable) or size_of(given[1]) < size]
         outer, solver.wanted = solver.wanted, []
         inside = {variable: replace(type_, skolems) for variable, type_ in mapping.items()}
-        supers = [solver.need(parent, tuple(replace(item, inside) for item in arguments), nodes_position(nodes, scope))
-                  for parent, arguments in klass.supers]
-        rest = solver.reduce(solver.wanted)
+
+        def needed():
+            solver.wanted = []
+            return [solver.need(parent, tuple(replace(item, inside) for item in arguments), instance.position)
+                    for parent, arguments in klass.supers], solver.reduce(solver.wanted)
+        try:
+            supers, rest = needed()
+        except SourceError:  # The size of a type family says nothing about that of its result.
+            solver.givens[mark:] = every
+            supers, rest = needed()
         if rest:
             solver.ambiguous(rest[0])
         solver.wanted = outer
@@ -360,7 +451,8 @@ class Declarations(Expressions):
         via = next((item for item in node.children if item.kind == "via"), None)
         _, contexts, body = self.types.opened(head)
         klass, variables, context, types, equalities = self.instance_head(head, scope)
-        data = scope.type(self.head_name(body), body)
+        name = self.head_name(body)
+        data = self.tuple_constructor(len(name) - 1).data if name.startswith("(,") else scope.type(name, body)
         return (data, Node("class-object", node.position, klass), node.value or via and "via", via,
                 (variables, context, types, equalities))
 
@@ -369,9 +461,13 @@ class Declarations(Expressions):
         node = node.children[-1]
         while node.kind in ("paren", "apply"):
             node = node.children[0]
-        return node.value
+        if node.kind in ("type-operators", "type-operation"):
+            return node.children[1].value
+        if node.kind == "tuple":
+            return "(" + "," * (len(node.children) - 1) + ")"
+        return "[]" if node.kind == "list-type" else node.value
 
-    def derive(self, items, scope):
+    def derive(self, items, scope, own):
         """Enter the derived instances of a module. Their contexts depend on each other."""
         entered = []
         for data, node, strategy, via, rest in items:
@@ -387,11 +483,16 @@ class Declarations(Expressions):
             klass = klass or scope.type(node.value, node)
             if not isinstance(klass, Class):
                 raise unsupported(node, "deriving a constraint synonym", "deriving")
+            if klass is self.solver.typeable:
+                continue  # Every type has it.
             short = klass.name.rsplit(".", 1)[-1]
             higher = arity_of(klass)
-            text = instance_text(short, data) if strategy in (None, "stock") and klass.name.startswith("Prelude.") else None
+            text = instance_text(short, data) if strategy in (None, "stock") and klass.name.startswith(
+                ("Prelude.", "Data.Data.")) else None
             wraps = bool(data.constructors) and data.constructors[0].newtype
-            reuse = None
+            reuse, represented, mapped = None, None, []
+            if klass.name in (GENERICS + ".Generic", GENERICS + ".Generic1") and strategy in (None, "stock"):
+                represented, text, mapped = generic(data, higher, node)
             if text is None and strategy is None and ("DeriveAnyClass" in self.extensions or not klass.methods):
                 strategy = "anyclass"
             if strategy in ("newtype", "via") or text is None and wraps and strategy != "anyclass":
@@ -411,7 +512,10 @@ class Declarations(Expressions):
                         reuse = self.shortened(reuse, data.parameters[len(parameters):], node)
                     needs = [(klass, (*fixed, reuse))]
                 else:
-                    needs = self.needed(klass, data, higher) if text else []
+                    needs = self.needed(klass, data, higher) if text and represented is None else [
+                        (self.base.types["Functor"], (item,)) for item in mapped]
+                    if klass.name == "Data.Data.Data":  # Its superclass needs the parameters that no field mentions.
+                        needs += [(self.solver.typeable, (item,)) for item in parameters]
                 variables = tuple(dict.fromkeys(item for type_ in (*types, *(reuse and (reuse,) or ()))
                                                 for item in variables_of(type_)))
                 instance = self.new_instance(klass, variables, (), types, node)
@@ -427,6 +531,12 @@ class Declarations(Expressions):
                 instance.reuse = (*instance.types[:-1], reuse)
             inner = scope.child()
             inner.values.update({info.short: ConstructorName(info, info.fixity) for info in data.constructors})
+            if represented is not None:
+                inner.values.update(marked(self.modules[GENERICS] if GENERICS in self.modules else own))
+                given = dict(zip(data.parameters, spine(instance.types[-1])[1]))
+                names = {str(index): item for index, item in enumerate(instance.variables)}
+                self.enter_equation(next(iter(klass.families)), names, instance.types,
+                                    replace(represented, given), node)
             entered.append((instance, needs, text or "", node, inner))
         changed = True
         while changed:
@@ -493,6 +603,18 @@ class Declarations(Expressions):
         return next((part.children for part in instance.children if part.kind == "where"), ())
 
 
+def _with_signature(node, type_):
+    """A method that has the written type inside: `m = let { m' :: type; m' = ... } in m'`."""
+    position, hidden = node.position, node.value + " inside"
+    body = Node("let", position, None, [
+        Node("bindings", position, None, [
+            Node("signature", position, None, [Node("var", position, hidden), type_]),
+            Node("function", position, hidden, node.children)]),
+        Node("var", position, hidden)])
+    return Node("function", position, node.value, [Node("clause", position, None, [
+        Node("patterns", position), Node("right-side", position, None, [body])])])
+
+
 def arrows(kind):
     """The number of parameters that a written kind adds."""
     count = 0
@@ -506,25 +628,21 @@ def arity_of(klass, seen=()):
     """How many arguments the last type parameter of a class takes: one for Functor, none for Eq."""
     if klass in seen or not klass.parameters:
         return 0
-    parameter, pending = klass.parameters[-1], []
+    parameter, pending, most = klass.parameters[-1], [], 0
     for _, scheme in klass.methods.values():
         pending += [scheme.type, *(item for _, types in scheme.context for item in types)]
     while pending:
         head, arguments = spine(pending.pop())
         if head is parameter:
-            return len(arguments)
+            most = max(most, len(arguments))  # A type family can also have it without arguments.
         pending.extend(arguments)
-    return max((arity_of(parent, (*seen, klass)) for parent, types in klass.supers
+    return most or max((arity_of(parent, (*seen, klass)) for parent, types in klass.supers
                 if types and prune(types[-1]) is parameter), default=0)
 
 
 def _same(left, right):
     from .types import same
     return same(left, right)
-
-
-def nodes_position(nodes, scope):
-    return nodes[0].position if nodes else "an instance"
 
 
 __all__ = ("Declarations", "Dictionary", "functions")

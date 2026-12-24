@@ -377,6 +377,7 @@ class GenerationLoweringMixin:
         setattr(self, "_unsafe_bindings", {})
         setattr(self, "_extern_decls", {})
         setattr(self, "_boxed_int_module_global_names", set())
+        setattr(self, "_star_function_names", set())
         setattr(self, "_native_module_aliases", {})
         setattr(self, "_native_module_constant_bindings", {})
         setattr(self, "_native_builtin_module_aliases", {})

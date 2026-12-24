@@ -10,10 +10,11 @@ import sys
 
 from pcc.extern import c_int64, c_obj, c_ptr, c_rawptr, extern
 from pcc.unsafe import (
-    close, fd_control, load_i32, socket_accept, socket_bind,
-    socket_connect, socket_getsockopt, socket_listen, socket_open,
-    socket_peername, socket_setsockopt, socket_shutdown, socket_sockname,
-    stack_alloc, store_i32,
+    close, fd_control, free, load_i32, malloc, ptr_add, socket_accept,
+    socket_bind, socket_connect, socket_getsockopt, socket_listen,
+    socket_open, socket_peername, socket_recvfrom, socket_sendto,
+    socket_setsockopt, socket_shutdown, socket_sockname, stack_alloc,
+    store_i32,
 )
 
 _recv = extern("py_asyncio_fd_recv", (c_ptr, c_int64), c_obj)
@@ -36,6 +37,7 @@ else:
 SOCK_STREAM = 1
 SOCK_DGRAM = 2
 IPPROTO_TCP = 6
+IPPROTO_UDP = 17
 IPPROTO_IPV6 = 41
 TCP_NODELAY = 1
 SHUT_RD = 0
@@ -46,6 +48,7 @@ if sys.platform == 'linux':
     SOL_SOCKET = 1
     SO_REUSEADDR = 2
     SO_ERROR = 4
+    SO_BROADCAST = 6
     SO_KEEPALIVE = 9
     SO_REUSEPORT = 15
     IPV6_V6ONLY = 26
@@ -53,6 +56,7 @@ else:
     SOL_SOCKET = 0xffff
     SO_REUSEADDR = 4
     SO_ERROR = 0x1007
+    SO_BROADCAST = 0x20
     SO_KEEPALIVE = 8
     SO_REUSEPORT = 0x200
     IPV6_V6ONLY = 27
@@ -153,6 +157,9 @@ def numeric_address(host):
     """(family, packed address) of a numeric host, or (0, None)."""
     if isinstance(host, bytes):
         host = host.decode('ascii')
+    if '\0' in host:
+        # inet_pton's check: the name would end there.
+        raise ValueError('embedded null character')
     packed = _ipv4_bytes(host)
     if packed is not None:
         return AF_INET, packed
@@ -194,6 +201,10 @@ def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     """
     if isinstance(host, bytes):
         host = host.decode('ascii')
+    if host is not None and '\0' in host:
+        raise ValueError('getaddrinfo() host must not contain null characters')
+    if isinstance(port, str) and '\0' in port or isinstance(port, bytes) and b'\0' in port:
+        raise ValueError('getaddrinfo() port must not contain null characters')
     if port is None or port == '' or port == b'':
         port = 0
     elif isinstance(port, (str, bytes)):
@@ -219,7 +230,7 @@ def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
             address = ('.'.join([str(byte) for byte in packed]), port)
         else:
             address = (_ipv6_text(packed), port, 0, 0)
-        for kind, protocol in ((SOCK_DGRAM, 17), (SOCK_STREAM, IPPROTO_TCP)):
+        for kind, protocol in ((SOCK_DGRAM, IPPROTO_UDP), (SOCK_STREAM, IPPROTO_TCP)):
             if type in (0, kind) and proto in (0, protocol):
                 result.append((entry_family, kind, protocol, '', address))
     if not result:
@@ -243,6 +254,8 @@ def _encode(family, address):
     port = address[1]
     if not 0 <= port <= 65535:
         raise OverflowError('bind(): port must be 0-65535.')
+    if (b'\0' if isinstance(host, bytes) else '\0') in host:
+        raise TypeError('host name must not contain null character')
     if host == '':
         host = '0.0.0.0' if family == AF_INET else '::'
     found, packed = numeric_address(host)
@@ -290,7 +303,8 @@ def _check(status):
 class Socket:
     """A nonblocking socket that owns its file descriptor."""
 
-    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, fileno=None):
+    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, fileno=None,
+                 accepted=False):
         self.family = family
         self.type = type
         self.proto = proto
@@ -300,7 +314,7 @@ class Socket:
         self._fd = fileno
         try:
             _set_nonblocking(fileno)
-            if _DARWIN:
+            if _DARWIN and not accepted:
                 self.setsockopt(SOL_SOCKET, _SO_NOSIGPIPE, 1)
         except BaseException:
             self.close()
@@ -354,7 +368,9 @@ class Socket:
 
     def accept(self):
         fd = _check(socket_accept(self._fd))
-        connection = Socket(self.family, self.type, self.proto, fd)
+        # It has this socket's options; when the peer has already reset the
+        # connection, macOS refuses to set them again.
+        connection = Socket(self.family, self.type, self.proto, fd, accepted=True)
         try:
             address = connection.getpeername()
         except OSError:
@@ -373,6 +389,32 @@ class Socket:
 
     def send(self, data):
         return _send(self._fd, data, 0)
+
+    def sendto(self, data, address):
+        if self.family != AF_UNIX and not isinstance(address, tuple):
+            name = 'AF_INET' if self.family == AF_INET else 'AF_INET6'
+            raise TypeError(f'sendto(): {name} address must be tuple, '
+                            f'not {type(address).__name__}')
+        target = _encode(self.family, address)
+        if isinstance(data, memoryview):
+            data = bytes(data)
+        return _check(socket_sendto(self._fd, _bytes_data(data), len(data), 0,
+                                    _bytes_data(target), len(target)))
+
+    def recvfrom(self, size):
+        """One datagram and its sender's address, None for a sender without."""
+        buffer = malloc(size)
+        address = stack_alloc(_ADDRESS_SIZE + 8)
+        # The address, then the 32-bit length of it.
+        store_i32(address, _ADDRESS_SIZE, _ADDRESS_SIZE)
+        try:
+            count = _check(socket_recvfrom(
+                self._fd, buffer, size, 0, address, ptr_add(address, _ADDRESS_SIZE)))
+            length = load_i32(address, _ADDRESS_SIZE)
+            sender = _decode(_bytes_new(address, length)) if length else None
+            return _bytes_new(buffer, count), sender
+        finally:
+            free(buffer)
 
     def shutdown(self, how):
         _check(socket_shutdown(self._fd, how))
@@ -403,9 +445,13 @@ class Socket:
         return load_i32(value, 0)
 
     def setsockopt(self, level, option, value):
-        storage = stack_alloc(4)
-        store_i32(storage, 0, value)
-        _check(socket_setsockopt(self._fd, level, option, storage, 4))
+        if isinstance(value, int):
+            storage = stack_alloc(4)
+            store_i32(storage, 0, value)
+            _check(socket_setsockopt(self._fd, level, option, storage, 4))
+        else:
+            data = bytes(value)
+            _check(socket_setsockopt(self._fd, level, option, _bytes_data(data), len(data)))
 
 
 def _set_nonblocking(fd):

@@ -295,10 +295,24 @@ PCC_OWNED_COMPONENT_IMPORT_PREFIXES: tuple[str, ...] = (
 PCC_OWNED_PARSER_MODULES: tuple[str, ...] = (
     "pcc.frontends.python.py_parse",
     "pcc.frontends.python.py_lex",
+    "pcc.frontends.python.except_star",
     "pcc.frontends.python.unicode_identifiers",
     "pcc.frontends.python._unicode_identifier_data",
     "pcc.frontends.python.string_escapes",
 )
+
+
+def is_pcc_owned_component(mod_name: str) -> bool:
+    for prefix in PCC_OWNED_COMPONENT_IMPORT_PREFIXES:
+        if mod_name == prefix or mod_name.startswith(prefix + "."):
+            return True
+    return mod_name in PCC_OWNED_PARSER_MODULES
+
+
+def is_component_without_package(mod_name: str) -> bool:
+    """Whether the package around ``mod_name``, a component, is not one itself."""
+    return is_pcc_owned_component(mod_name) and not is_pcc_owned_component(mod_name.rpartition(".")[0])
+
 
 ANNOTATION_ONLY_IMPORT_MODULES = frozenset(
     {"llvmlite.binding", "llvmlite.ir"}

@@ -1,0 +1,6 @@
+'c' :: Char
+[1] :: [Int]
+Just "s" :: Maybe [Char]
+(5,False)
+[6,10]
+--- status 0

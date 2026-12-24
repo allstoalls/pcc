@@ -141,6 +141,7 @@ def build_export_moved_fields(native_exports):
 DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
 DESCENDANT_METHODS = "descendant_methods"
 HAS_DESCENDANT = "has_descendant"
+ASSIGNED_METHODS = "assigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
 
 
@@ -271,6 +272,10 @@ def _method_overrides_for_graph(records, parents):
     can stand ahead of that ancestor in the subclass's MRO:
     ``class Rep(Base, MutableSequence)`` takes ``__len__`` from ``Base``, and
     ``MutableSequence.append`` must not call ``Sized.__len__`` directly.
+
+    An attribute of an instance hides a method too: ``self.close = f`` in any
+    class of the receiver's family, or an assignment elsewhere in the program
+    (ASSIGNED_METHODS).
     """
     defined = {}
     lineages = {}
@@ -320,6 +325,21 @@ def _method_overrides_for_graph(records, parents):
             if records[member].get("runtime_layout", False):
                 run_time_based.update(resolved_names(key))
                 break
+    methods = {}
+    fields = {}
+    for key, info in records.items():
+        methods[key] = {method["name"] for method in info.get("methods", ())
+                        if method.get("kind") != "property_getter"}
+        fields[key] = set(info.get("field_names", ()))
+    for key, lineage in lineages.items():
+        hidden = set()
+        for member in lineage:
+            hidden.update(records[member].get(ASSIGNED_METHODS, ()))
+            for owner in lineage:
+                hidden.update(fields[owner] & methods[member])
+        if hidden:
+            for member in lineage:
+                overrides.setdefault(member, set()).update(hidden)
     if run_time_based:
         for key in records:
             shadowed = run_time_based & resolved_names(key)

@@ -214,6 +214,9 @@ class Layer1InitMixin:
         self._entry_alloca_insert_before_function = None
         # Lazily built map of ``except ImportError`` fallback imports.
         self._import_fallbacks: Optional[dict] = None
+        # Lazily built set of the names that the module's statements assign.
+        self._module_assigned_names: Optional[set] = None
+        self._module_declared_names: Optional[set] = None
         # Source keys of local loads bound on every path (no check needed).
         self._definitely_bound_loads: set = set()
         self._entry_alloca_insert_index = -1
@@ -352,12 +355,12 @@ class Layer1InitMixin:
         # (class_override_index); the export view omits the module itself.
         self._own_class_descendant_facts: dict = {}
         self._native_boxed_int_functions: dict[str, bool] = {}
+        self._own_object_globals: dict[str, bool] = {}
+        self._star_function_names: set[str] = set()
         self._native_module_aliases: dict[str, str] = {}
         self._native_module_constant_bindings: dict[str, dict] = {}
         self._native_module_object_aliases: dict[str, str] = {}
         self._native_extension_module_env: dict[str, ir.GlobalVariable] = {}
-        # Functions of compiled modules that a star import binds.
-        self._star_import_functions: set[str] = set()
         self._native_builtin_module_aliases: dict[str, str] = {}
         self._native_builtin_value_aliases: dict[str, str] = {}
         self._native_module_attr_globals: dict[

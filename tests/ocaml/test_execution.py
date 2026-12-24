@@ -13,7 +13,7 @@ from pcc.ir.functional import compile_program
 from tests.functional.execution import HOST, UNAVAILABLE, execute
 
 PROGRAMS = Path(__file__).with_name("programs")
-native = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 
 
 @native

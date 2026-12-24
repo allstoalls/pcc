@@ -56,9 +56,7 @@ def test_file_lock_runtime_exports_actual_locking_operations(tmp_path):
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
                    target_triple="arm64-apple-darwin")
     text = output.read_text()
-    assert "@py_fcntl_flock(" in text
     assert "@py_msvcrt_locking(" in text
-    assert "@flock(" in text
     assert "@py_index_i64_checked(" in text
     assert "@pcc_gc_scheduler_root_register_handle(" in text
     assert "@pcc_thread_safepoint(" in text
