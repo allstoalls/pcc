@@ -228,7 +228,7 @@ def _runtime_archive_plan() -> str:
     runs, not how the Makefile spells it.
     """
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=PY_RUNTIME_DIR,
         capture_output=True,
         text=True,
