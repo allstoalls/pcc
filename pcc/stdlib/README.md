@@ -133,6 +133,20 @@ Each `status=skeleton` module has a real module file with API shape
 but bodies raising `NotImplementedError` on untested paths. `status=stub`
 modules have the extern bindings in place but no tests yet.
 
+## Modules of CPython that are not here
+
+An import of one of these raises `ModuleNotFoundError`, or CPython's own error
+for a module that is missing on the platform.
+
+| Module | Why |
+|---|---|
+| `tkinter`, `turtle`, `turtledemo`, `idlelib` | they need the Tk toolkit |
+| `concurrent.interpreters` | each interpreter has its own modules and objects; a compiled program has one set |
+| `profiling.sampling` | it reads the memory of another CPython process |
+| `ensurepip`, `venv` | they install packages into a CPython installation |
+| `sysconfig.__main__`, `_sysconfigdata_*` | they write and hold the values of CPython's own build |
+| `test` | CPython's test suite |
+
 ## Audit
 
 ```
