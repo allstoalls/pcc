@@ -294,7 +294,8 @@ def _check(status):
 class Socket:
     """A nonblocking socket that owns its file descriptor."""
 
-    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, fileno=None):
+    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, fileno=None,
+                 accepted=False):
         self.family = family
         self.type = type
         self.proto = proto
@@ -304,7 +305,7 @@ class Socket:
         self._fd = fileno
         try:
             _set_nonblocking(fileno)
-            if _DARWIN:
+            if _DARWIN and not accepted:
                 self.setsockopt(SOL_SOCKET, _SO_NOSIGPIPE, 1)
         except BaseException:
             self.close()
@@ -358,7 +359,9 @@ class Socket:
 
     def accept(self):
         fd = _check(socket_accept(self._fd))
-        connection = Socket(self.family, self.type, self.proto, fd)
+        # It has this socket's options; when the peer has already reset the
+        # connection, macOS refuses to set them again.
+        connection = Socket(self.family, self.type, self.proto, fd, accepted=True)
         try:
             address = connection.getpeername()
         except OSError:
@@ -433,9 +436,13 @@ class Socket:
         return load_i32(value, 0)
 
     def setsockopt(self, level, option, value):
-        storage = stack_alloc(4)
-        store_i32(storage, 0, value)
-        _check(socket_setsockopt(self._fd, level, option, storage, 4))
+        if isinstance(value, int):
+            storage = stack_alloc(4)
+            store_i32(storage, 0, value)
+            _check(socket_setsockopt(self._fd, level, option, storage, 4))
+        else:
+            data = bytes(value)
+            _check(socket_setsockopt(self._fd, level, option, _bytes_data(data), len(data)))
 
 
 def _set_nonblocking(fd):
