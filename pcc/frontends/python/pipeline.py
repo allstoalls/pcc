@@ -71,7 +71,9 @@ from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_closed_world as _pipeline_closed_world
 from pcc.frontends.python import pipeline_import_policy as _pipeline_import_policy
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
-from pcc.frontends.python.provider_platform import restore_provider_platform, select_provider_platform
+from pcc.frontends.python.provider_platform import (
+    restore_provider_platform, select_provider_platform, worker_platform_prefix,
+)
 from pcc.frontends.python import pipeline_dependency_closure as _pipeline_dependency_closure
 from pcc.frontends.python import pipeline_context as _pipeline_context
 from pcc.frontends.python import module_action_dag as _module_action_dag
@@ -3246,7 +3248,7 @@ def _python_frontend_worker_env_prefix() -> str:
     """Keep verbose worker timing separate from aggregate CLI profiling."""
     return _pipeline_frontend_workers.worker_env_prefix(
         timing_enabled=_python_frontend_worker_timing_enabled()
-    )
+    ) + worker_platform_prefix()
 
 
 def _python_frontend_ast_wire_enabled() -> bool:

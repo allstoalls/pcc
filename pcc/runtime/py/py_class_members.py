@@ -207,6 +207,9 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
+py_dict_fromkeys = extern("py_dict_fromkeys", (c_ptr, c_ptr), c_ptr)
 py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int64)
 py_obj_isinstance_real = extern("py_obj_isinstance_real", (c_ptr, c_ptr), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -2193,7 +2196,7 @@ def _builtin_namespace_names(index: int):
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     if index == 12:
         return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
-    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy ')
+    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
 
 
 @c_abi_export("pcc_class_builtin_namespace_slot")
@@ -3117,6 +3120,58 @@ def _dict_copy_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 
 # ---- construction and lookup ----------------------------------------------------
+def _dict_fromkeys_fill(target, source, value) -> int:
+    """``target[key] = value`` for each key of ``source``; -1 with the error."""
+    iterator = py_obj_iter(source)
+    if ptr_is_null(iterator) != 0:
+        return -1
+    status: int = 1
+    while status == 1:
+        key = py_obj_next(iterator)
+        if ptr_is_null(key) != 0:
+            status = -1
+            if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
+                py_clear_exception()
+                status = 0
+        else:
+            py_obj_setitem(target, key, value)
+            py_decref(key)
+            if py_err_occurred() != 0:
+                status = -1
+    py_decref(iterator)
+    return status
+
+
+def _dict_fromkeys_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """dict.fromkeys for the class the descriptor bound: a subclass is made
+    by cls() and filled by its own __setitem__."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    given: int = _member_call_given(slots)
+    if _member_range_arity(cstr("dict"), cstr("fromkeys"), 1, 2, given, _member_call_keywords(slots)) == 0:
+        source = _object_call_arg(slots, 0)
+        value = null()
+        if given == 2:
+            value = _object_call_arg(slots, 1)
+        else:
+            value = _object_new_ref(global_load_ptr("py_None"))
+        cls = load_ptr(slots, 0)
+        if ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0:
+            result = py_dict_fromkeys(source, value)
+        else:
+            empty = py_tuple_new(0)
+            result = py_obj_call(cls, empty, null())
+            py_decref(empty)
+            if ptr_is_null(result) == 0 and _dict_fromkeys_fill(result, source, value) != 0:
+                py_decref(result)
+                result = null()
+        py_decref(value)
+        py_decref(source)
+    _object_call_release(slots)
+    return result
+
+
 def _exception_namespace_fill(namespace, index: int, captures) -> int:
     """Add the members of the exceptions with members of their own."""
     if index == 5:
@@ -3147,8 +3202,9 @@ def _builtin_namespace_build(index: int):
     # passes its code address (a function value through a helper would be
     # boxed as an object).
     captures = _object_member_captures(cstr("self"))
+    cls_captures = _object_member_captures(cstr("cls"))
     status: int = 0
-    if ptr_is_null(captures) != 0:
+    if ptr_is_null(captures) != 0 or ptr_is_null(cls_captures) != 0:
         status = -1
     else:
         if index == 0:
@@ -3191,7 +3247,11 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("update"), py_func_new_bound(_dict_update_entry, captures, cstr("update"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("clear"), py_func_new_bound(_dict_clear_entry, captures, cstr("clear"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("copy"), py_func_new_bound(_dict_copy_entry, captures, cstr("copy"), null()), 0)
+            status = status | _object_namespace_add(namespace, cstr("fromkeys"), py_func_new_bound(_dict_fromkeys_entry, cls_captures, cstr("fromkeys"), null()), 1)
+    if ptr_is_null(captures) == 0:
         py_decref(captures)
+    if ptr_is_null(cls_captures) == 0:
+        py_decref(cls_captures)
     if status != 0:
         py_decref(namespace)
         return _class_require_result(null(), cstr("builtin namespace"),

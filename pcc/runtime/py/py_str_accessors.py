@@ -3940,6 +3940,20 @@ def py_str_maketrans3(x, y, z):
     return _str_maketrans(3, x, y, z)
 
 
+@c_abi_export("py_str_maketrans_member")
+def py_str_maketrans_member(args):
+    """str.maketrans for its bound argument tuple (py_str_member_signature)."""
+    absent = global_load_ptr("py_NotImplemented")
+    y = _member_arg(args, 1)
+    z = _member_arg(args, 2)
+    nargs: int = 3
+    if ptr_eq(y, absent) != 0:
+        nargs = 1
+    elif ptr_eq(z, absent) != 0:
+        nargs = 2
+    return _str_maketrans(nargs, _member_arg(args, 0), y, z)
+
+
 @c_abi_export("py_str_removeprefix")
 def py_str_removeprefix(s, prefix):
     if ptr_is_null(s) != 0:
@@ -4662,6 +4676,7 @@ _STR_MEMBER_STR = 62
 _STR_MEMBER_ITER = 63
 _STR_MEMBER_DUNDER_FORMAT = 64
 _STR_MEMBER_GETNEWARGS = 65
+_STR_MEMBER_MAKETRANS = 66
 
 # Native binder parameter kinds (py_func signature v1).
 _SIG_POSITIONAL = 0
@@ -4777,6 +4792,8 @@ def py_str_loop_next(source, cursor: c_ptr):
 @c_abi_export("py_str_member_name")
 def py_str_member_name(operation: int):
     """The method name of str member ``operation`` (a static C string)."""
+    if operation == _STR_MEMBER_MAKETRANS:
+        return cstr("maketrans")
     if operation >= _STR_MEMBER_ADD:
         return _special_member_name(operation)
     if operation == _STR_MEMBER_UPPER:
@@ -4865,6 +4882,8 @@ def py_str_member_name(operation: int):
 
 
 def _member_formal_count(operation: int) -> int:
+    if operation == _STR_MEMBER_MAKETRANS:
+        return 3
     if operation >= _STR_MEMBER_HASH and operation != _STR_MEMBER_DUNDER_FORMAT:
         return 1
     if operation <= _STR_MEMBER_CASEFOLD or (
@@ -4957,6 +4976,16 @@ def py_str_member_signature(operation: int):
     if ptr_is_null(signature) != 0:
         return null()
     none = global_load_ptr("py_None")
+    if operation == _STR_MEMBER_MAKETRANS:
+        # A staticmethod. NotImplemented stands for an absent argument.
+        absent = global_load_ptr("py_NotImplemented")
+        failed: int = py_member_formal(signature, 0, cstr("x"), _SIG_POSITIONAL_ONLY, null())
+        failed = failed | py_member_formal(signature, 1, cstr("y"), _SIG_POSITIONAL_ONLY, absent)
+        failed = failed | py_member_formal(signature, 2, cstr("z"), _SIG_POSITIONAL_ONLY, absent)
+        if failed != 0:
+            py_decref(signature)
+            return null()
+        return signature
     status: int = py_member_formal(signature, 0, cstr("self"), _SIG_POSITIONAL_ONLY, null())
     if operation >= _STR_MEMBER_ADD and operation < _STR_MEMBER_CONTAINS:
         status = status | py_member_formal(signature, 1, cstr("value"), _SIG_POSITIONAL_ONLY, null())

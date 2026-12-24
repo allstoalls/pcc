@@ -202,6 +202,12 @@ def test_providers_follow_the_target(monkeypatch):
     assert provider_platform.provider_exists("json")
 
 
+def test_main_program_suite_of_a_library_module_adds_no_imports():
+    source = 'import bisect\nif __name__ == "__main__":\n    import doctest\n    print(doctest.testmod())\n'
+    assert "doctest" not in provider_platform.without_other_platforms_imports(source)
+    assert provider_platform.without_other_platforms_imports(source, imported=False) == source
+
+
 def test_linux_user_database_reads_the_files_service(monkeypatch):
     """The module of the Linux target, over a stand-in for its system calls."""
     files = {

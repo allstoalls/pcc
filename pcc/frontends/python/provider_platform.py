@@ -7,6 +7,7 @@ where it runs, so its source stays out of the program.
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import Optional
 
@@ -40,8 +41,10 @@ _PROVIDER_PLATFORMS = {
     "tty": _POSIX,
 }
 
-# The platform of the running compilation, or "" for the host.
+# The platform of the running compilation, or "" for the host. The worker
+# processes of a compilation for another platform get it by this variable.
 _selected = [""]
+_WORKER_VARIABLE = "PCC_PROVIDER_PLATFORM"
 
 
 def platform_of_target(target_triple: Optional[str]) -> str:
@@ -69,7 +72,13 @@ def restore_provider_platform(previous: str) -> None:
 
 
 def provider_platform() -> str:
-    return _selected[0] or sys.platform
+    return _selected[0] or os.environ.get(_WORKER_VARIABLE, "") or sys.platform
+
+
+def worker_platform_prefix() -> str:
+    """What a worker's command line sets, with a leading space, or ""."""
+    platform = provider_platform()
+    return "" if platform == sys.platform else " " + _WORKER_VARIABLE + "=" + platform
 
 
 def provider_exists(module_name: str) -> bool:
@@ -78,9 +87,12 @@ def provider_exists(module_name: str) -> bool:
     return platforms is None or provider_platform() in platforms
 
 
-def _platform_guard(code: str) -> Optional[bool]:
-    """Whether the suite of ``if <code>:`` runs on the selected platform;
-    None when the condition does not only compare ``sys.platform``."""
+def _platform_guard(code: str, imported: bool) -> Optional[bool]:
+    """Whether the suite of ``if <code>:`` runs on the selected platform, in
+    an ``imported`` module; None when the condition does not only compare
+    ``sys.platform`` or tell whether the module is the main program."""
+    if imported and code.replace("'", '"') == '__name__ == "__main__"':
+        return False
     for alias in ("_sys.platform", "sys.platform"):
         if code.startswith(alias):
             rest = code[len(alias):].strip()
@@ -102,14 +114,15 @@ def _platform_guard(code: str) -> Optional[bool]:
     return (provider_platform() == name) == same
 
 
-def without_other_platforms_imports(source: str) -> str:
-    """Blank the suites of a stdlib module that other platforms run.
+def without_other_platforms_imports(source: str, imported: bool = True) -> str:
+    """Blank the suites of a stdlib module that other platforms run, and what
+    an ``imported`` module does only as the main program.
 
     Only for finding its imports, and only at module level: ``if sys.platform
     == "win32":`` with its ``elif`` and ``else:``. The compiled module keeps
     them all.
     """
-    if "sys.platform" not in source:
+    if "sys.platform" not in source and "__main__" not in source:
         return source
     out: list[str] = []
     active: Optional[bool] = None
@@ -121,9 +134,9 @@ def without_other_platforms_imports(source: str) -> str:
         at_margin = bool(text) and line[0] not in " \t)]}#" and not in_string
         if at_margin:
             if text.startswith("if ") and text.endswith(":"):
-                active = taken = _platform_guard(text[3:-1].strip())
+                active = taken = _platform_guard(text[3:-1].strip(), imported)
             elif text.startswith("elif ") and text.endswith(":") and taken is not None:
-                active = False if taken else _platform_guard(text[5:-1].strip())
+                active = False if taken else _platform_guard(text[5:-1].strip(), imported)
                 taken = True if taken else active
             elif text == "else:" and taken is not None:
                 active = not taken

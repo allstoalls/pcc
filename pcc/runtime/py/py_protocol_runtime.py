@@ -23,6 +23,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
@@ -1754,6 +1755,10 @@ def py_dict_subclass_getattr(obj, name):
     member = py_dict_namespace_member(name)
     if ptr_is_null(member) != 0:
         return null()
+    if _type_of(member) == PY_TYPE_CLASSMETHOD:
+        # fromkeys binds the class.
+        py_decref(member)
+        return py_class_getattr(_instance_class(obj), name)
     bound = py_instance_bind_method(member, obj, name)
     py_decref(member)
     return bound

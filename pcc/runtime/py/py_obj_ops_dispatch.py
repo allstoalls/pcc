@@ -6129,6 +6129,11 @@ def _py_obj_getattr_impl(o, name, fallback):
         bound_operation: int = _bound_method_operation(tag, name)
         if bound_operation != 0:
             return _py_bound_method(o, bound_operation)
+        if tag == PY_TYPE_DICT and strcmp(name, cstr("fromkeys")) == 0:
+            dict_type = py_type_builtin(o)
+            fromkeys = py_class_getattr(dict_type, name)
+            py_decref(dict_type)
+            return fromkeys
 
     if tag == PY_TYPE_STR:
         result = py_str_getattr(o, name)

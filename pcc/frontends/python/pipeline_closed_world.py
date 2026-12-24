@@ -10,6 +10,7 @@ import json
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.driver import paths as _pipeline_paths
+from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 
@@ -479,20 +480,30 @@ def _closed_world_reexport_round_changed(changes) -> bool:
 
 def _platform_star_branches(stmt):
     """The star imports of each branch of ``if sys.platform ...`` and its
-    ``elif`` and ``else``, or None for another statement."""
+    ``elif`` and ``else``, those of the branch that runs on the platform of
+    the program, None when that is unknown; ``(None, None)`` for another
+    statement."""
     from pcc.frontends.python.py_ast import Attr as _Attr
     from pcc.frontends.python.py_ast import Compare as _Compare
     from pcc.frontends.python.py_ast import If as _If
     from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
+    from pcc.frontends.python.py_ast import StrLit as _StrLit
+    from pcc.frontends.python.provider_platform import provider_platform
 
     branches = []
+    running = None
+    decided = False
     while True:
         if not isinstance(stmt, _If) or not isinstance(stmt.cond, _Compare):
-            return None
+            return None, None
         tested = stmt.cond.lhs
         if (not isinstance(tested, _Attr) or tested.name != "platform"
                 or _py_ast_field_value(tested.obj, "ident", "") not in ("sys", "_sys")):
-            return None
+            return None, None
+        named = stmt.cond.rhs.value if isinstance(stmt.cond.rhs, _StrLit) else None
+        taken = None
+        if named is not None and stmt.cond.op in ("==", "!="):
+            taken = (named == provider_platform()) == (stmt.cond.op == "==")
         blocks = [stmt.body]
         following = stmt.else_body
         nested = len(following) == 1 and isinstance(following[0], _If)
@@ -501,17 +512,23 @@ def _platform_star_branches(stmt):
         for block in blocks:
             branches.append([child for child in block if isinstance(child, _ImportFrom)
                              and any(name == "*" for name, _alias in _py_ast_field_value(child, "names", ()))])
+        if not decided:
+            if taken:
+                running = len(branches) - len(blocks)
+            elif taken is False and not nested:
+                running = len(branches) - 1
+            decided = taken is not False
         if not nested:
-            return branches
+            return branches, None if running is None else branches[running]
         stmt = following[0]
 
 
 def _closed_world_exporting_imports(ast_mod, mod_name, src_path, known_modules):
     """The from-imports of a module body whose names the module exports.
 
-    A module can have one star import for each platform. The modules of the
-    other platforms are not in the program (provider_platform), which leaves
-    one branch; when several could run, the names stay run-time lookups.
+    A module can have one star import for each platform. When it is unknown
+    which branch runs and the program has the modules of several, the names
+    stay run-time lookups.
     """
     from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
 
@@ -520,8 +537,10 @@ def _closed_world_exporting_imports(ast_mod, mod_name, src_path, known_modules):
         if isinstance(stmt, _ImportFrom):
             found.append(stmt)
             continue
-        branches = _platform_star_branches(stmt)
-        if not branches or not all(branches):
+        branches, running = _platform_star_branches(stmt)
+        if running is not None:
+            found.extend(running)
+        if running is not None or not branches or not all(branches):
             continue
         linked = [branch for branch in branches
                   if any(_resolve_ast_import_from_module(src_path, mod_name, child) in known_modules
@@ -1118,7 +1137,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
     binds its alias; a parameter or local of the same name may make a path
     that names no module write, which only keeps a global in object storage.
     The path is the module an import binds; the caller keeps the ones it
-    compiles.
+    compiles. An assignment to any object but ``self`` has the empty path.
     """
     from pcc.frontends.python.py_parse import _Assign as _PPAssign
     from pcc.frontends.python.py_parse import _Attr as _PPAttr
@@ -1198,6 +1217,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
                 if text.isidentifier():
                     setattr_writes.append((call.args[0], text))
     writes: list = []
+    object_writes: dict = {}
     changes_class = False
     while targets:
         target = targets.pop()
@@ -1212,13 +1232,34 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             path = _closed_world_raw_dotted_path(target.obj, aliases)
             if path is not None:
                 writes.append((path, target.name))
+            elif type(target.obj) is not _PPName or target.obj.ident != "self":
+                object_writes[target.name] = True
     for receiver, name in setattr_writes:
         if name == "__class__":
             changes_class = True
         path = _closed_world_raw_dotted_path(receiver, aliases)
         if path is not None:
             writes.append((path, name))
+        else:
+            object_writes[name] = True
+    for name in object_writes:
+        writes.append(("", name))
     return writes, changes_class
+
+
+def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:
+    """Record on each class export its methods that an assignment anywhere in
+    the program may replace on the class or hide on an instance:
+    ``parser.optionxform = str``. The receiver's class is not known here."""
+    names = {name for path, name in attribute_writes if path not in native_exports}
+    if not names:
+        return
+    for exports in native_exports.values():
+        for info in exports.values():
+            if isinstance(info, dict) and info.get("kind") == "class":
+                info[ASSIGNED_METHODS] = tuple([
+                    method["name"] for method in info.get("methods", ()) if method["name"] in names
+                ])
 
 
 def _closed_world_assignable_globals(native_exports, annotated_globals, boxed_modules,

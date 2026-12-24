@@ -26,6 +26,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     ("replaced_definitions", "replaced_provider"),
     ("assigned_variables", "assigned_settings"),
     ("rebound_modules", "rebound_module_provider"),
+    ("replaced_methods", "replaced_method_provider"),
     ("platform_star_imports", "platform_star_provider platform_star_parts platform_star_windows"),
 ])
 def test_program_matches_cpython(program, provider, tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):

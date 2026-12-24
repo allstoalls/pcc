@@ -18,6 +18,7 @@ from pcc.frontends.python import pipeline_packages as _pipeline_packages
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
+from pcc.frontends.python.pipeline_freestanding import source_declares_runtime_port_module
 from pcc.frontends.python.provider_platform import provider_exists, without_other_platforms_imports
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
@@ -254,6 +255,9 @@ def _top_level_import_targets(
     masked_source = _source_import_discovery_text(source)
     targets: list[tuple[str, str]] = []
     seen: set[str] = set()
+    # A runtime port takes markers and constants from pcc's modules and never
+    # runs the initializer of the package, which is the compiler's own.
+    runtime_port = source_declares_runtime_port_module(source)
 
     def resolve(module_name: str) -> Optional[str]:
         if script_dir is not None:
@@ -300,7 +304,7 @@ def _top_level_import_targets(
         parts = module_name.split(".")
         for index in range(1, len(parts)):
             parent_name = ".".join(parts[:index])
-            if parent_name in seen:
+            if parent_name in seen or (runtime_port and parent_name == "pcc"):
                 continue
             parent_src = resolve(parent_name)
             if parent_src is None:
@@ -2681,7 +2685,7 @@ def _expand_recursive_stdlib(
         except OSError:
             continue
         if _native_stdlib_root_for_path(cur_src) is not None:
-            source = without_other_platforms_imports(source)
+            source = without_other_platforms_imports(source, cur_src != ordered_srcs[0])
             # Providers are ordinary packages too.  Pull their relative and
             # same-package imports after recursive stdlib admission; the first
             # relative-closure pass necessarily ran before these files were
@@ -2810,7 +2814,7 @@ def _expand_required_native_builtin_providers(
         except OSError:
             continue
         if _native_stdlib_root_for_path(src_path) is not None:
-            source = without_other_platforms_imports(source)
+            source = without_other_platforms_imports(source, src_path != ordered_srcs[0])
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if _native_stdlib_root_for_path(local_src) is not None:
                     admit(local_mod, local_src)

@@ -141,3 +141,31 @@ def test_build_tool_windows_record_and_validation_execute_real_bodies():
     module = _load_source(path, "_pcc_build_tool_windows_values", "win32")
     module.test_pwd_struct_passwd_sequence_surface_matches_cpython()
     module.test_pwd_lookup_input_validation_matches_cpython()
+
+
+@pytest.mark.parametrize("target, taken", [
+    ("x86_64-pc-windows-msvc", "a"),
+    ("aarch64-unknown-linux-gnu", "d"),
+    ("arm64-apple-darwin", "b"),
+])
+def test_star_imports_of_the_target_platform_are_exports(target, taken):
+    from pcc.frontends.python.pipeline_closed_world import _closed_world_exporting_imports
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    module = parse_and_lift(
+        "import sys\n"
+        "if sys.platform == 'win32':\n    from a import *\n"
+        "elif sys.platform != 'linux':\n    from b import *\n"
+        "elif sys.platform == 'cygwin':\n    from c import *\n"
+        "else:\n    from d import *\n",
+        "m.py", "m",
+    )
+    previous = provider_platform.select_provider_platform(target)
+    try:
+        found = _closed_world_exporting_imports(module, "m", "m.py", {"a", "b", "c", "d"})
+        prefix = provider_platform.worker_platform_prefix()
+    finally:
+        provider_platform.restore_provider_platform(previous)
+    assert [stmt.module for stmt in found] == [taken]
+    platform = provider_platform.platform_of_target(target)
+    assert prefix == ("" if platform == sys.platform else " PCC_PROVIDER_PLATFORM=" + platform)

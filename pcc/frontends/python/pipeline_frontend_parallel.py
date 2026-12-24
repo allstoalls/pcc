@@ -11,6 +11,7 @@ from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
 from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_globals as _publish_assigned_globals
+from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_methods as _publish_assigned_methods
 from pcc.frontends.python.pipeline_closed_world import _read_global_writes_wire
 from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replaced_definitions
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
@@ -765,6 +766,7 @@ def build_shared_exports(
     _publish_assigned_globals(
         native_exports, global_writes, assignable_globals,
     )
+    _publish_assigned_methods(native_exports, global_writes)
     merge_reexport_edges(module_names, native_exports, reexport_edges)
     flatten_class_export_fields(native_exports)
     repair_default_global_owners(native_exports)

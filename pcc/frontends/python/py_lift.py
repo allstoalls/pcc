@@ -243,6 +243,9 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         docstring = flat[0].expr.value
     if L.names_package_path and os.path.basename(filename) == "__init__.py":
         flat = _with_package_path_binding(flat, filename, docstring is not None)
+    if any(isinstance(stmt, pa.AugAssign) and isinstance(stmt.target, pa.Name)
+           and stmt.target.ident == "__doc__" for stmt in flat):
+        flat = _with_docstring_binding(flat, filename, docstring)
     if L.lazy_imports.names:
         flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
     module = pa.Module(
@@ -272,6 +275,16 @@ def _defaults_move_freely(args) -> bool:
         ):
             return False
     return True
+
+
+def _with_docstring_binding(flat: list, filename: str, docstring: Optional[str]) -> list:
+    """Give ``__doc__`` its first value as a variable of a module that adds
+    to it: ``__doc__ += text`` (pdb)."""
+    span = pa.SourceSpan(filename, 1, 1, 1, 1)
+    value = pa.NoneLit(span, pa.NoneType("None")) if docstring is None else flat[0].expr
+    binding = pa.Assign(span, (pa.Name(span, _DYN, "__doc__"),), value, None, True)
+    index = 0 if docstring is None else 1
+    return flat[:index] + [binding] + flat[index:]
 
 
 def _with_package_path_binding(
