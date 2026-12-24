@@ -1,270 +1,132 @@
-// C++17 [basic.string], [string.cons], [string.accessors], [string.append],
-// [string.compare], [string.comparison].
-// Contiguous, independently owned text. No small-string ABI is assumed.
+// C++17 [string.syn]: the class, its exceptions and [string.conversions].
 #ifndef _PCC_CXX_STRING
 #define _PCC_CXX_STRING
-#include <cstddef>
-#include <cstdlib>
-#include <initializer_list>
-#include <new>
-#include <type_traits>
-namespace std {
-template<class CharT> struct char_traits;
-template<class T> class allocator;
-template<class CharT, class Traits = char_traits<CharT>,
-         class Allocator = allocator<CharT> >
-class basic_string {
-    static_assert(is_same<CharT, char>::value || is_same<CharT, wchar_t>::value,
-                  "unsupported string character type");
-    static_assert(is_same<Traits, char_traits<CharT> >::value, "custom string traits are not supported");
-    static_assert(is_same<Allocator, allocator<CharT> >::value, "custom string allocators are not supported");
-    CharT *__data;
-    size_t __size;
-    size_t __capacity;
 
-    size_t __length(const CharT *__s) const {
-        size_t __n = 0;
-        while (__s[__n]) ++__n;
-        return __n;
-    }
-    CharT *__allocate(size_t __n) const {
-        if (__n >= size_t(-1) / sizeof(CharT)) ::abort();
-        return static_cast<CharT *>(::operator new((__n + 1) * sizeof(CharT)));
-    }
-    void __init(const CharT *__s, size_t __n) {
-        __data = __allocate(__n);
-        for (size_t __i = 0; __i < __n; ++__i) __data[__i] = __s[__i];
-        __data[__n] = 0;
-        __size = __n;
-        __capacity = __n;
-    }
-    int __compare(const CharT *__s, size_t __n) const {
-        for (size_t __i = 0; __i < __size && __i < __n; ++__i) {
-            if (__data[__i] == __s[__i]) continue;
-            if (sizeof(CharT) == 1)
-                return static_cast<unsigned char>(__data[__i]) < static_cast<unsigned char>(__s[__i]) ? -1 : 1;
-            return __data[__i] < __s[__i] ? -1 : 1;
-        }
-        return __size == __n ? 0 : __size < __n ? -1 : 1;
-    }
+#pragma GCC system_header
+
+#include <__pcc_string.h>
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR // Without it, inline functions have no definitions.
+#include <cerrno>
+#include <cstdlib>
+#include <cwchar>
+#include <stdexcept>
+// <cstdio> needs the target's va_list, which some targets do not have yet.
+extern "C" int snprintf(char *, size_t, const char *, ...);
+
+namespace std {
+// The C function reports an error through errno, which keeps its value otherwise.
+class __pcc_number_scan {
+    int __saved;
+    const char *__name;
 
 public:
-    using value_type = CharT;
-    using traits_type = Traits;
-    using allocator_type = Allocator;
-    using size_type = size_t;
-    using reference = CharT &;
-    using const_reference = const CharT &;
-    using iterator = CharT *;
-    using const_iterator = const CharT *;
-    static constexpr size_t npos = size_t(-1);
-
-    basic_string() { __init(nullptr, 0); }
-    basic_string(const CharT *__s) { __init(__s, __length(__s)); }
-    basic_string(const CharT *__s, size_t __n) { __init(__s, __n); }
-    basic_string(initializer_list<CharT> __list) { __init(__list.begin(), __list.size()); }
-    basic_string(const basic_string &__other) { __init(__other.__data, __other.__size); }
-    ~basic_string() { ::operator delete(__data); }
-
-    basic_string &operator=(const basic_string &__other) {
-        if (this != &__other) {
-            basic_string __copy(__other);
-            swap(__copy);
-        }
-        return *this;
+    explicit __pcc_number_scan(const char *__n) : __saved(errno), __name(__n) { errno = 0; }
+    ~__pcc_number_scan() {
+        if (errno == 0) errno = __saved;
     }
-    basic_string &operator=(const CharT *__text) {
-        basic_string __copy(__text);
-        swap(__copy);
-        return *this;
+    void __check(size_t __length, bool __fits, size_t *__idx) const {
+        if (__length == 0) __pcc_throw_invalid_argument(__name);
+        if (errno == ERANGE || !__fits) __pcc_throw_out_of_range(__name);
+        if (__idx != nullptr) *__idx = __length;
     }
-    basic_string &operator=(CharT __c) {
-        basic_string __copy(&__c, 1);
-        swap(__copy);
-        return *this;
-    }
-    basic_string &operator=(initializer_list<CharT> __list) {
-        basic_string __copy(__list);
-        swap(__copy);
-        return *this;
-    }
-    void swap(basic_string &__other) {
-        CharT *__p = __data;
-        size_t __n = __size;
-        size_t __cap = __capacity;
-        __data = __other.__data;
-        __size = __other.__size;
-        __capacity = __other.__capacity;
-        __other.__data = __p;
-        __other.__size = __n;
-        __other.__capacity = __cap;
-    }
-    size_t size() const { return __size; }
-    size_t length() const { return __size; }
-    size_t capacity() const { return __capacity; }
-    bool empty() const { return __size == 0; }
-    const CharT *c_str() const { return __data; }
-    CharT *data() { return __data; }
-    const CharT *data() const { return __data; }
-    iterator begin() { return __data; }
-    const_iterator begin() const { return __data; }
-    iterator end() { return __data + __size; }
-    const_iterator end() const { return __data + __size; }
-    reference operator[](size_t __i) { return __data[__i]; }
-    const_reference operator[](size_t __i) const { return __data[__i]; }
-    reference front() { return *__data; }
-    const_reference front() const { return *__data; }
-    reference back() { return __data[__size - 1]; }
-    const_reference back() const { return __data[__size - 1]; }
-
-    void clear() {
-        __size = 0;
-        __data[0] = 0;
-    }
-    void reserve(size_t __n) {
-        if (__n <= __capacity) return;
-        CharT *__next = __allocate(__n);
-        for (size_t __i = 0; __i <= __size; ++__i) __next[__i] = __data[__i];
-        ::operator delete(__data);
-        __data = __next;
-        __capacity = __n;
-    }
-    basic_string &append(const CharT *__s, size_t __n) {
-        if (__n > size_t(-1) - __size) ::abort();
-        size_t __required = __size + __n;
-        if (__required > __capacity) {
-            // The source can be a subrange of this string. Retain the old
-            // storage until both parts have been copied.
-            size_t __next_size = __required;
-            if (__capacity <= (size_t(-1) / sizeof(CharT) - 1) / 2 &&
-                2 * __capacity > __required) __next_size = 2 * __capacity;
-            CharT *__next = __allocate(__next_size);
-            for (size_t __i = 0; __i < __size; ++__i) __next[__i] = __data[__i];
-            for (size_t __i = 0; __i < __n; ++__i) __next[__size + __i] = __s[__i];
-            ::operator delete(__data);
-            __data = __next;
-            __capacity = __next_size;
-        } else {
-            // A valid overlapping source can include the terminating zero.
-            for (size_t __i = __n; __i > 0; --__i) __data[__size + __i - 1] = __s[__i - 1];
-        }
-        __size = __required;
-        __data[__size] = 0;
-        return *this;
-    }
-    basic_string &append(const CharT *__s) { return append(__s, __length(__s)); }
-    basic_string &append(const basic_string &__other) { return append(__other.__data, __other.__size); }
-    void push_back(CharT __c) { append(&__c, 1); }
-    void pop_back() { __data[--__size] = 0; }
-    basic_string &operator+=(CharT __c) { push_back(__c); return *this; }
-    basic_string &operator+=(const CharT *__s) { return append(__s); }
-    basic_string &operator+=(const basic_string &__other) { return append(__other); }
-
-    // Each unit has its own copy, because no other unit can call a function
-    // that returns a string on every target yet.
-    __attribute__((internal_linkage)) basic_string substr(size_t __pos = 0, size_t __n = npos) const {
-        if (__pos > __size) ::abort();
-        size_t __rest = __size - __pos;
-        return basic_string(__data + __pos, __n < __rest ? __n : __rest);
-    }
-    // char_traits<char> orders characters as unsigned char, the other traits
-    // by value ([char.traits.specializations]).
-    int compare(const basic_string &__other) const { return __compare(__other.__data, __other.__size); }
-    int compare(const CharT *__s) const { return __compare(__s, __length(__s)); }
-    size_t find_last_of(const CharT *__s, size_t __pos, size_t __n) const {
-        size_t __i = __pos < __size ? __pos + 1 : __size;
-        while (__i > 0) {
-            --__i;
-            for (size_t __k = 0; __k < __n; ++__k)
-                if (__data[__i] == __s[__k]) return __i;
-        }
-        return npos;
-    }
-    size_t find_last_of(const CharT *__s, size_t __pos = npos) const {
-        return find_last_of(__s, __pos, __length(__s));
-    }
-    size_t find_last_of(const basic_string &__s, size_t __pos = npos) const {
-        return find_last_of(__s.__data, __pos, __s.__size);
-    }
-    size_t find_last_of(CharT __c, size_t __pos = npos) const { return find_last_of(&__c, __pos, 1); }
 };
-template<class CharT, class Traits, class Allocator>
-bool operator==(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return __a.compare(__b) == 0;
+
+#define _PCC_STRING_TO_INTEGER(name, type, wide, narrow_function, wide_function) \
+inline type name(const string &__s, size_t *__idx = nullptr, int __radix = 10) { \
+    const __pcc_number_scan __scan(#name); \
+    char *__end = nullptr; \
+    const wide __value = ::narrow_function(__s.c_str(), &__end, __radix); \
+    __scan.__check(__end - __s.c_str(), static_cast<type>(__value) == __value, __idx); \
+    return static_cast<type>(__value); \
+} \
+inline type name(const wstring &__s, size_t *__idx = nullptr, int __radix = 10) { \
+    const __pcc_number_scan __scan(#name); \
+    wchar_t *__end = nullptr; \
+    const wide __value = ::wide_function(__s.c_str(), &__end, __radix); \
+    __scan.__check(__end - __s.c_str(), static_cast<type>(__value) == __value, __idx); \
+    return static_cast<type>(__value); \
 }
-template<class CharT, class Traits, class Allocator>
-bool operator==(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
-    return __a.compare(__b) == 0;
+_PCC_STRING_TO_INTEGER(stoi, int, long, strtol, wcstol)
+_PCC_STRING_TO_INTEGER(stol, long, long, strtol, wcstol)
+_PCC_STRING_TO_INTEGER(stoul, unsigned long, unsigned long, strtoul, wcstoul)
+_PCC_STRING_TO_INTEGER(stoll, long long, long long, strtoll, wcstoll)
+_PCC_STRING_TO_INTEGER(stoull, unsigned long long, unsigned long long, strtoull, wcstoull)
+#undef _PCC_STRING_TO_INTEGER
+
+#define _PCC_STRING_TO_FLOATING(name, type, narrow_function, wide_function) \
+inline type name(const string &__s, size_t *__idx = nullptr) { \
+    const __pcc_number_scan __scan(#name); \
+    char *__end = nullptr; \
+    const type __value = ::narrow_function(__s.c_str(), &__end); \
+    __scan.__check(__end - __s.c_str(), true, __idx); \
+    return __value; \
+} \
+inline type name(const wstring &__s, size_t *__idx = nullptr) { \
+    const __pcc_number_scan __scan(#name); \
+    wchar_t *__end = nullptr; \
+    const type __value = ::wide_function(__s.c_str(), &__end); \
+    __scan.__check(__end - __s.c_str(), true, __idx); \
+    return __value; \
 }
-template<class CharT, class Traits, class Allocator>
-bool operator==(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return 0 == __b.compare(__a);
-}
-template<class CharT, class Traits, class Allocator>
-bool operator!=(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return __a.compare(__b) != 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator!=(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
-    return __a.compare(__b) != 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator!=(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return 0 != __b.compare(__a);
-}
-template<class CharT, class Traits, class Allocator>
-bool operator<(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return __a.compare(__b) < 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator<(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
-    return __a.compare(__b) < 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator<(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return 0 < __b.compare(__a);
-}
-template<class CharT, class Traits, class Allocator>
-bool operator<=(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return __a.compare(__b) <= 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator<=(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
-    return __a.compare(__b) <= 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator<=(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return 0 <= __b.compare(__a);
-}
-template<class CharT, class Traits, class Allocator>
-bool operator>(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return __a.compare(__b) > 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator>(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
-    return __a.compare(__b) > 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator>(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return 0 > __b.compare(__a);
-}
-template<class CharT, class Traits, class Allocator>
-bool operator>=(const basic_string<CharT, Traits, Allocator> &__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return __a.compare(__b) >= 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator>=(const basic_string<CharT, Traits, Allocator> &__a, const CharT *__b) {
-    return __a.compare(__b) >= 0;
-}
-template<class CharT, class Traits, class Allocator>
-bool operator>=(const CharT *__a, const basic_string<CharT, Traits, Allocator> &__b) {
-    return 0 >= __b.compare(__a);
-}
-using string = basic_string<char>;
-using wstring = basic_string<wchar_t>;
-#if defined(__cpp_unicode_characters) && __cpp_unicode_characters >= 200704L
-using u16string = basic_string<char16_t>;
-using u32string = basic_string<char32_t>;
+_PCC_STRING_TO_FLOATING(stof, float, strtof, wcstof)
+_PCC_STRING_TO_FLOATING(stod, double, strtod, wcstod)
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+_PCC_STRING_TO_FLOATING(stold, long double, strtold, wcstold)
 #endif
+#undef _PCC_STRING_TO_FLOATING
+
+template<class CharT>
+inline basic_string<CharT> __pcc_decimal_text(unsigned long long __value, bool __negative) {
+    CharT __digits[21];
+    int __i = 21;
+    do {
+        __digits[--__i] = static_cast<CharT>('0' + __value % 10);
+        __value /= 10;
+    } while (__value != 0);
+    if (__negative) __digits[--__i] = static_cast<CharT>('-');
+    return basic_string<CharT>(__digits + __i, 21 - __i);
 }
+template<class CharT> inline basic_string<CharT> __pcc_signed_text(long long __value) {
+    const unsigned long long __magnitude = static_cast<unsigned long long>(__value);
+    return std::__pcc_decimal_text<CharT>(__value < 0 ? 0ULL - __magnitude : __magnitude, __value < 0);
+}
+template<class CharT, class T>
+inline basic_string<CharT> __pcc_fixed_text(const char *__format, T __value) {
+    char __local[64];
+    const int __n = ::snprintf(__local, sizeof(__local), __format, __value);
+    if (__n < 64) return basic_string<CharT>(__local, __local + __n);
+    char *__room = static_cast<char *>(::operator new(__n + 1));
+    ::snprintf(__room, __n + 1, __format, __value);
+    basic_string<CharT> __text;
+    __text.reserve(__n);
+    __text.append(__room, __room + __n);
+    ::operator delete(__room);
+    return __text;
+}
+#define _PCC_TO_STRING(type, function, argument) \
+inline string to_string(type __value) { return std::function<char>argument; } \
+inline wstring to_wstring(type __value) { return std::function<wchar_t>argument; }
+_PCC_TO_STRING(int, __pcc_signed_text, (__value))
+_PCC_TO_STRING(long, __pcc_signed_text, (__value))
+_PCC_TO_STRING(long long, __pcc_signed_text, (__value))
+_PCC_TO_STRING(unsigned, __pcc_decimal_text, (__value, false))
+_PCC_TO_STRING(unsigned long, __pcc_decimal_text, (__value, false))
+_PCC_TO_STRING(unsigned long long, __pcc_decimal_text, (__value, false))
+_PCC_TO_STRING(float, __pcc_fixed_text, ("%f", static_cast<double>(__value)))
+_PCC_TO_STRING(double, __pcc_fixed_text, ("%f", __value))
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+_PCC_TO_STRING(long double, __pcc_fixed_text, ("%Lf", __value))
+#endif
+#undef _PCC_TO_STRING
+
+inline namespace literals {
+inline namespace string_literals {
+inline string operator""s(const char *__s, size_t __n) { return string(__s, __n); }
+inline wstring operator""s(const wchar_t *__s, size_t __n) { return wstring(__s, __n); }
+inline u16string operator""s(const char16_t *__s, size_t __n) { return u16string(__s, __n); }
+inline u32string operator""s(const char32_t *__s, size_t __n) { return u32string(__s, __n); }
+}
+}
+}
+#endif
 #endif

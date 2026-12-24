@@ -4,16 +4,14 @@ Admitted are scalars with a constant initializer or none, explicit-brace
 arrays, and class objects whose default constructor and destructor are trivial.
 An object without an initializer is zero-initialized ([dcl.init]/10).
 The shared C declaration owner supplies persistent internal
-storage, not a runtime guard. Dynamic initialization, destruction and
-switch-body declaration hoisting stay gated.
+storage, not a runtime guard. Every other object is initialized when control
+reaches it (local_static_objects.py).
 
 The object of an inline function or a template specialization belongs to every
-unit that defines the function ([dcl.inline]/6). A constant one of integral or
+unit that defines the function ([dcl.inline]/6). One of integral or
 enumeration type, or an array of arithmetic elements, gets its Itanium name and
 a definition that the linker keeps one copy of. So does a thread_local object of
-these types, constant or not. Every other one stays gated: a second object
-of the same name in the function, one with static storage duration that code can
-write, and one that a constructor or a destructor defines.
+these types. Those in constructors and destructors stay gated.
 
 `thread_local` implies `static` at block scope ([dcl.stc]/4). Each thread's
 object starts from the constant initializer ([basic.start.static]/2), so
@@ -22,7 +20,7 @@ reaching the declaration does nothing.
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
-from pcc.frontends.cpp.constants import KNOWN, converted_fact
+from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.objects import static_initializer, static_value, zero_initializer
 from pcc.frontends.cpp.sema import Symbol
@@ -44,11 +42,6 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
             or parser.instantiating_template or getattr(parser, 'class_template_method', None) is not None):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                             'local statics require a non-template, non-inline function definition', keyword.coord)
-    if parser.switch_contexts:
-        # The shared C switch owner rejects initialized declarations crossed
-        # by dispatch. Do not erase that protection or reach a backend error.
-        raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
-                            'local statics in switch bodies require declaration hoisting', keyword.coord)
     thread = keyword.value == 'thread_local'
     if parser._peek().value == ('static' if thread else 'thread_local'):
         parser.cursor.take()
@@ -60,10 +53,36 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     dtype = parser._type(storage_specifiers=[keyword])
     if constant:
         dtype = qualify_const(dtype)
+    position, names = parser.cursor.position, dict(parser.scope.names)
+    try:
+        declaration = _constant(parser, owner, dtype, storage, for_init=for_init, constexpr=constexpr, thread=thread)
+        if not parser.switch_contexts or not isinstance(declaration, c_ast.Decl):
+            return declaration
+        # The C switch owner rejects an initialized declaration that dispatch crosses.
+        parser.static_storage.append(declaration)
+        return c_ast.EmptyStatement(keyword.coord)
+    except CppDiagnostic as error:
+        # An object that a jump can pass has its constant value nevertheless ([basic.start.static]/2).
+        unknown = parser.switch_contexts and not getattr(error, 'proven', False) and not is_class_type(dtype)
+        if constexpr or thread or unknown or not error.code.startswith('cpp.unsupported.'):
+            raise
+        parser.cursor.position = position
+        parser.scope.names.clear()
+        parser.scope.names.update(names)
+        name, _ = parser._declarator(dtype, allow_class_element=True)
+        parser.cursor.position = position
+        parser.scope.names.clear()
+        parser.scope.names.update(names)
+        from pcc.frontends.cpp.local_static_objects import declare as declare_object
+        return declare_object(parser, owner, dtype, name, for_init)
+
+
+def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
+    """The declaration of an object that needs no code."""
     name, dtype = parser._declarator(dtype, allow_class_element=True)
     shared = getattr(owner, 'definition_linkage', None) == 'external_odr'
     if shared:
-        _check_shared(parser, owner, name, qualify_const(dtype) if constexpr else dtype, thread)
+        _check_shared(parser, owner, name, dtype)
     if array_type(dtype):
         from pcc.frontends.cpp.local_static_arrays import declare
         declaration = declare(parser, name, dtype, for_init=for_init)
@@ -77,7 +96,6 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         dtype = object_type(parser, dtype, name.coord)
     string_pointer = unqualified(dtype) == PointerType(qualify_const("char"))
     if is_class_type(dtype):
-        assert not shared
         if thread:
             raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                                 'a thread_local class object is not implemented', name.coord)
@@ -125,8 +143,10 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
             parser._convert(expression, dtype, name.coord)
             proof = converted_fact(parser._constant_fact(expression), dtype, parser.types, name.coord)
             if proof.status != KNOWN:
-                raise CppDiagnostic('cpp.unsupported.dynamic-initialization',
-                                    'a local static initializer requires a modeled target constant', name.coord)
+                from pcc.frontends.cpp.dynamic_initialization import NotStatic
+                raise NotStatic('cpp.unsupported.dynamic-initialization',
+                                'a local static initializer requires a modeled target constant', name.coord,
+                                None, proof.status == NOT_CONSTANT)
             initializer = parser._enum_constant_expression(dtype, proof.value, name.coord).node
     elif parser._peek().value in ('{', '('):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
@@ -149,27 +169,25 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     return _share(parser, owner, name, declaration) if shared else declaration
 
 
-def _check_shared(parser, owner, name, dtype, thread):
+def _check_shared(parser, owner, name, dtype):
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
-    leaf, constant = dtype, isinstance(dtype, ConstType)
+    leaf = dtype
     while array_type(leaf):
         leaf = leaf.element
-        constant = isinstance(leaf, ConstType)
     supported = parser.types.arithmetic_operand if array_type(dtype) else parser.types.integral
-    if (not constant and not thread or not supported(unqualified(leaf)) and not is_enum_type(leaf)
+    if (not supported(unqualified(leaf)) and not is_enum_type(leaf)
             or getattr(owner, 'constructor', False) or getattr(owner, 'destructor', False)
-            or name.value in owner.shared_statics or not has_inline_definitions(parser)):
+            or not has_inline_definitions(parser)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                             'this static object of an inline function or a template specialization is not implemented',
                             name.coord)
-    owner.shared_statics.add(name.value)
 
 
 def _share(parser, owner, name, declaration):
     """The object that every unit defining `owner` shares; its block declares nothing."""
     symbol = parser.scope.names[name.value]
-    encoding = owner.c_name[2:] if owner.c_name.startswith('_Z') else str(len(owner.c_name)) + owner.c_name
-    symbol.c_name = '_ZZ' + encoding + 'E' + str(len(name.value)) + name.value
+    from pcc.frontends.cpp.local_static_objects import shared_name
+    symbol.c_name = '_Z' + shared_name(owner, name.value)
     parser.function_projection_names.add(symbol.c_name)
     announced = parser._decl(symbol.c_name, symbol.dtype, name.coord)
     thread = ['thread_local'] if 'thread_local' in declaration.storage else []

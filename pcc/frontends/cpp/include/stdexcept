@@ -1,9 +1,8 @@
-// C++17 [diagnostics], [std.exceptions]. The const char* constructors,
-// shared message lifetime, copy operations and what() are available.
-// Constructors taking std::string require its separate storage owner.
+// C++17 [std.exceptions]. Copies of an exception share its message.
 #ifndef _PCC_CXX_STDEXCEPT
 #define _PCC_CXX_STDEXCEPT
 #include <new>
+#include <__pcc_string.h>
 
 namespace std {
 class __pcc_message_exception : public exception {
@@ -12,16 +11,22 @@ class __pcc_message_exception : public exception {
     size_t *__refs;
     const char *__message;
 
+    void __keep(const char *__text, size_t __n) {
+        __refs = static_cast<size_t *>(::operator new(sizeof(size_t) + __n + 1));
+        *__refs = 1;
+        char *__dest = reinterpret_cast<char *>(__refs + 1);
+        for (size_t __i = 0; __i < __n; ++__i) __dest[__i] = __text[__i];
+        __dest[__n] = 0;
+        __message = __dest;
+    }
+
  protected:
     explicit __pcc_message_exception(const char *__text) {
         size_t __n = 0;
         while (__text[__n]) ++__n;
-        __refs = static_cast<size_t *>(::operator new(sizeof(size_t) + __n + 1));
-        *__refs = 1;
-        char *__dest = reinterpret_cast<char *>(__refs + 1);
-        for (size_t __i = 0; __i <= __n; ++__i) __dest[__i] = __text[__i];
-        __message = __dest;
+        __keep(__text, __n);
     }
+    explicit __pcc_message_exception(const string &__text) { __keep(__text.data(), __text.size()); }
 
  public:
     __pcc_message_exception(const __pcc_message_exception &__other) noexcept
@@ -47,6 +52,7 @@ class __pcc_message_exception : public exception {
 class _Type : public _Base {                                                \
  public:                                                                    \
     explicit _Type(const char *__text) : _Base(__text) {}                   \
+    explicit _Type(const string &__text) : _Base(__text) {}                 \
     _Type(const _Type &__other) noexcept : _Base(__other) {}                \
     _Type &operator=(const _Type &__other) {                                \
         _Base *__base = this;                                               \
@@ -66,5 +72,9 @@ _PCC_ERROR_CLASS(range_error, runtime_error)
 _PCC_ERROR_CLASS(overflow_error, runtime_error)
 _PCC_ERROR_CLASS(underflow_error, runtime_error)
 #undef _PCC_ERROR_CLASS
+
+[[noreturn]] inline void __pcc_throw_length_error(const char *__what) { throw length_error(__what); }
+[[noreturn]] inline void __pcc_throw_out_of_range(const char *__what) { throw out_of_range(__what); }
+[[noreturn]] inline void __pcc_throw_invalid_argument(const char *__what) { throw invalid_argument(__what); }
 }
 #endif

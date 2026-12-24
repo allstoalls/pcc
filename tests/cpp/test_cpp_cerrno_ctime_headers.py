@@ -70,7 +70,8 @@ def test_header_preprocessing_is_owned_and_byte_stable(header, monkeypatch):
     source = f'#include <{header}>\n#include <{header}>\n'
     first = preprocess_cpp(source, target_triple=LINUX)
     assert first == preprocess_cpp(source, target_triple=LINUX)
-    assert first.count('extern "C"') == 1
+    once = preprocess_cpp(f'#include <{header}>\n', target_triple=LINUX)
+    assert first.count('extern "C"') == once.count('extern "C"') > 0
 
 
 @pytest.mark.parametrize('target', [LINUX, LINUX_ARM, DARWIN])
@@ -223,11 +224,14 @@ def test_time_calls_reference_unresolved_c_library_symbols(name, source):
     assert not re.search(rf'define \S+ @{name}\(', ir)
 
 
+# macOS numbers EILSEQ 92 and has an unsigned clock_t.
 ORIGINALS = {
-    'error-numbers': ('#include <cerrno>\nint main(){return EDOM + ERANGE + EILSEQ;}\n', 151),
+    'error-numbers': ('#include <cerrno>\nint main(){return EDOM + ERANGE + EILSEQ;}\n',
+                      159 if sys.platform == 'darwin' else 151),
     'time-layout': ('#include <ctime>\nint main(){std::tm t{}; std::timespec s{}; '
                     'return int(sizeof t + sizeof s + sizeof(std::clock_t)) + TIME_UTC + '
-                    '(std::clock_t(-1) < 0) + int(CLOCKS_PER_SEC / 100000) + t.tm_isdst + int(s.tv_nsec);}\n', 92),
+                    '(std::clock_t(-1) < 0) + int(CLOCKS_PER_SEC / 100000) + t.tm_isdst + int(s.tv_nsec);}\n',
+                    91 if sys.platform == 'darwin' else 92),
 }
 
 

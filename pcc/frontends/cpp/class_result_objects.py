@@ -21,13 +21,20 @@ class ResultObject:
     def __init__(self, parser, result_type):
         self.name = _returned_name(parser)
         self.scope = parser.scope
-        self.result_type = unqualified(result_type)
+        self.result_type = unqualified(result_type)  # None while the return statements still have to give it.
         self.symbol = None
 
     def declared(self, parser, symbol):
         """Give the object a name of its own, which `place` replaces later."""
         if (self.name is None or self.symbol is not None or symbol.name != self.name
-                or parser.scope is not self.scope or unqualified(symbol.dtype) is not self.result_type):
+                or parser.scope is not self.scope):
+            return
+        dtype = unqualified(symbol.dtype)
+        if self.result_type is None:
+            from pcc.frontends.cpp.class_result_abi import in_memory
+            if not in_memory(dtype, symbol.coord):
+                return
+        elif dtype is not self.result_type:
             return
         symbol.c_name = parser._fresh_projection_name("__pcc_cpp_result_object_")
         symbol.result_object = True

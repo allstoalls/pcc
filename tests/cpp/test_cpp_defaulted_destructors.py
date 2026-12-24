@@ -134,7 +134,6 @@ DEFERRED = (
     # positively by test_cpp_destructor_exception_specifications.
     # member-body-unavailable-at-use and member-unknown-effects-at-use moved verbatim to test_cpp_member_destruction's
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
-    ('class-array-lifetime', 'struct M{~M()=default;};struct S{M members[2];~S()=default;};', 'cpp.unsupported.class-array-members'),
 )
 
 

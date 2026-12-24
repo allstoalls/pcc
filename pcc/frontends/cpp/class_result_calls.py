@@ -20,7 +20,8 @@ from pcc.frontends.cpp.class_result_guards import PendingClassResult
 class CallResultPlan(PendingClassResult):
 
     def __init__(self, parser, selected, converted_arguments, coord,
-                 object_expression=None, discarded_object=None, temporaries=()):
+                 object_expression=None, discarded_object=None, temporaries=(), virtual=False):
+        self.function = None
         self.abi = IndirectResult(parser, selected, coord)
         self.dtype = self.abi.result_type
         self.source_type = selected.dtype
@@ -46,6 +47,9 @@ class CallResultPlan(PendingClassResult):
             self.preparation.append(parser._decl(
                 name, this_type, coord, parser._convert(object_expression, this_type, coord)))
             self.arguments.insert(0, c_ast.ID(name, coord))
+            if virtual:
+                from pcc.frontends.cpp.virtual_functions import callee
+                self.function = callee(selected, c_ast.ID(name, coord), coord)
         elif object_expression is not None:
             raise ValueError('static/free call cannot consume implicit this')
         if discarded_object is not None:
@@ -60,12 +64,12 @@ class CallResultPlan(PendingClassResult):
             _reject(coord, 'a result plan cannot escape its semantic parser context')
         if unqualified(destination.dtype) != PointerType(self.dtype):
             raise CppDiagnostic('cpp.class-result-destination', 'result destination has wrong pointer type', coord)
-        call = self.abi.call(destination.node, self.arguments, coord)
+        call = self.abi.call(destination.node, self.arguments, coord, self.function)
         return c_ast.Compound(self.preparation + [call], coord) if self.preparation else call
 
 
 def selected_call(parser, selected, converted_arguments, coord,
-                  object_expression=None, discarded_object=None, temporaries=()):
+                  object_expression=None, discarded_object=None, temporaries=(), virtual=False):
     """After selection/access/default expansion/conversion, before call_result.
 
     Receiver must be the original typed pointer expression, NOT separately
@@ -74,7 +78,7 @@ def selected_call(parser, selected, converted_arguments, coord,
     """
     from pcc.frontends.cpp.parser import Expression
     plan = CallResultPlan(parser, selected, converted_arguments, coord,
-                          object_expression, discarded_object, temporaries)
+                          object_expression, discarded_object, temporaries, virtual)
     result = Expression(plan, plan.source_type)
     result.constant_object = const_qualified(selected.dtype)
     return result

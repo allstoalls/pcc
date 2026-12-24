@@ -8,11 +8,12 @@ Calls reach it through the instance registry, which holds it in place of the
 specialization that the primary template would give.
 
 A specialization that a use has already requested cannot be declared
-afterwards ([temp.expl.spec]/6). It is `constexpr` only if it says so itself
-([temp.expl.spec]/12), and is then implicitly inline. Exception specifications,
-default arguments and members of classes stay explicit gaps.
+afterwards ([temp.expl.spec]/6). It is `constexpr` or deleted only if it says so
+itself, whatever the primary template is. A `constexpr` one is implicitly inline
+([temp.expl.spec]/12). Its exception specification must be that of the
+template ([except.spec]/4). Default arguments and members of classes stay
+explicit gaps.
 """
-from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.explicit_instantiations import matching_specializations
 from pcc.frontends.cpp.sema import Scope
@@ -27,7 +28,7 @@ class ExplicitSpecialization:
 
     def __init__(self, coord):
         self.coord = coord
-        self.defined = False
+        self.declared = self.defined = False
 
 
 def _specifiers(parser):
@@ -52,10 +53,10 @@ def _specifiers(parser):
     return inline is not None or constexpr is not None, constexpr is not None
 
 
-def _check_scope(parser, name, origin):
+def check_scope(scope, name, origin):
     """[temp.expl.spec]/2: an explicit specialization is declared in a namespace that encloses the template."""
     owner = origin.owner
-    while owner is not None and owner is not parser.scope:
+    while owner is not None and owner is not scope:
         if len(name.parts) == 1 and not name.global_scope and not owner.inline:
             owner = None
             break
@@ -67,9 +68,12 @@ def _check_scope(parser, name, origin):
 
 def parse(parser):
     """After `template <>`: the declaration to emit, or None."""
+    from pcc.frontends.cpp.outside_members import define_function, member_ahead
     start = parser._peek().coord
     if parser.scope.kind != "namespace":
         _unsupported(start, "explicit specializations of members are not implemented")
+    if member_ahead(parser):
+        return define_function(parser, explicit=True)
     inline, constexpr = _specifiers(parser)
     result = parser._abstract_pointer_type(parser._type(check_lowering=False))
     name = parser._name()
@@ -80,7 +84,7 @@ def parse(parser):
         _unsupported(name.coord, "explicit specializations of members are not implemented")
     if group is not None and group.kind == "variable-template":
         from pcc.frontends.cpp.retained_variable_templates import specialize
-        _check_scope(parser, name, group)
+        check_scope(parser.scope, name, group)
         if inline and not constexpr:
             _unsupported(name.coord, "an inline specialization of this variable template is not implemented")
         return specialize(parser, group, name, result, constexpr)
@@ -101,9 +105,10 @@ def parse(parser):
     finally:
         parser.scope = parent
     parser._expect(")")
-    if parser._peek().value == "noexcept":
-        _unsupported(parser._peek().coord, "a noexcept explicit specialization is not implemented")
-    if parser._peek().value not in (";", "{"):
+    from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead
+    from pcc.frontends.cpp.exception_specifications import parse_exception_specification
+    nonthrowing = bool(parse_exception_specification(parser))
+    if parser._peek().value not in (";", "{") and not deleted_ahead(parser):
         _unsupported(parser._peek().coord, "this explicit specialization is not implemented")
     found = matching_specializations(parser, group, tuple(dtype for _, dtype in parameters), result, explicit)
     if not found:
@@ -111,14 +116,15 @@ def parse(parser):
                             "no specialization of '" + group.name + "' has the declared type", name.coord)
     if len(found) > 1:
         _unsupported(name.coord, "partial ordering of explicitly specialized templates is not implemented")
-    return _declare(parser, found[0], name, inline, constexpr, parameters, symbols, parameter_scope)
+    return _declare(parser, found[0], name, inline, constexpr, nonthrowing, parameters, symbols, parameter_scope)
 
 
-def _declare(parser, selected, name, inline, constexpr, parameters, symbols, parameter_scope):
+def _declare(parser, selected, name, inline, constexpr, nonthrowing, parameters, symbols, parameter_scope):
+    from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, finish as finish_deleted
     origin, coord = selected.template_origin, name.coord
-    _check_scope(parser, name, origin)
-    if origin.nonthrowing or origin.noreturn or origin.deleted_template:
-        _unsupported(coord, "an explicit specialization of a template with a function contract is not implemented")
+    check_scope(parser.scope, name, origin)
+    if origin.noreturn:
+        _unsupported(coord, "an explicit specialization of a function that does not return is not implemented")
     key = (origin, selected.template_arguments)
     entry = parser.instance_registry.get(key)
     if entry is None and key not in parser.constant_calls.used:
@@ -130,6 +136,7 @@ def _declare(parser, selected, name, inline, constexpr, parameters, symbols, par
         selected.explicit_inline = inline
         selected.constexpr_function = constexpr
         selected.coord = coord
+        selected.explicitly_specialized = True
         parser.function_projection_names.add(selected.c_name)
     elif entry is None or not isinstance(entry.context, ExplicitSpecialization):
         raise CppDiagnostic("cpp.specialization-after-instantiation",
@@ -137,6 +144,14 @@ def _declare(parser, selected, name, inline, constexpr, parameters, symbols, par
     selected, state = entry.value, entry.context
     if selected.constexpr_function != constexpr:
         raise CppDiagnostic("cpp.conflicting-constexpr", "function declarations must agree on constexpr", coord)
+    if selected.nonthrowing != nonthrowing:
+        raise CppDiagnostic("cpp.conflicting-exception-specification",
+                            "function declarations have different exception specifications", coord)
+    if deleted_ahead(parser):
+        finish_deleted(parser, selected, coord, redeclaration=state.declared)
+        state.defined = True
+        return None
+    state.declared = True
     if parser._peek().value == ";":
         parser.cursor.take()
         if not inline:

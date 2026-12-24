@@ -70,9 +70,6 @@ def test_only_a_unit_that_uses_them_has_weak_definitions(owned_only):
 
 
 @pytest.mark.parametrize("source,code", (
-    ("struct V { virtual int f(); }; inline int V::f() { return 1; }", "cpp.unsupported.inline-declarations"),
-    ("struct V { virtual ~V(); }; inline V::~V() {}", "cpp.unsupported.inline-declarations"),
-    ("struct V { virtual inline int f(); };", None),
     ("struct S { constexpr int f() const; };", "cpp.unsupported.inline-member-declarations"),
     ("struct S { inline int f(); }; inline int S::f() { return 1; } inline int S::f() { return 1; }", None),
 ))

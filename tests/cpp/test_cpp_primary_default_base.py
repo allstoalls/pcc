@@ -40,8 +40,7 @@ ORIGINAL_TAIL_PADDING = (
     ('value_init_zero_then_default_c1', VALUE_SOURCE),
     ('default_init_assign_before_read', DEFAULT_SOURCE),
 )
-# The three original sources above remain byte-identical. Their G++ success
-# is reference-only: the owned layout owner rejects non-POD base tail padding.
+# These sources use the tail padding of a base. base_layout.py has the layout.
 QUALIFIED_CLASSES = (
     'struct Base{int seed=40; int base_omitted; virtual int current(){return 0;}};'
     'struct Derived:Base{int from_base=seed+2; int derived_omitted; '
@@ -61,7 +60,7 @@ QUALIFIED_VALUE_SOURCE = QUALIFIED_CLASSES + (
     'int cpp_test_entry(){Derived v{};'
     'if(v.base_omitted!=0||v.derived_omitted!=0)return 1;Base*p=&v;return p->current();}'
 )
-POSITIVE = (
+POSITIVE = ORIGINAL_TAIL_PADDING + (
     ('qualified_base_vptr_member', QUALIFIED_ORDER_SOURCE),
     ('qualified_default_initialization', QUALIFIED_DEFAULT_SOURCE),
     ('qualified_value_initialization', QUALIFIED_VALUE_SOURCE),
@@ -227,19 +226,11 @@ def test_identical_deleted_constructor_sources_gcc17(tmp_path, name, base):
             assert b'internal compiler error' not in result.stderr.lower()
 
 
-@pytest.mark.parametrize('name,source', ORIGINAL_TAIL_PADDING,
-                         ids=[c[0] for c in ORIGINAL_TAIL_PADDING])
-def test_original_tail_padding_source_remains_truthfully_unsupported(name, source):
-    with pytest.raises(CppDiagnostic) as caught:
-        _parse(source)
-    assert caught.value.code == 'cpp.unsupported.base-classes'
-
-
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', ORIGINAL_TAIL_PADDING,
                          ids=[c[0] for c in ORIGINAL_TAIL_PADDING])
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
-def test_original_tail_padding_same_bytes_gcc_reference_only(tmp_path, name, source):
+def test_tail_padding_sources_run_with_the_reference_compiler(tmp_path, name, source):
     _host()
     units = ((name + '.cpp', source),)
     binary = compile_reference_cpp(units, tmp_path / 'gcc', compiler=_compiler())

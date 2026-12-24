@@ -95,29 +95,6 @@ def parse_enum_pattern(parser, owner, access):
     return pattern
 
 
-def instantiate_enums(parser, owner, definition, arguments):
-    """Build this specialization's enum types before any member uses them."""
-    from pcc.frontends.cpp.enums import EnumType
-    dtype = definition.dtype
-    definition.template_enums = {}
-    for pattern in owner.enums:
-        enum_type = EnumType('<unnamed enum>', dtype.qualified_name + ('<unnamed enum>',), pattern.coord,
-                             underlying=pattern.underlying, declaration_scope=definition.scope,
-                             internal_linkage=dtype.internal_linkage, types=parser.types)
-        enum_type.unnamed_ordinal = definition.unnamed_type_count
-        definition.unnamed_type_count += 1
-        # Registered first: a later initializer may name an earlier enumerator.
-        definition.template_enums[pattern] = enum_type
-        definition.set_access(pattern.access)
-        enum_type.begin_definition()
-        for name, expression in pattern.enumerators:
-            fact = None
-            if expression is not None:
-                fact = parser._constant_fact(parser._instantiate_expression(expression, arguments, {}))
-            enum_type.add_enumerator(name.value, name.coord, fact, parser.types)
-        enum_type.finish(parser.types)
-
-
 def enumerator_expression(parser, symbol, coord):
     """The current specialization's value of a member-enumerator Pattern."""
     specialization = getattr(parser, 'template_specialization', None)

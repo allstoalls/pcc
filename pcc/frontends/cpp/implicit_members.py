@@ -16,7 +16,8 @@ members that evaluated code uses.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import defaulted_copies as names
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.arrays import element_type
+from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.retained_class_templates import DeferredMember, enter, leave
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
@@ -31,19 +32,12 @@ _DELETING = (
 )
 
 
-def _parts(definition):
-    """The base and the members, in the order of initialization."""
-    from pcc.frontends.cpp.inheritance import base_slot
-    slot = base_slot(definition)
-    return ([] if slot is None else [slot]) + list(definition.members)
-
-
-def _element_class(dtype):
-    """The class of this member, or of the elements of this array member, or None."""
-    dtype = unqualified(dtype)
-    while array_type(dtype):
-        dtype = unqualified(dtype.element)
-    return dtype if is_class_type(dtype) else None
+def _parts(definition, assignment=False):
+    """The bases and the members, in the order of initialization. An assignment leaves indirect bases out."""
+    from pcc.frontends.cpp.inheritance import base_slots
+    direct = [specifier.dtype for specifier in definition.bases]
+    return [slot for slot in base_slots(definition)
+            if not assignment or any([slot.dtype is base for base in direct])] + list(definition.members)
 
 
 def _declared(definition):
@@ -77,13 +71,13 @@ def copies_memory(definition, assignment):
 
 
 def _copies_memory(definition, assignment):
-    if definition.polymorphic:
+    if definition.dynamic:
         return False
     if (definition.scope.names.get("operator=") is not None if assignment
             else any(name.endswith("constructor") for name in _declared(definition) - set(definition.defaulted_copies))):
         return False
-    for part in _parts(definition):
-        owner = _element_class(part.dtype)
+    for part in _parts(definition, assignment):
+        owner = element_class(part.dtype)
         if owner is not None and not copies_memory(owner.definition, assignment):
             return False
         if assignment and _const_part(part.dtype):
@@ -175,9 +169,10 @@ def _selected(parser, definition, part, owner, group, move, const, *, receiver=F
     from pcc.frontends.cpp.member_template_calls import selected_member
     from pcc.frontends.cpp.parser import Expression
     coord = definition.dtype.coord
-    source = part.dtype if not const or getattr(part, "mutable", False) else qualify_const(part.dtype)
+    element = element_type(part.dtype)
+    source = element if not const or getattr(part, "mutable", False) else qualify_const(element)
     if receiver:
-        selected = selected_member(parser, group, Expression(None, PointerType(part.dtype)),
+        selected = selected_member(parser, group, Expression(None, PointerType(element)),
                                    [Expression(None, source, not move)], coord)
     else:
         selected = resolve_overload(group, [source], parser.types, coord, [False], [not move])
@@ -196,8 +191,8 @@ def _plan(parser, definition, move, const, assignment):
     selected = []
     if not assignment:
         require_implicit_usable(definition, definition.dtype.coord)
-    for part in _parts(definition):
-        owner = _element_class(part.dtype)
+    for part in _parts(definition, assignment):
+        owner = element_class(part.dtype)
         if assignment and _const_part(part.dtype):
             raise CppDiagnostic("cpp.const-assignment", "a const or reference member cannot be assigned", definition.dtype.coord)
         if owner is None:
@@ -339,9 +334,10 @@ class CopyMember(DeferredMember):
         for part in _parts(self.definition):
             source = self._source(parser, part)
             if array_type(part.dtype) or getattr(part, "unnamed_object", False) or reference(part.dtype):
-                initializers[part] = CopiedStorage(source.node)
+                initializers[part] = CopiedStorage(source.node, isinstance(self.other.dtype.referent, ConstType)
+                                                   and not getattr(part, "mutable", False), self.move)
             elif is_class_type(part.dtype):
-                key = self.definition.base if isinstance(part, BaseSlot) else part
+                key = part.key if isinstance(part, BaseSlot) else part
                 initializers[key] = MemberArguments([source])
             else:
                 initializers[part] = source
@@ -349,42 +345,64 @@ class CopyMember(DeferredMember):
 
     def _assign(self, parser):
         from pcc.frontends.cpp.anonymous_unions import field
-        from pcc.frontends.cpp.inheritance import BaseSlot
+        from pcc.frontends.cpp.base_layout import overlaps, store
+        from pcc.frontends.cpp.inheritance import BaseSlot, base_subobject
         from pcc.frontends.cpp.parser import Expression
         coord, statements = self.coord, []
-        for part in _parts(self.definition):
+        for part in _parts(self.definition, True):
             source = self._source(parser, part)
             if isinstance(part, BaseSlot):
                 if part.empty and assignment_candidates(parser, part.dtype) is None:
                     continue  # It can share its byte with a member.
-                target = c_ast.UnaryOp("*", part.subobject_address(self.this, coord), coord)
+                assigned = c_ast.UnaryOp("*", c_ast.ID(self.this.c_name, coord), coord)
+                target = base_subobject(parser, Expression(assigned, self.definition.dtype, True, discarded_known=True),
+                                        part.dtype, coord).node
             else:
                 target = field(c_ast.ID(self.this.c_name, coord), "->", part, coord)
             if array_type(part.dtype):
-                statements.append(copy_array(parser, unqualified(part.dtype), target, source.node, coord))
+                statements.append(copy_array(parser, unqualified(part.dtype), target, source.node, coord,
+                                             lambda to, of: self._assign_element(parser, part, source, to, of)))
             elif is_class_type(part.dtype) and assignment_candidates(parser, part.dtype) is not None:
                 statements.append(_assigned(parser, Expression(target, part.dtype, True, discarded_known=True),
                                          source, coord))
+            elif is_class_type(part.dtype) and overlaps(part.dtype, parser.types, coord):
+                statements.append(store(parser, part.dtype, target, source.node, coord))
             else:
                 statements.append(c_ast.Assignment("=", target, source.node, coord))
         statements.append(c_ast.Return(c_ast.ID(self.this.c_name, coord), coord))
         return c_ast.Compound(statements, coord)
 
 
+    def _assign_element(self, parser, part, source, target, value):
+        """[class.copy.assign]/12: one element of an array member."""
+        from pcc.frontends.cpp.parser import Expression
+        from pcc.frontends.cpp.references import xvalue
+        owner = element_class(part.dtype)
+        if owner is None or assignment_candidates(parser, owner) is None:
+            return c_ast.Assignment("=", target, value, self.coord)
+        const = isinstance(self.other.dtype.referent, ConstType) and not part.mutable
+        operand = Expression(value, qualify_const(owner) if const else owner, True, discarded_known=True)
+        return _assigned(parser, Expression(target, owner, True, discarded_known=True),
+                         xvalue(operand, self.coord) if self.move else operand, self.coord)
+
+
 class CopiedStorage:
     """The initializer of an array, an anonymous union or a reference: the storage of another one."""
 
-    def __init__(self, node):
-        self.node = node
+    def __init__(self, node, const=False, move=False):
+        self.node, self.const, self.move = node, const, move
 
-    def store(self, parser, dtype, field, coord):
+    def stores(self, parser, dtype, field, coord):
+        from pcc.frontends.cpp.class_arrays import constructed, copy
+        if constructed(dtype):
+            return copy(parser, dtype, field, self.node, coord, const=self.const, move=self.move)
         if array_type(dtype):
-            return copy_array(parser, dtype, field, self.node, coord)
-        return c_ast.Assignment("=", field, self.node, coord)
+            return [copy_array(parser, dtype, field, self.node, coord)]
+        return [c_ast.Assignment("=", field, self.node, coord)]
 
 
-def copy_array(parser, dtype, target, source, coord):
-    """Copy the elements, which have no copy functions of their own, in order."""
+def copy_array(parser, dtype, target, source, coord, assign=None):
+    """Copy the elements in order, each with `assign` or as in C."""
     from pcc.frontends.c.c_abi_layout import c_size_type_name
     name = parser._fresh_projection_name("__pcc_cpp_array_copy_")
     declaration = parser._decl(name, c_size_type_name(parser.types.target_triple), coord,
@@ -392,9 +410,9 @@ def copy_array(parser, dtype, target, source, coord):
     to = c_ast.ArrayRef(target, c_ast.ID(name, coord), coord)
     of = c_ast.ArrayRef(source, c_ast.ID(name, coord), coord)
     if array_type(dtype.element):
-        body = copy_array(parser, unqualified(dtype.element), to, of, coord)
+        body = copy_array(parser, unqualified(dtype.element), to, of, coord, assign)
     else:
-        body = c_ast.Assignment("=", to, of, coord)
+        body = c_ast.Assignment("=", to, of, coord) if assign is None else assign(to, of)
     condition = c_ast.BinaryOp("<", c_ast.ID(name, coord), parser._sizeof_result(dtype.bound, coord).node, coord)
     step = c_ast.UnaryOp("p++", c_ast.ID(name, coord), coord)
     return c_ast.Compound([declaration, c_ast.For(None, condition, step, body, coord)], coord)
@@ -493,7 +511,7 @@ def declare(parser, definition):
     definable = not owner.internal_linkage or static_definitions(owner)
     declarations = []
     if definition.destructor is None:
-        virtual = definition.base is not None and definition.polymorphic and base_without_destructor(definition)
+        virtual = definition.dynamic and base_without_destructor(definition)
         if virtual or definable and any(requires_destruction(part.dtype) for part in _parts(definition)):
             declarations.append(declare_implicit_destructor(parser, definition, virtual=virtual))
     if definable and _needs_default_constructor(definition):
@@ -502,15 +520,17 @@ def declare(parser, definition):
 
 
 def _needs_default_constructor(definition):
-    """Whether the implicit default constructor calls that of the base or of a member.
+    """Whether the implicit default constructor has a default member initializer or calls another constructor.
 
-    The one of a polymorphic class also stores the table pointer; virtual_functions declares it.
+    The one of a dynamic class also stores the table pointers; virtual_functions declares it.
     """
-    if (definition.constructors.overloads or definition.polymorphic or definition.dtype.is_union
+    if (definition.constructors.overloads or definition.dynamic or definition.dtype.is_union
             or names.COPY_CONSTRUCTOR in definition.defaulted_copies
             or names.MOVE_CONSTRUCTOR in definition.defaulted_copies):
         return False
-    owners = [_element_class(part.dtype) for part in _parts(definition)]
+    if any(getattr(member, "default_initializer_tokens", None) is not None for member in definition.members):
+        return True
+    owners = [element_class(part.dtype) for part in _parts(definition)]
     return any(owner is not None and owner.definition.constructors.overloads for owner in owners)
 
 
@@ -530,7 +550,7 @@ def plan_default(parser, definition, symbol):
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     from pcc.frontends.cpp.inheritance import BaseSlot, require_member_access
     coord = definition.dtype.coord
-    symbol.constructor_trivial, symbol.nonthrowing = not definition.polymorphic, True
+    symbol.constructor_trivial, symbol.nonthrowing = not definition.dynamic, True
     symbol.constructor_deleted = definition.default_constructor_deleted
     try:
         if not symbol.constructor_deleted:
@@ -540,10 +560,12 @@ def plan_default(parser, definition, symbol):
                 symbol.constructor_trivial = False
                 symbol.nonthrowing = symbol.nonthrowing and initializer_nonthrowing(parser, part)
                 continue
-            owner = _element_class(part.dtype)
+            owner = element_class(part.dtype)
             if owner is None or not owner.definition.constructors.overloads:
                 continue
-            selected = resolve_overload(owner.definition.constructors, [], parser.types, coord, [], [])
+            selected = (getattr(symbol, "constructor_inherited", None) if isinstance(part, BaseSlot) else None)
+            if selected is None:
+                selected = resolve_overload(owner.definition.constructors, [], parser.types, coord, [], [])
             if getattr(selected, "constructor_deleted", False):
                 raise CppDiagnostic("cpp.deleted-default-constructor", "a member has no default constructor", coord)
             if isinstance(part, BaseSlot):
@@ -565,9 +587,20 @@ def plan_default(parser, definition, symbol):
 
 def bind_default(parser, pending):
     """The body of a defaulted default constructor, made when something uses it."""
+    from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.constructors import lower_member_initializers
+    from pcc.frontends.cpp.inherited_constructors import initializers
     symbol = pending.symbol
     definition = symbol.class_owner.definition
-    statements = in_class(parser, definition, symbol,
-                          lambda: lower_member_initializers(parser, definition, pending.this, {}))
+
+    def body():
+        # Each default member initializer is a full-expression.
+        enclosing = parser.full_expression, parser.temporary_storage
+        parser.full_expression, parser.temporary_storage = FullExpression(), []
+        try:
+            stores = lower_member_initializers(parser, definition, pending.this, initializers(pending))
+            return parser.temporary_storage + stores
+        finally:
+            parser.full_expression, parser.temporary_storage = enclosing
+    statements = in_class(parser, definition, symbol, body)
     pending.function = c_ast.FuncDef(pending.declaration, None, c_ast.Compound(statements, pending.coord), pending.coord)

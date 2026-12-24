@@ -4,9 +4,7 @@ N4659 [except], [expr.throw]. The frontend marks where an exception must run a
 destructor or reach a handler (pcc.frontends.c.codegen.c_unwind). It calls the
 runtime of pcc.frontends.cpp.exception_runtime to raise and match exceptions.
 
-A type that is thrown or caught has a record in each unit that uses it. Records
-are equal if their names are. The name is the Itanium encoding of the type; a
-type without external linkage has a name that no other unit can equal.
+type_information.py makes the records of the types that are thrown or caught.
 
 Not implemented: function-try-blocks, over-aligned exception objects,
 std::exception_ptr and dynamic exception specifications.
@@ -14,26 +12,15 @@ std::exception_ptr and dynamic exception specifications.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.exception_runtime import RECORDS, available
+from pcc.frontends.cpp.exception_runtime import available
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, VolatileType, array_type, function_type, is_enum_type,
-    pointer_type, unqualified,
-)
+from pcc.frontends.cpp.type_information import record, records
+from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, function_type, unqualified
 
-PROTOTYPES = RECORDS + """
-void *__pcc_cxx_allocate_exception(unsigned long);
-void __pcc_cxx_free_exception(void *);
-void __pcc_cxx_throw(void *, const struct __pcc_cxx_type *, void (*)(void *));
-void __pcc_cxx_rethrow(void);
-void *__pcc_cxx_match(void *, const struct __pcc_cxx_type *);
-void *__pcc_cxx_begin_catch(void *);
-void __pcc_cxx_end_catch(void);
-"""
 # What the code of a unit calls and does not throw. [res.on.exception.handling]/2
 # makes this promise for the C library functions.
 NONTHROWING = ("__pcc_cxx_allocate_exception", "__pcc_cxx_free_exception", "__pcc_cxx_match",
-               "__pcc_cxx_begin_catch", "__pcc_cxx_end_catch", "__pcc_cxx_terminate",
+               "__pcc_cxx_begin_catch", "__pcc_cxx_end_catch", "__pcc_cxx_terminate", "__pcc_cxx_dynamic_cast",
                "memcpy", "memmove", "memset", "memcmp", "strlen", "malloc", "free", "abort")
 
 
@@ -54,80 +41,6 @@ def _id(name, coord):
 
 def call(name, arguments, coord):
     return c_ast.FuncCall(_id(name, coord), c_ast.ExprList(arguments, coord), coord)
-
-
-def _internal(dtype):
-    """Whether another unit can have a different type with the same encoding."""
-    dtype = unqualified(dtype)
-    if isinstance(dtype, (PointerType, ReferenceType)):
-        return _internal(dtype.pointee if isinstance(dtype, PointerType) else dtype.referent)
-    if array_type(dtype):
-        return _internal(dtype.element)
-    if function_type(dtype):
-        return any([_internal(part) for part in (dtype.result, *dtype.parameters)])
-    if not is_class_type(dtype) and not is_enum_type(dtype):
-        return False
-    arguments = getattr(dtype, "template_arguments", None) or ()
-    return bool(dtype.internal_linkage) or any(
-        [_internal(argument) for argument in arguments if is_class_type(argument) or is_enum_type(argument)
-         or isinstance(argument, PointerType)])
-
-
-class TypeRecords:
-    """The records of the types that this unit throws or catches."""
-
-    def __init__(self):
-        self.names = {}
-        self.text = []
-
-    def name(self, parser, dtype):
-        """The C object that describes `dtype` without its own cv-qualifiers."""
-        from pcc.frontends.cpp.template_abi import mangle_template_type
-        from pcc.frontends.cpp.templates import type_key
-        dtype = unqualified(dtype)
-        key = type_key(dtype)
-        if key in self.names:
-            return self.names[key]
-        kind, qualifiers, base = 0, 0, "0"
-        if is_class_type(dtype):
-            kind = 1
-            specifier = dtype.definition.base if dtype.definition is not None else None
-            if specifier is not None and specifier.access == "public":
-                base = "&" + self.name(parser, specifier.dtype)
-        elif isinstance(dtype, PointerType):
-            kind, pointee = 2, dtype.pointee
-            while isinstance(pointee, (ConstType, VolatileType)):
-                qualifiers |= 1 if isinstance(pointee, ConstType) else 2
-                pointee = pointee.base
-            base = "&" + self.name(parser, pointee)
-        elif dtype == "void":
-            kind = 3
-        elif dtype == "nullptr":
-            kind = 4
-        elif function_type(dtype):
-            kind = 5
-        encoded = "Dn" if kind == 4 else mangle_template_type(dtype, [])
-        name = "__pcc_cxx_type_" + str(len(self.names))
-        self.names[key] = name
-        self.text.append('static const struct __pcc_cxx_type %s = {"%s%s", %d, %d, %s};\n'
-                         % (name, "*" if _internal(dtype) else "", encoded, kind, qualifiers, base))
-        return name
-
-    def declarations(self):
-        from pcc.frontends.c.parse import make_c_parser
-        return make_c_parser().parse(PROTOTYPES + "".join(self.text)).ext
-
-
-def _record(parser, dtype, coord):
-    if parser.exception_types is None:
-        parser.exception_types = TypeRecords()
-    return c_ast.UnaryOp("&", _id(parser.exception_types.name(parser, dtype), coord), coord)
-
-
-def _runtime(parser):
-    """Declare the runtime functions in this unit."""
-    if parser.exception_types is None:
-        parser.exception_types = TypeRecords()
 
 
 def declare_nonthrowing(parser, symbol):
@@ -161,7 +74,7 @@ def throw_expression(parser):
     _require(parser, coord)
     fact = not_constant("void", "throw-expression", coord)
     if parser._peek().value in (";", ")", ",", ":", "]", "}"):
-        _runtime(parser)
+        records(parser).functions = True
         node = _never(call("__pcc_cxx_rethrow", [], coord), coord)
     else:
         node = _throw(parser, parser._expression(), coord)
@@ -203,6 +116,7 @@ def _throw(parser, expression, coord):
     if layout.alignment > 16:
         unsupported(coord, "an exception object with this alignment is not implemented")
     name = parser._fresh_projection_name("__pcc_cpp_exception_")
+    records(parser).functions = True
     storage = Expression(_id(name, coord), PointerType(dtype))
     size = parser._sizeof_result(layout.size, coord).node
     allocated = _cast(parser, call("__pcc_cxx_allocate_exception", [size], coord), PointerType(dtype), coord)
@@ -212,16 +126,17 @@ def _throw(parser, expression, coord):
         construction = _construct(parser, expression, dtype, storage, coord)
         destructor = _destructor(parser, dtype, coord)
         if destructor is not None:
+            from pcc.frontends.cpp.virtual_tables import complete_destructor_name
             void = c_ast.IdentifierType(["void"], coord)
             pointer = c_ast.Typename(None, [], c_ast.PtrDecl([], c_ast.TypeDecl(None, [], void, coord), coord), coord)
             result = c_ast.FuncDecl(c_ast.ParamList([pointer], coord), c_ast.TypeDecl(None, [], void, coord), coord)
             destroy = c_ast.Cast(c_ast.Typename(None, [], c_ast.PtrDecl([], result, coord), coord),
-                                 _id(destructor.c_name, coord), coord)
+                                 _id(complete_destructor_name(destructor), coord), coord)
     else:
         parser._require_value(expression)
         construction = c_ast.Assignment("=", c_ast.UnaryOp("*", _id(name, coord), coord),
                                         parser._convert(expression, dtype, coord), coord)
-    raised = call("__pcc_cxx_throw", [_id(name, coord), _record(parser, dtype, coord), destroy], coord)
+    raised = call("__pcc_cxx_throw", [_id(name, coord), record(parser, dtype, coord), destroy], coord)
     return c_ast.StmtExpr(c_ast.Compound([
         parser._decl(name, PointerType(dtype), coord, allocated), region, construction,
         c_ast.UnwindLeave(region, _never(raised, coord), coord),
@@ -259,7 +174,7 @@ def try_statement(parser):
     """`try { ... } catch (...) { ... }`."""
     coord = parser._expect("try").coord
     _require(parser, coord)
-    _runtime(parser)
+    records(parser).functions = True
     parser.lifetimes.protected.append(coord)
     try:
         body = parser._block()
@@ -305,7 +220,7 @@ def _handler(parser, exception, coord):
         end = parser.lifetimes.register_call("__pcc_cxx_end_catch", coord)
         if not parser._accept("..."):
             name, dtype = _exception_declaration(parser, coord)
-            matched = call("__pcc_cxx_match", [_id(exception, coord), _record(
+            matched = call("__pcc_cxx_match", [_id(exception, coord), record(
                 parser, dtype.referent if isinstance(dtype, ReferenceType) else dtype, coord)], coord)
             condition = c_ast.BinaryOp("!=", c_ast.Assignment("=", caught, matched, coord),
                                        c_ast.Constant("int", "0", coord), coord)
@@ -369,7 +284,7 @@ def finish(parser, unit):
     """Declare the runtime, and tell the code generator which calls can throw."""
     from pcc.frontends.c.codegen.c_unwind import Unwinding
     if parser.exception_types is not None:
-        unit.ext[:0] = parser.exception_types.declarations()
+        unit.ext[:0] = parser.exception_types.declarations(unit)
     if available(parser.types.target_triple):
         unit.unwinding = Unwinding(parser.terminating_calls, parser.nonthrowing_functions | set(NONTHROWING))
     return unit

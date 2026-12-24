@@ -261,9 +261,7 @@ INVALID = [
     ('struct S{S(int);explicit S(const S&);~S();};int main(){S a(1);S b=a;return 0;}', 'cpp.no-viable-overload'),
 ]
 GAPS = [
-    (PLAIN + 'static S f(int a){return a?S(1):S(2);}', 'cpp.unsupported.class-result-context'),
     (PLAIN + 'int x=S(4).get();', 'cpp.unsupported.class-temporaries'),
-    (PLAIN + 'struct A{S s;};int f(const A&);int g(){return f(A{1});}', 'cpp.unsupported.class-initialization'),
 ]
 
 

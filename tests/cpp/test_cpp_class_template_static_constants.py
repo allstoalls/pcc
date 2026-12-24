@@ -125,9 +125,7 @@ def test_layout_and_unevaluated_use_do_not_emit_static_storage():
     ("template<int N> struct B{static constexpr int v=N;};template<class T> class D:B<42>{};"
      "int f(){return D<int>::v;}", "cpp.member-access"),
     ("template<int N> struct S{static constexpr int v=N;};int f(){S<1>::v=2;return 0;}", "cpp.const-assignment"),
-    ("template<int N> struct S{static constexpr int v=N+1;};", "cpp.unsupported.class-template-static-constant"),
     ("template<int N> struct S{static constexpr int N=N;};", "cpp.redeclaration"),
-    ("template<int N> struct S{static constexpr float v=N;};", "cpp.unsupported.class-template-static-constant"),
 ])
 def test_reject_invalid_or_unimplemented_shape(source, code):
     with pytest.raises(CppDiagnostic) as caught:

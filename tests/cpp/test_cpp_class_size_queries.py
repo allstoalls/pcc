@@ -13,7 +13,7 @@ import pytest
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from pcc.frontends.cpp.class_template_members import MethodInstance
+from pcc.frontends.cpp.retained_class_templates import DeferredMember
 from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.size_queries import object_layout, sizeof_type
 from pcc.frontends.cpp.templates import Pattern, value_dependent
@@ -63,6 +63,7 @@ SINGLE_PROGRAMS = (
      'int cpp_test_entry(){S<int>s;return s.size()+38;}'),
     ('template-class-size-no-d1-definition', 'template<class T>struct S{T n;~S(){delete n;}};'
      'int cpp_test_entry(){return sizeof(S<int*>)+34;}'),
+    ('virtual-base', 'struct B{};struct S:virtual B{};int cpp_test_entry(){return sizeof(S)+34;}'),
 )
 PROGRAMS = tuple((name, (('original.cpp', source), ('entry.cpp', entry)))
                  for name, source, entry in FORMER_ORIGINALS) + tuple(
@@ -151,10 +152,10 @@ def test_sizeof_replay_does_not_emit_side_effects_or_request_member_bodies():
     parser = CppParser()
     tree = parser.parse(dict(SINGLE_PROGRAMS)['dependent-call-not-instantiated'])
     contexts = [entry.context for entry in parser.instance_registry.entries.values()
-                if isinstance(entry.context, MethodInstance)]
-    assert [context.symbol.name for context in contexts] == ['size']
+                if isinstance(entry.context, DeferredMember)]
+    assert [context.pending.symbol.name for context in contexts] == ['size']
     size_body = next(node.body for node in tree.ext if isinstance(node, c_ast.FuncDef)
-                     and node.decl.name == contexts[0].symbol.c_name)
+                     and node.decl.name == contexts[0].pending.symbol.c_name)
 
     class Observe(c_ast.NodeVisitor):
         def visit_FuncCall(self, node):
@@ -180,8 +181,6 @@ INVALID = (
 )
 BOUNDARIES = (
     ('dependent-array-type', 'template<class T>int f(){return sizeof(T[2]);}', 'cpp.unsupported.array-templates'),
-    # Single non-virtual bases are owned by inheritance.py; a virtual base is not.
-    ('unowned-bases', 'struct B{};struct S:virtual B{};int f(){return sizeof(S);}', 'cpp.unsupported.base-classes'),
 )
 
 

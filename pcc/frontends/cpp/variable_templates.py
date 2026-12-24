@@ -29,6 +29,7 @@ class VariableTemplatePattern:
 class VariableTemplateInstance:
     def __init__(self, pattern, symbol, arguments):
         self.pattern, self.symbol, self.arguments = pattern, symbol, arguments
+        self.specialized = None  # The value of a partial or explicit specialization.
 
 
 def parse_definition(parser, scope, parameters, name, dtype):
@@ -123,6 +124,10 @@ def specialization(parser, origin, arguments, coord):
         symbol.namespace_object = True
         symbol.template_origin, symbol.template_arguments = origin, arguments
         context = VariableTemplateInstance(origin.variable_template_pattern, symbol, arguments)
+        from pcc.frontends.cpp.variable_template_partials import value
+        context.specialized = value(parser, origin, arguments, coord)
+        if context.specialized is not None:
+            symbol.dtype, symbol.partial_value = qualify_const(context.specialized.dtype), True
         entry = parser.instance_registry.request(key, symbol, context)
     return entry.context
 
@@ -151,7 +156,9 @@ def value_expression(parser, origin, arguments, coord):
         from pcc.frontends.cpp.constant_calls import resume, suspend
         evaluation = suspend(parser)
         try:
-            result = parser._instantiate_expression(context.pattern.initializer, context.arguments, {})
+            result = context.specialized
+            if result is None:
+                result = parser._instantiate_expression(context.pattern.initializer, context.arguments, {})
             proof = converted_fact(parser._constant_fact(result), symbol.dtype, parser.types, coord)
             if proof.status != KNOWN:
                 raise CppDiagnostic("cpp.invalid-constexpr-initializer", "variable template initializer is not a target constant", coord)

@@ -23,6 +23,7 @@ def copy_into(parser, expression, destination, coord):
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     from pcc.frontends.cpp.default_arguments import expand
     from pcc.frontends.cpp.class_template_members import request_body
+    from pcc.frontends.cpp.virtual_tables import complete_arguments
     require_usable_destructor(parser, unqualified(expression.dtype), coord)
     selected, expression = require_copy(parser, expression, coord)
     if selected is None:
@@ -34,4 +35,5 @@ def copy_into(parser, expression, destination, coord):
                  for arg, target in zip(arguments, selected.parameters)]
     request_definition(parser, selected)
     return c_ast.FuncCall(c_ast.ID(selected.c_name, coord),
-                          c_ast.ExprList([destination.node] + converted, coord), coord)
+                          c_ast.ExprList(
+                              [destination.node, *complete_arguments(expression.dtype, coord), *converted], coord), coord)

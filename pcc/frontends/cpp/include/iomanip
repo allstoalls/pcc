@@ -1,0 +1,126 @@
+// C++17 [iomanip.syn]. The manipulators of money and time need locales and are missing.
+#ifndef _PCC_CXX_IOMANIP
+#define _PCC_CXX_IOMANIP
+
+#pragma GCC system_header
+
+#include <istream>
+#include <ostream>
+#include <string>
+
+namespace std {
+#define _PCC_MANIPULATOR(name, type, action) \
+struct __pcc_##name { \
+    type __value; \
+    void __apply(ios_base &__s) const { action; } \
+}; \
+template<class CharT, class Traits> \
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, __pcc_##name __m) { \
+    __m.__apply(__out); \
+    return __out; \
+} \
+template<class CharT, class Traits> \
+inline basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in, __pcc_##name __m) { \
+    __m.__apply(__in); \
+    return __in; \
+} \
+inline __pcc_##name name(type __value) { return __pcc_##name{__value}; }
+_PCC_MANIPULATOR(setiosflags, ios_base::fmtflags, __s.setf(__value))
+_PCC_MANIPULATOR(resetiosflags, ios_base::fmtflags, __s.unsetf(__value))
+_PCC_MANIPULATOR(setbase, int, __s.setf(__value == 8 ? ios_base::oct : __value == 10 ? ios_base::dec
+    : __value == 16 ? ios_base::hex : ios_base::fmtflags(0), ios_base::basefield))
+_PCC_MANIPULATOR(setprecision, int, __s.precision(__value))
+_PCC_MANIPULATOR(setw, int, __s.width(__value))
+#undef _PCC_MANIPULATOR
+
+template<class CharT> struct __pcc_setfill {
+    CharT __value;
+};
+template<class CharT> inline __pcc_setfill<CharT> setfill(CharT __c) { return __pcc_setfill<CharT>{__c}; }
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, __pcc_setfill<CharT> __m) {
+    __out.fill(__m.__value);
+    return __out;
+}
+
+// [quoted.manip]
+template<class CharT, class Traits> struct __pcc_quoted_text {
+    basic_string_view<CharT, Traits> __text;
+    CharT __delim;
+    CharT __escape;
+};
+template<class CharT, class Traits, class Allocator> struct __pcc_quoted_string {
+    basic_string<CharT, Traits, Allocator> &__text;
+    CharT __delim;
+    CharT __escape;
+};
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &__pcc_write_quoted(basic_ostream<CharT, Traits> &__out,
+                                                        basic_string_view<CharT, Traits> __s, CharT __delim,
+                                                        CharT __escape) {
+    basic_string<CharT, Traits> __text(1, __delim);
+    for (size_t __i = 0; __i != __s.size(); ++__i) {
+        if (Traits::eq(__s[__i], __delim) || Traits::eq(__s[__i], __escape)) __text.push_back(__escape);
+        __text.push_back(__s[__i]);
+    }
+    __text.push_back(__delim);
+    return __out.__insert(__text.data(), __text.size());
+}
+template<class CharT, class Traits, class Other>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out,
+                                                const __pcc_quoted_text<CharT, Other> &__q) {
+    return __pcc_write_quoted(__out, basic_string_view<CharT, Traits>(__q.__text.data(), __q.__text.size()),
+                              __q.__delim, __q.__escape);
+}
+template<class CharT, class Traits, class Allocator>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out,
+                                                const __pcc_quoted_string<CharT, Traits, Allocator> &__q) {
+    return __pcc_write_quoted(__out, basic_string_view<CharT, Traits>(__q.__text.data(), __q.__text.size()),
+                              __q.__delim, __q.__escape);
+}
+template<class CharT, class Traits, class Allocator>
+inline basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in,
+                                                const __pcc_quoted_string<CharT, Traits, Allocator> &__q) {
+    CharT __c = CharT();
+    __in >> __c;
+    if (__in.fail()) return __in;
+    if (!Traits::eq(__c, __q.__delim)) {
+        __in.unget();
+        return __in >> __q.__text;
+    }
+    const ios_base::fmtflags __flags = __in.flags();
+    __in.unsetf(ios_base::skipws);
+    __q.__text.clear();
+    while (__in >> __c) {
+        if (Traits::eq(__c, __q.__escape)) {
+            if (!(__in >> __c)) break;
+        } else if (Traits::eq(__c, __q.__delim)) {
+            break;
+        }
+        __q.__text.push_back(__c);
+    }
+    __in.flags(__flags);
+    return __in;
+}
+template<class CharT>
+inline __pcc_quoted_text<CharT, char_traits<CharT> > quoted(const CharT *__s, CharT __delim = CharT('"'),
+                                                            CharT __escape = CharT('\\')) {
+    return __pcc_quoted_text<CharT, char_traits<CharT> >{basic_string_view<CharT>(__s), __delim, __escape};
+}
+template<class CharT, class Traits, class Allocator>
+inline __pcc_quoted_text<CharT, Traits> quoted(const basic_string<CharT, Traits, Allocator> &__s,
+                                               CharT __delim = CharT('"'), CharT __escape = CharT('\\')) {
+    return __pcc_quoted_text<CharT, Traits>{basic_string_view<CharT, Traits>(__s.data(), __s.size()), __delim, __escape};
+}
+template<class CharT, class Traits, class Allocator>
+inline __pcc_quoted_string<CharT, Traits, Allocator> quoted(basic_string<CharT, Traits, Allocator> &__s,
+                                                            CharT __delim = CharT('"'), CharT __escape = CharT('\\')) {
+    return __pcc_quoted_string<CharT, Traits, Allocator>{__s, __delim, __escape};
+}
+template<class CharT, class Traits>
+inline __pcc_quoted_text<CharT, Traits> quoted(basic_string_view<CharT, Traits> __s, CharT __delim = CharT('"'),
+                                               CharT __escape = CharT('\\')) {
+    return __pcc_quoted_text<CharT, Traits>{__s, __delim, __escape};
+}
+}
+#endif

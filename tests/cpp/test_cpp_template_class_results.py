@@ -81,7 +81,6 @@ INVALID = [
     ('struct R{int v;R(int x):v(x){}R(const R&o)=delete;~R(){}};template<class T>R f(T x){R r(x);return r;}int main(){return f(1).v;}', 'cpp.use-of-deleted-function'),
 ]
 GAPS = [
-    ('struct R{int v;R(int x):v(x){}R(const R&o):v(o.v+1){}~R(){}};template<class T>R f(T x){return R(x);}int main(){R(*p)(int)=f<int>;return p(1).v-1;}', 'cpp.unsupported.function-pointers'),
     ('struct R{int v;R(int x):v(x){}R(const R&o):v(o.v+1){}~R(){}};template<class T>T f(int x){return T(x);}template<class T>T g(const T&x){return x;}int main(){R r(3);return f<R>(1).v-1+g(r).v-4+f<int>(3)-3;}', 'cpp.unsupported.template-type-arguments'),
 ]
 

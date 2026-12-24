@@ -1,87 +1,139 @@
-/* C++17 [func.wrap.func]: std::function for up to five parameters.
- *
- * A function owns a copy of its target on the heap, and three functions that
- * call, copy and destroy it. target, target_type and the deduction of the
- * signature are not provided. Every type is accepted as a target, so a call
- * whose candidates take different std::function types is ambiguous.
- */
+// C++17 [func.wrap.func]: std::function.
+//
+// A function owns its target on the heap, and three functions that call, copy
+// and destroy it. target_type and deduction guides are not provided.
 #ifndef _PCC_CXX_FUNCTION
 #define _PCC_CXX_FUNCTION
 
 #pragma GCC system_header
 
+#include <__pcc_fixed_exception.h>
+#include <__pcc_invoke.h>
+#include <__pcc_reference_wrapper.h>
 #include <cstddef>
 #include <exception>
-#include "__pcc_fixed_exception.h"
+#include <type_traits>
+#include <utility>
 
 namespace std {
 
 _PCC_FIXED_EXCEPTION(bad_function_call, exception, "std::bad_function_call")
 #undef _PCC_FIXED_EXCEPTION
 
-/* The layout is not that of another standard library. */
+// The layout is not that of another standard library.
 inline namespace __pcc {
 
 template<class> class function;
-/* What a function does with a target of type _Fp. */
-template<class _Fp, class _Signature> struct __function_target;
 
-/* A target that is a null pointer makes an empty function. */
-template<class _Fp> struct __function_null {
-    static bool __test(const _Fp &) { return false; }
+// What a function does with a target of type F.
+template<class F, class R, class... Args> struct __function_target {
+    static R __invoke(void *__state, Args &&...__args) {
+        if constexpr (is_void<R>::value)
+            std::__pcc_invoke(*static_cast<F *>(__state), std::forward<Args>(__args)...);
+        else
+            return std::__pcc_invoke(*static_cast<F *>(__state), std::forward<Args>(__args)...);
+    }
+    static void *__copy(const void *__state) { return new F(*static_cast<const F *>(__state)); }
+    static void __destroy(void *__state) { delete static_cast<F *>(__state); }
 };
-template<class _Fp> struct __function_null<_Fp *> {
-    static bool __test(_Fp *__f) { return __f == nullptr; }
+
+// A target that is a null pointer or an empty function makes an empty function.
+template<class F> struct __pcc_no_target {
+    static bool __test(const F &) { return false; }
+};
+template<class F> struct __pcc_no_target<F *> {
+    static bool __test(F *__f) { return __f == nullptr; }
+};
+template<class S> struct __pcc_no_target<function<S> > {
+    static bool __test(const function<S> &__f) { return !__f; }
 };
 
-#define _PCC_COMMA
-#define _PCC_TYPES
-#define _PCC_SIGNATURE
-#define _PCC_PARAMETERS
-#define _PCC_PASSED
-#include "__pcc_function_arity.h"
+template<class R, class... Args> class function<R(Args...)> {
+public:
+    using result_type = R;
 
-#define _PCC_COMMA ,
-#define _PCC_TYPES , class _A
-#define _PCC_SIGNATURE _A
-#define _PCC_PARAMETERS _A __a
-#define _PCC_PASSED static_cast<_A &&>(__a)
-#include "__pcc_function_arity.h"
+    function() noexcept : __state(nullptr), __call(nullptr), __copy(nullptr), __destroy(nullptr) {}
+    function(nullptr_t) noexcept : __state(nullptr), __call(nullptr), __copy(nullptr), __destroy(nullptr) {}
+    template<class F, class = enable_if_t<!is_same<F, function>::value && is_invocable_r<R, F &, Args...>::value> >
+    function(F __f) : __state(nullptr), __call(nullptr), __copy(nullptr), __destroy(nullptr) {
+        if (__pcc_no_target<F>::__test(__f)) return;
+        __state = new F(std::move(__f));
+        __call = &__function_target<F, R, Args...>::__invoke;
+        __copy = &__function_target<F, R, Args...>::__copy;
+        __destroy = &__function_target<F, R, Args...>::__destroy;
+    }
+    function(const function &__other)
+        : __state(nullptr), __call(__other.__call), __copy(__other.__copy), __destroy(__other.__destroy) {
+        if (__other.__state) __state = __copy(__other.__state);
+    }
+    function(function &&__other) noexcept
+        : __state(__other.__state), __call(__other.__call), __copy(__other.__copy), __destroy(__other.__destroy) {
+        __other.__state = nullptr;
+        __other.__call = nullptr;
+    }
+    ~function() {
+        if (__state) __destroy(__state);
+    }
 
-#define _PCC_COMMA ,
-#define _PCC_TYPES , class _A, class _B
-#define _PCC_SIGNATURE _A, _B
-#define _PCC_PARAMETERS _A __a, _B __b
-#define _PCC_PASSED static_cast<_A &&>(__a), static_cast<_B &&>(__b)
-#include "__pcc_function_arity.h"
+    function &operator=(const function &__other) {
+        function(__other).swap(*this);
+        return *this;
+    }
+    function &operator=(function &&__other) noexcept {
+        function(std::move(__other)).swap(*this);
+        return *this;
+    }
+    function &operator=(nullptr_t) noexcept {
+        function().swap(*this);
+        return *this;
+    }
+    template<class F, class = enable_if_t<!is_same<decay_t<F>, function>::value
+                                          && is_invocable_r<R, decay_t<F> &, Args...>::value> >
+    function &operator=(F &&__f) {
+        function(std::forward<F>(__f)).swap(*this);
+        return *this;
+    }
+    template<class F> function &operator=(reference_wrapper<F> __f) noexcept {
+        function(__f).swap(*this);
+        return *this;
+    }
 
-#define _PCC_COMMA ,
-#define _PCC_TYPES , class _A, class _B, class _C
-#define _PCC_SIGNATURE _A, _B, _C
-#define _PCC_PARAMETERS _A __a, _B __b, _C __c
-#define _PCC_PASSED static_cast<_A &&>(__a), static_cast<_B &&>(__b), static_cast<_C &&>(__c)
-#include "__pcc_function_arity.h"
+    void swap(function &__other) noexcept {
+        std::swap(__state, __other.__state);
+        std::swap(__call, __other.__call);
+        std::swap(__copy, __other.__copy);
+        std::swap(__destroy, __other.__destroy);
+    }
+    explicit operator bool() const noexcept { return __call != nullptr; }
+    R operator()(Args... __args) const {
+        if (!__call) throw bad_function_call();
+        return __call(__state, std::forward<Args>(__args)...);
+    }
 
-#define _PCC_COMMA ,
-#define _PCC_TYPES , class _A, class _B, class _C, class _D
-#define _PCC_SIGNATURE _A, _B, _C, _D
-#define _PCC_PARAMETERS _A __a, _B __b, _C __c, _D __d
-#define _PCC_PASSED static_cast<_A &&>(__a), static_cast<_B &&>(__b), static_cast<_C &&>(__c), static_cast<_D &&>(__d)
-#include "__pcc_function_arity.h"
+    // The function that destroys a target tells its type.
+    template<class T> T *target() noexcept {
+        return __state && __destroy == &__function_target<T, R, Args...>::__destroy ? static_cast<T *>(__state) : nullptr;
+    }
+    template<class T> const T *target() const noexcept {
+        return __state && __destroy == &__function_target<T, R, Args...>::__destroy ? static_cast<const T *>(__state) : nullptr;
+    }
 
-#define _PCC_COMMA ,
-#define _PCC_TYPES , class _A, class _B, class _C, class _D, class _E
-#define _PCC_SIGNATURE _A, _B, _C, _D, _E
-#define _PCC_PARAMETERS _A __a, _B __b, _C __c, _D __d, _E __e
-#define _PCC_PASSED static_cast<_A &&>(__a), static_cast<_B &&>(__b), static_cast<_C &&>(__c), static_cast<_D &&>(__d), \
-    static_cast<_E &&>(__e)
-#include "__pcc_function_arity.h"
+private:
+    void *__state;
+    R (*__call)(void *, Args &&...);
+    void *(*__copy)(const void *);
+    void (*__destroy)(void *);
+};
 
-template<class _Sp> bool operator==(const function<_Sp> &__f, nullptr_t) noexcept { return !__f; }
-template<class _Sp> bool operator==(nullptr_t, const function<_Sp> &__f) noexcept { return !__f; }
-template<class _Sp> bool operator!=(const function<_Sp> &__f, nullptr_t) noexcept { return !!__f; }
-template<class _Sp> bool operator!=(nullptr_t, const function<_Sp> &__f) noexcept { return !!__f; }
-template<class _Sp> void swap(function<_Sp> &__f, function<_Sp> &__g) noexcept { __f.swap(__g); }
+template<class R, class... Args> inline bool operator==(const function<R(Args...)> &__f, nullptr_t) noexcept { return !__f; }
+#if __cplusplus < 202002L
+template<class R, class... Args> inline bool operator==(nullptr_t, const function<R(Args...)> &__f) noexcept { return !__f; }
+template<class R, class... Args> inline bool operator!=(const function<R(Args...)> &__f, nullptr_t) noexcept { return bool(__f); }
+template<class R, class... Args> inline bool operator!=(nullptr_t, const function<R(Args...)> &__f) noexcept { return bool(__f); }
+#endif
+template<class R, class... Args> inline void swap(function<R(Args...)> &__f, function<R(Args...)> &__g) noexcept {
+    __f.swap(__g);
+}
 
 }
 }

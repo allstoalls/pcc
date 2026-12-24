@@ -55,9 +55,7 @@ INVALID = {
                                    "cpp.member-access"),
 }
 GAPS = {
-    "named-member-enum": ("template<int N> struct P{enum E{K=N};};", "cpp.unsupported.enum-templates"),
-    "scoped-member-enum": ("template<int N> struct P{enum class E{K};};", "cpp.unsupported.enum-templates"),
-    "enum-object-declarator": ("template<int N> struct P{enum{K=N} k;};", "cpp.unsupported.enum-declarators"),
+    "enum-object-declarator": ("template<int N> struct P{enum{K=N} k;};P<1> p;", "cpp.unsupported.enum-declarators"),
 }
 
 

@@ -77,9 +77,6 @@ INVALID = {
          "int main(){D<1> d;return 0;}", "cpp.invalid-override"),
 }
 GAPS = {
-    "implicit-virtual-destructor":
-        ("struct B{B(){} virtual ~B(){}};template<int N> struct D:B{D(){}};int main(){D<1> d;return 0;}",
-         "cpp.unsupported.virtual-functions"),
     "virtual-operator":
         ("template<int N> struct D{D(){} virtual int operator[](int i){return i;}};int main(){D<1> d;return 0;}",
          "cpp.unsupported.virtual-functions"),
@@ -101,7 +98,8 @@ def test_each_specialization_owns_a_table_of_its_final_overriders():
     ir = lower(PROGRAMS["specializations-own-their-tables"])
     tables = [line for line in ir.splitlines() if line.startswith("@") and "vtable_object" in line]
     assert len(tables) == 3  # B, D<40> and D<2>.
-    entries = [re.findall(r"ptr (@\w+|null)", line.split(" global ", 1)[1]) for line in tables]
+    # The first pointer is the type of the object, before the entries.
+    entries = [re.findall(r"ptr (@\w+|null)", line.split(" global ", 1)[1])[1:] for line in tables]
     overriders = sorted(entry[0] for entry in entries)
     assert overriders[0] == "@_ZN1B1fEv"
     assert all(name.startswith("@_ZN1DILi") and name.endswith("EE1fEv") for name in overriders[1:])

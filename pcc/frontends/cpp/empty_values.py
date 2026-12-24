@@ -47,7 +47,7 @@ def empty_value(dtype):
         return False
     for step in [owner, *base_chain(owner)]:
         definition = step.definition
-        if (definition.members or definition.polymorphic or not _copied_trivially(definition)
+        if (definition.members or definition.dynamic or not _copied_trivially(definition)
                 or definition.destructor is not None):
             return False
     return True
@@ -84,6 +84,22 @@ def initializer(parser, expression, dtype):
             or not ordinary_class_result_context(parser) or not empty_value(dtype)):
         return None
     return expression.node
+
+
+def element_conversion(parser):
+    """How a clause becomes the C value of an array element or a member of an aggregate."""
+    def convert(expression, dtype, coord):
+        from pcc.frontends.cpp.class_result_guards import reject_pending
+        from pcc.frontends.cpp.classes import is_class_type
+        if isinstance(dtype, ReferenceType) and is_class_type(dtype.referent):
+            from pcc.frontends.cpp.reference_members import element
+            return element(parser, expression, dtype, coord)
+        node = None if isinstance(dtype, ReferenceType) else initializer(parser, expression, dtype)
+        if node is None:
+            return parser._convert(expression, dtype, coord)
+        reject_pending("conversion", coord, expression)
+        return node
+    return convert
 
 
 def split_parameters(parser, declarations, symbols, dtypes):
@@ -213,6 +229,8 @@ def listed(parser, dtype, clauses, coord, *, copy_initialization=False):
     owner = unqualified(dtype)
     if not ordinary_class_result_context(parser) or not empty_value(owner):
         return None
+    from pcc.frontends.cpp.designated_initializers import ordered
+    clauses = ordered(clauses, owner)
     if clauses.clauses:
         only = clauses.clauses[0]
         if len(clauses.clauses) == 1 and not isinstance(only, ListInitializer) and unqualified(only.dtype) is owner:

@@ -113,8 +113,6 @@ def test_target_without_external_odr_keeps_declarations_not_strong_fallback(targ
 
 @pytest.mark.parametrize('source', (
     'namespace n { inline int global=1; }',
-    # This internal-linkage inline original is now executed by test_cpp_file_static_functions.
-    'namespace n{inline int f(){static int a=0;return ++a;}}',
     'namespace n{inline inline int f(){return 0;}}',
     'namespace n{inline int f(){return 1;} inline int f(){return 2;}}',
     'namespace n{int f();inline double f(){return 1.0;}}',

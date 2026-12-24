@@ -2770,7 +2770,7 @@ def _validate_packed_native_object(
         for symbol in section_symbols:
             if symbol.weak_definition and not spec.holds_weak_definitions(
                     section.segname, section.sectname, bool(section.flags & spec.S_ATTR_PURE_INSTRUCTIONS)):
-                raise NativeObjectError("weak definition requires an external code or constant data symbol")
+                raise NativeObjectError("weak definition requires an external code or data symbol")
             if not 0 <= symbol.offset < section.vm_size and not (empty_text and symbol.offset == 0):
                 raise NativeObjectError(
                     f"symbol {symbol.name!r} offset {symbol.offset} outside "

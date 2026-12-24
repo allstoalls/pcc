@@ -42,7 +42,7 @@ def parenthesized_ahead(parser):
     """
     from pcc.frontends.cpp.constructors import _function_declaration_ahead
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    while tokens[index].value in ("*", "const"):
+    while tokens[index].value in ("*", "&", "&&", "const"):
         index += 1
     if tokens[index].kind != "ID" or tokens[index + 1].value != "(":
         return False
@@ -108,7 +108,7 @@ def static_value(parser, expression, dtype, coord):
             # A null pointer is a target pointer constant, not a host int.
             return converted, None
         node = expression.node
-        if isinstance(node, c_ast.Constant) and node.type == "string":
+        if isinstance(node, c_ast.Constant) and node.type in ("string", "wstring"):
             # The literal's array object has static storage; its decayed
             # address is an address constant ([expr.const]/6).
             return converted, None
@@ -131,14 +131,18 @@ def static_value(parser, expression, dtype, coord):
 
 
 def static_array_initializer(parser, dtype, coord, element=None):
-    """`= { ... }` or `{ ... }` of an array with static storage.
+    """`= { ... }`, `{ ... }` or `= "text"` of an array with static storage.
 
-    Explicit braces only ([dcl.init.aggr]); each scalar is a static_value and
+    [dcl.init.aggr], [dcl.init.string]: each scalar is a static_value and
     omitted elements are zero-initialized by the shared C aggregate owner. An
     unknown outer bound is completed by the list. Returns (init, dtype).
     """
-    from pcc.frontends.cpp.arrays import deduce_list_bound, lower_array_initializer
+    from pcc.frontends.cpp.arrays import (
+        deduce_list_bound, lower_array_initializer, parse_string_initializer, string_initializer_ahead,
+    )
     from pcc.frontends.cpp.initializers import parse_initializer_list
+    if string_initializer_ahead(parser):
+        return parse_string_initializer(parser, dtype, coord)
     parser._accept("=")
     if parser._peek().value != "{":
         raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
@@ -358,13 +362,20 @@ _THREAD_SPECIFIERS = ("constinit", "static", "thread_local")
 
 
 def thread_local_ahead(parser):
-    """Whether `thread_local` is among the specifiers that start this declaration."""
+    """Whether `thread_local` is among the specifiers that start this declaration of no class member."""
+    from pcc.frontends.cpp.member_pointers import separator_at
     tokens, index = parser.cursor.tokens, parser.cursor.position
+    found = False
     while tokens[index].value in _THREAD_SPECIFIERS:
-        if tokens[index].value == "thread_local":
-            return True
+        found = found or tokens[index].value == "thread_local"
         index += 1
-    return False
+    if not found:
+        return False
+    while tokens[index].value not in ("=", ";", "{", "(", "[") and tokens[index].kind != "EOF":
+        index += 1
+    # `T C::m`
+    return not (tokens[index - 1].kind == "ID" and tokens[index - 2].value in ("::", ":") and (
+        separator_at(tokens, index - 2) or separator_at(tokens, index - 3)))
 
 
 def parse_thread_local(parser):

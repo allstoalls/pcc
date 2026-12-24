@@ -268,12 +268,6 @@ def test_nullptr_unevaluated_no_object_member_keeps_type_checks_without_runtime_
     assert 'n' not in ids
 
 
-def test_nullptr_volatile_is_not_discarded_to_admit_unsupported_access():
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(PREFIX+'int f(){volatile N n;int*p=n;return 0;}')
-    assert error.value.code=='cpp.unsupported.volatile'
-
-
 def test_pure_nullptr_keeps_static_pointer_initializer_constant_shape():
     parser=CppParser()
     tree=parser.parse('int*q=nullptr;')

@@ -3,7 +3,6 @@
 Original lexer tokens and parameter Symbols survive the delayed parse. The C
 projection retains an explicit external-ODR definition requirement; absent the
 shared definition-linkage contract, no translation unit is returned for emission.
-This does not implement delegating constructors.
 """
 from copy import deepcopy
 
@@ -59,12 +58,11 @@ def collect_body(parser):
     return tuple(parser.cursor.tokens[start:parser.cursor.position])
 
 
-def collect_definition(parser, owner):
+def collect_definition(parser):
     """Capture the supported mem-initializer grammar followed by its actual body.
 
-    A braced mem-initializer is not mistaken for the function body. This narrow
-    collector only establishes token boundaries; binding/conversion/access and
-    duplicate initializers still belong to the common constructor semantic pass.
+    A braced mem-initializer follows its name, and the body follows the last
+    mem-initializer. Binding belongs to mem_initializers.py.
     """
     start = parser.cursor.position
     if parser._peek().value in ('try', 'noexcept', 'throw'):
@@ -73,16 +71,9 @@ def collect_definition(parser, owner):
                             parser._peek().coord)
     if parser._accept(':'):
         while True:
-            name = parser._identifier()
-            if name.value == owner.name and parser._peek().value != '<':
-                raise CppDiagnostic('cpp.unsupported.delegating-constructors',
-                                    'delegation requires constructor lifetime integration', name.coord)
+            parser._identifier()
             class_name(parser)
-            if parser._peek().value == '{':
-                raise CppDiagnostic('cpp.unsupported.constructor-list-initialization',
-                                    'braced member initialization requires direct-list conversion rules',
-                                    parser._peek().coord)
-            _balanced(parser, '(')
+            _balanced(parser, '{' if parser._peek().value == '{' else '(')
             if not parser._accept(','):
                 break
     _balanced(parser, '{')

@@ -287,7 +287,7 @@ INVALID = (
     ('template<class T,bool b>struct B{T v;};template<class T>struct B<T,true>{int w;};int f(){B<int,true> x;x.v=1;return 0;}', 'cpp.no-member'),
     ('template<class T,bool b>struct B{T v;};template<class T>struct B<T,true>{int w;};int f(){B<int,false> x;x.w=1;return 0;}', 'cpp.no-member'),
     ('template<class T>struct B{T v;};template<>struct B<int>{int w;};template<>struct B<int>{int z;};', 'cpp.redeclaration'),
-    ('template<class T>struct B{T v;};B<int> g;template<>struct B<int>{int w;};', 'cpp.unsupported.class-templates'),
+    ('template<class T>struct B{T v;};B<int> g;template<>struct B<int>{int w;};', 'cpp.specialization-after-instantiation'),
     ('template<class T,class U>struct B{};template<class T>struct B<T,int>{int a;};template<class T>struct B<int,T>{int b;};B<int,int> x;', 'cpp.unsupported.class-templates'),
     ('template<class T,class U>struct B{};template<class T>struct B<T,int>{int a;};B<int,char> x;int f(){return x.a;}', 'cpp.no-member'),
     ('template<class T>struct B{T v;};template<class T>struct B<T>{int a;};', 'cpp.unsupported.class-templates'),
@@ -319,7 +319,7 @@ INVALID = (
     ('int g();struct P{int a;};struct S{static constexpr P p={g()};};', 'cpp.unsupported.dynamic-initialization'),
     ('struct B{int x;};struct D:B{using B::y;};', 'cpp.no-member'),
     ('struct B{int x;};struct C{int x;};struct D:B{using C::x;};', 'cpp.invalid-using-declaration'),
-    ('struct B{int x;};struct D:B{private:using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.base-classes'),
+    ('struct B{int x;};struct D:B{private:using B::x;};int f(){D d;return d.x;}', 'cpp.member-access'),
     ('template<class...T>struct L{static constexpr int n=sizeof...(T);};int a[L<>::n];', 'cpp.invalid-array-bound'),
     ('template<class T,class...U>struct L{static constexpr int n=sizeof...(U);};int a[L<>::n];', 'cpp.template-argument-count'),
     ('template<class...U,class T>struct L{};', 'cpp.unsupported.variadic-templates'),
@@ -332,20 +332,10 @@ INVALID = (
 GAPS = (
     ('struct S{int x;};bool operator&&(S a,S b){return a.x;}int f(S s){return s&&s;}', 'cpp.unsupported.references'),
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
-    ('struct S{int x;int operator,(S b){return 3;}};int f(S s){return s,s;}', 'cpp.unsupported.syntax'),
-    ('struct S{int x;};template<class T>T operator+(T a,int b){a.x+=b;return a;}int f(S s){return (s+3).x;}', 'cpp.unsupported.class-operators'),
-    ('template<class T>struct B{int f();explicit B(T){}};template<class T>int B<T>::f(){return 3;}int g(){B<int> b(1);return b.f();}', 'cpp.unsupported.template-id-declarators'),
-    ('template<class T>struct B{static int n;explicit B(T){}};template<class T>int B<T>::n=3;int f(){return B<int>::n;}', 'cpp.unsupported.template-id-declarators'),
-    ('auto f(){return 1;}int g(){return f();}', 'cpp.unsupported.syntax'),
     ('struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.class-value-abi'),
-    ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.unsupported.base-classes'),
-    ('struct B{int g(int){return 1;}};struct D:B{using B::g;int g(long){return 2;}};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),
-    ('struct B{int x;};class D:B{public:using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.base-classes'),
-    ('struct B{B(int){}};struct D:B{using B::B;};D d(1);', 'cpp.unsupported.base-classes'),
+    # [namespace.udecl]/13 forbids this, but the reference compiler accepts it.
+    ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.redeclaration'),
     ('inline int x=3;int f(){return x;}', 'cpp.unsupported.inline-variables'),
-    ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.unsupported.base-classes'),
-    ('struct B{int g(int){return 1;}};struct D:B{using B::g;int g(long){return 2;}};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),
-    ('struct B{int g(int){return 1;}};struct D:B{int g(long){return 2;}using B::g;};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),
 )
 
 

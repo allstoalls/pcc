@@ -1,97 +1,148 @@
-// C++17 [streambuf.virt.put], [streambuf.pub.put], [streambuf.virt.buffer].
-// Narrow get and put areas. No locale or seeking.
+// C++17 [streambuf]. There are no locales.
 #ifndef _PCC_CXX_STREAMBUF
 #define _PCC_CXX_STREAMBUF
-#include <cstddef>
-#include <iosfwd>
-#include <type_traits>
-namespace std {
-using streamsize = ptrdiff_t;
 
+#pragma GCC system_header
+
+#include <__pcc_stream_iterator.h>
+#include <ios>
+
+namespace std {
 template<class CharT, class Traits>
 class basic_streambuf {
-    static_assert(is_same<CharT, char>::value, "only narrow buffers are supported");
-    static_assert(is_same<Traits, char_traits<char> >::value, "custom traits are not supported");
-    CharT *__first;
-    CharT *__current;
-    CharT *__last;
-    CharT *__gfirst;
-    CharT *__gnext;
-    CharT *__glast;
- protected:
-    basic_streambuf() : __first(nullptr), __current(nullptr), __last(nullptr),
-                        __gfirst(nullptr), __gnext(nullptr), __glast(nullptr) {}
-    void setg(CharT *__begin, CharT *__next, CharT *__end) {
-        __gfirst = __begin;
-        __gnext = __next;
-        __glast = __end;
-    }
-    CharT *eback() const { return __gfirst; }
-    CharT *gptr() const { return __gnext; }
-    CharT *egptr() const { return __glast; }
-    void gbump(int __n) { __gnext += __n; }
-    virtual int underflow() { return -1; }
-    virtual int uflow() {
-        if (underflow() == -1) return -1;
-        return static_cast<unsigned char>(*__gnext++);
-    }
-    virtual streamsize showmanyc() { return 0; }
-    virtual streamsize xsgetn(CharT *__s, streamsize __n) {
-        streamsize __i = 0;
-        while (__i < __n) {
-            int __ch = sbumpc();
-            if (__ch == -1) break;
-            __s[__i++] = static_cast<CharT>(__ch);
-        }
-        return __i;
-    }
-    void setp(CharT *__begin, CharT *__end) {
-        __first = __begin;
-        __current = __begin;
-        __last = __end;
-    }
-    CharT *pbase() const { return __first; }
-    CharT *pptr() const { return __current; }
-    CharT *epptr() const { return __last; }
-    void pbump(int __n) { __current += __n; }
-    virtual int overflow(int __c = -1) { return -1; }
-    virtual streamsize xsputn(const CharT *__s, streamsize __n) {
-        streamsize __i = 0;
-        while (__i < __n && sputc(__s[__i]) != -1) ++__i;
-        return __i;
-    }
-    virtual int sync() { return 0; }
- public:
-    virtual ~basic_streambuf() {}
+    CharT *__get_first;
+    CharT *__get_next;
+    CharT *__get_last;
+    CharT *__put_first;
+    CharT *__put_next;
+    CharT *__put_last;
+
+public:
     typedef CharT char_type;
     typedef Traits traits_type;
-    typedef int int_type;
-    streamsize in_avail() {
-        if (__gnext == __glast) return showmanyc();
-        return __glast - __gnext;
+    typedef typename Traits::int_type int_type;
+    typedef typename Traits::pos_type pos_type;
+    typedef typename Traits::off_type off_type;
+
+    virtual ~basic_streambuf() {}
+
+    basic_streambuf *pubsetbuf(CharT *__s, streamsize __n) { return setbuf(__s, __n); }
+    pos_type pubseekoff(off_type __off, ios_base::seekdir __way,
+                        ios_base::openmode __which = ios_base::in | ios_base::out) {
+        return seekoff(__off, __way, __which);
     }
-    int sgetc() {
-        if (__gnext == __glast) return underflow();
-        return static_cast<unsigned char>(*__gnext);
-    }
-    int sbumpc() {
-        if (__gnext == __glast) return uflow();
-        return static_cast<unsigned char>(*__gnext++);
-    }
-    int snextc() {
-        if (sbumpc() == -1) return -1;
-        return sgetc();
-    }
-    streamsize sgetn(CharT *__s, streamsize __n) { return xsgetn(__s, __n); }
-    int sputc(CharT __c) {
-        if (__current == __last) return overflow(static_cast<unsigned char>(__c));
-        *__current++ = __c;
-        return static_cast<unsigned char>(__c);
-    }
-    streamsize sputn(const CharT *__s, streamsize __n) {
-        return xsputn(__s, __n);
+    pos_type pubseekpos(pos_type __to, ios_base::openmode __which = ios_base::in | ios_base::out) {
+        return seekpos(__to, __which);
     }
     int pubsync() { return sync(); }
+
+    streamsize in_avail() { return __get_next != __get_last ? __get_last - __get_next : showmanyc(); }
+    int_type snextc() { return Traits::eq_int_type(sbumpc(), Traits::eof()) ? Traits::eof() : sgetc(); }
+    int_type sbumpc() { return __get_next != __get_last ? Traits::to_int_type(*__get_next++) : uflow(); }
+    int_type sgetc() { return __get_next != __get_last ? Traits::to_int_type(*__get_next) : underflow(); }
+    streamsize sgetn(CharT *__s, streamsize __n) { return xsgetn(__s, __n); }
+    int_type sputbackc(CharT __c) {
+        if (__get_next == __get_first || !Traits::eq(__c, __get_next[-1])) return pbackfail(Traits::to_int_type(__c));
+        return Traits::to_int_type(*--__get_next);
+    }
+    int_type sungetc() {
+        return __get_next == __get_first ? pbackfail(Traits::eof()) : Traits::to_int_type(*--__get_next);
+    }
+    int_type sputc(CharT __c) {
+        if (__put_next == __put_last) return overflow(Traits::to_int_type(__c));
+        *__put_next++ = __c;
+        return Traits::to_int_type(__c);
+    }
+    streamsize sputn(const CharT *__s, streamsize __n) { return xsputn(__s, __n); }
+
+protected:
+    basic_streambuf()
+        : __get_first(nullptr), __get_next(nullptr), __get_last(nullptr),
+          __put_first(nullptr), __put_next(nullptr), __put_last(nullptr) {}
+    basic_streambuf(const basic_streambuf &__other)
+        : __get_first(__other.__get_first), __get_next(__other.__get_next), __get_last(__other.__get_last),
+          __put_first(__other.__put_first), __put_next(__other.__put_next), __put_last(__other.__put_last) {}
+    basic_streambuf &operator=(const basic_streambuf &__other) {
+        setg(__other.__get_first, __other.__get_next, __other.__get_last);
+        __set_put(__other.__put_first, __other.__put_next, __other.__put_last);
+        return *this;
+    }
+    void swap(basic_streambuf &__other) {
+        const basic_streambuf __copy(*this);
+        *this = __other;
+        __other = __copy;
+    }
+
+    CharT *eback() const { return __get_first; }
+    CharT *gptr() const { return __get_next; }
+    CharT *egptr() const { return __get_last; }
+    void gbump(int __n) { __get_next += __n; }
+    void setg(CharT *__first, CharT *__next, CharT *__last) {
+        __get_first = __first;
+        __get_next = __next;
+        __get_last = __last;
+    }
+    CharT *pbase() const { return __put_first; }
+    CharT *pptr() const { return __put_next; }
+    CharT *epptr() const { return __put_last; }
+    void pbump(int __n) { __put_next += __n; }
+    void setp(CharT *__first, CharT *__last) { __set_put(__first, __first, __last); }
+    void __set_put(CharT *__first, CharT *__next, CharT *__last) {
+        __put_first = __first;
+        __put_next = __next;
+        __put_last = __last;
+    }
+
+    virtual basic_streambuf *setbuf(CharT *__s, streamsize __n) { return this; }
+    virtual pos_type seekoff(off_type __off, ios_base::seekdir __way,
+                             ios_base::openmode __which = ios_base::in | ios_base::out) {
+        return pos_type(off_type(-1));
+    }
+    virtual pos_type seekpos(pos_type __to, ios_base::openmode __which = ios_base::in | ios_base::out) {
+        return pos_type(off_type(-1));
+    }
+    virtual int sync() { return 0; }
+    virtual streamsize showmanyc() { return 0; }
+    virtual streamsize xsgetn(CharT *__s, streamsize __n) {
+        streamsize __done = 0;
+        while (__done < __n) {
+            const streamsize __ready = __get_last - __get_next;
+            if (__ready != 0) {
+                const streamsize __count = __ready < __n - __done ? __ready : __n - __done;
+                Traits::copy(__s + __done, __get_next, __count);
+                __get_next += __count;
+                __done += __count;
+                continue;
+            }
+            const int_type __c = uflow();
+            if (Traits::eq_int_type(__c, Traits::eof())) break;
+            __s[__done++] = Traits::to_char_type(__c);
+        }
+        return __done;
+    }
+    virtual int_type underflow() { return Traits::eof(); }
+    virtual int_type uflow() {
+        if (Traits::eq_int_type(underflow(), Traits::eof())) return Traits::eof();
+        return Traits::to_int_type(*__get_next++);
+    }
+    virtual int_type pbackfail(int_type __c = Traits::eof()) { return Traits::eof(); }
+    virtual streamsize xsputn(const CharT *__s, streamsize __n) {
+        streamsize __done = 0;
+        while (__done < __n) {
+            const streamsize __room = __put_last - __put_next;
+            if (__room != 0) {
+                const streamsize __count = __room < __n - __done ? __room : __n - __done;
+                Traits::copy(__put_next, __s + __done, __count);
+                __put_next += __count;
+                __done += __count;
+                continue;
+            }
+            if (Traits::eq_int_type(overflow(Traits::to_int_type(__s[__done])), Traits::eof())) break;
+            ++__done;
+        }
+        return __done;
+    }
+    virtual int_type overflow(int_type __c = Traits::eof()) { return Traits::eof(); }
 };
 }
 #endif

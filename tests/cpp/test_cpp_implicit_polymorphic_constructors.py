@@ -18,7 +18,6 @@ then fails naming that function.
 """
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
@@ -67,14 +66,16 @@ def test_former_rows_declare_an_implicit_constructor(declaration, definition, bo
 def test_former_rows_link_with_their_virtual_definitions(owned_only, declaration, definition, body, split):
     # The TinyXML2 shape: the class in a header, its virtual functions
     # defined in another unit, objects created in the test unit.
-    entry = 'int cpp_test_entry(){' + body + '}'
+    # The table of a class with a virtual destructor refers to the deallocation function.
+    entry = 'void operator delete(void*,unsigned long)noexcept{}int cpp_test_entry(){' + body + '}'
     units = ((('use.cpp', declaration + entry), ('define.cpp', declaration + definition)) if split
              else (('use.cpp', declaration + definition + entry),))
     assert compile_host_cpp(units) == compile_host_cpp(units)
 
 
 def test_former_inline_virtual_destructor_row_compiles(owned_only):
-    units = (('moved.cpp', MOVED_INLINE_DESTRUCTOR + 'int cpp_test_entry(){S s;return 42;}'),)
+    units = (('moved.cpp', MOVED_INLINE_DESTRUCTOR + 'void operator delete(void*,unsigned long)noexcept{}'
+              'int cpp_test_entry(){S s;return 42;}'),)
     assert compile_host_cpp(units) == compile_host_cpp(units)
 
 
@@ -107,16 +108,3 @@ def test_the_implicit_constructor_stores_the_table_pointer_in_its_c1():
     symbol, = parser.scope.lookup('V').dtype.definition.constructors.overloads
     assert (symbol.constructor_implicit, symbol.constructor_user_provided, symbol.constructor_trivial) == (True, False, False)
     assert symbol.c_name == '_ZN1VC1Ev' and symbol.access == 'public'
-
-
-@pytest.mark.parametrize('source,code', (
-    # Constructing a base that has a constructor from an implicit or
-    # defaulted constructor remains the existing base-subobject gap.
-    # Class-template specializations have no defaulted-constructor binding.
-    ('template<int N>struct T{virtual int f(){return N;}};int g(){T<1> t;return t.f();}',
-     'cpp.unsupported.virtual-functions'),
-))
-def test_remaining_constructor_shapes_stay_explicit(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp((('gap.cpp', source),))
-    assert error.value.code == code

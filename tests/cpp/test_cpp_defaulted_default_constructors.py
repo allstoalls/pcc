@@ -153,8 +153,6 @@ DEFERRED = (
     ('defaulting-after-first-declaration-is-user-provided', 'struct S{S();int n;};S::S()=default;',
      'cpp.unsupported.inline-member-functions'),
     ('defaulted-copy-constructor', 'struct S{S(const S&)=default;int n;};', 'cpp.unsupported.class-initialization'),
-    ('aggregate-list-with-dmi-retains-existing-owner-gap', 'struct S{S()=default;int n=42;};void f(){S s{};}',
-     'cpp.unsupported.default-member-initializer-path'),
     ('const-nonaggregate-value-init-stays-explicit', 'struct S{explicit S()=default;int n;};void f(){const S s{};}',
      'cpp.unsupported.const-class-initialization'),
 )

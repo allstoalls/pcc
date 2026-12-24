@@ -157,7 +157,7 @@ INVALID = (
     ('bool f(int*p){return {p};}', 'cpp.narrowing-conversion'),
     ('void f(){return {};}', 'cpp.return-value-in-void'),
     ('struct A{int a;};struct B{operator A();};A f(B b){return {b};}', 'cpp.unsupported.class-initialization'),
-    ('auto f(){return {1};}', 'cpp.unsupported.syntax'),
+    ('auto f(){return {1};}', 'cpp.invalid-placeholder'),
     ('struct V{V(int){return {};}};', 'cpp.return-value-in-void'),
     ('int f(){return {,};}', 'cpp.unsupported.syntax'),
     ('struct C{int a;};int f(C a[0]);', 'cpp.invalid-array-bound'),
@@ -187,8 +187,6 @@ GAPS = (
     ('template<class T>T f(){return {};}int g(){return f<int>();}', 'cpp.unsupported.returned-lists'),
     ('template<class T>T f(T x){return {x};}int g(){return f(1);}', 'cpp.unsupported.returned-lists'),
     ('struct A{int a;};template<class T>T f(){return {};}int g(){return f<A>().a;}', 'cpp.unsupported.returned-lists'),
-    ('struct A{int a;A(const A&)=delete;};A f(){return {1};}', 'cpp.unsupported.class-initialization'),
-    ('struct A{int a;~A(){}};A f(){return {1};}', 'cpp.unsupported.class-initialization'),
     ('int&f(int&x){return {x};}', 'cpp.unsupported.returned-lists'),
     ('const int&f(){return {1};}', 'cpp.unsupported.returned-lists'),
     ('struct C{int a;};template<class T>int f(T a[]){return a[0].a;}int g(C*c){return f(c);}', 'cpp.unsupported.array-templates'),
@@ -197,8 +195,6 @@ GAPS = (
     ('void f(const char*p=__func__){}', 'cpp.unsupported.function-names'),
     ('void f(){struct L{const char*g(){return __func__;}};L l;l.g();}', 'cpp.unsupported.class-linkage'),
     ('struct S{operator const char*(){return __func__;}};', 'cpp.unsupported.function-names'),
-    ('void f(){static const char*p=__func__;}', 'cpp.unsupported.static-initialization-analysis'),
-    ('void f(){static const char*const p[]={__func__,"a"};}', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 
