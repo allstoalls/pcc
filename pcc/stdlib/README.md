@@ -45,7 +45,7 @@ not rebuilding all of CPython.
 | `collections` | skeleton | OrderedDict, defaultdict, Counter without its multiset operators, deque; `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.0's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.0/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |
-| `decimal` | skeleton | Decimal type identity; construction fails explicitly |
+| `decimal` | port | CPython 3.15 `Lib/_pydecimal.py` with the results and messages of the C module; see `decimal.README.md` |
 | `array` | port | `array` with every type code of CPython 3.15, over a bytearray; `memoryview(a)` shares its items. Not safe to resize while another thread uses it. |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
