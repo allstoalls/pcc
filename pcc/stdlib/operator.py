@@ -189,14 +189,38 @@ def length_hint(obj, default=0, /):
 def call(obj, /, *args, **kwargs): return obj(*args, **kwargs)
 
 
-def itemgetter(item, /, *items):
-    if not items:
-        def one(obj): return obj[item]
-        return one
-    every = (item,) + items
+# CPython's classes, except that a call runs no function inside another.
+def _shown(self, args, kwargs=None):
+    cls = type(self)
+    parts = [repr(arg) for arg in args]
+    if kwargs:
+        parts.extend([f"{name}={value!r}" for name, value in kwargs.items()])
+    return f"{cls.__module__}.{cls.__qualname__}({', '.join(parts)})"
 
-    def several(obj): return tuple(obj[i] for i in every)
-    return several
+
+class itemgetter:
+    """
+    Return a callable object that fetches the given item(s) from its operand.
+    After f = itemgetter(2), the call f(r) returns r[2].
+    After g = itemgetter(2, 5, 3), the call g(r) returns (r[2], r[5], r[3])
+    """
+    __slots__ = ("_item", "_items")
+
+    def __init__(self, item, /, *items):
+        self._item = item
+        self._items = (item,) + items if items else None
+
+    def __call__(self, obj, /):
+        items = self._items
+        if items is None:
+            return obj[self._item]
+        return tuple([obj[item] for item in items])
+
+    def __repr__(self):
+        return _shown(self, self._items or (self._item,))
+
+    def __reduce__(self):
+        return self.__class__, self._items or (self._item,)
 
 
 def _resolve(obj, path):
@@ -205,27 +229,66 @@ def _resolve(obj, path):
     return obj
 
 
-def attrgetter(attr, /, *attrs):
-    for name in (attr,) + attrs:
+class attrgetter:
+    """
+    Return a callable object that fetches the given attribute(s) from its operand.
+    After f = attrgetter('name'), the call f(r) returns r.name.
+    After g = attrgetter('name', 'date'), the call g(r) returns (r.name, r.date).
+    After h = attrgetter('name.first', 'name.last'), the call h(r) returns
+    (r.name.first, r.name.last).
+    """
+    __slots__ = ("_attrs", "_paths")
+
+    def __init__(self, attr, /, *attrs):
+        self._attrs = (attr,) + attrs
+        for name in self._attrs:
+            if not isinstance(name, str):
+                raise TypeError("attribute name must be a string")
+        self._paths = [name.split(".") for name in self._attrs]
+
+    def __call__(self, obj, /):
+        paths = self._paths
+        if len(paths) == 1:
+            for name in paths[0]:
+                obj = getattr(obj, name)
+            return obj
+        return tuple([_resolve(obj, path) for path in paths])
+
+    def __repr__(self):
+        return _shown(self, self._attrs)
+
+    def __reduce__(self):
+        return self.__class__, self._attrs
+
+
+class methodcaller:
+    """
+    Return a callable object that calls the given method on its operand.
+    After f = methodcaller('name'), the call f(r) returns r.name().
+    After g = methodcaller('name', 'date', foo=1), the call g(r) returns
+    r.name('date', foo=1).
+    """
+    __slots__ = ("_name", "_args", "_kwargs")
+
+    def __init__(self, name, /, *args, **kwargs):
         if not isinstance(name, str):
-            raise TypeError("attribute name must be a string")
-    if not attrs:
-        path = attr.split(".")
+            raise TypeError("method name must be a string")
+        self._name = name
+        self._args = args
+        self._kwargs = kwargs
 
-        def one(obj): return _resolve(obj, path)
-        return one
-    paths = [name.split(".") for name in (attr,) + attrs]
+    def __call__(self, obj, /):
+        return getattr(obj, self._name)(*self._args, **self._kwargs)
 
-    def several(obj): return tuple(_resolve(obj, path) for path in paths)
-    return several
+    def __repr__(self):
+        return _shown(self, (self._name,) + self._args, self._kwargs)
 
+    def __reduce__(self):
+        if not self._kwargs:
+            return self.__class__, (self._name,) + self._args
+        from functools import partial
 
-def methodcaller(name, /, *args, **kwargs):
-    if not isinstance(name, str):
-        raise TypeError("method name must be a string")
-
-    def call_method(obj): return getattr(obj, name)(*args, **kwargs)
-    return call_method
+        return partial(self.__class__, self._name, **self._kwargs), self._args
 
 
 __lt__ = lt

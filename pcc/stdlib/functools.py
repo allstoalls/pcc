@@ -1,93 +1,593 @@
-"""Owned functools helpers for the native standard-library provider.
+"""functools.py - Tools for working with functions and callable objects
 
-LRU caches preserve finite capacity, keyword order, typed keys and statistics,
-which cache_info reports as CPython's CacheInfo named tuple. singledispatch
-picks an implementation by the first argument's class: its nearest registered
-class in the MRO, then a registered abstract base class it is a subclass of,
-then object's.
+CPython 3.15.3's Lib/functools.py joined with what its C module _functools
+does. Most programs link this file, so it imports other modules only where a
+program can reach them: cache_info makes its named tuple on the first call,
+singledispatch keeps its cache in native weak references, and the annotations
+of a registered function are read by typing only when they are strings.
 """
-from __future__ import annotations
+# Written by Nick Coghlan <ncoghlan at gmail.com>,
+# Raymond Hettinger <python at rcn.com>,
+# and Łukasz Langa <lukasz at langa.pl>.
+#   Copyright (C) 2006 Python Software Foundation.
+# See C source code for _functools credits/copyright
 
-from threading import RLock
+__all__ = ['update_wrapper', 'wraps', 'WRAPPER_ASSIGNMENTS', 'WRAPPER_UPDATES',
+           'total_ordering', 'cache', 'cmp_to_key', 'lru_cache', 'reduce',
+           'partial', 'partialmethod', 'singledispatch', 'singledispatchmethod',
+           'cached_property', 'Placeholder']
+
+import weakref  # only its ref, which links nothing
+from abc import get_cache_token
+from threading import RLock, get_ident
 
 from pcc.virtual_thread import forward_call, transparent_call
 
-_CACHE_LOCK = RLock()
-WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotate__", "__type_params__")
-WRAPPER_UPDATES = ("__dict__",)
+
+class _Host:
+    def method(self):
+        pass
 
 
-def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
-    for name in assigned:
+FunctionType = type(lambda: None)
+MethodType = type(_Host().method)
+del _Host
+
+
+def _generic_alias(cls, item):
+    # types imports pcc.extern, and pcc's own modules import functools.
+    from types import GenericAlias
+
+    return GenericAlias(cls, item)
+
+################################################################################
+### update_wrapper() and wraps() decorator
+################################################################################
+
+# update_wrapper() and wraps() are tools to help write
+# wrapper functions that can handle naive introspection
+
+WRAPPER_ASSIGNMENTS = ('__module__', '__name__', '__qualname__', '__doc__',
+                       '__annotate__', '__type_params__')
+WRAPPER_UPDATES = ('__dict__',)
+def update_wrapper(wrapper,
+                   wrapped,
+                   assigned = WRAPPER_ASSIGNMENTS,
+                   updated = WRAPPER_UPDATES):
+    """Update a wrapper function to look like the wrapped function
+
+       wrapper is the function to be updated
+       wrapped is the original function
+       assigned is a tuple naming the attributes assigned directly
+       from the wrapped function to the wrapper function (defaults to
+       functools.WRAPPER_ASSIGNMENTS)
+       updated is a tuple naming the attributes of the wrapper that
+       are updated with the corresponding attribute from the wrapped
+       function (defaults to functools.WRAPPER_UPDATES)
+    """
+    for attr in assigned:
         try:
-            value = getattr(wrapped, name)
+            value = getattr(wrapped, attr)
         except AttributeError:
-            continue
-        setattr(wrapper, name, value)
-    for name in updated:
-        getattr(wrapper, name).update(getattr(wrapped, name, {}))
+            pass
+        else:
+            setattr(wrapper, attr, value)
+    for attr in updated:
+        getattr(wrapper, attr).update(getattr(wrapped, attr, {}))
+    # Issue #17482: set __wrapped__ last so we don't inadvertently copy it
+    # from the wrapped function when updating __dict__
     wrapper.__wrapped__ = wrapped
+    # Return the wrapper so this can be used as a decorator via partial()
     return wrapper
 
+def wraps(wrapped,
+          assigned = WRAPPER_ASSIGNMENTS,
+          updated = WRAPPER_UPDATES):
+    """Decorator factory to apply update_wrapper() to a wrapper function
 
-def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
-    def _decorate(fn):
-        return update_wrapper(fn, wrapped, assigned, updated)
-    return _decorate
+       Returns a decorator that invokes update_wrapper() with the decorated
+       function as the wrapper argument and the arguments to wraps() as the
+       remaining arguments. Default arguments are as for update_wrapper().
+       This is a convenience function to simplify applying partial() to
+       update_wrapper().
+    """
+    return partial(update_wrapper, wrapped=wrapped,
+                   assigned=assigned, updated=updated)
 
 
-class _ReduceInitial:
-    """Marks reduce()'s omitted ``initial``; None is a real initial value."""
+################################################################################
+### total_ordering class decorator
+################################################################################
+
+# The total ordering functions all invoke the root magic method directly
+# rather than using the corresponding operator.  This avoids possible
+# infinite recursion that could occur when the operator dispatch logic
+# detects a NotImplemented result and then calls a reflected method.
+
+def _gt_from_lt(self, other):
+    'Return a > b.  Computed by @total_ordering from (not a < b) and (a != b).'
+    op_result = type(self).__lt__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result and self != other
+
+def _le_from_lt(self, other):
+    'Return a <= b.  Computed by @total_ordering from (a < b) or (a == b).'
+    op_result = type(self).__lt__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return op_result or self == other
+
+def _ge_from_lt(self, other):
+    'Return a >= b.  Computed by @total_ordering from (not a < b).'
+    op_result = type(self).__lt__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result
+
+def _ge_from_le(self, other):
+    'Return a >= b.  Computed by @total_ordering from (not a <= b) or (a == b).'
+    op_result = type(self).__le__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result or self == other
+
+def _lt_from_le(self, other):
+    'Return a < b.  Computed by @total_ordering from (a <= b) and (a != b).'
+    op_result = type(self).__le__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return op_result and self != other
+
+def _gt_from_le(self, other):
+    'Return a > b.  Computed by @total_ordering from (not a <= b).'
+    op_result = type(self).__le__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result
+
+def _lt_from_gt(self, other):
+    'Return a < b.  Computed by @total_ordering from (not a > b) and (a != b).'
+    op_result = type(self).__gt__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result and self != other
+
+def _ge_from_gt(self, other):
+    'Return a >= b.  Computed by @total_ordering from (a > b) or (a == b).'
+    op_result = type(self).__gt__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return op_result or self == other
+
+def _le_from_gt(self, other):
+    'Return a <= b.  Computed by @total_ordering from (not a > b).'
+    op_result = type(self).__gt__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result
+
+def _le_from_ge(self, other):
+    'Return a <= b.  Computed by @total_ordering from (not a >= b) or (a == b).'
+    op_result = type(self).__ge__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result or self == other
+
+def _gt_from_ge(self, other):
+    'Return a > b.  Computed by @total_ordering from (a >= b) and (a != b).'
+    op_result = type(self).__ge__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return op_result and self != other
+
+def _lt_from_ge(self, other):
+    'Return a < b.  Computed by @total_ordering from (not a >= b).'
+    op_result = type(self).__ge__(self, other)
+    if op_result is NotImplemented:
+        return op_result
+    return not op_result
+
+_convert = {
+    '__lt__': [('__gt__', _gt_from_lt),
+               ('__le__', _le_from_lt),
+               ('__ge__', _ge_from_lt)],
+    '__le__': [('__ge__', _ge_from_le),
+               ('__lt__', _lt_from_le),
+               ('__gt__', _gt_from_le)],
+    '__gt__': [('__lt__', _lt_from_gt),
+               ('__ge__', _ge_from_gt),
+               ('__le__', _le_from_gt)],
+    '__ge__': [('__le__', _le_from_ge),
+               ('__gt__', _gt_from_ge),
+               ('__lt__', _lt_from_ge)]
+}
+
+def total_ordering(cls):
+    """Class decorator that fills in missing ordering methods"""
+    # Find user-defined comparisons (not those inherited from object).
+    roots = {op for op in _convert if getattr(cls, op, None) is not getattr(object, op, None)}
+    if not roots:
+        raise ValueError('must define at least one ordering operation: < > <= >=')
+    root = max(roots)       # prefer __lt__ to __le__ to __gt__ to __ge__
+    for opname, opfunc in _convert[root]:
+        if opname not in roots:
+            opfunc.__name__ = opname
+            setattr(cls, opname, opfunc)
+    return cls
 
 
-_REDUCE_NO_INITIAL = _ReduceInitial()
+################################################################################
+### cmp_to_key() function converter
+################################################################################
+
+class KeyWrapper:
+    """What a function made by cmp_to_key returns."""
+
+    __slots__ = ("_cmp", "obj")
+
+    def __init__(self, cmp, obj):
+        self._cmp = cmp
+        self.obj = obj
+
+    def _compared(self, other):
+        if type(other) is not KeyWrapper:
+            raise TypeError("other argument must be K instance")
+        return self._cmp(self.obj, other.obj)
+
+    def __lt__(self, other):
+        return self._compared(other) < 0
+
+    def __gt__(self, other):
+        return self._compared(other) > 0
+
+    def __eq__(self, other):
+        return self._compared(other) == 0
+
+    def __ne__(self, other):
+        return self._compared(other) != 0
+
+    def __le__(self, other):
+        return self._compared(other) <= 0
+
+    def __ge__(self, other):
+        return self._compared(other) >= 0
+
+    __hash__ = None
 
 
-def reduce(function, iterable, /, initial=_REDUCE_NO_INITIAL):
-    """CPython's functools.reduce: an empty iterable without an initial
-    value is a TypeError, and ``initial`` may be passed by keyword."""
-    it = iter(iterable)
-    if initial is _REDUCE_NO_INITIAL:
+def cmp_to_key(mycmp):
+    """Convert a cmp= function into a key= function"""
+    def K(obj):
+        return KeyWrapper(mycmp, obj)
+    return K
+
+
+################################################################################
+### reduce() sequence to a single item
+################################################################################
+
+_initial_missing = object()
+
+def reduce(function, iterable, /, initial=_initial_missing):
+    """
+    reduce(function, iterable, /[, initial]) -> value
+
+    Apply a function of two arguments cumulatively to the items of an iterable, from left to right.
+
+    This effectively reduces the iterable to a single value.  If initial is present,
+    it is placed before the items of the iterable in the calculation, and serves as
+    a default when the iterable is empty.
+
+    For example, reduce(lambda x, y: x+y, [1, 2, 3, 4, 5])
+    calculates ((((1 + 2) + 3) + 4) + 5).
+    """
+
+    try:
+        it = iter(iterable)
+    except TypeError:
+        raise TypeError("reduce() arg 2 must support iteration") from None
+
+    if initial is _initial_missing:
         try:
             value = next(it)
         except StopIteration:
-            raise TypeError("reduce() of empty iterable with no initial value")
+            raise TypeError(
+                "reduce() of empty iterable with no initial value") from None
     else:
         value = initial
+
     for element in it:
         value = function(value, element)
+
     return value
 
 
-class partial:
-    """``functools.partial``: ``func`` with leading ``args`` and ``keywords``."""
+################################################################################
+### partial() argument application
+################################################################################
 
-    def __init__(self, func, /, *args, **keywords) -> None:
+
+class _PlaceholderType:
+    """The type of the Placeholder singleton.
+
+    Used as a placeholder for partial arguments.
+    """
+    __instance = None
+    __slots__ = ()
+
+    def __init_subclass__(cls, *args, **kwargs):
+        raise TypeError(f"type '{cls.__name__}' is not an acceptable base type")
+
+    def __new__(cls, *args, **kwargs):
+        if args or kwargs:
+            raise TypeError("PlaceholderType takes no arguments")
+        if cls.__instance is None:
+            cls.__instance = object.__new__(cls)
+        return cls.__instance
+
+    def __repr__(self):
+        return 'Placeholder'
+
+    def __reduce__(self):
+        return 'Placeholder'
+
+Placeholder = _PlaceholderType()
+
+def _partial_prepare_merger(args):
+    if not args:
+        return 0, None
+    nargs = len(args)
+    order = []
+    j = nargs
+    for i, a in enumerate(args):
+        if a is Placeholder:
+            order.append(j)
+            j += 1
+        else:
+            order.append(i)
+    phcount = j - nargs
+    merger = _merger(tuple(order)) if phcount else None
+    return phcount, merger
+
+def _merger(order):
+    """operator.itemgetter(*order), which always returns a tuple here."""
+    return lambda args: tuple([args[index] for index in order])
+
+def _partial_new(cls, func=_initial_missing, /, *args, **keywords):
+    if issubclass(cls, partial):
+        base_cls = partial
+        if func is _initial_missing:
+            raise TypeError("type 'partial' takes at least one argument")
         if not callable(func):
             raise TypeError("the first argument must be callable")
-        if isinstance(func, partial):
-            args = func.args + args
-            keywords = {**func.keywords, **keywords}
-            func = func.func
-        self.func = func
-        self.args = args
-        self.keywords = keywords
+    else:
+        base_cls = partialmethod
+        if func is _initial_missing:
+            raise TypeError("_partial_new() missing 1 required positional argument: 'func'")
+        # func could be a descriptor like classmethod which isn't callable
+        if not callable(func) and not hasattr(func, "__get__"):
+            raise TypeError(f"the first argument {func!r} must be a callable "
+                            "or a descriptor")
+    if args and args[-1] is Placeholder:
+        raise TypeError("trailing Placeholders are not allowed")
+    for value in keywords.values():
+        if value is Placeholder:
+            raise TypeError("Placeholder cannot be passed as a keyword argument")
+    # As the C type does, a partial object with attributes of its own is kept.
+    if isinstance(func, base_cls) and (base_cls is partialmethod or not func.__dict__):
+        pto_phcount = func._phcount
+        tot_args = func.args
+        if args:
+            tot_args += args
+            if pto_phcount:
+                # merge args with args of `func` which is `partial`
+                nargs = len(args)
+                if nargs < pto_phcount:
+                    tot_args += (Placeholder,) * (pto_phcount - nargs)
+                tot_args = func._merger(tot_args)
+                if nargs > pto_phcount:
+                    tot_args += args[pto_phcount:]
+            phcount, merger = _partial_prepare_merger(tot_args)
+        else:   # works for both pto_phcount == 0 and != 0
+            phcount, merger = pto_phcount, func._merger
+        keywords = {**func.keywords, **keywords}
+        func = func.func
+    else:
+        tot_args = args
+        phcount, merger = _partial_prepare_merger(tot_args)
+
+    self = object.__new__(cls)
+    self.func = func
+    self.args = tot_args
+    self.keywords = keywords
+    self._phcount = phcount
+    self._merger = merger
+    return self
+
+def _partial_repr(self):
+    cls = type(self)
+    module = cls.__module__
+    qualname = cls.__qualname__
+    args = [repr(self.func)]
+    args.extend(map(repr, self.args))
+    args.extend(f"{k}={v!r}" for k, v in self.keywords.items())
+    return f"{module}.{qualname}({', '.join(args)})"
+
+# The partial objects whose repr is being made, by thread.
+_partials_shown = set()
+
+class partial:
+    """New function with partial application of the given arguments
+    and keywords.
+    """
+
+    __slots__ = ("func", "args", "keywords", "_phcount", "_merger",
+                 "__dict__", "__weakref__")
+
+    __new__ = _partial_new
+
+    def __repr__(self):
+        key = (id(self), get_ident())
+        if key in _partials_shown:
+            return "..."
+        _partials_shown.add(key)
+        try:
+            return _partial_repr(self)
+        finally:
+            _partials_shown.discard(key)
 
     # Transparent to a deferred caller: pcc.virtual_thread.call(partial(f, x))
     # parks with f, as CPython's C partial calls f directly.
     @transparent_call
-    def __call__(self, *more_args, **more_kwargs):
-        kw = dict(self.keywords)
-        kw.update(more_kwargs)
-        return forward_call(self.func, self.args + more_args, kw)
+    def __call__(self, /, *args, **keywords):
+        phcount = self._phcount
+        if phcount:
+            try:
+                pto_args = self._merger(self.args + args)
+                args = args[phcount:]
+            except IndexError:
+                raise TypeError("missing positional arguments "
+                                "in 'partial' call; expected "
+                                f"at least {phcount}, got {len(args)}") from None
+        else:
+            pto_args = self.args
+        if self.keywords:
+            keywords = {**self.keywords, **keywords}
+        return forward_call(self.func, pto_args + args, keywords)
 
-    def __repr__(self) -> str:
-        shown = [repr(self.func)]
-        for value in self.args:
-            shown.append(repr(value))
-        for name, value in self.keywords.items():
-            shown.append(name + "=" + repr(value))
-        return "functools.partial(" + ", ".join(shown) + ")"
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        return MethodType(self, obj)
+
+    def __reduce__(self):
+        return type(self), (self.func,), (self.func, self.args,
+               self.keywords or None, self.__dict__ or None)
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple):
+            raise TypeError("argument to __setstate__ must be a tuple")
+        if len(state) != 4:
+            raise TypeError(f"expected 4 items in state, got {len(state)}")
+        func, args, kwds, namespace = state
+        if (not callable(func) or not isinstance(args, tuple) or
+           (kwds is not None and not isinstance(kwds, dict)) or
+           (namespace is not None and not isinstance(namespace, dict))):
+            raise TypeError("invalid partial state")
+
+        if args and args[-1] is Placeholder:
+            raise TypeError("trailing Placeholders are not allowed")
+        phcount, merger = _partial_prepare_merger(args)
+
+        args = tuple(args) # just in case it's a subclass
+        if kwds is None:
+            kwds = {}
+        elif type(kwds) is not dict: # XXX does it need to be *exactly* dict?
+            kwds = dict(kwds)
+        if namespace is None:
+            namespace = {}
+
+        self.__dict__ = namespace
+        self.func = func
+        self.args = args
+        self.keywords = kwds
+        self._phcount = phcount
+        self._merger = merger
+
+    __class_getitem__ = classmethod(_generic_alias)
+
+
+# Descriptor version
+class partialmethod:
+    """Method descriptor with partial application of the given arguments
+    and keywords.
+
+    Supports wrapping existing descriptors and handles non-descriptor
+    callables as instance methods.
+    """
+    __new__ = _partial_new
+    __repr__ = _partial_repr
+
+    def _make_unbound_method(self):
+        def _method(cls_or_self, /, *args, **keywords):
+            phcount = self._phcount
+            if phcount:
+                try:
+                    pto_args = self._merger(self.args + args)
+                    args = args[phcount:]
+                except IndexError:
+                    raise TypeError("missing positional arguments "
+                                    "in 'partialmethod' call; expected "
+                                    f"at least {phcount}, got {len(args)}")
+            else:
+                pto_args = self.args
+            keywords = {**self.keywords, **keywords}
+            return self.func(cls_or_self, *pto_args, *args, **keywords)
+        _method.__isabstractmethod__ = self.__isabstractmethod__
+        _method.__partialmethod__ = self
+        return _method
+
+    def __get__(self, obj, cls=None):
+        get = getattr(self.func, "__get__", None)
+        result = None
+        if get is not None:
+            new_func = get(obj, cls)
+            if new_func is not self.func:
+                # Assume __get__ returning something new indicates the
+                # creation of an appropriate callable
+                result = partial(new_func, *self.args, **self.keywords)
+                try:
+                    result.__self__ = new_func.__self__
+                except AttributeError:
+                    pass
+        if result is None:
+            # If the underlying descriptor didn't do anything, treat this
+            # like an instance method
+            result = self._make_unbound_method().__get__(obj, cls)
+        return result
+
+    @property
+    def __isabstractmethod__(self):
+        return getattr(self.func, "__isabstractmethod__", False)
+
+    __class_getitem__ = classmethod(_generic_alias)
+
+
+# Helper functions
+
+def _unwrap_partial(func):
+    while isinstance(func, partial):
+        func = func.func
+    return func
+
+def _unwrap_partialmethod(func):
+    prev = None
+    while func is not prev:
+        prev = func
+        while isinstance(getattr(func, "__partialmethod__", None), partialmethod):
+            func = func.__partialmethod__
+        while isinstance(func, partialmethod):
+            func = getattr(func, 'func')
+        func = _unwrap_partial(func)
+    return func
+
+################################################################################
+### LRU Cache function decorator
+################################################################################
+
+_CACHE_LOCK = RLock()
+_CacheInfo = None
+
+
+def _cache_info(hits, misses, maxsize, currsize):
+    """The named tuple CacheInfo, whose class the first call makes."""
+    global _CacheInfo
+    if _CacheInfo is None:
+        from collections import namedtuple
+
+        _CacheInfo = namedtuple("CacheInfo", ("hits", "misses", "maxsize", "currsize"), module="functools")
+    return _CacheInfo(hits, misses, maxsize, currsize)
 
 
 def _cache_key(args, kwargs, typed):
@@ -102,277 +602,566 @@ def _cache_key(args, kwargs, typed):
     return args, ordered
 
 
-class CacheInfo(tuple):
-    """CPython's ``_CacheInfo``: the named tuple (hits, misses, maxsize,
-    currsize) that cache_info returns."""
-
-    def __new__(cls, hits, misses, maxsize, currsize, /):
-        return super().__new__(cls, (hits, misses, maxsize, currsize))
-
-    @property
-    def hits(self):
-        return self[0]
-
-    @property
-    def misses(self):
-        return self[1]
-
-    @property
-    def maxsize(self):
-        return self[2]
-
-    @property
-    def currsize(self):
-        return self[3]
-
-    def __repr__(self):
-        return (f"CacheInfo(hits={self[0]!r}, misses={self[1]!r}, "
-                f"maxsize={self[2]!r}, currsize={self[3]!r})")
-
-
-_CacheInfo = CacheInfo
-del CacheInfo
-
-
 def lru_cache(maxsize=128, typed=False):
-    """Cache results, evicting the least recently used finite-cache entry."""
+    """Least-recently-used cache decorator.
+
+    If *maxsize* is set to None, the LRU features are disabled and the cache
+    can grow without bound.
+
+    If *typed* is True, arguments of different types will be cached
+    separately.  For example, f(decimal.Decimal("3.0")) and f(3.0) will be
+    treated as distinct calls with distinct results.  Some types such as
+    str and int may be cached separately even when typed is false.
+
+    Arguments to the cached function must be hashable.
+
+    View the cache statistics named tuple (hits, misses, maxsize, currsize)
+    with f.cache_info().  Clear the cache and statistics with
+    f.cache_clear().  Access the underlying function with f.__wrapped__.
+
+    See:  https://en.wikipedia.org/wiki/Cache_replacement_policies#Least_recently_used_(LRU)
+
+    """
     if isinstance(maxsize, int):
+        # Negative maxsize is treated as 0
         if maxsize < 0:
             maxsize = 0
-    elif maxsize is not None and not callable(maxsize):
-        raise TypeError("Expected first argument to be an integer, a callable, or None")
 
-    def _decorate(fn):
-        cache: dict = {}
-        stats = {"hits": 0, "misses": 0}
+    elif callable(maxsize) and isinstance(typed, bool):
+        # The user_function was passed in directly via the maxsize argument
+        return _lru_cache_wrapper(maxsize, 128, typed)
 
-        def wrapper(*args, **kwargs):
-            if maxsize == 0:
-                with _CACHE_LOCK:
-                    stats["misses"] += 1
-                return fn(*args, **kwargs)
-            key = _cache_key(args, kwargs, typed)
+    elif maxsize is not None:
+        raise TypeError(
+            'Expected first argument to be an integer, a callable, or None')
+
+    def decorating_function(user_function):
+        return _lru_cache_wrapper(user_function, maxsize, typed)
+
+    return decorating_function
+
+
+def _lru_cache_wrapper(user_function, maxsize, typed):
+    """``user_function`` with a dictionary that is ordered by use."""
+    if not callable(user_function):
+        raise TypeError("the first argument must be callable")
+    cache: dict = {}
+    stats = {"hits": 0, "misses": 0}
+
+    def wrapper(*args, **kwargs):
+        if maxsize == 0:
             with _CACHE_LOCK:
-                if key in cache:
-                    if maxsize is None:
-                        value = cache[key]
-                    else:
-                        value = cache.pop(key)
-                        cache[key] = value
-                    stats["hits"] += 1
-                    return value
                 stats["misses"] += 1
-            # User code may recurse or run concurrently. It runs outside the
-            # cache lock; preserve any entry installed by another invocation.
-            value = fn(*args, **kwargs)
-            with _CACHE_LOCK:
-                if key not in cache:
-                    if maxsize is not None and len(cache) >= maxsize:
-                        del cache[next(iter(cache))]
+            return user_function(*args, **kwargs)
+        key = _cache_key(args, kwargs, typed)
+        with _CACHE_LOCK:
+            try:
+                known = key in cache
+            except TypeError:
+                hash(key)  # names the argument that has no hash
+                raise
+            if known:
+                if maxsize is None:
+                    value = cache[key]
+                else:
+                    value = cache.pop(key)
                     cache[key] = value
-            return value
+                stats["hits"] += 1
+                return value
+            stats["misses"] += 1
+        # User code may recurse or run concurrently. It runs outside the
+        # cache lock; preserve any entry installed by another invocation.
+        value = user_function(*args, **kwargs)
+        with _CACHE_LOCK:
+            if key not in cache:
+                if maxsize is not None and len(cache) >= maxsize:
+                    del cache[next(iter(cache))]
+                cache[key] = value
+        return value
 
-        def cache_info():
-            with _CACHE_LOCK:
-                return _CacheInfo(stats["hits"], stats["misses"], maxsize, len(cache))
+    def cache_info():
+        """Report cache statistics"""
+        with _CACHE_LOCK:
+            hits, misses, size = stats["hits"], stats["misses"], len(cache)
+        return _cache_info(hits, misses, maxsize, size)
 
-        def cache_clear():
-            with _CACHE_LOCK:
-                cache.clear()
-                stats["hits"] = 0
-                stats["misses"] = 0
+    def cache_clear():
+        """Clear the cache and cache statistics"""
+        with _CACHE_LOCK:
+            cache.clear()
+            stats["hits"] = 0
+            stats["misses"] = 0
 
-        def cache_parameters():
-            return {"maxsize": maxsize, "typed": typed}
+    def cache_parameters():
+        return {"maxsize": maxsize, "typed": typed}
 
-        wrapper.cache_info = cache_info
-        wrapper.cache_clear = cache_clear
-        wrapper.cache_parameters = cache_parameters
-        return wraps(fn)(wrapper)
-
-    if callable(maxsize):
-        fn = maxsize
-        maxsize = 128
-        return _decorate(fn)
-    return _decorate
+    wrapper.cache_info = cache_info
+    wrapper.cache_clear = cache_clear
+    wrapper.cache_parameters = cache_parameters
+    return update_wrapper(wrapper, user_function)
 
 
-def cache(fn):
-    """Shorthand for ``@lru_cache(maxsize=None)``."""
-    return lru_cache(maxsize=None)(fn)
+def cache(user_function, /):
+    'Simple lightweight unbounded cache.  Sometimes called "memoize".'
+    return lru_cache(maxsize=None)(user_function)
 
 
-def _is_union_type(cls):
-    return type(cls).__name__ in ("UnionType", "Union") and hasattr(cls, "__args__")
+################################################################################
+### singledispatch() - single-dispatch generic function decorator
+################################################################################
 
+def _c3_merge(sequences):
+    """Merges MROs in *sequences* to a single MRO using the C3 algorithm.
 
-def _is_dispatch_type(cls):
-    if isinstance(cls, type):
-        return True
-    if _is_union_type(cls):
-        for arg in cls.__args__:
-            if not isinstance(arg, type):
-                return False
-        return True
-    return False
+    Adapted from https://docs.python.org/3/howto/mro.html.
 
+    """
+    result = []
+    while True:
+        sequences = [s for s in sequences if s]   # purge empty sequences
+        if not sequences:
+            return result
+        for s1 in sequences:   # find merge candidates among seq heads
+            candidate = s1[0]
+            for s2 in sequences:
+                if candidate in s2[1:]:
+                    candidate = None
+                    break      # reject the current head, it appears later
+            else:
+                break
+        if candidate is None:
+            raise RuntimeError("Inconsistent hierarchy")
+        result.append(candidate)
+        # remove the chosen candidate
+        for seq in sequences:
+            if seq[0] == candidate:
+                del seq[0]
+
+def _c3_mro(cls, abcs=None):
+    """Computes the method resolution order using extended C3 linearization.
+
+    If no *abcs* are given, the algorithm works exactly like the built-in C3
+    linearization used for method resolution.
+
+    If given, *abcs* is a list of abstract base classes that should be inserted
+    into the resulting MRO. Unrelated ABCs are ignored and don't end up in the
+    result. The algorithm inserts ABCs where their functionality is introduced,
+    i.e. issubclass(cls, abc) returns True for the class itself but returns
+    False for all its direct base classes. Implicit ABCs for a given class
+    (either registered or inferred from the presence of a special method like
+    __len__) are inserted directly after the last ABC explicitly listed in the
+    MRO of said class. If two implicit ABCs end up next to each other in the
+    resulting MRO, their ordering depends on the order of types in *abcs*.
+
+    """
+    for i, base in enumerate(reversed(cls.__bases__)):
+        if hasattr(base, '__abstractmethods__'):
+            boundary = len(cls.__bases__) - i
+            break   # Bases up to the last explicit ABC are considered first.
+    else:
+        boundary = 0
+    abcs = list(abcs) if abcs else []
+    explicit_bases = list(cls.__bases__[:boundary])
+    abstract_bases = []
+    other_bases = list(cls.__bases__[boundary:])
+    for base in abcs:
+        if issubclass(cls, base) and not any(
+                issubclass(b, base) for b in cls.__bases__
+            ):
+            # If *cls* is the class that introduces behaviour described by
+            # an ABC *base*, insert said ABC to its MRO.
+            abstract_bases.append(base)
+    for base in abstract_bases:
+        abcs.remove(base)
+    explicit_c3_mros = [_c3_mro(base, abcs=abcs) for base in explicit_bases]
+    abstract_c3_mros = [_c3_mro(base, abcs=abcs) for base in abstract_bases]
+    other_c3_mros = [_c3_mro(base, abcs=abcs) for base in other_bases]
+    return _c3_merge(
+        [[cls]] +
+        explicit_c3_mros + abstract_c3_mros + other_c3_mros +
+        [explicit_bases] + [abstract_bases] + [other_bases]
+    )
+
+def _compose_mro(cls, types):
+    """Calculates the method resolution order for a given class *cls*.
+
+    Includes relevant abstract base classes (with their respective bases) from
+    the *types* iterable. Uses a modified C3 linearization algorithm.
+
+    """
+    from types import GenericAlias
+
+    bases = set(cls.__mro__)
+    # Remove entries which are already present in the __mro__ or unrelated.
+    def is_related(typ):
+        return (typ not in bases and hasattr(typ, '__mro__')
+                                 and not isinstance(typ, GenericAlias)
+                                 and issubclass(cls, typ))
+    types = [n for n in types if is_related(n)]
+    # Remove entries which are strict bases of other entries (they will end up
+    # in the MRO anyway.
+    def is_strict_base(typ):
+        for other in types:
+            if typ != other and typ in other.__mro__:
+                return True
+        return False
+    types = [n for n in types if not is_strict_base(n)]
+    # Subclasses of the ABCs in *types* which are also implemented by
+    # *cls* can be used to stabilize ABC ordering.
+    type_set = set(types)
+    mro = []
+    for typ in types:
+        found = []
+        for sub in typ.__subclasses__():
+            if sub not in bases and issubclass(cls, sub):
+                found.append([s for s in sub.__mro__ if s in type_set])
+        if not found:
+            mro.append(typ)
+            continue
+        # Favor subclasses with the biggest number of useful bases
+        found.sort(key=len, reverse=True)
+        for sub in found:
+            for subcls in sub:
+                if subcls not in mro:
+                    mro.append(subcls)
+    return _c3_mro(cls, abcs=mro)
 
 def _find_impl(cls, registry):
-    # Classes in the MRO first, nearest wins; object is every MRO's last
-    # entry, so a registered abstract base class comes before it. CPython
-    # also places such a class inside the MRO; this keeps their relative
-    # order only where one is a subclass of the other.
-    mro = cls.__mro__
-    for base in mro:
-        if base is not object and base in registry:
-            return registry[base]
-    match = None
-    for typ in registry:
-        if typ is object or typ in mro or not issubclass(cls, typ):
-            continue
-        if match is None or issubclass(typ, match):
-            match = typ
-        elif not issubclass(match, typ):
-            raise RuntimeError(f"Ambiguous dispatch: {match} or {typ}")
-    if match is not None:
-        return registry[match]
-    return registry[object]
+    """Returns the best matching implementation from *registry* for type *cls*.
 
+    Where there is no registered implementation for a specific type, its method
+    resolution order is used to find a more generic implementation.
+
+    Note: if *registry* does not contain an implementation for the base
+    *object* type, this function may return None.
+
+    """
+    mro = _compose_mro(cls, registry.keys())
+    match = None
+    for t in mro:
+        if match is not None:
+            # If *match* is an implicit ABC but there is another unrelated,
+            # equally matching implicit ABC, refuse the temptation to guess.
+            if (t in registry and t not in cls.__mro__
+                              and match not in cls.__mro__
+                              and not issubclass(match, t)):
+                raise RuntimeError("Ambiguous dispatch: {} or {}".format(
+                    match, t))
+            break
+        if t in registry:
+            match = t
+    return registry.get(match)
+
+def _builtin_class(name):
+    """The class that builtins has under ``name``; importing builtins would
+    link the evaluator."""
+    pending = [bool, bytearray, bytes, complex, dict, float, frozenset, int, list, memoryview,
+               object, property, range, set, slice, str, tuple, type, BaseException]
+    while pending:
+        cls = pending.pop()
+        if cls.__name__ == name and cls.__module__ == "builtins":
+            return cls
+        if issubclass(cls, BaseException):
+            pending.extend(cls.__subclasses__())
+    raise NameError(f"name {name!r} is not defined", name=name)
+
+def _named_class(func, text):
+    """What an annotation that is a string means: names and ``|`` are read
+    here, since typing would link twenty modules."""
+    result = None
+    for index, part in enumerate(text.split("|")):
+        first, *rest = part.strip().split(".")
+        if first == "None":
+            value = type(None)
+        elif first in func.__globals__:
+            value = func.__globals__[first]
+        else:
+            value = _builtin_class(first)
+        for name in rest:
+            value = getattr(value, name)
+        result = value if index == 0 else result | value
+    return result
+
+def _first_annotation(func):
+    """The name and the class of the first annotated parameter."""
+    argname, cls = next(iter(func.__annotations__.items()))
+    if isinstance(cls, str):
+        cls = _named_class(func, cls)
+    return argname, type(None) if cls is None else cls
 
 def singledispatch(func):
-    """Dispatch on the class of the first positional argument."""
-    from types import MappingProxyType
+    """Single-dispatch generic function decorator.
 
-    registry = {object: func}
+    Transforms a function into a generic function, which can have different
+    behaviours depending upon the type of its first argument. The decorated
+    function acts as the default implementation, and additional
+    implementations can be registered using the register() attribute of the
+    generic function.
+    """
+    # There are many programs that use functools without singledispatch, so we
+    # trade-off making singledispatch marginally slower for the benefit of
+    # making start-up of such applications slightly faster.
+    from types import MappingProxyType, UnionType
+
+    registry = {}
+    dispatch_cache = {}  # reference to a class -> implementation
+    forget = dispatch_cache.pop
+    cache_token = None
 
     def dispatch(cls):
-        return _find_impl(cls, registry)
+        """generic_func.dispatch(cls) -> <function implementation>
+
+        Runs the dispatch algorithm to return the best available implementation
+        for the given *cls* registered on *generic_func*.
+
+        """
+        nonlocal cache_token
+        if cache_token is not None:
+            current_token = get_cache_token()
+            if cache_token != current_token:
+                dispatch_cache.clear()
+                cache_token = current_token
+        impl = registry.get(cls)
+        if impl is None:
+            impl = dispatch_cache.get(weakref.ref(cls))
+            if impl is None:
+                impl = _find_impl(cls, registry)
+                dispatch_cache[weakref.ref(cls, lambda dead: forget(dead, None))] = impl
+        return impl
+
+    def _is_valid_dispatch_type(cls):
+        if isinstance(cls, type):
+            return True
+        return (isinstance(cls, UnionType) and
+                all(isinstance(arg, type) for arg in cls.__args__))
 
     def register(cls, func=None):
-        if _is_dispatch_type(cls):
+        """generic_func.register(cls, func) -> func
+
+        Registers a new implementation for the given *cls* on a *generic_func*.
+
+        """
+        nonlocal cache_token
+        if _is_valid_dispatch_type(cls):
             if func is None:
                 return lambda f: register(cls, f)
         else:
             if func is not None:
                 raise TypeError(
-                    f"Invalid first argument to `register()`. {cls!r} is not a class or union type."
+                    f"Invalid first argument to `register()`. "
+                    f"{cls!r} is not a class or union type."
                 )
-            annotations = getattr(cls, "__annotations__", None) or {}
-            if not annotations:
+            ann = getattr(cls, '__annotate__', None)
+            if ann is None:
                 raise TypeError(
                     f"Invalid first argument to `register()`: {cls!r}. "
-                    "Use either `@register(some_class)` or plain `@register` on an annotated function."
+                    f"Use either `@register(some_class)` or plain `@register` "
+                    f"on an annotated function."
                 )
             func = cls
-            for name, annotation in annotations.items():
-                if name == "return":
-                    continue
-                cls = annotation
-                break
-            if not _is_dispatch_type(cls):
-                if _is_union_type(cls):
-                    raise TypeError(f"Invalid annotation for {name!r}. {cls!r} not all arguments are classes.")
-                raise TypeError(f"Invalid annotation for {name!r}. {cls!r} is not a class.")
-        if _is_union_type(cls):
+
+            argname, cls = _first_annotation(func)
+            if not _is_valid_dispatch_type(cls):
+                if isinstance(cls, UnionType):
+                    raise TypeError(
+                        f"Invalid annotation for {argname!r}. "
+                        f"{cls!r} not all arguments are classes."
+                    )
+                else:
+                    raise TypeError(
+                        f"Invalid annotation for {argname!r}. "
+                        f"{cls!r} is not a class."
+                    )
+
+        if isinstance(cls, UnionType):
             for arg in cls.__args__:
                 registry[arg] = func
         else:
             registry[cls] = func
+        if cache_token is None and hasattr(cls, '__abstractmethods__'):
+            cache_token = get_cache_token()
+        dispatch_cache.clear()
         return func
-
-    funcname = getattr(func, "__name__", "singledispatch function")
 
     def wrapper(*args, **kw):
         if not args:
-            raise TypeError(f"{funcname} requires at least 1 positional argument")
+            raise TypeError(f'{funcname} requires at least '
+                            '1 positional argument')
         return dispatch(args[0].__class__)(*args, **kw)
 
+    funcname = getattr(func, '__name__', 'singledispatch function')
+    registry[object] = func
     wrapper.register = register
     wrapper.dispatch = dispatch
     wrapper.registry = MappingProxyType(registry)
+    wrapper._clear_cache = dispatch_cache.clear
     update_wrapper(wrapper, func)
     return wrapper
 
 
+# Descriptor version
 class singledispatchmethod:
-    """Dispatch a method on the class of its first argument after self."""
+    """Single-dispatch generic method descriptor.
 
-    def __init__(self, func) -> None:
+    Supports wrapping existing descriptors and handles non-descriptor
+    callables as instance methods.
+    """
+
+    def __init__(self, func):
         if not callable(func) and not hasattr(func, "__get__"):
             raise TypeError(f"{func!r} is not callable or a descriptor")
+
         self.dispatcher = singledispatch(func)
         self.func = func
 
     def register(self, cls, method=None):
+        """generic_method.register(cls, func) -> func
+
+        Registers a new implementation for the given *cls* on a *generic_method*.
+        """
         return self.dispatcher.register(cls, func=method)
 
     def __get__(self, obj, cls=None):
-        dispatch = self.dispatcher.dispatch
-        funcname = getattr(self.func, "__name__", "singledispatchmethod method")
+        return _singledispatchmethod_get(self, obj, cls)
 
-        def _method(*args, **kwargs):
-            if not args:
-                raise TypeError(f"{funcname} requires at least 1 positional argument")
-            impl = dispatch(args[0].__class__)
-            if obj is None:
-                return impl(*args, **kwargs)
-            return impl(obj, *args, **kwargs)
+    @property
+    def __isabstractmethod__(self):
+        return getattr(self.func, '__isabstractmethod__', False)
 
-        _method.register = self.register
-        update_wrapper(_method, self.func)
-        return _method
+    def __repr__(self):
+        try:
+            name = self.func.__qualname__
+        except AttributeError:
+            try:
+                name = self.func.__name__
+            except AttributeError:
+                name = '?'
+        return f'<single dispatch method descriptor {name}>'
 
+class _singledispatchmethod_get:
+    def __init__(self, unbound, obj, cls):
+        self._unbound = unbound
+        self._dispatch = unbound.dispatcher.dispatch
+        self._obj = obj
+        self._cls = cls
+        # Set instance attributes which cannot be handled in __getattr__()
+        # because they conflict with type descriptors.
+        func = unbound.func
+
+        # Dispatch on the second argument if a generic method turns into
+        # a bound method on instance-level access. See GH-143535.
+        self._dispatch_arg_index = 1 if obj is None and isinstance(func, FunctionType) else 0
+
+        try:
+            self.__module__ = func.__module__
+        except AttributeError:
+            pass
+        try:
+            self.__doc__ = func.__doc__
+        except AttributeError:
+            pass
+
+    def __repr__(self):
+        try:
+            name = self.__qualname__
+        except AttributeError:
+            try:
+                name = self.__name__
+            except AttributeError:
+                name = '?'
+        if self._obj is not None:
+            return f'<bound single dispatch method {name} of {self._obj!r}>'
+        else:
+            return f'<single dispatch method {name}>'
+
+    def __call__(self, /, *args, **kwargs):
+        if not args:
+            funcname = getattr(self._unbound.func, '__name__',
+                               'singledispatchmethod method')
+            raise TypeError(f'{funcname} requires at least '
+                            '1 positional argument')
+        method = self._dispatch(args[self._dispatch_arg_index].__class__)
+
+        if hasattr(method, "__get__"):
+            # If the method is a descriptor, it might be necessary
+            # to drop the first argument before calling
+            # as it can be no longer expected after descriptor access.
+            skip_bound_arg = False
+            if isinstance(method, staticmethod):
+                skip_bound_arg = self._dispatch_arg_index == 1
+
+            method = method.__get__(self._obj, self._cls)
+            if isinstance(method, MethodType):
+                skip_bound_arg = self._dispatch_arg_index == 1
+
+            if skip_bound_arg:
+                return method(*args[1:], **kwargs)
+        return method(*args, **kwargs)
+
+    def __getattr__(self, name):
+        # Resolve these attributes lazily to speed up creation of
+        # the _singledispatchmethod_get instance.
+        if name not in {'__name__', '__qualname__', '__isabstractmethod__',
+                        '__annotations__', '__type_params__'}:
+            raise AttributeError
+        return getattr(self._unbound.func, name)
+
+    @property
+    def __wrapped__(self):
+        return self._unbound.func
+
+    @property
+    def register(self):
+        return self._unbound.register
+
+
+################################################################################
+### cached_property() - property result cached as instance attribute
+################################################################################
+
+_NOT_FOUND = object()
 
 class cached_property:
-    def __init__(self, fn) -> None:
-        self.fn = fn
-        self.__name__ = getattr(fn, "__name__", "")
-        self.__doc__ = getattr(fn, "__doc__", None)
+    def __init__(self, func):
+        self.func = func
+        self.attrname = None
+        self.__doc__ = func.__doc__
+        self.__module__ = func.__module__
 
-    def __get__(self, obj, objtype=None):
-        if obj is None:
+    def __set_name__(self, owner, name):
+        if self.attrname is None:
+            self.attrname = name
+        elif name != self.attrname:
+            raise TypeError(
+                "Cannot assign the same cached_property to two different names "
+                f"({self.attrname!r} and {name!r})."
+            )
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
             return self
-        value = self.fn(obj)
-        setattr(obj, self.__name__, value)
-        return value
+        if self.attrname is None:
+            raise TypeError(
+                "Cannot use cached_property instance without calling __set_name__ on it.")
+        try:
+            cache = instance.__dict__
+        except AttributeError:  # not all objects have __dict__ (e.g. class defines slots)
+            msg = (
+                f"No '__dict__' attribute on {type(instance).__name__!r} "
+                f"instance to cache {self.attrname!r} property."
+            )
+            raise TypeError(msg) from None
+        val = cache.get(self.attrname, _NOT_FOUND)
+        if val is _NOT_FOUND:
+            val = self.func(instance)
+            try:
+                cache[self.attrname] = val
+            except TypeError:
+                msg = (
+                    f"The '__dict__' attribute on {type(instance).__name__!r} instance "
+                    f"does not support item assignment for caching {self.attrname!r} property."
+                )
+                raise TypeError(msg) from None
+        return val
 
-
-def total_ordering(cls):
-    if "__le__" not in cls.__dict__:
-        def __le__(self, other):
-            return self < other or self == other
-        cls.__le__ = __le__
-    if "__gt__" not in cls.__dict__:
-        def __gt__(self, other):
-            return not (self < other or self == other)
-        cls.__gt__ = __gt__
-    if "__ge__" not in cls.__dict__:
-        def __ge__(self, other):
-            return not (self < other)
-        cls.__ge__ = __ge__
-    return cls
-
-
-def cmp_to_key(mycmp):
-    class K:
-        def __init__(self, obj) -> None:
-            self.obj = obj
-
-        def __lt__(self, other):
-            return mycmp(self.obj, other.obj) < 0
-
-        def __gt__(self, other):
-            return mycmp(self.obj, other.obj) > 0
-
-        def __eq__(self, other):
-            return mycmp(self.obj, other.obj) == 0
-
-        def __le__(self, other):
-            return mycmp(self.obj, other.obj) <= 0
-
-        def __ge__(self, other):
-            return mycmp(self.obj, other.obj) >= 0
-
-        def __ne__(self, other):
-            return mycmp(self.obj, other.obj) != 0
-    return K
+    __class_getitem__ = classmethod(_generic_alias)

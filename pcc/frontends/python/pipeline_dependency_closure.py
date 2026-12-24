@@ -2540,9 +2540,23 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 _UNLINKED_PROVIDER_EDGES = {
     "base64": ("getopt", "io", "sys"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
+    "contextlib": ("os",),
+    "functools": ("collections",),
+    "operator": ("functools",),
     "random": ("hashlib",),  # the alternative to _sha2
-    "weakref": ("atexit", "copy"),  # finalize; copy.deepcopy of a weak dictionary
+    "weakref": ("atexit", "copy"),
 }
+
+# (library module, a name that a program writes to reach the import, the module
+# imported): these edges of the table above come back when it does. Whoever
+# calls copy.deepcopy links copy already.
+_NAMED_PROVIDER_EDGES = (
+    ("contextlib", "chdir", "os"),
+    ("functools", "cache_info", "collections"),
+    ("operator", "methodcaller", "functools"),
+    ("weakref", "finalize", "atexit"),
+    ("weakref", "__deepcopy__", "copy"),
+)
 
 
 def _linked_provider_edges(module_name, names):
@@ -2553,14 +2567,12 @@ def _linked_provider_edges(module_name, names):
 
 
 def _named_provider_edges(module_name, source):
-    """The modules that a use of weakref in ``source`` adds: whoever calls
-    copy.deepcopy links copy already."""
     found = []
-    if module_name not in ("weakref", "_weakref") and "weakref" in source and "weakref" in source.replace("__weakref__", ""):
-        if "finalize" in source:
-            found.append("atexit")
-        if "__deepcopy__" in source:
-            found.append("copy")
+    for provider, name, target in _NAMED_PROVIDER_EDGES:
+        # __weakref__ in __slots__ is not a use of the module.
+        if (name in source and module_name not in (provider, "_" + provider)
+                and provider in source.replace("__weakref__", "")):
+            found.append(target)
     return found
 
 

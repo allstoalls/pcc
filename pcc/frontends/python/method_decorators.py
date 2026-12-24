@@ -29,8 +29,6 @@ _KIND_DECORATORS = frozenset({
     "staticmethod",
     "classmethod",
     "property",
-    "cached_property",
-    "functools.cached_property",
 })
 # class_gen ``_declare_method`` compiles these as no-ops.
 _ABSTRACT_DECORATORS = frozenset({

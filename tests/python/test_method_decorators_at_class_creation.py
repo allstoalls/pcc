@@ -370,7 +370,7 @@ def test_mixed_method_decorators_match_cpython(tmp_path, pcc_runtime_archive, py
 
 @pytest.mark.parametrize("name,native", (
     ("staticmethod", True), ("classmethod", True), ("property", True),
-    ("functools.cached_property", True), ("abc.abstractmethod", True),
+    ("functools.cached_property", False), ("abc.abstractmethod", True),
     ("functools.lru_cache", False), ("functools.cache", False), ("lru_cache", False),
     ("memory.cache", True), ("value.setter", True), ("np.errstate", True),
     ("unittest.skip", False), ("support.cpython_only", False), ("functools.wraps", False),

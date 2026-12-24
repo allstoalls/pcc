@@ -908,8 +908,6 @@ def _runtime_signatures_part_21():
     "py_func_new_bound": (_PYOBJ, [_PTR, _PYOBJ, _CSTR, _PYOBJ], False),
     "py_func_call": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_func_call_kwargs": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_functools_partial": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_functools_partial_kw": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_functools_update_wrapper": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # ---- Native generator objects ----------------------------------
     "py_gen_frame_new": (_PYOBJ, [_I64], False),

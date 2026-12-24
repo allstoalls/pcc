@@ -4832,11 +4832,7 @@ class ClassLowering:
             elif self.parent._native_builtin_value_kind_for_expr(dec) in (
                     "pcc.virtual_thread.continuation_factory", "pcc.virtual_thread.transparent_call"):
                 continue
-            elif (
-                _classgen_name_eq(dname, "property")
-                or _classgen_name_eq(dname, "cached_property")
-                or _classgen_name_eq(dname, "functools.cached_property")
-            ):
+            elif _classgen_name_eq(dname, "property"):
                 kind = "property_getter"
             elif _classgen_name_endswith(dname, ".setter"):
                 # ``@<name>.setter`` — Phase-3 follow-up: pair with the

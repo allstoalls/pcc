@@ -427,7 +427,7 @@ class NativeModuleAliasMixin:
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "functools"
-            and expr.name in ("partial", "update_wrapper")
+            and expr.name == "update_wrapper"
         ):
             return "functools." + expr.name
         if (
@@ -560,8 +560,6 @@ class NativeModuleAliasMixin:
                 kwargs,
                 expr,
             )
-        if builtin_value == "functools.partial":
-            return self._emit_native_functools_partial_call(args, kwargs)
         if builtin_value == "contextvars.ContextVar":
             return self._emit_native_contextvar_new(args, kwargs)
         if builtin_value in ("traceback.format_exc", "traceback.print_exc"):
@@ -624,8 +622,6 @@ class NativeModuleAliasMixin:
                 expr.kwargs,
                 expr,
             )
-        if module_name == "functools" and attr.name == "partial":
-            return self._emit_native_functools_partial_call(expr.args, expr.kwargs)
         if module_name == "functools" and attr.name == "update_wrapper":
             return self._emit_native_functools_update_wrapper_call(
                 expr.args,
@@ -806,45 +802,6 @@ class NativeModuleAliasMixin:
         if module_dict is not None:
             return module_dict
         return self._emit_str_literal(module_name)
-
-    def _emit_native_functools_partial_call(self, args, kwargs):
-        if len(args) < 1:
-            return None
-        kwdict_unpack = self._split_starstar_kwargs_unpack(args)
-        arg_exprs = args
-        kwargs_expr = None
-        if kwdict_unpack is not None:
-            arg_exprs, kwargs_expr = kwdict_unpack
-        if len(arg_exprs) < 1:
-            return None
-        old = self._prefer_native_callable_values
-        self._prefer_native_callable_values = True
-        try:
-            fn = self._emit_as_object(arg_exprs[0])
-        finally:
-            self._prefer_native_callable_values = old
-        bound = self._emit_dynamic_call_args_tuple(arg_exprs[1:])
-        if kwargs or kwargs_expr is not None:
-            kwargs_obj = self._emit_dynamic_call_kwargs_object(
-                kwargs,
-                kwargs_expr,
-                arg_exprs[0].span,
-            )
-            result = self._call_releasing_operands(
-                "py_functools_partial_kw", [fn, bound, kwargs_obj],
-                ((fn, arg_exprs[0]), (bound, None), (kwargs_obj, None)),
-                arg_exprs[0].span, "functools.partial.kw",
-            )
-        else:
-            result = self._call_releasing_operands(
-                "py_functools_partial", [fn, bound],
-                ((fn, arg_exprs[0]), (bound, None)),
-                arg_exprs[0].span, "functools.partial",
-            )
-        # Both runtime calls build a new callable that holds its own
-        # references to the function and the bound arguments.
-        self._note_owned_object_value(result)
-        return result
 
     def _emit_native_functools_update_wrapper_call(self, args, kwargs):
         if kwargs or len(args) != 2:
@@ -1157,8 +1114,6 @@ class NativeModuleAliasMixin:
             return all(attr_name in ("TemporaryDirectory", "mkdtemp", "NamedTemporaryFile") for attr_name, _as_name in stmt.names)
         if import_module == "dataclasses":
             return all(attr_name == "replace" for attr_name, _as_name in stmt.names)
-        if import_module == "functools":
-            return all(attr_name == "partial" for attr_name, _as_name in stmt.names)
         if import_module == "math":
             return all(
                 attr_name
@@ -1324,12 +1279,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "time." + attr_name,
-                )
-                continue
-            if attr_name == "partial" and import_module == "functools":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "functools.partial",
                 )
                 continue
             if (

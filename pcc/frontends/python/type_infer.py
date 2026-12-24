@@ -1028,7 +1028,6 @@ class _InferCtx:
     contextual_host_params: dict
     dataclasses_replace_aliases: set[str]
     import_fallbacks: dict
-    functools_module_aliases: set[str]
     weakref_value_aliases: set[str]
     pcc_module_aliases: set[str]
     pcc_i64_buffer_aliases: set[str]
@@ -1130,12 +1129,6 @@ class _InferCtx:
         # ``except ImportError`` alternatives must not replace a try-body
         # import that resolves in the closure: only the try import runs.
         self.import_fallbacks: dict = import_fallbacks(module.body)
-        # Syntax-level module aliases stay reliable in a self-hosted
-        # inference pass even when a recursive provider export temporarily
-        # gives ``functools.partial`` a ClassType.  The lowered value is a
-        # runtime PyFuncObject, not an instance of the provider's scaffold
-        # ``class partial``.
-        self.functools_module_aliases: set[str] = set()
         # ``pcc.extern`` is a compile-time declaration surface.  Track the
         # imported factory and C type-marker aliases so an ``extern(...)``
         # binding can carry the ABI-compatible return type into ordinary
@@ -2557,24 +2550,6 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     args=new_args,
                     kwargs=new_kwargs,
                     ty=inferred,
-                )
-            # ``functools.partial`` is represented by the native runtime as a
-            # PyFuncObject, even when recursive multi-file inference can see
-            # the pcc-Python provider's ``class partial`` export.  Keeping the
-            # provider ClassType here makes a later ``bound(...)`` emit a
-            # direct call to ``partial.__call__`` with that PyFuncObject as
-            # ``self``.  Preserve the callable's dynamic runtime projection.
-            if (
-                method == "partial"
-                and isinstance(callee.obj, Name)
-                and _name_ident(callee.obj) in ctx.functools_module_aliases
-            ):
-                return replace(
-                    expr,
-                    func=callee,
-                    args=new_args,
-                    kwargs=new_kwargs,
-                    ty=TYPE_DYN,
                 )
         if expr.builtin_callee:
             ret_ty = callee.ty.ret if isinstance(callee.ty, FuncType) else TYPE_DYN
@@ -4352,10 +4327,6 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 local_name = as_name or mod_name.split(".", 1)[0]
                 scope.update(local_name, DynType(name="module:math"))
                 continue
-            if mod_name == "functools":
-                local_name = as_name or mod_name.split(".", 1)[0]
-                scope.update(local_name, DynType(name="module:functools"))
-                ctx.functools_module_aliases.add(local_name)
             # Cross-module class registration: when ``mod_name`` was
             # supplied through the multi-file pre-pass (or pulled in by
             # the recursive_stdlib walker), eagerly bind each exported
@@ -4478,18 +4449,6 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
             _bind_external_import_exports(
                 ctx, scope, resolved, _import_names_not_shadowed(ctx, stmt),
             )
-        if resolved == "functools":
-            for attr_name, as_name in stmt.names:
-                if attr_name != "partial":
-                    continue
-                local_name = as_name or attr_name
-                ft = FuncType(
-                    name="callable",
-                    params=(TYPE_DYN,),
-                    ret=TYPE_DYN,
-                )
-                scope.update(local_name, ft)
-                ctx.func_types[local_name] = ft
         return stmt
     if isinstance(stmt, (Break, Continue)):
         # The innermost loop joins the types at this exit or back edge.
