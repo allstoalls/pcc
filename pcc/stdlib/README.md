@@ -32,6 +32,8 @@ not rebuilding all of CPython.
 | `ipaddress`, `queue` | port | CPython 3.15's files, unchanged; see `ipaddress.README.md` and `queue.README.md` |
 | `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
+| `zlib`, `_bz2`, `_lzma`, `_zstd` | port | CPython's C modules in Python over libz, libbz2, liblzma and libzstd, opened when the module is imported. `zlib` imports without its library; the others raise `ImportError`, as CPython built without them. |
+| `gzip`, `bz2`, `lzma`, `compression` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |

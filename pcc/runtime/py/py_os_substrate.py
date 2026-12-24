@@ -494,7 +494,7 @@ def py_sys_path_list():
     pcc_py_gc_minor_graph_unlock()
     if not ptr_is_null(current):
         return current
-    made = _sys_path_new()
+    made = py_sys_path_new()
     if ptr_is_null(made):
         return null()
     current = _sys_path_keep(made, 0)
@@ -514,7 +514,8 @@ def py_sys_path_set(value) -> None:
         py_module_attr_store(cstr("sys"), cstr("path"), value)
 
 
-def _sys_path_new():
+@c_abi_export("py_sys_path_new")
+def py_sys_path_new():
     """The list a program starts with: the folder of its script."""
     path0 = null()
     mode: int = py_program_mode()

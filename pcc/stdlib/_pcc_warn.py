@@ -13,6 +13,7 @@ error_pending = extern("py_err_occurred", (), c_int64)
 
 _OWN_MODULES = (
     "_pcc_warn", "_posixcall", "posix", "nt", "os", "fcntl", "termios", "signal",
+    "_compression_library", "zlib",
 )
 _warned = []
 

@@ -1,773 +1,798 @@
-"""Native zlib compression for pcc build-tool programs.
+"""The functions in this module allow compression and decompression using the
+zlib library, which is based on GNU zip.
 
-The system zlib is resolved through the compiler-owned dynamic-library
-boundary, so importing this module never adds a link-time libz dependency or
-consults a host Python.  Incremental compression and decompression each own one
-``z_stream`` and expose only fixed 64 KiB native output fragments.  Python
-``bytes`` results still necessarily scale with the result of each public call,
-but the native codec state does not retain the complete stream.
-"""
+adler32(string[, start]) -- Compute an Adler-32 checksum.
+adler32_combine(adler1, adler2, len2, /) -- Combine two Adler-32 checksums.
+compress(data[, level]) -- Compress data, with compression level 0-9 or -1.
+compressobj([level[, ...]]) -- Return a compressor object.
+crc32(string[, start]) -- Compute a CRC-32 checksum.
+crc32_combine(crc1, crc2, len2, /) -- Combine two CRC-32 checksums.
+decompress(string,[wbits],[bufsize]) -- Decompresses a compressed string.
+decompressobj([wbits[, zdict]]) -- Return a decompressor object.
+
+'wbits' is window buffer size and container format.
+Compressor objects support compress() and flush() methods; decompressor
+objects support decompress() and flush()."""
+
+# A port of CPython's Modules/zlibmodule.c over the system's zlib. Without the
+# library the checksums still work, and everything else raises ``error``.
 from __future__ import annotations
 
-import binascii
-
-from pcc.extern import c_int64, c_ptr, c_rawptr, extern, c_obj
+from _compression_library import (
+    Codec as _Codec, Decompressor as _Decompressor, Output as _Output, State as _State,
+    bits_argument as _bits_argument, c_text as _c_text, int_argument as _int_argument,
+    library_function as _library_function, octets as _octets, octets_address as _octets_address,
+    open_library as _open_library, refuse_subclass as _refuse_subclass, signed as _signed,
+    size_argument as _size_argument,
+)
 from pcc.unsafe import (
-    call_i32_ptr1,
-    call_i32_ptr_i32,
-    call_i32_ptr_i32_i32_i32_i32_i32_ptr_i32,
-    call_i64_ptr1,
-    call_i64_ptr_i64,
-    call_i64_ptr_i64_ptr_i64,
-    call_ptr0,
-    cstr,
-    dynamic_library_close,
-    dynamic_library_open,
-    dynamic_library_symbol,
-    free,
-    int_to_ptr,
-    load_i32,
-    load_i64,
-    malloc,
-    memset,
-    null,
-    ptr_add,
-    ptr_is_null,
-    ptr_to_int,
-    realloc,
-    store_i32,
-    store_ptr,
+    call_c_abi as _call_c_abi, call_i64_ptr2 as _call_i64_ptr2, call_i32_ptr_i32 as _call_i32_ptr_i32,
+    call_ptr0 as _call_ptr0, int_to_ptr as _int_to_ptr, load_i32 as _load_i32, load_i64 as _load_i64,
+    load_ptr as _load_ptr, ptr_to_int as _ptr_to_int, stack_alloc as _stack_alloc,
+    store_i32 as _store_i32, store_ptr as _store_ptr,
 )
 
-
-# The data operand is a raw native buffer address, never an object.
-_py_bytes_new: "extern" = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
-_py_bytes_data: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
-
-
 MAX_WBITS = 15
+DEFLATED = 8
 DEF_MEM_LEVEL = 8
 DEF_BUF_SIZE = 16384
-DEFLATED = 8
 Z_NO_COMPRESSION = 0
 Z_BEST_SPEED = 1
 Z_BEST_COMPRESSION = 9
 Z_DEFAULT_COMPRESSION = -1
-Z_DEFLATED = 8
-Z_DEFAULT_STRATEGY = 0
 Z_FILTERED = 1
 Z_HUFFMAN_ONLY = 2
 Z_RLE = 3
 Z_FIXED = 4
+Z_DEFAULT_STRATEGY = 0
 Z_NO_FLUSH = 0
 Z_PARTIAL_FLUSH = 1
 Z_SYNC_FLUSH = 2
 Z_FULL_FLUSH = 3
 Z_FINISH = 4
 Z_BLOCK = 5
-Z_OK = 0
-Z_STREAM_END = 1
-Z_MEM_ERROR = -4
-Z_BUF_ERROR = -5
+Z_TREES = 6
 
+_Z_OK = 0
+_Z_STREAM_END = 1
+_Z_NEED_DICT = 2
+_Z_STREAM_ERROR = -2
+_Z_DATA_ERROR = -3
+_Z_MEM_ERROR = -4
+_Z_BUF_ERROR = -5
+_Z_VERSION_ERROR = -6
+
+# The z_stream of 64-bit Unix systems.
+_NEXT_IN = 0
+_AVAIL_IN = 8
+_NEXT_OUT = 24
+_AVAIL_OUT = 32
+_MSG = 48
 _Z_STREAM_SIZE = 112
-_MAX_INPUT = 4294967295
-_STREAM_OUTPUT_CHUNK = 64 * 1024
-_MAX_COMPRESSION_INPUT = 64 * 1024 * 1024
-_MAX_COMPRESSED_OUTPUT = 128 * 1024 * 1024
-_COMPRESSION_OUTPUT_SENTINEL_CAPACITY = _MAX_COMPRESSED_OUTPUT + 1
-_INITIAL_COMPRESSION_OUTPUT = 16384
+
+_UINT_MAX = 0xFFFFFFFF
+# One call of crc32(); see https://github.com/python/cpython/issues/105967.
+_CHECKSUM_PART = 0x40000000
+_MISSING = object()
+
+_library = _open_library((b"/usr/lib/libz.1.dylib\0", b"/usr/lib/libz.dylib\0"), (b"libz.so.1\0",))
+_version_function = _library_function(_library, b"zlibVersion\0")
+_deflate_init = _library_function(_library, b"deflateInit2_\0")
+_deflate = _library_function(_library, b"deflate\0")
+_deflate_end = _library_function(_library, b"deflateEnd\0")
+_deflate_copy = _library_function(_library, b"deflateCopy\0")
+_deflate_set_dictionary = _library_function(_library, b"deflateSetDictionary\0")
+_inflate_init = _library_function(_library, b"inflateInit2_\0")
+_inflate = _library_function(_library, b"inflate\0")
+_inflate_end = _library_function(_library, b"inflateEnd\0")
+_inflate_copy = _library_function(_library, b"inflateCopy\0")
+_inflate_set_dictionary = _library_function(_library, b"inflateSetDictionary\0")
+_adler32 = _library_function(_library, b"adler32\0")
+_adler32_combine = _library_function(_library, b"adler32_combine\0")
+_crc32 = _library_function(_library, b"crc32\0")
+_crc32_combine = _library_function(_library, b"crc32_combine\0")
+
+
+def _library_version():
+    if not _version_function:
+        return None
+    return _ptr_to_int(_call_ptr0(_int_to_ptr(_version_function)))
+
+
+_version_address = _library_version()
+ZLIB_RUNTIME_VERSION = _c_text(_version_address) or ""
+ZLIB_VERSION = ZLIB_RUNTIME_VERSION
 
 
 class error(Exception):
     pass
 
 
-def _signed_i32(value):
-    narrowed = value & 0xFFFFFFFF
-    if narrowed >= 0x80000000:
-        return narrowed - 0x100000000
-    return narrowed
+def _failure(state, result, action):
+    """The error of a library call, which the stream may describe."""
+    text = None
+    if result == _Z_VERSION_ERROR:
+        text = "library version mismatch"
+    if text is None:
+        text = _c_text(_ptr_to_int(_load_ptr(_int_to_ptr(state.address), _MSG)))
+    if text is None:
+        if result == _Z_BUF_ERROR:
+            text = "incomplete or truncated stream"
+        elif result == _Z_STREAM_ERROR:
+            text = "inconsistent stream state"
+        elif result == _Z_DATA_ERROR:
+            text = "invalid input data"
+    message = "Error " + str(result) + " " + action
+    return error(message if text is None else message + ": " + text[:200])
 
 
-def _open_zlib() -> int:
-    handle = dynamic_library_open(
-        cstr("/usr/lib/libz.1.dylib"), "darwin"
-    )
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(
-            cstr("/usr/lib/libz.dylib"), "darwin"
-        )
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(cstr("libz.so.1"), "linux")
-    return handle
+def _new_state():
+    if not _library:
+        raise error("the zlib library is not available")
+    return _State(_Z_STREAM_SIZE)
 
 
-def _resolve_inflate_symbols(handle: int) -> tuple[int, int, int, int]:
-    init_fn = dynamic_library_symbol(handle, cstr("inflateInit2_"))
-    inflate_fn = dynamic_library_symbol(handle, cstr("inflate"))
-    end_fn = dynamic_library_symbol(handle, cstr("inflateEnd"))
-    version_fn = dynamic_library_symbol(handle, cstr("zlibVersion"))
-    if (
-        ptr_is_null(init_fn)
-        or ptr_is_null(inflate_fn)
-        or ptr_is_null(end_fn)
-        or ptr_is_null(version_fn)
-    ):
-        raise error("system zlib is missing the inflate ABI")
-    return init_fn, inflate_fn, end_fn, version_fn
+def _start_deflate(state, level, method, wbits, mem_level, strategy):
+    result = _stack_alloc(8)
+    _call_c_abi(_int_to_ptr(_deflate_init), "i32", ("ptr", "i32", "i32", "i32", "i32", "i32", "ptr", "i32"),
+                (_int_to_ptr(state.address), level, method, wbits, mem_level, strategy,
+                 _int_to_ptr(_version_address), _Z_STREAM_SIZE), result)
+    status = _signed(_load_i32(result, 0))
+    if status == _Z_OK:
+        state.end = _deflate_end
+    return status
 
 
-def _resolve_deflate_symbols(handle: int) -> tuple[int, int, int, int]:
-    init_fn = dynamic_library_symbol(handle, cstr("deflateInit2_"))
-    deflate_fn = dynamic_library_symbol(handle, cstr("deflate"))
-    end_fn = dynamic_library_symbol(handle, cstr("deflateEnd"))
-    version_fn = dynamic_library_symbol(handle, cstr("zlibVersion"))
-    if (
-        ptr_is_null(init_fn)
-        or ptr_is_null(deflate_fn)
-        or ptr_is_null(end_fn)
-        or ptr_is_null(version_fn)
-    ):
-        raise error("system zlib is missing the deflate ABI")
-    return init_fn, deflate_fn, end_fn, version_fn
+def _start_inflate(state, wbits):
+    result = _stack_alloc(8)
+    _call_c_abi(_int_to_ptr(_inflate_init), "i32", ("ptr", "i32", "ptr", "i32"),
+                (_int_to_ptr(state.address), wbits, _int_to_ptr(_version_address), _Z_STREAM_SIZE), result)
+    status = _signed(_load_i32(result, 0))
+    if status == _Z_OK:
+        state.end = _inflate_end
+    return status
 
 
-def _bytes_data(data) -> int:
-    return _py_bytes_data(data)
+def _set_dictionary(function, state, data):
+    result = _stack_alloc(8)
+    _call_c_abi(_int_to_ptr(function), "i32", ("ptr", "ptr", "i32"),
+                (_int_to_ptr(state.address), _int_to_ptr(_octets_address(data)), len(data)), result)
+    return _signed(_load_i32(result, 0))
 
 
-def _grow_compression_output(stream: int, output: int, capacity: int) -> tuple[int, int]:
-    total = load_i64(stream, 40)
-    new_capacity = capacity * 2
-    if new_capacity > _COMPRESSION_OUTPUT_SENTINEL_CAPACITY:
-        new_capacity = _COMPRESSION_OUTPUT_SENTINEL_CAPACITY
-    if new_capacity <= capacity:
-        return null(), capacity
-    grown = realloc(output, new_capacity)
-    if ptr_is_null(grown):
-        return null(), capacity
-    store_ptr(stream, 24, ptr_add(grown, total))
-    store_i32(stream, 32, new_capacity - total)
-    return grown, new_capacity
+def _dictionary_octets(zdict):
+    data = _octets(zdict)
+    if len(data) > _UINT_MAX:
+        raise OverflowError("zdict length does not fit in an unsigned int")
+    return data
 
 
-def crc32(data, value: int = 0) -> int:
+def _set_inflate_dictionary(state, zdict):
+    result = _set_dictionary(_inflate_set_dictionary, state, _dictionary_octets(zdict))
+    if result != _Z_OK:
+        raise _failure(state, result, "while setting zdict")
+
+
+def _give_input(state, address, left):
+    """Let the stream read from ``address``. The size of the part that fits."""
+    part = left if left < _UINT_MAX else _UINT_MAX
+    stream = _int_to_ptr(state.address)
+    _store_ptr(stream, _NEXT_IN, _int_to_ptr(address))
+    _store_i32(stream, _AVAIL_IN, part)
+    return part
+
+
+def _give_room(state, output):
+    room = output.grow()
+    stream = _int_to_ptr(state.address)
+    _store_ptr(stream, _NEXT_OUT, _int_to_ptr(output.position))
+    _store_i32(stream, _AVAIL_OUT, room)
+
+
+def _unused_input(state):
+    return _load_i32(_int_to_ptr(state.address), _AVAIL_IN) & _UINT_MAX
+
+
+def _unused_room(state):
+    return _load_i32(_int_to_ptr(state.address), _AVAIL_OUT) & _UINT_MAX
+
+
+def _run(function, state, flush):
+    return _signed(_call_i32_ptr_i32(_int_to_ptr(function), _int_to_ptr(state.address), flush))
+
+
+def _deflate_all(state, data, output, last, action):
+    """Compress ``data``, with ``last`` as the flush mode of its last part."""
+    address = _octets_address(data)
+    left = len(data)
+    _give_room(state, output)
+    while True:
+        part = _give_input(state, address, left)
+        address += part
+        left -= part
+        flush = Z_NO_FLUSH if left else last
+        while True:
+            result = _run(_deflate, state, flush)
+            if result == _Z_STREAM_ERROR:
+                raise _failure(state, result, action)
+            if _unused_room(state):
+                break
+            _give_room(state, output)
+        if not left:
+            return result
+
+
+def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
+    """Returns a bytes object containing compressed data.
+
+      data
+        Binary data to be compressed.
+      level
+        Compression level, in 0-9 or -1.
+      wbits
+        The window buffer size and container format."""
+    data = _octets(data)
+    level = _int_argument(level)
+    wbits = _int_argument(wbits)
+    state = _new_state()
+    result = _start_deflate(state, level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
+    if result == _Z_MEM_ERROR:
+        raise MemoryError("Out of memory while compressing data")
+    if result == _Z_STREAM_ERROR:
+        raise error("Bad compression level")
+    if result != _Z_OK:
+        raise _failure(state, result, "while compressing data")
+    output = _Output(-1)
+    try:
+        _deflate_all(state, data, output, Z_FINISH, "while compressing data")
+        result = state.close()
+        if result != _Z_OK:
+            raise _failure(state, result, "while finishing compression")
+        return output.finish(_unused_room(state))
+    finally:
+        output.discard()
+
+
+def _inflate_all(state, data, output):
+    """Decompress ``data`` to its end or to the end of the stream."""
+    address = _octets_address(data)
+    left = len(data)
+    _give_room(state, output)
+    while True:
+        part = _give_input(state, address, left)
+        address += part
+        left -= part
+        flush = Z_NO_FLUSH if left else Z_FINISH
+        while True:
+            result = _run(_inflate, state, flush)
+            if result != _Z_OK and result != _Z_BUF_ERROR and result != _Z_STREAM_END:
+                return result
+            if _unused_room(state):
+                break
+            _give_room(state, output)
+        if result == _Z_STREAM_END or not left:
+            return result
+
+
+def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
+    """Returns a bytes object containing the uncompressed data.
+
+      data
+        Compressed data.
+      wbits
+        The window buffer size and container format.
+      bufsize
+        The initial output buffer size."""
+    data = _octets(data)
+    wbits = _int_argument(wbits)
+    bufsize = _size_argument(bufsize)
+    if bufsize < 0:
+        raise ValueError("bufsize cannot be negative")
+    output = _Output(-1, bufsize if bufsize else 1)
+    try:
+        state = _new_state()
+        result = _start_inflate(state, wbits)
+        if result == _Z_MEM_ERROR:
+            raise MemoryError("Out of memory while decompressing data")
+        if result != _Z_OK:
+            raise _failure(state, result, "while preparing to decompress data")
+        result = _inflate_all(state, data, output)
+        if result == _Z_MEM_ERROR:
+            raise MemoryError("Out of memory while decompressing data")
+        if result != _Z_STREAM_END:
+            raise _failure(state, result, "while decompressing data")
+        result = state.close()
+        if result != _Z_OK:
+            raise _failure(state, result, "while finishing decompression")
+        return output.finish(_unused_room(state))
+    finally:
+        output.discard()
+
+
+class Compress(_Codec):
+    __slots__ = ()
+
+    def __init_subclass__(cls):
+        _refuse_subclass("zlib.Compress")
+
+    def _compress(self, data, flush, action):
+        output = _Output(-1)
+        try:
+            result = _deflate_all(self._state, data, output, flush, action)
+            unused = _unused_room(self._state)
+            if flush == Z_FINISH and result == _Z_STREAM_END:
+                result = self._state.close()
+                if result != _Z_OK:
+                    raise _failure(self._state, result, "while finishing compression")
+            elif flush != Z_NO_FLUSH and result != _Z_OK and result != _Z_BUF_ERROR:
+                raise _failure(self._state, result, action)
+            return output.finish(unused)
+        finally:
+            output.discard()
+
+    def compress(self, data, /):
+        """Returns a bytes object containing compressed data.
+
+          data
+            Binary data to be compressed.
+
+        After calling this function, some of the input data may still
+        be stored in internal buffers for later processing.
+        Call the flush() method to clear these buffers."""
+        data = _octets(data)
+        with self._lock:
+            return self._compress(data, Z_NO_FLUSH, "while compressing data")
+
+    def flush(self, mode=Z_FINISH, /):
+        """Return a bytes object containing any remaining compressed data.
+
+          mode
+            One of the constants Z_SYNC_FLUSH, Z_FULL_FLUSH, Z_FINISH.
+            If mode == Z_FINISH, the compressor object can no longer be
+            used after calling the flush() method.  Otherwise, more data
+            can still be compressed."""
+        mode = _int_argument(mode)
+        if mode == Z_NO_FLUSH:
+            return b""
+        with self._lock:
+            return self._compress(b"", mode, "while flushing")
+
+    def copy(self):
+        """Return a copy of the compression object."""
+        with self._lock:
+            state = _copy_state(_deflate_copy, _deflate_end, self._state, "compression")
+        other = object.__new__(_Compress)
+        other._own(state)
+        return other
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo, /):
+        return self.copy()
+
+
+# The types of the C module have names there but no attributes.
+_Compress = Compress
+del Compress
+
+
+def _copy_state(function, end, state, kind):
+    other = _new_state()
+    result = _signed(_call_i64_ptr2(_int_to_ptr(function), _int_to_ptr(other.address), _int_to_ptr(state.address)))
+    if result == _Z_STREAM_ERROR:
+        raise ValueError("Inconsistent stream state")
+    if result == _Z_MEM_ERROR:
+        raise MemoryError("Can't allocate memory for " + kind + " object")
+    if result != _Z_OK:
+        raise _failure(state, result, "while copying " + kind + " object")
+    other.end = end
+    return other
+
+
+def compressobj(level=Z_DEFAULT_COMPRESSION, method=DEFLATED, wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
+                strategy=Z_DEFAULT_STRATEGY, zdict=_MISSING):
+    """Return a compressor object.
+
+      level
+        The compression level (an integer in the range 0-9 or -1; default is
+        currently equivalent to 6).  Higher compression levels are slower,
+        but produce smaller results.
+      method
+        The compression algorithm.  If given, this must be DEFLATED.
+      wbits
+        +9 to +15: The base-two logarithm of the window size.  Include a zlib
+            container.
+        -9 to -15: Generate a raw stream.
+        +25 to +31: Include a gzip container.
+      memLevel
+        Controls the amount of memory used for internal compression state.
+        Valid values range from 1 to 9.  Higher values result in higher memory
+        usage, faster compression, and smaller output.
+      strategy
+        Used to tune the compression algorithm.  Possible values are
+        Z_DEFAULT_STRATEGY, Z_FILTERED, and Z_HUFFMAN_ONLY.
+      zdict
+        The predefined compression dictionary - a sequence of bytes
+        containing subsequences that are likely to occur in the input data."""
+    level = _int_argument(level)
+    method = _int_argument(method)
+    wbits = _int_argument(wbits)
+    mem_level = _int_argument(memLevel)
+    strategy = _int_argument(strategy)
+    dictionary = None if zdict is _MISSING else _dictionary_octets(zdict)
+    state = _new_state()
+    result = _start_deflate(state, level, method, wbits, mem_level, strategy)
+    if result == _Z_MEM_ERROR:
+        raise MemoryError("Can't allocate memory for compression object")
+    if result == _Z_STREAM_ERROR:
+        raise ValueError("Invalid initialization option")
+    if result != _Z_OK:
+        raise _failure(state, result, "while creating compression object")
+    if dictionary is not None:
+        result = _set_dictionary(_deflate_set_dictionary, state, dictionary)
+        if result == _Z_STREAM_ERROR:
+            raise ValueError("Invalid dictionary")
+        if result != _Z_OK:
+            raise ValueError("deflateSetDictionary()")
+    compressor = object.__new__(_Compress)
+    compressor._own(state)
+    return compressor
+
+
+def _started_inflate(wbits, zdict):
+    """The state of a new decompressor. The library asks for the dictionary
+    of a stream with a header; a raw stream needs it at the start."""
+    state = _new_state()
+    result = _start_inflate(state, wbits)
+    if result == _Z_STREAM_ERROR:
+        raise ValueError("Invalid initialization option")
+    if result == _Z_MEM_ERROR:
+        raise MemoryError("Can't allocate memory for decompression object")
+    if result != _Z_OK:
+        raise _failure(state, result, "while creating decompression object")
+    if zdict is not _MISSING and wbits < 0:
+        _set_inflate_dictionary(state, zdict)
+    return state
+
+
+def _inflate_some(state, data, start, output, limit, zdict):
+    """Decompress ``data`` from ``start`` until the stream or the input ends,
+    or ``limit`` bytes are there. The library's result and the new start."""
+    address = _octets_address(data)
+    size = len(data)
+    _give_room(state, output)
+    while True:
+        part = _give_input(state, address + start, size - start)
+        start += part
+        while True:
+            result = _run(_inflate, state, Z_SYNC_FLUSH)
+            if result == _Z_NEED_DICT and zdict is not _MISSING:
+                _set_inflate_dictionary(state, zdict)
+                continue
+            if result != _Z_OK and result != _Z_BUF_ERROR and result != _Z_STREAM_END:
+                return result, start - _unused_input(state)
+            if _unused_room(state):
+                break
+            if output.used == limit:
+                return result, start - _unused_input(state)
+            _give_room(state, output)
+        if result == _Z_STREAM_END or start == size:
+            return result, start - _unused_input(state)
+
+
+class Decompress(_Codec):
+    __slots__ = ("_dictionary", "_eof", "_unused_data", "_unconsumed_tail")
+
+    def __init_subclass__(cls):
+        _refuse_subclass("zlib.Decompress")
+
+    def _open(self, state, zdict):
+        self._own(state)
+        self._dictionary = zdict
+        self._eof = False
+        self._unused_data = b""
+        self._unconsumed_tail = b""
+        return self
+
+    @property
+    def eof(self):
+        return self._eof
+
+    @property
+    def unused_data(self):
+        return self._unused_data
+
+    @property
+    def unconsumed_tail(self):
+        return self._unconsumed_tail
+
+    def _keep_rest(self, data, start, ended):
+        """Keep input that was not used: after the end of the stream, or
+        when the output reached its limit."""
+        if ended:
+            if start < len(data):
+                self._unused_data += data[start:]
+                start = len(data)
+        if start < len(data) or self._unconsumed_tail:
+            self._unconsumed_tail = data[start:]
+
+    def decompress(self, data, /, max_length=0):
+        """Return a bytes object containing the decompressed version of the data.
+
+          data
+            The binary data to decompress.
+          max_length
+            The maximum allowable length of the decompressed data.
+            Unconsumed input data will be stored in
+            the unconsumed_tail attribute.
+
+        After calling this function, some of the input data may still be
+        stored in internal buffers for later processing.
+        Call the flush() method to clear these buffers."""
+        data = _octets(data)
+        limit = _size_argument(max_length)
+        if limit < 0:
+            raise ValueError("max_length cannot be negative")
+        if limit == 0:
+            limit = -1
+        with self._lock:
+            state = self._state
+            output = _Output(limit)
+            try:
+                result, start = _inflate_some(state, data, 0, output, limit, self._dictionary)
+                self._keep_rest(data, start, result == _Z_STREAM_END)
+                if result == _Z_STREAM_END:
+                    self._eof = True
+                elif result != _Z_OK and result != _Z_BUF_ERROR:
+                    raise _failure(state, result, "while decompressing data")
+                return output.finish(_unused_room(state))
+            finally:
+                output.discard()
+
+    def flush(self, length=DEF_BUF_SIZE, /):
+        """Return a bytes object containing any remaining decompressed data.
+
+          length
+            the initial size of the output buffer."""
+        length = _size_argument(length)
+        if length <= 0:
+            raise ValueError("length must be greater than zero")
+        with self._lock:
+            state = self._state
+            if not state.end:  # freed at the end of the stream
+                return b""
+            data = self._unconsumed_tail
+            output = _Output(-1, length)
+            try:
+                result = _inflate_all(state, data, output)
+                self._keep_rest(data, len(data) - _unused_input(state), result == _Z_STREAM_END)
+                unused = _unused_room(state)
+                if result == _Z_STREAM_END:
+                    self._eof = True
+                    result = state.close()
+                    if result != _Z_OK:
+                        raise _failure(state, result, "while finishing decompression")
+                elif result != _Z_OK and result != _Z_BUF_ERROR:
+                    raise _failure(state, result, "while decompressing data")
+                return output.finish(unused)
+            finally:
+                output.discard()
+
+    def copy(self):
+        """Return a copy of the decompression object."""
+        with self._lock:
+            state = _copy_state(_inflate_copy, _inflate_end, self._state, "decompression")
+            other = object.__new__(_Decompress)._open(state, self._dictionary)
+            other._eof = self._eof
+            other._unused_data = self._unused_data
+            other._unconsumed_tail = self._unconsumed_tail
+            return other
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo, /):
+        return self.copy()
+
+
+_Decompress = Decompress
+del Decompress
+
+
+def decompressobj(wbits=MAX_WBITS, zdict=_MISSING):
+    """Return a decompressor object.
+
+      wbits
+        The window buffer size and container format.
+      zdict
+        The predefined compression dictionary.  This must be the same
+        dictionary as used by the compressor that produced the input data."""
+    wbits = _int_argument(wbits)
+    if zdict is not _MISSING:
+        try:
+            memoryview(zdict)
+        except TypeError:
+            raise TypeError("zdict argument must support the buffer protocol") from None
+    return object.__new__(_Decompress)._open(_started_inflate(wbits, zdict), zdict)
+
+
+class _ZlibDecompressor(_Decompressor):
+    """Create a decompressor object for decompressing data incrementally.
+
+      zdict
+        The predefined compression dictionary. This is a sequence of bytes
+        (such as a bytes object) containing subsequences that are expected
+        to occur frequently in the data that is to be compressed. Those
+        subsequences that are expected to be most common should come at the
+        end of the dictionary. This must be the same dictionary as used by the
+        compressor that produced the input data."""
+
+    __slots__ = ("_dictionary",)
+
+    def __new__(cls, wbits=MAX_WBITS, zdict=_MISSING):
+        wbits = _int_argument(wbits)
+        self = object.__new__(cls)
+        self._own(_started_inflate(wbits, zdict))
+        self._dictionary = zdict
+        return self
+
+    def __init_subclass__(cls):
+        _refuse_subclass("zlib._ZlibDecompressor")
+
+    def _run(self, data, start, limit):
+        state = self._state
+        output = _Output(limit)
+        try:
+            # CPython 3.15 reports a SystemError where the stream needs a
+            # dictionary; here the one given is used, as decompressobj() does.
+            result, start = _inflate_some(state, data, start, output, limit, self._dictionary)
+            unused = _unused_room(state)
+            if result == _Z_STREAM_END:
+                self._eof = True
+                result = state.close()
+                if result != _Z_OK:
+                    raise _failure(state, result, "while finishing decompression")
+            elif result != _Z_OK and result != _Z_BUF_ERROR:
+                raise _failure(state, result, "while decompressing data")
+            return output.finish(unused), start, False
+        finally:
+            output.discard()
+
+    def decompress(self, data, max_length=-1):
+        """Decompress *data*, returning uncompressed data as bytes.
+
+        If *max_length* is nonnegative, returns at most *max_length* bytes
+        of decompressed data.  If this limit is reached and further output
+        can be produced, *self.needs_input* will be set to ``False``.  In
+        this case, the next call to *decompress()* may provide *data* as b''
+        to obtain more of the output.
+
+        If all of the input data was decompressed and returned (either
+        because this was less than *max_length* bytes, or because
+        *max_length* was negative), *self.needs_input* will be set to True.
+
+        Attempting to decompress data after the end of stream is reached
+        raises an EOFError.  Any data found after the end of the stream is
+        ignored and saved in the unused_data attribute."""
+        data = _octets(data)
+        limit = _size_argument(max_length)
+        with self._lock:
+            if self._eof:
+                raise EOFError("End of stream already reached")
+            return self._feed(data, limit)
+
+
+def _checksum(function, data, value):
+    result = _stack_alloc(8)
+    address = _octets_address(data)
+    left = len(data)
+    while True:
+        part = left if left < _CHECKSUM_PART else _CHECKSUM_PART
+        _call_c_abi(_int_to_ptr(function), "i64", ("i64", "ptr", "i32"), (value, _int_to_ptr(address), part), result)
+        value = _load_i64(result, 0) & _UINT_MAX
+        address += part
+        left -= part
+        if not left:
+            return value
+
+
+def _combine(function, first, second, size):
+    result = _stack_alloc(8)
+    _call_c_abi(_int_to_ptr(function), "i64", ("i64", "i64", "i64"), (first, second, size), result)
+    return _load_i64(result, 0) & _UINT_MAX
+
+
+def _second_length(size, function):
+    if not isinstance(size, int):
+        raise TypeError(function + "() argument 3 must be int, not "
+                        + ("None" if size is None else type(size).__name__))
+    size = _size_argument(size)
+    if size < 0:
+        raise ValueError("len2 must be non-negative")
+    return size
+
+
+def adler32(data, value=1, /):
+    """Compute an Adler-32 checksum of data.
+
+      value
+        Starting value of the checksum.
+
+    The returned checksum is an integer."""
+    data = _octets(data)
+    value = _bits_argument(value)
+    if _adler32:
+        return _checksum(_adler32, data, value)
+    low = value & 0xFFFF
+    high = value >> 16
+    for start in range(0, len(data), 5552):
+        for octet in data[start:start + 5552]:
+            low += octet
+            high += low
+        low %= 65521
+        high %= 65521
+    return high << 16 | low
+
+
+def crc32(data, value=0, /):
+    """Compute a CRC-32 checksum of data.
+
+      value
+        Starting value of the checksum.
+
+    The returned checksum is an integer."""
+    data = _octets(data)
+    value = _bits_argument(value)
+    if _crc32:
+        return _checksum(_crc32, data, value)
+    import binascii
     return binascii.crc32(data, value)
 
 
-def adler32(data, value: int = 1) -> int:
-    # zlib's Adler-32: sums modulo 65521, reduced every NMAX=5552 bytes (the
-    # largest run that cannot overflow 32-bit accumulators in the C code).
-    a = value & 0xFFFF
-    b = (value >> 16) & 0xFFFF
-    view = bytes(data)
-    size = len(view)
-    index = 0
-    while index < size:
-        end = index + 5552
-        if end > size:
-            end = size
-        while index < end:
-            a += view[index]
-            b += a
-            index += 1
-        a %= 65521
-        b %= 65521
-    return (b << 16) | a
+def adler32_combine(adler1, adler2, len2, /):
+    """Combine two Adler-32 checksums into one.
+
+      adler1
+        Adler-32 checksum for sequence A
+      adler2
+        Adler-32 checksum for sequence B
+      len2
+        Length of sequence B
+
+    Given the Adler-32 checksum 'adler1' of a sequence A and the
+    Adler-32 checksum 'adler2' of a sequence B of length 'len2',
+    return the Adler-32 checksum of A and B concatenated."""
+    adler1 = _bits_argument(adler1)
+    adler2 = _bits_argument(adler2)
+    size = _second_length(len2, "adler32_combine")
+    _new_state()
+    return _combine(_adler32_combine, adler1, adler2, size)
 
 
-class Compress:
-    """Owned incremental deflate state with bounded native working storage."""
+def crc32_combine(crc1, crc2, len2, /):
+    """Combine two CRC-32 checksums into one.
 
-    def __init__(
-        self,
-        level=Z_DEFAULT_COMPRESSION,
-        method=Z_DEFLATED,
-        wbits=MAX_WBITS,
-        memLevel=DEF_MEM_LEVEL,
-        strategy=Z_DEFAULT_STRATEGY,
-        zdict=None,
-    ):
-        if not isinstance(level, int):
-            raise TypeError("level must be an integer")
-        if level < Z_DEFAULT_COMPRESSION or level > 9:
-            raise ValueError("Invalid initialization option")
-        if method != Z_DEFLATED:
-            raise ValueError("Invalid initialization option")
-        if not isinstance(wbits, int):
-            raise TypeError("wbits must be an integer")
-        if not (
-            (-MAX_WBITS <= wbits <= -9)
-            or (9 <= wbits <= MAX_WBITS)
-            or (25 <= wbits <= 31)
-        ):
-            raise ValueError("Invalid initialization option")
-        if not isinstance(memLevel, int):
-            raise TypeError("memLevel must be an integer")
-        if memLevel < 1 or memLevel > 9:
-            raise ValueError("Invalid initialization option")
-        if strategy not in (0, 1, 2, 3, 4):
-            raise ValueError("Invalid initialization option")
-        if zdict is not None:
-            raise NotImplementedError("zlib preset dictionaries are not runtime-owned")
+      crc1
+        CRC-32 checksum for sequence A
+      crc2
+        CRC-32 checksum for sequence B
+      len2
+        Length of sequence B
 
-        self._handle = 0
-        self._stream = 0
-        self._deflate_fn = 0
-        self._end_fn = 0
-        self._closed = False
-
-        handle = _open_zlib()
-        if ptr_is_null(handle):
-            raise error("system zlib shared library is unavailable")
-        stream = malloc(_Z_STREAM_SIZE)
-        if ptr_is_null(stream):
-            dynamic_library_close(handle)
-            raise MemoryError("unable to allocate zlib compression state")
-        try:
-            init_fn, deflate_fn, end_fn, version_fn = _resolve_deflate_symbols(
-                handle
-            )
-            memset(stream, 0, _Z_STREAM_SIZE)
-            version = call_ptr0(version_fn)
-            status = _signed_i32(
-                call_i32_ptr_i32_i32_i32_i32_i32_ptr_i32(
-                    init_fn,
-                    stream,
-                    level,
-                    method,
-                    wbits,
-                    memLevel,
-                    strategy,
-                    version,
-                    _Z_STREAM_SIZE,
-                )
-            )
-            if status == Z_MEM_ERROR:
-                raise MemoryError(
-                    "out of memory while initializing zlib compression"
-                )
-            if status != Z_OK:
-                raise error("zlib deflate initialization failed: " + str(status))
-        except Exception:
-            free(stream)
-            dynamic_library_close(handle)
-            raise
-        self._handle = ptr_to_int(handle)
-        self._stream = ptr_to_int(stream)
-        self._deflate_fn = ptr_to_int(deflate_fn)
-        self._end_fn = ptr_to_int(end_fn)
-
-    def _release(self, check_status=False):
-        if self._closed:
-            return
-        stream = int_to_ptr(self._stream)
-        handle = int_to_ptr(self._handle)
-        end_fn = int_to_ptr(self._end_fn)
-        self._stream = 0
-        self._handle = 0
-        self._deflate_fn = 0
-        self._end_fn = 0
-        self._closed = True
-        end_status = Z_OK
-        if not ptr_is_null(stream):
-            if not ptr_is_null(end_fn):
-                end_status = _signed_i32(call_i32_ptr1(end_fn, stream))
-            free(stream)
-        if not ptr_is_null(handle):
-            dynamic_library_close(handle)
-        if check_status and end_status != Z_OK:
-            raise error("zlib deflate finalization failed: " + str(end_status))
-
-    def _run(self, data, flush_mode, finishing):
-        if self._closed:
-            raise error("inconsistent stream state")
-        if not isinstance(data, (bytes, bytearray)):
-            raise TypeError("a bytes-like object is required")
-        input_size = len(data)
-        if input_size > _MAX_INPUT:
-            raise error("zlib input exceeds the native uInt boundary")
-        if input_size == 0 and flush_mode == Z_NO_FLUSH:
-            return b""
-
-        stream = int_to_ptr(self._stream)
-        deflate_fn = int_to_ptr(self._deflate_fn)
-        store_ptr(stream, 0, _bytes_data(data) if input_size else null())
-        store_i32(stream, 8, input_size)
-        chunks = []
-        previous_remaining = input_size + 1
-        try:
-            while True:
-                output = malloc(_STREAM_OUTPUT_CHUNK)
-                if ptr_is_null(output):
-                    raise MemoryError("unable to allocate zlib output chunk")
-                try:
-                    store_ptr(stream, 24, output)
-                    store_i32(stream, 32, _STREAM_OUTPUT_CHUNK)
-                    status = _signed_i32(
-                        call_i32_ptr_i32(deflate_fn, stream, flush_mode)
-                    )
-                    available = load_i32(stream, 32) & 0xFFFFFFFF
-                    remaining = load_i32(stream, 8) & 0xFFFFFFFF
-                    produced = _STREAM_OUTPUT_CHUNK - available
-                    if produced:
-                        chunk = _py_bytes_new(output, produced)
-                        if ptr_is_null(chunk):
-                            raise MemoryError(
-                                "unable to allocate compressed zlib bytes"
-                            )
-                        chunks.append(chunk)
-                finally:
-                    store_ptr(stream, 24, null())
-                    store_i32(stream, 32, 0)
-                    free(output)
-
-                if finishing and status == Z_STREAM_END:
-                    self._release(True)
-                    return b"".join(chunks)
-                if status not in (Z_OK, Z_BUF_ERROR):
-                    raise error("zlib compression failed: " + str(status))
-                if not finishing and remaining == 0 and available > 0:
-                    return b"".join(chunks)
-                if produced == 0 and remaining == previous_remaining:
-                    if not finishing and remaining == 0:
-                        return b"".join(chunks)
-                    raise error("zlib compressor made no progress")
-                previous_remaining = remaining
-        except Exception:
-            self._release(False)
-            raise
-        finally:
-            if self._stream:
-                active = int_to_ptr(self._stream)
-                store_ptr(active, 0, null())
-                store_i32(active, 8, 0)
-
-    def compress(self, data):
-        return self._run(data, Z_NO_FLUSH, False)
-
-    def flush(self, mode=Z_FINISH):
-        if not isinstance(mode, int):
-            raise TypeError("mode must be an integer")
-        if mode not in (
-            Z_NO_FLUSH,
-            Z_PARTIAL_FLUSH,
-            Z_SYNC_FLUSH,
-            Z_FULL_FLUSH,
-            Z_FINISH,
-            Z_BLOCK,
-        ):
-            raise ValueError("Invalid flush option")
-        return self._run(b"", mode, mode == Z_FINISH)
-
-    def close(self):
-        self._release(False)
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+    Given the CRC-32 checksum 'crc1' of a sequence A and the
+    CRC-32 checksum 'crc2' of a sequence B of length 'len2',
+    return the CRC-32 checksum of A and B concatenated."""
+    crc1 = _bits_argument(crc1)
+    crc2 = _bits_argument(crc2)
+    size = _second_length(len2, "crc32_combine")
+    _new_state()
+    return _combine(_crc32_combine, crc1, crc2, size)
 
 
-class Decompress:
-    """Owned incremental inflate state for the supported zlib ABI surface."""
-
-    def __init__(self, wbits=MAX_WBITS, zdict=None):
-        if zdict is not None:
-            raise NotImplementedError("zlib preset dictionaries are not runtime-owned")
-        if not isinstance(wbits, int):
-            raise TypeError("wbits must be an integer")
-        if not (
-            wbits == 0
-            or (-MAX_WBITS <= wbits <= -8)
-            or (8 <= wbits <= MAX_WBITS)
-            or (24 <= wbits <= 31)
-            or (40 <= wbits <= 47)
-        ):
-            raise ValueError("Invalid initialization option")
-
-        self._handle = 0
-        self._stream = 0
-        self._inflate_fn = 0
-        self._end_fn = 0
-        self._closed = False
-        self.eof = False
-        self.unused_data = b""
-        self.unconsumed_tail = b""
-        self.total_in = 0
-        self._needs_input = True
-
-        handle = _open_zlib()
-        if ptr_is_null(handle):
-            raise error("system zlib shared library is unavailable")
-        stream = malloc(_Z_STREAM_SIZE)
-        if ptr_is_null(stream):
-            dynamic_library_close(handle)
-            raise MemoryError("unable to allocate zlib decompression state")
-        try:
-            init_fn, inflate_fn, end_fn, version_fn = _resolve_inflate_symbols(
-                handle
-            )
-            memset(stream, 0, _Z_STREAM_SIZE)
-            version = call_ptr0(version_fn)
-            status = _signed_i32(
-                call_i64_ptr_i64_ptr_i64(
-                    init_fn,
-                    stream,
-                    int(wbits),
-                    version,
-                    _Z_STREAM_SIZE,
-                )
-            )
-            if status != Z_OK:
-                raise error("zlib inflate initialization failed: " + str(status))
-        except Exception:
-            free(stream)
-            dynamic_library_close(handle)
-            raise
-        self._handle = ptr_to_int(handle)
-        self._stream = ptr_to_int(stream)
-        self._inflate_fn = ptr_to_int(inflate_fn)
-        self._end_fn = ptr_to_int(end_fn)
-
-    @property
-    def needs_input(self):
-        return self._needs_input
-
-    def _decode(self, data, max_length, finish):
-        if self._closed:
-            raise error("inconsistent stream state")
-        if not isinstance(data, (bytes, bytearray)):
-            raise TypeError("a bytes-like object is required")
-        if not isinstance(max_length, int):
-            raise TypeError("max_length must be an integer")
-        if max_length < 0:
-            raise ValueError("max_length must be non-negative")
-        if self.eof:
-            if data:
-                self.unused_data += bytes(data)
-            self.unconsumed_tail = b""
-            self._needs_input = False
-            return b""
-        input_size = len(data)
-        if input_size > _MAX_INPUT:
-            raise error("zlib input exceeds the native uInt boundary")
-
-        stream = int_to_ptr(self._stream)
-        inflate_fn = int_to_ptr(self._inflate_fn)
-        store_ptr(stream, 0, _bytes_data(data) if input_size else null())
-        store_i32(stream, 8, input_size)
-        self.unconsumed_tail = b""
-        chunks = []
-        produced_total = 0
-        previous_remaining = input_size + 1
-        try:
-            while True:
-                capacity = _STREAM_OUTPUT_CHUNK
-                if max_length > 0:
-                    remaining_limit = max_length - produced_total
-                    if remaining_limit <= 0:
-                        self._needs_input = False
-                        break
-                    if remaining_limit < capacity:
-                        capacity = remaining_limit
-                output = malloc(capacity)
-                if ptr_is_null(output):
-                    raise MemoryError("unable to allocate zlib output chunk")
-                try:
-                    store_ptr(stream, 24, output)
-                    store_i32(stream, 32, capacity)
-                    status = _signed_i32(
-                        call_i64_ptr_i64(
-                            inflate_fn,
-                            stream,
-                            Z_FINISH if finish else Z_NO_FLUSH,
-                        )
-                    )
-                    available = load_i32(stream, 32) & 0xFFFFFFFF
-                    produced = capacity - available
-                    remaining = load_i32(stream, 8) & 0xFFFFFFFF
-                    if produced:
-                        chunk = _py_bytes_new(output, produced)
-                        if ptr_is_null(chunk):
-                            raise MemoryError(
-                                "unable to allocate decompressed zlib bytes"
-                            )
-                        chunks.append(chunk)
-                        produced_total += produced
-                finally:
-                    store_ptr(stream, 24, null())
-                    store_i32(stream, 32, 0)
-                    free(output)
-
-                self.total_in = load_i64(stream, 16)
-                if status == Z_STREAM_END:
-                    self.eof = True
-                    self._needs_input = False
-                    if remaining:
-                        self.unused_data += bytes(
-                            data[input_size - remaining :]
-                        )
-                    break
-                if status not in (Z_OK, Z_BUF_ERROR):
-                    raise error("zlib decompression failed: " + str(status))
-                if max_length > 0 and produced_total >= max_length:
-                    if remaining:
-                        self.unconsumed_tail = bytes(
-                            data[input_size - remaining :]
-                        )
-                    # A full output fragment can leave decoded bytes buffered
-                    # even after all input bytes were consumed.  The bounded
-                    # reader must drain that state before feeding more input.
-                    self._needs_input = False
-                    break
-                if remaining == 0 and produced < capacity:
-                    self._needs_input = True
-                    if finish and status == Z_BUF_ERROR:
-                        break
-                    if not finish:
-                        break
-                if produced == 0 and remaining == previous_remaining:
-                    if remaining:
-                        raise error("zlib decompressor made no progress")
-                    self._needs_input = True
-                    break
-                previous_remaining = remaining
-
-            remaining = load_i32(stream, 8) & 0xFFFFFFFF
-            if not self.eof and remaining and not self.unconsumed_tail:
-                self.unconsumed_tail = bytes(
-                    data[input_size - remaining :]
-                )
-                self._needs_input = False
-            return b"".join(chunks)
-        finally:
-            # Never retain a pointer into a managed bytes object across calls,
-            # including allocation and bytes-materialization failures.
-            store_ptr(stream, 0, null())
-            store_i32(stream, 8, 0)
-
-    def decompress(self, data, max_length=0):
-        return self._decode(data, max_length, False)
-
-    def flush(self, length=_STREAM_OUTPUT_CHUNK):
-        if not isinstance(length, int):
-            raise TypeError("length must be an integer")
-        if length < 1:
-            raise ValueError("length must be greater than zero")
-        # CPython treats length as an allocation hint, not an output limit.
-        # This implementation already uses a fixed 64 KiB native chunk.
-        # Input that max_length held back comes first. A stream that is not
-        # complete yet is no error; decode errors are raised by _decode().
-        return self._decode(self.unconsumed_tail, 0, True)
-
-    def close(self):
-        if self._closed:
-            return
-        if self._stream:
-            call_i64_ptr1(int_to_ptr(self._end_fn), int_to_ptr(self._stream))
-            free(int_to_ptr(self._stream))
-        if self._handle:
-            dynamic_library_close(int_to_ptr(self._handle))
-        self._stream = 0
-        self._handle = 0
-        self._closed = True
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
-
-
-def decompressobj(wbits=MAX_WBITS, zdict=None):
-    return Decompress(wbits, zdict)
-
-
-def _input_bytes(data):
-    """``data`` itself when it is bytes or bytearray, else a copy of the
-    buffer it exports."""
-    if isinstance(data, (bytes, bytearray)):
-        return data
-    try:
-        view = memoryview(data)
-    except TypeError:
-        raise TypeError("a bytes-like object is required, not '" + type(data).__name__ + "'") from None
-    return bytes(view)
-
-
-def _decompress_with_consumed(
-    data, wbits: int = MAX_WBITS, bufsize: int = 16384
-):
-    """Return one decoded stream and the number of input bytes it consumed.
-
-    The consumed count is intentionally kept as a private seam.  Container
-    modules such as :mod:`gzip` need it to process concatenated members, while
-    public ``zlib.decompress`` keeps CPython's one-stream return contract.
-    """
-    data = _input_bytes(data)
-    if int(bufsize) < 1:
-        raise ValueError("bufsize must be positive")
-    decoder = Decompress(wbits)
-    try:
-        decoded = decoder.decompress(data)
-        if not decoder.eof:
-            decoded += decoder.flush()
-        if not decoder.eof:
-            raise error("incomplete or truncated stream")
-        consumed = len(data) - len(decoder.unused_data)
-        return decoded, consumed
-    finally:
-        decoder.close()
-
-
-def decompress(data, wbits: int = MAX_WBITS, bufsize: int = 16384):
-    decoded, _consumed = _decompress_with_consumed(data, wbits, bufsize)
-    return decoded
-
-
-def compressobj(
-    level: int = Z_DEFAULT_COMPRESSION,
-    method: int = Z_DEFLATED,
-    wbits: int = MAX_WBITS,
-    memLevel: int = DEF_MEM_LEVEL,
-    strategy: int = Z_DEFAULT_STRATEGY,
-    zdict=None,
-):
-    return Compress(
-        level,
-        method,
-        wbits,
-        memLevel,
-        strategy,
-        zdict,
-    )
-
-
-def compress(data, level: int = -1, wbits: int = MAX_WBITS):
-    data = _input_bytes(data)
-    if not isinstance(level, int):
-        raise TypeError("level must be an integer")
-    if level < Z_DEFAULT_COMPRESSION or level > 9:
-        raise error("Bad compression level")
-    if not isinstance(wbits, int):
-        raise TypeError("wbits must be an integer")
-    if not (
-        (-MAX_WBITS <= wbits <= -9)
-        or (9 <= wbits <= MAX_WBITS)
-        or (25 <= wbits <= 31)
-    ):
-        # CPython's one-shot wrapper maps every Z_STREAM_ERROR from
-        # deflateInit2() to zlib.error("Bad compression level"), including a
-        # bad wbits.  (compressobj() uses ValueError for its distinct API.)
-        raise error("Bad compression level")
-    input_size = len(data)
-    if input_size > _MAX_COMPRESSION_INPUT:
-        raise error("zlib compression input exceeds the 64 MiB limit")
-
-    handle = _open_zlib()
-    if ptr_is_null(handle):
-        raise error("system zlib shared library is unavailable")
-    stream = malloc(_Z_STREAM_SIZE)
-    output = malloc(_INITIAL_COMPRESSION_OUTPUT)
-    capacity = _INITIAL_COMPRESSION_OUTPUT
-    initialized = False
-    end_fn = null()
-    if ptr_is_null(stream) or ptr_is_null(output):
-        free(stream)
-        free(output)
-        dynamic_library_close(handle)
-        raise MemoryError("unable to allocate zlib compression state")
-    try:
-        init_fn, deflate_fn, end_fn, version_fn = _resolve_deflate_symbols(
-            handle
-        )
-        memset(stream, 0, _Z_STREAM_SIZE)
-        version = call_ptr0(version_fn)
-        status = call_i32_ptr_i32_i32_i32_i32_i32_ptr_i32(
-            init_fn,
-            stream,
-            level,
-            Z_DEFLATED,
-            wbits,
-            DEF_MEM_LEVEL,
-            Z_DEFAULT_STRATEGY,
-            version,
-            _Z_STREAM_SIZE,
-        )
-        if status == Z_MEM_ERROR:
-            raise MemoryError("out of memory while initializing zlib compression")
-        if status != Z_OK:
-            raise error("zlib deflate initialization failed: " + str(status))
-        initialized = True
-        store_ptr(stream, 0, _bytes_data(data))
-        store_i32(stream, 8, input_size)
-        store_ptr(stream, 24, output)
-        store_i32(stream, 32, capacity)
-
-        while True:
-            status = call_i32_ptr_i32(deflate_fn, stream, Z_FINISH)
-            if status == Z_STREAM_END:
-                size = load_i64(stream, 40)
-                if size > _MAX_COMPRESSED_OUTPUT:
-                    raise error(
-                        "compressed data exceeds the 128 MiB output limit"
-                    )
-                end_status = call_i32_ptr1(end_fn, stream)
-                initialized = False
-                if end_status != Z_OK:
-                    raise error(
-                        "zlib deflate finalization failed: " + str(end_status)
-                    )
-                result = _py_bytes_new(output, size)
-                if ptr_is_null(result):
-                    raise MemoryError("unable to allocate compressed zlib bytes")
-                return result
-            available = load_i32(stream, 32) & 0xFFFFFFFF
-            if available == 0 and status in (Z_OK, Z_BUF_ERROR):
-                grown, new_capacity = _grow_compression_output(
-                    stream, output, capacity
-                )
-                if ptr_is_null(grown):
-                    raise error(
-                        "compressed data exceeds the 128 MiB output limit"
-                    )
-                output = grown
-                capacity = new_capacity
-                continue
-            raise error("zlib compression failed: " + str(status))
-    finally:
-        if initialized:
-            call_i32_ptr1(end_fn, stream)
-        free(output)
-        free(stream)
-        dynamic_library_close(handle)
-
-
-__all__ = [
-    "error",
-    "crc32",
-    "compress",
-    "compressobj",
-    "Compress",
-    "decompressobj",
-    "Decompress",
-    "decompress",
-    "MAX_WBITS",
-    "DEF_MEM_LEVEL",
-    "Z_DEFAULT_COMPRESSION",
-    "Z_DEFLATED",
-    "Z_DEFAULT_STRATEGY",
-    "Z_NO_FLUSH",
-    "Z_PARTIAL_FLUSH",
-    "Z_SYNC_FLUSH",
-    "Z_FULL_FLUSH",
-    "Z_FINISH",
-    "Z_BLOCK",
-    "Z_OK",
-    "Z_STREAM_END",
-    "Z_MEM_ERROR",
-    "Z_BUF_ERROR",
-]
+def __getattr__(name):
+    if name == "__version__":
+        from _pcc_warn import warn
+        warn(DeprecationWarning, "'__version__' is deprecated and slated for removal in Python 3.20")
+        return "1.0"
+    raise AttributeError(f"module 'zlib' has no attribute {name!r}")

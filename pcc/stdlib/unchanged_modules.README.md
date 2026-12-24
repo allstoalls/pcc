@@ -3,22 +3,26 @@
 These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
-`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules. `hashlib`
-itself is pcc's, because CPython's writes functions with `exec`. A program
-holds the single-byte codecs as tables (`_codec_tables`, `_codec_fallback`),
-so their `encodings.<name>` modules are not here.
+`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
+`_bz2`, `_lzma` and `_zstd`. `hashlib` itself is pcc's, because CPython's
+writes functions with `exec`. A program holds the single-byte codecs as
+tables (`_codec_tables`, `_codec_fallback`), so their `encodings.<name>`
+modules are not here.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
+| `Lib/bz2.py` | 11845 | `ecbba72ba4e8b36a8552d3fc972c8c504bb7fae3b8e4b5bce40ba6ebd718fa93` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
 | `Lib/colorsys.py` | 4062 | `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d` |
 | `Lib/getopt.py` | 8091 | `f42eecb0e854a89b0c08d4c8c10930b49fbde0baea2bfcce9b23e797b7d10a38` |
 | `Lib/graphlib.py` | 12482 | `905c5e625e19dd472d4e960518f51e640b7ee44788cab81cad5bc4a9baaa011b` |
+| `Lib/gzip.py` | 27745 | `6a9f2ca536b1db70a773427952aee435a35fe8a8f4703facabe256918750e1c8` |
 | `Lib/hmac.py` | 10399 | `534223e79f40ea3907652809850c7f8a4254d2e9816a10ff623a5abe75b0f397` |
 | `Lib/io.py` | 4736 | `1b75584d4efcc612dc0db2ae98619408276585a106f0544879edb5e25b55430a` |
 | `Lib/locale.py` | 87460 | `95fcbdfe551ee96930369721788a07b3f707e8bf381a69345dd3c31fb925475e` |
+| `Lib/lzma.py` | 13463 | `4ac31098514566f93903177acfa39a4b3e7d895a13cbc19c4e81d6cd449fc0cd` |
 | `Lib/nturl2path.py` | 2818 | `2d367c4edde6bdbb85c32a20afaec5a49b3979e8c423896fb41144f04e362f1b` |
 | `Lib/optparse.py` | 60217 | `632248c623b68e40332762c27712154ec25cd34d3965a53e2d2f3286e89a10b3` |
 | `Lib/pty.py` | 5212 | `655814df6302412a3991305d05a301e0a2514d1363b7465a30898513a53bddfc` |
@@ -29,6 +33,11 @@ so their `encodings.<name>` modules are not here.
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
 | `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |
+| `Lib/compression/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `Lib/compression/bz2.py` | 60 | `0179b1d941eb89941776a5a4a92108c2680cc3b9da614998ca5e621617ce8bf8` |
+| `Lib/compression/gzip.py` | 64 | `20c9914eeadab67976d460979f111c0679f6c515ad2430df605a592bac71f7e8` |
+| `Lib/compression/lzma.py` | 64 | `b9c1d0a5a84f0af8c022db06732a2a9331186cb1fc589123ab39d53525491352` |
+| `Lib/compression/zlib.py` | 64 | `421ce16560784b698eeda5052235308e80807889847393845eeec9ffc4f4f7d7` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |
 | `Lib/encodings/ascii.py` | 1248 | `578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3` |
@@ -79,6 +88,10 @@ so their `encodings.<name>` modules are not here.
 | `Lib/encodings/utf_8_sig.py` | 4133 | `1ef3da8d8aa08149e7f274dc64dbfce2155da812e5258ca8e8f832428d3b5c2d` |
 | `Lib/encodings/uu_codec.py` | 2846 | `587d63e669a8f399ee7d5b12ec80a69472ca7e3ce96d851a5d8f76e6779b1963` |
 | `Lib/encodings/zlib_codec.py` | 2204 | `6ef01e8d3a5fe1cc52f7b5ae008df12f1dbce7304111bf8d4758f1bfc0115759` |
+| `Lib/compression/_common/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `Lib/compression/_common/_streams.py` | 8902 | `c09f01c7bec582849c0c7b3b35d67bd68ee61938d5d70be25c33821da19c0f76` |
+| `Lib/compression/zstd/__init__.py` | 8597 | `ebba0072efbdc07a7c4a9ea31d3314824d463e494609b248f44c939ab9dd2180` |
+| `Lib/compression/zstd/_zstdfile.py` | 12325 | `84da3160987a2ee10f3b99813a68e70f16ec42a52612fef32581eb628aabc720` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
