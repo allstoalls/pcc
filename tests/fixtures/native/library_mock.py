@@ -1,5 +1,5 @@
 # unittest.mock: recording, specifications, patching, properties and coroutines.
-import asyncio, os, unittest
+import asyncio, inspect, os, unittest
 from unittest import mock
 from unittest.mock import ANY, AsyncMock, DEFAULT, MagicMock, Mock, NonCallableMock, PropertyMock, call, create_autospec, mock_open, patch, seal, sentinel
 
@@ -82,7 +82,7 @@ sealed = Mock(); sealed.known = 1; seal(sealed); print(sealed.known); show(lambd
 
 async def main():
     waiting = AsyncMock(return_value=3)
-    print(await waiting(1), waiting.await_count, waiting.await_args, asyncio.iscoroutinefunction(waiting))
+    print(await waiting(1), waiting.await_count, waiting.await_args, inspect.iscoroutinefunction(waiting))
     show(waiting.assert_not_awaited); waiting.assert_awaited_once_with(1)
     spec = create_autospec(Service, instance=True); spec.wait.return_value = "waited"; print(await spec.wait(3), type(spec.wait).__name__)
     manager = MagicMock(); manager.__aenter__.return_value = "entered"

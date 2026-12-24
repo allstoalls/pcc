@@ -16,7 +16,7 @@ from pcc.frontends.python import worker_process_fork_server as fork_server
 from pcc.frontends.python import worker_process_host_pool as host_pool
 from pcc.frontends.python import worker_process_pool as pool
 
-pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="workers are forked on POSIX hosts")
+pytestmark = pytest.mark.pcc_gate(probe=lambda: hasattr(os, "fork"))  # Workers are forked on POSIX hosts.
 
 MODE = "--pcc-python-multi-codegen-worker"
 _IMPORTER = next(node for node in ast.parse(Path(fork_server.__file__).read_text()).body

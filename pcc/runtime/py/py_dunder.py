@@ -34,6 +34,8 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
+    logical_shift_right_i64,
     malloc,
     null,
     ptr_eq,
@@ -57,6 +59,8 @@ py_user_special_dispatch = extern(
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
 )
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+pcc_class_attr_lookup_in_mro = extern("pcc_class_attr_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
+pcc_class_dict_base = extern("pcc_class_dict_base", (c_ptr,), c_ptr)
 py_instance_text_function = extern("py_instance_text_function", (c_ptr, c_int64, c_ptr), c_ptr)
 py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
@@ -509,10 +513,10 @@ def py_obj_id(o) -> int:
 
 
 def _identity_hash(o) -> int:
-    # object.__hash__: identity.  The forwarding collectors move objects, so
-    # they hash the stable object id instead of the address.
-    h: int = 0
-    h = ptr_to_int(o) >> 4
+    # object.__hash__: the address with its low bits, which are mostly zero,
+    # at the top.
+    address: int = ptr_to_int(o)
+    h: int = logical_shift_right_i64(address, 4) | logical_shift_left_i64(address, 60)
     if h == -1:
         return -2
     return h
@@ -549,6 +553,21 @@ def _raise_unhashable(o) -> None:
     py_raise_owned(py_exc_new(3, message))
 
 
+def _class_is_unhashable(cls) -> int:
+    """Whether the class's ``__hash__`` is None, or comes from dict, whose
+    members a method lookup leaves to dict itself."""
+    method = py_class_lookup(cls, cstr("__hash__"))
+    if ptr_eq(method, global_addr("py_none_storage")) != 0:
+        return 1
+    if ptr_is_null(method) == 0 or ptr_is_null(pcc_class_dict_base(cls)) != 0:
+        return 0
+    assigned = pcc_class_attr_lookup_in_mro(cls, cstr("__hash__"))
+    if ptr_is_null(assigned) != 0:
+        return 1
+    py_decref(assigned)
+    return 0
+
+
 @c_abi_export("py_user_hash_dispatch")
 def py_user_hash_dispatch(o, handled) -> int:
     if ptr_is_null(o) == 0 and is_tagged_int(o) == 0:
@@ -564,9 +583,7 @@ def py_user_hash_dispatch(o, handled) -> int:
             # A class defining __eq__ without __hash__ stores __hash__ = None:
             # unhashable, rather than a call of None. Identity only; the
             # borrowed attribute is never dereferenced.
-            if ptr_is_null(hash_cls) == 0 and ptr_eq(
-                py_class_lookup(hash_cls, cstr("__hash__")), global_addr("py_none_storage")
-            ) != 0:
+            if ptr_is_null(hash_cls) == 0 and _class_is_unhashable(hash_cls) != 0:
                 if ptr_is_null(handled) == 0:
                     store_i64(handled, 0, 1)
                 _raise_unhashable(o)

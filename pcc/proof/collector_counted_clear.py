@@ -20,8 +20,8 @@ from pcc.proof.collector_counted_walk import (
 from pcc.proof.collector_disposal_source import pcc_gc_backend0_clear_slot
 from pcc.proof.collector_ground import Ground, Keeps, Kept, Parted
 from pcc.proof.collector_refinement import and_left_false, both_false, differ
-from pcc.proof.memory import At, Done, Field, Flags, Memory, Null, Out, Ptr, Slot, State, World, visit_slots
-from pcc.proof.prelude import Cons, Empty, Eq, List, Nil, Refl, Tt, Unit, cong, monus, sym, trans
+from pcc.proof.memory import Done, Field, Flags, Memory, Null, Out, Ptr, Slot, State, World
+from pcc.proof.prelude import Cons, Empty, Eq, List, Refl, Tt, Unit, cong, monus, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, impossible, linear, nonneg, suc
 
 

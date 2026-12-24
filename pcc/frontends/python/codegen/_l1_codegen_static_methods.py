@@ -596,7 +596,7 @@ def _part_49(out):
 
 
 def _part_50(out):
-    _append_method(out, '_emit_builtin_exception_and_branch', (('self', 'pos', False), ('exc_name', 'pos', False), ('message', 'pos', False), ('span', 'pos', False), ('', 'kw_only', False), ('open_dead_continuation', 'kw_only', True), ('module_name', 'kw_only', True)))
+    _append_method(out, '_emit_builtin_exception_and_branch', (('self', 'pos', False), ('exc_name', 'pos', False), ('message', 'pos', False), ('span', 'pos', False), ('', 'kw_only', False), ('open_dead_continuation', 'kw_only', True), ('about', 'kw_only', True)))
     _append_method(out, '_owned_operands', (('self', 'pos', False), ('operands', 'pos', False)))
     _append_method(out, '_call_releasing_operands', (('self', 'pos', False), ('runtime_name', 'pos', False), ('args', 'pos', False), ('operands', 'pos', False), ('span', 'pos', False), ('name', 'pos', True)))
     _append_method(out, '_owned_release_needed', (('self', 'pos', False), ('obj', 'pos', False), ('source_expr', 'pos', False)))

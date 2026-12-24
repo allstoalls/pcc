@@ -5,7 +5,7 @@ from pcc.proof.memory import At, Cell, Count, Field, Link, Ptr, Slot, is_null
 from pcc.proof.arithmetic import band_left, band_right, both, monus_back, nat_eq_refl, nat_eq_true, not_true
 from pcc.proof.prelude import Cons, Eq, List, Nil, Refl, absurd, cong, decided, monus, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, nonneg, negsuc, rewrite, linear, impossible, suc
-from pcc.proof.described_fixed_slots_source import (fixed_visit, fixed_header_sizes, fixed_header_ok, fixed_word_nat_ok, fixed_word_ok, fixed_table_ok, fixed_inputs_nonnegative, fixed_descriptor_ok, fixed_extent_projection, fixed_bind_ok, fixed_bind_trace, MetadataWrite, Write)
+from pcc.proof.described_fixed_slots_source import (described_counted_branch, fixed_visit, fixed_header_sizes, fixed_header_ok, fixed_word_nat_ok, fixed_word_ok, fixed_table_ok, fixed_inputs_nonnegative, fixed_descriptor_ok, fixed_extent_projection, fixed_bind_ok, fixed_bind_trace, MetadataWrite, Write)
 from pcc.proof.division import div, division, mod, mod_less
 from pcc.proof.integer import int_eq_true, pos
 
@@ -280,6 +280,22 @@ def accepted_fixed_header(missing: Bool, descriptor_bytes: Nat, version: Nat, pr
     zero_repeats = nat_eq_true(repeats, 0, band_left(repeats == 0, fixed_header_sizes(descriptor_bytes, prefix, fixed_refs), d))
     sizes = accepted_fixed_sizes(descriptor_bytes, prefix, fixed_refs, band_right(repeats == 0, fixed_header_sizes(descriptor_bytes, prefix, fixed_refs), d))
     return FixedHeaderChecked(present, ver, zero_step, zero_elements, zero_repeats, sizes)
+
+
+def immutable_v1_dispatch(version: Nat, version_one: Eq[version, 1], visitor_version: Nat,
+                          immutable: Eq[visitor_version, version]) -> Eq[described_counted_branch(visitor_version), False]:
+    """The same immutable validated V1 header cannot select the counted helper."""
+    return rewrite(trans(immutable, version_one), Refl())
+
+
+def accepted_fixed_dispatch(missing: Bool, descriptor_bytes: Nat, version: Nat, prefix: Nat, stride: Nat,
+                            fixed_refs: Nat, element_refs: Nat, repeats: Nat,
+                            accepted: Eq[fixed_header_ok(missing, descriptor_bytes, version, prefix, stride, fixed_refs, element_refs, repeats), True],
+                            visitor_version: Nat, immutable: Eq[visitor_version, version]) -> Eq[described_counted_branch(visitor_version), False]:
+    checked = accepted_fixed_header(missing, descriptor_bytes, version, prefix, stride, fixed_refs, element_refs, repeats, accepted)
+    match checked:
+        case FixedHeaderChecked(_, version_one, _, _, _, _):
+            return immutable_v1_dispatch(version, version_one, visitor_version, immutable)
 
 
 def signed_projection(value: Int, accepted: Eq[nonneg(0) <= value, True]) -> Eq[nonneg(pos(value)), value]:

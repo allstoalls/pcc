@@ -14,7 +14,7 @@ import pytest
 from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable, parse_static_executable
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.frontends.python import pipeline
-from tests.owned_runtime_c_fixture import admitted_runtime, runtime_ir
+from tests.owned_runtime_c_fixture import admitted_runtime, link_c_harness, runtime_ir
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "pcc/runtime/py/freestanding_linux_libc.py"
@@ -108,36 +108,50 @@ def test_linux_file_exports_have_owned_cross_target_abi(tmp_path, target):
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))
 def test_linux_poll_reports_ready_expired_and_invalid_waits(tmp_path):
+    # This probe needs the real libc/errno/TLS archive closure, not a
+    # replacement errno sink. Use the C ABI directly: a pollfd and pipe
+    # descriptors have C layout, not byte offsets into raw Python buffers.
     source = '''
-from pcc import i64
-from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
-from pcc.unsafe import null, stack_alloc, store_i32, store_i64, load_i32, syscall6
-__pcc_freestanding__ = True
-poll = extern("poll", (c_ptr, c_int64, c_int32), c_int32)
-errno_set = extern("pcc_errno_set", (c_int32,), c_void)
-errno_get = extern("pcc_errno_get", (), c_int32)
-@c_abi_export("_start")
-def start(initial_stack) -> None:
-    output = stack_alloc(24)
-    pair = stack_alloc(8)
-    entry = stack_alloc(8)
-    syscall6(22, pair, 0, 0, 0, 0, 0)
-    store_i32(entry, 0, load_i32(pair, 0))
-    store_i32(entry, 4, 1)
-    errno_set(123)
-    store_i64(output, 0, poll(entry, 1, 1))
-    syscall6(1, load_i32(pair, 1), output, 1, 0, 0, 0)
-    ready: i64 = poll(entry, 1, -1)
-    events: i64 = load_i32(entry, 4)
-    store_i64(output, 8, ready * 65536 + events // 65536)
-    refused: i64 = poll(null(), 1, 0)
-    number: i64 = errno_get()
-    store_i64(output, 16, refused * 1000 - number)
-    syscall6(1, 1, output, 24, 0, 0, 0)
-    syscall6(60, 0, 0, 0, 0, 0, 0)
+#include <errno.h>
+#include <poll.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <unistd.h>
+
+int main(void) {
+    int pair[2];
+    struct pollfd entry;
+    int64_t output[3];
+    char byte = 'A';
+    if (pipe(pair) != 0) return 1;
+    entry.fd = pair[0];
+    entry.events = POLLIN;
+    entry.revents = 0;
+    errno = 123;
+    output[0] = poll(&entry, 1, 1);
+    if (errno != 123 || entry.revents != 0) return 2;
+    if (write(pair[1], &byte, 1) != 1) return 3;
+    int ready = poll(&entry, 1, -1);
+    if (errno != 123) return 4;
+    output[1] = ready * 65536L + entry.revents;
+    int refused = poll(NULL, 1, 0);
+    int number = errno;
+    output[2] = refused * 1000L - number;
+    if (write(1, output, sizeof(output)) != sizeof(output)) return 5;
+    if (close(pair[0]) != 0 || close(pair[1]) != 0) return 6;
+    return 0;
+}
 '''
     # An expired wait, POLLIN on the written pipe, then EFAULT.
-    assert struct.unpack("<qqq", _run_leaf(tmp_path, SOURCE, source)) == (0, 65537, -1014)
+    harness = tmp_path / "poll_probe.c"
+    harness.write_text(source)
+    executable = tmp_path / "poll_probe"
+    link_c_harness(harness, executable)
+    parse_static_executable(executable.read_bytes())
+    run = subprocess.run([str(executable)], capture_output=True, timeout=30)
+    assert run.returncode == 0, (run.returncode, run.stdout, run.stderr)
+    assert run.stderr == b""
+    assert struct.unpack("<qqq", run.stdout) == (0, 65537, -1014)
 
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))

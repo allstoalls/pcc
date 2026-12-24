@@ -355,7 +355,6 @@ def _special_close(slots, tokens, handles, count: int, suspended: int) -> None:
         pcc_gc_unregister_continuation_root_node(node)
 
 
-@c_abi_export("pcc_class_special_name_equal")
 def _special_name_private(key) -> int:
     """1 for the str ``__pcc_...``."""
     if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
@@ -370,6 +369,7 @@ def _special_name_private(key) -> int:
                  and load_i8(key, PYSTROBJECT_DATA_OFFSET + 5) == 95) else 0
 
 
+@c_abi_export("pcc_class_special_name_equal")
 def _special_name_equal(key, name, length: int) -> int:
     if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
         return 0

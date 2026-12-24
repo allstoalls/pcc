@@ -477,7 +477,7 @@ SINGLE_BYTE = {
 PACKAGE_CODECS = (
     " ascii base64_codec big5 big5hkscs bz2_codec charmap cp932 cp949 cp950 euc_jis_2004 euc_jisx0213"
     " euc_jp euc_kr gb18030 gb2312 gbk hex_codec hz idna iso2022_jp iso2022_jp_1 iso2022_jp_2"
-    " iso2022_jp_2004 iso2022_jp_3 iso2022_jp_ext iso2022_kr johab latin_1 punycode quopri_codec"
+    " iso2022_jp_2004 iso2022_jp_3 iso2022_jp_ext iso2022_kr johab latin_1 mbcs oem punycode quopri_codec"
     " raw_unicode_escape rot_13 shift_jis shift_jis_2004 shift_jisx0213 undefined unicode_escape utf_16"
     " utf_16_be utf_16_le utf_32 utf_32_be utf_32_le utf_7 utf_8 utf_8_sig uu_codec zlib_codec "
 )

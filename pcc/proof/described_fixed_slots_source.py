@@ -12,6 +12,10 @@ from pcc.proof.prelude import Cons, List, Nil, monus
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, nonneg, negsuc
 
 
+def described_counted_branch(version: Nat) -> Bool:
+    return version == 2
+
+
 def fixed_visit(read: Fn[Nat, Nat], owner: Nat, total: Nat, cursor: Nat, budget: Nat) -> List[Slot]:
     match budget:
         case 0:

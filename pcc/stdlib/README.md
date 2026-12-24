@@ -18,7 +18,7 @@ that bring them back.
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup; the builtins that `site` adds (`_pcc_site`, `_pcc_site_texts`) |
 | `sys` | partial | everything but import hooks (`meta_path`, `path_hooks`), the frames and exceptions of other threads and the allocator's statistics. `sys.monitoring`, lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`, linked by the programs that name them) |
-| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source. Refused: type parameters, `type` statements, template strings and `compile` of a tree; the module's docstring lists the rest |
+| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source. Refused: template strings and `compile` of a tree; the module's docstring lists the rest |
 | `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
 | `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
@@ -47,12 +47,13 @@ that bring them back.
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
 | `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
-| `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
+| `concurrent.futures` | CPython's files | see `unchanged_modules.README.md`. Its executors link only when a program names them; `ProcessPoolExecutor` needs `multiprocessing`, which pcc does not have yet |
 | `json` | port | CPython 3.15's `json` package; see `json.README.md`. `json.tool` is CPython's file |
 | `math` | complete | Modules/mathmodule.c in Python over pcc's own libm; `fma` works on exact integers |
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
 | `contextlib` | port | CPython 3.15.3's `Lib/contextlib.py`; its header lists the differences. A `with` over a generator with a static `@contextmanager` is lowered by the compiler |
 | `_pcc_breakpoint` | provider | `sys.breakpointhook` with `$PYTHONBREAKPOINT`; a program that names `breakpoint` holds it and `pdb` |
+| `_pcc_type_parameters` | provider | The type parameters and aliases of source that `_pcc_eval` runs |
 | `_symtable` | port | The compiler's symbol tables for `symtable`, from `_pcc_symbols` |
 | `_pcc_async` | provider | Async generator objects and the builtins `aiter` and `anext`; the compiler adds it to programs that need it |
 | `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
@@ -75,7 +76,7 @@ that bring them back.
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
 | `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
-| `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. No trace or profile hooks. |
+| `threading` | port | CPython 3.15's file over native threads; its header lists the differences. Direct calls such as `threading.Event()` make the runtime's own objects, whose types are `threading`'s and `_thread`'s classes. No trace or profile hooks |
 | `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
 | `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
 | `resource` | port | macOS and Linux, with `prlimit` on Linux |

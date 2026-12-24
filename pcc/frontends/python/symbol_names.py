@@ -2,19 +2,24 @@
 
 Python-visible names remain Unicode. Explicit external ABI symbols do not
 pass through this encoder. Dollar escaping keeps encoded and literal names
-distinct without changing ordinary ASCII Python identifiers.
+distinct without changing ordinary ASCII Python identifiers. ``getattr`` and
+``setattr`` take any text for a name, so the other characters are escaped too.
 """
+
+_PLAIN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
 
 
 def identifier_symbol(name: str) -> str:
-    if name.isascii() and "$" not in name:
+    if name.isascii() and "$" not in name and not name.strip(_PLAIN):
         return name
     parts: list[str] = []
     digits = "0123456789abcdef"
     for character in name:
         code = ord(character)
-        if code < 128:
-            parts.append("$$" if character == "$" else character)
+        if character == "$":
+            parts.append("$$")
+        elif character in _PLAIN:
+            parts.append(character)
         else:
             encoded = ""
             while code:

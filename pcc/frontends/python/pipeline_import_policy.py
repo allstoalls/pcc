@@ -248,26 +248,29 @@ def native_gc_call(name: str, args, kwargs) -> bool:
         1 if name in ("is_tracked", "is_finalized", "get_referents", "get_referrers", "immortalize") else 0)
 
 
-def uses_only_native_dispatch(source: str, module_name: str) -> bool:
+def uses_only_native_dispatch(source: str, module_name: str, imported: bool = False) -> bool:
     """Whether a module needs ``threading`` or ``gc`` only for calls that the
     compiler lowers itself, so that its import adds no compiled provider.
 
-    Every use is a call such as ``threading.Lock()`` or ``gc.collect()``, an
-    annotation, or a name such as ``from threading import Lock`` binds.
+    Every use is a call such as ``threading.Lock()``, ``gc.collect()`` or, of
+    a name that ``from threading import Lock`` binds, ``Lock()``, or it is an
+    annotation. Another module can import such a name from a module that is
+    ``imported`` itself, and gets the class.
     """
     if type(source) is not str or module_name not in source:
         return False
-    key = (source, module_name, None)
+    imported = imported and module_name == "threading"
+    key = (source, module_name, imported)
     answer = _SOURCE_ANSWERS.get(key)
     if answer is None:
+        question = "native " + module_name + (" calls of a module" if imported else " calls")
         answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
-            "native " + module_name + " calls", source,
-            lambda: _uses_only_native_dispatch(source, module_name),
+            question, source, lambda: _uses_only_native_dispatch(source, module_name, imported),
         )
     return answer
 
 
-def _uses_only_native_dispatch(source: str, module_name: str) -> bool:
+def _uses_only_native_dispatch(source: str, module_name: str, imported: bool) -> bool:
     from pcc.frontends.python.py_ast import Attr, Call, Import, ImportFrom, Name, Type
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.py_lift import parse_and_lift
@@ -294,14 +297,23 @@ def _uses_only_native_dispatch(source: str, module_name: str) -> bool:
             continue
         if isinstance(node, ImportFrom):
             if node.module == module_name and not node.level:
-                for name, _alias in node.names:
+                for name, alias in node.names:
                     # The arguments of a call through a gc name are not checked here.
-                    if in_gc or name not in THREADING_DISPATCH_OWNED:
+                    if in_gc or imported or name not in THREADING_DISPATCH_OWNED:
                         return False
+                    aliases.add(alias or name)
             continue
         if isinstance(node, Name):
             names.add(node.ident)
             continue
+        if isinstance(node, Call) and isinstance(node.func, Name) and not in_gc and node.func.ident != "type":
+            # A call of a name is not a read of its value; type(lock) is one
+            # of the lock's class.
+            pending.extend(node.args)
+            pending.extend(value for _key, value in node.kwargs)
+            continue
+        if isinstance(node, Attr) and node.name == "__class__" and not in_gc:
+            return False
         if isinstance(node, Call) and isinstance(node.func, Attr):
             owner = node.func.obj
             name = node.func.name
@@ -321,6 +333,8 @@ def _uses_only_native_dispatch(source: str, module_name: str) -> bool:
         for field in _py_ast_field_names(node):
             if field not in ("span", "ty", "annotation", "return_ty"):
                 pending.append(_py_ast_field_value(node, field, None))
+    if not in_gc and "type" in names:
+        return False
     return aliases.isdisjoint(names)
 
 
@@ -462,11 +476,10 @@ def owned_base_module(module_name: str) -> bool:
 
 
 def owned_base(module_name: str, name: str) -> bool:
-    """owned_base_module for one name: threading has a compiled provider, but
-    its locks, events, conditions and semaphores are runtime objects without
-    a class."""
+    """owned_base_module for one name: threading has a compiled provider with
+    the classes of its events, conditions and semaphores."""
     if module_name == "threading":
-        return name in THREADING_DISPATCH_OWNED
+        return name == "get_ident"
     return owned_base_module(module_name)
 
 
@@ -497,6 +510,14 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
     if module_name == "string":
         return attribute in _STRING_CONSTANTS
     return module_name == "threading" and attribute in THREADING_DISPATCH_OWNED
+
+
+def native_import_binds_value(module_name: str) -> bool:
+    """Whether a name that builtin dispatch owns is also bound to its value
+    in the compiled provider: calls of it lower directly, and any other use
+    (``isinstance(x, Lock)``, another module's ``from here import Lock``)
+    reads the class."""
+    return module_name == "threading"
 
 
 # A shallow explicit multi-file compile normally admits every directly

@@ -21,6 +21,8 @@ C_SOURCE = r'''
 #include <stdint.h>
 extern int64_t pcc_gc_granule_is_object_start(void *);
 extern int64_t pcc_gc_managed_pointer_index_contains(void *);
+extern int64_t pcc_py_gc_managed_pointer_count;
+extern int64_t pcc_gc_pointer_register_raw_into_root(PyObject *,PyObject **);
 extern void pcc_gc_store_field_ptr(PyObject *,PyObject **,PyObject *);
 extern void pcc_gc_young_request_set(int64_t);
 extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
@@ -36,6 +38,8 @@ extern int pcc_gc_refcount_fast;
 extern int pcc_gc_refcount_provenance_probe;
 extern int64_t pcc_diagnostics_runtime_log_enabled(const char *);
 static const int64_t bytes_desc[] = {1,32,1,0,0};
+/* The separate V2 counted-object layout is not a V1 constructor input. */
+static const int64_t wrong_version_desc[] = {2,32,1,0,0};
 static const int64_t cycle_desc[] = {1,48,0,1,0,40};
 
 /* Test-only view data. The registered owner is always a base pointer;
@@ -61,6 +65,19 @@ static int in_proved_copy_mode(ByteView *v) {
     PyObjectHeader *header=(PyObjectHeader *)v->owner;
     int valid=header && header->type_tag==PY_TYPE_DESCRIBED_LAYOUT && header->flags==0 &&
         header->refcount>0 && header->refcount<9223372036854775807LL;
+    pcc_thread_no_park_exit();
+    return valid;
+}
+
+/* Inspect the actual completed publication under a bounded no-park read:
+   initial counted owner and descriptor geometry, including the last byte
+   of both small and raw allocations, were initialized before returning. */
+static int initial_metadata(ByteView *v, int64_t capacity) {
+    pcc_thread_no_park_enter();
+    PyObjectHeader *h=(PyObjectHeader *)v->owner;
+    int valid=h && h->refcount==1 && h->type_tag==PY_TYPE_DESCRIBED_LAYOUT && h->flags==0 &&
+        *(const int64_t **)((char*)h+16)==bytes_desc && *(int64_t *)((char*)h+24)==capacity;
+    if(valid && capacity>0)valid=((unsigned char *)h)[32]==0 && ((unsigned char *)h)[31+capacity]==0;
     pcc_thread_no_park_exit();
     return valid;
 }
@@ -125,16 +142,32 @@ static int exercise(int64_t capacity) {
     handles[4]=pcc_gc_scheduler_root_register_handle(&cycle);
     for(int i=0;i<5;i++)if(!handles[i])return 1;
     if(pcc_gc_scheduler_root_count()!=registered+5 || leases<0)return 2;
+    int64_t keys=pcc_py_gc_managed_pointer_count,depth=pcc_thread_no_park_depth();
+    if(pcc_gc_described_alloc_into_root(0,bytes_desc,sizeof(bytes_desc),capacity)||
+       pcc_gc_described_alloc_into_root(&producer.owner,0,sizeof(bytes_desc),capacity)||producer.owner)return 37;
+    if(pcc_gc_described_alloc_into_root(&producer.owner,wrong_version_desc,sizeof(wrong_version_desc),capacity)||producer.owner)return 38;
     if(pcc_gc_described_alloc_into_root(&producer.owner,bytes_desc,sizeof(bytes_desc),-1)||producer.owner)return 3;
     if(pcc_gc_described_alloc_into_root(&producer.owner,bytes_desc,sizeof(bytes_desc),9223372036854775776LL)||producer.owner)return 4;
+    if(pcc_py_gc_managed_pointer_count!=keys||pcc_thread_no_park_depth()!=depth)return 33;
     if(!pcc_gc_described_alloc_into_root(&producer.owner,bytes_desc,sizeof(bytes_desc),capacity))return 5;
     producer.length=capacity?capacity-1:0;
     producer.capacity=capacity;
     uintptr_t address=(uintptr_t)producer.owner;
     if(!address||count(&producer)!=1||py_gc_is_tracked(producer.owner))return 6;
+    if(!initial_metadata(&producer,capacity)||pcc_thread_no_park_depth()!=depth)return 34;
     if(capacity==20000) {
         if(pcc_gc_granule_is_object_start(producer.owner)!=-1||pcc_gc_managed_pointer_index_contains(producer.owner)!=1)return 7;
-    } else if(pcc_gc_granule_is_object_start(producer.owner)!=1)return 8;
+        /* Direct negative controls on the actual raw registration helper.
+           An existing live indexed owner is deliberately presented again.
+           No caller consumes a duplicate result or attempts to free it. */
+        if(pcc_py_gc_managed_pointer_count!=keys+1||
+           pcc_gc_pointer_register_raw_into_root(producer.owner,&caller.owner)!=0||caller.owner||
+           pcc_gc_pointer_register_raw_into_root(producer.owner,&producer.owner)!=-1||
+           pcc_gc_pointer_register_raw_into_root(0,&caller.owner)!=-1||
+           pcc_gc_pointer_register_raw_into_root(producer.owner,0)!=-1||
+           (uintptr_t)producer.owner!=address||count(&producer)!=1||
+           pcc_py_gc_managed_pointer_count!=keys+1||pcc_thread_no_park_depth()!=depth)return 35;
+    } else if(pcc_gc_granule_is_object_start(producer.owner)!=1||pcc_py_gc_managed_pointer_count!=keys)return 8;
     if(producer.length && read_byte(&producer,producer.length-1)!=0)return 9;
     if(producer.length)write_byte(&producer,producer.length-1,19);
     if(!in_proved_mode())return 29;
@@ -172,6 +205,7 @@ static int exercise(int64_t capacity) {
     if(pcc_gc_described_alloc_into_root(&other.owner,bytes_desc,sizeof(bytes_desc),1)||
        (uintptr_t)other.owner!=other_address||producer.owner||
        (uintptr_t)alias.owner!=address||count(&alias)!=2||count(&other)!=1)return 17;
+    if(pcc_py_gc_managed_pointer_count!=keys+(capacity==20000?1:0)||pcc_thread_no_park_depth()!=depth)return 36;
     pcc_gc_store_root(&other.owner,0);
     if(other.owner||pcc_gc_granule_is_object_start((void *)other_address)!=-1)return 18;
     pcc_gc_store_root(&caller.owner,0);

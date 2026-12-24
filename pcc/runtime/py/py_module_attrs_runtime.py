@@ -4,7 +4,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_STR,
-    PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
@@ -698,7 +698,7 @@ def _file_of_namespace_is(namespace, key, filename) -> int:
     if ptr_is_null(found):
         return 0
     same: int = 0
-    if is_tagged_int(found) == 0 and load_i32(found, 0) == PY_TYPE_STR:
+    if is_tagged_int(found) == 0 and load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
         text = py_str_utf8(found)
         if not ptr_is_null(text) and strcmp(text, filename) == 0:
             same = 1

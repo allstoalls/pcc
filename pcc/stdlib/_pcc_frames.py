@@ -4,7 +4,7 @@ The evaluator tells the runtime which of its frames run, so that
 ``sys._getframe()`` finds them between the frames of compiled code, and adds
 one to the traceback of every error that is raised in it or arrives there.
 ``frame`` and ``FrameLocalsProxy`` are views of the evaluator's own frame,
-made when somebody asks.
+made when somebody asks; so are the traceback's own objects.
 
 Under another Python, for the tests, the running frames are in a list here.
 """
@@ -22,9 +22,10 @@ __pcc_recursion_counts__ = ()
 
 _enter = extern("py_source_frame_enter", (c_obj,), c_int64)
 _leave = extern("py_source_frame_leave", (c_int64,))
-_caller = extern("py_source_frame_back", (c_int64, c_int64), c_obj)
+_caller = extern("py_source_frame_back", (c_int64,), c_obj)
+_below = extern("py_source_frame_below", (c_int64,), c_obj)
 _active = extern("py_source_frame_active", (), c_obj)
-_trace_here = extern("py_exc_trace_here", (c_obj, c_obj), c_int64)
+_trace_source = extern("py_exc_trace_source", (c_obj, c_obj, c_int64), c_int64)
 _traceback_type = extern("py_traceback_object_type", (c_int64,), c_obj)
 
 _NATIVE = sys.implementation.name == "pcc"
@@ -36,18 +37,34 @@ _running = []
 recorded = [None]
 
 
+class _View:
+    """What only a frame has that a traceback or a frame object shows."""
+
+    def __init__(self):
+        self.reference = None       # to the frame object
+        self.caller = None          # the evaluator's frame, after the run
+        self.more_locals = None     # what a debugger added
+        self.trace = None
+        self.trace_lines = True
+        self.trace_opcodes = False
+
+
 def shown(state):
     """The frame object of ``state``."""
-    found = None if state.reference is None else state.reference()
+    view = state.view
+    if view is None:
+        view = state.view = _View()
+    found = None if view.reference is None else view.reference()
     if found is None:
         found = frame(state)
-        state.reference = _weakref.ref(found)
+        view.reference = _weakref.ref(found)
     return found
 
 
-def line(state):
+def line(state, pc):
+    """The line of the instruction before ``pc``."""
     code = state.code
-    return code._places[max(state.pc - 1, 0)][0] + code._shift
+    return code._places[max(pc - 1, 0)][0] + code._shift
 
 
 def enter(state):
@@ -60,13 +77,13 @@ def enter(state):
 
 
 def leave(state):
-    reference = state.reference
-    if reference is not None:
-        view = reference()
-        if view is not None:
-            # Like CPython, keep the callers that somebody may ask for: only
-            # those of this kind, as the others are copies of what is running.
-            view._caller = None if state.is_suspended else _back(state, 0)
+    view = state.view
+    if view is not None:
+        # Like CPython, keep the callers that somebody may ask for: only
+        # those of this kind, as the others are copies of what is running.
+        caller = view.caller = None if state.is_suspended else _state_below(state)
+        if caller is not None and caller.view is None:
+            caller.view = _View()
     if _NATIVE:
         _leave(state.record)
     else:
@@ -74,16 +91,24 @@ def leave(state):
     state.record = 0
 
 
-def _back(state, with_compiled):
+def _state_below(state):
     if _NATIVE:
-        return _caller(state.record, with_compiled)
+        return _below(state.record)
     place = len(_running) - 1
     while _running[place] is not state:
         place -= 1
-    if place:
-        return shown(_running[place - 1])
-    if not with_compiled:
-        return None
+    return _running[place - 1] if place else None
+
+
+def _back(state):
+    if not state.record:
+        caller = state.view.caller
+        return None if caller is None else shown(caller)
+    if _NATIVE:
+        return _caller(state.record)
+    below = _state_below(state)
+    if below is not None:
+        return shown(below)
     found = sys._getframe(1)
     while found.f_globals["__name__"] in ("_pcc_eval", "_pcc_frames"):
         found = found.f_back
@@ -112,10 +137,18 @@ def at(depth):
 
 def trace(error, state):
     """Add the frame, at the line it is at, to the traceback of ``error``."""
+    if state.view is None:
+        state.view = _View()
     if _NATIVE:
-        _trace_here(error, shown(state))
+        _trace_source(error, state, state.pc)
     elif recorded[0] is not None:
-        recorded[0].append((error, state.code.co_name, state.code.co_filename, line(state)))
+        recorded[0].append((error, state.code.co_name, state.code.co_filename, line(state, state.pc)))
+
+
+def traced(state, pc):
+    """What the runtime asks when somebody reads a traceback: the frame
+    object, the line of the instruction before ``pc``, and two names."""
+    return shown(state), line(state, pc), state.code.co_name, state.code.co_filename
 
 
 class frame(_FrameType):
@@ -123,12 +156,10 @@ class frame(_FrameType):
 
     def __init__(self, state):
         self._state = state
-        self._caller = None
 
     @property
     def f_back(self):
-        state = self._state
-        return _back(state, 1) if state.record else self._caller
+        return _back(self._state)
 
     @property
     def f_code(self):
@@ -153,7 +184,7 @@ class frame(_FrameType):
 
     @property
     def f_lineno(self):
-        return line(self._state)
+        return line(self._state, self._state.pc)
 
     @f_lineno.setter
     def f_lineno(self, value):
@@ -163,35 +194,35 @@ class frame(_FrameType):
 
     @property
     def f_trace(self):
-        return self._state.trace
+        return self._state.view.trace
 
     @f_trace.setter
     def f_trace(self, value):
-        self._state.trace = value
+        self._state.view.trace = value
 
     @f_trace.deleter
     def f_trace(self):
-        self._state.trace = None
+        self._state.view.trace = None
 
     @property
     def f_trace_lines(self):
-        return self._state.trace_lines
+        return self._state.view.trace_lines
 
     @f_trace_lines.setter
     def f_trace_lines(self, value):
         if type(value) is not bool:
             raise TypeError("attribute value type must be bool")
-        self._state.trace_lines = value
+        self._state.view.trace_lines = value
 
     @property
     def f_trace_opcodes(self):
-        return self._state.trace_opcodes
+        return self._state.view.trace_opcodes
 
     @f_trace_opcodes.setter
     def f_trace_opcodes(self, value):
         if type(value) is not bool:
             raise TypeError("attribute value type must be bool")
-        self._state.trace_opcodes = value
+        self._state.view.trace_opcodes = value
 
     def clear(self, /):
         """Clear all references held by the frame."""
@@ -202,7 +233,7 @@ class frame(_FrameType):
             raise RuntimeError("cannot clear a suspended frame")
         state.fast = [_UNBOUND] * len(state.fast)
         state.stack = []
-        state.more_locals = None
+        state.view.more_locals = None
 
     def __repr__(self):
         code = self._state.code
@@ -244,8 +275,8 @@ class FrameLocalsProxy:
                 value = value[0]
             if value is not _UNBOUND:
                 found[name] = value
-        if state.more_locals is not None:
-            found.update(state.more_locals)
+        if state.view.more_locals is not None:
+            found.update(state.view.more_locals)
         return found
 
     def __getitem__(self, name):
@@ -254,17 +285,17 @@ class FrameLocalsProxy:
             value = self._value(place)
             if value is not _UNBOUND:
                 return value
-        elif self._state.more_locals is not None and name in self._state.more_locals:
-            return self._state.more_locals[name]
+        elif self._state.view.more_locals is not None and name in self._state.view.more_locals:
+            return self._state.view.more_locals[name]
         raise KeyError("local variable '" + repr(name) + "' is not defined")
 
     def __setitem__(self, name, value):
         state = self._state
         place = self._place(name)
         if place is None:
-            if state.more_locals is None:
-                state.more_locals = {}
-            state.more_locals[name] = value
+            if state.view.more_locals is None:
+                state.view.more_locals = {}
+            state.view.more_locals[name] = value
         elif place[1] and state.fast[place[0]] is not _UNBOUND:
             state.fast[place[0]][0] = value
         else:
@@ -273,15 +304,15 @@ class FrameLocalsProxy:
     def __delitem__(self, name):
         if self._place(name) is not None:
             raise ValueError("cannot remove local variables from FrameLocalsProxy")
-        if self._state.more_locals is None or name not in self._state.more_locals:
+        if self._state.view.more_locals is None or name not in self._state.view.more_locals:
             raise KeyError(name)
-        del self._state.more_locals[name]
+        del self._state.view.more_locals[name]
 
     def __contains__(self, name):
         place = self._place(name)
         if place is not None:
             return self._value(place) is not _UNBOUND
-        return self._state.more_locals is not None and name in self._state.more_locals
+        return self._state.view.more_locals is not None and name in self._state.view.more_locals
 
     def __iter__(self):
         return iter(list(self._found()))
@@ -353,7 +384,7 @@ class FrameLocalsProxy:
             raise ValueError("cannot remove local variables from FrameLocalsProxy")
         if len(default) > 1:
             raise TypeError("pop expected at most 2 arguments, got " + str(len(default) + 1))
-        names = self._state.more_locals
+        names = self._state.view.more_locals
         if names is None or name not in names:
             if default:
                 return default[0]

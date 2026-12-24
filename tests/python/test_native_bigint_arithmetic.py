@@ -184,3 +184,45 @@ def test_a_compiled_program_agrees_with_cpython(tmp_path):
     assert (actual.returncode, actual.stderr) == (0, "")
     for theirs, ours in zip(expected.stdout.splitlines(), actual.stdout.splitlines(), strict=True):
         assert ours == theirs
+
+
+@pytest.mark.integration
+def test_native_bigint_true_division(tmp_path, pcc_runtime_archive):
+    """Compare exact binary64 results and floor/modulo for heap and tagged ints."""
+    import os
+    from pcc.frontends.python.pipeline import compile_python
+    from scripts.owned_image_linkage import inspect_owned_image
+
+    source = tmp_path / "true_division.py"
+    source.write_text(r"""
+import struct
+
+def divide(left, right):
+    print(struct.pack(">d", left / right).hex(), left // right, left % right)
+
+for a, b in ((2**100, 2**50), (2**50, 2**100),
+             (2**53 - 1, 1), (2**53 + 1, 1), (2**54 - 1, 1),
+             (2**100 + 7, 2**90 + 1), (2**200 + 1, 3),
+             (2**1023, 1), (1, 2**1074), (1, 2**1075), (3, 2**1075),
+             (0, 2**100)):
+    for sa, sb in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+        divide(a * sa, b * sb)
+
+for a, b in ((2**1024, 1), (-2**1024, 1), (2**100, 0)):
+    try:
+        print(a / b)
+    except (OverflowError, ZeroDivisionError) as error:
+        print(type(error).__name__, str(error))
+""".lstrip(), encoding="utf-8")
+    binary = tmp_path / "true_division.out"
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True,
+                              text=True, timeout=30)
+    assert expected.returncode == 0, expected.stderr
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    assert inspect_owned_image(binary.read_bytes())["libpython"] == "off"
+    actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (actual.returncode, actual.stdout, actual.stderr) == (
+        expected.returncode, expected.stdout, expected.stderr,
+    ), (actual.stdout, actual.stderr)

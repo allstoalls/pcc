@@ -276,9 +276,15 @@ def test_import_policy_parses_one_source_once(monkeypatch):
         # Each module has its own answer for one source.
         assert not policy.uses_only_native_dispatch(threads + "import gc\nprint(gc)\n", "gc")
         assert policy.uses_only_native_dispatch(threads + "import gc\nprint(gc)\n", "threading")
+        assert policy.uses_only_native_dispatch("from threading import Lock as L\nlock = L()\n", "threading")
         assert policy.native_projections_only("import builtins\nkind = builtins.str\n", "builtins")
         assert not policy.native_projections_only(values + "builtins.x = 1\n", "builtins")
-    assert len(parsed) == 6
+        # A class that is read, tested or imported from here is the provider's.
+        assert not policy.uses_only_native_dispatch(
+            "from threading import Lock as L\nprint(isinstance(L(), L))\n", "threading")
+        assert not policy.uses_only_native_dispatch(threads + "print(type(lock))\n", "threading")
+        assert not policy.uses_only_native_dispatch("from threading import Lock\nlock = Lock()\n", "threading", True)
+    assert len(parsed) == 10
     # The library's own modules may use sys.
     source = "import builtins, sys\nkind = builtins.str\nsize = sys.maxsize\n"
     assert policy.native_projections_only(source, "builtins", True)

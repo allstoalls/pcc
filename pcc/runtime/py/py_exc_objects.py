@@ -26,7 +26,8 @@ Each 40-byte frame record is {func, file, source, line i32, flags i32,
 carets i64}.
 Flag bit 0: the three strings are the record's own malloc'd copies (a
 record rebuilt from an assigned traceback); bit 1: tb_head's chain holds
-an entry for the record.
+an entry for the record; bit 2: the entry is a link that py_exc_trace_source
+made, a tuple (frame, instruction, tb_head below).
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 The private exception-table code used here is ``PY_EXC_EXCEPTION``.

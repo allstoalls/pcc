@@ -28,6 +28,7 @@ WakeConditionVariable = extern("WakeConditionVariable", (c_ptr,), c_void)
 WakeAllConditionVariable = extern("WakeAllConditionVariable", (c_ptr,), c_void)
 Sleep = extern("Sleep", (c_int,), c_void)
 GetLastError = extern("GetLastError", (), c_int)
+GetCurrentThreadId = extern("GetCurrentThreadId", (), c_int)
 wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 
 
@@ -48,6 +49,18 @@ def thread_entry(record: c_ptr) -> i64:
 @c_abi_export("pcc_system_thread_identity")
 def pcc_system_thread_identity() -> i64:
     return 0
+
+
+@c_abi_export("pcc_system_thread_number")
+def pcc_system_thread_number() -> i64:
+    """The number by which the system's tools show the calling thread."""
+    number: i64 = GetCurrentThreadId()
+    return number & 0xFFFFFFFF
+
+
+@c_abi_export("pcc_system_thread_set_name")
+def pcc_system_thread_set_name(name: c_ptr) -> i64:
+    return -38  # ENOSYS
 
 
 @c_abi_export("pcc_system_thread_signal")

@@ -91,20 +91,74 @@ def test_rebound_tuple_name_is_an_explicit_boundary(tmp_path, binding):
         _emit(binding + '\nclass Child(tuple):\n    pass\n', tmp_path)
 
 
+_SSA = r'%[\w.$-]+'
+
+
+def _assert_module_tuple_value_is_the_base(text):
+    main = re.search(r'^define i32 @main\([^\n]*\{\n(.*?)^\}', text, re.M | re.S)
+    assert main is not None
+    body = main[1]
+
+    def one(pattern):
+        matches = list(re.finditer(pattern, body, re.M))
+        assert len(matches) == 1, pattern
+        return matches[0]
+
+    # This unconditional module assignment owns a root before the class
+    # statement runs. Read that exact root, not builtin tuple or another
+    # module binding, and transfer the same operand into the one-base tuple.
+    module_root = re.escape('@.modvar.tuple_base.tuple')
+    assigned = one(r'@pcc_gc_store_root\(ptr ' + module_root + r', ptr ' + _SSA + r'\)')
+    copied = one(r'@pcc_gc_root_copy\(ptr (' + _SSA + r'), ptr ' + module_root + r'\)')
+    item = re.escape(copied[1])
+    entered = one(r'@pcc_gc_frame_enter_lifo_local\([^\n]*ptr ' + item + r'\)')
+    transferred = one(r'@py_tuple_from_owned_roots\(ptr (' + _SSA + r'), i64 1, ptr (' + _SSA + r')\)')
+    array, base_tuple = (re.escape(value) for value in transferred.groups())
+    first = one(r'(' + _SSA + r') = getelementptr \[1 x ptr\], ptr ' + array + r', i32 0, i32 0')
+    stored = one(r'store ptr ' + item + r', ptr ' + re.escape(first[1]) + r'$')
+
+    # The namespace-class owner resolves the *written* tuple and uses the
+    # resolved tuple for both metaclass selection and final construction.
+    resolved = one(r'(' + _SSA + r') = call ptr \(ptr\) @py_class_resolve_bases\(ptr (' + _SSA + r')\)')
+    arg = one(re.escape(resolved[2]) + r' = load ptr, ptr ' + base_tuple + r'$')
+    out = one(r'store ptr ' + re.escape(resolved[1]) + r', ptr (' + _SSA + r')$')
+    resolved_root = re.escape(out[1])
+    loads = {m[1]: m.start() for m in re.finditer(
+        r'(' + _SSA + r') = load ptr, ptr ' + resolved_root + r'$', body, re.M)}
+    selected = one(r'@py_metaclass_for_bases\(ptr (' + _SSA + r'), ptr ' + _SSA + r'\)')
+    final = one(r'@py_metaclass_call\(ptr ' + _SSA + r', ptr ' + _SSA +
+                r', ptr (' + _SSA + r'), ptr ' + _SSA + r', ptr ' + _SSA + r', ptr null\)')
+    assert selected[1] in loads and out.start() < loads[selected[1]] < selected.start()
+    assert final[1] in loads and selected.start() < loads[final[1]] < final.start()
+    assert assigned.start() < entered.start() < copied.start() < first.start() < stored.start()
+    assert stored.start() < transferred.start() < arg.start() < resolved.start() < out.start()
+    assert not re.search(r'call[^\n]*@py_builtin_type_for_tag\(i64 7\)', body)
+
+
 @pytest.mark.parametrize('binding', ['tuple = 1', 'tuple = object'])
 def test_module_value_named_tuple_is_read_when_the_class_statement_runs(tmp_path, binding):
     # A module value binding: the class statement reads the module's binding
-    # when it runs (``object``, or an int base that raises TypeError, as in
-    # CPython). The builtin tuple is read only while the binding is unbound.
+    # when it runs (object, or an int base that raises TypeError, as in CPython).
     text = _emit(binding + '\nclass Child(tuple):\n    pass\n', tmp_path)
-    main = re.search(r'^define i32 @main\([^\n]*\{\n(.*?)^\}', text, re.M | re.S)
-    assert main is not None
-    lookup = re.search(r'@py_module_attr_get(?:_site\(ptr [^,]+, |\()ptr [^,]+, ptr [^)]*\.name\.dynamic\.attr', main[1])
-    assert lookup is not None, main[1]
-    assert '@py_class_new_runtime_layout(' in main[1]
-    # The builtin is the unbound-binding fallback, after the lookup.
-    fallback = main[1].find('@py_builtin_type_for_tag(i64 7)')
-    assert fallback == -1 or fallback > lookup.start()
+    _assert_module_tuple_value_is_the_base(text)
+
+
+@pytest.mark.parametrize('mutation', ('wrong-global', 'omit-resolution', 'wrong-final-base'))
+def test_module_tuple_base_check_rejects_changed_dataflow(tmp_path, mutation):
+    text = _emit('tuple = object\nclass Child(tuple):\n    pass\n', tmp_path)
+    _assert_module_tuple_value_is_the_base(text)
+    if mutation == 'wrong-global':
+        mutated, count = re.subn(r'(@pcc_gc_root_copy\(ptr ' + _SSA + r', ptr )@\.modvar\.tuple_base\.tuple\)',
+                                 r'\g<1>@.modvar.tuple_base.other)', text)
+    elif mutation == 'omit-resolution':
+        mutated, count = re.subn(r'@py_class_resolve_bases\(ptr ' + _SSA + r'\)', '@wrong_resolver()', text)
+    else:
+        # Substitute the metaclass's root for the base tuple argument.
+        mutated, count = re.subn(r'(@py_metaclass_call\(ptr (' + _SSA + r'), ptr ' + _SSA +
+                                 r', ptr )' + _SSA, r'\g<1>\g<2>', text)
+    assert count == 1
+    with pytest.raises(AssertionError):
+        _assert_module_tuple_value_is_the_base(mutated)
 
 
 def test_imported_class_named_tuple_keeps_its_registered_base(tmp_path):

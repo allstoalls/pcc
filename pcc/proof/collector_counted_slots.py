@@ -18,15 +18,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import le_refl, nat_eq_refl, nat_eq_true, suc_add, zero_add
-from pcc.proof.collector_counted_memory import Address, Host, Number, Word, load_word, times, word_plain, word_zero
+from pcc.proof.collector_counted_memory import Host, Word, load_word, times, word_plain, word_zero
 from pcc.proof.collector_counted_source import (
     pcc_gc_described_visit_slots_slice, pcc_gc_visit_object_slots, pcc_gc_visit_object_slots_slice, visit_counted_slots,
     visit_counted_slots_loop1,
 )
 from pcc.proof.collector_refinement import and_left_false, branch, look, missed, otherwise, reads_count, reads_ptr, step, true_is_false
 from pcc.proof.memory import (
-    At, Cell, Count, Done, Fault, Gone, Link, Mem, Memory, Out, Ptr, Raw, State, Unfinished, World, Zero, as_count, bind, carve, carved, cell, free, is_gone,
-    load_number, put, same_kind, store,
+    At, Cell, Count, Done, Fault, Gone, Link, Mem, Memory, Out, Ptr, Raw, State, Unfinished, World, Zero, as_count, bind,
+    carved, cell, free, load_number, put, same_kind, store,
 )
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Refl, Tt, Unit, absurd, cong, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, linear, nonneg, suc

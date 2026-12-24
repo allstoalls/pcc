@@ -168,6 +168,8 @@ py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
+py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
+pcc_class_bind_member = extern("pcc_class_bind_member", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_file_repr = extern("py_file_repr", (c_ptr,), c_ptr)
 py_weakref_repr = extern("py_weakref_repr", (c_ptr,), c_ptr)
 py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
@@ -5769,6 +5771,20 @@ def py_obj_repr(o):
         return py_weakref_repr(o)
     if tag == PY_TYPE_FILE:
         return py_file_repr(o)
+    sync_class = py_threading_class_of(o)
+    if ptr_is_null(sync_class) == 0:
+        # A lock, event, condition or semaphore: its class writes it.
+        result = null()
+        method = pcc_class_bind_member(sync_class, o, cstr("__repr__"))
+        py_decref(sync_class)
+        if ptr_is_null(method) == 0:
+            arguments = py_tuple_new(0)
+            if ptr_is_null(arguments) == 0:
+                result = py_obj_call(method, arguments, null())
+                py_decref(arguments)
+            py_decref(method)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
     return _default_object_repr(o, tag)
 
 

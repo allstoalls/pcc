@@ -2626,6 +2626,12 @@ def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
         return False
 
 
+def _application_can_import(paths, source_path) -> bool:
+    """Whether ``source_path`` is an application module other than the entry,
+    whose names other application modules import."""
+    return source_path != paths[0] and _native_stdlib_root_for_path(source_path) is None
+
+
 def _entry_uses_native_projections(paths, modules, source_path, source, provider):
     # A second application module can inspect the first one's globals,
     # including an otherwise unused module binding, through an import.
@@ -2674,6 +2680,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
+    "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("os", "pydoc"),  # license; help
@@ -2735,6 +2742,7 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("operator", "methodcaller", "functools"),
     ("pathlib", "as_uri", "urllib.parse"),
     ("pathlib", "as_uri", "urllib.request"),
+    ("sysconfig", "expand_makefile_vars", "warnings"),
     ("pathlib", "as_uri", "warnings"),
     ("pathlib", "from_uri", "urllib.error"),
     ("pathlib", "from_uri", "urllib.request"),
@@ -2953,7 +2961,8 @@ def _expand_recursive_stdlib(
                     )):
                 continue
             if (import_name in ("threading", "gc") and import_name not in seen
-                    and _pipeline_import_policy.uses_only_native_dispatch(source, import_name)):
+                    and _pipeline_import_policy.uses_only_native_dispatch(
+                        source, import_name, _application_can_import(ordered_srcs, cur_src))):
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -3073,7 +3082,8 @@ def _expand_required_native_builtin_providers(
                 if projected[provider_name]:
                     continue
             if (provider_name in ("threading", "gc")
-                    and _pipeline_import_policy.uses_only_native_dispatch(source, provider_name)):
+                    and _pipeline_import_policy.uses_only_native_dispatch(
+                        source, provider_name, _application_can_import(ordered_srcs, src_path))):
                 continue
             provider = component
             if provider is None:

@@ -1591,7 +1591,8 @@ class AttrLoadLoweringMixin:
                         return self.class_lowering.emit_live_class_attribute(expr)
                     getter = info.properties[expr.name]
                     obj_val = self._emit_expr(expr.obj)
-                    if not self._property_accessor_takes_protocol_args(info, expr.name, "getter", getter):
+                    if (not self._property_accessor_takes_protocol_args(info, expr.name, "getter", getter)
+                            or self._answers_missing_attributes(hint)):
                         # The runtime property call binds the getter's
                         # other parameters; a field-slot read would bypass it.
                         return self._emit_runtime_attr_read(expr, obj_val, runtime_attr_name)
@@ -1727,7 +1728,8 @@ class AttrLoadLoweringMixin:
                 self_val = self.builder.load(
                     self.env["self"][0], name=self._fresh("self")
                 )
-                if not self._property_accessor_takes_protocol_args(info_p, expr.name, "getter", getter):
+                if (not self._property_accessor_takes_protocol_args(info_p, expr.name, "getter", getter)
+                        or self._answers_missing_attributes(receiver_info.name)):
                     return self._emit_runtime_attr_read(expr, self_val, runtime_attr_name)
                 return self.builder.call(
                     getter,

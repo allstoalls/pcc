@@ -1176,7 +1176,7 @@ class ExceptionLoweringMixin:
         span: Optional[SourceSpan],
         *,
         open_dead_continuation: bool = False,
-        module_name: str = "",
+        about: str = "",
     ) -> None:
         tag = _BUILTIN_EXC_TAG[exc_name]
         span = self._error_site_span(span)
@@ -1188,11 +1188,11 @@ class ExceptionLoweringMixin:
         )
         self.builder.call(self.runtime["py_raise"], [exc])
         self._gc_release(exc)  # TLS retained the NEW constructor result.
-        if module_name:
-            # An ImportError says which module it is about.
+        if about:
+            # The ``name`` of an ImportError, NameError or AttributeError.
             self.builder.call(
                 self.runtime["py_import_error_name"],
-                [self._pooled_cstr_ptr(module_name, ".exc.module")],
+                [self._pooled_cstr_ptr(about, ".exc.module")],
             )
         _leave_with_raised(self, span, open_dead_continuation)
 

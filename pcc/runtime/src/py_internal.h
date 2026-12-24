@@ -1188,6 +1188,10 @@ int64_t py_class_attrs_retarget(PyClassObject *from, PyClassObject *to);
  * __init__ separately. */
 PyObject *py_instance_new(PyClassObject *cls);
 
+/* ``object.__new__(cls)``: py_instance_new, or TypeError for a class whose
+ * instances a builtin's own __new__ makes. */
+PyObject *py_object_new(PyClassObject *cls);
+
 /* Direct field accessors by slot index. No bounds check at runtime in the
  * fast path — codegen is expected to emit a valid index. A defensive
  * check is kept (returns NULL / is a no-op on out-of-range) so malformed
@@ -1323,7 +1327,9 @@ int64_t py_obj_ge(PyObject *a, PyObject *b);
  * globals emitted by the frontend, which the exception object never
  * frees, unless flag bit 0 is set: a record rebuilt from an assigned
  * traceback owns malloc'd copies, freed with the array. Flag bit 1 marks
- * a record that the exception's tb_head chain already has an entry for.
+ * a record that the exception's tb_head chain already has an entry for,
+ * and bit 2 one whose texts and line are still to be asked from the frame
+ * of the evaluator in that chain.
  * `carets` packs the caret line printed under the source line, 0 for
  * none: four 16-bit counts, low to high, of spaces, '~', '^' and '~'. */
 typedef struct PyFrameRecord {
@@ -1370,7 +1376,9 @@ typedef struct PyFrameRecord {
  *               keeps them outside the instance dict. Owns its ref.
  *   tb_head   : the traceback chain built from the records whose flags
  *               have bit 1 set, so __traceback__ keeps its identity;
- *               NULL until read or assigned. Owns its ref. A record with
+ *               NULL until read or assigned. Owns its ref. While the
+ *               outermost records have flag bit 2 set it is a tuple
+ *               (frame, instruction, tb_head below). A record with
  *               flag bit 0 owns its three strings (malloc'd copies). */
 typedef struct PyExceptionObject {
     PyObjectHeader      h;

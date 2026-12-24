@@ -13,10 +13,10 @@ from pcc.proof.collector_counted_memory import Host, set_flags, tracked_bit, unt
 from pcc.proof.collector_counted_source import pcc_rt_object_free
 from pcc.proof.collector_refinement import branch, otherwise, poked_other, step, stores_count
 from pcc.proof.memory import (
-    At, Bits, Cell, Count, Done, Fault, Flags, Gone, Mem, Memory, Out, Raw, State, World, Zero, as_flags, bind, cell, cleared, flags_and, flags_not,
-    flags_or, flags_zero, free, is_gone, load_i32, put, same_kind, store,
+    At, Bits, Cell, Count, Done, Fault, Flags, Gone, Mem, Memory, Out, Raw, State, World, Zero, as_flags, bind, cleared,
+    flags_and, flags_not, flags_or, flags_zero, free, is_gone, put, same_kind, store,
 )
-from pcc.proof.prelude import Eq, Inl, Inr, Refl, Tt, Unit, cong, trans
+from pcc.proof.prelude import Eq, Refl, Tt, Unit, cong, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, impossible, nonneg
 
 

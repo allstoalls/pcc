@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,6 +66,72 @@ def darwin_archive_policy(monkeypatch):
     # The owned in-process builder is the default; these cases exercise the
     # explicit Make reference path, so they select it.
     monkeypatch.setenv("PCC_RUNTIME_BUILD", "make")
+    # These tests own their isolated source/archives, not the coordinator's
+    # admitted production archive or forced configuration rebuild input.
+    for name in ("PCC_RUNTIME_ARCHIVE", "PCC_RUNTIME_DIR", "PCC_REFCOUNT_KIND"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _install_reference_make_fixture(monkeypatch, tmp_path, fake_make):
+    from pcc.frontends.python import pipeline, pipeline_runtime_archive as owner
+
+    real_admission = owner.require_native_provisioning_allowed
+    monkeypatch.setattr(pipeline, "_run_runtime_make", fake_make)
+
+    def admit_only_installed_fake():
+        if (pipeline._run_runtime_make is not fake_make
+                or not Path(pipeline._PY_RUNTIME_DIR).resolve().is_relative_to(tmp_path.resolve())):
+            real_admission()
+
+    monkeypatch.setattr(owner, "require_native_provisioning_allowed", admit_only_installed_fake)
+
+
+def _install_make_runner_fixture(monkeypatch, fake_run):
+    from pcc.frontends.python import pipeline_runtime_archive as owner
+
+    real_admission = owner.require_native_provisioning_allowed
+    runner = SimpleNamespace(run=fake_run)
+    monkeypatch.setattr(owner, "subprocess", runner)
+
+    def admit_only_installed_fake():
+        if owner.subprocess is not runner or runner.run is not fake_run:
+            real_admission()
+
+    monkeypatch.setattr(owner, "require_native_provisioning_allowed", admit_only_installed_fake)
+
+
+def _install_noop_runner(monkeypatch, *, path=None):
+    calls = []
+
+    def run(command, **kwargs):
+        # Exercise the original harmless child only, never Make or a compiler.
+        # Fail before any other command can cross the test reservation.
+        assert command == [sys.executable, "-c", "pass"]
+        if path is not None:
+            assert kwargs["env"]["PATH"] == path
+        calls.append(command)
+        return subprocess.run(command, **kwargs)
+
+    _install_make_runner_fixture(monkeypatch, run)
+    return calls
+
+
+def test_reference_make_fixture_keeps_real_provisioning_guard(tmp_path, monkeypatch, darwin_archive_policy):
+    from pcc.frontends.python import pipeline
+
+    runtime_root = tmp_path / "runtime"
+    runtime_root.mkdir()
+    (runtime_root / "Makefile").write_text("all:\n", encoding="utf-8")
+    archive = runtime_root / "libpy_runtime_pcc_py.a"
+    monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(runtime_root))
+    monkeypatch.setattr(pipeline, "_PY_RUNTIME_ARCHIVE_PCC_PY", str(archive))
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    real_make = pipeline._run_runtime_make
+    _install_reference_make_fixture(monkeypatch, tmp_path, lambda *_a, **_k: pytest.fail("fake no longer installed"))
+    monkeypatch.setattr(pipeline, "_run_runtime_make", real_make)
+    with pytest.raises(pipeline.PyPipelineError, match="automatic native test provisioning is disabled"):
+        pipeline._ensure_runtime(False)
+    assert not archive.exists() and not (runtime_root / ".pcc-runtime-build.lock").exists()
 
 
 def test_runtime_archive_provenance_stamp_target_cli(tmp_path):
@@ -125,7 +192,7 @@ def _write_valid_production_runtime_archive(runtime_root: Path) -> Path:
     return archive
 
 
-def test_runtime_make_never_captures_away_build_diagnostics(monkeypatch):
+def test_runtime_make_never_captures_away_build_diagnostics(tmp_path, monkeypatch):
     from pcc.frontends.python import pipeline
 
     calls: list[dict] = []
@@ -133,20 +200,36 @@ def test_runtime_make_never_captures_away_build_diagnostics(monkeypatch):
     def fake_run(command, **kwargs):
         calls.append({"command": command, **kwargs})
 
-    monkeypatch.setattr(pipeline.subprocess, "run", fake_run)
+    monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(tmp_path))
+    _install_make_runner_fixture(monkeypatch, fake_run)
     pipeline._run_runtime_make(["make", "runtime"], verbose=False)
 
     assert len(calls) == 1
     assert calls[0]["check"] is True
     assert calls[0]["capture_output"] is False
+    assert not (tmp_path / ".pcc-runtime-build.lock").exists()
 
 
-def test_runtime_make_reclaims_dead_owner_lock(tmp_path: Path):
+def test_runtime_make_mock_keeps_real_provisioning_guard(tmp_path, monkeypatch):
+    from pcc.driver.native_provisioning import NativeProvisioningError
+    from pcc.frontends.python import pipeline_runtime_archive as owner
+
+    real_runner = owner.subprocess
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    _install_make_runner_fixture(monkeypatch, lambda *_a, **_k: pytest.fail("fake no longer installed"))
+    monkeypatch.setattr(owner, "subprocess", real_runner)
+    with pytest.raises(NativeProvisioningError, match="automatic native test provisioning is disabled"):
+        owner.run_runtime_make(str(tmp_path), ["never-execute"], verbose=False)
+    assert not (tmp_path / ".pcc-runtime-build.lock").exists()
+
+
+def test_runtime_make_reclaims_dead_owner_lock(tmp_path: Path, monkeypatch):
     from pcc.frontends.python.pipeline_runtime_archive import run_runtime_make
 
     lock = tmp_path / ".pcc-runtime-build.lock"
     lock.mkdir()
     (lock / "owner").write_text("99999999\n", encoding="ascii")
+    calls = _install_noop_runner(monkeypatch)
 
     run_runtime_make(
         str(tmp_path),
@@ -155,6 +238,7 @@ def test_runtime_make_reclaims_dead_owner_lock(tmp_path: Path):
     )
 
     assert not lock.exists()
+    assert calls == [[sys.executable, "-c", "pass"]]
 
 
 def _live_owner_lock(tmp_path: Path) -> Path:
@@ -202,12 +286,14 @@ def test_runtime_make_does_not_require_PATH_tools(tmp_path, monkeypatch, capfd):
     from pcc.frontends.python.pipeline_runtime_archive import run_runtime_make
 
     monkeypatch.setenv("PATH", "/nonexistent")
+    calls = _install_noop_runner(monkeypatch, path="/nonexistent")
     run_runtime_make(
         str(tmp_path), [sys.executable, "-c", "pass"], verbose=False,
     )
 
     assert not (tmp_path / ".pcc-runtime-build.lock").exists()
     assert "command not found" not in capfd.readouterr().err
+    assert calls == [[sys.executable, "-c", "pass"]]
 
 
 def test_runtime_build_failure_is_reported_before_link(
@@ -227,7 +313,7 @@ def test_runtime_build_failure_is_reported_before_link(
 
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(runtime_root))
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_ARCHIVE_PCC_PY", str(archive))
-    monkeypatch.setattr(pipeline, "_run_runtime_make", fail_build)
+    _install_reference_make_fixture(monkeypatch, tmp_path, fail_build)
 
     with pytest.raises(pipeline.PyPipelineError, match="failed to build required"):
         pipeline._ensure_runtime(False)
@@ -301,7 +387,7 @@ def test_invalid_production_runtime_shortcut_rebuilds_before_acceptance(
         "_runtime_archive_compiler_sources_newer_than",
         lambda *_args: False,
     )
-    monkeypatch.setattr(pipeline, "_run_runtime_make", rebuild)
+    _install_reference_make_fixture(monkeypatch, tmp_path, rebuild)
 
     assert pipeline._ensure_runtime(False) == str(archive)
     assert len(make_calls) == 1
@@ -320,7 +406,10 @@ def test_production_runtime_is_verified_after_make_before_acceptance(
     (runtime_root / "Makefile").write_text("all:\n", encoding="utf-8")
     archive = runtime_root / "libpy_runtime_pcc_py.a"
 
+    calls = []
+
     def build_invalid_archive(_make_cmd, *, verbose):
+        calls.append(_make_cmd)
         archive.write_bytes(b"not a production archive")
         Path(str(archive) + ".provenance.json").write_text(
             '{"schema": "tampered"}\n',
@@ -330,10 +419,11 @@ def test_production_runtime_is_verified_after_make_before_acceptance(
     monkeypatch.setenv("PCC_RUNTIME_CC", "pcc")
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(runtime_root))
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_ARCHIVE_PCC_PY", str(archive))
-    monkeypatch.setattr(pipeline, "_run_runtime_make", build_invalid_archive)
+    _install_reference_make_fixture(monkeypatch, tmp_path, build_invalid_archive)
 
     with pytest.raises(pipeline.PyPipelineError, match="invalid provenance"):
         pipeline._ensure_runtime(False)
+    assert len(calls) == 1
     assert not Path(pipeline._runtime_archive_target_stamp(str(archive))).exists()
 
 
@@ -360,8 +450,13 @@ def test_invalid_production_runtime_without_makefile_fails_closed(
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(runtime_root))
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_ARCHIVE_PCC_PY", str(archive))
 
-    with pytest.raises(pipeline.PyPipelineError, match="invalid provenance"):
+    def forbidden_make(*_args, **_kwargs):
+        pytest.fail("a missing Makefile cannot invoke a builder")
+
+    _install_reference_make_fixture(monkeypatch, tmp_path, forbidden_make)
+    with pytest.raises(pipeline.PyPipelineError, match="invalid provenance") as error:
         pipeline._ensure_runtime(False)
+    assert str(archive) in str(error.value)
 
 
 @pytest.mark.usefixtures("host_compiler")

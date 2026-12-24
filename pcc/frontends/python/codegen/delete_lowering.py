@@ -16,6 +16,7 @@ from pcc.frontends.python.codegen.cpy_import_state import (
     retire_live_import_staging,
 )
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, local_bound_flag, mark_local_bound
+from pcc.frontends.python.codegen.module_block_definitions import module_bound_names
 
 
 _I1 = ir.IntType(1)
@@ -91,6 +92,7 @@ class DeleteLoweringMixin:
             return
         entry = getattr(self, "_module_globals", {}).get(name)
         if entry is None:
+            self._unbind_unassigned_global(name)
             return
         gv, _declared_ty = entry
         flag = getattr(self, "_module_global_init_flags", {}).get(name)
@@ -167,6 +169,29 @@ class DeleteLoweringMixin:
                 [module_name_ptr, self._attr_name_ptr(name)],
                 name=self._fresh(f"del.global.{name}"),
             )
+
+    def _unbind_unassigned_global(self, name: str) -> None:
+        """``del name`` of a global without a variable: a definition that the
+        compiler resolves, or a name that no statement of the module binds and
+        only its namespace dictionary can have."""
+        bound: set = set()
+        module_bound_names(self.ast_module.body, bound)
+        if name in bound:
+            return
+        status = self.builder.call(
+            self.runtime["py_module_attr_del"],
+            [self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".pcc.module.del.name"),
+             self._attr_name_ptr(name)],
+            name=self._fresh("del.global.found"),
+        )
+        missing_bb = self.current_function.append_basic_block(name=self._fresh("del.global.missing"))
+        done_bb = self.current_function.append_basic_block(name=self._fresh("del.global.done"))
+        self.builder.cbranch(
+            self.builder.icmp_signed("!=", status, ir.Constant(_I64, 0)), missing_bb, done_bb)
+        self.builder.position_at_end(missing_bb)
+        self._emit_builtin_exception_and_branch(
+            "NameError", "name '" + name + "' is not defined", None, about=name)
+        self.builder.position_at_end(done_bb)
 
     def _emit_delete(self, stmt: Delete) -> None:
         """Lower ``del x, d[k], ...`` one target at a time; a deletion that

@@ -1398,6 +1398,7 @@ def _runtime_signatures_part_32():
     "py_valuebox_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_valuebox_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
     "py_instance_new": (_PYOBJ, [_PYOBJ], False),
+    "py_object_new": (_PYOBJ, [_PYOBJ], False),
     "py_instance_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_instance_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_getattr_default": (_PYOBJ, [_PYOBJ, _CSTR], False),
