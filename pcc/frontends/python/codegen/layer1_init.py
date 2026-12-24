@@ -12,6 +12,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import FuncDef, Module, Type
 from pcc.frontends.python.codegen.class_gen import ClassLowering
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
+from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime
@@ -28,6 +29,7 @@ class Layer1InitMixin:
         self._ast_body = module.body
         # Builtins' names a module binding hides (module_global_shadows_builtin).
         self._module_bound_builtin_names: frozenset = module_bound_builtin_names(module)
+        self._recursion_counted_names = recursion_counted_names(module)
         self._try_err_block = None
         self._cpy_operand_cleanup_block = None
         self._finally_stack = []

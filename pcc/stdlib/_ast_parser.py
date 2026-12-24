@@ -16,6 +16,11 @@ from token import (
     TSTRING_START,
 )
 
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = (
+    "primary", "statement", "parameters", "closed_pattern", "field", "store", "delete",
+)
+
 _KEYWORDS = frozenset((
     "False", "None", "True", "and", "as", "assert", "async", "await", "break",
     "class", "continue", "def", "del", "elif", "else", "except", "finally",
@@ -43,6 +48,7 @@ _BINARY_NODES = {
     ">>": ast.RShift, "+": ast.Add, "-": ast.Sub, "*": ast.Mult,
     "/": ast.Div, "//": ast.FloorDiv, "%": ast.Mod, "@": ast.MatMult,
 }
+_PREFIX_NODES = {"-": ast.USub, "+": ast.UAdd, "~": ast.Invert}
 _AUGMENTED_NODES = {
     "|=": ast.BitOr, "^=": ast.BitXor, "&=": ast.BitAnd, "<<=": ast.LShift,
     ">>=": ast.RShift, "+=": ast.Add, "-=": ast.Sub, "*=": ast.Mult,
@@ -120,8 +126,7 @@ def _decoded(source, filename):
     encoding, row = _declared_encoding(source)
     if has_mark and row:
         line = source.split(b"\n", 2)[row - 1].decode("utf-8", "replace")
-        raise SyntaxError("encoding problem: " + encoding + " with BOM",
-                          (None, row, 0, line, row, len(line)))
+        raise _unread("encoding problem: " + encoding + " with BOM", filename, row, 0, line, len(line))
     try:
         return source.decode(encoding)
     except LookupError as error:
@@ -138,10 +143,17 @@ def _decoded(source, filename):
     last = source.find(b"\n", at)
     line = source[first:last if last >= 0 else len(source)].decode("utf-8", "replace")
     column = len(source[first:at].decode("utf-8")) + 1
-    raise SyntaxError(
+    raise _unread(
         "Non-UTF-8 code starting with '\\x" + format(source[at], "02x") + "' on line " + str(row)
         + ", but no encoding declared; see https://peps.python.org/pep-0263/ for details",
-        (None, row, column, line, row, column))
+        filename, row, column, line, column)
+
+
+def _unread(message, filename, row, column, line, end):
+    """An error of the tokenizer's reader, which gets the file's name later."""
+    error = SyntaxError(message, (None, row, column, line, row, end))
+    error.filename = filename
+    return error
 
 
 def source_text(source, filename="<string>"):
@@ -529,12 +541,17 @@ class Parser:
         return self.block() if self.take_word("else") else []
 
     def if_statement(self):
-        start = self.starts[self.index]
-        self.advance()
-        test = self.named_expression()
-        body = self.block()
-        orelse = [self.if_statement()] if self.at_word("elif") else self.else_block()
-        return self.place(ast.If(test, body, orelse), start)
+        parts = []
+        while not parts or self.at_word("elif"):
+            start = self.starts[self.index]
+            self.advance()
+            test = self.named_expression()
+            parts.append((start, test, self.block()))
+        orelse = self.else_block()
+        while parts:
+            start, test, body = parts.pop()
+            orelse = [self.place(ast.If(test, body, orelse), start)]
+        return orelse[0]
 
     def async_statement(self, start, decorators):
         self.advance()
@@ -1040,16 +1057,32 @@ class Parser:
     def expression(self):
         start = self.starts[self.index]
         if self.at_word("lambda"):
-            self.advance()
-            arguments = self.parameters(":", False)
-            self.expect_op(":")
-            return self.place(ast.Lambda(arguments, self.expression()), start)
+            return self.chained_expression(start, None)
         value = self.disjunction()
         if self.at_word("if"):
-            self.advance()
-            test = self.disjunction()
-            self.expect_word("else")
-            return self.place(ast.IfExp(test, value, self.expression()), start)
+            return self.chained_expression(start, value)
+        return value
+
+    def chained_expression(self, start, value):
+        """Lambdas and conditional expressions, which end with an expression.
+        ``value`` is what stands before the first ``if``, or None."""
+        pending = []
+        while True:
+            if value is None and self.take_word("lambda"):
+                pending.append((start, self.parameters(":", False), None))
+                self.expect_op(":")
+            else:
+                if value is None:
+                    value = self.disjunction()
+                if not self.take_word("if"):
+                    break
+                pending.append((start, self.disjunction(), value))
+                self.expect_word("else")
+                value = None
+            start = self.starts[self.index]
+        while pending:
+            start, first, body = pending.pop()
+            value = self.place(ast.Lambda(first, value) if body is None else ast.IfExp(first, body, value), start)
         return value
 
     def disjunction(self):
@@ -1073,11 +1106,16 @@ class Parser:
         return self.place(ast.BoolOp(ast.And(), values), start)
 
     def inversion(self):
-        if self.at_word("not"):
-            start = self.starts[self.index]
+        if not self.at_word("not"):
+            return self.comparison()
+        starts = []
+        while self.at_word("not"):
+            starts.append(self.starts[self.index])
             self.advance()
-            return self.place(ast.UnaryOp(ast.Not(), self.inversion()), start)
-        return self.comparison()
+        value = self.comparison()
+        while starts:
+            value = self.place(ast.UnaryOp(ast.Not(), value), starts.pop())
+        return value
 
     def comparison_operator(self):
         kind = self.kinds[self.index]
@@ -1134,21 +1172,36 @@ class Parser:
 
     def factor(self):
         start = self.starts[self.index]
-        if self.kinds[self.index] == OP:
-            text = self.texts[self.index]
+        if self.kinds[self.index] == OP and self.texts[self.index] in _PREFIX_NODES:
+            return self.chained_factor(start, None)
+        value = self.awaited()
+        if self.at_op("**"):
+            return self.chained_factor(start, value)
+        return value
+
+    def chained_factor(self, start, value):
+        """Signs and powers, which end with another factor. ``value`` is what
+        stands before the first ``**``, or None."""
+        pending = []
+        while True:
             operator = None
-            if text == "-":
-                operator = ast.USub()
-            elif text == "+":
-                operator = ast.UAdd()
-            elif text == "~":
-                operator = ast.Invert()
+            if value is None and self.kinds[self.index] == OP:
+                operator = _PREFIX_NODES.get(self.texts[self.index])
             if operator is not None:
                 self.advance()
-                return self.place(ast.UnaryOp(operator, self.factor()), start)
-        value = self.awaited()
-        if self.take_op("**"):
-            return self.place(ast.BinOp(value, ast.Pow(), self.factor()), start)
+                pending.append((start, operator, None))
+            else:
+                if value is None:
+                    value = self.awaited()
+                if not self.take_op("**"):
+                    break
+                pending.append((start, None, value))
+                value = None
+            start = self.starts[self.index]
+        while pending:
+            start, operator, left = pending.pop()
+            value = self.place(ast.BinOp(left, ast.Pow(), value) if operator is None
+                               else ast.UnaryOp(operator(), value), start)
         return value
 
     def awaited(self):

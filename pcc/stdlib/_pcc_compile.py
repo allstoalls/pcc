@@ -16,6 +16,12 @@ from _pcc_symbols import (
     UNBOUND_NAME,
 )
 
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = (
+    "expression", "statement", "with_statement", "pattern", "target", "remove", "jump_if", "generate",
+    "check_subscript", "_number", "_constant_key",
+)
+
 UNBOUND = object()
 
 # The operations. The machine has these numbers in its text. It tests the
@@ -1056,14 +1062,22 @@ class _Compiler:
             raise SystemError("unknown statement " + kind.__name__)
 
     def if_statement(self, node):
-        orelse = _Label()
+        """An If with all of its ``elif`` clauses."""
         end = _Label()
-        self.jump_if(node.test, orelse, False)
-        self.conditional(node.body)
-        if node.orelse:
-            self.jump(JUMP, end, node)
-        self.mark(orelse)
+        outer = self.unit.conditions
+        while True:
+            orelse = _Label()
+            self.jump_if(node.test, orelse, False)
+            self.conditional(node.body)
+            if node.orelse:
+                self.jump(JUMP, end, node)
+            self.mark(orelse)
+            if len(node.orelse) != 1 or type(node.orelse[0]) is not ast.If:
+                break
+            node = node.orelse[0]
+            self.unit.conditions += 1
         self.conditional(node.orelse)
+        self.unit.conditions = outer
         self.mark(end)
 
     def for_statement(self, node):
@@ -1585,9 +1599,15 @@ class _Compiler:
             self.expression(node.value)
             self.named(LOAD_ATTR, self.unit.block.mangle(node.attr), node)
         elif kind is ast.BinOp:
-            self.expression(node.left)
-            self.expression(node.right)
-            self.emit(BINARY, _BINARY[type(node.op)], node)
+            nodes = []
+            while type(node) is ast.BinOp:
+                nodes.append(node)
+                node = node.left
+            self.expression(node)
+            while nodes:
+                node = nodes.pop()
+                self.expression(node.right)
+                self.emit(BINARY, _BINARY[type(node.op)], node)
         elif kind is ast.Compare:
             self.comparison(node)
         elif kind is ast.Subscript:
@@ -1607,21 +1627,28 @@ class _Compiler:
         elif kind is ast.Tuple or kind is ast.List or kind is ast.Set:
             self.display(node, kind)
         elif kind is ast.UnaryOp:
-            operand = node.operand
-            if type(node.op) is ast.USub and type(operand) is ast.Constant and (
-                    type(operand.value) in (int, float, complex)):
-                self.constant(-operand.value, node)
+            nodes = []
+            while type(node) is ast.UnaryOp:
+                nodes.append(node)
+                node = node.operand
+            if type(nodes[-1].op) is ast.USub and type(node) is ast.Constant and (
+                    type(node.value) in (int, float, complex)):
+                self.constant(-node.value, nodes.pop())
             else:
-                self.expression(operand)
+                self.expression(node)
+            while nodes:
+                node = nodes.pop()
                 self.emit(UNARY, _UNARY[type(node.op)], node)
         elif kind is ast.IfExp:
-            orelse = _Label()
             end = _Label()
-            self.jump_if(node.test, orelse, False)
-            self.expression(node.body)
-            self.jump(JUMP, end, node)
-            self.mark(orelse)
-            self.expression(node.orelse)
+            while type(node) is ast.IfExp:
+                orelse = _Label()
+                self.jump_if(node.test, orelse, False)
+                self.expression(node.body)
+                self.jump(JUMP, end, node)
+                self.mark(orelse)
+                node = node.orelse
+            self.expression(node)
             self.mark(end)
         elif kind is ast.JoinedStr:
             self.expressions(node.values)

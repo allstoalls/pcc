@@ -17,6 +17,10 @@ from token import (
     NEWLINE, NUMBER, OP, STRING, TSTRING_END, TSTRING_MIDDLE, TSTRING_START,
 )
 
+# The recursion limit is for programs; this parser has its own.
+__pcc_recursion_counts__ = ()
+_DEEPEST = 5000
+
 # A star after the name of a rule keeps its results for the second reading by
 # CPython's parser, which decides whether an ``invalid_`` rule runs again.
 _GRAMMAR = """\
@@ -833,6 +837,7 @@ class _Reader:
         self.fill = first               # the tokens CPython's parser has read
         self.invalid = False
         self.results = {}
+        self.depth = 0                  # the rules that are being read
         self.place = None               # overrides where the tokenizer is
 
     # -- tokens and places -------------------------------------------------------
@@ -931,85 +936,97 @@ class _Reader:
 
     # -- matching ----------------------------------------------------------------
 
-    def rule(self, name):
-        start = self.here()
-        alternatives, keeps = _rules[name]
-        results = self.results.get(name)
-        if results is None:
-            results = {}
-            self.results[name] = results
-        # Keeping the other results as well only saves time: they are the same
-        # as long as the invalid rules are on or off.
-        key = start if keeps or self.invalid else -1 - start
-        known = results.get(key)
-        if known is not None:
-            self.mark = known[1]
-            return known[0]
-        if name in _RECURSIVE:
-            return self.grow(alternatives, results, key, start)
+    def rule(self, name, alternatives):
+        """The value of a rule at the next token, or None. Without a name it is
+        a group of ``alternatives``. This one function does all of it, because
+        an expression in brackets goes through twenty rules."""
+        start = self.mark
+        key = start
+        results = None
+        if name:
+            start = self.here()
+            alternatives, keeps = _rules[name]
+            results = self.results.get(name)
+            if results is None:
+                results = {}
+                self.results[name] = results
+            # Keeping the other results as well only saves time: they are the
+            # same as long as the invalid rules are on or off.
+            key = start if keeps or self.invalid else -1 - start
+            known = results.get(key)
+            if known is not None:
+                self.mark = known[1]
+                return known[0]
+        if self.depth == _DEEPEST:
+            raise MemoryError("Parser stack overflowed - Python source too complex to parse")
+        self.depth += 1
+        invalid = self.invalid
         if name == "expression_without_invalid":
-            invalid = self.invalid
             self.invalid = False
-            value = self.choose(alternatives)
-            self.invalid = invalid
-        else:
-            value = self.choose(alternatives)
-        if name != "name_or_attr":
-            results[key] = (value, self.mark)
-        return value
-
-    def grow(self, alternatives, results, key, start):
-        """A rule that begins with itself: match ever longer pieces."""
-        value = None
+        # A rule that begins with itself matches ever longer pieces.
+        grows = name in _RECURSIVE
+        longest = None
         mark = start
         while True:
-            results[key] = (value, mark)
-            self.mark = start
-            longer = self.choose(alternatives)
-            if longer is None or self.mark <= mark:
-                break
-            value = longer
-            mark = self.mark
-        self.mark = mark
-        return value
-
-    def choose(self, alternatives):
-        start = self.mark
-        for items, action, invalid in alternatives:
-            if invalid and not self.invalid:
-                continue
-            names = {}
-            parts = []
-            cut = False
-            matched = True
-            for item in items:
-                if item[0] == _CUT:
-                    cut = True
+            if grows:
+                results[key] = (longest, mark)
+                self.mark = start
+            value = None
+            for items, action, is_invalid in alternatives:
+                if is_invalid and not self.invalid:
                     continue
-                value = self.match(item)
-                if value is None:
-                    matched = False
+                names = {}
+                parts = []
+                cut = False
+                matched = True
+                for item in items:
+                    operation = item[0]
+                    if operation == _RULE:
+                        part = self.rule(item[1], None)
+                    elif operation == _GROUP:
+                        part = self.rule("", item[1])
+                    elif operation == _CUT:
+                        cut = True
+                        continue
+                    else:
+                        part = self.match(item)
+                    if part is None:
+                        matched = False
+                        break
+                    if operation != _AHEAD and operation != _NOT:
+                        parts.append(part)
+                    if item[2]:
+                        names[item[2]] = part
+                if matched:
+                    if action is not None:
+                        value = self.act(action, names, parts, start)
+                    else:
+                        value = parts[0] if len(parts) == 1 else parts
                     break
-                if item[0] != _AHEAD and item[0] != _NOT:
-                    parts.append(value)
-                if item[2]:
-                    names[item[2]] = value
-            if matched:
-                if action is not None:
-                    return self.act(action, names, parts, start)
-                return parts[0] if len(parts) == 1 else parts
-            self.mark = start
-            if cut:
+                self.mark = start
+                if cut:
+                    break
+            if not grows:
                 break
-        return None
+            if value is None or self.mark <= mark:
+                value = longest
+                self.mark = mark
+                break
+            longest = value
+            mark = self.mark
+        self.invalid = invalid
+        self.depth -= 1
+        if name and not grows and name != "name_or_attr":
+            results[key] = (value, self.mark)
+        return value
 
     def match(self, item):
         """The value of a grammar item at the next token, or None."""
         operation, argument, _, least = item
         if operation == _RULE:
-            return self.rule(argument)
+            return self.rule(argument, None)
         if operation == _GROUP:
-            return self.choose(argument)
+            return self.rule("", argument)
         parser = self.parser
         if operation == _TOKEN:
             index = self.here()
@@ -1281,8 +1298,9 @@ class _Reader:
             return self.rest(found)
 
     def attempt(self):
+        self.depth = 0
         try:
-            value = self.rule(self.parser.start_rule)
+            value = self.rule(self.parser.start_rule, None)
         except (SyntaxError, UnicodeError, ValueError) as error:
             return error
         if value is not None:

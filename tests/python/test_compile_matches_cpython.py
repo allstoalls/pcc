@@ -237,3 +237,71 @@ def test_flags_of_the_calling_source(inherits):
 def test_what_is_missing_is_refused(arguments):
     with pytest.raises(NotImplementedError):
         _ours(*arguments)
+
+
+def _calls(tree):
+    """What each function of a module may call: its own and its class's functions."""
+    owners = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                owners.setdefault(child.name, []).append((child, isinstance(node, ast.ClassDef)))
+    tables = {statement.targets[0].id: statement.value for statement in tree.body
+              if isinstance(statement, ast.Assign) and isinstance(statement.value, (ast.List, ast.Tuple))}
+    calls = {}
+    for name, definitions in owners.items():
+        found = calls[name] = set()
+        for definition, _ in definitions:
+            inside = []
+            waiting = list(ast.iter_child_nodes(definition))
+            while waiting:
+                node = waiting.pop()
+                inside.append(node)
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    waiting += ast.iter_child_nodes(node)
+            bound = {node.arg for node in inside if isinstance(node, ast.arg)}
+            bound |= {node.id for node in inside if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+            for node in list(inside):
+                if isinstance(node, ast.Name) and node.id in tables:
+                    inside += ast.walk(tables[node.id])
+            for node in inside:
+                if isinstance(node, ast.Name):
+                    if node.id not in bound and not all(method for _, method in owners.get(node.id, ())):
+                        found.add(node.id)
+                elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+                    found.add(node.attr)
+        found.intersection_update(owners)
+    return calls
+
+
+@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_annotation_text"])
+def test_every_cycle_of_calls_has_a_function_that_counts(name):
+    """Without one, a deep source would overflow the native stack."""
+    tree = ast.parse((host_evaluator.STDLIB / (name + ".py")).read_text(encoding="utf-8"))
+    counted, = (ast.literal_eval(statement.value) for statement in tree.body
+                if isinstance(statement, ast.Assign) and statement.targets[0].id == "__pcc_recursion_counts__")
+    calls = _calls(tree)
+    assert set(counted) <= set(calls)
+    # A binary operator's right side binds more tightly: six levels at most.
+    left = {function: found - set(counted) - ({"binary"} if name == "_ast_parser" else set())
+            for function, found in calls.items() if function not in counted}
+    while left:
+        done = [function for function, found in left.items() if not found & set(left)]
+        assert done, sorted(left)
+        for function in done:
+            del left[function]
+
+
+@pytest.mark.parametrize("source", [
+    "x" + " + x" * 3000, "-" * 3000 + "x", "not " * 3000 + "x", "x if x else " * 1000 + "x", "2 ** -" * 500 + "x",
+    "(" * 200 + "x" + ")" * 200, "[" * 199 + "x" + "]" * 199, "f(" * 100 + "x" + ")" * 100,
+    "lambda: " * 60 + "x", "if x: x\n" + "elif x: x\n" * 1500 + "else: x",
+], ids=lambda source: source[:9])
+def test_long_sources(source):
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(20000)        # on the host every function counts
+    try:
+        code = _ours(source, "f", "exec")
+    finally:
+        sys.setrecursionlimit(limit)
+    assert _described(code) == _described(compile(source, "f", "exec", 0, True))

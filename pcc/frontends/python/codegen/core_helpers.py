@@ -8,6 +8,7 @@ from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
+from pcc.frontends.python.py_ast import Assign, Name, StrLit, TupleExpr
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I1 = ir.IntType(1)
@@ -17,6 +18,25 @@ _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 # Function frame descriptors; see py_recursion_runtime's PCC_FRAME_DESC_*.
 _FRAME_CODE_PREFIX = ".pcc.frame.code."
+
+
+def recursion_counted_names(module):
+    """The functions that ``__pcc_recursion_counts__`` lists, or None.
+
+    A library module that stands for C code of CPython, such as the parser,
+    must not use up the program's recursion limit with its helper functions.
+    It names one function of every cycle of its calls; only those count.
+    """
+    for statement in module.body:
+        if isinstance(statement, Assign) and isinstance(statement.value, TupleExpr):
+            for target in statement.targets:
+                if isinstance(target, Name) and target.ident == "__pcc_recursion_counts__":
+                    names: set = set()
+                    for element in statement.value.elems:
+                        if isinstance(element, StrLit):
+                            names.add(element.value)
+                    return names
+    return None
 
 
 def _instruction_opname_text(instr) -> str:
@@ -230,7 +250,8 @@ class CoreHelperMixin:
         static descriptor names the code, and its first word is the line the
         body stores before calls (_publish_frame_line). A module body
         (``module_frame``) links its record without counting toward the
-        recursion limit, so its entry cannot fail.
+        recursion limit, so its entry cannot fail; so does a function that
+        the module's ``__pcc_recursion_counts__`` leaves out.
         """
         if (
             self._freestanding_module or self._runtime_port_module
@@ -250,8 +271,8 @@ class CoreHelperMixin:
         record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
         descriptor_global = self._python_frame_descriptor(fn, qualname, module_frame)
         descriptor = builder.bitcast(descriptor_global, _CSTR, name="activation.frame.code")
-        if module_frame:
-            table = self._python_frame_code_table(descriptor_global)
+        if module_frame or not self._counts_toward_recursion(qualname):
+            table = self._python_frame_code_table(descriptor_global) if module_frame else None
             if table is not None:
                 builder.call(
                     self.runtime["py_frame_code_register"],
@@ -287,6 +308,15 @@ class CoreHelperMixin:
                     builder.call(self.runtime["py_frame_pop"], [record])
                 else:
                     builder.call(self.runtime["py_recursion_leave"], [record, entered])
+
+    def _counts_toward_recursion(self, qualname) -> bool:
+        names = self._recursion_counted_names
+        if names is None:
+            return True
+        fd = self.current_func_def
+        if not qualname:
+            qualname = self._hoisted_qualnames.get(fd.name) or fd.name
+        return qualname.rsplit(".", 1)[-1] in names
 
     def _open_python_activation(self, fn) -> None:
         """Let the body of ``fn``, about to be lowered, record its lines in

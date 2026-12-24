@@ -6,6 +6,9 @@ simpler than those of ``ast.unparse``.
 
 import ast
 
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = ("_text", "_constant",)
+
 # How tightly the text around an expression binds.
 _TUPLE = 0
 _TEST = 1

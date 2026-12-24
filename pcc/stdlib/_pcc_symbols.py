@@ -9,6 +9,9 @@ of CPython's ``symtable``.
 import ast
 from _ast_parser import FUTURE_ANNOTATIONS, docstring
 
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = ("expression", "statement", "pattern", "analyze",)
+
 # What a block does with a name.
 GLOBAL = 1
 LOCAL = 2
@@ -168,6 +171,20 @@ class _Builder:
             self.statements(body)
         block.in_condition = outer
 
+    def if_statement(self, node):
+        """An If with all of its ``elif`` clauses."""
+        block = self.block
+        outer = block.in_condition
+        while True:
+            self.expression(node.test)
+            block.in_condition = True
+            self.statements(node.body)
+            if len(node.orelse) != 1 or type(node.orelse[0]) is not ast.If:
+                break
+            node = node.orelse[0]
+        self.statements(node.orelse)
+        block.in_condition = outer
+
     def loop(self, node):
         outer = self.in_loop
         self.in_loop = True
@@ -183,8 +200,7 @@ class _Builder:
             self.expressions(node.targets)
             self.expression(node.value)
         elif kind is ast.If:
-            self.expression(node.test)
-            self.conditional(node.body, node.orelse)
+            self.if_statement(node)
         elif kind is ast.While:
             self.expression(node.test)
             self.loop(node)
@@ -533,8 +549,13 @@ class _Builder:
             self.expressions(node.args)
             self.keywords(node.keywords)
         elif kind is ast.BinOp:
-            self.expression(node.left)
-            self.expression(node.right)
+            operands = []
+            while type(node) is ast.BinOp:
+                operands.append(node.right)
+                node = node.left
+            self.expression(node)
+            while operands:
+                self.expression(operands.pop())
         elif kind is ast.Compare:
             self.expression(node.left)
             self.expressions(node.comparators)
@@ -546,14 +567,18 @@ class _Builder:
         elif kind is ast.BoolOp or kind is ast.JoinedStr or kind is ast.TemplateStr:
             self.expressions(node.values)
         elif kind is ast.UnaryOp:
-            self.expression(node.operand)
+            while type(node) is ast.UnaryOp:
+                node = node.operand
+            self.expression(node)
         elif kind is ast.Dict:
             self.expressions(node.keys)
             self.expressions(node.values)
         elif kind is ast.IfExp:
-            self.expression(node.test)
-            self.expression(node.body)
-            self.expression(node.orelse)
+            while type(node) is ast.IfExp:
+                self.expression(node.test)
+                self.expression(node.body)
+                node = node.orelse
+            self.expression(node)
         elif kind is ast.Starred:
             self.expression(node.value)
         elif kind is ast.FormattedValue or kind is ast.Interpolation:

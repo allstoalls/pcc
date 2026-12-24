@@ -39,6 +39,12 @@ from _pcc_compile import UNBOUND as _UNBOUND
 from _pcc_compile import Code as _Code
 from _pcc_compile import compile_tree as _compile_tree
 
+# The functions that count toward the recursion limit: one in every cycle of calls.
+__pcc_recursion_counts__ = (
+    "function", "_build_class", "_generate", "_generate_async", "_await", "eval_code", "_handle", "resolve",
+    "_evaluate_arguments", "_add_leaves",
+)
+
 _FILENAME = "<string>"
 _NATIVE = sys.implementation.name == "pcc"
 
