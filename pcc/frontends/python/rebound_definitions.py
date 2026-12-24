@@ -24,15 +24,16 @@ and every read of it gets the value it holds::
             pass
         Empty = __pcc_def2__Empty
 
-A name with two class statements, or a class and a ``def``, is ambiguous in
-the same way. Functions alone are not: codegen reads a function name with
-several definitions as a variable. A name imported from a module whose
-members the compiler lowers itself (typing, threading's locks) has no value
-to assign, so its statements stay as they are.
+A name with two class statements, a class and a ``def``, or a class and a
+``del`` is ambiguous in the same way. Functions alone are not: codegen reads
+a function name with several definitions as a variable. A name imported from
+a module whose members the compiler lowers itself (typing, threading's locks)
+has no value to assign, so its statements stay as they are.
 
 A star import binds names that only its module tells: ``star_names`` has them
 (star_import_names). It stays as it is, and codegen assigns its values to the
-module variables that the definitions of the same names became.
+module variables that the definitions of the same names became, and to a name
+that ``if False: name = name`` declares.
 
 Another module can replace a definition too::
 
@@ -41,7 +42,8 @@ Another module can replace a definition too::
 ``replaced_names`` has the names of this module that the program replaces so.
 Its own functions then read the value that the name has when they run. An
 annotated variable that another module assigns loses its annotation, which
-would give it storage for values of that type only.
+would give it storage for values of that type only. A name of a star import
+that another module assigns is declared as above.
 """
 from __future__ import annotations
 
@@ -50,7 +52,9 @@ from dataclasses import replace
 from pcc.frontends.python.codegen.module_block_definitions import map_statement_blocks
 from pcc.frontends.python.pipeline_import_policy import owned_base
 from pcc.frontends.python.private_names import source_name
-from pcc.frontends.python.py_ast import Assign, ClassDef, Delete, DynType, FuncDef, Import, ImportFrom, Name
+from pcc.frontends.python.py_ast import (
+    Assign, BoolLit, BoolType, ClassDef, Delete, DynType, FuncDef, If, Import, ImportFrom, Name,
+)
 
 # The module's namespace gets no class whose name starts so.
 REBOUND_NAME_PREFIX = "__pcc_def"
@@ -75,22 +79,42 @@ def lower_rebound_definitions(module, star_names, replaced_names):
                 len(kinds) > 1 and ("class" in kinds or ("def" in kinds and "import" in kinds))):
             names.add(name)
     body = module.body
+    declared = [name for name in replaced_names if name in star_names and name not in bindings]
     if replaced_names:
         body = _without_annotations(body, replaced_names)
     if names:
         body = _Rebinding(names).statements(body)
+    if declared:
+        body = tuple(body) + (_declaration(body[-1].span, declared),)
     return module if body is module.body else replace(module, body=body)
 
 
-def defined_names(module) -> list:
+def _declaration(span, names):
+    """``if False:`` with an assignment of each name to itself."""
+    assigned = []
+    for name in names:
+        value = Name(span, _DYN, name)
+        assigned.append(Assign(span, (value,), value))
+    return If(span, BoolLit(span, BoolType(name="bool"), False), tuple(assigned))
+
+
+def defined_names(module, star_names) -> list:
     """The names of ``module`` that are no plain variables: an assignment to
     one in another module would not reach the functions of this one."""
+    from pcc.frontends.python.pipeline_exports import module_value_binding_names
+
     bindings = {}
     _collect_bindings(module.body, bindings)
     names = []
     for name in bindings:
-        if "owned" not in bindings[name] and not name.startswith(REBOUND_NAME_PREFIX):
+        kinds = bindings[name]
+        if "owned" not in kinds and set(kinds) != {"del"} and not name.startswith(REBOUND_NAME_PREFIX):
             names.append(name)
+    if star_names:
+        assigned = module_value_binding_names(module.body)
+        for name in sorted(star_names):
+            if name not in bindings and name not in assigned:
+                names.append(name)
     if not _can_hold_raw_pointers(module):
         for stmt in module.body:
             name = _annotated_name(stmt)
@@ -151,6 +175,10 @@ def _collect_bindings(body, bindings):
             bindings.setdefault(stmt.name, []).append("class")
         elif isinstance(stmt, FuncDef):
             bindings.setdefault(stmt.name, []).append("def")
+        elif isinstance(stmt, Delete):
+            for target in stmt.targets:
+                if isinstance(target, Name):
+                    bindings.setdefault(target.ident, []).append("del")
         elif isinstance(stmt, Import):
             for imported, alias in stmt.names:
                 bindings.setdefault(alias or imported.split(".")[0], []).append("import")
