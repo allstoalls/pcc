@@ -86,6 +86,8 @@ class Node:
     arithmetic_plan: object = None  # Nonlowering checked arithmetic, never exception code.
     inference_token: Token | None = None  # Original local 'var', never a native type.
     current_receiver: object = None  # Original grouped this primary; not an argument or RHS.
+    pattern: object = None  # The `pattern` node of an instanceof with a type pattern (JLS 14.30.1).
+    introduced: object = None  # JLS 6.3: pattern variables that this expression or statement introduces.
 
 
 @dataclass
@@ -344,6 +346,8 @@ def _is_grouped_this(node):
 
 
 class SourceParser:
+    on_demand_types = False   # whether `import p.*;` is retained for the lookup
+
     def __init__(self, source, filename, *, class_model=False):
         self.tokens = tokenize(source, filename)
         self.position = 0
@@ -644,7 +648,7 @@ class SourceParser:
             imported = [self.identifier()]
             while self.accept("."):
                 if self.peek().text == "*":
-                    if static:
+                    if static or self.on_demand_types:
                         imported.append(self.take())
                         break
                     self.peek().error("on-demand imports require the next source-project lookup domain", code="java.unsupported.on-demand-imports")
@@ -1415,6 +1419,8 @@ class SourceParser:
             operator = self.take()
             node = Node("binary", operator, operator.text,
                         [node, self.expression(PRECEDENCE[operator.text] + 1)])
+        if self.peek().text == "instanceof":
+            self.peek().error("instanceof requires the managed object domain", code="java.unsupported.object-expressions")
         if minimum <= 1 and self.peek().text == "?":
             operator = self.take()
             yes = self.expression()

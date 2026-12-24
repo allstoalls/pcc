@@ -27,7 +27,7 @@ pytestmark = pytest.mark.pcc_gate(probe=lambda: (
 ))
 
 OWNER_ACCESS = 1114241  # DELETE | SYNCHRONIZE | READ_ATTRIBUTES | LIST_DIRECTORY.
-OWNER_SHARE = 1        # FILE_SHARE_READ only, including throughout each rename.
+OWNER_SHARE = 3        # FILE_SHARE_READ | FILE_SHARE_WRITE, including throughout each rename.
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 
 

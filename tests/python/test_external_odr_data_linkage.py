@@ -168,6 +168,7 @@ done:
 @pytest.mark.integration
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_owned_two_tu_address_identity_and_initializer_relocation(tmp_path, reverse, merged):
     from pcc.backend.relocatable_merge import merge_elf_objects
     objs = [assemble_file(emit_x86_64_linux_asm(_tu(s))) for s in ("a", "b")]

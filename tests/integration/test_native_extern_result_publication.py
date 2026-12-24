@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.python.conftest import native_pcc1_compiler, python_program_compiler
 from tests.python.owned_regression_support import explicit_owned_runtime
 from tests.python.process_timeout import run_process_group_timeout
 

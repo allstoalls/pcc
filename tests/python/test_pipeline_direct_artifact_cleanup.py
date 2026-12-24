@@ -14,6 +14,9 @@ import pytest
 from pcc.frontends.python import pipeline
 from tests.python.test_native_provisioning_guard import container_runtime_model
 
+# These tests replace or observe functions of the compiler itself.
+pytestmark = pytest.mark.usefixtures("host_compiler")
+
 
 def _inventory(root):
     return {

@@ -9,7 +9,7 @@ from pcc.backend import precise_stackmap as wire
 
 
 def test_native_stackmap_structural_scan(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     # Compile the actual module in an isolated ordinary package context.
     (tmp_path / "wiremap.py").write_bytes(Path(wire.__file__).read_bytes())
@@ -61,7 +61,7 @@ main()
     )
     assert expected.returncode == 0, expected.stderr
     output = tmp_path / "probe"
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )

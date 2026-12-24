@@ -155,6 +155,8 @@ class CLexer(object):
     keyword_map['__signed__'] = 'SIGNED'
     keyword_map['__restrict'] = 'RESTRICT'
     keyword_map['__restrict__'] = 'RESTRICT'
+    keyword_map['__complex'] = '_COMPLEX'
+    keyword_map['__complex__'] = '_COMPLEX'
     keyword_map['__int128'] = 'INT128'
     keyword_map['__alignof'] = '_ALIGNOF'
     keyword_map['__alignof__'] = '_ALIGNOF'

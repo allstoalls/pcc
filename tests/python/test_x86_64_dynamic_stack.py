@@ -538,7 +538,9 @@ def _c_source_ir(source):
     "int f(int n){int s=0;for(int i=0;i<2;i++){int a[n];a[0]=21;s+=a[0];}return s;}",
     "int f(int n){int s=0;{int a[n];a[0]=42;s=a[0];}return s;}",
     "int f(int n){int i=0;again:;int a[n];a[0]=42;if(++i<2)goto again;return a[0];}",
-    "int f(int n){int a[n];switch(n){case 1: inside: return 1;}return 42;}",
+    "int f(int n){switch(n){case 1: inside: n++;}int a[n];a[0]=42;if(n<3)goto inside;return a[0];}",
+    "int f(int n){int a[({again:; n;})];a[0]=42;if(n++<2)goto again;return a[0];}",
+    "int f(int n){static void *t[]={&&again};again:;int a[n];a[0]=42;if(n++<2)goto *t[0];return a[0];}",
     "int f(int n,int(*op)(void)){op();int a[n];a[0]=42;return a[0];}",
     "int f(int n,int(*op)(void)){int a[op()+n];a[0]=42;return a[0];}",
 ))
@@ -587,6 +589,17 @@ def test_positive_lifetime_proof_belongs_to_this_instruction_and_module(alter):
 def test_c_direct_function_lifetime_vla_survives_loop_and_later_call():
     text = _c_source_ir("int twice(int x){return x*2;}"
         "int f(int n){int a[n];int i;for(i=0;i<n;i++)a[i]=i+20;return twice(a[1]);}")
+    rows = [line for line in text.splitlines() if " = alloca i32, i64 " in line]
+    assert len(rows) == 1 and "!pcc.alloca.function_lifetime" in rows[0]
+    assert "  ud2" in emit_x86_64_linux_asm(text)
+
+
+@pytest.mark.parametrize("source", (
+    "int f(int n){int a[n];a[0]=42;if(0)\nagain: a[0]++;if(n--==0)return a[0];goto again;}",
+    "int f(int n){int a[n];switch(n){case 1: inside: return 1;}return 42;}",
+))
+def test_a_label_after_the_vla_does_not_allocate_it_again(source):
+    text = _c_source_ir(source)
     rows = [line for line in text.splitlines() if " = alloca i32, i64 " in line]
     assert len(rows) == 1 and "!pcc.alloca.function_lifetime" in rows[0]
     assert "  ud2" in emit_x86_64_linux_asm(text)

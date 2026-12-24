@@ -333,6 +333,7 @@ def test_real_broken_stderr_matches_official_terminal_status(body, exit_code, tm
     (0, False, 0), (0, False, 1), (1 << 9, False, 0),
     (1 << 12, False, 0), ((1 << 12) | (1 << 9), True, 0),
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_owned_writer_preserves_calling_thread_signal_state(mask, pending, disposition, tmp_path, monkeypatch):
     # ABI observer only: initialize/query Linux signal state around the actual
     # compiled Go function. It does not replace writes or implement Go output.

@@ -43,6 +43,8 @@ def test_local_bound_once_before_every_use_is_copied(body):
 
 
 @pytest.mark.parametrize("body", [
+    # A bare annotation declares the name and leaves it unbound.
+    "value: int\nreturn lambda: value",
     # Not bound at every creation.
     "if source:\n    value = 1\nreturn lambda: value",
     "for item in source:\n    value = item\nreturn lambda: value",

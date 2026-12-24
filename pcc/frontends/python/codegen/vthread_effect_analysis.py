@@ -30,6 +30,7 @@ from pcc.frontends.python.py_ast import (
     ValueClassType, While,
 )
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.vthread_loop_lowering import LOOP_MODULE
 from pcc.frontends.python.vthread_scope_lowering import SCOPE_MODULE
 from pcc.frontends.python.vthread_effect_summary_wire import (
     effect_module_exports as _effect_module_exports,
@@ -70,6 +71,7 @@ _VTHREAD_VALUE_EXPORTS = (
     "forward_call",
     "spawn",
     "scope",
+    "event_loop",
     "call",
     "join",
     "cancel",
@@ -2094,8 +2096,9 @@ def _collect_all_method_effect_names(
         # A program that uses vt.scope() must not lose every unrelated
         # ``.result()`` call to Task.result. On a receiver of unknown type
         # that method returns a finished task's result, and the runtime
-        # rejects the call if it would have to wait.
-        if module_name == SCOPE_MODULE or not isinstance(exports, dict):
+        # rejects the call if it would have to wait. The same holds for the
+        # methods of vt.event_loop(), such as run_until_complete().
+        if module_name in (SCOPE_MODULE, LOOP_MODULE) or not isinstance(exports, dict):
             continue
         for class_info in exports.values():
             if not isinstance(class_info, dict):

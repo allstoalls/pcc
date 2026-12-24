@@ -1,0 +1,166 @@
+{
+ "enabled": [
+  {
+   "status": 0,
+   "output": "condition\nafter\n",
+   "errors": ""
+  },
+  {
+   "status": 1,
+   "output": "condition\ndetail\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: 7\n"
+  },
+  {
+   "status": 1,
+   "output": "condition\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError\n"
+  },
+  {
+   "status": 1,
+   "output": "condition\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: null\n"
+  },
+  {
+   "status": 1,
+   "output": "condition\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: java.lang.IllegalStateException: cause\nCaused by: java.lang.IllegalStateException: cause\n"
+  },
+  {
+   "status": 1,
+   "output": "condition\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: c\n"
+  },
+  {
+   "status": 1,
+   "output": "condition\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: 1099511627776\n"
+  },
+  {
+   "status": 0,
+   "output": "2\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "box\nafter\n",
+   "errors": ""
+  },
+  {
+   "status": 1,
+   "output": "2\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: lambda 2\n"
+  },
+  {
+   "status": 1,
+   "output": "1\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: constructor 0\n"
+  },
+  {
+   "status": 1,
+   "output": "",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: initializer\n"
+  },
+  {
+   "status": 0,
+   "output": "ax\n",
+   "errors": ""
+  },
+  {
+   "status": 1,
+   "output": "assigned\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: 3\n"
+  },
+  {
+   "status": 0,
+   "output": "then\nloop\nloop\nelse\nloop\nloop\n1\n",
+   "errors": ""
+  },
+  {
+   "status": 1,
+   "output": "condition\n",
+   "errors": "Exception in thread \"main\" java.lang.AssertionError: true\n"
+  }
+ ],
+ "disabled": [
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "1\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "box\nafter\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "2\n3\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "1\n0\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "1\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "a\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "5\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "1\n",
+   "errors": ""
+  },
+  {
+   "status": 0,
+   "output": "after\n",
+   "errors": ""
+  }
+ ]
+}

@@ -58,9 +58,6 @@ BZ_RUN_OK = 1
 BZ_FLUSH_OK = 2
 BZ_FINISH_OK = 3
 BZ_STREAM_END = 4
-BZ_RUN = 0
-BZ_FLUSH = 1
-BZ_FINISH = 2
 BZ_SEQUENCE_ERROR = -1
 BZ_PARAM_ERROR = -2
 BZ_MEM_ERROR = -3
@@ -68,24 +65,9 @@ BZ_DATA_ERROR = -4
 BZ_DATA_ERROR_MAGIC = -5
 BZ_IO_ERROR = -6
 BZ_UNEXPECTED_EOF = -7
-
-
-def _raise_status(status: int):
-    """The exception CPython's _bz2 raises for an error of libbz2."""
-    if status == BZ_DATA_ERROR or status == BZ_DATA_ERROR_MAGIC:
-        raise OSError("Invalid data stream")
-    if status == BZ_MEM_ERROR:
-        raise MemoryError()
-    if status == BZ_UNEXPECTED_EOF:
-        raise EOFError("Compressed file ended before the logical end-of-stream was detected")
-    if status == BZ_IO_ERROR:
-        raise OSError("Unknown I/O error")
-    if status == BZ_PARAM_ERROR:
-        raise ValueError("Internal error - invalid parameters passed to libbzip2")
-    if status == BZ_SEQUENCE_ERROR:
-        raise RuntimeError("Internal error - Invalid sequence of commands sent to libbzip2")
-    raise OSError("Unrecognized error from libbzip2: " + str(status))
-
+BZ_RUN = 0
+BZ_FLUSH = 1
+BZ_FINISH = 2
 
 
 def _signed_i32(value):
@@ -93,6 +75,27 @@ def _signed_i32(value):
     if narrowed >= 0x80000000:
         return narrowed - 0x100000000
     return narrowed
+
+
+def _raise_library_error(status):
+    """Raise what CPython's ``_bz2`` raises for a libbz2 error code."""
+    if status == BZ_PARAM_ERROR:
+        raise ValueError("Internal error - invalid parameters passed to libbzip2")
+    if status == BZ_MEM_ERROR:
+        raise MemoryError()
+    if status == BZ_DATA_ERROR or status == BZ_DATA_ERROR_MAGIC:
+        raise OSError("Invalid data stream")
+    if status == BZ_IO_ERROR:
+        raise OSError("Unknown I/O error")
+    if status == BZ_UNEXPECTED_EOF:
+        raise EOFError(
+            "Compressed file ended before the logical end-of-stream was detected"
+        )
+    if status == BZ_SEQUENCE_ERROR:
+        raise RuntimeError(
+            "Internal error - Invalid sequence of commands sent to libbzip2"
+        )
+    raise OSError("Unrecognized error from libbzip2: " + str(status))
 
 
 def _open_libbz2() -> int:
@@ -250,7 +253,7 @@ class BZ2Decompressor:
                         )
                     break
                 if status != BZ_OK:
-                    _raise_status(status)
+                    _raise_library_error(status)
                 if max_length >= 0 and produced_total >= max_length:
                     if remaining:
                         self._pending = bytes(
@@ -413,7 +416,7 @@ def compress(data, compresslevel=9):
                 previous_total = total
                 previous_remaining = remaining
                 continue
-            raise OSError("bzip2 compression failed: " + str(status))
+            _raise_library_error(status)
     finally:
         if initialized:
             call_i32_ptr1(end_fn, stream)
@@ -534,7 +537,7 @@ class BZ2Compressor:
                     return b"".join(chunks)
                 expected = BZ_FINISH_OK if finishing else BZ_RUN_OK
                 if status != expected:
-                    raise OSError("bzip2 compression failed: " + str(status))
+                    _raise_library_error(status)
                 if not finishing and remaining == 0 and available > 0:
                     return b"".join(chunks)
                 if produced == 0 and remaining == previous_remaining:

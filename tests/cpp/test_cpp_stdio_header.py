@@ -71,8 +71,8 @@ def test_stdio_inclusion_retains_global_types_and_one_c_linkage_entity(header):
 def test_stdio_nested_acquisition_uses_owned_declarations(tmp_path, owned_only):
     (tmp_path / 'api.h').write_text('#include <stdio.h>\nusing Stream=FILE;\n')
     source = '#include "api.h"\n#include <cstdio>\n' + BODY
-    lowered = preprocess_cpp(source, base_dir=str(tmp_path))
-    parser = CppParser()
+    lowered = preprocess_cpp(source, base_dir=str(tmp_path), target_triple=TARGET)
+    parser = CppParser(target_triple=TARGET)
     parser.parse(lowered)
     assert parser.scope.names['Stream'].dtype == parser.scope.names['FILE'].dtype
     units = (('nested.cpp', lowered),)
@@ -106,12 +106,12 @@ def test_stdio_call_keeps_an_unresolved_owned_runtime_dependency(owned_only):
 ))
 def test_stdio_does_not_invent_position_storage_or_capacity(tail):
     with pytest.raises(CppDiagnostic):
-        CppParser().parse(preprocess_cpp('#include <stdio.h>\n' + tail))
+        CppParser(target_triple=TARGET).parse(preprocess_cpp('#include <stdio.h>\n' + tail, target_triple=TARGET))
 
 
 def test_stdio_unimplemented_capacity_is_not_preprocessor_zero():
     with pytest.raises(RuntimeError, match='failed to evaluate'):
-        preprocess_cpp('#include <stdio.h>\n#if BUFSIZ\nint x;\n#endif\n')
+        preprocess_cpp('#include <stdio.h>\n#if BUFSIZ\nint x;\n#endif\n', target_triple=TARGET)
 
 
 def test_stdio_preserves_explicit_unsupported_varargs_targets():
@@ -130,7 +130,7 @@ def test_stdio_admits_the_apple_arm64_va_list():
     CROSS_UNITS,
 ), ids=('repeated', 'stdio-first', 'cstdio-first', 'cross-object'))
 def test_stdio_originals_have_stable_owned_artifacts(units, owned_only):
-    lowered = tuple((name, preprocess_cpp(source)) for name, source in units)
+    lowered = tuple((name, preprocess_cpp(source, target_triple=TARGET)) for name, source in units)
     artifact = compile_host_cpp(lowered)
     assert artifact == compile_host_cpp(lowered)
     assert len(artifact.objects) == len(units)
@@ -148,7 +148,7 @@ def test_stdio_originals_execute_against_system_header_reference(units, tmp_path
         def forbidden(*args, **kwargs):
             raise AssertionError('owned stdio header build invoked an external process')
         guard.setattr(subprocess, 'Popen', forbidden)
-        lowered = tuple((name, preprocess_cpp(source)) for name, source in units)
+        lowered = tuple((name, preprocess_cpp(source, target_triple=TARGET)) for name, source in units)
         artifact = compile_host_cpp(lowered)
         write_host_executable(artifact, tmp_path / 'owned')
     expected = Execution(42, struct.pack('<i', 42), b'')

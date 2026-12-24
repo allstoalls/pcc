@@ -23,7 +23,7 @@ from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from pcc.frontends.cpp.types import PointerType, mangle_function
 from tests.cpp.owned_execution import (
-    Execution, compile_host_cpp, write_host_executable,
+    TARGET, Execution, compile_host_cpp, write_host_executable,
 )
 from tests.cpp.test_cpp_class_execution import record_execution
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -238,12 +238,12 @@ FULL_HEADER_ORIGINAL = '#include <new>\nint main(){return 42;}\n'
 
 
 def test_full_new_header_keeps_original_declaration_contracts():
-    text = preprocess_cpp(FULL_HEADER_ORIGINAL)
+    text = preprocess_cpp(FULL_HEADER_ORIGINAL, target_triple=TARGET)
     compact = ''.join(text.split())
     assert 'structnothrow_t{explicitnothrow_t()=default;};' in compact
     assert 'conststd::nothrow_t&' in compact
     assert 'constexprT*launder' in compact
-    parser = CppParser()
+    parser = CppParser(target_triple=TARGET)
     parser.parse(text)
     # The original class object declaration was bound, not skipped or defined.
     assert 'externconstnothrow_tnothrow;' in compact
@@ -268,6 +268,8 @@ def test_extern_reserved_declaration_keeps_external_cpp_identity():
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_real_new_header_original_is_valid_for_explicit_external_reference(tmp_path):
     binary = compile_reference_with_new((('real-new-header.cpp', FULL_HEADER_ORIGINAL),),
                                         tmp_path / 'reference', observer=False, force_header=False)
@@ -279,7 +281,7 @@ def test_real_new_header_original_is_valid_for_explicit_external_reference(tmp_p
 def test_compile_and_execute_with_unchanged_owned_new_header(tmp_path):
     source = '#include <new>\nint cpp_test_entry(){return 42;}\n'
     filename = 'owned-new-header.cpp'
-    host = compile_host_cpp(((filename, preprocess_cpp(source)),))
+    host = compile_host_cpp(((filename, preprocess_cpp(source, target_triple=TARGET)),))
     owned = tmp_path / 'owned'
     write_host_executable(host, owned)
     reference = compile_reference_with_new(((filename, source),),
@@ -290,6 +292,8 @@ def test_compile_and_execute_with_unchanged_owned_new_header(tmp_path):
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_preserved_variadic_placement_original_is_ambiguous_in_cpp17(tmp_path):
     # N4659 [over.match.best]/1-2: both fixed arguments have identical
     # conversions; unused ellipsis supplies no better-function tie breaker.

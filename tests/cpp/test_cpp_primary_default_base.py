@@ -208,6 +208,7 @@ def test_identical_source_owned_and_gcc17(tmp_path, monkeypatch, name, source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,base', DELETED_BASES, ids=[c[0] for c in DELETED_BASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_deleted_constructor_sources_gcc17(tmp_path, name, base):
     _host()
     source = base + 'struct D:B{};'
@@ -237,6 +238,7 @@ def test_original_tail_padding_source_remains_truthfully_unsupported(name, sourc
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', ORIGINAL_TAIL_PADDING,
                          ids=[c[0] for c in ORIGINAL_TAIL_PADDING])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_tail_padding_same_bytes_gcc_reference_only(tmp_path, name, source):
     _host()
     units = ((name + '.cpp', source),)
@@ -258,6 +260,7 @@ def test_original_explicit_delete_deletes_the_derived_default_constructor(used):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('used', (False, True))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_explicit_delete_gcc_reference_only(tmp_path, used):
     _host()
     source = EXPLICIT_DELETE_BASE + 'struct D:B{};'

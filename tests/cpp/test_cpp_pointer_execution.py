@@ -208,6 +208,8 @@ def test_cpp_nullptr_negation_owned_execution_follows_contextual_bool(tmp_path, 
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_pointer_mangled_exports_match_explicit_gpp17_assembly(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
 

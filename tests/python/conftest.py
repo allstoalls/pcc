@@ -105,3 +105,31 @@ def python_program_compiler(request):
         assert Path(output).is_file(), f"native compiler {compiler} produced no executable"
 
     return compile_program
+
+
+@pytest.fixture
+def compiler_program_compiler(python_program_compiler, tmp_path, monkeypatch):
+    """Like ``python_program_compiler``, for a program that uses the compiler.
+
+    Only a module of the pcc tree may import the compiler's own modules
+    (PCC-PY-IMPORT-COMPILER-MODULE). Compile the program as one, from a copy
+    of the tree, as every production worker's program is compiled.
+    """
+    import shutil
+
+    tree = tmp_path / "compiler-tree"
+
+    def compile_program(source, output, **options):
+        if not tree.exists():
+            shutil.copytree(
+                Path(__file__).resolve().parents[2] / "pcc", tree / "pcc",
+                ignore=shutil.ignore_patterns("__pycache__", "*.a", "*.o", "build"),
+            )
+        program = tree / "pcc" / Path(source).name
+        assert not program.exists(), f"{program.name} would replace a module of pcc"
+        shutil.copyfile(source, program)
+        with monkeypatch.context() as patch:
+            patch.chdir(tree)
+            python_program_compiler(str(program), str(output), **options)
+
+    return compile_program

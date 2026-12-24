@@ -27,6 +27,51 @@ inspectable, self-hostable, package-aware, runtime-extensible, and honest about
 every fallback boundary. pcc treats performance as a **consequence of proven
 semantics, never a license to weaken Python behavior.**
 
+## Python comes first
+
+pcc is written in Python and exists for Python. Python support, the Python
+runtime and self-hosting take precedence over every other source language, in
+priorities, design choices and shared machine time. (Maintainer, 2026-12-24.)
+
+## The source languages are a closed list
+
+The maintainer fixed this list on 2026-12-24. No language is added to it.
+
+| Language | Must compile from source and run | Frontend |
+| --- | --- | --- |
+| Python | pcc itself, NumPy, PyTorch | yes |
+| C | SQLite, PostgreSQL, nginx, Lua and the other C projects under `projects/` | yes |
+| C++ | TinyXML2, then the C++ of NumPy and PyTorch | yes |
+| Rust | uv | yes |
+| Go | the `math/bits` package of Go | yes |
+| Java | Apache Spark (`projects/spark-4.3.0`) | yes |
+| Scala | Apache Spark (`projects/spark-4.3.0`) | no |
+| TypeScript | the TypeScript runtime sources of pcc-node | parser only |
+| Scheme | Chez Scheme (`projects/ChezScheme-10.4.1`) | parser only |
+| OCaml | OCaml (`projects/ocaml-5.5.2`) | parser only |
+| Prolog | Scryer Prolog (`projects/scryer-prolog-0.10.0`), whose engine is Rust | parser only |
+| Haskell | GHC (`projects/ghc-9.14.2`) | parser only |
+
+- **Purpose.** The other languages exist to raise pcc's own ability. A project's
+  first blocker names the next missing ability. It is added as a general
+  feature, never as a special case for that project.
+- **Measure.** pcc does not have to beat each language's own compiler. As a
+  framework it has to be able to take the language in, which means that the
+  listed project compiles with pcc alone and passes its own tests.
+- **No borrowed compiler.** The original compiler of a language may serve as a
+  reference. It never compiles part of the program. The same holds for the
+  compiled seeds that Chez Scheme and OCaml ship to build themselves.
+- **Shared parts.** A frontend owns the syntax, types and semantics of its
+  language. Type constraints, SSA, effects and ownership, passes, reference
+  execution and the backends are shared wherever the semantics permit it. The
+  [shared layer](design/pcc-ir-optimization.md) records what exists.
+- **TypeScript.** The language frontend belongs in pcc. The Node interfaces stay
+  in pcc-node.
+
+The typed language for device kernels is part of pcc and not a further source
+language. `projects/` holds one release of each project, without Git history
+([pins](../scripts/pinned_releases.py)).
+
 **What separates pcc from a Python accelerator.** Six things. Without them pcc
 is just another speedup tool; with them it is a system rebuilding Python
 *execution ownership*. Do not let any of these decay into decoration:

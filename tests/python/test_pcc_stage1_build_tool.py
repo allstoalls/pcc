@@ -225,6 +225,8 @@ def test_stage1_function_smoke_rejects_every_failure(tmp_path: Path, ab_args) ->
 
 
 @pytest.mark.integration
+# The tool owns its children through POSIX process groups.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_stage1_function_smoke_passes_on_native_pcc1(
     tmp_path: Path, native_pcc1_compiler, pcc_runtime_archive,
 ) -> None:

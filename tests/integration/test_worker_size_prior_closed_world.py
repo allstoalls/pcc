@@ -240,6 +240,7 @@ def require_object_symbols(payload, target, required):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("host_compiler")
 def test_worker_size_prior_modules_strict_target_emission(tmp_path, monkeypatch):
     from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
     from pcc.backend.self_backend_indexed_emit import emit_indexed_module_file

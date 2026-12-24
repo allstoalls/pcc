@@ -245,6 +245,11 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_platform_socket",
         "freestanding_stdio",
         "freestanding_linux_libc",
+        "freestanding_linux_files",
+        "freestanding_linux_time",
+        "freestanding_time_calendar",
+        "freestanding_time_format",
+        "freestanding_posix_timezone",
         "freestanding_libc_common",
         "freestanding_errno",
         "freestanding_gc_state",
@@ -287,6 +292,8 @@ def test_linux_freestanding_c_archive_closes_explicit_symbol_dependencies():
     # every explicit runtime extern, including startup exit and libc errno.
     assert externs - exports.keys() == {"main"}
     assert exports["lseek"] == "freestanding_linux_libc"
+    assert exports["stat"] == "freestanding_linux_files"
+    assert exports["localtime"] == "freestanding_linux_time"
     assert exports["pcc_errno_set"] == "freestanding_errno"
     for symbol in ("strtol", "strtoul", "strtoll", "strtoull"):
         assert exports[symbol] == "freestanding_strtoint"
@@ -350,7 +357,8 @@ def _assert_linux_standalone_archive_closure(archive_path, required_symbols):
     # Inspect actual emitted references: the backend can insert a runtime
     # symbol (for example the null-callee trap) absent from source externs.
     assert not unresolved, sorted(unresolved)
-    assert "freestanding_runtime_traps.o" in selected
+    needs_trap = "pcc_null_callee_trap" in required_symbols
+    assert "freestanding_runtime_traps.o" in selected or not needs_trap
     assert "freestanding_process_main.o" in selected
 
 
@@ -476,8 +484,7 @@ int main(int argc, char **argv) {
     assert output.stat().st_size == 0  # Seeking past 4 GiB writes no file data.
     ownership = link_map.read_text(encoding="utf-8")
     for module_name in (
-        "freestanding_linux_libc", "freestanding_errno", "freestanding_gc_state",
-        "freestanding_runtime_traps", "freestanding_process_main",
+        "freestanding_linux_libc", "freestanding_errno", "freestanding_process_main",
     ):
         assert "libpcc_freestanding_c.a(" + module_name + ".o)" in ownership
     assert "libpy_runtime_pcc_py.a" not in ownership

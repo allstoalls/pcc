@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -153,6 +154,7 @@ def test_external_annotation_is_not_runtime_receiver_proof(
         encoding="utf-8",
     )
     expected = b"7\n42\nparent\nduck\nattribute-error\n" + direct_expected
+    expected = expected.replace(b"\n", os.linesep.encode())
     reference = subprocess.run([sys.executable, str(main)], capture_output=True, timeout=10)
     assert (reference.returncode, reference.stdout, reference.stderr) == (0, expected, b"")
     native = tmp_path / "native"
@@ -181,6 +183,7 @@ def test_external_annotation_keeps_live_override_and_mutation(
         encoding="utf-8",
     )
     expected = b"7\n19\n31\n27\n19\n31\n"
+    expected = expected.replace(b"\n", os.linesep.encode())
     reference = subprocess.run([sys.executable, str(main)], capture_output=True, timeout=10)
     assert (reference.returncode, reference.stdout, reference.stderr) == (0, expected, b"")
     native = tmp_path / "native"
@@ -357,6 +360,7 @@ def test_void_external_annotation_guard_native(tmp_path, threaded_pcc_runtime_ar
     from pcc.frontends.python.pipeline import compile_python_multi
 
     main, user, owner, expected = _void_program(tmp_path, mutation=mutation)
+    expected = expected.replace(b"\n", os.linesep.encode())
     reference = subprocess.run([sys.executable, str(main)], capture_output=True, timeout=10)
     assert (reference.returncode, reference.stdout, reference.stderr) == (0, expected, b"")
     native = tmp_path / "native"

@@ -764,6 +764,16 @@ class AssignmentStatementLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cleanup
 
+    def _release_unboxed_source(self, source, value, expr) -> None:
+        """End an object made only for the scalar that a slot now holds.
+
+        ``x: i64 = i64(y)`` makes an exact int and stores its machine value;
+        no slot owns the object, so its reference is released here.
+        """
+        if (isinstance(source.type, ir.PointerType)
+                and isinstance(value.type, (ir.IntType, ir.FloatType, ir.DoubleType))):
+            self._gc_release_if_owned(source, expr)
+
     def _emit_assign(self, stmt: Assign) -> None:
         from pcc.frontends.python.codegen.local_bound_lowering import mark_bound_target
         if not stmt.has_value:
@@ -901,6 +911,10 @@ class AssignmentStatementLoweringMixin:
         """Whether the assignment being lowered is the only statement of its
         scope that binds ``ident``: only then is a compile-time alias of the
         assigned value sound."""
+        return self._scope_binding_count(ident) <= 1
+
+    def _scope_binding_count(self, ident: str) -> int:
+        """How many statements bind ``ident`` in the scope that owns it."""
         from pcc.frontends.python.pipeline_exports import scope_binding_counts
 
         current = self.current_func_def
@@ -909,9 +923,9 @@ class AssignmentStatementLoweringMixin:
                 counts = self.class_lowering.module_binding_counts()
             else:
                 counts = scope_binding_counts(self.ast_module.body)
-            return counts.get(ident, 0) <= 1
+            return counts.get(ident, 0)
         params = [arg.name for arg in current.args]
-        return scope_binding_counts(current.body, params, False).get(ident, 0) <= 1
+        return scope_binding_counts(current.body, params, False).get(ident, 0)
 
     def _emit_assign_unchecked(self, stmt: Assign) -> None:
         """Lower ``stmt``; a store or unpack that fails is located at its
@@ -1324,6 +1338,7 @@ class AssignmentStatementLoweringMixin:
                     )
             else:
                 value = self._coerce(value, stmt.value.ty, declared_ty, stmt.value)
+                self._release_unboxed_source(stored, value, stmt.value)
             self._note_scalar_box(stored, value)
             if value in self._cpy_values:
                 self._cpy_module_flags[target.ident] = True
@@ -1502,7 +1517,9 @@ class AssignmentStatementLoweringMixin:
         else:
             if not forced_exact_int_target:
                 self._exact_int_env_flags.pop(target.ident, None)
+            source = value
             value = self._coerce(value, stmt.value.ty, declared_ty, stmt.value)
+            self._release_unboxed_source(source, value, stmt.value)
         rhs_local_copy_is_owned = False
         exact_int_name_source_is_borrowed = False
         if exact_int_value is not None and isinstance(stmt.value, Name):

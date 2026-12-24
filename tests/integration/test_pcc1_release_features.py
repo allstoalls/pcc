@@ -7,6 +7,7 @@ import textwrap
 
 import pytest
 
+from scripts.verify_nolibpython import linked_libraries
 from tests.host_pcc_pcc1_parity import ParityContractError, verify_pcc1_receipt
 from tests.python.python_target_canary import PYTHON_TARGET_SOURCE, PYTHON_TARGET_STDOUT
 from tests.python.test_cross_module_int_abi_slots import _APP, _RAW_INT_MODULE
@@ -63,12 +64,9 @@ def compile_and_run(source: Path, compiler: Path) -> str:
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    linkage = subprocess.run(
-        ["otool", "-L", str(output)], capture_output=True, text=True, timeout=15
-    )
-    assert linkage.returncode == 0, linkage.stderr
-    assert "libpython" not in linkage.stdout.lower(), linkage.stdout
-    assert "libllvm" not in linkage.stdout.lower(), linkage.stdout
+    linkage = " ".join(linked_libraries(output.read_bytes())).lower()
+    assert "libpython" not in linkage, linkage
+    assert "libllvm" not in linkage, linkage
     return result.stdout
 
 

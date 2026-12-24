@@ -546,3 +546,35 @@ def test_file_bulk_unbounded_consumes_complete_utf8_at_old_capacity_boundaries()
                 ns["memcpy"] = old_copy
                 assert ns["_file_read_body"](file, -1, 0) == decoded[position:]
                 assert rt.read(state, ns["_FILE_LOGICAL_OFFSET"]) == 19 + len(source)
+
+
+def test_name_that_also_binds_another_object_is_not_a_native_file():
+    # The second ``with`` leaves a Mine in the name that held a file. Lowering
+    # its calls to py_file_* passed that object to the file runtime.
+    program = textwrap.dedent(
+        """
+        class Mine:
+            def seek(self, at, whence=0):
+                return 9
+            def __enter__(self):
+                return self
+            def __exit__(self, *details):
+                return False
+
+        def rebound(path: str):
+            with open(path, "r") as stream:
+                stream.seek(0)
+            with Mine() as stream:
+                return stream.seek(3)
+
+        def reopened(path: str):
+            with open(path, "r") as stream:
+                stream.seek(0)
+            with open(path, "r") as stream:
+                return stream.seek(3)
+        """
+    )
+    ir = _compile_to_ll(program, "native_file_rebound_name_ir", mode="on")
+    rebound, reopened = _function_body(ir, "rebound"), _function_body(ir, "reopened")
+    assert rebound is not None and "@py_file_seek" not in rebound, rebound
+    assert reopened is not None and reopened.count("@py_file_seek") == 2, reopened

@@ -1,0 +1,5 @@
+qq003.hs:5:26: error: [GHC-28914]
+    • Level error:
+      ‘parse’ is used at level -1 but it is bound at level 0
+    • In the quasi-quotation: [parse||]
+

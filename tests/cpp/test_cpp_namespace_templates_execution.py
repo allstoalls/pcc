@@ -30,6 +30,8 @@ def test_namespace_template_originals_match_cpp17(name, units, tmp_path, monkeyp
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,code", INVALID, ids=[row[0] for row in INVALID])
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_invalid_namespace_template_original_is_rejected_by_reference(name, source, code, tmp_path):
     compiler = shutil.which(os.environ.get("PCC_CPP_ORACLE", "clang++"))
     assert compiler, "explicit C++17 negative reference is required"
@@ -80,10 +82,13 @@ def test_namespace_template_exports_match_itanium_reference(tmp_path, monkeypatc
     result = subprocess.run([compiler, "-std=c++17", "-pedantic-errors", "-O0", "-S",
                              str(unit), "-o", str(output)], capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
-    reference = set(re.findall(r"^\s*\.(?:weak|globl)\s+(_Z\w+)", output.read_text(), re.MULTILINE))
-    actual = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
-              if symbol.binding == 1 and symbol.section_index and symbol.name.startswith("_Z")}
+    # An implicit instantiation is weak: every unit that uses it defines it.
+    bindings = {"globl": 1, "weak": 2}
+    reference = {name: bindings[kind] for kind, name in re.findall(
+        r"^\s*\.(weak|globl)\s+(_Z\w+)", output.read_text(), re.MULTILINE)}
+    actual = {symbol.name: symbol.binding for symbol in parse_relocatable(artifact.objects[0]).symbols
+              if symbol.binding in (1, 2) and symbol.section_index and symbol.name.startswith("_Z")}
     assert actual == reference == {
-        "_ZN1A1fIiEET_S1_", "_ZN1A1B3addIlLi2EiEET_S2_T1_",
-        "_ZN1A1V5valueILi10EEEiv", "_Z14cpp_test_entryv",
+        "_ZN1A1fIiEET_S1_": 2, "_ZN1A1B3addIlLi2EiEET_S2_T1_": 2,
+        "_ZN1A1V5valueILi10EEEiv": 2, "_Z14cpp_test_entryv": 1,
     }

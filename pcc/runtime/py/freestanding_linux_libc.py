@@ -168,6 +168,24 @@ def nanosleep_c(duration: c_ptr, remaining: c_ptr) -> i64:
     return result
 
 
+@c_abi_typed_export("poll", "i32", ("ptr", "i64", "i32"))
+def poll_c(descriptors: c_ptr, count: i64, timeout_ms: i64) -> i64:
+    if load_i8(target_platform_machine(), 0) != 97:
+        result: i64 = syscall6(7, descriptors, count, timeout_ms, 0, 0, 0)
+    elif timeout_ms < 0:
+        # arm64 has only ppoll; without a timespec it waits without limit.
+        result = syscall6(73, descriptors, count, null(), null(), 0, 0)
+    else:
+        limit = stack_alloc(16)
+        store_i64(limit, 0, timeout_ms // 1000)
+        store_i64(limit, 8, timeout_ms % 1000 * 1000000)
+        result = syscall6(73, descriptors, count, limit, null(), 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
 @c_abi_typed_export("sysconf", "i64", ("i32",))
 def sysconf_c(name: i64) -> i64:
     if name == 84:  # _SC_NPROCESSORS_ONLN

@@ -287,6 +287,8 @@ def test_core_link_separates_framework_from_capi_and_missing_symbols(tmp_path):
     assert imports["_PyExample"][0] == -1
 
 
+# The stand-in compiler is a shell script.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_census_runs_a_native_compiler_without_other_programs(recorded_build, tmp_path):
     generated = tmp_path / "generated"
     census.copy_generated(recorded_build, generated)

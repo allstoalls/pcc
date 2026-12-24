@@ -72,6 +72,7 @@ def test_explicit_unknown_target_never_becomes_host(monkeypatch, route):
     assert not cg._initial_ir_available
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.xdist_group("target_pipeline_routes")
 @pytest.mark.parametrize("target", [None, "arm64-apple-darwin"])
 @pytest.mark.parametrize("multiple", [False, True])

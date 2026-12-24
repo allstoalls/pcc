@@ -54,7 +54,7 @@ def _compile_static(units, entry_class, entry, descriptor, target, parsed):
     return SourceLowerer(program, target, project.programs).lower((entry, descriptor))
 
 
-def _compile_objects(units, entry_class, entry, descriptor, target, parsed):
+def _compile_objects(units, entry_class, entry, descriptor, target, parsed, assertions):
     """The managed object domain: classes, references, dispatch, exceptions.
 
     None when the entry is absent: the static domain exports a startup main
@@ -66,7 +66,7 @@ def _compile_objects(units, entry_class, entry, descriptor, target, parsed):
     program = project.canonical_classes.get(entry_class or (programs[0].name if programs else ""))
     if program is None or not _find_entry(program, entry, descriptor):
         return None
-    return ObjectLowerer(program, project, target).lower((entry, descriptor))
+    return ObjectLowerer(program, project, target, assertions).lower((entry, descriptor))
 
 
 def _position(error, units):
@@ -79,7 +79,7 @@ def _position(error, units):
     return -1, 0, 0
 
 
-def _compile_units(units, entry_class, entry, descriptor, target):
+def _compile_units(units, entry_class, entry, descriptor, target, assertions):
     """Try the static domain, then the object domain for the static one's gaps.
 
     An invalid program is never retried. The object domain reports a program
@@ -94,7 +94,7 @@ def _compile_units(units, entry_class, entry, descriptor, target):
     if target != MANAGED_TARGET:
         raise gap
     try:
-        compilation = _compile_objects(units, entry_class, entry, descriptor, target, parsed)
+        compilation = _compile_objects(units, entry_class, entry, descriptor, target, parsed, assertions)
     except JavaError as error:
         if "object" in parsed or "static" not in parsed and _position(error, units) > _position(gap, units):
             raise
@@ -105,30 +105,35 @@ def _compile_units(units, entry_class, entry, descriptor, target):
 
 
 def compile_source(source: str, *, filename: str = "<java>", entry: str = "run",
-                   descriptor: str = "()I", target: str = "x86_64-unknown-linux-gnu") -> JavaCompilation:
+                   descriptor: str = "()I", target: str = "x86_64-unknown-linux-gnu",
+                   assertions: bool = False) -> JavaCompilation:
     """Compile one original Java unit, without javac or bytecode.
 
     Its first top-level class owns the entry.
 
     All source methods are checked and emitted, including uncalled methods.
     The selected export is not Java main(String[]) startup. Objects, arrays
-    and exceptions need the shared managed runtime at link time.
+    and exceptions need the shared managed runtime at link time. ASSERTIONS
+    enables every assert statement, as `java -ea` does; the default matches
+    `java`, which evaluates none.
     """
     try:
         _admit_target(target)
-        return _compile_units([(filename, source)], None, entry, descriptor, target)
+        return _compile_units([(filename, source)], None, entry, descriptor, target, assertions)
     except RecursionError as error:
         raise UnsupportedJava("Java source exceeds the bounded parser/analysis nesting limit", code="java.unsupported.nesting-limit") from error
 
 
 def compile_sources(sources: Mapping[str, str], *, entry_class: str, entry: str = "run",
-                    descriptor: str = "()I", target: str = "x86_64-unknown-linux-gnu") -> JavaCompilation:
+                    descriptor: str = "()I", target: str = "x86_64-unknown-linux-gnu",
+                    assertions: bool = False) -> JavaCompilation:
     """Compile a closed source project, retaining every supplied class/method.
 
     Keys are diagnostic source names, never filesystem paths to open. Values
     are original source text. The entry class uses its Java qualified name.
     Imports resolve to supplied classes or to the owned java.* definitions;
     no other dependency is synthesized, downloaded, ignored or read from JARs.
+    ASSERTIONS is as for compile_source.
     Limits: 256 source units, 1 MiB each and 8 MiB aggregate source text.
     """
     try:
@@ -142,6 +147,6 @@ def compile_sources(sources: Mapping[str, str], *, entry_class: str, entry: str 
         if sum(len(text) for text in sources.values()) > 8_388_608:
             raise UnsupportedJava("source project exceeds the 8 MiB aggregate input limit", code="java.unsupported.project-size-limit")
         units = [(name, sources[name]) for name in sorted(sources)]
-        return _compile_units(units, entry_class.replace(".", "/"), entry, descriptor, target)
+        return _compile_units(units, entry_class.replace(".", "/"), entry, descriptor, target, assertions)
     except RecursionError as error:
         raise UnsupportedJava("Java source exceeds the bounded parser/analysis nesting limit", code="java.unsupported.nesting-limit") from error

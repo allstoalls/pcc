@@ -290,6 +290,7 @@ def _compare_address_positive(name, source, tmp_path, monkeypatch, compiler, env
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', GNU_COMPATIBLE_PROGRAMS, ids=[row[0] for row in GNU_COMPATIBLE_PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_address_originals_match_explicit_real_c_reference(name, source, tmp_path, monkeypatch):
     compiler = shutil.which(os.environ.get('PCC_C_ORACLE', 'cc'))
     assert compiler, 'an explicit real C reference compiler is required'
@@ -298,6 +299,7 @@ def test_address_originals_match_explicit_real_c_reference(name, source, tmp_pat
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', EXTENSION_ORIGINALS, ids=[row[0] for row in EXTENSION_ORIGINALS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_pcc_outer_statement_address_original_executes(name, source, tmp_path, monkeypatch, request):
     digest, _, _ = _check_extension_identity(name, source)
     binary, _original = _compile_address_original(name, source, tmp_path, monkeypatch)
@@ -408,6 +410,7 @@ def test_gnu_rejects_frozen_outer_statement_address(name, source, tmp_path, gnu_
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', INNER_ADDRESS_CONTROLS, ids=[row[0] for row in INNER_ADDRESS_CONTROLS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_inner_statement_address_control_matches_same_gnu_driver(name, source, tmp_path, monkeypatch, gnu_address_reference):
     compiler, _version, env = gnu_address_reference
     _compare_address_positive(name, source, tmp_path, monkeypatch, compiler, env=env)

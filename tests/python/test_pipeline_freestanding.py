@@ -95,6 +95,7 @@ def test_directive_lexical_scan_executes_native(tmp_path, pcc_runtime_archive):
 
     helpers = (
         _source_module_scope_lines,
+        pipeline_freestanding._triple_at,
         pipeline_freestanding._source_without_literals_or_comments,
         pipeline_freestanding._contains_directive_name,
         pipeline_freestanding._source_declares_module_directive,

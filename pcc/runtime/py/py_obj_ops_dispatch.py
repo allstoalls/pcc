@@ -6520,6 +6520,17 @@ def _py_obj_getattr_impl(o, name, fallback):
             return py_coroutine_bound_method(o, 1)
         elif strcmp(name, cstr("close")) == 0:
             return py_coroutine_bound_method(o, 2)
+        elif strcmp(name, cstr("__qualname__")) == 0:
+            coro_name = load_ptr(o, 16)
+            return py_str_new(coro_name, strlen(coro_name))
+        elif strcmp(name, cstr("__name__")) == 0:
+            coro_name = _cstr_after_last_dot(load_ptr(o, 16))
+            return py_str_new(coro_name, strlen(coro_name))
+        elif strcmp(name, cstr("cr_running")) == 0:
+            # -3 is the state of a coroutine that runs (py_coroutine.py).
+            result = global_load_ptr("py_False")
+            if load_i32(o, 60) == -3:
+                result = global_load_ptr("py_True")
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result

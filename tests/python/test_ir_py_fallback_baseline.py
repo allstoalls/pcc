@@ -185,15 +185,17 @@ def test_declared_signature_uses_static_fields_without_memoization(
     )
 
     # The Function-owned signature cache was measured and denied.  Preserve
-    # the established current 0..25 layout with no cache slot or setter, while keeping
+    # the established current 0..30 layout with no cache slot or setter, while keeping
     # exact Functions statically narrowed so their established ftype/name
-    # fields use the declared-field read instead of dynamic getattr.  Field 23,
-    # _has_raw_text_records (811125a0f), is a raw-text proof, not a cache.
+    # fields use the declared-field read instead of dynamic getattr.  Field 25,
+    # _direct_first_libpython_callee, is an empty str; the direct call answers
+    # and the frame's line record follow it, _frame_line last.
     assert re.search(
         r"@py_instance_assign_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
         init_body,
     )
-    assert "i32 26" not in init_body
+    assert re.search(r"@py_instance_assign_field\([^\n]*i32 30, ", init_body)
+    assert "i32 31" not in init_body
     assert "_callee_signature_cache" not in ir_py_contextual_text
     assert re.search(
         r"%self\.ftype\.[^\n]*@py_obj_get_declared_field\([^\n]*@\.pyattr\.ftype,",

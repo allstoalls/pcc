@@ -25,22 +25,22 @@ def _vla_tree_has(node, kinds):
 
 def _function_lifetime_vla_declarations(definition):
     # A body-level declaration lasts until return unless control can go
-    # back across it. Walk through switches and GNU statement expressions,
-    # not just the code generator's dispatchable-label inventory.
-    if _vla_tree_has(definition, (c_ast.Label, c_ast.LabelAddress, c_ast.Goto,
-                                 c_ast.ComputedGoto, c_ast.AsmStatement)):
+    # back across it: to a label, or into an earlier call that returns twice.
+    # Labels and calls after (rather than before or in) the declaration are
+    # harmless, since resuming there does not reexecute the allocation. Walk
+    # through switches and GNU statement expressions, not just the code
+    # generator's dispatchable-label inventory.
+    if _vla_tree_has(definition, (c_ast.AsmStatement,)):
         return {}
-    # An arbitrary prior call could be an indirect returns-twice function.
-    # Calls after (rather than before or in) this declaration are harmless:
-    # resumption after the allocation does not reexecute its instruction.
-    if _vla_tree_has(definition.decl, (c_ast.FuncCall,)):
+    reentered = (c_ast.FuncCall, c_ast.Label)
+    if _vla_tree_has(definition.decl, reentered):
         return {}
     for parameter in definition.param_decls or ():
-        if _vla_tree_has(parameter, (c_ast.FuncCall,)):
+        if _vla_tree_has(parameter, reentered):
             return {}
     candidates = {}
     for item in definition.body.block_items or ():
-        if _vla_tree_has(item, (c_ast.FuncCall,)):
+        if _vla_tree_has(item, reentered):
             break
         if isinstance(item, c_ast.Decl) and isinstance(item.type, c_ast.ArrayDecl):
             candidates[id(item)] = item
@@ -864,8 +864,12 @@ class CDeclarationLoweringMixin:
                             const_init = self._build_const_init(node.init, var_ir_type)
                             str(const_init)
                             var_addr.initializer = const_init
-                        except Exception:
-                            var_addr.initializer = ir.Constant(var_ir_type, None)
+                        except Exception as exc:
+                            # A null pointer here would be silently wrong code.
+                            raise ValueError(
+                                "global pointer initializer could not be lowered as "
+                                "a compile-time constant"
+                            ) from exc
                 else:
                     init_val, _ = self.codegen(node.init)
                     init_val = self._decay_array_expr_to_pointer(

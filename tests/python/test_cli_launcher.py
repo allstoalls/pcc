@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import pytest
 
+
+# With a native compiler selected, the launcher would replace this process.
+@pytest.mark.usefixtures("host_compiler")
 def test_public_pcc_launcher_uses_shared_bootstrap_dispatch(monkeypatch):
     import pcc.driver.cli_bootstrap as cli_bootstrap
     import pcc.driver.cli_launcher as launcher

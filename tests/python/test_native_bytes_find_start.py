@@ -86,16 +86,9 @@ main()
     assert growth1 < 32768 and growth2 < 32768, (growth1, growth2)
 
 
-def test_bytes_find_windows_and_index_bounds_match_python(tmp_path, pcc_runtime_archive):
-    source = '''
-import gc
-class Bound:
-    def __init__(self, value):
-        self.value = value
-    def __index__(self):
-        gc.collect()
-        return self.value
-def check(data: bytes):
+# A bytes parameter takes the typed search and refuses a bytearray; an open
+# parameter takes both.
+_WINDOWS = '''def check(data: bytes):
     print(data.find(b"bc", 0, 3), data.find(b"bc", 0, 2))
     print(data.find(b"bc", -4, -1), data.find(b"", 6, 6))
     print(data.find(b"", 7, 100), data.find(b"", 3, 2))
@@ -112,9 +105,23 @@ def check(data: bytes):
             data.find(needle, 0, 6)
         except ValueError:
             print("bad byte")
+'''
+
+
+def test_bytes_find_windows_and_index_bounds_match_python(tmp_path, pcc_runtime_archive):
+    source = '''
+import gc
+class Bound:
+    def __init__(self, value):
+        self.value = value
+    def __index__(self):
+        gc.collect()
+        return self.value
+''' + _WINDOWS + _WINDOWS.replace("check(data: bytes)", "check_any(data)") + '''\
 def main():
     check(b"abcabc")
-    check(bytearray(b"abcabc"))
+    check_any(b"abcabc")
+    check_any(bytearray(b"abcabc"))
 main()
 '''
     output = _compile(tmp_path, source, pcc_runtime_archive)

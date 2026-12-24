@@ -271,6 +271,7 @@ def test_os_error_direct_constructor_uses_authoritative_call_slots(expression, s
 
 PROGRAM = r'''
 import gc
+import sys
 
 EVENTS = []
 
@@ -391,7 +392,8 @@ def subclass_edges():
         raise AssertionError('explicit subclass was remapped from errno')
     except PermissionError as error:
         verify(error, PermissionError, (2, 'msg'), 2, 'msg', 'first', 'second')
-        assert str(error) == "[Errno 2] msg: 'first' -> 'second'"
+        if sys.platform != 'win32':  # The fourth argument is the winerror there.
+            assert str(error) == "[Errno 2] msg: 'first' -> 'second'"
         assert repr(error) == "PermissionError(2, 'msg')"
     try:
         raise ConnectionRefusedError(2, 'msg', 'path')

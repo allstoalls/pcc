@@ -9,7 +9,10 @@ from tests.gpu_hardware.test_metal_dlpack_pcc1 import (
 )
 
 
-pytestmark = pytest.mark.pcc_gate(env="PCC_CURRENT_PCC1")
+pytestmark = [
+    pytest.mark.pcc_gate(probe="metal"),
+    pytest.mark.pcc_gate(env="PCC_CURRENT_PCC1"),
+]
 
 
 def test_pcc1_dlpack_real_metal_device_lifetime_under_gc0_through_gc4(

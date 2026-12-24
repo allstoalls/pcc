@@ -333,6 +333,7 @@ def test_reference_compiler_returns_the_same_value(name, headers, body, tmp_path
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,headers,body', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_programs_run_on_linux_with_pcc_support_units(name, headers, body, tmp_path):
     from tests.cpp.owned_execution import Execution, assert_exact, run_executable, write_host_executable
     binary = tmp_path / 'owned'

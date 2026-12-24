@@ -5,10 +5,14 @@ from pcc.extern import c_abi_export, c_ptr, c_int32, c_int64, c_void, extern
 from pcc.unsafe import (
     open_readonly, read, close, malloc, free, ptr_is_null, null, ptr_add,
     load_i8, load_i32, load_i64, store_i8, global_addr, global_load_ptr,
-    global_store_ptr, define_thread_local_ptr_null, cstr, stack_alloc, load_ptr,
+    global_store_ptr, define_thread_local_ptr_null, define_global_null_ptr_array,
+    cstr, stack_alloc, load_ptr,
 )
 
 __pcc_freestanding__ = True
+
+# The result of C localtime: one LP64 struct tm (56 bytes) shared by all calls.
+define_global_null_ptr_array("pcc_c_localtime_result", 7)
 
 set_errno = extern("pcc_errno_set", (c_int32,), c_void)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
@@ -235,3 +239,8 @@ def finish(timestamp: i64, offset: i64, daylight: i64, text: c_ptr, size: i64, o
         return output
     set_errno(75)
     return null()
+
+
+@c_abi_export("localtime")
+def localtime_c(clock: c_ptr) -> c_ptr:
+    return localtime_r(clock, global_addr("pcc_c_localtime_result"))

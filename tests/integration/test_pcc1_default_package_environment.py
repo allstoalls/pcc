@@ -9,6 +9,8 @@ import subprocess
 
 import pytest
 
+from scripts.verify_nolibpython import linked_libraries
+
 REPO = Path(__file__).resolve().parents[2]
 
 _PCC1_GATE_PATH = Path(
@@ -65,16 +67,9 @@ def _selected_environment(pcc1: Path, env: dict[str, str]) -> dict[str, object]:
 
 
 def _assert_no_libpython(path: Path) -> None:
-    linkage = subprocess.run(
-        ["otool", "-L", str(path)],
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert linkage.returncode == 0, linkage.stderr
-    lowered = linkage.stdout.lower()
-    assert "libpython" not in lowered, linkage.stdout
-    assert "python3" not in lowered, linkage.stdout
+    linkage = " ".join(linked_libraries(path.read_bytes())).lower()
+    assert "libpython" not in linkage, linkage
+    assert "python3" not in linkage, linkage
 
 
 def test_generic_package_default_install_is_immediately_importable(tmp_path):

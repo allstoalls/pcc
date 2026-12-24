@@ -26,6 +26,8 @@ CLI_GUARD = '''import os, sys
 from pathlib import Path
 
 def owned_only(event, args):
+    if event == 'subprocess.Popen' and list(args[1])[:3] == [sys.executable, '-m', 'pcc']:
+        return  # pcc's own compile workers, which install this guard too.
     if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn'):
         raise AssertionError('owned Python CLI attempted an external process: ' + event)
     if event == 'import' and (args[0] == 'llvmlite' or args[0].startswith('llvmlite.')):

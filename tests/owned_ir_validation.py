@@ -72,11 +72,12 @@ def verify_ir_bundle(text, *, target, progress=None):
     return names, definitions
 
 
-_OBJECT_MAGICS = (b"\x7fELF", b"\xcf\xfa\xed\xfe")
+# The last is a COFF header: the x86-64 machine, then a section count.
+_OBJECT_MAGICS = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\x64\x86")
 
 
 def emits_declared_target_object(text):
-    """Emit TEXT for the target triple it declares; True for an ELF or Mach-O object.
+    """Emit TEXT for the target triple it declares; True for a native object.
 
     Standalone code generation declares the host triple, so a module built on
     macOS cannot be emitted for x86_64 Linux. The emission check is the same
@@ -86,4 +87,4 @@ def emits_declared_target_object(text):
 
     declared = re.search(r'^\s*target\s+triple\s*=\s*"([^"]+)"', str(text), re.MULTILINE)
     assert declared is not None, "module declares no target triple"
-    return emit_owned_object(text, declared.group(1))[:4] in _OBJECT_MAGICS
+    return emit_owned_object(text, declared.group(1)).startswith(_OBJECT_MAGICS)

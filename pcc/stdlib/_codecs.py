@@ -65,13 +65,17 @@ def _name_argument(function, position, value, name="encoding"):
 def lookup(encoding, /):
     """Looks up a codec tuple in the Python codec registry and returns a CodecInfo object."""
     _name_argument("lookup", 0, encoding)
+    return _lookup(encoding, "")
+
+
+def _lookup(encoding, suggestion):
     name = _lowered(encoding)
     found = _search_cache.get(name)
     if found is not None:
         return found
     # CPython's first search function imports encodings.<name>; a program has
     # its linked codecs.
-    from _codec_fallback import search
+    from _codec_fallback import missing_codec, search
     found = search(_normalize_encoding(name))
     if found is not None:
         _search_cache[name] = found
@@ -84,7 +88,7 @@ def lookup(encoding, /):
             raise TypeError("codec search functions must return 4-tuples")
         _search_cache[name] = found
         return found
-    raise LookupError("unknown encoding: " + encoding)
+    raise missing_codec(encoding, _normalize_encoding(name), suggestion)
 
 
 def _warn(message, category, level):
@@ -140,7 +144,7 @@ with codecs.register_error that can handle ValueErrors."""
 
 
 def _text_codec(encoding, suggestion):
-    found = lookup(encoding)
+    found = _lookup(encoding, suggestion)
     if not getattr(found, "_is_text_encoding", True):
         raise LookupError(f"'{encoding}' is not a text encoding; use {suggestion} to handle arbitrary codecs")
     return found

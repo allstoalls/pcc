@@ -59,6 +59,7 @@ def reserved_runtime(tmp_path, monkeypatch, request):
 
 @pytest.mark.parametrize("reserved_runtime", ["environment", "file"], indirect=True)
 @pytest.mark.parametrize("route", ["ensure", "build", "cli-build", "make", "make-selection", "compile", *_HELPERS])
+@pytest.mark.usefixtures("host_compiler")
 def test_real_provisioning_routes_reject_before_runtime_output(tmp_path, monkeypatch, reserved_runtime, route):
     runtime = reserved_runtime
     output = tmp_path / "user"

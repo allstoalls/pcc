@@ -510,6 +510,26 @@ def _source_uses_vthread_scope(source: str) -> bool:
     return False
 
 
+def _source_uses_vthread_loop(source: str) -> bool:
+    """Whether ``source`` imports ``pcc.virtual_thread`` and may name
+    ``event_loop`` of it or wait for ``asyncio.run_coroutine_threadsafe``.
+
+    vthread_loop_lowering turns both into calls of the owned
+    ``_pcc_vthread_loop`` module, which must then be in the program.
+    """
+    if "virtual_thread" not in source:
+        return False
+    if "event_loop" not in source and "run_coroutine_threadsafe" not in source:
+        return False
+    for raw_line in source.splitlines():
+        line = raw_line.strip()
+        if (line.startswith("from pcc.virtual_thread import")
+                or line.startswith("import ") and "pcc.virtual_thread" in line
+                or line.startswith("from pcc import")):
+            return True
+    return False
+
+
 _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 
 
@@ -689,6 +709,7 @@ def _iter_source_import_specs_with_scope_state(
     the modules of the other names of typing that it evaluates,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
+    ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
@@ -709,6 +730,8 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_audit")
     if _source_uses_vthread_scope(source):
         out.append("_pcc_vthread_scope")
+    if _source_uses_vthread_loop(source):
+        out.append("_pcc_vthread_loop")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
     for name in sorted(PYTHON_BUILTIN_CLASSES):

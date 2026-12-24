@@ -291,6 +291,7 @@ def reference_error_numbers(command, source, tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",))
 def test_linux_error_numbers_equal_the_actual_cpp17_library_header(tmp_path):
     assert sys.platform.startswith('linux'), 'the Linux C library reference requires a Linux host'
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))

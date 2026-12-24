@@ -193,7 +193,7 @@ OWNED_CONTRACT_ERRORS = (
 @pytest.mark.parametrize('name,source,code', OWNED_CONTRACT_ERRORS, ids=[row[0] for row in OWNED_CONTRACT_ERRORS])
 def test_variadic_member_cursor_contracts(name, source, code):
     with pytest.raises(CppDiagnostic) as caught:
-        CppParser().parse(preprocess_cpp(HEADER+source))
+        CppParser(target_triple=TARGET).parse(preprocess_cpp(HEADER+source, target_triple=TARGET))
     assert caught.value.code == code
 
 

@@ -666,7 +666,8 @@ def test_primary_resource_diagnostic_failure_cannot_replace_original_outcome(
     assert case.events == diagnostic_events[failure] + _expected_resource_cleanup(cleanup_at)
 
 
-@pytest.mark.parametrize("message", ["ordinary", "\n\r\t\x00\x1b\x85\u2028\u2029", "\U0001f600" * 4096, "\U0010ffff" * 4096])
+@pytest.mark.parametrize("message", ["ordinary", "\n\r\t\x00\x1b\x85\u2028\u2029", "\U0001f600" * 4096, "\U0010ffff" * 4096],
+                         ids=["ordinary", "controls", "emoji", "last-code-point"])
 def test_primary_resource_diagnostic_is_one_bounded_escaped_line(tmp_path, monkeypatch, message):
     primary = policy.WorkerMemoryError(message)
     case = _primary_resource_error_case(tmp_path, monkeypatch, primary)

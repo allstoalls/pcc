@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -198,6 +199,14 @@ def _linked_table_bytes(output):
         ph = metadata[0]
         assert image[ph[2]:ph[2] + len(MAGIC)] == MAGIC
         return ph[5]
+    if image.startswith(b"MZ"):
+        # The owned PE link puts the table in .rdata, whose other content does
+        # not depend on the setting.
+        header = struct.unpack_from("<I", image, 0x3C)[0]
+        count = struct.unpack_from("<H", image, header + 6)[0]
+        table = header + 24 + struct.unpack_from("<H", image, header + 20)[0]
+        rows = [struct.unpack_from("<8sI", image, table + 40 * index) for index in range(count)]
+        return next(size for name, size in rows if name.rstrip(b"\0") == b".rdata")
     for section in macho_spec.parse_object(image).sections():
         if (section["segname_str"], section["sectname_str"]) == ("__DATA", "__pcc_stackmaps"):
             return section["size"]

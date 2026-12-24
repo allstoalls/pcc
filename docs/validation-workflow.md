@@ -63,7 +63,7 @@ Freeze source with one `git archive <rev> <paths>` snapshot per source
 identity under test, outside the repository. Archive only what the run reads
 (`pcc tests scripts utils conftest.py run.py pyproject.toml uv.lock
 hatch_build.py .python-version` is about 70 MB). `projects/` alone is about
-634 MB, so symlink it into the snapshot only when a test reads it. Reuse a
+1.1 GB on disk, so symlink it into the snapshot only when a test reads it. Reuse a
 snapshot for every run of that identity, and delete it (by literal absolute
 path) when the comparison is finished, before creating the next one. A
 finished job once left 50 full-repository copies (29 GB, ~157k files).

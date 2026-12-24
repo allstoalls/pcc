@@ -15,6 +15,7 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 from pcc.stdlib import ssl as native_ssl
+from tests.python.test_native_asyncio_taskgroup import model
 
 
 def test_native_tls_requires_peer_and_hostname_checks():
@@ -32,48 +33,149 @@ def test_native_tls_requires_peer_and_hostname_checks():
         context._start_tls(0, "localhost")
 
 
-def test_tls_waiters_share_readiness_and_retry_identical_bytes(monkeypatch):
-    # Model a read that needs to write while a write needs to read.
-    from pcc.stdlib import asyncio as streams
+class _Session:
+    """A TLS session whose steps say what they wait for: 1 to read, 2 to write."""
 
-    loop = streams._Loop()
-    monkeypatch.setattr(streams, "_current_loop", lambda: loop)
-    monkeypatch.setattr(streams, "_fd_set_nonblocking", lambda fd: None)
-    monkeypatch.setattr(streams, "_fd_sockname", lambda fd: None)
-    monkeypatch.setattr(streams, "_fd_peername", lambda fd: None)
-    closed = []
-    monkeypatch.setattr(streams, "_fd_close", closed.append)
-    transport = streams._SocketTransport(41, streams._Socket(41))
-    writes = []
+    def __init__(self, handshake=(0,), reads=(), writes=(), shutdown=(0,)):
+        self.steps = {"handshake": list(handshake), "read": list(reads), "write": list(writes),
+                      "shutdown": list(shutdown)}
+        self.written = []
+        self.closed = False
 
-    class Session:
-        def write(self, data, offset):
-            writes.append((data, offset))
-            if len(writes) < 3:
-                return len(writes), 0
-            return 0, len(data) - offset
+    def _next(self, name):
+        step = self.steps[name].pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
 
-        def close(self):
-            closed.append("session")
+    def handshake(self):
+        return self._next("handshake")
 
-    transport._tls = Session()
-    reading = loop.create_future()
-    transport._tls_read_want = 2
-    transport._tls_wait_read(reading)
-    transport.write(b"first")
-    transport.write(b"second")
-    assert 41 in loop._writers and 41 in loop._readers
-    loop._readers[41]._run()
-    assert 41 in loop._writers and 41 not in loop._readers
-    assert not reading.done()
-    loop._writers[41]._run()
-    assert reading.done()
-    assert 41 not in loop._writers and 41 not in loop._readers
-    assert writes == [(b"first", 0)] * 3 + [(b"second", 0)]
-    assert transport.get_write_buffer_size() == 0
-    transport.abort()
-    transport.abort()
-    assert closed == ["session", 41]
+    def read(self, size):
+        return self._next("read")
+
+    def write(self, data, offset):
+        self.written.append((data, offset))
+        want = self._next("write")
+        return want, 0 if want else len(data) - offset
+
+    def shutdown(self):
+        return self._next("shutdown")
+
+    def close(self):
+        self.closed = True
+
+
+class _Protocol:
+    def __init__(self):
+        self.events = []
+
+    def connection_made(self, transport):
+        self.events.append("made")
+
+    def data_received(self, data):
+        self.events.append(data)
+
+    def eof_received(self):
+        self.events.append("eof")
+
+    def connection_lost(self, exc):
+        self.events.append(("lost", repr(exc)))
+
+
+async def _tls_transport(model, session, **options):
+    from pcc.stdlib.asyncio import sslproto
+
+    class Context:
+        def _start_tls(self, fd, hostname):
+            return session
+
+    here, peer = socket.socketpair()
+    here.setblocking(False)
+    protocol = _Protocol()
+    loop = model.get_running_loop()
+    waiter = loop.create_future()
+    transport = sslproto.TLSTransport(loop, here, protocol, Context(), waiter,
+                                      server_hostname="localhost", **options)
+    # The loop would report the socket ready at once; the test decides.
+    loop._scan = lambda timeout: time.sleep(0.001)
+    return loop, here.fileno(), peer, protocol, waiter, transport
+
+
+def test_tls_waiters_share_readiness_and_retry_identical_bytes(model):
+    # A read that needs to write while a write needs to read.
+    async def main():
+        session = _Session(reads=[(2, b""), (1, b""), (1, b"")], writes=[1, 1, 0, 0])
+        loop, fd, peer, protocol, waiter, transport = await _tls_transport(model, session)
+        await waiter
+        await model.sleep(0)
+        assert protocol.events == ["made"]
+        transport.write(b"first")
+        transport.write(b"second")
+        assert fd in loop._writers and fd in loop._readers
+        assert transport.get_write_buffer_size() == 11
+        loop._readers[fd]._run()
+        assert session.written == [(b"first", 0)] * 2
+        assert fd in loop._writers and fd in loop._readers
+        loop._writers[fd]._run()
+        assert fd not in loop._writers and fd in loop._readers
+        loop._readers[fd]._run()
+        assert session.written == [(b"first", 0)] * 3 + [(b"second", 0)]
+        assert transport.get_write_buffer_size() == 0
+        transport.abort()
+        transport.abort()
+        await model.sleep(0)
+        assert session.closed and fd not in loop._readers and fd not in loop._writers
+        assert protocol.events == ["made", ("lost", "None")]
+        peer.close()
+    model.run(main())
+
+
+def test_tls_handshake_data_and_shutdown(model):
+    async def main():
+        # Data that the session already holds needs no readiness of the socket.
+        session = _Session(handshake=[1, 2, 0], reads=[(0, b"one"), (0, b"two"), (0, b"")], shutdown=[1, 0])
+        loop, fd, peer, protocol, waiter, transport = await _tls_transport(model, session)
+        await model.sleep(0)
+        assert fd in loop._readers and fd not in loop._writers and not waiter.done()
+        loop._readers[fd]._run()
+        assert fd not in loop._readers and fd in loop._writers
+        loop._writers[fd]._run()
+        await waiter
+        for _ in range(4):
+            await model.sleep(0)
+        # The end of the stream closes; the shutdown waits for the peer.
+        assert protocol.events == ["made", b"one", b"two", "eof"]
+        assert transport.is_closing() and not session.closed
+        loop._readers[fd]._run()
+        await model.sleep(0)
+        assert protocol.events[-1] == ("lost", "None") and session.closed
+        peer.close()
+    model.run(main())
+
+
+@pytest.mark.parametrize("ending", ["error", "timeout", "shutdown"])
+def test_tls_failures_reach_the_waiter_and_the_protocol(model, ending):
+    async def main():
+        steps = {"error": {"handshake": [native_ssl.SSLError("refused")]}, "timeout": {"handshake": [1]},
+                 "shutdown": {"reads": [(1, b"")], "shutdown": [1]}}[ending]
+        session = _Session(**steps)
+        loop, fd, peer, protocol, waiter, transport = await _tls_transport(
+            model, session, ssl_handshake_timeout=0.02, ssl_shutdown_timeout=0.02)
+        if ending == "shutdown":
+            await waiter
+            transport.close()
+            await model.sleep(0.05)
+            assert protocol.events == ["made", ("lost", "TimeoutError('SSL shutdown timed out')")]
+        else:
+            with pytest.raises(native_ssl.SSLError if ending == "error" else ConnectionAbortedError):
+                await waiter
+            await model.sleep(0)
+            # The protocol was never connected.
+            assert protocol.events == []
+        assert session.closed and fd not in loop._readers and fd not in loop._writers
+        peer.close()
+    model.run(main())
 
 
 CLIENT = '''

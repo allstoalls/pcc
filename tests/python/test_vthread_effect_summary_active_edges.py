@@ -255,7 +255,7 @@ def test_partial_pair_move_propagates_error_without_publishing_metadata(
 
 @pytest.mark.integration
 def test_active_edges_native_program_matches_preimage_and_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     """Real merger execution, not forced-GC, Stage2/3 or performance evidence."""
     cases = [
@@ -310,7 +310,7 @@ def test_active_edges_native_program_matches_preimage_and_cpython(
     assert reference.stdout == "1 9 8\n1 5 4\n1 5 4\n1 5 4\nTrue\nTrue False True\n"
     expected_wires = [(tmp_path / f"reference_{index}.wire").read_bytes()
                       for index in range(len(cases))]
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )

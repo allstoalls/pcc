@@ -292,7 +292,7 @@ def test_real_summary_and_full_consumers_keep_field_based_parking(monkeypatch):
 
 
 @pytest.mark.integration
-def test_native_owned_fields_match_frozen_context_and_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+def test_native_owned_fields_match_frozen_context_and_cpython(tmp_path, pcc_runtime_archive, compiler_program_compiler):
     """Exercise field-hint fallback, not a pre-inferred ClassType shortcut."""
     program = (
         "import sys\n"
@@ -353,7 +353,7 @@ def test_native_owned_fields_match_frozen_context_and_cpython(tmp_path, pcc_runt
     assert reference.stderr == ""
     assert reference.stdout == "5\ntop\n" + "|".join(sorted(EXPECTED_METHODS)) + "\n"
     expected_wire = wire.read_bytes()
-    python_program_compiler(str(source), str(executable), backend="self",
+    compiler_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
     for collector in ("0",):
         wire = tmp_path / f"native_gc{collector}.wire"

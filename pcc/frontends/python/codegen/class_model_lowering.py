@@ -332,11 +332,14 @@ class ClassModelLoweringMixin:
             self._class_type_export_cache[cache_key] = None
             return None
         for base_name in info.get("base_names", ()):
-            for base_module, base_info in self._native_class_export_candidates(
-                native_table,
-                base_name,
-                "",
-            ):
+            # A bare name is a name of the class's own module; the same name
+            # in another module may well derive from this class.
+            own_base = resolve_class_base_export(native_table, owning_module, base_name)
+            if own_base is not None:
+                base_candidates = (own_base,)
+            else:
+                base_candidates = self._native_class_export_candidates(native_table, base_name, "")
+            for base_module, base_info in base_candidates:
                 base_owner = base_info.get("owning_module", base_module)
                 base_class_name = base_info.get("class_name", base_name)
                 base_ty = ClassType(
@@ -748,11 +751,17 @@ class ClassModelLoweringMixin:
                             return info
                         if c_info.get("runtime_layout", False):
                             return None
+                        base_owner = c_info.get("owning_module", mod_name)
                         for base_name in c_info.get("base_names", ()):
                             if base_name != "object":
                                 if queue is None:
                                     queue = []
                                     visited = {cname}
+                                # A bare base is a name of the class's own
+                                # module, not of whichever exports it first.
+                                if ("." not in base_name and base_owner != (self.ast_module.name or "")
+                                        and resolve_class_base_export(native_table, base_owner, base_name)):
+                                    base_name = base_owner + "." + base_name
                                 queue.append(base_name)
             if not queue:
                 return None

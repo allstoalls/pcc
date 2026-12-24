@@ -988,6 +988,8 @@ def test_postgres_make_goal_dependency_collects_libpq_sources():
     assert "port/path.c" not in names
 
 
+# The build runs configure and make.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_postgres_make_goal_cpp_args_ignore_recursive_support_library_flags():
     cpp_args = _postgres_cpp_args()
 

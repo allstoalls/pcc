@@ -34,6 +34,8 @@ UNSUPPORTED = ('struct S{int f()volatile;};', 'struct S{int f()volatile&;};', 's
 ORIGINAL_MEMBER_DECLARATION = 'struct S{int method();};'
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_method_exports_match_independent_cpp17_reference(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
     source = ('struct S{int f(S*);int f(const S*)const;};'

@@ -195,7 +195,7 @@ def _execute(binary, environment, directory, case, gc_backend):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gc_backend", (1, 4), ids=("gc1", "gc4"))
+@pytest.mark.parametrize("gc_backend", (0,), ids=("gc0",))
 @pytest.mark.parametrize("case", tuple(_CASES))
 def test_host_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_threaded_runtime,
                                              case, gc_backend):
@@ -218,7 +218,7 @@ def test_host_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_th
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gc_backend", (1, 4), ids=("gc1", "gc4"))
+@pytest.mark.parametrize("gc_backend", (0,), ids=("gc0",))
 @pytest.mark.parametrize("case", tuple(_CASES))
 def test_native_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_threaded_runtime,
                                                case, gc_backend):

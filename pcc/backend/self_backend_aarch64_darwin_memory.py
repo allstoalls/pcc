@@ -291,10 +291,14 @@ def adjacent_gep_memory_address(
 def _page_access_symbol(
     kernel: IndexedFunctionKernel,
     pointer_ref: int,
+    access_bytes: int,
     module_symbols: PreparedModuleSymbols,
 ) -> str:
     """Assembler symbol of a global a scalar access may address with
     ``adrp`` + PAGEOFF, or "".
+
+    The scaled offset field needs the global on at least ``access_bytes``;
+    a packed record or byte array may sit on fewer.
 
     The global must resolve in this linkage unit (defined here or an
     ``external dso_local`` declaration) and not be thread-local; anything
@@ -312,6 +316,9 @@ def _page_access_symbol(
     if name in module_symbols.thread_local_symbols:
         return ""
     if name not in module_symbols.defined_symbols and name not in module_symbols.local_external_symbols:
+        return ""
+    low_alignments = module_symbols.low_alignments
+    if low_alignments is not None and low_alignments.get(name, 8) < access_bytes:
         return ""
     return asm_symbol(name, module_symbols)
 
@@ -659,7 +666,9 @@ def emit_memory_instruction_by_id(
                 page_symbol = ""
                 if (memory_index_ref < 0 and memory_offset == 0
                         and value_type_header.first in (TYPE_KIND_INT, TYPE_KIND_PTR)):
-                    page_symbol = _page_access_symbol(indexed_kernel, pointer_ref, module_symbols)
+                    page_symbol = _page_access_symbol(
+                        indexed_kernel, pointer_ref, _scalar_access_bytes(value_type_header), module_symbols,
+                    )
                 if page_symbol:
                     lines.append(emitted_page_line("x9", page_symbol))
                 elif base_register >= 0:
@@ -818,7 +827,9 @@ def emit_memory_instruction_by_id(
         if (address_register is None and indexed_kernel is not None and isinstance(data, int)
                 and ordering not in ("acquire", "seq_cst")
                 and (value_type.is_int or value_type.is_ptr)):
-            page_symbol = _page_access_symbol(indexed_kernel, record.third, module_symbols)
+            page_symbol = _page_access_symbol(
+                indexed_kernel, record.third, 8 if value_type.is_ptr else value_type.width // 8, module_symbols,
+            )
         if page_symbol:
             address_register = "x9"
             lines.append(emitted_page_line("x9", page_symbol))
@@ -1203,7 +1214,9 @@ def emit_memory_instruction_by_id(
                     page_symbol = ""
                     if (memory_index_ref < 0 and memory_offset == 0 and base_register < 0
                             and value_type_header.first in (TYPE_KIND_INT, TYPE_KIND_PTR)):
-                        page_symbol = _page_access_symbol(indexed_kernel, pointer_ref, module_symbols)
+                        page_symbol = _page_access_symbol(
+                            indexed_kernel, pointer_ref, _scalar_access_bytes(value_type_header), module_symbols,
+                        )
                     if page_symbol:
                         lines.append(emitted_page_line("x9", page_symbol))
                     elif base_register >= 0:

@@ -61,6 +61,11 @@ def _read_case_tags(case_path: Path) -> list[str]:
     return [tag for tag in tags_path.read_text(encoding="latin-1").split() if tag]
 
 
+# main reaches its closing brace. C89 leaves the exit status undefined, and GCC
+# then returns the last printf's result; C99 makes it 0, as the suite expects.
+C89_MAIN_WITHOUT_RETURN = frozenset(("00206.c", "00212.c"))
+
+
 def case_config(case_path: Path) -> CTestsuiteCaseConfig:
     tags = set(_read_case_tags(case_path))
     native_cflags: list[str] = []
@@ -73,7 +78,7 @@ def case_config(case_path: Path) -> CTestsuiteCaseConfig:
         native_cflags.append("-std=c99")
         cpp_args.append("-std=c99")
     elif "c89" in tags:
-        native_cflags.append("-std=c89")
+        native_cflags.append("-std=c99" if case_path.name in C89_MAIN_WITHOUT_RETURN else "-std=c89")
         cpp_args.append("-std=c89")
 
     return CTestsuiteCaseConfig(

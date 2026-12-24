@@ -52,6 +52,8 @@ def test_real_template_overload_set_selects_pointer_specialization():
 
 
 @pytest.mark.integration
+# The compared symbol names are those of the Itanium C++ ABI.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_same_source_gcc_object_and_executable_return_42(tmp_path):
     import subprocess
     path=tmp_path/'source.cpp';path.write_text(SOURCE,encoding='utf-8')
@@ -69,6 +71,8 @@ def test_same_source_gcc_object_and_executable_return_42(tmp_path):
 ORIGINAL_SOURCE = 'extern "C" int printf(const char*, ...);\n\nstruct Maker {int f(int){return 11;}\ntemplate<class T> int f(T){return 22;}\ntemplate<class T> int f(T*){return 33;}\n};\nint main(){Maker m;int i=0;int a=m.f(2);int b=m.f<>(2);int c=m.f(&i);int d=m.f(2L);printf("%d %d %d %d\\n",a,b,c,d);}\n\n'
 
 @pytest.mark.integration
+# The compared symbol names are those of the Itanium C++ ABI.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_original_bytes_object_inspection(tmp_path):
     # The original program keeps its main and variadic printf. Compare actual
     # relocations without replacing its runtime or claiming it was executed.
@@ -86,7 +90,8 @@ def test_original_bytes_object_inspection(tmp_path):
                        '--target', 'x86_64-unknown-linux-gnu', '--cpp-arg=-std=c++17',
                        '-O0', str(path), '--emit-obj', str(obj)]
         else:
-            command = [compiler, '-std=c++17', '-pedantic-errors', '-O0', '-c', str(path), '-o', str(obj)]
+            command = [compiler, '--target=x86_64-unknown-linux-gnu', '-std=c++17', '-pedantic-errors',
+                       '-O0', '-c', str(path), '-o', str(obj)]
         result = subprocess.run(command, capture_output=True, timeout=30)
         assert result.returncode == 0, result.stderr
         metadata = subprocess.run([readelf, '-rW', str(obj)], capture_output=True, check=True)

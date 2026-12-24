@@ -7,7 +7,7 @@ then writes no complete report.
 """
 import ast,hashlib
 from pathlib import Path
-OWNERS=('pcc/runtime/py/py_obj.py','pcc/runtime/py/py_class.py','pcc/runtime/py/py_tuple.py','pcc/runtime/py/py_str.py','pcc/runtime/py/freestanding_c_linux_start.py','pcc/runtime/py/freestanding_allocator.py')
+OWNERS=('pcc/runtime/py/py_obj.py','pcc/runtime/py/py_class_create.py','pcc/runtime/py/py_tuple.py','pcc/runtime/py/py_str.py','pcc/runtime/py/freestanding_c_linux_start.py','pcc/runtime/py/freestanding_allocator.py')
 def blob(raw:bytes)->str:return hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
 def exact(s,a,b,n=1):
     if s.count(a)!=n:raise ValueError(f'anchor {a!r} expected {n}, got {s.count(a)}')
@@ -78,7 +78,7 @@ def overlay_source(relative, raw):
     if relative not in OWNERS:raise ValueError('not an allocation diagnostic source: '+relative)
     s=raw.decode('utf8')
     if relative.endswith('py_obj.py'):v=edit_obj(s)
-    elif relative.endswith('py_class.py'):v=edit_class(s)
+    elif relative.endswith('py_class_create.py'):v=edit_class(s)
     elif relative.endswith('py_tuple.py'):v=edit_tuple(s)
     elif relative.endswith('py_str.py'):v=edit_string(s)
     else:v=s # Allocator and _start use exact IR diagnostic overlays.

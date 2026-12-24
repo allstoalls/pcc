@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.corpus_manifest import runtime_cases_except
-from tests.gcc_torture_cases import run_native_and_pcc
+from tests.gcc_torture_cases import gcc_torture_program, run_native_and_pcc
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 GCC_TORTURE_DIR = REPO_ROOT / "projects" / "gcc-torture-execute"
@@ -42,11 +42,16 @@ GCC_TORTURE_RUNTIME_TIMEOUT_CASES = GCC_TORTURE_MANIFEST.get("runtime_timeout", 
 pytestmark = pytest.mark.integration
 
 
+def _program_name(relative_path: str) -> str:
+    """Cases of one program share a worker, which builds the program once."""
+    return gcc_torture_program(_case_path(relative_path))[0].relative_to(GCC_TORTURE_DIR).as_posix()
+
+
 def _case_params(cases):
     return [
         pytest.param(
             relative_path,
-            marks=pytest.mark.xdist_group(name=f"gcc_torture:{relative_path}"),
+            marks=pytest.mark.xdist_group(name=f"gcc_torture:{_program_name(relative_path)}"),
         )
         for relative_path in cases
     ]

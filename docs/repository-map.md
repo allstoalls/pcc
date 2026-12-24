@@ -58,6 +58,10 @@ missing from this page, or when an entry here no longer exists.
   - `pcc/frontends/java/`: Java source frontend and the frozen bytecode
     experiment.
   - `pcc/frontends/go/`: typed Go frontend.
+  - `pcc/frontends/typescript/`, `pcc/frontends/scheme/`,
+    `pcc/frontends/ocaml/`, `pcc/frontends/prolog/`, `pcc/frontends/haskell/`:
+    scanners and parsers only. They share the tree of
+    `pcc/frontends/source_tree.py`.
 - `pcc/ir/`: shared PCC IR construction, optimization and capture.
 - `pcc/backend/`: the self backend: instruction selection, assemblers, object
   writers, linkers and archivers.
@@ -93,6 +97,9 @@ missing from this page, or when an entry here no longer exists.
   fixtures in its `conftest.py`.
 - `tests/c/`, `tests/cpp/`, `tests/rust/`, `tests/java/`, `tests/go/`: language
   frontend suites; many compile `projects/` sources.
+- `tests/typescript/`, `tests/scheme/`, `tests/ocaml/`, `tests/prolog/`,
+  `tests/haskell/`: parser suites, each with the first blockers of its target
+  project, which `scripts/source_frontier.py` records.
 - `tests/integration/`: end-to-end builds of real programs and packages from
   `projects/` (SQLite, PostgreSQL, nginx, PCRE, readline, zstd, NumPy) and
   installed-pcc1 scenarios.
@@ -156,6 +163,12 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
   suite in `tests/rust/`.
 - `projects/openjdk-jdk8u512-ga`, `projects/commons-numbers-1.2`,
   `projects/zxing-3.5.4`: Java source frontend suite in `tests/java/`.
+- `projects/spark-4.3.0`: Apache Spark, read by
+  `tests/java/test_source_spark_project.py`.
+- `projects/ChezScheme-10.4.1`, `projects/ocaml-5.5.2`,
+  `projects/scryer-prolog-0.10.0`, `projects/ghc-9.14.2`: targets of the
+  languages that pcc parses but does not compile. `scripts/pinned_releases.py` and
+  `tests/test_pinned_releases.py` keep these four and Spark unchanged.
 - `projects/go-enry-2.9.6`: `tests/go/test_go_enry_tokenizer_project.py`.
 - `projects/datasketches-cpp-5.2.0`, `projects/datasketches-go-0.3.0`,
   `projects/datasketches-java-9.1.0`, `projects/datasketches-python-5.2.0`,

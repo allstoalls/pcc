@@ -874,11 +874,13 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
         undefined_names = tuple(undefined)
         native._validate_source_undefined_names(undefined_names, seen)
         seen = seen_zerofill = None
-        # Keep full table allowances for row dictionaries, sort scratch and
-        # the reusable index. The weak-name set is bounded by its own input.
-        # The subset check can build another set from undefined_names before
-        # any row or index exists, covered by one of those table allowances.
-        ledger.keep(metadata_bytes + 3 * symbol_table + budget._set_bytes(len(weak_undefined)))
+        # One full table allowance covers the row dictionaries and their sort
+        # scratch, the other the reusable index. Each allowance is several
+        # times what its phase allocates. The weak-name set is bounded by its
+        # own input. The subset check can build another set from
+        # undefined_names before any row or index exists, covered by one of
+        # those table allowances.
+        ledger.keep(metadata_bytes + 2 * symbol_table + budget._set_bytes(len(weak_undefined)))
         weak_names = set(weak_undefined)
         if not weak_names.issubset(undefined_names):
             raise native.NativeObjectError("weak references must name undefined symbols")

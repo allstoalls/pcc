@@ -59,6 +59,8 @@ def test_original_placement_conditional_matches_real_new_reference(name, units, 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_invalid_conditional_original_fails_cpp17_reference(name, source, code, tmp_path):
     result, original = reference_syntax_with_receipt(tmp_path, name, source)
     assert result.returncode == 1, result.stderr

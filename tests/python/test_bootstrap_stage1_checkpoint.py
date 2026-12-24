@@ -596,7 +596,7 @@ def test_selected_host_probe_hashes_real_interpreter_libraries_and_validates_elf
 def test_actual_selected_host_import_roots_have_a_bounded_complete_inventory():
     roots = list(dict.fromkeys(str(Path(path or ".").resolve()) for path in sys.path))
     records = checkpoint._dependency_inventory(roots, bootstrap.ROOT)
-    assert any(record.get("path", "").endswith("json/__init__.py") for record in records)
+    assert any(Path(record.get("path", "")).as_posix().endswith("json/__init__.py") for record in records)
     assert all(record.get("sha256") or record["kind"] == "absent" for record in records)
 
 
@@ -952,6 +952,8 @@ def test_declared_protocol_model_runs_existing_ledger_assertions(
     function(**{name: available[name] for name in names})
 
 
+# A checkpoint is durable through a POSIX directory fsync.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_checked_bytecode_real_host_is_private_and_authenticated(tmp_path):
     root = tmp_path / "source"
     (root / "pcc").mkdir(parents=True)

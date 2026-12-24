@@ -1,3 +1,5 @@
+import pytest
+
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.ssa import LatticeKind, SSABuilder, SSASCCPAnalyzer
 
@@ -79,3 +81,21 @@ def test_ssa_sccp_tracks_constant_expression_chain():
 
     assert constants["$t.0"] == 7
     assert constants["$t.1"] == 14
+
+
+@pytest.mark.parametrize("target,char_below_zero,long_wraps", (
+    ("x86_64-unknown-linux-gnu", 1, 0),
+    ("aarch64-unknown-linux-gnu", 0, 0),
+    ("arm64-apple-darwin", 1, 0),
+    ("x86_64-pc-windows-msvc", 1, 1),
+))
+def test_char_and_long_follow_the_target(target, char_below_zero, long_wraps):
+    def constants(source):
+        function = SSABuilder(target).build_function(_get_parser().parse(source).ext[0])
+        return SSASCCPAnalyzer().analyze(function, target).constant_value_names().values()
+
+    # -1 converts to 255 where plain char is unsigned.
+    assert (255 in constants("int f(void) { char c = (char)-1; return c < 0; }")) is not bool(char_below_zero)
+    # 1 << 32 leaves the value 0 in a 32-bit long.
+    wide = constants("int f(void) { long value = (long)4294967296LL; return value == 0; }")
+    assert (4294967296 in wide) is not bool(long_wraps)

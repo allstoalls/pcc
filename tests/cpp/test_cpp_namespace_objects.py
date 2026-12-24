@@ -198,6 +198,7 @@ def test_namespace_objects_use_the_real_public_preprocess_and_pass_pipeline():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_namespace_object_artifact_executes_without_external_build_tools(tmp_path, monkeypatch):
     from pcc.backend.owned_object_emit import emit_owned_object
     from tests.cpp.owned_execution import TARGET

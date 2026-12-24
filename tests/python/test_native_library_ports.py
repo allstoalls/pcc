@@ -19,8 +19,9 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "colorsys", "getopt", "graphlib", "nturl2path", "optparse", "quopri", "reprlib", "sched", "weakref",
-)
+    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "nturl2path", "optparse", "quopri",
+    "reprlib", "sched", "secrets", "weakref",
+) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
     "random": r'''
@@ -190,8 +191,16 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-for _name in ("small_library_modules", "weakref_references", "weakref_containers"):
+for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
+              "unicode_database", "weakref_references", "weakref_containers"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))
+def test_generated_codec_and_character_tables_are_current(name):
+    checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
+                             capture_output=True, text=True, timeout=300)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 @pytest.mark.integration

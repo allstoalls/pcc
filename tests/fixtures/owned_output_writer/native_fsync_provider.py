@@ -140,7 +140,7 @@ def main(path):
         assert error.args == (9, 'Bad file descriptor')
     else:
         raise AssertionError('closed descriptor accepted')
-    with open('/dev/null', 'rb') as stream:
+    with open(os.devnull, 'rb') as stream:
         try:
             saved_sync(stream)
         except OSError as error:

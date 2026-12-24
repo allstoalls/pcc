@@ -145,6 +145,7 @@ def test_real_cstddef_original_has_stable_public_owned_artifacts():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_real_cstddef_original_executes_with_separate_system_header_reference(tmp_path,monkeypatch):
     import os
     import shutil

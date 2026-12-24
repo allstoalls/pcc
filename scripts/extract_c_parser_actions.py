@@ -102,7 +102,9 @@ def main() -> int:
         # the new driver must produce ``Coord`` instances that compare
         # equal (they're used in AST nodes). The import is data-only:
         # ``Coord`` is a small dataclass-style container, no PLY.
-        from pcc.frontends.c.parse.plyparser import Coord, ParseError, PLYParser
+        from pcc.frontends.c.parse.plyparser import (
+            Coord, ParseError, PLYParser, join_string_literals
+        )
         from pcc.frontends.c.ast.ast_transforms import fix_switch_cases
 
 
