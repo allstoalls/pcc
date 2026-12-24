@@ -55,6 +55,13 @@ int cpp_test_entry(){
 }
 """
 
+MEMBER_TYPE = PREFIX + """
+template<class T> struct held { using type=T*; };
+template<class T> inline constexpr bool points_to_int=__is_trivially_copyable(typename held<T>::type)
+    && traits::equal<typename held<T>::type,int*>::value;
+static_assert(points_to_int<int> && !points_to_int<long>);
+int cpp_test_entry(){ return points_to_int<int> && !points_to_int<int*> ? 42 : 1; }
+"""
 
 DEFINITION_CONTEXT = PREFIX + """
 template<class T> inline constexpr bool definite=__is_trivially_copyable(int);
@@ -117,8 +124,9 @@ def test_clear_bounds_and_invalid_cases(source,code):
     (("right.cpp",RIGHT),("left.cpp",LEFT)),
     (("function.cpp",FUNCTION),),
     (("query.cpp",QUERY),),
+    (("member-type.cpp",MEMBER_TYPE),),
     (("definition-context.cpp",DEFINITION_CONTEXT),),
-],ids=["left-first","right-first","dependent-function","truthful-query","definition-context"])
+],ids=["left-first","right-first","dependent-function","truthful-query","member-type","definition-context"])
 def test_owned_matches_original_cpp17(units,tmp_path):
     artifact=compile_host_cpp(units)
     owned=tmp_path/"owned"

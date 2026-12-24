@@ -12,7 +12,7 @@ and orders the variants. At most one of a template's variants fits.
 """
 from itertools import product
 
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.pack_expansion import Expansion, Group, clauses, ellipsis, read, tokens_of, unsupported
 from pcc.frontends.cpp.parameter_packs import balanced_end, header_end
 from pcc.frontends.cpp.sema import declaration_serial
@@ -151,8 +151,14 @@ class PartialPack:
             candidates.append(sorted([length for length in lengths if length >= 0]))
         for lengths in product(*candidates):
             if lengths not in self.variants_by_length:
-                self.variants_by_length[lengths] = self._bind(lengths)
-            yield self.variants_by_length[lengths]
+                try:
+                    self.variants_by_length[lengths] = self._bind(lengths)
+                except SubstitutionFailure:
+                    # An argument that names no parameter with these lengths
+                    # is no type, so nothing matches (`void_t<typename C<P...>::type>`).
+                    self.variants_by_length[lengths] = None
+            if self.variants_by_length[lengths] is not None:
+                yield self.variants_by_length[lengths]
 
 
 def _lengths(types, found):

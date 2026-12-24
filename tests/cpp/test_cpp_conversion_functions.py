@@ -254,8 +254,6 @@ INVALID = (
 GAPS = (
     ('struct S{int v;operator int&(){return v;}};void g(int&);void f(S&s){g(s);}', None),
     ('struct A;struct S{operator A()const;};', 'cpp.unsupported.classes'),
-    ('struct A{int v;};struct S{operator A()const{return A{1};}};int f(S s,A a,bool b){return(b?s:a).v;}',
-     'cpp.unsupported.class-conversions'),
     ('struct S{template<class T>operator T()const{return T();}};', None),
     ('struct S{operator int()=delete;};', 'cpp.unsupported.classes'),
 )

@@ -1,8 +1,9 @@
-"""Pointer const-qualification casts, N4659 [expr.const.cast], [conv.qual].
+"""Const-qualification casts of pointers and objects, N4659 [expr.const.cast], [conv.qual].
 
 Keep every pointer/array level, bound and nominal terminal type. This is not
 reinterpret_cast, a base-class adjustment, an int*/void* conversion, or a
-claim to implement volatile/reference/member-pointer lifetime semantics.
+claim to implement volatile or member pointers. A cast to a reference denotes
+the object of its operand, which must exist.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import unmodeled
@@ -31,8 +32,7 @@ def convert(parser, dtype, expression, coord):
         raise CppDiagnostic('cpp.unsupported.const-cast',
                             'const_cast in template patterns/replay is not implemented', coord)
     if isinstance(dtype, ReferenceType):
-        raise CppDiagnostic('cpp.unsupported.references',
-                            'reference const_cast requires reference-result/lifetime semantics', coord)
+        return _convert_reference(parser, dtype, expression, coord)
     target = unqualified(dtype)
     expression = parser._decay_array(expression)
     source = unqualified(expression.dtype)
@@ -52,6 +52,26 @@ def convert(parser, dtype, expression, coord):
     node = c_ast.Cast(typename, expression.node, coord)
     return Expression(node, target, constant_fact=unmodeled(
         target, 'const_cast constant-address evaluation is not implemented', coord))
+
+
+def _convert_reference(parser, dtype, expression, coord):
+    """/4: an lvalue for `T &`, an xvalue for `T &&`."""
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import xvalue
+    source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
+    if function_type(dtype.referent) or qualification_shape(source.dtype) != qualification_shape(dtype.referent):
+        raise CppDiagnostic('cpp.invalid-const-cast',
+                            'const_cast may change cv qualifications, not the type of the object', coord)
+    if not source.lvalue:
+        if dtype.rvalue and unqualified(source.dtype) not in ('void', 'nullptr'):
+            raise CppDiagnostic('cpp.unsupported.references', 'const_cast of a prvalue requires a temporary object', coord)
+        raise CppDiagnostic('cpp.invalid-const-cast', 'const_cast to a reference requires an object', coord)
+    address = parser._unary_expression('&', source, coord).node
+    typename = c_ast.Typename(None, [], parser._scalar_type(None, PointerType(dtype.referent), coord), coord)
+    result = Expression(c_ast.UnaryOp('*', c_ast.Cast(typename, address, coord), coord), dtype.referent, True,
+                        constant_fact=unmodeled(unqualified(dtype.referent), 'const_cast of an object', coord),
+                        discarded_known=source.discarded_known, discarded_node=source.discarded_node)
+    return xvalue(result, coord) if dtype.rvalue else result
 
 
 def parse(parser, token):

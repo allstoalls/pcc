@@ -84,7 +84,8 @@ def _constant_ahead(parser, scope, parameters):
     end = index
     while tokens[end].kind != "EOF" and tokens[end].value != ";":
         end += 1
-        if tokens[end].value == "<" and names_retained_variable(parser, end):
+        # The other lane has no pattern for a dependent `typename C<T>::type`.
+        if tokens[end].value == "typename" or tokens[end].value == "<" and names_retained_variable(parser, end):
             return True
     with parser.cursor.tentative():
         while parser._peek().value in ("inline", "constexpr", "__attribute__"):

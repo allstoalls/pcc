@@ -19,13 +19,15 @@ template<class T>constexpr bool IsF(){return sizeof(T)==4;}
 template<bool B,class T=void>struct EnT{};template<class T>struct EnT<true,T>{using type=T;};template<bool B>using En=typename EnT<B>::type;
 template<class D>struct Tr{static constexpr U k=4;static constexpr U mb(){return 4;} using T=int;};
 template<class D>using TFromD=typename D::T;template<class D>constexpr U Mx(D){return 4;}
-template<class T,U N,int P=0>struct Sm{using T_=T;static constexpr U k=N;};template<class T>struct Vv{T x;};
+template<class T,U N,int P=0>struct Sm{using T_=T;static constexpr U k=N;};template<class T>struct Vv{T x;};template<class A,class B>struct Two{static constexpr bool k=false;};
 constexpr U kM=4;enum E{e1=1,e4=4};enum class F{a,b};
 template<class D>using Vf=decltype(Mx(D()));template<class T,U K>using IfS=En<sizeof(T)==K>;template<class D>using IfD=En<sizeof(TFromD<D>)==4>;
 struct Z{using T=int;static constexpr U k=4;static constexpr U mb(){return 4;}int z()const{return 1;}constexpr U P()const{return 4;}Z()=default;};
 '''
 # A declaration, a call, and the name of the specialization that it selects.
 FORMS = [
+    ('template<class T,En<!Two<T,bool>::k>* =nullptr>int f0(T){return 1;}', 'f0(1L)',
+     '_ZN1h2f0IlTnPNS_3EnTIXntsr3TwoIT_bEE1kEvE4typeELPv0EEEiS2_'),
     ('template<class T,En<!IsF<T>()>* =nullptr>int f1(T){return 1;}', 'f1(1L)',
      '_ZN1h2f1IlTnPNS_3EnTIXntcl3IsFIT_EEEvE4typeELPv0EEEiS2_'),
     ('template<class T,En<sizeof(T)==4>* =nullptr>int f2(T){return 1;}', 'f2(1)',

@@ -19,7 +19,7 @@ have it here. Other forms are diagnosed. The caller gives functions that no othe
 unit can refer to a private name instead.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import encode_scoped_name, is_enum_type, qualifier_code, unqualified
+from pcc.frontends.cpp.types import TYPE_WORDS, encode_scoped_name, is_enum_type, qualifier_code, unqualified
 
 _BINARY = (
     (("||", "oo"),), (("&&", "aa"),), (("|", "or"),), (("^", "eo"),), (("&", "an"),),
@@ -412,7 +412,7 @@ class _Reader:
     def _names_type(self):
         """Whether a type starts at the cursor. [temp.res]/3: `T::name` without `typename` is a value."""
         parser, token = self.parser, self.parser._peek()
-        if token.value == "typename":
+        if token.value == "typename" or token.value in TYPE_WORDS:  # `bool` and others are identifiers in C.
             return True
         if token.kind != "ID" and token.value not in (":", "::"):
             return parser._is_type(token)

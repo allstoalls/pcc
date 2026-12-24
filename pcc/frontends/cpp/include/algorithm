@@ -1,38 +1,1361 @@
-// Bounded C++17 [alg.copy] and [alg.min.max]. The generic algorithms
-// are implemented, not substituted with a project-specific overload.
-// Instantiation still requires the compiler's admitted iterator/value types.
+// C++17 [algorithms], and shift_left, shift_right and lexicographical_compare
+// in three ways from C++20. The overloads with an execution policy are not
+// provided.
 #ifndef _PCC_CXX_ALGORITHM
 #define _PCC_CXX_ALGORITHM
+
+#pragma GCC system_header
+
+#include <__pcc_addressof.h>
+#include <__pcc_constexpr20.h>
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
+#include <new>
+#include <type_traits>
+#include <utility>
+#if __cplusplus >= 202002L
+#include <compare>
+#endif
+
 namespace std {
-template<class T>
-constexpr const T& min(const T& a, const T& b) {
-    if (b < a) return b;
-    return a;
-}
-template<class T>
-constexpr const T& max(const T& a, const T& b) {
-    if (a < b) return b;
-    return a;
-}
-template<class InputIt, class OutputIt>
-inline OutputIt copy(InputIt first, InputIt last, OutputIt result) {
-    while (first != last) {
-        *result = *first;
-        ++first;
-        ++result;
+
+// The operators that the overloads without a function object use.
+struct __pcc_less {
+    template<class A, class B> constexpr bool operator()(A &&__a, B &&__b) const {
+        return static_cast<bool>(std::forward<A>(__a) < std::forward<B>(__b));
     }
-    return result;
-}
-template<class InputIt, class Size, class OutputIt>
-inline OutputIt copy_n(InputIt first, Size count, OutputIt result) {
-    while (count > 0) {
-        *result = *first;
-        ++result;
-        --count;
-        if (count > 0)
-            ++first;
+};
+struct __pcc_equal {
+    template<class A, class B> constexpr bool operator()(A &&__a, B &&__b) const {
+        return static_cast<bool>(std::forward<A>(__a) == std::forward<B>(__b));
     }
-    return result;
+};
+
+template<class It> using __pcc_value_t = typename iterator_traits<It>::value_type;
+template<class It> using __pcc_difference_t = typename iterator_traits<It>::difference_type;
+template<class It, class Tag>
+inline constexpr bool __pcc_has_category = is_base_of<Tag, typename iterator_traits<It>::iterator_category>::value;
+
+// [alg.min.max]. An equal pair gives the first argument, except as the
+// maximum of minmax.
+template<class T> constexpr const T &min(const T &__a, const T &__b) {
+    if (__b < __a) return __b;
+    return __a;
+}
+template<class T, class Compare> constexpr const T &min(const T &__a, const T &__b, Compare __comp) {
+    if (__comp(__b, __a)) return __b;
+    return __a;
+}
+template<class T> constexpr const T &max(const T &__a, const T &__b) {
+    if (__a < __b) return __b;
+    return __a;
+}
+template<class T, class Compare> constexpr const T &max(const T &__a, const T &__b, Compare __comp) {
+    if (__comp(__a, __b)) return __b;
+    return __a;
+}
+template<class T> constexpr pair<const T &, const T &> minmax(const T &__a, const T &__b) {
+    if (__b < __a) return pair<const T &, const T &>(__b, __a);
+    return pair<const T &, const T &>(__a, __b);
+}
+template<class T, class Compare>
+constexpr pair<const T &, const T &> minmax(const T &__a, const T &__b, Compare __comp) {
+    if (__comp(__b, __a)) return pair<const T &, const T &>(__b, __a);
+    return pair<const T &, const T &>(__a, __b);
+}
+template<class T> constexpr const T &clamp(const T &__v, const T &__low, const T &__high) {
+    if (__v < __low) return __low;
+    if (__high < __v) return __high;
+    return __v;
+}
+template<class T, class Compare>
+constexpr const T &clamp(const T &__v, const T &__low, const T &__high, Compare __comp) {
+    if (__comp(__v, __low)) return __low;
+    if (__comp(__high, __v)) return __high;
+    return __v;
+}
+
+template<class It, class Compare> constexpr It min_element(It __first, It __last, Compare __comp) {
+    if (__first == __last) return __last;
+    It __best = __first;
+    while (++__first != __last)
+        if (__comp(*__first, *__best)) __best = __first;
+    return __best;
+}
+template<class It> constexpr It min_element(It __first, It __last) {
+    return std::min_element(__first, __last, __pcc_less());
+}
+template<class It, class Compare> constexpr It max_element(It __first, It __last, Compare __comp) {
+    if (__first == __last) return __last;
+    It __best = __first;
+    while (++__first != __last)
+        if (__comp(*__best, *__first)) __best = __first;
+    return __best;
+}
+template<class It> constexpr It max_element(It __first, It __last) {
+    return std::max_element(__first, __last, __pcc_less());
+}
+// Three comparisons for two elements: the smaller one can only be the new
+// minimum, the other one only the new maximum, and the last of equal maxima wins.
+template<class It, class Compare> constexpr pair<It, It> minmax_element(It __first, It __last, Compare __comp) {
+    It __low = __first;
+    It __high = __first;
+    if (__first == __last || ++__first == __last) return pair<It, It>(__low, __high);
+    if (__comp(*__first, *__low)) __low = __first;
+    else __high = __first;
+    while (++__first != __last) {
+        It __other = __first;
+        if (++__first == __last) {
+            if (__comp(*__other, *__low)) __low = __other;
+            else if (!__comp(*__other, *__high)) __high = __other;
+            break;
+        }
+        if (__comp(*__first, *__other)) {
+            if (__comp(*__first, *__low)) __low = __first;
+            if (!__comp(*__other, *__high)) __high = __other;
+        } else {
+            if (__comp(*__other, *__low)) __low = __other;
+            if (!__comp(*__first, *__high)) __high = __first;
+        }
+    }
+    return pair<It, It>(__low, __high);
+}
+template<class It> constexpr pair<It, It> minmax_element(It __first, It __last) {
+    return std::minmax_element(__first, __last, __pcc_less());
+}
+template<class T> constexpr T min(initializer_list<T> __list) {
+    return *std::min_element(__list.begin(), __list.end(), __pcc_less());
+}
+template<class T, class Compare> constexpr T min(initializer_list<T> __list, Compare __comp) {
+    return *std::min_element(__list.begin(), __list.end(), __comp);
+}
+template<class T> constexpr T max(initializer_list<T> __list) {
+    return *std::max_element(__list.begin(), __list.end(), __pcc_less());
+}
+template<class T, class Compare> constexpr T max(initializer_list<T> __list, Compare __comp) {
+    return *std::max_element(__list.begin(), __list.end(), __comp);
+}
+template<class T, class Compare> constexpr pair<T, T> minmax(initializer_list<T> __list, Compare __comp) {
+    pair<const T *, const T *> __found = std::minmax_element(__list.begin(), __list.end(), __comp);
+    return pair<T, T>(*__found.first, *__found.second);
+}
+template<class T> constexpr pair<T, T> minmax(initializer_list<T> __list) {
+    return std::minmax(__list, __pcc_less());
+}
+
+// [alg.nonmodifying]
+template<class It, class Predicate> _PCC_CONSTEXPR20 It find_if(It __first, It __last, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) break;
+    return __first;
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 It find_if_not(It __first, It __last, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (!__pred(*__first)) break;
+    return __first;
+}
+template<class It, class T> _PCC_CONSTEXPR20 It find(It __first, It __last, const T &__value) {
+    for (; __first != __last; ++__first)
+        if (*__first == __value) break;
+    return __first;
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 bool all_of(It __first, It __last, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (!__pred(*__first)) return false;
+    return true;
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 bool any_of(It __first, It __last, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) return true;
+    return false;
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 bool none_of(It __first, It __last, Predicate __pred) {
+    return !std::any_of(__first, __last, __pred);
+}
+template<class It, class Function> _PCC_CONSTEXPR20 Function for_each(It __first, It __last, Function __f) {
+    for (; __first != __last; ++__first) __f(*__first);
+    return __f;
+}
+template<class It, class Size, class Function> _PCC_CONSTEXPR20 It for_each_n(It __first, Size __n, Function __f) {
+    for (; __n > 0; --__n) {
+        __f(*__first);
+        ++__first;
+    }
+    return __first;
+}
+template<class It, class T>
+_PCC_CONSTEXPR20 __pcc_difference_t<It> count(It __first, It __last, const T &__value) {
+    __pcc_difference_t<It> __n = 0;
+    for (; __first != __last; ++__first)
+        if (*__first == __value) ++__n;
+    return __n;
+}
+template<class It, class Predicate>
+_PCC_CONSTEXPR20 __pcc_difference_t<It> count_if(It __first, It __last, Predicate __pred) {
+    __pcc_difference_t<It> __n = 0;
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) ++__n;
+    return __n;
+}
+template<class It, class Other, class Predicate>
+_PCC_CONSTEXPR20 It find_first_of(It __first, It __last, Other __first2, Other __last2, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        for (Other __i = __first2; __i != __last2; ++__i)
+            if (__pred(*__first, *__i)) return __first;
+    return __first;
+}
+template<class It, class Other>
+_PCC_CONSTEXPR20 It find_first_of(It __first, It __last, Other __first2, Other __last2) {
+    return std::find_first_of(__first, __last, __first2, __last2, __pcc_equal());
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 It adjacent_find(It __first, It __last, Predicate __pred) {
+    if (__first == __last) return __last;
+    It __next = __first;
+    while (++__next != __last) {
+        if (__pred(*__first, *__next)) return __first;
+        __first = __next;
+    }
+    return __last;
+}
+template<class It> _PCC_CONSTEXPR20 It adjacent_find(It __first, It __last) {
+    return std::adjacent_find(__first, __last, __pcc_equal());
+}
+
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 pair<A, B> mismatch(A __first1, A __last1, B __first2, Predicate __pred) {
+    for (; __first1 != __last1; ++__first1, (void)++__first2)
+        if (!__pred(*__first1, *__first2)) break;
+    return pair<A, B>(__first1, __first2);
+}
+template<class A, class B> _PCC_CONSTEXPR20 pair<A, B> mismatch(A __first1, A __last1, B __first2) {
+    return std::mismatch(__first1, __last1, __first2, __pcc_equal());
+}
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 pair<A, B> mismatch(A __first1, A __last1, B __first2, B __last2, Predicate __pred) {
+    for (; __first1 != __last1 && __first2 != __last2; ++__first1, (void)++__first2)
+        if (!__pred(*__first1, *__first2)) break;
+    return pair<A, B>(__first1, __first2);
+}
+template<class A, class B> _PCC_CONSTEXPR20 pair<A, B> mismatch(A __first1, A __last1, B __first2, B __last2) {
+    return std::mismatch(__first1, __last1, __first2, __last2, __pcc_equal());
+}
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 bool equal(A __first1, A __last1, B __first2, Predicate __pred) {
+    for (; __first1 != __last1; ++__first1, (void)++__first2)
+        if (!__pred(*__first1, *__first2)) return false;
+    return true;
+}
+template<class A, class B> _PCC_CONSTEXPR20 bool equal(A __first1, A __last1, B __first2) {
+    return std::equal(__first1, __last1, __first2, __pcc_equal());
+}
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 bool equal(A __first1, A __last1, B __first2, B __last2, Predicate __pred) {
+    if constexpr (__pcc_has_category<A, random_access_iterator_tag> && __pcc_has_category<B, random_access_iterator_tag>)
+        if (__last1 - __first1 != __last2 - __first2) return false;
+    for (; __first1 != __last1 && __first2 != __last2; ++__first1, (void)++__first2)
+        if (!__pred(*__first1, *__first2)) return false;
+    return __first1 == __last1 && __first2 == __last2;
+}
+template<class A, class B> _PCC_CONSTEXPR20 bool equal(A __first1, A __last1, B __first2, B __last2) {
+    return std::equal(__first1, __last1, __first2, __last2, __pcc_equal());
+}
+
+// Each value of the first range is counted once, at its first place.
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 bool __pcc_same_counts(A __first1, A __last1, B __first2, B __last2, Predicate __pred) {
+    for (A __i = __first1; __i != __last1; ++__i) {
+        A __seen = __first1;
+        while (__seen != __i && !__pred(*__seen, *__i)) ++__seen;
+        if (__seen != __i) continue;
+        __pcc_difference_t<B> __n = 0;
+        for (B __j = __first2; __j != __last2; ++__j)
+            if (__pred(*__i, *__j)) ++__n;
+        if (__n == 0) return false;
+        for (A __j = __i; __j != __last1; ++__j)
+            if (__pred(*__i, *__j)) --__n;
+        if (__n != 0) return false;
+    }
+    return true;
+}
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 bool is_permutation(A __first1, A __last1, B __first2, Predicate __pred) {
+    pair<A, B> __start = std::mismatch(__first1, __last1, __first2, __pred);
+    if (__start.first == __last1) return true;
+    B __last2 = __start.second;
+    std::advance(__last2, std::distance(__start.first, __last1));
+    return std::__pcc_same_counts(__start.first, __last1, __start.second, __last2, __pred);
+}
+template<class A, class B> _PCC_CONSTEXPR20 bool is_permutation(A __first1, A __last1, B __first2) {
+    return std::is_permutation(__first1, __last1, __first2, __pcc_equal());
+}
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 bool is_permutation(A __first1, A __last1, B __first2, B __last2, Predicate __pred) {
+    if constexpr (__pcc_has_category<A, random_access_iterator_tag> && __pcc_has_category<B, random_access_iterator_tag>)
+        if (__last1 - __first1 != __last2 - __first2) return false;
+    pair<A, B> __start = std::mismatch(__first1, __last1, __first2, __last2, __pred);
+    if (std::distance(__start.first, __last1) != std::distance(__start.second, __last2)) return false;
+    return std::__pcc_same_counts(__start.first, __last1, __start.second, __last2, __pred);
+}
+template<class A, class B> _PCC_CONSTEXPR20 bool is_permutation(A __first1, A __last1, B __first2, B __last2) {
+    return std::is_permutation(__first1, __last1, __first2, __last2, __pcc_equal());
+}
+
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 A search(A __first1, A __last1, B __first2, B __last2, Predicate __pred) {
+    for (;; ++__first1) {
+        A __i = __first1;
+        for (B __j = __first2;; ++__i, (void)++__j) {
+            if (__j == __last2) return __first1;
+            if (__i == __last1) return __last1;
+            if (!__pred(*__i, *__j)) break;
+        }
+    }
+}
+template<class A, class B> _PCC_CONSTEXPR20 A search(A __first1, A __last1, B __first2, B __last2) {
+    return std::search(__first1, __last1, __first2, __last2, __pcc_equal());
+}
+template<class It, class Searcher> _PCC_CONSTEXPR20 It search(It __first, It __last, const Searcher &__searcher) {
+    return __searcher(__first, __last).first;
+}
+template<class A, class B, class Predicate>
+_PCC_CONSTEXPR20 A find_end(A __first1, A __last1, B __first2, B __last2, Predicate __pred) {
+    if (__first2 == __last2) return __last1;
+    A __found = __last1;
+    for (;;) {
+        __first1 = std::search(__first1, __last1, __first2, __last2, __pred);
+        if (__first1 == __last1) return __found;
+        __found = __first1;
+        ++__first1;
+    }
+}
+template<class A, class B> _PCC_CONSTEXPR20 A find_end(A __first1, A __last1, B __first2, B __last2) {
+    return std::find_end(__first1, __last1, __first2, __last2, __pcc_equal());
+}
+template<class It, class Size, class T, class Predicate>
+_PCC_CONSTEXPR20 It search_n(It __first, It __last, Size __n, const T &__value, Predicate __pred) {
+    if (__n <= 0) return __first;
+    while (__first != __last) {
+        It __start = __first;
+        Size __run = 0;
+        while (__first != __last && __pred(*__first, __value)) {
+            if (++__run == __n) return __start;
+            ++__first;
+        }
+        if (__first != __last) ++__first;
+    }
+    return __last;
+}
+template<class It, class Size, class T>
+_PCC_CONSTEXPR20 It search_n(It __first, It __last, Size __n, const T &__value) {
+    return std::search_n(__first, __last, __n, __value, __pcc_equal());
+}
+
+// [alg.copy], [alg.move]
+template<class In, class Out> _PCC_CONSTEXPR20 Out copy(In __first, In __last, Out __result) {
+    for (; __first != __last; ++__first, (void)++__result) *__result = *__first;
+    return __result;
+}
+template<class In, class Size, class Out> _PCC_CONSTEXPR20 Out copy_n(In __first, Size __n, Out __result) {
+    // An input iterator is not moved past the last element that is read.
+    if (__n > 0) {
+        *__result = *__first;
+        ++__result;
+        for (--__n; __n > 0; --__n) {
+            ++__first;
+            *__result = *__first;
+            ++__result;
+        }
+    }
+    return __result;
+}
+template<class In, class Out, class Predicate>
+_PCC_CONSTEXPR20 Out copy_if(In __first, In __last, Out __result, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) {
+            *__result = *__first;
+            ++__result;
+        }
+    return __result;
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out copy_backward(In __first, In __last, Out __result) {
+    while (__first != __last) *--__result = *--__last;
+    return __result;
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out move(In __first, In __last, Out __result) {
+    for (; __first != __last; ++__first, (void)++__result) *__result = std::move(*__first);
+    return __result;
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out move_backward(In __first, In __last, Out __result) {
+    while (__first != __last) *--__result = std::move(*--__last);
+    return __result;
+}
+
+// [alg.swap]
+template<class A, class B> _PCC_CONSTEXPR20 void iter_swap(A __a, B __b) {
+    using std::swap;
+    swap(*__a, *__b);
+}
+template<class A, class B> _PCC_CONSTEXPR20 B swap_ranges(A __first1, A __last1, B __first2) {
+    for (; __first1 != __last1; ++__first1, (void)++__first2) std::iter_swap(__first1, __first2);
+    return __first2;
+}
+
+// [alg.transform], [alg.replace], [alg.fill], [alg.generate]
+template<class In, class Out, class Function>
+_PCC_CONSTEXPR20 Out transform(In __first, In __last, Out __result, Function __f) {
+    for (; __first != __last; ++__first, (void)++__result) *__result = __f(*__first);
+    return __result;
+}
+template<class A, class B, class Out, class Function>
+_PCC_CONSTEXPR20 Out transform(A __first1, A __last1, B __first2, Out __result, Function __f) {
+    for (; __first1 != __last1; ++__first1, (void)++__first2, (void)++__result) *__result = __f(*__first1, *__first2);
+    return __result;
+}
+template<class It, class T>
+_PCC_CONSTEXPR20 void replace(It __first, It __last, const T &__old, const T &__new) {
+    for (; __first != __last; ++__first)
+        if (*__first == __old) *__first = __new;
+}
+template<class It, class Predicate, class T>
+_PCC_CONSTEXPR20 void replace_if(It __first, It __last, Predicate __pred, const T &__new) {
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) *__first = __new;
+}
+template<class In, class Out, class T>
+_PCC_CONSTEXPR20 Out replace_copy(In __first, In __last, Out __result, const T &__old, const T &__new) {
+    for (; __first != __last; ++__first, (void)++__result)
+        if (*__first == __old) *__result = __new;
+        else *__result = *__first;
+    return __result;
+}
+template<class In, class Out, class Predicate, class T>
+_PCC_CONSTEXPR20 Out replace_copy_if(In __first, In __last, Out __result, Predicate __pred, const T &__new) {
+    for (; __first != __last; ++__first, (void)++__result)
+        if (__pred(*__first)) *__result = __new;
+        else *__result = *__first;
+    return __result;
+}
+template<class It, class T> _PCC_CONSTEXPR20 void fill(It __first, It __last, const T &__value) {
+    for (; __first != __last; ++__first) *__first = __value;
+}
+template<class Out, class Size, class T> _PCC_CONSTEXPR20 Out fill_n(Out __first, Size __n, const T &__value) {
+    for (; __n > 0; --__n, (void)++__first) *__first = __value;
+    return __first;
+}
+template<class It, class Generator> _PCC_CONSTEXPR20 void generate(It __first, It __last, Generator __gen) {
+    for (; __first != __last; ++__first) *__first = __gen();
+}
+template<class Out, class Size, class Generator>
+_PCC_CONSTEXPR20 Out generate_n(Out __first, Size __n, Generator __gen) {
+    for (; __n > 0; --__n, (void)++__first) *__first = __gen();
+    return __first;
+}
+
+// [alg.remove], [alg.unique]
+template<class It, class Predicate> _PCC_CONSTEXPR20 It remove_if(It __first, It __last, Predicate __pred) {
+    __first = std::find_if<It, Predicate &>(__first, __last, __pred);
+    if (__first == __last) return __first;
+    It __kept = __first;
+    while (++__first != __last)
+        if (!__pred(*__first)) {
+            *__kept = std::move(*__first);
+            ++__kept;
+        }
+    return __kept;
+}
+template<class It, class T> _PCC_CONSTEXPR20 It remove(It __first, It __last, const T &__value) {
+    __first = std::find(__first, __last, __value);
+    if (__first == __last) return __first;
+    It __kept = __first;
+    while (++__first != __last)
+        if (!(*__first == __value)) {
+            *__kept = std::move(*__first);
+            ++__kept;
+        }
+    return __kept;
+}
+template<class In, class Out, class T>
+_PCC_CONSTEXPR20 Out remove_copy(In __first, In __last, Out __result, const T &__value) {
+    for (; __first != __last; ++__first)
+        if (!(*__first == __value)) {
+            *__result = *__first;
+            ++__result;
+        }
+    return __result;
+}
+template<class In, class Out, class Predicate>
+_PCC_CONSTEXPR20 Out remove_copy_if(In __first, In __last, Out __result, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (!__pred(*__first)) {
+            *__result = *__first;
+            ++__result;
+        }
+    return __result;
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 It unique(It __first, It __last, Predicate __pred) {
+    __first = std::adjacent_find<It, Predicate &>(__first, __last, __pred);
+    if (__first == __last) return __last;
+    It __kept = __first;
+    ++__first;
+    while (++__first != __last)
+        if (!__pred(*__kept, *__first)) *++__kept = std::move(*__first);
+    return ++__kept;
+}
+template<class It> _PCC_CONSTEXPR20 It unique(It __first, It __last) {
+    return std::unique(__first, __last, __pcc_equal());
+}
+// [alg.unique]/6: a range that can be read twice needs no copy of its value.
+template<class In, class Out, class Predicate>
+_PCC_CONSTEXPR20 Out unique_copy(In __first, In __last, Out __result, Predicate __pred) {
+    if (__first == __last) return __result;
+    if constexpr (__pcc_has_category<In, forward_iterator_tag>) {
+        In __kept = __first;
+        *__result = *__first;
+        while (++__first != __last)
+            if (!__pred(*__kept, *__first)) {
+                __kept = __first;
+                *++__result = *__first;
+            }
+    } else {
+        __pcc_value_t<In> __kept = *__first;
+        *__result = __kept;
+        while (++__first != __last)
+            if (!__pred(__kept, *__first)) {
+                __kept = *__first;
+                *++__result = __kept;
+            }
+    }
+    return ++__result;
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out unique_copy(In __first, In __last, Out __result) {
+    return std::unique_copy(__first, __last, __result, __pcc_equal());
+}
+
+// [alg.reverse], [alg.rotate], [alg.shift]
+template<class It> _PCC_CONSTEXPR20 void reverse(It __first, It __last) {
+    while (__first != __last && __first != --__last) {
+        std::iter_swap(__first, __last);
+        ++__first;
+    }
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out reverse_copy(In __first, In __last, Out __result) {
+    for (; __first != __last; ++__result) *__result = *--__last;
+    return __result;
+}
+template<class It> _PCC_CONSTEXPR20 It rotate(It __first, It __middle, It __last) {
+    if (__first == __middle) return __last;
+    if (__middle == __last) return __first;
+    // Each round moves the shorter part into place; the first one ends where
+    // the element of __first belongs.
+    It __next = __middle;
+    It __result = __last;
+    bool __placed = false;
+    for (;;) {
+        std::iter_swap(__first, __next);
+        ++__first;
+        if (++__next == __last) {
+            if (!__placed) {
+                __result = __first;
+                __placed = true;
+            }
+            if (__first == __middle) return __result;
+            __next = __middle;
+        } else if (__first == __middle) {
+            __middle = __next;
+        }
+    }
+}
+template<class In, class Out>
+_PCC_CONSTEXPR20 Out rotate_copy(In __first, In __middle, In __last, Out __result) {
+    return std::copy(__first, __middle, std::copy(__middle, __last, __result));
+}
+#if __cplusplus >= 202002L
+template<class It> constexpr It shift_left(It __first, It __last, __pcc_difference_t<It> __n) {
+    if (__n <= 0) return __last;
+    It __from = __first;
+    for (; __n > 0; --__n, (void)++__from)
+        if (__from == __last) return __first;
+    return std::move(__from, __last, __first);
+}
+template<class It> constexpr It shift_right(It __first, It __last, __pcc_difference_t<It> __n) {
+    if (__n <= 0) return __first;
+    if constexpr (__pcc_has_category<It, bidirectional_iterator_tag>) {
+        It __from = __last;
+        for (; __n > 0; --__n, (void)--__from)
+            if (__from == __first) return __last;
+        return std::move_backward(__first, __from, __last);
+    } else {
+        // The elements go round in a block of __n: each round exchanges the
+        // block with the elements that follow it.
+        It __result = __first;
+        for (; __n > 0; --__n, (void)++__result)
+            if (__result == __last) return __last;
+        It __block = __first;
+        It __next = __result;
+        for (; __next != __last; ++__next) {
+            if (__block == __result) __block = __first;
+            std::iter_swap(__block, __next);
+            ++__block;
+        }
+        return __result;
+    }
+}
+#endif
+
+// [alg.random.sample], [alg.random.shuffle]. A generator with a small range is
+// called until its values cover the request, and the values above the last
+// full multiple are drawn again, so every result is equally likely.
+template<class Generator> inline unsigned long long __pcc_uniform_below(Generator &__g, unsigned long long __n) {
+    typedef typename remove_reference<Generator>::type __engine;
+    const unsigned long long __span = __engine::max() - __engine::min();
+    for (;;) {
+        unsigned long long __value = __g() - __engine::min();
+        unsigned long long __range = __span;
+        while (__range < __n - 1) {
+            __value = __value * (__span + 1) + (__g() - __engine::min());
+            __range = __range * (__span + 1) + __span;
+        }
+        const unsigned long long __excess = (__range % __n + 1) % __n;
+        if (__value <= __range - __excess) return __value % __n;
+    }
+}
+template<class It, class Generator> inline void shuffle(It __first, It __last, Generator &&__g) {
+    if (__first == __last) return;
+    for (It __i = __first + 1; __i != __last; ++__i)
+        std::iter_swap(__i, __first + __pcc_difference_t<It>(std::__pcc_uniform_below(__g, __i - __first + 1)));
+}
+template<class In, class Out, class Distance, class Generator>
+inline Out sample(In __first, In __last, Out __out, Distance __n, Generator &&__g) {
+    if constexpr (__pcc_has_category<In, forward_iterator_tag>) {
+        // Each element is taken with the chance that the rest still needs it.
+        unsigned long long __left = std::distance(__first, __last);
+        unsigned long long __wanted = __n;
+        if (__wanted > __left) __wanted = __left;
+        for (; __wanted != 0; ++__first, (void)--__left)
+            if (std::__pcc_uniform_below(__g, __left) < __wanted) {
+                *__out = *__first;
+                ++__out;
+                --__wanted;
+            }
+        return __out;
+    } else {
+        unsigned long long __seen = 0;
+        const unsigned long long __wanted = __n;
+        for (; __first != __last && __seen != __wanted; ++__first, (void)++__seen) __out[__seen] = *__first;
+        if (__seen < __wanted) return __out + __seen;
+        for (; __first != __last; ++__first) {
+            const unsigned long long __place = std::__pcc_uniform_below(__g, ++__seen);
+            if (__place < __wanted) __out[__place] = *__first;
+        }
+        return __out + __wanted;
+    }
+}
+
+// [alg.partitions]
+template<class It, class Predicate> _PCC_CONSTEXPR20 bool is_partitioned(It __first, It __last, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (!__pred(*__first)) break;
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) return false;
+    return true;
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 It partition(It __first, It __last, Predicate __pred) {
+    if constexpr (__pcc_has_category<It, bidirectional_iterator_tag>) {
+        for (;; ++__first) {
+            for (;; ++__first) {
+                if (__first == __last) return __first;
+                if (!__pred(*__first)) break;
+            }
+            do {
+                if (__first == --__last) return __first;
+            } while (!__pred(*__last));
+            std::iter_swap(__first, __last);
+        }
+    } else {
+        for (; __first != __last; ++__first)
+            if (!__pred(*__first)) break;
+        if (__first == __last) return __first;
+        for (It __i = std::next(__first); __i != __last; ++__i)
+            if (__pred(*__i)) {
+                std::iter_swap(__i, __first);
+                ++__first;
+            }
+        return __first;
+    }
+}
+template<class In, class Yes, class No, class Predicate>
+_PCC_CONSTEXPR20 pair<Yes, No> partition_copy(In __first, In __last, Yes __yes, No __no, Predicate __pred) {
+    for (; __first != __last; ++__first)
+        if (__pred(*__first)) {
+            *__yes = *__first;
+            ++__yes;
+        } else {
+            *__no = *__first;
+            ++__no;
+        }
+    return pair<Yes, No>(__yes, __no);
+}
+template<class It, class Predicate> _PCC_CONSTEXPR20 It partition_point(It __first, It __last, Predicate __pred) {
+    __pcc_difference_t<It> __n = std::distance(__first, __last);
+    while (__n > 0) {
+        __pcc_difference_t<It> __half = __n / 2;
+        It __middle = std::next(__first, __half);
+        if (__pred(*__middle)) {
+            __first = ++__middle;
+            __n -= __half + 1;
+        } else {
+            __n = __half;
+        }
+    }
+    return __first;
+}
+
+// Storage for the elements that a merge moves out of the way. It holds as many
+// as fit into what operator new gives, down to none.
+template<class T> class __pcc_merge_buffer {
+    T *__storage;
+    ptrdiff_t __limit;
+    ptrdiff_t __used;
+
+public:
+    explicit __pcc_merge_buffer(ptrdiff_t __n) : __storage(nullptr), __limit(0), __used(0) {
+        if constexpr (alignof(T) <= 2 * sizeof(void *)) {
+            for (; __n > 0; __n /= 2) {
+                if (__n > ptrdiff_t(size_t(-1) / 2 / sizeof(T))) continue;
+                __storage = static_cast<T *>(::operator new(__n * sizeof(T), nothrow));
+                if (__storage) {
+                    __limit = __n;
+                    break;
+                }
+            }
+        }
+    }
+    __pcc_merge_buffer(const __pcc_merge_buffer &) = delete;
+    __pcc_merge_buffer &operator=(const __pcc_merge_buffer &) = delete;
+    ~__pcc_merge_buffer() {
+        clear();
+        ::operator delete(__storage);
+    }
+    ptrdiff_t capacity() const { return __limit; }
+    T *begin() const { return __storage; }
+    T *end() const { return __storage + __used; }
+    template<class It> void fill(It __first, It __last) {
+        for (; __first != __last; ++__first) {
+            ::new (static_cast<void *>(__storage + __used)) T(std::move(*__first));
+            ++__used;
+        }
+    }
+    void clear() {
+        while (__used > 0) __storage[--__used].~T();
+    }
+};
+
+template<class It, class Predicate, class Buffer>
+inline It __pcc_stable_partition(It __first, It __last, Predicate &__pred, __pcc_difference_t<It> __n, Buffer &__buffer) {
+    // The predicate is false for *__first.
+    if (__n == 1) return __first;
+    if (__n <= __buffer.capacity()) {
+        It __kept = __first;
+        It __i = __first;
+        __buffer.fill(__i, std::next(__i));
+        for (++__i; __i != __last; ++__i)
+            if (__pred(*__i)) {
+                *__kept = std::move(*__i);
+                ++__kept;
+            } else {
+                __buffer.fill(__i, std::next(__i));
+            }
+        std::move(__buffer.begin(), __buffer.end(), __kept);
+        __buffer.clear();
+        return __kept;
+    }
+    const __pcc_difference_t<It> __half = __n / 2;
+    It __middle = std::next(__first, __half);
+    It __left = std::__pcc_stable_partition(__first, __middle, __pred, __half, __buffer);
+    It __right = __middle;
+    __pcc_difference_t<It> __rest = __n - __half;
+    for (; __right != __last && __pred(*__right); ++__right) --__rest;
+    if (__right != __last) __right = std::__pcc_stable_partition(__right, __last, __pred, __rest, __buffer);
+    return std::rotate(__left, __middle, __right);
+}
+template<class It, class Predicate> inline It stable_partition(It __first, It __last, Predicate __pred) {
+    __first = std::find_if_not<It, Predicate &>(__first, __last, __pred);
+    if (__first == __last) return __first;
+    const __pcc_difference_t<It> __n = std::distance(__first, __last);
+    __pcc_merge_buffer<__pcc_value_t<It>> __buffer(__n);
+    return std::__pcc_stable_partition(__first, __last, __pred, __n, __buffer);
+}
+
+// [alg.heap.operations]: the children of the element __i are 2 * __i + 1 and
+// the next one.
+template<class It, class Compare>
+_PCC_CONSTEXPR20 void __pcc_sift_up(It __first, __pcc_difference_t<It> __i, Compare &__comp) {
+    if (__i == 0) return;
+    __pcc_difference_t<It> __parent = (__i - 1) / 2;
+    if (!__comp(__first[__parent], __first[__i])) return;
+    __pcc_value_t<It> __value = std::move(__first[__i]);
+    do {
+        __first[__i] = std::move(__first[__parent]);
+        __i = __parent;
+        __parent = (__i - 1) / 2;
+    } while (__i != 0 && __comp(__first[__parent], __value));
+    __first[__i] = std::move(__value);
+}
+// Fills the hole at __i of the heap of __n elements with __value.
+template<class It, class T, class Compare>
+_PCC_CONSTEXPR20 void __pcc_sift_down(It __first, __pcc_difference_t<It> __n, __pcc_difference_t<It> __i, T &__value,
+                                      Compare &__comp) {
+    while (__i < (__n - 1) / 2 || 2 * __i + 1 < __n) {
+        __pcc_difference_t<It> __child = 2 * __i + 1;
+        if (__child + 1 < __n && __comp(__first[__child], __first[__child + 1])) ++__child;
+        if (!__comp(__value, __first[__child])) break;
+        __first[__i] = std::move(__first[__child]);
+        __i = __child;
+    }
+    __first[__i] = std::move(__value);
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 void push_heap(It __first, It __last, Compare __comp) {
+    if (__last - __first > 1) std::__pcc_sift_up(__first, __last - __first - 1, __comp);
+}
+template<class It> _PCC_CONSTEXPR20 void push_heap(It __first, It __last) {
+    std::push_heap(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 void pop_heap(It __first, It __last, Compare __comp) {
+    if (__last - __first < 2) return;
+    --__last;
+    __pcc_value_t<It> __value = std::move(*__last);
+    *__last = std::move(*__first);
+    std::__pcc_sift_down(__first, __last - __first, __pcc_difference_t<It>(0), __value, __comp);
+}
+template<class It> _PCC_CONSTEXPR20 void pop_heap(It __first, It __last) {
+    std::pop_heap(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 void make_heap(It __first, It __last, Compare __comp) {
+    const __pcc_difference_t<It> __n = __last - __first;
+    for (__pcc_difference_t<It> __i = __n / 2; __i > 0;) {
+        --__i;
+        __pcc_value_t<It> __value = std::move(__first[__i]);
+        std::__pcc_sift_down(__first, __n, __i, __value, __comp);
+    }
+}
+template<class It> _PCC_CONSTEXPR20 void make_heap(It __first, It __last) {
+    std::make_heap(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 void sort_heap(It __first, It __last, Compare __comp) {
+    for (; __last - __first > 1; --__last) std::pop_heap<It, Compare &>(__first, __last, __comp);
+}
+template<class It> _PCC_CONSTEXPR20 void sort_heap(It __first, It __last) {
+    std::sort_heap(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 It is_heap_until(It __first, It __last, Compare __comp) {
+    const __pcc_difference_t<It> __n = __last - __first;
+    for (__pcc_difference_t<It> __i = 1; __i < __n; ++__i)
+        if (__comp(__first[(__i - 1) / 2], __first[__i])) return __first + __i;
+    return __last;
+}
+template<class It> _PCC_CONSTEXPR20 It is_heap_until(It __first, It __last) {
+    return std::is_heap_until(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 bool is_heap(It __first, It __last, Compare __comp) {
+    return std::is_heap_until(__first, __last, __comp) == __last;
+}
+template<class It> _PCC_CONSTEXPR20 bool is_heap(It __first, It __last) {
+    return std::is_heap(__first, __last, __pcc_less());
+}
+
+// [alg.sort]. sort divides around the median of three elements, sorts short
+// ranges by insertion and turns to a heap sort when the divisions are uneven, which
+// bounds the comparisons by O(n log n).
+template<class It, class Compare> _PCC_CONSTEXPR20 void __pcc_insertion_sort(It __first, It __last, Compare &__comp) {
+    if (__first == __last) return;
+    It __i = __first;
+    for (++__i; __i != __last; ++__i) {
+        It __hole = __i;
+        It __before = __i;
+        --__before;
+        if (!__comp(*__i, *__before)) continue;
+        __pcc_value_t<It> __value = std::move(*__i);
+        do {
+            *__hole = std::move(*__before);
+            --__hole;
+        } while (__hole != __first && __comp(__value, *--__before));
+        *__hole = std::move(__value);
+    }
+}
+// Exchanges *__first with the median of the elements behind it, in the middle
+// and at the end. A search from either side then stops inside the range.
+template<class It, class Compare> _PCC_CONSTEXPR20 void __pcc_median_first(It __first, It __last, Compare &__comp) {
+    It __a = __first + 1;
+    It __b = __first + (__last - __first) / 2;
+    It __c = __last - 1;
+    if (__comp(*__b, *__a)) std::swap(__a, __b);
+    if (__comp(*__c, *__b)) __b = __comp(*__c, *__a) ? __a : __c;
+    std::iter_swap(__first, __b);
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 It __pcc_divide(It __first, It __last, Compare &__comp) {
+    std::__pcc_median_first(__first, __last, __comp);
+    It __low = __first + 1;
+    It __high = __last;
+    for (;;) {
+        while (__comp(*__low, *__first)) ++__low;
+        --__high;
+        while (__comp(*__first, *__high)) --__high;
+        if (!(__low < __high)) break;
+        std::iter_swap(__low, __high);
+        ++__low;
+    }
+    --__low;
+    std::iter_swap(__first, __low);
+    return __low;
+}
+template<class Distance> _PCC_CONSTEXPR20 int __pcc_division_limit(Distance __n) {
+    int __limit = 0;
+    for (; __n > 1; __n /= 2) __limit += 2;
+    return __limit;
+}
+template<class It, class Compare>
+_PCC_CONSTEXPR20 void __pcc_introsort(It __first, It __last, Compare &__comp, int __limit) {
+    while (__last - __first > 16) {
+        if (__limit == 0) {
+            std::make_heap<It, Compare &>(__first, __last, __comp);
+            std::sort_heap<It, Compare &>(__first, __last, __comp);
+            return;
+        }
+        --__limit;
+        It __pivot = std::__pcc_divide(__first, __last, __comp);
+        // The recursion takes the shorter side.
+        if (__pivot - __first < __last - __pivot) {
+            std::__pcc_introsort(__first, __pivot, __comp, __limit);
+            __first = __pivot + 1;
+        } else {
+            std::__pcc_introsort(__pivot + 1, __last, __comp, __limit);
+            __last = __pivot;
+        }
+    }
+    std::__pcc_insertion_sort(__first, __last, __comp);
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 void sort(It __first, It __last, Compare __comp) {
+    std::__pcc_introsort(__first, __last, __comp, std::__pcc_division_limit(__last - __first));
+}
+template<class It> _PCC_CONSTEXPR20 void sort(It __first, It __last) { std::sort(__first, __last, __pcc_less()); }
+
+template<class It, class Compare> _PCC_CONSTEXPR20 It is_sorted_until(It __first, It __last, Compare __comp) {
+    if (__first == __last) return __last;
+    It __next = __first;
+    while (++__next != __last) {
+        if (__comp(*__next, *__first)) return __next;
+        __first = __next;
+    }
+    return __last;
+}
+template<class It> _PCC_CONSTEXPR20 It is_sorted_until(It __first, It __last) {
+    return std::is_sorted_until(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 bool is_sorted(It __first, It __last, Compare __comp) {
+    return std::is_sorted_until(__first, __last, __comp) == __last;
+}
+template<class It> _PCC_CONSTEXPR20 bool is_sorted(It __first, It __last) {
+    return std::is_sorted(__first, __last, __pcc_less());
+}
+
+// Gathers the smallest elements in a heap in front of __middle.
+template<class It, class Compare>
+_PCC_CONSTEXPR20 void __pcc_heap_select(It __first, It __middle, It __last, Compare &__comp) {
+    std::make_heap<It, Compare &>(__first, __middle, __comp);
+    for (It __i = __middle; __i != __last; ++__i)
+        if (__comp(*__i, *__first)) {
+            __pcc_value_t<It> __value = std::move(*__i);
+            *__i = std::move(*__first);
+            std::__pcc_sift_down(__first, __middle - __first, __pcc_difference_t<It>(0), __value, __comp);
+        }
+}
+template<class It, class Compare>
+_PCC_CONSTEXPR20 void partial_sort(It __first, It __middle, It __last, Compare __comp) {
+    if (__first == __middle) return;
+    std::__pcc_heap_select(__first, __middle, __last, __comp);
+    std::sort_heap<It, Compare &>(__first, __middle, __comp);
+}
+template<class It> _PCC_CONSTEXPR20 void partial_sort(It __first, It __middle, It __last) {
+    std::partial_sort(__first, __middle, __last, __pcc_less());
+}
+template<class In, class It, class Compare>
+_PCC_CONSTEXPR20 It partial_sort_copy(In __first, In __last, It __result, It __result_last, Compare __comp) {
+    It __end = __result;
+    for (; __first != __last && __end != __result_last; ++__first, (void)++__end) *__end = *__first;
+    if (__end == __result) return __end;
+    std::make_heap<It, Compare &>(__result, __end, __comp);
+    for (; __first != __last; ++__first)
+        if (__comp(*__first, *__result)) {
+            __pcc_value_t<It> __value = *__first;
+            std::__pcc_sift_down(__result, __end - __result, __pcc_difference_t<It>(0), __value, __comp);
+        }
+    std::sort_heap<It, Compare &>(__result, __end, __comp);
+    return __end;
+}
+template<class In, class It>
+_PCC_CONSTEXPR20 It partial_sort_copy(In __first, In __last, It __result, It __result_last) {
+    return std::partial_sort_copy(__first, __last, __result, __result_last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 void nth_element(It __first, It __nth, It __last, Compare __comp) {
+    if (__nth == __last) return;
+    int __limit = std::__pcc_division_limit(__last - __first);
+    while (__last - __first > 16) {
+        if (__limit == 0) {
+            std::__pcc_heap_select(__first, __nth + 1, __last, __comp);
+            std::iter_swap(__first, __nth);
+            return;
+        }
+        --__limit;
+        It __pivot = std::__pcc_divide(__first, __last, __comp);
+        if (__pivot == __nth) return;
+        if (__pivot < __nth) __first = __pivot + 1;
+        else __last = __pivot;
+    }
+    std::__pcc_insertion_sort(__first, __last, __comp);
+}
+template<class It> _PCC_CONSTEXPR20 void nth_element(It __first, It __nth, It __last) {
+    std::nth_element(__first, __nth, __last, __pcc_less());
+}
+
+// [alg.binary.search]
+template<class It, class T, class Compare>
+_PCC_CONSTEXPR20 It lower_bound(It __first, It __last, const T &__value, Compare __comp) {
+    __pcc_difference_t<It> __n = std::distance(__first, __last);
+    while (__n > 0) {
+        __pcc_difference_t<It> __half = __n / 2;
+        It __middle = std::next(__first, __half);
+        if (__comp(*__middle, __value)) {
+            __first = ++__middle;
+            __n -= __half + 1;
+        } else {
+            __n = __half;
+        }
+    }
+    return __first;
+}
+template<class It, class T> _PCC_CONSTEXPR20 It lower_bound(It __first, It __last, const T &__value) {
+    return std::lower_bound(__first, __last, __value, __pcc_less());
+}
+template<class It, class T, class Compare>
+_PCC_CONSTEXPR20 It upper_bound(It __first, It __last, const T &__value, Compare __comp) {
+    __pcc_difference_t<It> __n = std::distance(__first, __last);
+    while (__n > 0) {
+        __pcc_difference_t<It> __half = __n / 2;
+        It __middle = std::next(__first, __half);
+        if (__comp(__value, *__middle)) {
+            __n = __half;
+        } else {
+            __first = ++__middle;
+            __n -= __half + 1;
+        }
+    }
+    return __first;
+}
+template<class It, class T> _PCC_CONSTEXPR20 It upper_bound(It __first, It __last, const T &__value) {
+    return std::upper_bound(__first, __last, __value, __pcc_less());
+}
+template<class It, class T, class Compare>
+_PCC_CONSTEXPR20 pair<It, It> equal_range(It __first, It __last, const T &__value, Compare __comp) {
+    It __low = std::lower_bound<It, T, Compare &>(__first, __last, __value, __comp);
+    return pair<It, It>(__low, std::upper_bound<It, T, Compare &>(__low, __last, __value, __comp));
+}
+template<class It, class T> _PCC_CONSTEXPR20 pair<It, It> equal_range(It __first, It __last, const T &__value) {
+    return std::equal_range(__first, __last, __value, __pcc_less());
+}
+template<class It, class T, class Compare>
+_PCC_CONSTEXPR20 bool binary_search(It __first, It __last, const T &__value, Compare __comp) {
+    __first = std::lower_bound<It, T, Compare &>(__first, __last, __value, __comp);
+    return __first != __last && !__comp(__value, *__first);
+}
+template<class It, class T> _PCC_CONSTEXPR20 bool binary_search(It __first, It __last, const T &__value) {
+    return std::binary_search(__first, __last, __value, __pcc_less());
+}
+
+// [alg.merge]. Of equal elements those of the first range come first.
+template<class A, class B, class Out, class Compare>
+_PCC_CONSTEXPR20 Out merge(A __first1, A __last1, B __first2, B __last2, Out __result, Compare __comp) {
+    for (; __first1 != __last1 && __first2 != __last2; ++__result)
+        if (__comp(*__first2, *__first1)) {
+            *__result = *__first2;
+            ++__first2;
+        } else {
+            *__result = *__first1;
+            ++__first1;
+        }
+    return std::copy(__first2, __last2, std::copy(__first1, __last1, __result));
+}
+template<class A, class B, class Out>
+_PCC_CONSTEXPR20 Out merge(A __first1, A __last1, B __first2, B __last2, Out __result) {
+    return std::merge(__first1, __last1, __first2, __last2, __result, __pcc_less());
+}
+// Moves the shorter part into the buffer. If it does not fit, exchanges the
+// elements between two cuts that belong together and merges both sides.
+template<class It, class Compare, class Buffer>
+inline void __pcc_merge_parts(It __first, It __middle, It __last, __pcc_difference_t<It> __n1, __pcc_difference_t<It> __n2,
+                       Compare &__comp, Buffer &__buffer) {
+    typedef __pcc_value_t<It> __value;
+    while (__n1 != 0 && __n2 != 0) {
+        if (__n1 <= __n2 && __n1 <= __buffer.capacity()) {
+            __buffer.fill(__first, __middle);
+            __value *__i = __buffer.begin();
+            for (; __i != __buffer.end() && __middle != __last; ++__first)
+                if (__comp(*__middle, *__i)) {
+                    *__first = std::move(*__middle);
+                    ++__middle;
+                } else {
+                    *__first = std::move(*__i);
+                    ++__i;
+                }
+            std::move(__i, __buffer.end(), __first);
+            __buffer.clear();
+            return;
+        }
+        if (__n2 <= __buffer.capacity()) {
+            __buffer.fill(__middle, __last);
+            __value *__i = __buffer.end();
+            while (__i != __buffer.begin() && __middle != __first) {
+                It __before = __middle;
+                --__before;
+                if (__comp(*(__i - 1), *__before)) {
+                    *--__last = std::move(*__before);
+                    __middle = __before;
+                } else {
+                    *--__last = std::move(*--__i);
+                }
+            }
+            std::move_backward(__buffer.begin(), __i, __last);
+            __buffer.clear();
+            return;
+        }
+        if (__n1 + __n2 == 2) {
+            if (__comp(*__middle, *__first)) std::iter_swap(__first, __middle);
+            return;
+        }
+        It __cut1 = __first;
+        It __cut2 = __middle;
+        __pcc_difference_t<It> __left1 = 0;
+        __pcc_difference_t<It> __left2 = 0;
+        if (__n1 > __n2) {
+            __left1 = __n1 / 2;
+            std::advance(__cut1, __left1);
+            __cut2 = std::lower_bound<It, __value, Compare &>(__middle, __last, *__cut1, __comp);
+            __left2 = std::distance(__middle, __cut2);
+        } else {
+            __left2 = __n2 / 2;
+            std::advance(__cut2, __left2);
+            __cut1 = std::upper_bound<It, __value, Compare &>(__first, __middle, *__cut2, __comp);
+            __left1 = std::distance(__first, __cut1);
+        }
+        It __center = std::rotate(__cut1, __middle, __cut2);
+        std::__pcc_merge_parts(__first, __cut1, __center, __left1, __left2, __comp, __buffer);
+        __first = __center;
+        __middle = __cut2;
+        __n1 -= __left1;
+        __n2 -= __left2;
+    }
+}
+template<class It, class Compare> inline void inplace_merge(It __first, It __middle, It __last, Compare __comp) {
+    const __pcc_difference_t<It> __n1 = std::distance(__first, __middle);
+    const __pcc_difference_t<It> __n2 = std::distance(__middle, __last);
+    if (__n1 == 0 || __n2 == 0) return;
+    __pcc_merge_buffer<__pcc_value_t<It>> __buffer(__n1 < __n2 ? __n1 : __n2);
+    std::__pcc_merge_parts(__first, __middle, __last, __n1, __n2, __comp, __buffer);
+}
+template<class It> inline void inplace_merge(It __first, It __middle, It __last) {
+    std::inplace_merge(__first, __middle, __last, __pcc_less());
+}
+template<class It, class Compare, class Buffer>
+inline void __pcc_merge_sort(It __first, It __last, __pcc_difference_t<It> __n, Compare &__comp, Buffer &__buffer) {
+    if (__n <= 16) {
+        std::__pcc_insertion_sort(__first, __last, __comp);
+        return;
+    }
+    const __pcc_difference_t<It> __half = __n / 2;
+    It __middle = __first + __half;
+    std::__pcc_merge_sort(__first, __middle, __half, __comp, __buffer);
+    std::__pcc_merge_sort(__middle, __last, __n - __half, __comp, __buffer);
+    // Parts that are in order already need no buffer.
+    if (__comp(*__middle, *(__middle - 1)))
+        std::__pcc_merge_parts(__first, __middle, __last, __half, __n - __half, __comp, __buffer);
+}
+template<class It, class Compare> inline void stable_sort(It __first, It __last, Compare __comp) {
+    const __pcc_difference_t<It> __n = __last - __first;
+    __pcc_merge_buffer<__pcc_value_t<It>> __buffer(__n <= 16 ? 0 : __n / 2);
+    std::__pcc_merge_sort(__first, __last, __n, __comp, __buffer);
+}
+template<class It> inline void stable_sort(It __first, It __last) { std::stable_sort(__first, __last, __pcc_less()); }
+
+// [alg.set.operations]
+template<class A, class B, class Compare>
+_PCC_CONSTEXPR20 bool includes(A __first1, A __last1, B __first2, B __last2, Compare __comp) {
+    for (; __first2 != __last2; ++__first1) {
+        if (__first1 == __last1 || __comp(*__first2, *__first1)) return false;
+        if (!__comp(*__first1, *__first2)) ++__first2;
+    }
+    return true;
+}
+template<class A, class B> _PCC_CONSTEXPR20 bool includes(A __first1, A __last1, B __first2, B __last2) {
+    return std::includes(__first1, __last1, __first2, __last2, __pcc_less());
+}
+template<class A, class B, class Out, class Compare>
+_PCC_CONSTEXPR20 Out set_union(A __first1, A __last1, B __first2, B __last2, Out __result, Compare __comp) {
+    for (; __first1 != __last1 && __first2 != __last2; ++__result)
+        if (__comp(*__first2, *__first1)) {
+            *__result = *__first2;
+            ++__first2;
+        } else {
+            if (!__comp(*__first1, *__first2)) ++__first2;
+            *__result = *__first1;
+            ++__first1;
+        }
+    return std::copy(__first2, __last2, std::copy(__first1, __last1, __result));
+}
+template<class A, class B, class Out>
+_PCC_CONSTEXPR20 Out set_union(A __first1, A __last1, B __first2, B __last2, Out __result) {
+    return std::set_union(__first1, __last1, __first2, __last2, __result, __pcc_less());
+}
+template<class A, class B, class Out, class Compare>
+_PCC_CONSTEXPR20 Out set_intersection(A __first1, A __last1, B __first2, B __last2, Out __result, Compare __comp) {
+    while (__first1 != __last1 && __first2 != __last2)
+        if (__comp(*__first1, *__first2)) {
+            ++__first1;
+        } else {
+            if (!__comp(*__first2, *__first1)) {
+                *__result = *__first1;
+                ++__result;
+                ++__first1;
+            }
+            ++__first2;
+        }
+    return __result;
+}
+template<class A, class B, class Out>
+_PCC_CONSTEXPR20 Out set_intersection(A __first1, A __last1, B __first2, B __last2, Out __result) {
+    return std::set_intersection(__first1, __last1, __first2, __last2, __result, __pcc_less());
+}
+template<class A, class B, class Out, class Compare>
+_PCC_CONSTEXPR20 Out set_difference(A __first1, A __last1, B __first2, B __last2, Out __result, Compare __comp) {
+    while (__first1 != __last1 && __first2 != __last2)
+        if (__comp(*__first1, *__first2)) {
+            *__result = *__first1;
+            ++__result;
+            ++__first1;
+        } else {
+            if (!__comp(*__first2, *__first1)) ++__first1;
+            ++__first2;
+        }
+    return std::copy(__first1, __last1, __result);
+}
+template<class A, class B, class Out>
+_PCC_CONSTEXPR20 Out set_difference(A __first1, A __last1, B __first2, B __last2, Out __result) {
+    return std::set_difference(__first1, __last1, __first2, __last2, __result, __pcc_less());
+}
+template<class A, class B, class Out, class Compare>
+_PCC_CONSTEXPR20 Out set_symmetric_difference(A __first1, A __last1, B __first2, B __last2, Out __result,
+                                              Compare __comp) {
+    while (__first1 != __last1 && __first2 != __last2)
+        if (__comp(*__first1, *__first2)) {
+            *__result = *__first1;
+            ++__result;
+            ++__first1;
+        } else {
+            if (__comp(*__first2, *__first1)) {
+                *__result = *__first2;
+                ++__result;
+            } else {
+                ++__first1;
+            }
+            ++__first2;
+        }
+    return std::copy(__first2, __last2, std::copy(__first1, __last1, __result));
+}
+template<class A, class B, class Out>
+_PCC_CONSTEXPR20 Out set_symmetric_difference(A __first1, A __last1, B __first2, B __last2, Out __result) {
+    return std::set_symmetric_difference(__first1, __last1, __first2, __last2, __result, __pcc_less());
+}
+
+// [alg.lex.comparison], [alg.three.way]
+template<class A, class B, class Compare>
+_PCC_CONSTEXPR20 bool lexicographical_compare(A __first1, A __last1, B __first2, B __last2, Compare __comp) {
+    for (; __first1 != __last1 && __first2 != __last2; ++__first1, (void)++__first2) {
+        if (__comp(*__first1, *__first2)) return true;
+        if (__comp(*__first2, *__first1)) return false;
+    }
+    return __first1 == __last1 && __first2 != __last2;
+}
+template<class A, class B>
+_PCC_CONSTEXPR20 bool lexicographical_compare(A __first1, A __last1, B __first2, B __last2) {
+    return std::lexicographical_compare(__first1, __last1, __first2, __last2, __pcc_less());
+}
+#if __cplusplus >= 202002L
+template<class A, class B, class Compare>
+constexpr auto lexicographical_compare_three_way(A __first1, A __last1, B __first2, B __last2, Compare __comp)
+    -> decltype(__comp(*__first1, *__first2)) {
+    for (; __first1 != __last1 && __first2 != __last2; ++__first1, (void)++__first2) {
+        decltype(__comp(*__first1, *__first2)) __order = __comp(*__first1, *__first2);
+        if (__order != 0) return __order;
+    }
+    if (__first1 != __last1) return strong_ordering::greater;
+    if (__first2 != __last2) return strong_ordering::less;
+    return strong_ordering::equal;
+}
+struct __pcc_three_way {
+    template<class A, class B> constexpr auto operator()(const A &__a, const B &__b) const -> decltype(__a <=> __b) {
+        return __a <=> __b;
+    }
+};
+template<class A, class B>
+constexpr auto lexicographical_compare_three_way(A __first1, A __last1, B __first2, B __last2)
+    -> decltype(*__first1 <=> *__first2) {
+    return std::lexicographical_compare_three_way(__first1, __last1, __first2, __last2, __pcc_three_way());
+}
+#endif
+
+// [alg.permutation.generators]
+template<class It, class Compare> _PCC_CONSTEXPR20 bool next_permutation(It __first, It __last, Compare __comp) {
+    if (__first == __last) return false;
+    It __i = __last;
+    if (--__i == __first) return false;
+    for (;;) {
+        It __after = __i;
+        if (__comp(*--__i, *__after)) {
+            It __j = __last;
+            while (!__comp(*__i, *--__j)) {}
+            std::iter_swap(__i, __j);
+            std::reverse(__after, __last);
+            return true;
+        }
+        if (__i == __first) {
+            std::reverse(__first, __last);
+            return false;
+        }
+    }
+}
+template<class It> _PCC_CONSTEXPR20 bool next_permutation(It __first, It __last) {
+    return std::next_permutation(__first, __last, __pcc_less());
+}
+template<class It, class Compare> _PCC_CONSTEXPR20 bool prev_permutation(It __first, It __last, Compare __comp) {
+    if (__first == __last) return false;
+    It __i = __last;
+    if (--__i == __first) return false;
+    for (;;) {
+        It __after = __i;
+        if (__comp(*__after, *--__i)) {
+            It __j = __last;
+            while (!__comp(*--__j, *__i)) {}
+            std::iter_swap(__i, __j);
+            std::reverse(__after, __last);
+            return true;
+        }
+        if (__i == __first) {
+            std::reverse(__first, __last);
+            return false;
+        }
+    }
+}
+template<class It> _PCC_CONSTEXPR20 bool prev_permutation(It __first, It __last) {
+    return std::prev_permutation(__first, __last, __pcc_less());
 }
 }
 #endif

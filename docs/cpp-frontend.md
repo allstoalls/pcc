@@ -328,7 +328,9 @@ A class whose destructor, or every copy operation, is deleted is not trivially
 copyable, and one without a usable default constructor is not trivial
 ([class]/6). Some compilers count these classes as trivial.
 
-`<type_traits>` lacks `common_type`, `invoke_result`, `is_invocable`,
+`std::common_type` follows the type of a conditional expression and a program's
+specializations ([tests](../tests/cpp/test_cpp_common_type.py)). `<type_traits>`
+lacks `invoke_result`, `is_invocable`,
 `aligned_storage`, the swappable traits, the member pointer categories and
 `has_virtual_destructor`. `<utility>` lacks `move_if_noexcept`.
 
@@ -632,7 +634,12 @@ change that, except on Windows, where the result of a function with such a class
 type is diagnosed. Unqualified calls with class arguments use argument-dependent
 lookup. A prvalue that needs an object gets a temporary. If the result could
 still refer to it, as in `make().begin()`, the temporary lives in the enclosing
-block. A conditional expression may select between such values.
+block.
+
+A conditional expression selects between objects, xvalues and class values of
+any kind. An operand of another type is converted to the class of the other one,
+and only the selected arm constructs the result object
+([tests](../tests/cpp/test_cpp_conditional_class_values.py)).
 
 A class with a destructor or copy constructor is returned in storage that the
 caller provides (`class_result_objects.py`). A local object that every `return`
@@ -697,10 +704,18 @@ An arithmetic argument bound to a const reference can supply a reference
 result in the same full-expression. The compiler reserves distinct local
 storage and evaluates the argument only when the call runs. The
 [selection tests](../tests/cpp/test_cpp_minmax.py) check nested calls,
-short-circuiting and the first argument's identity on ties. The owned
-`<algorithm>` provides the two-argument `std::min` and `std::max` templates.
-Constant evaluation of these calls, comparator overloads and initializer
-list overloads remain open.
+short-circuiting and the first argument's identity on ties. Constant evaluation
+of these calls remains open.
+
+`<algorithm>` has the C++17 algorithms, `std::shift_left`, `std::shift_right` and
+`std::lexicographical_compare_three_way`
+([tests](../tests/cpp/test_cpp_algorithm_header.py)). Objects are only moved, and
+the numbers of comparisons are within the bounds of the standard also for
+adversarial input. The algorithms that may allocate a buffer fall back to a
+slower form without it. The overloads with an execution policy are missing.
+Those that C++20 makes `constexpr` are declared so, but a constant expression
+cannot run their loops yet. `<numeric>` has the C++17 operations and
+`std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
 
 Aggregates may contain arrays of classes whose special members are trivial,
 with brace elision and string initialization, and so may local variables. An
@@ -924,8 +939,7 @@ enumerators and case labels. An `explicit` one takes part in casts, direct
 initialization and, for `bool`, in conditions and logical operators. A
 conversion function to a class competes with the converting constructors of that
 class. Binding a non-const reference to the result, a class that is incomplete
-at the declaration, a conditional expression that converts a class operand,
-conversion function templates, and a built-in operator whose operand has several
+at the declaration, conversion function templates, and a built-in operator whose operand has several
 conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).
 

@@ -121,7 +121,15 @@ def xvalue(denoted, coord):
     only by the owners that check for a trivial copy.
     """
     if unqualified(denoted.dtype) == 'nullptr':
-        raise CppDiagnostic('cpp.unsupported.references', 'an xvalue of type nullptr_t is not implemented', coord)
+        # [conv.lval]/3.1: its value is nullptr, whatever the object holds.
+        from pcc.frontends.cpp.parser import CppParser
+        target = c_ast.Typename(None, [], CppParser._scalar_type(None, 'nullptr', coord), coord)
+        node = c_ast.Cast(target, c_ast.Constant('int', '0', coord), coord)
+        evaluated = denoted.discarded_node if denoted.discarded_known else c_ast.UnaryOp('&', denoted.node, coord)
+        result = type(denoted)(node if evaluated is None else c_ast.ExprList([evaluated, node], coord), 'nullptr',
+                               constant_fact=denoted.constant_fact, null_pointer=True)
+        result.xvalue_object = denoted
+        return result
     result = type(denoted)(denoted.node, denoted.dtype, constant_fact=denoted.constant_fact,
                            discarded_known=denoted.discarded_known, discarded_node=denoted.discarded_node)
     result.xvalue_object = denoted
