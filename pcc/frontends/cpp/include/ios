@@ -1,12 +1,58 @@
-// C++17 [ios.openmode]. Other facilities of ios_base are still incomplete.
+// C++17 [ios.syn], [ios.base], [ios], [std.ios.manip]. There are no locales,
+// callbacks and user words. Streams use the characters of the "C" locale.
 #ifndef _PCC_CXX_IOS
 #define _PCC_CXX_IOS
+
+#pragma GCC system_header
+
+#include <__pcc_char_traits.h>
 #include <iosfwd>
+#include <utility>
+#include <system_error>
+#define _PCC_STREAM_CATCH(stream) catch (...) { (stream).__after_exception(); }
+
 namespace std {
+enum class io_errc { stream = 1 };
+template<> struct is_error_code_enum<io_errc> : public true_type {};
+class __pcc_iostream_category : public error_category {
+public:
+    const char *name() const noexcept override { return "iostream"; }
+    string message(int) const override { return "iostream error"; }
+};
+inline const error_category &iostream_category() noexcept { return __pcc_permanent<__pcc_iostream_category>(); }
+inline error_code make_error_code(io_errc __e) noexcept { return error_code(static_cast<int>(__e), iostream_category()); }
+inline error_condition make_error_condition(io_errc __e) noexcept {
+    return error_condition(static_cast<int>(__e), iostream_category());
+}
+
 class ios_base {
- protected:
-    ios_base() {}
- public:
+public:
+    typedef unsigned int fmtflags;
+    static constexpr fmtflags boolalpha = 1;
+    static constexpr fmtflags showbase = 2;
+    static constexpr fmtflags showpoint = 4;
+    static constexpr fmtflags showpos = 8;
+    static constexpr fmtflags skipws = 16;
+    static constexpr fmtflags unitbuf = 32;
+    static constexpr fmtflags uppercase = 64;
+    static constexpr fmtflags dec = 128;
+    static constexpr fmtflags oct = 256;
+    static constexpr fmtflags hex = 512;
+    static constexpr fmtflags left = 1024;
+    static constexpr fmtflags right = 2048;
+    static constexpr fmtflags internal = 4096;
+    static constexpr fmtflags fixed = 8192;
+    static constexpr fmtflags scientific = 16384;
+    static constexpr fmtflags basefield = dec | oct | hex;
+    static constexpr fmtflags adjustfield = left | right | internal;
+    static constexpr fmtflags floatfield = fixed | scientific;
+
+    typedef unsigned int iostate;
+    static constexpr iostate goodbit = 0;
+    static constexpr iostate badbit = 1;
+    static constexpr iostate eofbit = 2;
+    static constexpr iostate failbit = 4;
+
     typedef unsigned int openmode;
     static constexpr openmode app = 1;
     static constexpr openmode ate = 2;
@@ -14,9 +60,201 @@ class ios_base {
     static constexpr openmode in = 8;
     static constexpr openmode out = 16;
     static constexpr openmode trunc = 32;
+
+    enum seekdir : int { beg, cur, end };
+
+    class failure : public system_error {
+    public:
+        explicit failure(const string &__text) : system_error(error_code(io_errc::stream), __text) {}
+        explicit failure(const char *__text) : system_error(error_code(io_errc::stream), __text) {}
+        failure(const string &__text, const error_code &__code) : system_error(__code, __text) {}
+        failure(const char *__text, const error_code &__code) : system_error(__code, __text) {}
+    };
+
+    // The standard streams always use the buffers of the C streams.
+    static bool sync_with_stdio(bool __sync = true) { return true; }
+    class Init {
+    public:
+        Init() {}
+        ~Init() {}
+    };
+
     ios_base(const ios_base &) = delete;
     ios_base &operator=(const ios_base &) = delete;
     virtual ~ios_base() {}
+
+    fmtflags flags() const { return __format; }
+    fmtflags flags(fmtflags __new) {
+        const fmtflags __old = __format;
+        __format = __new;
+        return __old;
+    }
+    fmtflags setf(fmtflags __new) { return flags(__format | __new); }
+    fmtflags setf(fmtflags __new, fmtflags __mask) { return flags((__format & ~__mask) | (__new & __mask)); }
+    void unsetf(fmtflags __mask) { __format &= ~__mask; }
+    streamsize precision() const { return __digits; }
+    streamsize precision(streamsize __new) {
+        const streamsize __old = __digits;
+        __digits = __new;
+        return __old;
+    }
+    streamsize width() const { return __columns; }
+    streamsize width(streamsize __new) {
+        const streamsize __old = __columns;
+        __columns = __new;
+        return __old;
+    }
+
+protected:
+    ios_base() : __format(skipws | dec), __digits(6), __columns(0), __state(goodbit), __thrown(goodbit) {}
+
+    fmtflags __format;
+    streamsize __digits;
+    streamsize __columns;
+    iostate __state;
+    iostate __thrown;  // The states that throw a failure.
 };
+
+template<class CharT, class Traits>
+class basic_ios : public ios_base {
+    basic_streambuf<CharT, Traits> *__buffer;
+    basic_ostream<CharT, Traits> *__tied;
+    CharT __filler;
+
+public:
+    typedef CharT char_type;
+    typedef Traits traits_type;
+    typedef typename Traits::int_type int_type;
+    typedef typename Traits::pos_type pos_type;
+    typedef typename Traits::off_type off_type;
+
+    explicit basic_ios(basic_streambuf<CharT, Traits> *__sb) { init(__sb); }
+    virtual ~basic_ios() {}
+
+    explicit operator bool() const { return !fail(); }
+    bool operator!() const { return fail(); }
+    iostate rdstate() const { return __state; }
+    void clear(iostate __new = goodbit) {
+        __state = __buffer == nullptr ? __new | badbit : __new;
+        if ((__state & __thrown) != 0) throw failure("ios_base::clear");
+    }
+    void setstate(iostate __new) { clear(__state | __new); }
+    bool good() const { return __state == goodbit; }
+    bool eof() const { return (__state & eofbit) != 0; }
+    bool fail() const { return (__state & (failbit | badbit)) != 0; }
+    bool bad() const { return (__state & badbit) != 0; }
+    iostate exceptions() const { return __thrown; }
+    void exceptions(iostate __mask) {
+        __thrown = __mask;
+        clear(__state);
+    }
+    // [ostream.formatted.reqmts]: an operation that an exception ends sets badbit, and the exception goes on
+    // only if exceptions() has this bit. Called in a handler.
+    void __after_exception() {
+        __state |= badbit;
+        if ((__thrown & badbit) != 0) throw;
+    }
+
+    basic_streambuf<CharT, Traits> *rdbuf() const { return __buffer; }
+    basic_streambuf<CharT, Traits> *rdbuf(basic_streambuf<CharT, Traits> *__sb) {
+        basic_streambuf<CharT, Traits> *__old = __buffer;
+        __buffer = __sb;
+        clear();
+        return __old;
+    }
+    basic_ostream<CharT, Traits> *tie() const { return __tied; }
+    basic_ostream<CharT, Traits> *tie(basic_ostream<CharT, Traits> *__new) {
+        basic_ostream<CharT, Traits> *__old = __tied;
+        __tied = __new;
+        return __old;
+    }
+    CharT fill() const { return __filler; }
+    CharT fill(CharT __new) {
+        const CharT __old = __filler;
+        __filler = __new;
+        return __old;
+    }
+    basic_ios &copyfmt(const basic_ios &__other) {
+        if (this == &__other) return *this;
+        __format = __other.__format;
+        __digits = __other.__digits;
+        __columns = __other.__columns;
+        __tied = __other.__tied;
+        __filler = __other.__filler;
+        exceptions(__other.__thrown);
+        return *this;
+    }
+    char narrow(CharT __c, char __other) const {
+        const int_type __i = Traits::to_int_type(__c);
+        return __i < 128 || sizeof(CharT) == 1 ? static_cast<char>(__c) : __other;
+    }
+    CharT widen(char __c) const { return static_cast<CharT>(__c); }
+
+protected:
+    basic_ios() : __buffer(nullptr), __tied(nullptr), __filler() {}
+    void init(basic_streambuf<CharT, Traits> *__sb) {
+        __buffer = __sb;
+        __tied = nullptr;
+        __state = __sb == nullptr ? badbit : goodbit;
+        __thrown = goodbit;
+        __format = skipws | dec;
+        __digits = 6;
+        __columns = 0;
+        __filler = static_cast<CharT>(' ');
+    }
+    void move(basic_ios &__other) {
+        __format = __other.__format;
+        __digits = __other.__digits;
+        __columns = __other.__columns;
+        __state = __other.__state;
+        __thrown = __other.__thrown;
+        __tied = __other.__tied;
+        __other.__tied = nullptr;
+        __filler = __other.__filler;
+        __buffer = nullptr;
+    }
+    void move(basic_ios &&__other) { move(__other); }
+    void swap(basic_ios &__other) noexcept {
+        std::swap(__format, __other.__format);
+        std::swap(__digits, __other.__digits);
+        std::swap(__columns, __other.__columns);
+        std::swap(__state, __other.__state);
+        std::swap(__thrown, __other.__thrown);
+        std::swap(__tied, __other.__tied);
+        std::swap(__filler, __other.__filler);
+    }
+    void set_rdbuf(basic_streambuf<CharT, Traits> *__sb) { __buffer = __sb; }
+};
+
+#define _PCC_FLAG_MANIPULATOR(name) \
+inline ios_base &name(ios_base &__s) { __s.setf(ios_base::name); return __s; } \
+inline ios_base &no##name(ios_base &__s) { __s.unsetf(ios_base::name); return __s; }
+#define _PCC_FIELD_MANIPULATOR(name, field) \
+inline ios_base &name(ios_base &__s) { __s.setf(ios_base::name, ios_base::field); return __s; }
+_PCC_FLAG_MANIPULATOR(boolalpha)
+_PCC_FLAG_MANIPULATOR(showbase)
+_PCC_FLAG_MANIPULATOR(showpoint)
+_PCC_FLAG_MANIPULATOR(showpos)
+_PCC_FLAG_MANIPULATOR(skipws)
+_PCC_FLAG_MANIPULATOR(uppercase)
+_PCC_FLAG_MANIPULATOR(unitbuf)
+_PCC_FIELD_MANIPULATOR(internal, adjustfield)
+_PCC_FIELD_MANIPULATOR(left, adjustfield)
+_PCC_FIELD_MANIPULATOR(right, adjustfield)
+_PCC_FIELD_MANIPULATOR(dec, basefield)
+_PCC_FIELD_MANIPULATOR(hex, basefield)
+_PCC_FIELD_MANIPULATOR(oct, basefield)
+_PCC_FIELD_MANIPULATOR(fixed, floatfield)
+_PCC_FIELD_MANIPULATOR(scientific, floatfield)
+#undef _PCC_FLAG_MANIPULATOR
+#undef _PCC_FIELD_MANIPULATOR
+inline ios_base &hexfloat(ios_base &__s) {
+    __s.setf(ios_base::floatfield, ios_base::floatfield);
+    return __s;
+}
+inline ios_base &defaultfloat(ios_base &__s) {
+    __s.unsetf(ios_base::floatfield);
+    return __s;
+}
 }
 #endif

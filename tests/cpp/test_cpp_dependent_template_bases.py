@@ -3,8 +3,7 @@
 N4659 [temp.dep]/3, [meta.rel]. `is_base_of` derives from
 `integral_constant<bool, __is_base_of(Base, Derived)>`, so each specialization
 names its own base. Its class template has no members, whose lookup would have
-to ignore that base. GAPS are valid C++17 that stays diagnosed; INVALID must be
-rejected by both compilers.
+to ignore that base. INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -95,9 +94,6 @@ INVALID = (
     ('template<class T>struct A;template<class T>struct B:A<T>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.incomplete-class'),
     ('template<class T>struct A;template<class T>struct B:A<T*>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.instantiation-depth'),
 )
-GAPS = (
-    ('template<class T>struct A{static int f(){return 3;}};template<class T>struct B:A<T>{};int run(){return B<int>::f();}', 'cpp.unsupported.class-templates'),
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -138,15 +134,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

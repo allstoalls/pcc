@@ -1,0 +1,252 @@
+// C++17 [file.streams], without locales and std::filesystem paths. The characters of a wide file are bytes.
+#ifndef _PCC_CXX_FSTREAM
+#define _PCC_CXX_FSTREAM
+
+#pragma GCC system_header
+
+#include <__pcc_stdio_file.h>
+#include <istream>
+#include <ostream>
+#include <string>
+extern "C" {
+FILE *fopen(const char *__restrict, const char *__restrict);
+int fclose(FILE *);
+int fflush(FILE *);
+int fseek(FILE *, long, int);
+long ftell(FILE *);
+size_t fread(void *__restrict, size_t, size_t, FILE *__restrict);
+size_t fwrite(const void *__restrict, size_t, size_t, FILE *__restrict);
+}
+
+namespace std {
+// The buffer holds what was read ahead or what is not written yet, never both.
+template<class CharT, class Traits>
+class basic_filebuf : public basic_streambuf<CharT, Traits> {
+public:
+    typedef CharT char_type;
+    typedef Traits traits_type;
+    typedef typename Traits::int_type int_type;
+    typedef typename Traits::pos_type pos_type;
+    typedef typename Traits::off_type off_type;
+
+    basic_filebuf() : __file(nullptr), __mode(0), __own(nullptr), __room(nullptr), __size(0), __state(__idle) {}
+    basic_filebuf(const basic_filebuf &) = delete;
+    basic_filebuf &operator=(const basic_filebuf &) = delete;
+    basic_filebuf(basic_filebuf &&__other) : basic_filebuf() { swap(__other); }
+    basic_filebuf &operator=(basic_filebuf &&__other) {
+        close();
+        swap(__other);
+        return *this;
+    }
+    ~basic_filebuf() override {
+        try { close(); }
+        catch (...) {}
+        ::operator delete(__own);
+    }
+    void swap(basic_filebuf &__other) {
+        basic_streambuf<CharT, Traits>::swap(__other);
+        std::swap(__file, __other.__file);
+        std::swap(__mode, __other.__mode);
+        std::swap(__own, __other.__own);
+        std::swap(__room, __other.__room);
+        std::swap(__size, __other.__size);
+        std::swap(__state, __other.__state);
+    }
+
+    bool is_open() const { return __file != nullptr; }
+    basic_filebuf *open(const char *__name, ios_base::openmode __which) {
+        const char *const __how = __c_mode(__which & ~ios_base::ate);
+        if (__file != nullptr || __how == nullptr) return nullptr;
+        __file = ::fopen(__name, __how);
+        if (__file == nullptr) return nullptr;
+        __mode = __which;
+        __idle_areas();
+        if ((__which & ios_base::ate) != 0 && ::fseek(__file, 0, 2) != 0) {
+            close();
+            return nullptr;
+        }
+        return this;
+    }
+    basic_filebuf *open(const string &__name, ios_base::openmode __which) { return open(__name.c_str(), __which); }
+    basic_filebuf *close() {
+        if (__file == nullptr) return nullptr;
+        const bool __written = __settle();
+        const bool __closed = ::fclose(__file) == 0;
+        __file = nullptr;
+        __mode = 0;
+        __idle_areas();
+        return __written && __closed ? this : nullptr;
+    }
+
+protected:
+    basic_streambuf<CharT, Traits> *setbuf(CharT *__s, streamsize __n) override {
+        if (__state != __idle) return this;
+        __room = __s;
+        __size = __s == nullptr ? 1 : __n;
+        return this;
+    }
+    int_type underflow() override {
+        if (__file == nullptr || (__mode & ios_base::in) == 0 || __state == __writing && !__settle())
+            return Traits::eof();
+        if (this->gptr() < this->egptr()) return Traits::to_int_type(*this->gptr());
+        __allocate();
+        const bool __keep = __state == __reading && this->gptr() != this->eback() && __size > 1;
+        if (__keep) __room[0] = this->gptr()[-1];  // For unget().
+        size_t __count = 0;
+        if constexpr (sizeof(CharT) == 1) {
+            __count = ::fread(__room + __keep, 1, __size - __keep, __file);
+        } else {
+            unsigned char __byte = 0;
+            for (; __count < __size - __keep && ::fread(&__byte, 1, 1, __file) == 1; ++__count)
+                __room[__keep + __count] = static_cast<CharT>(__byte);
+        }
+        __state = __reading;
+        this->setg(__room, __room + __keep, __room + __keep + __count);
+        return __count == 0 ? Traits::eof() : Traits::to_int_type(*this->gptr());
+    }
+    int_type pbackfail(int_type __c = Traits::eof()) override {
+        if (__state != __reading || this->gptr() == this->eback()) return Traits::eof();
+        this->gbump(-1);
+        if (!Traits::eq_int_type(__c, Traits::eof())) *this->gptr() = Traits::to_char_type(__c);
+        return Traits::not_eof(__c);
+    }
+    int_type overflow(int_type __c = Traits::eof()) override {
+        if (__file == nullptr || (__mode & (ios_base::out | ios_base::app)) == 0) return Traits::eof();
+        if (!__settle()) return Traits::eof();
+        __allocate();
+        __state = __writing;
+        this->setp(__room, __room + __size);
+        if (Traits::eq_int_type(__c, Traits::eof())) return Traits::not_eof(__c);
+        *this->pptr() = Traits::to_char_type(__c);
+        this->pbump(1);
+        return __c;
+    }
+    int sync() override {
+        if (__file == nullptr) return 0;
+        const bool __output = __state == __writing;
+        return __settle() && (!__output || ::fflush(__file) == 0) ? 0 : -1;
+    }
+    pos_type seekoff(off_type __off, ios_base::seekdir __way,
+                     ios_base::openmode = ios_base::in | ios_base::out) override {
+        if (__file == nullptr || !__settle() || ::fseek(__file, __off, __way == ios_base::beg ? 0
+                : __way == ios_base::cur ? 1 : 2) != 0) return pos_type(off_type(-1));
+        return pos_type(off_type(::ftell(__file)));
+    }
+    pos_type seekpos(pos_type __to, ios_base::openmode __which = ios_base::in | ios_base::out) override {
+        return seekoff(off_type(__to), ios_base::beg, __which);
+    }
+
+private:
+    static constexpr int __idle = 0;
+    static constexpr int __reading = 1;
+    static constexpr int __writing = 2;
+    FILE *__file;
+    ios_base::openmode __mode;
+    CharT *__own;   // The buffer if setbuf() gave none.
+    CharT *__room;
+    size_t __size;
+    int __state;
+
+    // [filebuf.members], table 117.
+    static const char *__c_mode(ios_base::openmode __which) {
+        const bool __binary = (__which & ios_base::binary) != 0;
+        switch (__which & ~ios_base::binary) {
+        case ios_base::out:
+        case ios_base::out | ios_base::trunc: return __binary ? "wb" : "w";
+        case ios_base::app:
+        case ios_base::out | ios_base::app: return __binary ? "ab" : "a";
+        case ios_base::in: return __binary ? "rb" : "r";
+        case ios_base::in | ios_base::out: return __binary ? "r+b" : "r+";
+        case ios_base::in | ios_base::out | ios_base::trunc: return __binary ? "w+b" : "w+";
+        case ios_base::in | ios_base::app:
+        case ios_base::in | ios_base::out | ios_base::app: return __binary ? "a+b" : "a+";
+        }
+        return nullptr;
+    }
+    void __allocate() {
+        if (__size == 0) __size = 4096;
+        if (__room == nullptr) __room = __own = static_cast<CharT *>(::operator new(__size * sizeof(CharT)));
+    }
+    void __idle_areas() {
+        __state = __idle;
+        this->setg(nullptr, nullptr, nullptr);
+        this->setp(nullptr, nullptr);
+    }
+    // Writes what waits, or moves the file back to the next character to read.
+    bool __settle() {
+        bool __done = true;
+        if (__state == __writing) {
+            const size_t __count = this->pptr() - this->pbase();
+            if constexpr (sizeof(CharT) == 1) {
+                __done = ::fwrite(this->pbase(), 1, __count, __file) == __count;
+            } else {
+                for (size_t __i = 0; __i != __count && __done; ++__i) {
+                    const unsigned char __byte = static_cast<unsigned char>(this->pbase()[__i]);
+                    __done = ::fwrite(&__byte, 1, 1, __file) == 1;
+                }
+            }
+        } else if (__state == __reading) {
+            // The C standard asks for a positioning function between input and output.
+            __done = ::fseek(__file, -static_cast<long>(this->egptr() - this->gptr()), 1) == 0;
+        }
+        __idle_areas();
+        return __done;
+    }
+};
+
+#define _PCC_FILE_STREAM(name, base, added, initial) \
+template<class CharT, class Traits> \
+class name : public base<CharT, Traits> { \
+    basic_filebuf<CharT, Traits> __buffer; \
+\
+public: \
+    typedef CharT char_type; \
+    typedef Traits traits_type; \
+    typedef typename Traits::int_type int_type; \
+    typedef typename Traits::pos_type pos_type; \
+    typedef typename Traits::off_type off_type; \
+\
+    name() : base<CharT, Traits>(&__buffer) {} \
+    explicit name(const char *__name, ios_base::openmode __which = initial) : base<CharT, Traits>(&__buffer) { \
+        open(__name, __which); \
+    } \
+    explicit name(const string &__name, ios_base::openmode __which = initial) : base<CharT, Traits>(&__buffer) { \
+        open(__name, __which); \
+    } \
+    name(const name &) = delete; \
+    name &operator=(const name &) = delete; \
+    name(name &&__other) \
+        : base<CharT, Traits>(std::move(__other)), __buffer(std::move(__other.__buffer)) { \
+        this->set_rdbuf(&__buffer); \
+    } \
+    name &operator=(name &&__other) { \
+        base<CharT, Traits>::operator=(std::move(__other)); \
+        __buffer = std::move(__other.__buffer); \
+        return *this; \
+    } \
+    ~name() override {} \
+    void swap(name &__other) { \
+        base<CharT, Traits>::swap(__other); \
+        __buffer.swap(__other.__buffer); \
+    } \
+    basic_filebuf<CharT, Traits> *rdbuf() const { return const_cast<basic_filebuf<CharT, Traits> *>(&__buffer); } \
+    bool is_open() const { return __buffer.is_open(); } \
+    void open(const char *__name, ios_base::openmode __which = initial) { \
+        if (__buffer.open(__name, __which | added) == nullptr) this->setstate(ios_base::failbit); \
+        else this->clear(); \
+    } \
+    void open(const string &__name, ios_base::openmode __which = initial) { open(__name.c_str(), __which); } \
+    void close() { \
+        if (__buffer.close() == nullptr) this->setstate(ios_base::failbit); \
+    } \
+}; \
+template<class CharT, class Traits> \
+inline void swap(name<CharT, Traits> &__a, name<CharT, Traits> &__b) { __a.swap(__b); }
+_PCC_FILE_STREAM(basic_ifstream, basic_istream, ios_base::in, ios_base::in)
+_PCC_FILE_STREAM(basic_ofstream, basic_ostream, ios_base::out, ios_base::out)
+_PCC_FILE_STREAM(basic_fstream, basic_iostream, 0, ios_base::in | ios_base::out)
+#undef _PCC_FILE_STREAM
+template<class CharT, class Traits>
+inline void swap(basic_filebuf<CharT, Traits> &__a, basic_filebuf<CharT, Traits> &__b) { __a.swap(__b); }
+}
+#endif

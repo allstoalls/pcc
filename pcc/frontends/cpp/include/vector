@@ -13,7 +13,9 @@
 #include <cstddef>
 #include <initializer_list>
 #include <new>
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
 #include <stdexcept>
+#endif
 #include <type_traits>
 #include <utility>
 

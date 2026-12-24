@@ -156,7 +156,7 @@ constexpr type operator op(basic_string_view<CharT, Traits> __a, const T &__t) {
     const basic_string_view<CharT, Traits> __b = __t; \
     return expression; \
 }
-#if __cplusplus >= 202002L
+#if __cplusplus >= 202002L && !defined(__PCC_CXX_NO_EXTERNAL_ODR)
 _PCC_VIEW_COMPARISON(bool, ==, __a.size() == __b.size() && __a.compare(__b) == 0)
 _PCC_VIEW_COMPARISON(strong_ordering, <=>, __a.compare(__b) <=> 0)
 #else

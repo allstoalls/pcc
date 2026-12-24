@@ -26,6 +26,7 @@ template<class T> struct hash : __pcc_enum_hash<T> {};
 template<class T> struct hash<T *> {
     size_t operator()(T *__value) const noexcept { return reinterpret_cast<uintptr_t>(__value); }
 };
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR // The members of these classes are ordinary inline functions.
 template<> struct hash<nullptr_t> {
     size_t operator()(nullptr_t) const noexcept { return 0; }
 };
@@ -77,6 +78,7 @@ template<> struct hash<long double> {
         return static_cast<size_t>(__bits);
     }
 };
+#endif
 #endif
 }
 #endif

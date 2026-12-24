@@ -1126,9 +1126,10 @@ position of the call, which for a default argument is the call that uses it
 identifiers. `NULL` is an integer zero as wide as a pointer.
 
 `T x{}` value-initializes an object whose class has a default constructor, also
-an `explicit` one. `reinterpret_cast` converts between pointers of any depth and
-does not cast away constness at any level. Arrays, references, functions and
-integers in it are diagnosed.
+an `explicit` one. `reinterpret_cast` converts between pointers of any depth,
+pointers and integers, and to a reference, and does not cast away constness at any level.
+`(T &)x` uses the same object too, but not where it would make a temporary one
+([tests](../tests/cpp/test_cpp_reference_casts.py)).
 
 `<cmath>` and `<math.h>` define `isnan`, `isinf` and `isfinite` for `float` and
 `double`, and for `long double` where it has the format of `double`. An overload
@@ -1281,30 +1282,19 @@ assignment to a base subobject checks access and constness. The
 `<stdexcept>` classes that accept a caller's message retain their own
 reference-counted storage.
 
-At `f3cd463a4`, [the stream tests](../tests/cpp/test_cpp_ostream.py) execute
-the three insertion operators from the pinned Highway `base.h` in isolation.
-The owned `<ostream>` and `<streambuf>` support narrow characters, strings,
-decimal integers, `bool`, and floating values and pointers in the default
-format, which the target's `snprintf` writes. Single-character output uses the put area first, then
-calls the virtual `overflow` with an unsigned character value. Block output
-and synchronization dispatch to `xsputn` and `sync`. The
-[dispatch tests](../tests/cpp/test_cpp_streambuf_dispatch.py) cover full
-buffers, embedded zeros, partial writes and derived overrides. The retained
-class template instantiator requests definitions for non-null table entries
-and records direct member calls for construction checks. Manipulators,
-locales, exception masks and a binary128 `long double` remain outside this
-subset.
-
-The [stream declaration tests](../tests/cpp/test_cpp_iosfwd.py) check
-`<iosfwd>` aliases on four targets. Including `<ostream>` later completes
-the same narrow stream and buffer types. The
-[string stream tests](../tests/cpp/test_cpp_string_streams.py) write through
-`ostringstream` and `stringbuf`, read embedded zeros and unsigned bytes and
-check the input position after growth. Buffers own their storage and
-respect the input and output bits of the initial open mode. The
-initially empty narrow streams return their contents from `str()` and still
-lack replacement of the contents, seeking, putback and moves. File streams, wide stream operations and
-position types also remain open.
+The stream headers `<ios>`, `<streambuf>`, `<ostream>`, `<istream>`, `<iostream>`, `<sstream>`,
+`<fstream>` and `<iomanip>` have the classes, functions and manipulators of C++17 for `char` and
+`wchar_t`, except those that need a locale (`imbue`, `getloc`, `put_time`, `get_money` and
+the like), `iword`, `pword` and callbacks. Streams use the characters of the "C"
+locale. The C library formats and reads floating-point numbers. The standard streams write through
+those of `<stdio.h>` and have no buffer of their own, so both can be mixed. A wide character of a file or of
+`std::wcout` is one byte. There is no `long double` input or output on Linux arm64. On Windows the
+headers are not implemented, except `<iosfwd>`
+([tests](../tests/cpp/test_cpp_stream_headers.py)). Earlier tests cover
+[the inserters of Highway](../tests/cpp/test_cpp_ostream.py),
+[the calls of virtual buffer functions](../tests/cpp/test_cpp_streambuf_dispatch.py),
+[the declarations on four targets](../tests/cpp/test_cpp_iosfwd.py) and
+[string streams](../tests/cpp/test_cpp_string_streams.py).
 
 The owned [optional header](../pcc/frontends/cpp/include/optional) holds
 scalars, aggregates and classes, also move-only and const ones, with `nullopt`,

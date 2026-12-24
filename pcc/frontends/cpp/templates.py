@@ -634,6 +634,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
         if getattr(argument, 'cpp_overload_set', False):
             from pcc.frontends.cpp.overload_sets import deduce as deduce_overload
             deduce_overload(parameter, argument, bindings, len(explicit), _deduce_type_pattern)
+            unbound_is_nonviable = True  # [temp.deduct.call]/6: it may deduce nothing.
             continue
         array = arrays[position] if position < len(arrays) and isinstance(parameter, ReferenceType) else None
         argument = argument if array is None else array

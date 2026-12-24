@@ -109,6 +109,7 @@ def named_assignment(parser, naming, receiver, coord):
     if owner is not naming:
         require_accessible_base(parser.scope, owner, naming, coord)
         receiver = base_subobject(parser, receiver, naming, coord)
+        receiver.object_class = owner
     parser._expect('(')
     arguments = parser._call_arguments()
     if len(arguments) != 1:

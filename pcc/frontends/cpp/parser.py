@@ -197,6 +197,9 @@ class Expression:
         # Whether this lvalue, or the lvalue that this is the address of, stands
         # for the object of an rvalue ([over.match.funcs]/5).
         self.rvalue_object = False
+        # The class of the object whose base subobject a qualified name like
+        # `Base::operator=` uses, for [class.protected]. Kept like rvalue_object.
+        self.object_class = None
         # Whether this class prvalue is of the const type, which its object then has.
         self.constant_object = False
         # The array or function lvalue that this pointer decayed from (array_references.py).
@@ -3834,6 +3837,9 @@ class CppParser:
             self.cursor.take()
             dtype = pointer_type_id(self, self._type())
             self._expect(")")
+            if isinstance(dtype, ReferenceType) and self.template_function is None and not self.parsing_template:
+                from pcc.frontends.cpp.cstyle_casts import convert_reference
+                return convert_reference(self, dtype, self._unary(), token.coord)
             return self._explicit_arithmetic_cast(dtype, self._unary(), token.coord, "C-style")
         if token.value in ("++", "--"):
             self.cursor.take()
@@ -4064,6 +4070,8 @@ class CppParser:
         result = self._unary_result(operator, expression, coord)
         if operator == "&" and expression.rvalue_object:
             result.rvalue_object = True
+        if operator == "&":
+            result.object_class = expression.object_class
         return result
 
     def _unary_result(self, operator, expression, coord):
@@ -4563,6 +4571,15 @@ class CppParser:
         return Expression(node, symbol.dtype,
                           constant_fact=not_constant(symbol.dtype, "implicit object parameter", coord))
 
+    def _naming_class(self, name):
+        """The class before the last `::` of a qualified name, or None."""
+        from pcc.frontends.cpp.declarators import QualifiedName
+        if len(name.parts) == 1:
+            return None
+        naming = self.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
+                                         qualifier_only=True)
+        return unqualified(naming.dtype) if naming is not None and is_class_type(naming.dtype) else None
+
     def _primary(self, address_operand=False):
         token = self.cursor.take()
         if token.value.startswith("__is_"):
@@ -4660,13 +4677,11 @@ class CppParser:
             name = self._name()
             token = name.identifier
             if token.value == "operator=":
-                from pcc.frontends.cpp.declarators import QualifiedName
                 from pcc.frontends.cpp.operators import named_assignment
-                naming = self.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
-                                                 qualifier_only=True)
-                if naming is None or not is_class_type(naming.dtype):
+                naming = self._naming_class(name)
+                if naming is None:
                     raise CppDiagnostic("cpp.undeclared", "undeclared name '" + "::".join(name.parts) + "'", token.coord)
-                return named_assignment(self, naming.dtype, None, token.coord)
+                return named_assignment(self, naming, None, token.coord)
             symbol = self._template_named(self.scope.resolve_name(name))
         elif token.value not in TYPE_WORDS:
             if token.value == "static_assert" and self.template_function is not None:
@@ -4769,10 +4784,10 @@ class CppParser:
                 from pcc.frontends.cpp.member_template_calls import has_templates, call as call_template
                 if has_templates(symbol):
                     return call_template(self, symbol, None, arguments, token.coord,
-                                         named=True, explicit=explicit_arguments,
+                                         named=True, explicit=explicit_arguments, naming=self._naming_class(name),
                                          virtual_dispatch=not name.global_scope and len(name.parts) == 1)
                 from pcc.frontends.cpp.members import call_named_member
-                return call_named_member(self, symbol, arguments, token.coord,
+                return call_named_member(self, symbol, arguments, token.coord, naming=self._naming_class(name),
                                          virtual_dispatch=not name.global_scope and len(name.parts) == 1)
             unqualified_call = not name.global_scope and len(name.parts) == 1
             if unqualified_call:
@@ -4806,7 +4821,8 @@ class CppParser:
                                 "a parameter cannot be potentially evaluated in a default argument", token.coord)
         if symbol.kind == "function":
             from pcc.frontends.cpp.function_pointers import designator
-            return designator(self, symbol, token.coord)
+            return designator(self, symbol, token.coord,
+                              self._naming_class(name) if getattr(symbol, "class_owner", None) is not None else None)
         if symbol.kind == "template-value":
             return Expression(Pattern("template-value", token.coord, symbol.template_parameter),
                               symbol.dtype, symbol=symbol)

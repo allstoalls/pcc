@@ -11,7 +11,9 @@
 
 #include <__pcc_addressof.h>
 #include <__pcc_allocator.h>
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR // Its classes need inline functions with one definition for all units.
 #include <__pcc_shared_ptr.h>
+#endif
 #include <__pcc_uninitialized.h>
 #include <__pcc_unique_ptr.h>
 #include <cstddef>

@@ -37,6 +37,23 @@ def _cast_fact(expression, source, target, coord):
     return not_constant(target, "a pointer cast is not a C++17 core constant expression", coord)
 
 
+def convert_reference(parser, dtype, expression, coord):
+    """`(T &)x` ([expr.cast]/4). Access to a base class is not checked."""
+    from pcc.frontends.cpp.conversion_functions import referent
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    from pcc.frontends.cpp.reinterpret_casts import converted_object
+    from pcc.frontends.cpp.types import PointerType, const_qualified
+    expression = referent(parser, expression, dtype, coord, direct=True)
+    source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
+    before, after = unqualified(source.dtype), unqualified(dtype.referent)
+    related = before == after or derived_to_base(before, after) or derived_to_base(after, before)
+    if not source.lvalue or source.bit_field or not related and (dtype.rvalue or const_qualified(dtype.referent)):
+        # A static_cast can make a temporary object here.
+        raise CppDiagnostic("cpp.unsupported.c-style-cast", "this cast to a reference is not implemented", coord)
+    address = parser._unary_expression("&", source, coord)
+    return converted_object(source, convert(parser, PointerType(dtype.referent), address, coord), dtype, coord)
+
+
 def convert(parser, target, expression, coord, *, reinterpret=False):
     """The cast to or from a pointer, or None when neither type is one."""
     from pcc.frontends.cpp.conditional_expressions import _typed_pointer

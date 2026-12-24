@@ -115,13 +115,9 @@ INVALID = (
     ('private-target-type', 'class Owner{using Hidden=int;};'
      'int*f(char*p){return reinterpret_cast<Owner::Hidden*>(p);}', 'cpp.member-access'),
 )
-DEFERRED = (
-    ('array-pointer', 'void f(int(*p)[2]){reinterpret_cast<char(*)[8]>(p);}', 'cpp.unsupported.syntax'),
-    ('reference-result', 'void f(int&n){reinterpret_cast<char&>(n);}', 'cpp.unsupported.references'),
-)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + DEFERRED, ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_reinterpret_pointer_diagnostics_precede_emission(name, source, code):
     with pytest.raises(CppDiagnostic) as caught:
         CppParser().parse(source)

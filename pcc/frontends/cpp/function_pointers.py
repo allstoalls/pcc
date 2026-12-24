@@ -98,8 +98,8 @@ def overloaded(expression):
     return expression.symbol is not None and expression.symbol.kind == "function"
 
 
-def designator(parser, group, coord):
-    """The value of a function name that is not called directly."""
+def designator(parser, group, coord, naming=None):
+    """The value of a function name that is not called directly. `naming` is the class that qualifies it."""
     from pcc.frontends.cpp.parser import Expression
     if not _in_pattern(parser) and len(group.overloads) == 1 and not group.overloads[0].template_parameters:
         selected = group.overloads[0]
@@ -109,7 +109,8 @@ def designator(parser, group, coord):
             return _designated(parser, selected, coord)
         if getattr(selected, "method_static", False):
             # [class.static.mfct]: an ordinary function in the class's scope.
-            parser.scope.check_named_member_access(selected, coord)
+            from pcc.frontends.cpp.members import check_static_access
+            check_static_access(parser.scope, selected, naming, coord)
             selected = selected.used_member or selected
             if not parser.unevaluated_depth:
                 from pcc.frontends.cpp.class_template_members import request_body

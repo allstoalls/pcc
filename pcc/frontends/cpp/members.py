@@ -176,8 +176,8 @@ def require_nontemplate_mixed_call(parser, group, coord):
                             coord)
 
 
-def call_named_member(parser, group, arguments, coord, virtual_dispatch=True):
-    """`f(args)` / `C::f(args)` naming a member function without an object.
+def call_named_member(parser, group, arguments, coord, virtual_dispatch=True, naming=None):
+    """`f(args)` / `C::f(args)` naming a member function without an object. `naming` is the class C.
 
     [over.call.func]/3: the implied object is (*this) when a member function
     of C (or a class derived from it) is being defined, else a contrived
@@ -188,7 +188,7 @@ def call_named_member(parser, group, arguments, coord, virtual_dispatch=True):
         from pcc.frontends.cpp.member_template_patterns import pattern_named_call
         return pattern_named_call(parser, group, arguments, coord, virtual_dispatch)
     if is_static_group(group):
-        return call_static_member(parser, group, arguments, coord)
+        return call_static_member(parser, group, arguments, coord, naming=naming)
     if not is_mixed_group(group):
         return call_member(parser, group, parser._implicit_object(group.class_owner, coord), arguments, coord,
                            virtual_dispatch=virtual_dispatch)
@@ -204,11 +204,20 @@ def call_named_member(parser, group, arguments, coord, virtual_dispatch=True):
     selected = select_member_overload(parser, group, contrived,
                                       [parser._decay_array(arg) for arg in arguments], coord)
     if getattr(selected, "method_static", False):
-        return call_static_member(parser, single_overload(group, selected, coord), arguments, coord)
+        return call_static_member(parser, single_overload(group, selected, coord), arguments, coord, naming=naming)
     if object_expression is None:
         raise missing
     return call_member(parser, single_overload(group, selected, coord), object_expression, arguments, coord,
                        virtual_dispatch=virtual_dispatch)
+
+
+def check_static_access(scope, selected, naming, coord):
+    """The access of a static member function named without an object, as a member of `naming` if that is given."""
+    if naming is None or naming is selected.class_owner:
+        scope.check_named_member_access(selected, coord)
+        return
+    from pcc.frontends.cpp.inheritance import require_member_access
+    require_member_access(scope, selected, naming, None, coord)
 
 
 def single_overload(group, selected, coord):
@@ -252,7 +261,11 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     # [class.protected] uses the original object type, before conversion to
     # the declaring base. Check the selected overload, not its public group.
     if object_class is None:
-        object_class = unqualified(unqualified(object_expression.dtype).pointee)
+        object_class = object_expression.object_class
+        if object_class is not None:
+            naming_class = unqualified(unqualified(object_expression.dtype).pointee)
+        else:
+            object_class = unqualified(unqualified(object_expression.dtype).pointee)
     if not check_access:
         pass
     elif object_class is not selected.class_owner:
@@ -330,7 +343,7 @@ def is_static_group(group):
                                          for method in group.overloads)
 
 
-def call_static_member(parser, group, arguments, coord, discarded_base=None, check_access=True):
+def call_static_member(parser, group, arguments, coord, discarded_base=None, check_access=True, naming=None):
     # [class.static.mfct]: no this parameter. [expr.ref]/[expr.call]: an
     # object-qualified postfix expression is still evaluated before arguments.
     require_nontemplate_mixed_call(parser, group, coord)
@@ -350,7 +363,7 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None, che
                                 [arg.lvalue or arg.assignment_result for arg in arguments])
     parser._check_call_value_abi(selected, coord)
     if check_access:
-        parser.scope.check_named_member_access(selected, coord)
+        check_static_access(parser.scope, selected, naming, coord)
     selected = selected.used_member or selected
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, coord)

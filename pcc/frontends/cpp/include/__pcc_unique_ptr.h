@@ -6,6 +6,7 @@
 
 #include <__pcc_hash.h>
 #include <cstddef>
+#include <iosfwd>
 #include <type_traits>
 #include <utility>
 
@@ -107,7 +108,7 @@ public:
         return *this;
     }
 
-    T &operator*() const { return *__owned.__ptr; }
+    add_lvalue_reference_t<T> operator*() const { return *__owned.__ptr; }
     pointer operator->() const noexcept { return __owned.__ptr; }
     pointer get() const noexcept { return __owned.__ptr; }
     remove_reference_t<D> &get_deleter() noexcept { return __owned.__deleter(); }
@@ -236,6 +237,14 @@ template<class T> inline enable_if_t<!is_array<T>::value, unique_ptr<T> > make_u
 }
 template<class T> inline enable_if_t<is_array<T>::value && extent<T>::value == 0, unique_ptr<T> > make_unique_for_overwrite(size_t __n) {
     return unique_ptr<T>(new remove_extent_t<T>[__n]);
+}
+#endif
+
+#if __cplusplus >= 202002L
+// [unique.ptr.io]
+template<class CharT, class Traits, class T, class D>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, const unique_ptr<T, D> &__p) {
+    return __out << __p.get();
 }
 #endif
 

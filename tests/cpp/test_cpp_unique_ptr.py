@@ -145,7 +145,7 @@ def test_reference_lifetime(name, tmp_path):
     ("std::unique_ptr<int> p; std::unique_ptr<int> q; q = p;", "cpp.use-of-deleted-function"),
     ("std::unique_ptr<int, long> p;", "cpp.not-callable"),
     ("std::unique_ptr<int> p = new int(1);", "cpp.no-viable-overload"),
-    ("std::unique_ptr<void> p;", "cpp.invalid-reference-type"),
+    ("std::unique_ptr<void> p;", "cpp.invalid-sizeof"),
     ("std::unique_ptr<int> p; bool b = p;", "cpp.invalid-conversion"),
 ])
 def test_unsupported_or_copying_owners_are_rejected(body, code):

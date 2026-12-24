@@ -1,13 +1,12 @@
 // PCC-owned iterators; N4659 [iterator.synopsis], and in C++20 the access
 // functions and iterator operations of std::ranges.
-//
-// Stream iterators are not provided, so a use of one is diagnosed.
 #ifndef _PCC_CXX_ITERATOR
 #define _PCC_CXX_ITERATOR
 
 #pragma GCC system_header
 
 #include <__pcc_iterator.h>
+#include <__pcc_stream_iterator.h>
 #if __cplusplus >= 202002L
 #include <__pcc_ranges.h>
 #endif

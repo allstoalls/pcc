@@ -16,6 +16,7 @@
 #include <__pcc_unique_ptr.h>
 #include <cstddef>
 #include <exception>
+#include <iosfwd>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -447,6 +448,12 @@ template<> struct owner_less<void> {
     using is_transparent = void;
     template<class X, class Y> bool operator()(const X &__x, const Y &__y) const noexcept { return __x.owner_before(__y); }
 };
+}
+
+// [util.smartptr.shared.io]
+template<class CharT, class Traits, class T>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, const shared_ptr<T> &__p) {
+    return __out << __p.get();
 }
 
 template<class T> struct hash<shared_ptr<T> > {

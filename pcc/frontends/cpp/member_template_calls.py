@@ -107,8 +107,12 @@ def selected_member(parser, group, receiver, arguments, coord):
     return choose(parser, group, receiver, arguments, coord)
 
 
-def _check_access(parser, selected, receiver, owner, coord):
+def _check_access(parser, selected, receiver, owner, coord, naming=None):
     """[class.access.base]/5, [class.protected]: through the class of the object, or of the qualified name."""
+    if receiver is None and getattr(selected, 'method_static', False):
+        from pcc.frontends.cpp.members import check_static_access
+        check_static_access(parser.scope, selected, naming, coord)
+        return
     if receiver is None:
         parser.scope.check_named_member_access(selected, coord)
         return
@@ -121,7 +125,7 @@ def _check_access(parser, selected, receiver, owner, coord):
 
 
 def call(parser, group, receiver, arguments, coord, *, explicit=None, named=False,
-         virtual_dispatch=True, object_class=None):
+         virtual_dispatch=True, object_class=None, naming=None):
     from pcc.frontends.cpp.member_template_instances import request_selected
     from pcc.frontends.cpp.members import call_member, call_static_member, single_overload
     from pcc.frontends.cpp.parser import Expression
@@ -141,7 +145,7 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     actuals = [parser._decay_array(arg) for arg in arguments]
     probe = receiver if receiver is not None else Expression(None, PointerType(group.class_owner))
     selected = select(parser, group, probe, actuals, coord, explicit)
-    _check_access(parser, selected, None if named else receiver, object_class, coord)
+    _check_access(parser, selected, None if named else receiver, object_class, coord, naming)
     is_static = getattr(selected, 'method_static', False)
     if receiver is None and not is_static:
         raise missing

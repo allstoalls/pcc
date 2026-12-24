@@ -110,6 +110,6 @@ def call(parser, expression, operator, first, object_class):
             discarded = expression.discarded_node
         else:
             discarded = expression.node
-        return call_static_member(parser, one, arguments, coord, discarded)
+        return call_static_member(parser, one, arguments, coord, discarded, naming=naming)
     return call_member(parser, one, receiver, arguments, coord, virtual_dispatch=False,
                        object_class=object_class, naming_class=naming)
