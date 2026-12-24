@@ -1996,6 +1996,10 @@ def _rare_builtin(name):
         import _sitebuiltins
 
         value = getattr(_sitebuiltins, name)
+    elif name == "aiter":
+        value = aiter
+    elif name == "anext":
+        value = anext
     elif name == "_IncompleteInputError":
         import _pcc_incomplete
 

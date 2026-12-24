@@ -432,11 +432,31 @@ def py_obj_raise_not_iterable(o) -> None:
     _raise_typed_object_error(o, cstr("' object is not iterable"))
 
 
+@c_abi_export("py_obj_raise_not_awaitable")
+def py_obj_raise_not_awaitable(o) -> None:
+    """Raise the TypeError of ``await o``: "'int' object can't be awaited"."""
+    _raise_typed_object_error(o, cstr("' object can't be awaited"))
+
+
+@c_abi_export("py_obj_raise_not_exception")
+def py_obj_raise_not_exception(o) -> None:
+    """Raise the TypeError of ``throw(o)`` for something that is no exception."""
+    _raise_type_name_error(
+        cstr("exceptions must be classes or instances deriving from BaseException, not "), o, cstr(""))
+
+
 def _raise_typed_object_error(o, suffix) -> None:
     """TypeError "'<type(o).__name__>" + suffix."""
-    message = stack_alloc(160)
-    store_i8(message, 0, 39)
-    length: int = 1
+    _raise_type_name_error(cstr("'"), o, suffix)
+
+
+def _raise_type_name_error(prefix, o, suffix) -> None:
+    """TypeError prefix + type(o).__name__ + suffix."""
+    message = stack_alloc(240)
+    length: int = 0
+    while load_i8(prefix, length) != 0:
+        store_i8(message, length, load_i8(prefix, length))
+        length = length + 1
     name = py_obj_type_name(o)
     if ptr_is_null(name) == 0:
         text = py_str_utf8(name)

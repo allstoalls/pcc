@@ -103,6 +103,8 @@ pcc_gc_unregister_continuation_root = extern(
     c_void,
 )
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
+py_obj_raise_not_awaitable = extern("py_obj_raise_not_awaitable", (c_ptr,), c_void)
+py_obj_raise_not_exception = extern("py_obj_raise_not_exception", (c_ptr,), c_void)
 
 
 define_global_ptr_null("py_coroutine_class_cache")
@@ -331,7 +333,7 @@ def _coroutine_resume(coro, value, error, slots, scratch):
         return null()
     if state == _CORO_LEGACY_STATE or state == _CORO_FRESH_STATE:
         if ptr_is_null(error) and ptr_is_null(value) == 0 and ptr_eq(value, global_load_ptr("py_None")) == 0:
-            _raise_typeerror(cstr("cannot send non-None value to a just-started coroutine"))
+            _raise_typeerror(cstr("can't send non-None value to a just-started coroutine"))
             return null()
     if state == _CORO_LEGACY_STATE:
         if ptr_is_null(error) == 0:
@@ -352,7 +354,7 @@ def _coroutine_resume(coro, value, error, slots, scratch):
             py_raise(error)
             return null()
         if ptr_is_null(value) == 0 and ptr_eq(value, global_load_ptr("py_None")) == 0:
-            _raise_typeerror(cstr("cannot send non-None value to a just-started coroutine"))
+            _raise_typeerror(cstr("can't send non-None value to a just-started coroutine"))
             return null()
         entry = load_ptr(coro, _CORO_ENTRY_OFFSET)
         store_ptr(slots, _CORO_TEMP, call_ptr2(entry, pcc_gc_load_ptr(coro, ptr_add(coro, _CORO_CAPTURES_OFFSET)), pcc_gc_load_ptr(coro, ptr_add(coro, _CORO_ARGUMENTS_OFFSET))))
@@ -536,7 +538,7 @@ def _coroutine_normalize_throw(slots, scratch, count: int) -> int:
             return -1
         _coroutine_slot_drop(slots, scratch, _CORO_AUX)
     if py_exc_matches(load_ptr(slots, _CORO_OPERAND), py_exc_builtin_class(0)) == 0:
-        _raise_typeerror(cstr("exceptions must be classes or instances deriving from BaseException"))
+        py_obj_raise_not_exception(load_ptr(slots, _CORO_OPERAND))
         return -1
     if count >= 2:
         store_ptr(slots, _CORO_AUX, py_tuple_get(load_ptr(slots, _CORO_ARGS), 1))
@@ -889,14 +891,14 @@ def py_await(awaitable):
         result = _await_iterator(iterator)
         py_decref(iterator)
         return result
-    _raise_typeerror(cstr("object is not awaitable"))
+    py_obj_raise_not_awaitable(awaitable)
     return null()
 
 
 @c_abi_export("py_await_iterator")
 def py_await_iterator(awaitable):
     if ptr_is_null(awaitable) or is_tagged_int(awaitable):
-        _raise_typeerror(cstr("object is not awaitable"))
+        py_obj_raise_not_awaitable(awaitable)
         return null()
     if _type_of(awaitable) == PY_TYPE_COROUTINE:
         py_incref(awaitable)
@@ -904,7 +906,7 @@ def py_await_iterator(awaitable):
     method = py_obj_getattr(awaitable, cstr("__await__"))
     if ptr_is_null(method):
         py_clear_exception()
-        _raise_typeerror(cstr("object is not awaitable"))
+        py_obj_raise_not_awaitable(awaitable)
         return null()
     args = py_tuple_new(0)
     if ptr_is_null(args):
