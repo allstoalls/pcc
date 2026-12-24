@@ -1762,6 +1762,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_derived_class_values.py::test_programs_run_natively_with_owned_compile_assemble_and_link[parameters-and-results]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_dollar_identifiers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[macros-labels-and-names]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

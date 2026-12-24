@@ -262,6 +262,7 @@ ADMITTED = (
     'static auto x=3;int f(){return x;}',
     'constexpr auto x=3;int f(){return x;}',
     'struct S{int x;};bool operator&&(S a,S b){return a.x;}int f(S s){return s&&s;}',
+    'struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}',
 )
 INVALID = (
     ('struct S{};S*operator->(S&);', 'cpp.invalid-operator-function'),
@@ -332,7 +333,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
-    ('struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.class-value-abi'),
     # [namespace.udecl]/13 forbids this, but the reference compiler accepts it.
     ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.redeclaration'),
     ('inline int x=3;int f(){return x;}', 'cpp.unsupported.inline-variables'),

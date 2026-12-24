@@ -170,6 +170,7 @@ ADMITTED = (
     'struct E{};int f(E,int);int run(){return f(E{},3);}int f(E,int a){return a;}',
     'struct E{};int f(E,int a){return a;}int run(){E e;return f(true?e:e,3);}',
     'struct E{};int f(E,int a){return a;}struct K{E e;int n;E&get(){n++;return e;}};int run(){K k;k.n=0;int r=f(k.get(),3);return r*10+k.n;}',
+    'struct B{};struct D:B{int v;};D mk(){D d;d.v=1;return d;}int f(const B&,int a){return a;}int run(){return f(mk(),3);}',
 )
 INVALID = (
     ('struct B{};struct D:B{};int f(const D&){return 1;}int f(D){return 2;}int run(){D d;return f(d);}', 'cpp.ambiguous-overload'),
@@ -187,7 +188,6 @@ GAPS = (
     ('struct E;int f(E);struct E{};int f(E){return 5;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);int run(){return 1;}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};int f(E,...){return 3;}int run(){return f(E{},1);}', 'cpp.unsupported.class-value-abi'),
-    ('struct B{};struct D:B{int v;};D mk(){D d;d.v=1;return d;}int f(const B&,int a){return a;}int run(){return f(mk(),3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};int f(E e,int a){return a;}int run(){E e;return f(e,3)+f(static_cast<E>(e),4);}', 'cpp.unsupported.class-initialization'),
 )
 

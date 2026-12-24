@@ -690,6 +690,12 @@ and only the selected arm constructs the result object
 ([tests](../tests/cpp/test_cpp_conditional_class_values.py)).
 
 A class with a destructor or copy constructor is returned in storage that the
+A derived class whose copies are trivial is passed and returned as a C aggregate when each base
+that has data is a field of its own type in the C record (`class_values.py`). A class with a
+virtual base, or with a member in the tail padding of a base, uses the caller's storage or is
+diagnosed, as is the conversion of a derived class with constructors to a base by value
+([tests](../tests/cpp/test_cpp_derived_class_values.py)).
+
 caller provides (`class_result_objects.py`). A local object that every `return`
 names is built there, so nothing is copied or moved. The caller passes the address
 as the hidden first argument on x86-64 and in `x8` on AArch64.
