@@ -97,6 +97,7 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
     untag_int,
+    target_sys_platform,
 )
 
 define_global_i64_array("pcc_guarded_loop_counters", 0, 0, 0, 0, 0, 0)
@@ -5563,7 +5564,8 @@ def _syntax_error_str(o):
         data = py_str_utf8(filename)
         count: int = py_str_byte_len(filename)
         start: int = count
-        while start > 0 and load_i8(data, start - 1) != 47:  # '/'
+        separator: int = 92 if load_i8(target_sys_platform(), 0) == 119 else 47
+        while start > 0 and load_i8(data, start - 1) != separator:
             start = start - 1
         text = _joined_text(text, py_str_new(cstr(" ("), 2))
         text = _joined_text(text, py_str_new(ptr_add(data, start), count - start))
