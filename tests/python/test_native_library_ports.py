@@ -19,8 +19,9 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "io", "locale", "nturl2path", "optparse", "pty", "quopri",
-    "reprlib", "sched", "secrets", "stat", "tty", "weakref",
+    "_weakrefset", "base64", "codecs", "colorsys", "configparser", "filecmp", "fnmatch", "getopt", "gettext",
+    "graphlib", "hmac", "io", "locale", "netrc", "nturl2path", "numbers", "optparse", "pty", "quopri",
+    "reprlib", "sched", "secrets", "shlex", "stat", "textwrap", "tokenize", "tty", "weakref",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
@@ -198,6 +199,9 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
 if sys.platform != "win32":
     for _name in ("file_control", "terminal_control", "posix_subprocess"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+# One program for each module that is CPython's own file.
+for _path in sorted(_FIXTURES.glob("library_*.py")):
+    _PROGRAMS[_path.stem] = _path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))

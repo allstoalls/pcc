@@ -1,35 +1,75 @@
-"""pcc-native ``numbers``: the abstract base classes of the numeric tower.
+# Copyright 2007 Google, Inc. All Rights Reserved.
+# Licensed to PSF under a Contributor Agreement.
 
-``Number`` > ``Complex`` > ``Real`` > ``Rational`` > ``Integral``.  Each class
-names the operations a concrete type must supply and derives the others from
-them.  int, float and complex are registered here; a package registers its own
-scalar types with ``register``.
-"""
-from __future__ import annotations
+"""Abstract Base Classes (ABCs) for numbers, according to PEP 3141.
+
+TODO: Fill out more detailed documentation on the operators."""
+
+############ Maintenance notes #########################################
+#
+# ABCs are different from other standard library modules in that they
+# specify compliance tests.  In general, once an ABC has been published,
+# new methods (either abstract or concrete) cannot be added.
+#
+# Though classes that inherit from an ABC would automatically receive a
+# new mixin method, registered classes would become non-compliant and
+# violate the contract promised by ``isinstance(someobj, SomeABC)``.
+#
+# Though irritating, the correct procedure for adding new abstract or
+# mixin methods is to create a new ABC as a subclass of the previous
+# ABC.
+#
+# Because they are so hard to change, new ABCs should have their APIs
+# carefully thought through prior to publication.
+#
+# Since ABCMeta only checks for the presence of methods, it is possible
+# to alter the signature of a method by adding optional arguments
+# or changing parameter names.  This is still a bit dubious but at
+# least it won't cause isinstance() to return an incorrect result.
+#
+#
+#######################################################################
 
 from abc import ABCMeta, abstractmethod
 
 __all__ = ["Number", "Complex", "Real", "Rational", "Integral"]
 
-
 class Number(metaclass=ABCMeta):
-    """Base of every numeric class: ``isinstance(x, Number)`` asks for any
-    kind of number."""
+    """All numbers inherit from this class.
 
+    If you just want to check if an argument x is a number, without
+    caring what kind, use isinstance(x, Number).
+    """
     __slots__ = ()
 
-    # Each concrete class says itself how its values hash.
+    # Concrete numeric types must provide their own hash implementation
     __hash__ = None
 
 
+## Notes on Decimal
+## ----------------
+## Decimal has all of the methods specified by the Real abc, but it should
+## not be registered as a Real because decimals do not interoperate with
+## binary floats (i.e.  Decimal('3.14') + 2.71828 is undefined).  But,
+## abstract reals are expected to interoperate (i.e. R1 + R2 should be
+## expected to work if R1 and R2 are both Reals).
+
 class Complex(Number):
-    """The operations that work on complex numbers."""
+    """Complex defines the operations that work on the builtin complex type.
+
+    In short, those are: a conversion to complex, .real, .imag, +, -,
+    *, /, **, abs(), .conjugate, ==, and !=.
+
+    If it is given heterogeneous arguments, and doesn't have special
+    knowledge about them, it should fall back to the builtin complex
+    type as described below.
+    """
 
     __slots__ = ()
 
     @abstractmethod
     def __complex__(self):
-        """Return the value as a builtin complex."""
+        """Return a builtin complex instance. Called for complex(self)."""
 
     def __bool__(self):
         """True if self != 0. Called for bool(self)."""
@@ -38,13 +78,19 @@ class Complex(Number):
     @property
     @abstractmethod
     def real(self):
-        """The real component of this number; a Real."""
+        """Retrieve the real component of this number.
+
+        This should subclass Real.
+        """
         raise NotImplementedError
 
     @property
     @abstractmethod
     def imag(self):
-        """The imaginary component of this number; a Real."""
+        """Retrieve the imaginary component of this number.
+
+        This should subclass Real.
+        """
         raise NotImplementedError
 
     @abstractmethod
@@ -87,7 +133,7 @@ class Complex(Number):
 
     @abstractmethod
     def __truediv__(self, other):
-        """self / other"""
+        """self / other: Should promote to float when necessary."""
         raise NotImplementedError
 
     @abstractmethod
@@ -97,7 +143,7 @@ class Complex(Number):
 
     @abstractmethod
     def __pow__(self, exponent):
-        """self ** exponent"""
+        """self ** exponent; should promote to float or complex when necessary."""
         raise NotImplementedError
 
     @abstractmethod
@@ -107,7 +153,7 @@ class Complex(Number):
 
     @abstractmethod
     def __abs__(self):
-        """The distance from 0; a Real. Called for abs(self)."""
+        """Returns the Real distance from 0. Called for abs(self)."""
         raise NotImplementedError
 
     @abstractmethod
@@ -120,57 +166,83 @@ class Complex(Number):
         """self == other"""
         raise NotImplementedError
 
-
 Complex.register(complex)
 
 
 class Real(Complex):
-    """The operations that work on real numbers beside those of Complex."""
+    """To Complex, Real adds the operations that work on real numbers.
+
+    In short, those are: a conversion to float, trunc(), divmod,
+    %, <, <=, >, and >=.
+
+    Real also provides defaults for the derived operations.
+    """
 
     __slots__ = ()
 
     @abstractmethod
     def __float__(self):
-        """Return the value as a builtin float."""
+        """Any Real can be converted to a native float object.
+
+        Called for float(self)."""
         raise NotImplementedError
 
     @abstractmethod
     def __trunc__(self):
-        """The Integral nearest to self between 0 and self."""
+        """trunc(self): Truncates self to an Integral.
+
+        Returns an Integral i such that:
+          * i > 0 iff self > 0;
+          * abs(i) <= abs(self);
+          * for any Integral j satisfying the first two conditions,
+            abs(i) >= abs(j) [i.e. i has "maximal" abs among those].
+        i.e. "truncate towards 0".
+        """
         raise NotImplementedError
 
     @abstractmethod
     def __floor__(self):
-        """The greatest Integral that is not above self."""
+        """Finds the greatest Integral <= self."""
         raise NotImplementedError
 
     @abstractmethod
     def __ceil__(self):
-        """The least Integral that is not below self."""
+        """Finds the least Integral >= self."""
         raise NotImplementedError
 
     @abstractmethod
     def __round__(self, ndigits=None):
-        """self rounded to ndigits decimal places, half to even; an Integral
-        when ndigits is omitted or None."""
+        """Rounds self to ndigits decimal places, defaulting to 0.
+
+        If ndigits is omitted or None, returns an Integral, otherwise
+        returns a Real. Rounds half toward even.
+        """
         raise NotImplementedError
 
     def __divmod__(self, other):
-        """The pair (self // other, self % other)."""
+        """divmod(self, other): The pair (self // other, self % other).
+
+        Sometimes this can be computed faster than the pair of
+        operations.
+        """
         return (self // other, self % other)
 
     def __rdivmod__(self, other):
-        """The pair (other // self, other % self)."""
+        """divmod(other, self): The pair (other // self, other % self).
+
+        Sometimes this can be computed faster than the pair of
+        operations.
+        """
         return (other // self, other % self)
 
     @abstractmethod
     def __floordiv__(self, other):
-        """The floor of self / other."""
+        """self // other: The floor() of self/other."""
         raise NotImplementedError
 
     @abstractmethod
     def __rfloordiv__(self, other):
-        """The floor of other / self."""
+        """other // self: The floor() of other/self."""
         raise NotImplementedError
 
     @abstractmethod
@@ -185,7 +257,9 @@ class Real(Complex):
 
     @abstractmethod
     def __lt__(self, other):
-        """self < other"""
+        """self < other
+
+        < on Reals defines a total ordering, except perhaps for NaN."""
         raise NotImplementedError
 
     @abstractmethod
@@ -193,65 +267,91 @@ class Real(Complex):
         """self <= other"""
         raise NotImplementedError
 
+    # Concrete implementations of Complex abstract methods.
     def __complex__(self):
         """complex(self) == complex(float(self), 0)"""
         return complex(float(self))
 
     @property
     def real(self):
-        """A real number is its own real component."""
+        """Real numbers are their real component."""
         return +self
 
     @property
     def imag(self):
-        """A real number has no imaginary component."""
+        """Real numbers have no imaginary component."""
         return 0
 
     def conjugate(self):
-        """A real number is its own conjugate."""
+        """Conjugate is a no-op for Reals."""
         return +self
-
 
 Real.register(float)
 
 
 class Rational(Real):
-    """A Real with a ``numerator`` and a ``denominator`` in lowest terms."""
+    """To Real, Rational adds numerator and denominator properties.
+
+    The numerator and denominator values should be in lowest terms,
+    with a positive denominator.
+    """
 
     __slots__ = ()
 
     @property
     @abstractmethod
     def numerator(self):
+        """The numerator of a rational number in lowest terms."""
         raise NotImplementedError
 
     @property
     @abstractmethod
     def denominator(self):
+        """The denominator of a rational number in lowest terms.
+
+        This denominator should be positive.
+        """
         raise NotImplementedError
 
+    # Concrete implementation of Real's conversion to float.
     def __float__(self):
-        """float(self) = self.numerator / self.denominator, rounded once."""
+        """float(self) = self.numerator / self.denominator
+
+        It's important that this conversion use the integer's "true"
+        division rather than casting one side to float before dividing
+        so that ratios of huge integers convert without overflowing.
+
+        """
         return int(self.numerator) / int(self.denominator)
 
 
 class Integral(Rational):
-    """The operations of int: conversion, bit operations and powers modulo."""
+    """Integral adds methods that work on integral numbers.
+
+    In short, these are conversion to int, pow with modulus, and the
+    bit-string operations.
+    """
 
     __slots__ = ()
 
     @abstractmethod
     def __int__(self):
-        """Return the value as a builtin int."""
+        """int(self)"""
         raise NotImplementedError
 
     def __index__(self):
-        """The value as an index or a slice bound."""
+        """Called whenever an index is needed, such as in slicing"""
         return int(self)
 
     @abstractmethod
     def __pow__(self, exponent, modulus=None):
-        """self ** exponent % modulus"""
+        """self ** exponent % modulus, but maybe faster.
+
+        Accept the modulus argument if you want to support the
+        3-argument version of pow(). Raise a TypeError if exponent < 0
+        or any argument isn't Integral. Otherwise, just implement the
+        2-argument version described in Complex.
+        """
         raise NotImplementedError
 
     @abstractmethod
@@ -309,19 +409,19 @@ class Integral(Rational):
         """~self"""
         raise NotImplementedError
 
+    # Concrete implementations of Rational and Real abstract methods.
     def __float__(self):
         """float(self) == float(int(self))"""
         return float(int(self))
 
     @property
     def numerator(self):
-        """An integer is its own numerator."""
+        """Integers are their own numerators."""
         return +self
 
     @property
     def denominator(self):
-        """An integer has the denominator 1."""
+        """Integers have a denominator of 1."""
         return 1
-
 
 Integral.register(int)

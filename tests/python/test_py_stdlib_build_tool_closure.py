@@ -429,13 +429,15 @@ def test_filecmp_full_content_comparison_matches_cpython(tmp_path):
     assert port_filecmp.clear_cache() == host_filecmp.clear_cache()
 
 
-def test_filecmp_shallow_mode_fails_closed_without_native_stat(tmp_path):
+def test_filecmp_shallow_mode_compares_the_stat_signature(tmp_path):
     left = tmp_path / "left.txt"
     right = tmp_path / "right.txt"
     left.write_text("same", encoding="utf-8")
-    right.write_text("same", encoding="utf-8")
-    with pytest.raises(NotImplementedError, match="native stat metadata"):
-        port_filecmp.cmp(left, right)
+    right.write_text("diff", encoding="utf-8")
+    os.utime(left, (5, 5))
+    os.utime(right, (5, 5))
+    for shallow in (True, False):
+        assert port_filecmp.cmp(left, right, shallow) == host_filecmp.cmp(left, right, shallow) == shallow
 
 
 SEQUENCE_MATCHER_CASES = [
@@ -546,16 +548,20 @@ def test_netrc_parse_error_message_matches_cpython(tmp_path):
     assert str(port_error.value) == str(host_error.value)
 
 
-def test_netrc_implicit_file_fails_closed_without_permission_metadata(
-    tmp_path, monkeypatch
-):
-    (tmp_path / ".netrc").write_text(
+def test_netrc_checks_who_may_read_the_implicit_file(tmp_path, monkeypatch):
+    path = tmp_path / ".netrc"
+    path.write_text(
         "machine example.com login user password secret\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("HOME", str(tmp_path))
-    with pytest.raises(NotImplementedError, match="owner and mode checks"):
-        port_netrc.netrc()
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    path.chmod(0o600)
+    assert port_netrc.netrc().hosts == host_netrc.netrc().hosts
+    if os.name == "posix":
+        path.chmod(0o644)
+        with pytest.raises(port_netrc.NetrcParseError, match="access too permissive"):
+            port_netrc.netrc()
 
 
 def test_gettext_null_translation_matches_cpython():
@@ -631,13 +637,12 @@ def test_gettext_module_level_no_catalog_fallback_matches_cpython():
         host_gettext.textdomain(old_host_domain)
 
 
-def test_gettext_bound_catalogue_fails_closed(tmp_path):
+def test_gettext_bound_domain_without_a_catalogue_keeps_the_message(tmp_path):
     domain = "pcc-bound-catalogue"
     assert port_gettext.bindtextdomain(domain, str(tmp_path)) == (
         host_gettext.bindtextdomain(domain, str(tmp_path))
     )
-    with pytest.raises(NotImplementedError, match="catalogue parsing"):
-        port_gettext.dgettext(domain, "hello")
+    assert port_gettext.dgettext(domain, "hello") == host_gettext.dgettext(domain, "hello") == "hello"
 
 
 UUID_TEXT_CASES = [
@@ -913,23 +918,14 @@ def test_configparser_missing_option_and_bad_boolean_match_cpython():
     assert str(port_boolean_error.value) == str(host_boolean_error.value)
 
 
-def test_configparser_unowned_extension_points_fail_closed():
-    with pytest.raises(NotImplementedError, match="dict_type"):
-        port_configparser.ConfigParser(dict_type=list)
-    with pytest.raises(NotImplementedError, match="converters"):
-        port_configparser.ConfigParser(converters={"decimal": float})
+def test_configparser_extension_points():
     parser = port_configparser.ConfigParser(
-        interpolation=port_configparser.ExtendedInterpolation()
+        interpolation=port_configparser.ExtendedInterpolation(), converters={"decimal": float}
     )
-    with pytest.raises(NotImplementedError, match="cross-section"):
-        parser.read_string("[section]\nvalue = ${other:value}\n")
-    legacy = port_configparser.ConfigParser(
-        interpolation=port_configparser.LegacyInterpolation()
-    )
-    with pytest.raises(NotImplementedError, match="LegacyInterpolation"):
-        legacy.read_string("[section]\nvalue = literal\n")
+    parser.read_string("[section]\nvalue = ${other:value}\n[other]\nvalue = 2.5\n")
+    assert parser["section"].getdecimal("value") == 2.5
     valueless = port_configparser.ConfigParser(allow_no_value=True)
-    with pytest.raises(NotImplementedError, match="valueless"):
+    with pytest.raises(port_configparser.MultilineContinuationError):
         valueless.read_string("[section]\nvalue\n  continuation\n")
 
 
