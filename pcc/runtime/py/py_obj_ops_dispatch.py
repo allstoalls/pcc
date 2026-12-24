@@ -435,6 +435,7 @@ pcc_capi_builtin_object_getattr = extern(
 pcc_capi_call_type_object = extern(
     "pcc_capi_call_type_object", (c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_int_truediv = extern("py_int_truediv", (c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -1397,9 +1398,8 @@ def _complex_pow_operand(o) -> int:
     if tag != PY_TYPE_INT:
         return 0
     if is_tagged_int(o) == 0:
-        number: float = py_float_to_f64(o)
-        if number != 0.0 and number == number * 2.0:
-            py_raise_owned(py_exc_new(15, cstr("int too large to convert to float")))
+        py_float_to_f64(o)
+        if py_err_occurred() != 0:
             return -1
     return 1
 
@@ -2172,7 +2172,11 @@ def py_obj_truediv(a, b):
         if bd == 0.0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
+        if at != PY_TYPE_FLOAT and bt != PY_TYPE_FLOAT:
+            return py_int_truediv(a, b)
         ad: float = py_float_to_f64(a)
+        if py_err_occurred() != 0:
+            return null()
         return py_float_from_f64(ad / bd)
     if _complex_numeric_pair(at, bt) != 0:
         return py_complex_div(a, b)

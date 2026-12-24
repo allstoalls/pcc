@@ -1,6 +1,6 @@
 # Owned tomllib source
 
-This provider is derived from the installed CPython 3.15.0rc1 `Lib/tomllib`
+This provider is derived from the installed CPython 3.15.3 `Lib/tomllib`
 sources. It retains the general parser, regular expressions, callback behavior,
 and `TOMLDecodeError` implementation. It has no package-specific parsing rules.
 

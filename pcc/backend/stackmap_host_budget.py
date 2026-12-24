@@ -15,7 +15,7 @@ from .precise_stackmap import CompactStackMapBudget, PreciseStackMapError
 def host_compact_stackmap_budget():
     """Return one operation budget, or None to preserve the old capped route.
 
-    The model is for ordinary 64-bit, GIL-enabled CPython 3.13--3.15. It uses
+    The model is for ordinary 64-bit, GIL-enabled CPython 3.15. It uses
     actual small-object sizes and the reviewed CPython insertion-only set
     growth rule, including old/new table overlap. It does not model allocator
     fragmentation, delayed reclamation, unrelated compiler state or native GC.
@@ -23,7 +23,7 @@ def host_compact_stackmap_budget():
     host estimate. No project code, build, or calibration is run here.
     """
     if (sys.implementation.name != "cpython"
-            or sys.version_info[:2] not in ((3, 13), (3, 14), (3, 15))
+            or sys.version_info[:2] != (3, 15)
             or struct.calcsize("P") != 8
             or hasattr(sys, "gettotalrefcount")
             or os.environ.get("PYTHONMALLOC", "") == "debug"

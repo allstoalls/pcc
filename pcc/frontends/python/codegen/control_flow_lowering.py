@@ -220,18 +220,16 @@ class ControlFlowLoweringMixin:
                     if not isinstance(item, IntLit):
                         return None
                     rhs_values.append(item.value)
-                rhs = tuple(rhs_values)
+                # The whole value is (3, 15, 3, "final", 0): no tuple of ints
+                # equals it, and it follows its own first three items.
                 if expr.op == "==":
-                    return _TARGET_SYS_VERSION_INFO == rhs
+                    return False
                 if expr.op == "!=":
-                    return _TARGET_SYS_VERSION_INFO != rhs
-                if expr.op == "<":
-                    return _TARGET_SYS_VERSION_INFO < rhs
-                if expr.op == "<=":
-                    return _TARGET_SYS_VERSION_INFO <= rhs
-                if expr.op == ">":
-                    return _TARGET_SYS_VERSION_INFO > rhs
-                return _TARGET_SYS_VERSION_INFO >= rhs
+                    return True
+                if len(rhs_values) > len(_TARGET_SYS_VERSION_INFO):
+                    return None
+                after = _TARGET_SYS_VERSION_INFO >= tuple(rhs_values)
+                return after if expr.op in (">", ">=") else not after
         return None
 
     def _emit_condition_value(self, cond_expr) -> ir.Value:

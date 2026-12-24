@@ -67,6 +67,9 @@ class ABC(metaclass=ABCMeta):
 
 
 def update_abstractmethods(cls):
+    if not hasattr(cls, "__abstractmethods__"):
+        # ABCMeta did not make the class.
+        return cls
     abstracts = set()
     for base in getattr(cls, "__bases__", ()):
         abstracts.update(getattr(base, "__abstractmethods__", set()))

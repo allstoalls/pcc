@@ -1,6 +1,6 @@
 # Owned json implementation
 
-`json/` is CPython 3.15.0's `Lib/json`. CPython runs most of it in C, and
+`json/` is CPython 3.15.3's `Lib/json`. CPython runs most of it in C, and
 where that C module and the Python source disagree (an error's text or
 position), this package follows the C module, because that is what a program
 sees.
@@ -25,9 +25,9 @@ Upstream SHA-256:
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `Lib/json/__init__.py` | 15446 | `4cc35eb04b789ce4890cffa944829c946e4c5dd032aaa6dc01f53449b250985a` |
-| `Lib/json/decoder.py` | 13584 | `613ee26089a431ed2324210ce059f42d375dc30c46fcf96ae5275cb9108204ea` |
-| `Lib/json/encoder.py` | 17116 | `2d3ded41ec1251b6334ee2d8a53b3fbb22a05202b7085636c749f99a38d00902` |
+| `Lib/json/__init__.py` | 15444 | `3b7308615a92caffff6702149d2a1f79c5f17997e0f3bcf63ca223396d4c694f` |
+| `Lib/json/decoder.py` | 13588 | `19e7d9c023281775e329818263fe393e50422c2d666893d123d45526f56ad3a4` |
+| `Lib/json/encoder.py` | 17115 | `6211733141ce156c90ceb3aa7c34ddbaf7ed3b3ee67d6934ee837f43992fe49c` |
 | `Lib/json/scanner.py` | 2482 | `b8ca5e22d0f8d6a9ade7574f3f7c9dfa9eea2f848a6c0123f96eb454112f854a` |
 
 The Python Software Foundation license and the upstream license notices are

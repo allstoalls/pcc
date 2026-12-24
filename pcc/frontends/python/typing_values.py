@@ -64,7 +64,7 @@ def _value_modules() -> dict:
         ("_typing_tuples", ("NamedTuple",)),
         ("_typing_protocols", (
             "BinaryIO", "IO", "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat", "SupportsIndex",
-            "SupportsInt", "SupportsRound", "TextIO",
+            "SupportsInt", "SupportsRound", "TextIO", "get_protocol_members", "is_protocol", "runtime_checkable",
         )),
     ):
         for name in names:
@@ -75,11 +75,10 @@ def _value_modules() -> dict:
 # typing's name -> the owned module that defines its run-time object.
 VALUE_MODULES = _value_modules()
 # What nothing at run time answers yet: a read of one is an error. typing
-# keeps no registry of overloads, and isinstance() with a protocol does not
-# compare members.
-_WITHOUT_VALUE = ("clear_overloads", "get_overloads", "get_protocol_members", "is_protocol", "runtime_checkable")
+# keeps no registry of overloads.
+_WITHOUT_VALUE = ("clear_overloads", "get_overloads")
 # Decorators that class and function lowering apply on their own.
-COMPILE_TIME_DECORATORS = ("final", "overload", "runtime_checkable")
+COMPILE_TIME_DECORATORS = ("final", "overload")
 # As a base these contribute a builtin class or one of collections, which
 # the alias's __mro_entries__ gives at run time.
 CONTAINER_BASES = (

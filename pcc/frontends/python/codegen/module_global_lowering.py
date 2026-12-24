@@ -126,7 +126,7 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
     if module_name is None:
         return
     if (module_name == "sys" and module_name in getattr(host, "_sibling_module_inits", ())
-            and host._native_sys_attribute_projection(target.name) is None):
+            and host._sys_attribute_lives_on_module(target.name)):
         # Optional attributes live on the shared module, never in a
         # per-importer override slot.
         return

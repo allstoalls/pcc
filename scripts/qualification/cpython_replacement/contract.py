@@ -312,9 +312,9 @@ def _validate_product(value: object) -> None:
 def _validate_baseline(value: object) -> None:
     baseline = _require_fields(value, _BASELINE_FIELDS, "$.baseline")
     expected = {
-        "language_version": "3.13",
+        "language_version": "3.15",
         "oracle_implementation": "CPython",
-        "oracle_version": "3.15.0",
+        "oracle_version": "3.15.3",
         "oracle_build": "standard-gil",
         "version_policy": "exact-oracle-version",
     }

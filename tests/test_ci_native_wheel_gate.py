@@ -121,7 +121,7 @@ def installed_identity(tmp_path, monkeypatch):
         "target_module": str(root / "site-packages/pcc/driver/python_target.py"),
         "distribution_root": str(root / "site-packages"),
         "version": "1.2.3",
-        "target": [3, 15, 0],
+        "target": [3, 15, 3],
     }
 
     def run(command, *, cwd, env, timeout):

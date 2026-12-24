@@ -330,13 +330,47 @@ def _charset(code, pc: i64, ch: i64) -> i64:
 
 @c_abi_export("pcc_sre_core_charset_locale")
 def _charset_locale(code, pc: i64, ch: i64) -> i64:
+    """Match both cases of ``ch`` against every member of the set.
+
+    Testing the whole set once for each case would apply its negation before
+    the case closure instead of after it, so that ``[^bc]`` matched ``B``.
+    A bytes pattern has no _BIGCHARSET or _RANGE_UNI_IGNORE member.
+    """
     lower: i64 = _lower_ascii(ch)
-    if _charset(code, pc, lower) != 0:
-        return 1
     upper: i64 = _upper_ascii(ch)
     if upper == lower:
-        return 0
-    return _charset(code, pc, upper)
+        return _charset(code, pc, lower)
+    ok: i64 = 1
+    while True:
+        op: i64 = _word(code, pc)
+        pc = pc + 1
+        if op == _LITERAL:
+            literal: i64 = _word(code, pc)
+            if lower == literal or upper == literal:
+                return ok
+            pc = pc + 1
+        elif op == _RANGE:
+            low: i64 = _word(code, pc)
+            high: i64 = _word(code, pc + 1)
+            if (low <= lower and lower <= high) or (low <= upper and upper <= high):
+                return ok
+            pc = pc + 2
+        elif op == _CATEGORY:
+            category: i64 = _word(code, pc)
+            if _category(category, lower) != 0 or _category(category, upper) != 0:
+                return ok
+            pc = pc + 1
+        elif op == _CHARSET:
+            # Both cases are ASCII letters, inside the 256-bit map.
+            if (_word(code, pc + (lower >> 5)) >> (lower & 31)) & 1 != 0:
+                return ok
+            if (_word(code, pc + (upper >> 5)) >> (upper & 31)) & 1 != 0:
+                return ok
+            pc = pc + 8
+        elif op == _NEGATE:
+            ok = 1 - ok
+        else:
+            return 1 - ok
 
 
 @c_abi_export("pcc_sre_core_one")

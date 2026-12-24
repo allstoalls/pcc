@@ -470,7 +470,8 @@ def test_dataclass_default_values_publish_once_and_capture_class_names(tmp_path)
     # and the annotation texts for the generated docstring.
     assert set(assignments) == {
         'optional', 'token', 'wrapped', '__match_args__', '__pcc_dataclass_fields__',
-        '__pcc_dataclass_types__',
+        '__pcc_dataclass_types__', '__pcc_dataclass_factory_factory__',
+        '__pcc_dataclass_factory_custom_factory__',
     }
     assert [item.split(':')[0] for item in assignments['__pcc_dataclass_fields__'].value.value.split(',')] == [
         'required', 'optional', 'token', 'wrapped', 'factory', 'custom_factory',

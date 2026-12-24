@@ -8,7 +8,8 @@ keeps the dictionary, as CPython does, under ``__annotations_cache__``.
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    PY_TYPE_DICT, PY_TYPE_STATICMETHOD, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTATICMETHODOBJECT_FUNC_OFFSET,
+    PY_TYPE_DICT, PY_TYPE_STATICMETHOD, PY_TYPE_TUPLE, PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PYSTATICMETHODOBJECT_FUNC_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -82,6 +83,10 @@ def _append(message, at: int, text) -> int:
     return at
 
 
+def _is_tuple(value) -> int:
+    return 1 if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE else 0
+
+
 @c_abi_export("py_class_annotate")
 def py_class_annotate(cls):
     """``cls.__annotate__``: the function, or None for a class without
@@ -95,7 +100,7 @@ def py_class_annotate(cls):
         if py_err_occurred() != 0:
             return null()
         py_incref(value)
-    elif ptr_eq(value, global_load_ptr("py_NotImplemented")) != 0:
+    elif ptr_eq(value, global_load_ptr("py_NotImplemented")) != 0 or _is_tuple(value) != 0:
         py_decref(value)
         py_raise_owned(py_exc_new(11, cstr("the annotations of this class were not compiled: its module names no reader of annotations")))
         return null()

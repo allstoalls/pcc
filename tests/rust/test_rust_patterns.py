@@ -50,7 +50,7 @@ def compile_source(source, **options):
     ("fn f(x:bool)->i32{match x{true=>1,false=>false}}", "type mismatch"),
     # The guard row moved to tests/rust/test_rust_match_guards.py.
     ("fn f(x:i32){match x{1+2=>(),_=>()}}", "expected '=>'"),
-    ("fn f(x:i32){match x{0..=2=>(),_=>()}}", "expected '=>'"),
+    ("fn f(x:i32){match x{0..=2=>(),_=>()}}", "range, named-field and rest patterns are not implemented"),
     ("fn f(x:bool){match x{true=>1 false=>2}}", "expected ','"),
     ("fn f(){(match true{_=>()}) let x=1;}", "expected ';'"),
 ])
@@ -121,8 +121,9 @@ def test_diverging_match_arm_does_not_poison_live_move_state():
 
 
 @pytest.mark.parametrize("name,sha,message", [
-    # `$` now lexes (macro syntax is a parser gap); the next lexical frontier is `~const`.
-    ("core_cmp.rs","c48745bb89c4d3ef361923ac72346133f81a64c112f7bfc625f4beced52016c1",r"2025:12: unsupported Rust token '~'"),
+    # `$` and `~` lex (macro syntax and `~const` are parser gaps); the crate's
+    # stability attributes are the next frontier.
+    ("core_cmp.rs","c48745bb89c4d3ef361923ac72346133f81a64c112f7bfc625f4beced52016c1",r"26:4: attribute metadata requires staged_api compiler context"),
     # assert_eq! reports the macro capability boundary at its own token.
     ("exhaustive-bool-match-sanity.rs","43a9442c59cf2640ef85947545c0a01954bcd5697f993183d688501fb57f80fb",
      "18:5: assert_eq!/assert_ne! need owned panic support"),

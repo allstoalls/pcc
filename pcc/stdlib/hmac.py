@@ -19,6 +19,22 @@ def _as_bytes(data):
     return bytes(data)
 
 
+def _select_blocksize(obj, default):
+    if hasattr(obj, "block_size"):
+        blocksize = obj.block_size
+        if blocksize >= 16:
+            return blocksize
+        text = (f"block_size of {blocksize} seems too small; "
+                f"using our default of {default}.")
+    else:
+        text = ("No block_size attribute on given digest object; "
+                f"Assuming {default}.")
+    import warnings
+
+    warnings.warn(text, RuntimeWarning, stacklevel=3)
+    return default
+
+
 def _hash_factory(digestmod):
     """Return a callable ``factory(data=b"")`` for ``digestmod``.
 
@@ -40,12 +56,17 @@ def _hash_factory(digestmod):
 
 
 class HMAC:
+    blocksize = 64  # 512-bit HMAC; can be changed in subclasses.
+
     def __init__(self, key, msg=None, digestmod=None):
+        if not isinstance(key, (bytes, bytearray)):
+            raise TypeError("key: expected bytes or bytearray, "
+                            f"but got {type(key).__name__!r}")
         self._factory = _hash_factory(digestmod)
         self._inner = self._factory()
         self.digest_size = self._inner.digest_size
-        self.block_size = self._inner.block_size
-        key_b = _as_bytes(key)
+        self.block_size = _select_blocksize(self._inner, self.blocksize)
+        key_b = bytes(key)
         if len(key_b) > self.block_size:
             key_b = self._factory(key_b).digest()
         if len(key_b) < self.block_size:
@@ -93,6 +114,11 @@ def new(key, msg=None, digestmod=None):
 
 
 def digest(key, msg, digest):
+    # Unlike new(), this takes any bytes-like key.
+    if isinstance(key, memoryview):
+        key = bytes(key)
+    elif not isinstance(key, (bytes, bytearray)):
+        raise TypeError(f"a bytes-like object is required, not {type(key).__name__!r}")
     return HMAC(key, msg, digest).digest()
 
 

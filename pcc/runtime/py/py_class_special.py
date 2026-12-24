@@ -247,6 +247,7 @@ _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+_object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 _class_apply_adopt = extern("pcc_class_apply_adopt", (c_ptr, c_ptr, c_int64), c_int64)
@@ -355,6 +356,20 @@ def _special_close(slots, tokens, handles, count: int, suspended: int) -> None:
 
 
 @c_abi_export("pcc_class_special_name_equal")
+def _special_name_private(key) -> int:
+    """1 for the str ``__pcc_...``."""
+    if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
+        return 0
+    if load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return 0
+    if load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET) <= 6:
+        return 0
+    if load_i32(key, PYSTROBJECT_DATA_OFFSET) != 0x63705F5F:  # "__pc"
+        return 0
+    return 1 if (load_i8(key, PYSTROBJECT_DATA_OFFSET + 4) == 99
+                 and load_i8(key, PYSTROBJECT_DATA_OFFSET + 5) == 95) else 0
+
+
 def _special_name_equal(key, name, length: int) -> int:
     if ptr_is_null(key) != 0 or is_tagged_int(key) != 0:
         return 0
@@ -650,6 +665,8 @@ def _special_call_c(receiver, name, args_slot, kwargs_slot, result_slot, handled
     bound = pcc_capi_special_bound(receiver, name)
     if ptr_is_null(bound) != 0:
         if py_err_occurred() != 0:
+            if ptr_is_null(handled) == 0:
+                store_i64(handled, 0, 3)
             return -1
         if ptr_is_null(handled) == 0:
             store_i64(handled, 0, 0)
@@ -679,7 +696,8 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
     """Call a named type-level special method from authoritative owning roots.
 
     Status 0 means absent or success; handled distinguishes them. It is zero
-    only on absence, one on selection or any failure. result_slot receives one
+    only on absence, three when the selected descriptor's own lookup failed,
+    one on selection or any other failure. result_slot receives one
     owned result on success. NULL args/kwargs slot pointers denote emptiness.
     """
     if ptr_is_null(handled) == 0:
@@ -719,6 +737,10 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
                     status = _special_bind_and_call(slots, tokens, record)
                     if status == 0:
                         status = _special_publish(slots, tokens, result_slot)
+                    elif load_i64(record, 0) != 3 and ptr_is_null(load_ptr(slots, 9 * C_POINTER_SIZE)) != 0:
+                        # Nothing was bound, so the error is not the method's.
+                        if ptr_is_null(handled) == 0:
+                            store_i64(handled, 0, 3)
     else:
         _special_error(cstr("special-call root registration failed"))
     if status < 0:
@@ -734,6 +756,9 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
 define_thread_local_ptr_null("py_plain_class_init_table")
 _PLAIN_CLASS_INIT_ENTRIES = 1024
 _PLAIN_CLASS_INIT_ENTRY_SIZE = 32
+
+
+_FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
 
 
 def _plain_class_init_lookup(cls):
@@ -768,6 +793,10 @@ def _plain_class_init_lookup(cls):
     if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:
         return null()
     if load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    if (ptr_is_null(load_ptr(init, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) != 0
+            and _object_overrides(cls, cstr("__init__")) == 0):
+        # ``C.__init__ = object.__init__``: object.__new__ checks the arguments.
         return null()
     return init
 
@@ -1994,7 +2023,9 @@ def _dir_add_keys(slots, tokens, class_body: int) -> int:
             return -1
         # The compiler keeps the type's qualified name in its own dictionary.
         # CPython consumes that class-body entry into the type descriptor.
-        if class_body == 0 or _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0:
+        # Its private entries (__pcc_dataclass_fields__) are not members either.
+        if class_body == 0 or (_special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0
+                               and _special_name_private(load_ptr(key, 0)) == 0):
             py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE),
                         load_ptr(key, 0), global_load_ptr("py_None"))
         _special_drop(slots, tokens, _DIR_KEY)

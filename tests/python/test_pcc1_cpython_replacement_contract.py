@@ -42,9 +42,9 @@ def test_frozen_contract_has_one_exact_oracle_and_two_honest_platform_boundaries
     contract = load_contract(MATRIX)
 
     assert contract["baseline"] == {
-        "language_version": "3.13",
+        "language_version": "3.15",
         "oracle_implementation": "CPython",
-        "oracle_version": "3.15.0",
+        "oracle_version": "3.15.3",
         "oracle_build": "standard-gil",
         "version_policy": "exact-oracle-version",
     }
@@ -142,8 +142,8 @@ def test_workload_catalog_is_unverified_cumulative_and_bound_to_the_same_matrix(
 
     assert validate_workload_catalog(catalog) is catalog
     assert catalog["python_baseline"] == {
-        "language": "3.13",
-        "oracle": "CPython 3.15.0",
+        "language": "3.15",
+        "oracle": "CPython 3.15.3",
     }
     assert [row["level"] for row in catalog["levels"]] == [1, 2, 3]
     assert [row["final_product_goal"] for row in catalog["levels"]] == [
@@ -323,7 +323,7 @@ def _valid_evidence_bundle(level: int = 1):
         ],
         "oracle": {
             "implementation": "CPython",
-            "version": "3.15.0",
+            "version": "3.15.3",
             "build": "standard-gil",
             "execution_is_separate": True,
             "result_sha256": _sha("9"),

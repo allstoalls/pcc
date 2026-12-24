@@ -5,7 +5,6 @@ comments containing newlines. No source rewriting or other-language parser is
 used. Unsupported grammar fails with a source location, never discarded tokens.
 """
 
-from copy import deepcopy
 from dataclasses import dataclass, field
 import unicodedata
 
@@ -33,6 +32,10 @@ OPERATORS = tuple(sorted(
     "&= |= ^= <- + - * / % & | ^ ! < > = ( ) [ ] { } , ; : . ~".split(),
     key=len, reverse=True,
 ))
+# The tokens that start a Type (https://go.dev/ref/spec#Types) and nothing else
+# where a declaration's or a result's optional type may stand. A parenthesized
+# type is left to the caller: "(" also opens a result list.
+TYPE_STARTS = frozenset(("name", "[", "struct", "*", "interface", "func", "map", "chan", "<-"))
 
 
 def _letter(char):
@@ -603,7 +606,9 @@ class GoParser:
             fields, tags, embedded = [], [], []
             while not self.at("}"):
                 pointer = self.accept("*")
-                if pointer or (self.at("name") and self.tokens[self.index + 1].kind == "."):
+                following = self.tokens[self.index + 1].kind
+                if pointer or (self.at("name") and (
+                        following == "." or following == "[" and self.constraint_embedded_field())):
                     name = self.current
                     if not self.at("name"):
                         self.take("name")
@@ -758,9 +763,7 @@ class GoParser:
             # supported generic-declaration frontier must not steal that
             # preexisting grammar merely because both begin with a bracket.
             parameters = []
-            if (self.at("[") and self.tokens[self.index + 1].kind == "name"
-                    and self.tokens[self.index + 2].kind in
-                    ("name", ",", "~", "interface", "[", "struct", "chan", "map", "func")):
+            if self.type_parameters_follow():
                 self.take("[")
                 parameters = self.type_parameter_list()
             alias = bool(self.accept("="))
@@ -859,6 +862,33 @@ class GoParser:
         return Function(name, params, result, body, result_names=result_names,
                         receiver=receiver, type_parameters=type_parameters,
                         variadic=variadic, declaration_only=declaration_only)
+
+    def type_parameters_follow(self):
+        """Whether "[" opens a type parameter list and not an array length.
+
+        `[P *C]` alone reads as the product P*C. As the Go specification
+        resolves it (https://go.dev/ref/spec#Type_parameter_declarations), a
+        comma after the constraint, or an element that only a type can spell,
+        makes it a parameter list.
+        """
+        if not self.at("[") or self.tokens[self.index + 1].kind != "name":
+            return False
+        type_only = ("~", "interface", "struct", "chan", "map", "func")
+        following = self.tokens[self.index + 2].kind
+        if following != "*":
+            return following in ("name", ",", "[") or following in type_only
+        depth, index = 0, self.index
+        while self.tokens[index].kind != "eof":
+            kind = self.tokens[index].kind
+            if depth == 1 and (kind == "," or kind in type_only
+                               or kind == "[" and self.tokens[index - 1].kind in ("*", "|")):
+                return True
+            depth += kind in ("[", "(", "{")
+            depth -= kind in ("]", ")", "}")
+            index += 1
+            if depth == 0:
+                break
+        return False
 
     def type_parameter_list(self):
         parameters = []
@@ -990,7 +1020,7 @@ class GoParser:
         self.constraint_parameters()
         if self.accept("("):
             self.constraint_parameters(allow_variadic=False)
-        elif self.current.kind in ("name", "*", "[", "struct", "interface", "map", "chan", "<-", "func"):
+        elif self.current.kind in TYPE_STARTS:
             self.constraint_type()
 
     def constraint_parameters(self, *, allow_variadic=True):
@@ -1024,7 +1054,7 @@ class GoParser:
 
     def function_results(self):
         if not self.accept("("):
-            if self.current.kind in ("name", "[", "struct", "*", "interface", "func", "chan", "<-"):
+            if self.current.kind in TYPE_STARTS:
                 return self.datatype(), [None]
             return "void", []
         types, names, _ = self.parameter_list()
@@ -1046,6 +1076,11 @@ class GoParser:
         self.take("}")
         return statements
 
+    def declaration_value(self):
+        """The optional type and initializers after a declaration's names."""
+        dtype = self.datatype() if self.current.kind in TYPE_STARTS or self.at("(") else None
+        return dtype, self.expression_list() if self.accept("=") else []
+
     def declarations(self):
         token = self.current
         self.index += 1
@@ -1059,19 +1094,23 @@ class GoParser:
                 names.append(self.take("name"))
             # A VarSpec/ConstSpec uses Type, including its parenthesized form.
             # The declaration group's own parentheses were consumed above.
-            dtype = self.datatype() if self.current.kind in ("name", "[", "struct", "*", "interface", "func", "(") else None
-            exprs = self.expression_list() if self.accept("=") else []
-            if token.kind == "const" and not exprs:
-                if not grouped or previous is None or dtype is not None:
+            start = self.index
+            dtype, exprs = self.declaration_value()
+            if token.kind == "const":
+                if exprs:
+                    previous = start
+                elif not grouped or previous is None or dtype is not None:
                     self.fail(names[0], "const declaration requires an initializer or a preceding ConstSpec")
-                # Omission repeats source expressions and their type, not the
-                # previous computed values or mutable typed AST. In particular
-                # iota and lexical references are evaluated at this new spec.
-                dtype, exprs = deepcopy(previous)
+                else:
+                    # Omission repeats source expressions and their type, not
+                    # the previous computed values or mutable typed AST. In
+                    # particular iota and lexical references are evaluated at
+                    # this new spec, so read the same tokens again.
+                    resume, self.index = self.index, previous
+                    dtype, exprs = self.declaration_value()
+                    self.index = resume
             if not exprs and dtype is None:
                 self.fail(names[0], "declaration requires a type or initializer")
-            if token.kind == "const":
-                previous = deepcopy((dtype, exprs))
             declarations.append(Stmt(token.kind, token, names=names, type=dtype,
                                      exprs=exprs, iota=len(declarations) if token.kind == "const" else None))
             if not grouped:
@@ -1320,7 +1359,7 @@ class GoParser:
         return self.expression()
 
     def expression(self, minimum=1):
-        token = self.current
+        token, start = self.current, self.index
         if token.kind in ("+", "-", "!", "^", "&", "*"):
             self.index += 1
             left = Expr("unary", token, token.kind, [self.expression(6)])
@@ -1407,8 +1446,20 @@ class GoParser:
                 else:
                     dtype = TypeName(left.token)
                 left = self.composite_literal(left.token, dtype)
+            elif (self.named_literals and self.at("{") and left.kind in ("index", "type_apply")
+                  and not left.parenthesized):
+                # `Name[A]{...}`: what read as an index names an instantiated
+                # type, whose arguments are types. Read it again as one.
+                generic = left.args[0] if left.kind == "index" else left.callee
+                qualified = generic.kind == "selector" and generic.args[0].kind == "name"
+                if (generic.parenthesized or not (generic.kind == "name" or qualified)
+                        or qualified and generic.args[0].parenthesized):
+                    self.fail(left.token, "composite literal requires an unparenthesized type name")
+                self.index = start
+                left = self.composite_literal(generic.token, self.datatype())
             elif self.accept("("):
-                if left.kind not in ("name", "selector", "type", "index", "type_apply", "func_literal", "call") and not (left.kind == "unary" and left.value == "*"):
+                if left.kind not in ("name", "selector", "type", "index", "type_apply", "func_literal", "call",
+                                     "type_assert", "receive") and not (left.kind == "unary" and left.value == "*"):
                     self.fail(token, "only named function calls/conversions are supported")
                 previous, self.named_literals = self.named_literals, True
                 args, spread = [], None
@@ -1427,6 +1478,9 @@ class GoParser:
                             callee=left, spread=spread)
             elif self.at("["):
                 opening = self.take("[")
+                # Brackets end the ambiguity between a composite literal and
+                # the block of an if, for or switch header.
+                previous, self.named_literals = self.named_literals, True
                 first = None if self.at(":") else self.expression()
                 if self.accept(":"):
                     high = None if self.at("]") or self.at(":") else self.expression()
@@ -1437,6 +1491,7 @@ class GoParser:
                             self.fail(colon, "three-index slice requires both high and maximum indices")
                         maximum = self.expression()
                     self.take("]")
+                    self.named_literals = previous
                     bounds = (first, high, maximum)
                     left = Expr("slice", opening, args=[left, *(arg for arg in bounds if arg is not None)],
                                 slice_bounds=tuple(arg is not None for arg in bounds))
@@ -1445,6 +1500,7 @@ class GoParser:
                     while self.accept(",") and not self.at("]"):
                         arguments.append(self.expression())
                     self.take("]")
+                    self.named_literals = previous
                     # A final comma does not add another argument. Keep the
                     # single-argument form ambiguous until Sema resolves it.
                     left = (Expr("index", first.token, args=[left, first]) if len(arguments) == 1 else

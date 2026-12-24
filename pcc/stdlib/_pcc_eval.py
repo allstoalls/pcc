@@ -36,8 +36,8 @@ from pcc.frontends.python.py_parse import (
     _ComplexNum, _Continue, _Del, _Dict, _Expr, _For, _FString,
     _FStringFormat, _FStringText, _FuncDef, _Global, _If, _Import,
     _ImportFrom, _Lambda, _List, _Name, _None, _Nonlocal, _Num, _Pass, _Raise,
-    _Return, _Set, _Slice, _Starred, _Str, _Subscript, _Ternary, _Try, _Tuple,
-    _TypeAlias, _UnaryOp, _While, _With, _Yield,
+    _Return, _Set, _Slice, _Starred, _Str, _Subscript, _Ternary, _Try, _TString,
+    _Tuple, _TypeAlias, _UnaryOp, _While, _With, _Yield,
 )
 from pcc.frontends.python.string_escapes import decode_escapes
 
@@ -129,21 +129,15 @@ def _parser_failure(message, parser, text, filename):
     failure = _bracket_failure(parser.tokens, text, filename)
     if failure is not None:
         return failure
+    if parser.refusal is not None:
+        refused, line, column = parser.refusal
+        return _syntax_error(refused, text, line, column + 1, filename)
     token = parser._peek()
     if token.kind == "INDENT":
         return _indentation_error("unexpected indent", text, token.line, token.col, filename)
     if "expected INDENT" in message:
         return _indentation_error(
             "expected an indented block", text, token.line, token.col, filename)
-    duplicate = message.find("duplicate parameter '")
-    if duplicate >= 0:
-        # The parser's messages start with "<file>:<line>:".
-        fields = message[:duplicate].split(":")
-        line = token.line
-        if len(fields) > 1 and fields[1].isdigit():
-            line = int(fields[1])
-        return _syntax_error(
-            message[duplicate:] + " in function definition", text, line, 1, filename)
     return _syntax_error("invalid syntax", text, token.line, token.col, filename)
 
 
@@ -231,22 +225,6 @@ def _mangled(class_name, name):
     return "_" + owner + name
 
 
-_TARGET_NOUNS = {
-    _Tuple: "tuple", _List: "list", _None: "None", _Starred: "starred",
-    _Num: "literal", _ComplexNum: "literal", _Str: "literal", _Bytes: "literal",
-    _Call: "function call", _BinOp: "expression", _UnaryOp: "expression",
-    _BoolOp: "expression", _Compare: "comparison",
-    _Ternary: "conditional expression", _Lambda: "lambda",
-    _Dict: "dict literal", _Set: "set display",
-    _FString: "f-string expression", _Await: "await expression",
-    _Yield: "yield expression",
-}
-_COMPREHENSION_NOUNS = {
-    "list": "list comprehension", "set": "set comprehension",
-    "dict": "dict comprehension", "gen": "generator expression",
-}
-
-
 class _Analysis:
     """Checks a parsed tree and collects its blocks before any of it runs.
 
@@ -284,20 +262,7 @@ class _Analysis:
         elif kind is _Assign:
             self.assignment(node, names)
         elif kind is _AugAssign:
-            target = node.target
-            shape = type(target)
-            if (shape not in (_Name, _Attr, _Subscript)
-                    or (shape is _Name and target.ident == "...")):
-                if shape is _Comp:
-                    noun = _COMPREHENSION_NOUNS[target.kind]
-                elif shape is _Bool:
-                    noun = "True" if target.value else "False"
-                elif shape is _Name:
-                    noun = "ellipsis"
-                else:
-                    noun = _TARGET_NOUNS.get(shape, "expression")
-                self.fail(target, "'" + noun + "' is an illegal expression for augmented assignment")
-            self.target(node.target, names, "assign to", False)
+            self.target(node.target, names)
             self.expression(node.value, names)
         elif kind is _If:
             self.expression(node.cond, names)
@@ -307,7 +272,7 @@ class _Analysis:
             if node.is_async:
                 self.unsupported("async code")
             self.expression(node.iter, names)
-            self.target(node.target, names, "assign to", False)
+            self.target(node.target, names)
             self.loop(node.body, names)
             self.block(node.else_body, names)
         elif kind is _While:
@@ -323,6 +288,8 @@ class _Analysis:
         elif kind is _ClassDef:
             self.class_body(node, names)
         elif kind is _Import or kind is _ImportFrom:
+            if node.is_lazy:
+                self.unsupported("lazy imports")
             self.imports(node, names)
         elif kind is _Try:
             self.try_statement(node, names)
@@ -333,7 +300,7 @@ class _Analysis:
                 context, alias = node.items[index]
                 self.expression(context, names)
                 if type(alias) is _Attr:
-                    self.target(alias, names, "assign to", False)
+                    self.target(alias, names)
                 elif alias is not None:
                     alias = _mangled(names.class_name, alias)
                     node.items[index] = (context, alias)
@@ -347,7 +314,7 @@ class _Analysis:
             self.expression(node.msg, names)
         elif kind is _Del:
             for target in node.targets:
-                self.target(target, names, "delete", False)
+                self.target(target, names)
         elif kind is _Break:
             if names.loops == 0:
                 self.fail(node, "'break' outside loop")
@@ -370,8 +337,6 @@ class _Analysis:
         self.block(node.body, names)
         for index in range(len(node.handlers)):
             exception_type, alias, body = node.handlers[index]
-            if exception_type is None and index + 1 < len(node.handlers):
-                self.fail(node, "default 'except:' must be last")
             self.expression(exception_type, names)
             if alias is not None:
                 alias = _mangled(names.class_name, alias)
@@ -383,26 +348,20 @@ class _Analysis:
 
     def assignment(self, node, names):
         if node.annotation is not None:
-            if type(node.target) not in (_Name, _Attr, _Subscript):
-                self.fail(node, "illegal target for annotation")
-            self.target(node.target, names, "assign to", False)
+            self.target(node.target, names)
             if node.has_value:
                 self.expression(node.value, names)
             return
         parts = _assignment_parts(node)
         self.expression(parts[-1], names)
         for target in parts[:-1]:
-            self.target(target, names, "assign to", True)
+            self.target(target, names)
 
-    def target(self, node, names, action, suggest):
-        """Check what ``action`` ("assign to" or "delete") is applied to, and
-        record the names it binds. ``suggest`` is for the target of ``=``."""
+    def target(self, node, names):
+        """Record the names a target binds. The parser refused every other
+        kind of expression."""
         kind = type(node)
         if kind is _Name:
-            if node.ident == "...":
-                self.fail(node, "cannot " + action + " ellipsis")
-            if node.ident == "__debug__":
-                self.fail(node, "cannot " + action + " __debug__")
             node.ident = _mangled(names.class_name, node.ident)
             names.bound.add(node.ident)
         elif kind is _Attr:
@@ -411,32 +370,11 @@ class _Analysis:
         elif kind is _Subscript:
             self.expression(node.obj, names)
             self.expression(node.idx, names)
-        elif kind is _Tuple or kind is _List:
-            starred = 0
-            for item in node.elems:
-                if type(item) is _Starred and action != "delete":
-                    starred += 1
-                    item = item.value
-                self.target(item, names, action, False)
-            if starred > 1:
-                self.fail(node, "multiple starred expressions in assignment")
         elif kind is _Starred:
-            if action == "delete":
-                self.fail(node, "cannot delete starred")
-            self.fail(node, "starred assignment target must be in a list or tuple")
-        elif kind is _None:
-            self.fail(node, "cannot " + action + " None")
-        elif kind is _Bool:
-            self.fail(node, "cannot " + action + (" True" if node.value else " False"))
+            self.target(node.value, names)
         else:
-            if kind is _Comp:
-                noun = _COMPREHENSION_NOUNS[node.kind]
-            else:
-                noun = _TARGET_NOUNS.get(kind, "expression")
-            message = "cannot " + action + " " + noun
-            if suggest and kind is not _Compare:
-                message += " here. Maybe you meant '==' instead of '='?"
-            self.fail(node, message)
+            for item in node.elems:
+                self.target(item, names)
 
     def declaration(self, node, names):
         is_global = type(node) is _Global
@@ -497,7 +435,6 @@ class _Analysis:
         inner = _Names("function", names)
         inner.qualname = self.qualified(names, name)
         self.blocks[id(node)] = inner
-        optional = False
         for index in range(len(node.params)):
             kind, parameter, annotation, default = node.params[index]
             self.expression(default, names)
@@ -508,12 +445,6 @@ class _Analysis:
             if parameter in inner.parameters:
                 self.fail(node, "duplicate parameter '" + parameter
                           + "' in function definition")
-            if kind == "pos" or kind == "pos_only":
-                if default is not None:
-                    optional = True
-                elif optional:
-                    self.fail(node, "parameter without a default follows parameter "
-                              "with a default")
             inner.parameters.add(parameter)
             inner.bound.add(parameter)
         return inner
@@ -523,7 +454,7 @@ class _Analysis:
             self.unsupported("type parameters")
         for decorator in node.decorators or ():
             self.expression(decorator, names)
-        self.arguments(node, node.bases, names)
+        self.arguments(node.bases, names)
         inner = _Names("class", names)
         inner.class_name = node.name
         inner.qualname = self.qualified(names, node.name)
@@ -561,7 +492,7 @@ class _Analysis:
         elif kind is _Call:
             self.has_dispatch = True
             self.expression(node.func, names)
-            self.arguments(node, node.args, names)
+            self.arguments(node.args, names)
         elif kind is _BinOp or kind is _Compare:
             self.expression(node.lhs, names)
             self.expression(node.rhs, names)
@@ -596,6 +527,8 @@ class _Analysis:
             self.expression(node.cond, names)
             self.expression(node.then_expr, names)
             self.expression(node.else_expr, names)
+        elif kind is _TString:
+            self.unsupported("template strings")
         elif kind is _FString:
             for part in node.parts:
                 if type(part) is _FStringText:
@@ -665,29 +598,13 @@ class _Analysis:
             # The compiler makes such a name global in the whole block.
             owner.globals.add(target.ident)
 
-    def arguments(self, node, arguments, names):
-        keywords = set()
-        unpacked = False
+    def arguments(self, arguments, names):
         for argument in arguments:
             if type(argument) is tuple:
-                name = argument[1]
-                if name in keywords:
-                    self.fail(node, "keyword argument repeated: " + name)
-                keywords.add(name)
                 self.expression(argument[2], names)
             elif type(argument) is _Starred:
-                if argument.is_kw:
-                    unpacked = True
-                elif unpacked:
-                    self.fail(argument, "iterable argument unpacking follows keyword "
-                              "argument unpacking")
                 self.expression(argument.value, names)
             else:
-                if unpacked:
-                    self.fail(node, "positional argument follows keyword argument "
-                              "unpacking")
-                if keywords:
-                    self.fail(node, "positional argument follows keyword argument")
                 self.expression(argument, names)
 
     def comprehension(self, node, names):
@@ -696,7 +613,7 @@ class _Analysis:
         for index in range(len(node.generators)):
             target, iterable, conditions = node.generators[index]
             self.expression(iterable, names if index == 0 else inner)
-            self.target(target, inner, "assign to", False)
+            self.target(target, inner)
             for condition in conditions:
                 self.expression(condition, inner)
         if node.kind == "dict":

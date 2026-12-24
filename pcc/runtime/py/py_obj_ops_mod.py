@@ -85,6 +85,8 @@ def py_obj_mod(a, b):
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
         dividend: float = py_float_to_f64(a)
+        if py_err_occurred() != 0:
+            return null()
         remainder: float = fmod_c(dividend, divisor)
         if remainder != 0.0:
             if (remainder < 0.0) != (divisor < 0.0):

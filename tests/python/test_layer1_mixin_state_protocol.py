@@ -72,7 +72,10 @@ def test_declared_shared_state_covers_what_mixins_actually_read():
     read = collections.Counter()
     for path in list(CODEGEN.glob("*_lowering.py")) + list(CODEGEN.glob("native_*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        # A helper class in the same file has attributes of its own.
+        mixins = [node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name.endswith("Mixin")]
+        for node in (inner for mixin in mixins for inner in ast.walk(mixin)):
             if (
                 isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Name)

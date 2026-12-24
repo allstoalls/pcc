@@ -677,6 +677,7 @@ def build_closed_world_context(
             methods = []
             body_binds_new = False
             fields_kw_only = class_is_dataclass and dataclass_kw_only(stmt)
+            class_slot_names = {}
             for body_stmt in stmt_body:
                 if _closed_world_is_node(body_stmt, _Assign):
                     body_value = (
@@ -693,7 +694,10 @@ def build_closed_world_context(
                             default_name = mangle_private_name(
                                 stmt_name, _py_ast_field_value(target, "ident", ""),
                             )
-                            if _closed_world_is_node(body_value, _NoneLit):
+                            if default_name in class_slot_names:
+                                # The class has the slot under this name.
+                                pass
+                            elif _closed_world_is_node(body_value, _NoneLit):
                                 class_none_defaults[default_name] = body_value
                             else:
                                 class_none_defaults.pop(default_name, None)
@@ -727,6 +731,8 @@ def build_closed_world_context(
                                             slot_names.append(slot_value)
                             for slot_name in slot_names:
                                 slot_name = mangle_private_name(stmt_name, slot_name)
+                                if class_is_dataclass:
+                                    class_slot_names[slot_name] = True
                                 if slot_name not in ("__dict__", "__weakref__"):
                                     field_names[slot_name] = True
                         if class_uses_declared_fields and _closed_world_is_node(
@@ -779,6 +785,7 @@ def build_closed_world_context(
                                 declared_field_def["flags"] = dataclass_field_flags(
                                     body_stmt.value if body_stmt.has_value else None,
                                     dataclasses_field_binding_names(ast_mod), fields_kw_only,
+                                    target_ident in class_slot_names,
                                 )
                                 init_field_defs[target_ident] = declared_field_def
                     continue
@@ -1201,6 +1208,7 @@ def build_closed_world_context(
             if runtime_layout:
                 dynamic_field_layout = True
                 asks_metaclass = True
+            is_protocol = stmt_name in module_protocol_names
             exports[stmt_name] = {
                 "kind": "class",
                 "owning_module": mod_name,
@@ -1213,10 +1221,12 @@ def build_closed_world_context(
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,
                 "runtime_layout": runtime_layout,
-                "asks_metaclass": asks_metaclass,
+                "asks_metaclass": asks_metaclass or is_protocol,
+                # typing.Protocol's metaclass, which the classes below share.
+                "protocol_metaclass": is_protocol,
                 "interface": class_declares_interface(stmt),
                 # Annotations naming a protocol are structural (PEP 544).
-                "protocol": stmt_name in module_protocol_names,
+                "protocol": is_protocol,
                 "methods": tuple(methods),
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,

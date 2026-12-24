@@ -150,8 +150,12 @@ def test_real_zip64_member_is_explicitly_rejected(zip_feature_corpus):
     _regular, zip64 = zip_feature_corpus
     with host_zipfile.ZipFile(zip64) as expected:
         assert expected.read("zip64.txt") == b"forced zip64 member"
-    with pytest.raises(port_zipfile.LargeZipFile, match="ZIP64"):
-        port_zipfile.ZipFile(zip64)
+    before = zip64.read_bytes()
+    # Appending must not take it for a file that is not an archive.
+    for mode in ("r", "a"):
+        with pytest.raises(port_zipfile.LargeZipFile, match="ZIP64"):
+            port_zipfile.ZipFile(zip64, mode)
+    assert zip64.read_bytes() == before
 
 
 def test_multidisk_zip_header_is_not_silently_treated_as_single_disk(
@@ -216,8 +220,14 @@ def test_owned_archive_valid_windows_target_separator_spelling(monkeypatch, port
         probes.append(("exists", path))
         return path == existing
 
+    def lexists(path):
+        probes.append(("lexists", path))
+        return path == existing
+
     monkeypatch.setattr(port, "os", SimpleNamespace(
-        sep="\\", path=SimpleNamespace(join=ntpath.join, realpath=realpath, exists=exists),
+        sep="\\", path=SimpleNamespace(
+            join=ntpath.join, realpath=realpath, exists=exists, lexists=lexists,
+            splitdrive=ntpath.splitdrive),
     ))
     assert port._safe_target(root, "tree/payload.txt") == returned
     assert probes == [
@@ -225,4 +235,8 @@ def test_owned_archive_valid_windows_target_separator_spelling(monkeypatch, port
         ("exists", existing),
         ("realpath", existing),
         ("exists", returned),
+        ("lexists", returned),
     ]
+    for name in ("C:payload.txt", "D:payload.txt", "D:tree/payload.txt"):
+        with pytest.raises((port_tarfile.ExtractError, port_zipfile.BadZipFile), match="absolute"):
+            port._safe_target(root, name)

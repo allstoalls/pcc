@@ -247,7 +247,9 @@ def _safe_target(root, name):
     if "\x00" in name:
         raise ExtractError("tar member contains a NUL byte")
     normalized = name.replace("\\", "/")
-    if normalized.startswith("/"):
+    # On Windows os.path.join() drops the destination for a name with a drive,
+    # such as "C:member".
+    if normalized.startswith("/") or os.path.splitdrive(name)[0]:
         raise ExtractError("absolute tar member path is not safe to extract")
     pieces = []
     target = str(root)
@@ -276,6 +278,10 @@ def _safe_target(root, name):
         lexical_prefix = os.path.join(lexical_prefix, piece)
         if os.path.exists(lexical_prefix):
             resolved_prefix = os.path.realpath(lexical_prefix)
+        elif os.path.lexists(lexical_prefix):
+            # Opening a broken link for writing creates its target, which may
+            # be anywhere; the lexical path below would not show that.
+            raise ExtractError("tar member path is a broken symbolic link")
         else:
             resolved_prefix = os.path.join(resolved_prefix, piece)
         comparison_prefix = resolved_prefix.replace("\\", "/") if windows_separators else resolved_prefix
@@ -293,6 +299,9 @@ def fully_trusted_filter(member, dest_path):
 
 def tar_filter(member, dest_path):
     _safe_target(dest_path, member.name)
+    # A link in place of the destination would redirect all later members.
+    if (member.islnk() or member.issym()) and os.path.normpath(member.name) == os.curdir:
+        raise ExtractError("tar link member replaces the extraction root")
     return member
 
 
@@ -572,13 +581,21 @@ class TarFile:
         return [member.name for member in self.members]
 
     def getmember(self, name):
+        member = self._find_member(name)
+        if member is None and name.endswith("/"):
+            member = self._find_member(name.rstrip("/"))
+        if member is not None:
+            return member
+        raise KeyError("filename " + repr(name) + " not found")
+
+    def _find_member(self, name):
         index = len(self.members) - 1
         while index >= 0:
             member = self.members[index]
             if member.name == name:
                 return member
             index -= 1
-        raise KeyError("filename " + repr(name) + " not found")
+        return None
 
     def next(self):
         if not hasattr(self, "_next_index"):

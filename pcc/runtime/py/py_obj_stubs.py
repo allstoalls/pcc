@@ -33,6 +33,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
@@ -45,13 +46,16 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_NONE,
     PY_TYPE_SET,
+    PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
+    PYCLASSMETHODOBJECT_FUNC_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
+    PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
 )
@@ -239,7 +243,11 @@ def py_float_to_f64(o) -> float:
     if tag == PY_TYPE_FLOAT:  # PY_TYPE_FLOAT
         return load_f64(o, 16)
     if tag == PY_TYPE_INT:  # PY_TYPE_INT (bignum)
-        return py_bigint_to_double(o)
+        wide: float = py_bigint_to_double(o)
+        if wide - wide != 0.0:
+            # Too large for a float: infinity, with CPython's error pending.
+            py_raise_owned(py_exc_new(15, cstr("int too large to convert to float")))
+        return wide
     if tag == PY_TYPE_BOOL:  # Header-only immutable singletons have no value payload.
         return 1.0 if ptr_eq(o, global_load_ptr("py_True")) != 0 else 0.0
     # An int or float subclass instance converts by the value its payload
@@ -326,8 +334,15 @@ def py_float_add(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) + py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) + py_float_to_f64(b))
     return null()
+
+
+def _float_result(value: float):
+    """NEW float, or NULL when an int operand was too large for a float."""
+    if value - value != 0.0 and py_err_occurred() != 0:
+        return null()
+    return py_float_from_f64(value)
 
 
 @c_abi_export("py_float_sub")
@@ -342,7 +357,7 @@ def py_float_sub(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) - py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) - py_float_to_f64(b))
     return null()
 
 
@@ -358,7 +373,7 @@ def py_float_mul(a, b):
     if bt == PY_TYPE_BOOL or bt == PY_TYPE_INT or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
-        return py_float_from_f64(py_float_to_f64(a) * py_float_to_f64(b))
+        return _float_result(py_float_to_f64(a) * py_float_to_f64(b))
     return null()
 
 
@@ -4490,7 +4505,7 @@ def _append_hex_escape(buf, pos: int, prefix: int, value: int, digits: int) -> i
 
 
 # Code points CPython's str.isprintable() rejects, as sorted [start, end)
-# pairs: CPython 3.15.0, Unicode 17.0.0. Regenerate with that interpreter by
+# pairs: CPython 3.15.3, Unicode 17.0.0. Regenerate with that interpreter by
 # scanning chr(c).isprintable() over 0..0x10FFFF; tests/python/
 # test_str_repr_nonprintable.py checks every code point and the pair count.
 define_global_i32_array(
@@ -5370,6 +5385,20 @@ def _default_object_repr(o, tag: int):
         head = _cat_take(head, py_func_display_name(o))
         head = _cat_take(head, py_str_new(cstr(" at "), 4))
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
+        # <staticmethod(<function f at 0x...>)>, <classmethod(...)>
+        offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
+        head = null()
+        if tag == PY_TYPE_CLASSMETHOD:
+            offset = PYCLASSMETHODOBJECT_FUNC_OFFSET
+            head = py_str_new(cstr("<classmethod("), 13)
+        else:
+            head = py_str_new(cstr("<staticmethod("), 14)
+        shown = py_obj_repr(pcc_gc_load_ptr(o, ptr_add(o, offset)))
+        if ptr_is_null(shown) != 0:
+            py_decref(head)
+            return null()
+        return _cat_take(_cat_take(head, shown), py_str_new(cstr(")>"), 2))
     if tag == PY_TYPE_MEMORYVIEW:
         head = py_str_new(cstr("<memory at "), 11)
         if py_memoryview_released(o) != 0:

@@ -2,7 +2,7 @@
 
 Specification: Python Library Reference, weakref.ref equality; Python Language
 Reference, value comparisons and identity-or-equality inside containers.
-CPython v3.15.0 Objects/weakrefobject.c weakref_richcompare calls
+CPython v3.15.3 Objects/weakrefobject.c weakref_richcompare calls
 PyObject_RichCompare on live referents, even for the same weakref handle.
 Objects/object.c keeps the identity shortcut in PyObject_RichCompareBool,
 not PyObject_RichCompare. This fixture covers boolean == results only.
@@ -78,7 +78,7 @@ def _check(command, environment=None):
 @pytest.mark.pcc_gate(env="PCC_RUN_CPYTHON_REFERENCE")
 def test_weakref_nonreflexive_equality_cpython_reference(tmp_path):
     assert sys.implementation.name == "cpython"
-    assert sys.version_info[:3] == (3, 15, 0), sys.version
+    assert sys.version_info[:3] == (3, 15, 3), sys.version
     source = tmp_path / "weakref_equality.py"
     source.write_text(PROGRAM)
     _check([sys.executable, str(source)])

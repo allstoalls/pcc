@@ -1,7 +1,7 @@
 # pcc
 
 [![PyPI](https://img.shields.io/pypi/v/python-cc)](https://pypi.org/project/python-cc/)
-[![Python](https://img.shields.io/badge/python-3.13%20%7C%203.14%20%7C%203.15-blue)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-3.15.3-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **A Python compiler, written in Python, built to replace CPython.**
@@ -95,8 +95,8 @@ uv sync --locked
 uv run pcc --help
 ```
 
-pcc needs Python 3.13 or newer; uv uses the version pinned in
-`.python-version`. If a command reports a locale or encoding error, see
+pcc supports Python 3.15.3 only. uv reads that version from
+`.python-version` and downloads it if needed. If a command reports a locale or encoding error, see
 [locale troubleshooting](docs/developer-reference.md#locale-troubleshooting).
 
 On macOS and Linux, one more command builds `pcc1` from the checkout and
@@ -177,7 +177,7 @@ For multi-file programs, Makefile projects and libraries such as PostgreSQL's
 ## Python semantics
 
 A program compiled by pcc should print, raise and clean up exactly as it does
-on CPython. [CPython 3.15.0](docs/compat/pcc1-cpython-replacement-matrix.json)
+on CPython. [CPython 3.15.3](docs/compat/pcc1-cpython-replacement-matrix.json)
 is the reference. Save this as `lifetime.py`:
 
 ```python

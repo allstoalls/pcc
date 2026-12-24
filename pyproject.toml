@@ -4,7 +4,7 @@ version = "0.1.8"
 description = "A Python-authored compiler toolchain that compiles C and Python to native code with its own backend."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.13"
+requires-python = "==3.15.3"
 keywords = ["c", "python", "compiler", "self-hosting", "bootstrap", "ply"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -12,8 +12,6 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: C",
     "Topic :: Software Development :: Compilers",

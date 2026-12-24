@@ -718,8 +718,18 @@ def py_user_abs_dispatch(obj):
 
 @c_abi_export("py_user_bool_dispatch")
 def py_user_bool_dispatch(obj, handled) -> int:
+    """``type(obj).__bool__``. As in CPython, a lookup that raises
+    AttributeError counts as no ``__bool__``, and ``__len__`` decides."""
     scalar = stack_alloc(8)
-    py_user_special_dispatch(obj, cstr("__bool__"), null(), null(), 0, 3, scalar, handled)
+    selected = stack_alloc(8)
+    store_i64(selected, 0, 0)
+    py_user_special_dispatch(obj, cstr("__bool__"), null(), null(), 0, 3, scalar, selected)
+    if load_i64(selected, 0) == 3:
+        store_i64(selected, 0, 1)
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) != 0:  # AttributeError
+            py_clear_exception()
+            store_i64(selected, 0, 0)
+    _write_handled(handled, load_i64(selected, 0))
     return load_i64(scalar, 0)
 
 
@@ -1276,7 +1286,10 @@ def py_obj_floordiv(a, b):
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
         quotient = stack_alloc(16)
-        _float_div_mod(py_float_to_f64(a), divisor, quotient)
+        dividend: float = py_float_to_f64(a)
+        if py_err_occurred() != 0:
+            return null()
+        _float_div_mod(dividend, divisor, quotient)
         return py_float_from_f64(load_f64(quotient, 0))
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 11)
@@ -1352,6 +1365,8 @@ def _divmod_numeric(a, b, at: int, bt: int) -> c_ptr:
         bv: float = py_float_to_f64(b)
         if bv == 0.0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
+            return null()
+        if py_err_occurred() != 0:
             return null()
         parts = stack_alloc(16)
         _float_div_mod(av, bv, parts)
@@ -3011,7 +3026,8 @@ def _named_dispatch(obj, arg0, arg1, name, rname, nargs: int, mode: int, convers
         py_runtime_error_if_unset(cstr("named protocol"), cstr("protocol dispatch failed without an exception"))
         if ptr_is_null(scalar) == 0:
             store_i64(scalar, 0, 0)
-        store_i64(local_handled, 0, 1)
+        if conversion != 3 or load_i64(local_handled, 0) != 3:
+            store_i64(local_handled, 0, 1)
     _write_handled(handled, load_i64(local_handled, 0))
     py_tls_exc_swap_slot(ptr_add(slots, _NAMED_ERROR * C_POINTER_SIZE))
     memset(borrowed, 0, _NAMED_BORROWED_COUNT * C_POINTER_SIZE)
@@ -3044,6 +3060,7 @@ def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int,
     Scalar conversions: 1 length, 2 truth, 3 bool, 4 hash, 5 discard.
     Conversion 6 validates a string; 7 treats NotImplemented as absence.
     Conversion 8 validates __float__, with __index__ fallback, into an f64.
+    Conversion 3 reports handled=3 when the lookup of __bool__ itself failed.
     An absent method is handled=0; selected
     None, descriptor errors and callback failures all remain handled=1.
     """

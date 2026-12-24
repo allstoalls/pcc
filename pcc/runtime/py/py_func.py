@@ -45,6 +45,7 @@ from pcc.unsafe import (
     define_global_i64,
     define_global_ptr_null,
     define_thread_local_i32,
+    function_addr,
     global_addr,
     memset,
     stack_alloc,
@@ -2739,6 +2740,38 @@ def py_func_new_named(entry, captures_tuple, name):
 @c_abi_export("py_func_new")
 def py_func_new(entry, captures_tuple):
     return py_func_new_named(entry, captures_tuple, null())
+
+
+@c_abi_export("pcc_func_with_signature_entry")
+def _with_signature_entry(captures, args):
+    """Call the function in ``captures`` with the values the binder produced."""
+    return py_obj_call(_tuple_borrow_known(captures, 0), args, null())
+
+
+@c_abi_export("py_func_with_signature")
+def py_func_with_signature(target, signature, name):
+    """NEW function that binds a call to ``signature`` as a definition would
+    and passes ``target`` the bound values in order. ``name`` is static."""
+    if _signature_valid(signature) == 0:
+        py_runtime_error_if_unset(cstr("function construction"), cstr("invalid signature"))
+        return null()
+    inner = py_tuple_new(1)
+    if ptr_is_null(inner) != 0:
+        return null()
+    py_tuple_set_item(inner, 0, target)
+    captures = py_tuple_new(2)
+    if ptr_is_null(captures) != 0:
+        py_decref(inner)
+        return null()
+    py_tuple_set_item(captures, 0, inner)
+    py_tuple_set_item(captures, 1, signature)
+    py_decref(inner)
+    made = py_func_new_named(function_addr("pcc_func_with_signature_entry"), captures, name)
+    py_decref(captures)
+    if ptr_is_null(made) == 0 and py_func_attach_code_metadata(made, signature, name) != 0:
+        py_decref(made)
+        return null()
+    return made
 
 
 @c_abi_export("py_func_slot_has_native_entry")

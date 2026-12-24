@@ -61,6 +61,31 @@ BZ_STREAM_END = 4
 BZ_RUN = 0
 BZ_FLUSH = 1
 BZ_FINISH = 2
+BZ_SEQUENCE_ERROR = -1
+BZ_PARAM_ERROR = -2
+BZ_MEM_ERROR = -3
+BZ_DATA_ERROR = -4
+BZ_DATA_ERROR_MAGIC = -5
+BZ_IO_ERROR = -6
+BZ_UNEXPECTED_EOF = -7
+
+
+def _raise_status(status: int):
+    """The exception CPython's _bz2 raises for an error of libbz2."""
+    if status == BZ_DATA_ERROR or status == BZ_DATA_ERROR_MAGIC:
+        raise OSError("Invalid data stream")
+    if status == BZ_MEM_ERROR:
+        raise MemoryError()
+    if status == BZ_UNEXPECTED_EOF:
+        raise EOFError("Compressed file ended before the logical end-of-stream was detected")
+    if status == BZ_IO_ERROR:
+        raise OSError("Unknown I/O error")
+    if status == BZ_PARAM_ERROR:
+        raise ValueError("Internal error - invalid parameters passed to libbzip2")
+    if status == BZ_SEQUENCE_ERROR:
+        raise RuntimeError("Internal error - Invalid sequence of commands sent to libbzip2")
+    raise OSError("Unrecognized error from libbzip2: " + str(status))
+
 
 
 def _signed_i32(value):
@@ -225,7 +250,7 @@ class BZ2Decompressor:
                         )
                     break
                 if status != BZ_OK:
-                    raise OSError("Invalid data stream: " + str(status))
+                    _raise_status(status)
                 if max_length >= 0 and produced_total >= max_length:
                     if remaining:
                         self._pending = bytes(
@@ -274,6 +299,10 @@ class BZ2Decompressor:
             pass
 
 
+# Every bzip2 stream starts with one of these, "BZh" and the block size.
+_STREAM_MAGIC = (b"BZh1", b"BZh2", b"BZh3", b"BZh4", b"BZh5", b"BZh6", b"BZh7", b"BZh8", b"BZh9")
+
+
 def _new_bz2_decoder():
     return BZ2Decompressor()
 
@@ -287,6 +316,7 @@ def decompress(data):
         io.BytesIO(bytes(data)),
         _new_bz2_decoder,
         trailing_error=OSError,
+        stream_magic=_STREAM_MAGIC,
     )
     try:
         return reader.read()
@@ -564,6 +594,7 @@ class BZ2File:
                 filename,
                 _new_bz2_decoder,
                 trailing_error=OSError,
+                stream_magic=_STREAM_MAGIC,
             )
             self._writing = False
         elif normalized in ("w", "a", "x"):

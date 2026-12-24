@@ -115,7 +115,7 @@ def test_single_buffer_second_pass_admits_and_emits_identical_image(tmp_path, mo
 
 
 @pytest.mark.parametrize("mode", (
-    "3.13", "3.14", "3.15", "old-version", "new-version", "non-cpython",
+    "3.15", "old-version", "new-version", "non-cpython",
     "free-threaded-build", "unverified-build", "runtime-gil-disabled",
     "debug-build", "debug-allocator", "narrow-word",
 ))
@@ -124,15 +124,13 @@ def test_single_buffer_window_requires_verified_host(monkeypatch, mode):
     from pcc.backend import macho_host_prepare as host
 
     runtime = SimpleNamespace(implementation=SimpleNamespace(name="cpython"),
-                              version_info=(3, 13, 5), _is_gil_enabled=lambda: True)
+                              version_info=(3, 15, 3), _is_gil_enabled=lambda: True)
     monkeypatch.setattr(host, "sys", runtime)
     monkeypatch.setattr(host, "_WORD", 8)
     monkeypatch.delenv("PYTHONMALLOC", raising=False)
     build_flag = 0
-    if mode in ("3.13", "3.14", "3.15"):
-        runtime.version_info = tuple(int(part) for part in mode.split(".")) + (0,)
-    elif mode == "old-version":
-        runtime.version_info = (3, 12, 0)
+    if mode == "old-version":
+        runtime.version_info = (3, 14, 11)
     elif mode == "new-version":
         runtime.version_info = (3, 16, 0)
     elif mode == "non-cpython":
@@ -152,7 +150,7 @@ def test_single_buffer_window_requires_verified_host(monkeypatch, mode):
     monkeypatch.setitem(sys.modules, "sysconfig", SimpleNamespace(
         get_config_var=lambda _name: build_flag,
     ))
-    assert host._single_buffer_window_supported() == (mode in ("3.13", "3.14", "3.15"))
+    assert host._single_buffer_window_supported() == (mode == "3.15")
 
 
 @pytest.mark.parametrize("single_buffer", (False, True))

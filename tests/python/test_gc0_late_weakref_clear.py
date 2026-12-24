@@ -1,6 +1,6 @@
 """GC0 silently clears finalizer-created weakrefs before clearing any fields.
 
-Reference: CPython v3.15.0 Python/gc.c clear_weakrefs and the second weakref
+Reference: CPython v3.15.3 Python/gc.c clear_weakrefs and the second weakref
 clear after handle_resurrected_objects, before delete_garbage (PEP 442).
 Production collector, recompute, subset, finalizer and weakref bodies run via
 runtime_body_model. Graph slot operations and allocation/deallocation are

@@ -2480,7 +2480,7 @@ class Analyzer:
         if kind == "call":
             name = expr.value
             callee = expr.callee
-            if callee is not None and callee.kind == "call":
+            if callee is not None and callee.kind in ("call", "type_assert", "receive"):
                 self.indirect_call(expr)
                 return
             if callee is not None and callee.kind in ("index", "type_apply"):

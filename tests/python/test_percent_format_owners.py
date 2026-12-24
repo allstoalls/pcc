@@ -38,7 +38,7 @@ class Field:
 
 
 class PercentMemory:
-    def __init__(self, source, relocate=True, failure=None, alias=False, lease_failure=None, copy_failure=None, custom_tag=ABI['PY_TYPE_BYTES']):
+    def __init__(self, source, relocate=True, failure=None, alias=False, lease_failure=None, copy_failure=None, custom_tag=ABI['PY_TYPE_BYTES'], cext=False):
         self.source = source
         self.relocate = relocate
         self.collections = 0
@@ -49,6 +49,8 @@ class PercentMemory:
         self.copy_failure = copy_failure
         self.copy_count = 0
         self.custom_tag = custom_tag
+        # Instances are of a C type, whose __bytes__ is an ordinary attribute.
+        self.cext = cext
         self.memory = {}
         self.objects = {}
         self.frames = {}
@@ -302,6 +304,21 @@ class PercentMemory:
                 self.object(method)['refs'] += 1
                 self.pending_new = method.identity
                 return method
+            return converted()
+        def special_dispatch(value, name, arg0, arg1, nargs, conversion, scalar, handled):
+            self.park(); self.object(value)
+            assert self.payload(name) == b'__bytes__' and nargs == conversion == 0
+            self.callback_count += 1
+            if self.failure == 'absent':
+                return None
+            self.store(handled, 0, 1)
+            if self.failure in ('lookup', 'converted'):
+                self.pending = self.failure + '-error'
+                return None
+            if self.alias:
+                return self.new(ABI['PY_TYPE_FUNC'], 'method', 'method', (value,), pending=True)
+            return converted()
+        def converted():
             if self.custom_tag == ABI['PY_TYPE_MEMORYVIEW']:
                 base = self.new(ABI['PY_TYPE_BYTES'], b'BYTES', 'view-base')
                 result = self.new(ABI['PY_TYPE_MEMORYVIEW'], None, 'converted', (base,), pending=True)
@@ -373,7 +390,7 @@ class PercentMemory:
             py_clear_exception=lambda: setattr(self, 'pending', None),
             py_err_occurred=lambda: int(self.pending is not None),
             py_runtime_error_if_unset=lambda *args: setattr(self, 'pending', self.pending or 'owner-error'),
-            py_obj_getattr=getattr_, py_obj_call=call,
+            py_obj_getattr=getattr_, py_obj_call=call, py_user_special_dispatch=special_dispatch,
             py_tuple_new=lambda count: (self.park(), self.new(ABI['PY_TYPE_TUPLE'], None, 'args', pending=True))[1],
             py_tuple_len=lambda value: len(self.object(value)['children']),
             # The model makes no tuple subclasses: a tuple is its own payload.
@@ -385,8 +402,8 @@ class PercentMemory:
             py_obj_type_name=type_name,
             py_type_builtin=lambda value: (self.park(), self.object(value), self.new(ABI['PY_TYPE_CLASS'], None, 'class', pending=True))[2],
             strcmp=lambda left, right: int(self.payload(left) != self.payload(right)),
-            # No instance of a C type here, and no bytes subclass.
-            pcc_capi_is_cext_type_tag=lambda tag: 0,
+            pcc_capi_is_cext_type_tag=lambda tag: int(self.cext and tag == ABI['PY_TYPE_INSTANCE']),
+            # No bytes subclass here.
             py_bytes_payload=lambda value: None,
             py_str_utf8=lambda value: Payload(value),
             py_str_byte_len=lambda value: len(self.object(value)['data'].encode()),
@@ -492,9 +509,11 @@ def test_percent_text_actual_bodies_publish_each_conversion(runtime_source, relo
 
 
 @pytest.mark.parametrize('relocate', (False, True))
-@pytest.mark.parametrize('failure', ('rendered', 'converted', 'args'))
-def test_percent_conversion_error_survives_temporary_disposal(runtime_source, relocate, failure):
-    model = PercentMemory(runtime_source, relocate, failure)
+@pytest.mark.parametrize('failure,cext', (
+    ('rendered', False), ('lookup', False), ('converted', False), ('converted', True), ('args', True),
+))
+def test_percent_conversion_error_survives_temporary_disposal(runtime_source, relocate, failure, cext):
+    model = PercentMemory(runtime_source, relocate, failure, cext=cext)
     argument = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
     output = model.buffer(32)
     status = model.env['_percent_text'](output, argument, Payload(b'%s'), model.alloc(72), 115 if failure == 'rendered' else 98, 0, 0, -1, 0 if failure == 'rendered' else 1, None)
@@ -506,8 +525,19 @@ def test_percent_conversion_error_survives_temporary_disposal(runtime_source, re
 
 
 @pytest.mark.parametrize('relocate', (False, True))
-def test_percent_wrong_callback_alias_is_disposed_once(runtime_source, relocate):
-    model = PercentMemory(runtime_source, relocate, alias=True)
+def test_percent_object_without_bytes_method_is_a_type_error(runtime_source, relocate):
+    model = PercentMemory(runtime_source, relocate, 'absent')
+    argument = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
+    status = model.env['_percent_text'](model.buffer(32), argument, Payload(b'%b'), model.alloc(72), 98, 0, 0, -1, 1, None)
+    model.finish()
+    assert status == -1 and model.pending == 'type-error'
+    assert model.objects[argument.identity]['refs'] == 1
+
+
+@pytest.mark.parametrize('cext', (False, True))
+@pytest.mark.parametrize('relocate', (False, True))
+def test_percent_wrong_callback_alias_is_disposed_once(runtime_source, relocate, cext):
+    model = PercentMemory(runtime_source, relocate, alias=True, cext=cext)
     argument = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
     status = model.env['_percent_text'](model.buffer(32), argument, Payload(b'%b'), model.alloc(72), 98, 0, 0, -1, 1, None)
     model.finish()

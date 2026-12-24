@@ -559,10 +559,9 @@ class Decompress:
             raise ValueError("length must be greater than zero")
         # CPython treats length as an allocation hint, not an output limit.
         # This implementation already uses a fixed 64 KiB native chunk.
-        result = self._decode(b"", 0, True)
-        if not self.eof:
-            raise error("incomplete or truncated stream")
-        return result
+        # Input that max_length held back comes first. A stream that is not
+        # complete yet is no error; decode errors are raised by _decode().
+        return self._decode(self.unconsumed_tail, 0, True)
 
     def close(self):
         if self._closed:

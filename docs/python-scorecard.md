@@ -4,7 +4,7 @@
 
 The April scorecard below measured a compiler that could fall back to
 libpython. Its 106/137 result cannot establish native compatibility.
-The current native target requires an independent CPython 3.15.0 oracle,
+The current native target requires an independent CPython 3.15.3 oracle,
 host pcc0 and self-hosted pcc1. Both compilers must build the same input
 with the self backend. Check exit status, stdout, stderr and native
 linkage before comparing speed. An identical self-host pair can reproduce

@@ -16,8 +16,8 @@ from typing import Any, Mapping
 
 
 SCHEMA = "pcc.cpython-replacement.workloads.v2"
-LANGUAGE_BASELINE = "3.13"
-ORACLE_BASELINE = "CPython 3.15.0"
+LANGUAGE_BASELINE = "3.15"
+ORACLE_BASELINE = "CPython 3.15.3"
 TARGETS = ("arm64-apple-darwin", "x86_64-unknown-linux-gnu")
 LEVELS = (1, 2, 3)
 STATUS_UNVERIFIED = "unverified"

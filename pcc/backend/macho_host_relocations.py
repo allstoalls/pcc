@@ -48,7 +48,7 @@ _INTEGER_BYTES = sys.getsizeof((1 << 64) - 1)
 # Reading each instance's __dict__ to measure it can itself materialize a
 # dictionary; this fixed allowance avoids an O(region_count) measuring graph.
 # https://github.com/python/cpython/blob/v3.13.0/Include/internal/pycore_dict.h
-# https://github.com/python/cpython/blob/v3.15.0rc1/Include/internal/pycore_dict.h
+# https://github.com/python/cpython/blob/v3.15.3/Include/internal/pycore_dict.h
 _REGION_DICT_HEADER = sys.getsizeof({})
 _REGION_VALUES_BYTES = 32 + 31 * _WORD_BYTES
 

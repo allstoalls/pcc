@@ -6,14 +6,15 @@ lifter writes that function into the class body as a static method with
 CPython's name, ``__annotate_func__``, when the module mentions a reader of
 annotations (py_parse.reads_annotations). Other classes with annotations hold
 ``NotImplemented`` there, so a read from another module says that they were
-not compiled (py_class_annotations.py).
+not compiled (py_class_annotations.py). A protocol holds a tuple of the names:
+its annotated names are members (typing._get_protocol_attrs).
 """
 
 from __future__ import annotations
 
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.private_names import mangle_private_name
-from pcc.frontends.python.py_ast import Assign, FuncDef, Name
+from pcc.frontends.python.py_ast import Assign, FuncDef, Name, StrLit, StrType, TupleExpr, TupleType
 from pcc.frontends.python.type_parameters import rename_reads
 
 ANNOTATE_FUNCTION = "__annotate_func__"
@@ -149,6 +150,17 @@ def lacks_annotate_function(body) -> bool:
                 and isinstance(statement.targets[0], Name)):
             annotated = True
     return annotated
+
+
+def annotated_names(cd) -> TupleExpr:
+    """The names a lifted class body annotates."""
+    names = []
+    for statement in cd.body:
+        if isinstance(statement, Assign) and statement.annotation is not None:
+            for target in statement.targets:
+                if isinstance(target, Name):
+                    names.append(StrLit(cd.span, StrType("str"), mangle_private_name(cd.name, target.ident)))
+    return TupleExpr(cd.span, TupleType(name="tuple", elems=()), tuple(names))
 
 
 def _class_value(name, line):

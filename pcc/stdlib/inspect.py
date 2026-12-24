@@ -753,6 +753,30 @@ def _python_method(cls, name):
     return None
 
 
+def _signature_of_dataclass(cls, method):
+    """The signature from the fields of a compiled dataclass, whose
+    ``__init__`` holds no annotations; None when it wrote its own."""
+    from dataclasses import MISSING, _HAS_DEFAULT_FACTORY, _init_fields
+    accepted = _init_fields(cls)
+    code = getattr(method, "__code__", None)
+    if accepted is None or code is None or method.__annotations__:
+        return None
+    names = code.co_varnames[1:code.co_argcount + code.co_kwonlyargcount]
+    if list(names) != [item.name for item in accepted]:
+        return None
+    parameters = []
+    for item in accepted:
+        default = item.default
+        if item.default_factory is not MISSING:
+            default = _HAS_DEFAULT_FACTORY
+        parameters.append(Parameter(
+            item.name, _KEYWORD_ONLY if item.kw_only else _POSITIONAL_OR_KEYWORD,
+            default=_empty if default is MISSING else default,
+            annotation=getattr(item, "type", _empty),
+        ))
+    return Signature(parameters, return_annotation=None)
+
+
 def _signature_of_class(cls):
     call = _python_method(type(cls), "__call__")
     if call is not None:
@@ -761,6 +785,10 @@ def _signature_of_class(cls):
     for base in cls.__mro__:
         for name, method in methods.items():
             if method is not None and name in base.__dict__:
+                if name == "__init__" and getattr(base, "__pcc_dataclass_fields__", None) is not None:
+                    generated = _signature_of_dataclass(base, method)
+                    if generated is not None:
+                        return generated
                 return _without_first(_signature_of(method))
     for base in cls.__mro__:
         if base is not object:

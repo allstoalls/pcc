@@ -59,9 +59,15 @@ class CalledProcessError(Exception):
         self.stderr = stderr
 
     def __str__(self) -> str:
-        if self.returncode < 0:
-            return f"Command '{self.cmd}' died with signal {-self.returncode}."
-        return f"Command '{self.cmd}' returned non-zero exit status {self.returncode}."
+        code = self.returncode
+        if isinstance(code, int) and code < 0:
+            import signal
+            try:
+                name = repr(signal.Signals(-code))
+            except ValueError:
+                return f"Command '{self.cmd}' died with unknown signal {-code}."
+            return f"Command '{self.cmd}' died with {name}."
+        return f"Command {self.cmd!r} returned non-zero exit status {code}."
 
     @property
     def stdout(self):

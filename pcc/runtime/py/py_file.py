@@ -13,6 +13,7 @@ from pcc.extern import (
 )
 from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET,
+    PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_FLAG_GC_MALLOC_ALLOC, PY_FLAG_IMMORTAL, PY_TYPE_BOOL,
@@ -331,6 +332,20 @@ def _file_adopt(slots, index: int) -> int:
     if ptr_is_null(load_ptr(slot, 0)):
         return _file_error(19, cstr("file operation could not allocate a result"))
     return 0
+
+
+def _file_text_is(value, text: c_ptr, length: int) -> int:
+    """1 when ``value`` is a str with exactly ``length`` bytes ``text``."""
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0 or _type_of(value) != PY_TYPE_STR:
+        return 0
+    if load_i64(value, PYSTROBJECT_BYTE_LEN_OFFSET) != length:
+        return 0
+    index: int = 0
+    while index < length:
+        if load_i8(value, PYSTROBJECT_DATA_OFFSET + index) != load_i8(text, index):
+            return 0
+        index = index + 1
+    return 1
 
 
 def _file_is_none(value) -> int:
@@ -897,6 +912,10 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     codec: int = 0
     policy: int = 0
     signature: int = 0
+    if _file_is_none(encoding) == 0 and _file_text_is(encoding, cstr("locale"), 6) != 0:
+        # The locale's encoding is UTF-8 here, as in CPython's UTF-8 mode.
+        encoding = global_load_ptr("py_None")
+        store_ptr(slots, _FILE_ENCODING * _FILE_BYTES, encoding)
     if _file_is_none(encoding) == 0:
         codec = py_text_codec_id(encoding)
         if py_err_occurred() != 0:

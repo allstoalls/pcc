@@ -41,6 +41,10 @@ def put(directory, rows):
     (directory / "live.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
+# The gate script holds the only copy of the expected counts.
+HOST_COUNT = dict(zip(gate.HOST_FILES, gate.HOST_COUNTS))
+
+
 def parameter_case_count(values):
     """Count explicit cases without evaluating parameter values or calls."""
     assert isinstance(values, (ast.List, ast.Tuple)), "dynamic parameter sequence"
@@ -61,7 +65,6 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert gate.HOST_FILES[7] == "tests/python/test_owned_mem2reg_frontiers.py"
     assert gate.HOST_FILES[8] == "tests/c/test_self_backend_text_index.py"
     assert gate.HOST_FILES[9] == "tests/c/test_self_backend_type_parser.py"
-    assert gate.HOST_COUNTS[:72] == (150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17, 4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55, 92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7, 44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54, 35, 29)
     assert gate.HOST_FILES[14:17] == (gate.X87_PREFIX_TEST, gate.X87_ENCODING_TEST, gate.ASSEMBLY_PROFILE_TEST)
     assert gate.HOST_FILES[17] == gate.REGALLOC_FACTS_TEST
     assert gate.HOST_FILES[18:20] == (gate.RSS_READER_TEST, gate.RSS_PUBLICATION_TEST)
@@ -118,10 +121,8 @@ def test_default_command_retains_project_xdist(tmp_path):
         'tests/python/test_str_len_protocol.py',
         'tests/python/test_worker_observation_scope.py',
     )
-    assert gate.HOST_COUNTS[72:85] == (36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2, 13)
     assert gate.HOST_FILES[85:] == ("tests/python/test_lambda_rejection_diagnostics.py",
                                      "tests/python/test_lambda_scaffold_capture_owner.py")
-    assert gate.HOST_COUNTS[85:] == (33, 30)
     assert "tests/python/test_precise_stackmap_abi.py" not in gate.HOST_FILES
     assert gate.GC_MARK_COLOR_ATOMIC_TEST == "tests/python/test_gc_mark_color_atomic.py"
     assert (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text().count(
@@ -131,42 +132,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert "tests/python/test_freestanding_gc_relocation_selector.py" not in gate.HOST_FILES
     assert (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text().count(
         '      - "tests/python/test_runtime_abi_chunking.py"') == 2
-    assert len(gate.HOST_FILES) == len(set(gate.HOST_FILES)) == len(gate.HOST_COUNTS) == 87
-    assert sum(gate.HOST_COUNTS) == 3893 and sum(gate.HOST_COUNTS[:85]) == 3830
-    assert sum(gate.HOST_COUNTS[:72]) == 3465
-    assert sum(gate.HOST_COUNTS[:70]) == 3401
-    assert sum(gate.HOST_COUNTS[:65]) == 3221
-    assert sum(gate.HOST_COUNTS[:63]) == 3203
-    assert sum(gate.HOST_COUNTS[:62]) == 3194
-    assert sum(gate.HOST_COUNTS[:61]) == 2962
-    assert sum(gate.HOST_COUNTS[:60]) == 2809
-    assert sum(gate.HOST_COUNTS[:59]) == 2798
-    assert sum(gate.HOST_COUNTS[:58]) == 2797
-    assert sum(gate.HOST_COUNTS[:57]) == 2789
-    assert sum(gate.HOST_COUNTS[:53]) == 2671
-    assert sum(gate.HOST_COUNTS[:52]) == 2646
-    assert sum(gate.HOST_COUNTS[:51]) == 2614
-    assert sum(gate.HOST_COUNTS[:50]) == 2571 and sum(gate.HOST_COUNTS[:49]) == 2525
-    assert sum(gate.HOST_COUNTS[:48]) == 2484
-    assert sum(gate.HOST_COUNTS[:47]) == 2441
-    assert sum(gate.HOST_COUNTS[:43]) == 2349
-    assert sum(gate.HOST_COUNTS[:42]) == 2233
-    assert sum(gate.HOST_COUNTS[:40]) == 2224
-    assert sum(gate.HOST_COUNTS[:38]) == 2214
-    assert sum(gate.HOST_COUNTS[:36]) == 2205
-    assert sum(gate.HOST_COUNTS[:34]) == 2187
-    assert sum(gate.HOST_COUNTS[:32]) == 2152
-    assert sum(gate.HOST_COUNTS[:30]) == 1984
-    assert sum(gate.HOST_COUNTS[:28]) == 1880
-    assert sum(gate.HOST_COUNTS[:27]) == 1825
-    assert sum(gate.HOST_COUNTS[:25]) == 1685
-    assert sum(gate.HOST_COUNTS[:23]) == 1530
-    assert sum(gate.HOST_COUNTS[:22]) == 1514
-    assert sum(gate.HOST_COUNTS[:21]) == 1438
-    assert sum(gate.HOST_COUNTS[:20]) == 1338
-    assert sum(gate.HOST_COUNTS[:18]) == 1299
-    assert sum(gate.HOST_COUNTS[:17]) == 1232 and sum(gate.HOST_COUNTS[:16]) == 1171
-    assert sum(gate.HOST_COUNTS[:14]) == 1162
+    assert len(gate.HOST_FILES) == len(set(gate.HOST_FILES)) == len(gate.HOST_COUNTS)
     # Exercise the complete fixed inventory through its real consumer. These
     # are synthetic all-passed report controls, not collection/run evidence.
     inventory_nodes = [path + "::test_inventory[" + str(index) + "]"
@@ -194,60 +160,43 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
                               collection_witness=True) == inventory_nodes
     assert json.loads((tmp_path / "collection-accounting.json").read_text()) == {
-        "universe_count": 3893, "selected_passed_count": 3893,
+        "universe_count": len(inventory_nodes), "selected_passed_count": len(inventory_nodes),
         "platform_unrun": [], "worker_witnesses": 6,
     }
-    # A complete report cannot pass stale counts or omit the new module. Dropping
-    # the added nodes from every witness/report still fails the fixed receipt.
-    for index, old_count in ((79, 65), (31, 115), (50, 42), (51, 31), (0, 106), (0, 115), (18, 24), (65, 14), (69, 84), (54, 21), (56, 43), (74, 10), (58, 0), (20, 89), (28, 84), (28, 89), (2, 291), (2, 327), (2, 349), (21, 55), (12, 433), (12, 447), (54, 18), (84, 11), (85, 0), (85, 32), (86, 0), (86, 26)):
-        old_counts = list(gate.HOST_COUNTS)
-        old_counts[index] = old_count
+    # A complete report does not pass stale counts, and a report that lost a
+    # node does not pass the real ones, whichever file is affected.
+    largest = gate.HOST_COUNTS.index(max(gate.HOST_COUNTS))
+    single = gate.HOST_COUNTS.index(1)
+    last = len(gate.HOST_COUNTS) - 1
+    for index in (0, largest, single, last):
+        path, count = gate.HOST_FILES[index], gate.HOST_COUNTS[index]
         put(tmp_path, inventory_reports(inventory_nodes))
-        with pytest.raises(AssertionError):
-            gate.verify_pytest(tmp_path, gate.HOST_FILES, old_counts,
-                               collection_witness=True)
-        omitted = {gate.HOST_FILES[index] + "::test_inventory[" + str(case) + "]"
-                   for case in range(min(old_count, gate.HOST_COUNTS[index] - 1), gate.HOST_COUNTS[index])}
-        incomplete = [node for node in inventory_nodes if node not in omitted]
-        put(tmp_path, inventory_reports(incomplete))
-        with pytest.raises(AssertionError):
+        for stale in (count - 1, count + 1):
+            old_counts = list(gate.HOST_COUNTS)
+            old_counts[index] = stale
+            with pytest.raises(AssertionError) as error:
+                gate.verify_pytest(tmp_path, gate.HOST_FILES, old_counts,
+                                   collection_witness=True)
+            assert f"{path}: expected {stale}, collected {count}" in str(error.value)
+        put(tmp_path, inventory_reports([node for node in inventory_nodes
+                                         if node != path + "::test_inventory[0]"]))
+        with pytest.raises(AssertionError) as error:
             gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
                                collection_witness=True)
-    # Retain uniqueness, exact total and per-file counts, including equal-total
-    # drift that moves one node from the timing file to the observation file.
-    moved = list(inventory_nodes)
-    moved[moved.index(gate.HOST_FILES[12] + "::test_inventory[446]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    timing_added_moved = list(inventory_nodes)
-    timing_added_moved[timing_added_moved.index(gate.HOST_FILES[12] + "::test_inventory[453]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    cleanup_added_moved = list(inventory_nodes)
-    cleanup_added_moved[cleanup_added_moved.index(gate.HOST_FILES[54] + "::test_inventory[23]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    lambda_moved = list(inventory_nodes)
-    lambda_moved[lambda_moved.index(gate.HOST_FILES[85] + "::test_inventory[32]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    capture_moved = list(inventory_nodes)
-    capture_moved[capture_moved.index(gate.HOST_FILES[86] + "::test_inventory[26]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    scalar_moved = list(inventory_nodes)
-    scalar_moved[scalar_moved.index(gate.HOST_FILES[20] + "::test_inventory[99]")] = (
-        gate.HOST_FILES[28] + "::test_inventory[92]")
-    prior_added_moved = list(inventory_nodes)
-    prior_added_moved[prior_added_moved.index(gate.HOST_FILES[0] + "::test_inventory[132]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    mac_prior_added_moved = list(inventory_nodes)
-    mac_prior_added_moved[mac_prior_added_moved.index(gate.HOST_FILES[2] + "::test_inventory[347]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
-    publisher_added_moved = list(inventory_nodes)
-    publisher_added_moved[publisher_added_moved.index(gate.HOST_FILES[21] + "::test_inventory[75]")] = (
-        gate.HOST_FILES[84] + "::test_inventory[13]")
+        assert f"{path}: expected {count}, collected {count - 1}" in str(error.value)
+
+    # A node that is duplicated, added, outside the files, or moved from one
+    # file to another under an unchanged total is rejected as well.
+    def moved(source, target):
+        nodes = list(inventory_nodes)
+        nodes[nodes.index(gate.HOST_FILES[source] + "::test_inventory[0]")] = (
+            gate.HOST_FILES[target] + "::test_moved")
+        return nodes
+
     for invalid in (inventory_nodes + [inventory_nodes[-1]],
-                    inventory_nodes + [gate.HOST_FILES[84] + "::test_inventory[12]"],
-                    inventory_nodes + [gate.HOST_FILES[84] + "::test_inventory[13]"],
-                    moved, timing_added_moved, cleanup_added_moved,
-                    lambda_moved, capture_moved, scalar_moved, prior_added_moved,
-                    mac_prior_added_moved, publisher_added_moved):
+                    inventory_nodes + [gate.HOST_FILES[last] + "::test_added"],
+                    inventory_nodes[:-1] + ["tests/test_elsewhere.py::test_added"],
+                    moved(0, last), moved(largest, single), moved(last, 0)):
         put(tmp_path, inventory_reports(invalid))
         with pytest.raises(AssertionError):
             gate.verify_pytest(tmp_path, gate.HOST_FILES, gate.HOST_COUNTS,
@@ -261,14 +210,9 @@ def test_default_command_retains_project_xdist(tmp_path):
     for expression in ("cases", "tuple(cases)", "[*cases]", "(*cases,)", "[x for x in cases]"):
         with pytest.raises(AssertionError, match="parameter sequence"):
             parameter_case_count(ast.parse(expression, mode="eval").body)
-    for filename, expected_count in ((gate.MANAGED_SCRATCH_TEST, 34), (gate.MANAGED_MEMORY_TEST, 1),
-                                     (gate.STAGE1_INPUT_INVENTORY_TEST, 1),
-                                     (gate.IR_BUILDER_CALL9_TEST, 9),
-                                     (gate.HOST_FILES[73], 36),
-                                     (gate.HOST_FILES[75], 41),
-                                     (gate.HOST_FILES[84], 13),
-                                     (gate.HOST_FILES[85], 33),
-                                     (gate.HOST_FILES[86], 30)):
+    for filename in (gate.MANAGED_SCRATCH_TEST, gate.MANAGED_MEMORY_TEST,
+                     gate.STAGE1_INPUT_INVENTORY_TEST, gate.IR_BUILDER_CALL9_TEST,
+                     gate.HOST_FILES[73], gate.HOST_FILES[75], *gate.HOST_FILES[84:]):
         count = 0
         for node in ast.parse((ROOT / filename).read_text()).body:
             if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
@@ -278,7 +222,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                     assert ast.unparse(decorator.func) == "pytest.mark.parametrize"
                     cases *= parameter_case_count(decorator.args[1])
                 count += cases
-        assert count == expected_count
+        assert count == HOST_COUNT[filename], filename
     dirty_tree = ast.parse((ROOT / gate.MANAGED_DIRTY_ROWS_TEST).read_text())
     dirty_sequences = {node.targets[0].id: node.value for node in dirty_tree.body
                        if isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -297,8 +241,7 @@ def test_default_command_retains_project_xdist(tmp_path):
             assert isinstance(values, (ast.List, ast.Tuple))
             cases *= len(values.elts)
         dirty_count += cases
-    # 95 existing cases + 21 incoming-only dirty-row regression cases.
-    assert dirty_count == 116
+    assert dirty_count == HOST_COUNT[gate.MANAGED_DIRTY_ROWS_TEST]
     facts_tree = ast.parse((ROOT / gate.REGALLOC_FACTS_TEST).read_text())
     facts_nodes = [node for node in facts_tree.body
                    if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
@@ -318,10 +261,10 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert not timing_nodes[0].decorator_list
     assert "tests/aarch64_regalloc_facts_reference.py" in gate.REGALLOC_INPUTS
     assert gate.REGALLOC_FACTS_TEST in gate.REGALLOC_INPUTS
-    for path, count in ((gate.X87_PREFIX_TEST, 4), (gate.X87_ENCODING_TEST, 5)):
+    for path in (gate.X87_PREFIX_TEST, gate.X87_ENCODING_TEST):
         nodes = [node for node in ast.parse((ROOT / path).read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
-        assert len(nodes) == count and all(not node.decorator_list for node in nodes)
+        assert len(nodes) == HOST_COUNT[path] and all(not node.decorator_list for node in nodes)
     profiles = [node for node in ast.parse((ROOT / gate.ASSEMBLY_PROFILE_TEST).read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
     assert len(profiles) == 51 and all(not node.decorator_list for node in profiles[:49])
@@ -331,8 +274,7 @@ def test_default_command_retains_project_xdist(tmp_path):
         "test_facts_pop_edge_requires_unique_raw_parent_and_child_identity",
     ]
     assert tuple(len(node.decorator_list[0].args[1].elts) for node in profiles[49:]) == (5, 7)
-    for filename, expected_count in ((gate.FACTS_STRUCTURE_TEST, 43),
-                                     (gate.FACTS_NATIVE_BOUNDARY_TEST, 10)):
+    for filename in (gate.FACTS_STRUCTURE_TEST, gate.FACTS_NATIVE_BOUNDARY_TEST):
         count = 0
         for node in ast.parse((ROOT / filename).read_text()).body:
             if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
@@ -343,7 +285,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert isinstance(mark.args[1], (ast.List, ast.Tuple))
                 cases *= len(mark.args[1].elts)
             count += cases
-        assert count == expected_count
+        assert count == HOST_COUNT[filename], filename
     assert {gate.FACTS_STRUCTURE_TEST, gate.FACTS_NATIVE_BOUNDARY_TEST} <= set(gate.REGALLOC_INPUTS)
     identity_tree = ast.parse((ROOT / "scripts/ci_worker_size_prior_gate.py").read_text())
     identity = next(node for node in identity_tree.body if isinstance(node, ast.FunctionDef)
@@ -421,10 +363,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     assert lambda_plan["matrix_native_stage1"]["include"] == list(ci_validation_plan.NATIVE_PLATFORMS)
 
     # The default host phase executes these cases, not their native gates.
-    for path, expected_count in zip(
-        (*gate.TUPLE_OWNED_ROOT_HOST_TESTS, *gate.AARCH64_STACKMAP_RETIREMENT_HOST_TESTS),
-        (11, 30, 9, 76, 54, 35, 29),
-    ):
+    for path in (*gate.TUPLE_OWNED_ROOT_HOST_TESTS, *gate.AARCH64_STACKMAP_RETIREMENT_HOST_TESTS):
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
         module = ast.parse((ROOT / path).read_text())
@@ -456,7 +395,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                     assert isinstance(values, (ast.List, ast.Tuple))
                     cases *= len(values.elts)
             count += cases
-        assert count == expected_count
+        assert count == HOST_COUNT[path], path
     assert input_names.count(gate.STAGE1_INPUT_INVENTORY_TEST) == 1
     for filters in (push_filters, pull_request_filters):
         assert filters.count('      - "' + gate.STAGE1_INPUT_INVENTORY_TEST + '"') == 1
@@ -491,7 +430,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     for path in gate.TWO_ROOT_CLEANUP_INPUTS:
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
-    for path, expected_count in zip(gate.TWO_ROOT_CLEANUP_TESTS, (43, 24, 7, 44)):
+    for path in gate.TWO_ROOT_CLEANUP_TESTS:
         module = ast.parse((ROOT / path).read_text())
         constants = {node.targets[0].id: node.value for node in module.body
                      if isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -513,7 +452,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert isinstance(values, (ast.List, ast.Tuple, ast.Dict))
                 cases *= len(values.keys if isinstance(values, ast.Dict) else values.elts)
             counts[integration] += cases
-        assert counts[False] == expected_count
+        assert counts[False] == HOST_COUNT[path], path
         assert counts[True] == (3 if path.endswith("test_slot_call_exception_cleanup.py") else 0)
     assert "-m 'not integration'" in (ROOT / "pyproject.toml").read_text()
     assert gate.PE_IMAGE_STACKMAP_PARTITION_INPUTS == (
@@ -555,7 +494,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert isinstance(values, (ast.List, ast.Tuple))
                 cases *= len(values.elts)
         direct_cases += cases
-    assert direct_cases == gate.HOST_COUNTS[60] == 153
+    assert direct_cases == HOST_COUNT[gate.WIN64_DIRECT_SCALAR_TEST]
     assert gate.CONSUMED_UNSAFE_INPUTS == (
         "tests/python/test_consumed_unsafe_dependency.py",
         "pcc/frontends/python/pipeline_dependency_closure.py",
@@ -610,7 +549,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert ast.unparse(values) in ("tuple(SIGNATURES)", "tuple(SIGNATURES.items())")
                 cases *= len(signatures[0])
         consumed_cases += cases
-    assert consumed_cases == gate.HOST_COUNTS[61] == 232
+    assert consumed_cases == HOST_COUNT[gate.CONSUMED_UNSAFE_TEST]
     assert gate.STACKMAP_BUDGET_INPUTS == (
         'tests/python/test_compact_stackmap_processing_budget.py',
         'tests/python/test_stackmap_host_budget.py',
@@ -649,17 +588,13 @@ def test_default_command_retains_project_xdist(tmp_path):
                  gate.MACHO_SECTION_TARGET_INDEX_TEST, gate.MACHO_ARCHIVE_RETIREMENT_TEST):
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1
-    for path, expected in ((gate.STACKMAP_BUDGET_TEST, 136), (gate.STACKMAP_HOST_BUDGET_TEST, 19),
-                           (gate.MACHO_HOST_RELOCATIONS_TEST, 38),
-                           (gate.MACHO_ARCHIVE_SYMBOL_STATE_TEST, 43),
-                           (gate.MACHO_SECTION_PLACEMENT_TEST, 41),
-                           (gate.MACHO_ARCHIVE_FRAMING_TEST, 46),
-                           (gate.MACHO_WINDOWED_PREPARE_TEST, 43),
-                           (gate.MACHO_WINDOWED_PARITY_TEST, 32),
-                           (gate.MACHO_SECTION_TARGET_INDEX_TEST, 11),
-                           (gate.MACHO_ARCHIVE_RETIREMENT_TEST, 15),
-                           (gate.HOST_FILES[0], 150),
-                           (gate.PE_IMAGE_STACKMAP_PARTITION_TEST, 25)):
+    for path in (gate.STACKMAP_BUDGET_TEST, gate.STACKMAP_HOST_BUDGET_TEST,
+                 gate.MACHO_HOST_RELOCATIONS_TEST, gate.MACHO_ARCHIVE_SYMBOL_STATE_TEST,
+                 gate.MACHO_SECTION_PLACEMENT_TEST, gate.MACHO_ARCHIVE_FRAMING_TEST,
+                 gate.MACHO_WINDOWED_PREPARE_TEST, gate.MACHO_WINDOWED_PARITY_TEST,
+                 gate.MACHO_SECTION_TARGET_INDEX_TEST, gate.MACHO_ARCHIVE_RETIREMENT_TEST,
+                 gate.HOST_FILES[0], gate.PE_IMAGE_STACKMAP_PARTITION_TEST):
+        expected = HOST_COUNT[path]
         count = 0
         module = ast.parse((ROOT / path).read_text())
         consumer_values = [node.value for node in module.body
@@ -717,7 +652,7 @@ def test_default_command_retains_project_xdist(tmp_path):
                 assert mark.func.attr == "parametrize" and isinstance(mark.args[1], (ast.List, ast.Tuple))
                 cases *= len(mark.args[1].elts)
             count += cases
-    assert count == 23
+    assert count == HOST_COUNT[gate.PARSE_BUFFER_OBJECT_TEST]
     assert gate.TREE_RECOVERY_INPUTS == (
         'tests/python/test_worker_current_rss.py',
         'tests/python/test_worker_tree_recovery_guard.py',
@@ -752,7 +687,7 @@ def test_default_command_retains_project_xdist(tmp_path):
             assert mark.func.attr == "parametrize" and isinstance(mark.args[1], (ast.List, ast.Tuple))
             cases *= len(mark.args[1].elts)
         count += cases
-    assert count == 12
+    assert count == HOST_COUNT[gate.TREE_RECOVERY_GUARD_TEST]
     command = gate.pytest_command(tmp_path, gate.HOST_FILES)
     assert command[:4] == [sys.executable, "-m", "pytest", "-x"]
     assert command[-len(gate.HOST_FILES):] == list(gate.HOST_FILES)
@@ -2554,7 +2489,7 @@ def test_platform_gates_follow_verified_runtime_and_stop_on_failure(tmp_path, mo
                 assert name == "linux-elf-owner"
                 assert nodes == [gate.ELF_OWNER_NODE] and counts is None
         elif name == "default-xdist":
-            assert nodes == gate.HOST_FILES and counts == (150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17, 4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55, 92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1, 116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7, 44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54, 35, 29) + (36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2, 13, 33, 30) and not integration
+            assert nodes == gate.HOST_FILES and counts == gate.HOST_COUNTS and not integration
         else:
             assert name == "strict-closure" and integration
         if name == failing:

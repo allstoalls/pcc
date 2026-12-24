@@ -185,6 +185,33 @@ def _type_tag(value) -> int:
     return load_i32(value, 8)
 
 
+def _has_null(value) -> int:
+    if _type_tag(value) != PY_TYPE_STR:
+        return 0
+    text = py_str_utf8(value)
+    if ptr_is_null(text) != 0:
+        return 0
+    length: int = py_str_byte_len(value)
+    index: int = 0
+    while index < length:
+        if load_i8(text, index) == 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+def _reject_null(host, port) -> int:
+    """Raise ValueError for a null character in a host or port.
+
+    The C string would end there, so ``"internal\\0.example.org"`` would pass
+    a check of the whole name and then reach ``internal``.
+    """
+    if _has_null(host) == 0 and _has_null(port) == 0:
+        return 0
+    py_raise_owned(py_exc_new(2, cstr("embedded null character")))
+    return -1
+
+
 def _host_cstr(host):
     if ptr_is_null(host) != 0 or host == _none() or _type_tag(host) != PY_TYPE_STR:
         return null()
@@ -338,6 +365,8 @@ def _drain_direction(fd_input: int, fd_output: int, buffer) -> int:
 
 @c_abi_export("py_asyncio_tcp_listen")
 def py_asyncio_tcp_listen(host_object, port_object, reuse_port: int):
+    if _reject_null(host_object, port_object) != 0:
+        return null()
     port = stack_alloc(32)
     if _port_cstr(port_object, port, 32) < 0:
         _raise_oserror(cstr("invalid TCP listen port"))
@@ -370,6 +399,8 @@ def py_asyncio_tcp_accept(listen_fd_object):
 
 @c_abi_export("py_asyncio_tcp_connect")
 def py_asyncio_tcp_connect(host_object, port_object):
+    if _reject_null(host_object, port_object) != 0:
+        return null()
     port = stack_alloc(32)
     host = _host_cstr(host_object)
     if ptr_is_null(host) != 0:
@@ -391,6 +422,8 @@ def py_virtual_thread_tcp_listen(
     """Create one nonblocking listener for the sequential vthread API."""
     if backlog <= 0 or backlog > 65535:
         _raise_oserror(cstr("invalid TCP listen backlog"))
+        return -1
+    if _reject_null(host_object, port_object) != 0:
         return -1
     port = stack_alloc(32)
     if _port_cstr(port_object, port, 32) < 0:
@@ -444,6 +477,8 @@ def py_virtual_thread_tcp_connect_start(
         _raise_oserror(cstr("invalid TCP connect output"))
         return -1
     store_i64(output_fd, 0, -1)
+    if _reject_null(host_object, port_object) != 0:
+        return -1
     port = stack_alloc(32)
     host = _host_cstr(host_object)
     if ptr_is_null(host) != 0:
@@ -745,6 +780,8 @@ def py_asyncio_tcp_connect_start(host_object, port_object):
     The caller waits for writability on its event loop and then calls
     py_asyncio_tcp_connect_finish, so a pending connect never blocks the loop.
     """
+    if _reject_null(host_object, port_object) != 0:
+        return null()
     port = stack_alloc(32)
     host = _host_cstr(host_object)
     if ptr_is_null(host) != 0:

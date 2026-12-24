@@ -1,8 +1,12 @@
-"""pcc.stdlib.sys — skeleton replacement for ``sys``.
+"""``sys`` for compiled programs.
 
-Surface covers what pcc's own source uses: ``argv``, ``exit``,
-``stderr.write``, ``platform``, ``byteorder``, ``version_info.major``. Everything
-else is out of scope for P6C.4.
+codegen/attr_load_lowering.py answers the common names (``argv``, ``path``,
+``platform``, ...) itself; a program that uses another one, or the module as
+a value, has this module (pipeline_import_scan.sys_import_needs_module).
+
+Names of the bytecode interpreter's machinery are missing, so that a program
+cannot rely on them: import hooks (``meta_path``, ``path_hooks``), remote
+execution and the memory allocator's statistics.
 """
 
 from __future__ import annotations
@@ -18,6 +22,13 @@ _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _error_pending = extern("py_err_occurred", (), c_int64)
 _handled_current = extern("py_exc_handled_current", (), c_obj)
 _intern_string = extern("py_str_intern", (c_obj,), c_obj)
+_print_unhandled = extern("py_exc_print_unhandled", (c_obj,), None)
+_reference_count = extern("py_sys_getrefcount", (c_obj,), c_int64)
+_memory_size = extern("py_obj_sizeof", (c_obj,), c_int64)
+_digits_limit = extern("py_int_max_str_digits", (), c_int64)
+_digits_set_limit = extern("py_int_set_max_str_digits", (c_int64,), None)
+
+_NO_DEFAULT = object()
 
 # Use the compiler's kernel-backed argv projection to construct real pcc
 # strings. Publishing this module must not expose raw extern ``char *`` values
@@ -30,28 +41,146 @@ argv = _native_sys.argv
 exit = _native_sys.exit
 
 
-class _VersionInfo:
-    def __init__(self, major: int, minor: int, micro: int) -> None:
-        self.major = major
-        self.minor = minor
-        self.micro = micro
+class _Info(tuple):
+    """A tuple whose items have names, like CPython's struct sequences."""
 
-    def __iter__(self):
-        return iter((self.major, self.minor, self.micro))
+    __slots__ = ()
+    _names = ()
+    _hidden = {}
+
+    def __getattr__(self, name):
+        if name in self._names:
+            return self[self._names.index(name)]
+        if name in self._hidden:
+            return self._hidden[name]
+        raise AttributeError("'sys." + type(self).__name__ + "' object has no attribute " + repr(name))
+
+    def __repr__(self):
+        parts = [name + "=" + repr(value) for name, value in zip(self._names, self)]
+        return "sys." + type(self).__name__ + "(" + ", ".join(parts) + ")"
+
+    def __dir__(self):
+        return sorted([*object.__dir__(self), *self._names, *self._hidden])
 
 
-class _Implementation:
-    def __init__(self, name: str) -> None:
-        self.name = name
+class _VersionInfo(_Info):
+    __slots__ = ()
+    _names = ("major", "minor", "micro", "releaselevel", "serial")
+
+
+class _Flags(_Info):
+    __slots__ = ()
+    _names = (
+        "debug", "inspect", "interactive", "optimize", "dont_write_bytecode", "no_user_site", "no_site",
+        "ignore_environment", "verbose", "bytes_warning", "quiet", "hash_randomization", "isolated",
+        "dev_mode", "utf8_mode", "warn_default_encoding", "safe_path", "int_max_str_digits",
+    )
+    _hidden = {"gil": 1, "thread_inherit_context": 0, "context_aware_warnings": 0, "lazy_imports": -1}
+
+
+class _FloatInfo(_Info):
+    __slots__ = ()
+    _names = (
+        "max", "max_exp", "max_10_exp", "min", "min_exp", "min_10_exp", "dig", "mant_dig", "epsilon", "radix",
+        "rounds",
+    )
+
+
+class _IntInfo(_Info):
+    __slots__ = ()
+    _names = ("bits_per_digit", "sizeof_digit", "default_max_str_digits", "str_digits_check_threshold")
+
+
+class _HashInfo(_Info):
+    __slots__ = ()
+    _names = ("width", "modulus", "inf", "nan", "imag", "algorithm", "hash_bits", "seed_bits", "cutoff")
+
+
+class _ThreadInfo(_Info):
+    __slots__ = ()
+    _names = ("name", "lock", "version")
+
+
+for _class, _name in (
+    (_VersionInfo, "version_info"), (_Flags, "flags"), (_FloatInfo, "float_info"), (_IntInfo, "int_info"),
+    (_HashInfo, "hash_info"), (_ThreadInfo, "thread_info"),
+):
+    _class.__name__ = _class.__qualname__ = _name
+del _class, _name
 
 
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
-version_info: _VersionInfo = _VersionInfo(
-    PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
-)
+version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
 version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
-implementation: _Implementation = _Implementation("pcc")
+# A program has no interpreter options; these are the defaults.
+flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
+float_info = _FloatInfo((
+    1.7976931348623157e+308, 1024, 308, 2.2250738585072014e-308, -1021, -307, 15, 53, 2.220446049250313e-16, 2, 1,
+))
+int_info = _IntInfo((30, 4, 4300, 640))
+hash_info = _HashInfo((64, 2305843009213693951, 314159, 0, 1000003, "siphash13", 64, 128, 0))
+thread_info = _ThreadInfo(("pthread", "pymutex", None))
+float_repr_style = "short"
+maxunicode = 1114111
+api_version = 1013
+abiflags = ""
+platlibdir = "lib"
+copyright = (
+    "Copyright (c) 2001 Python Software Foundation.\nAll Rights Reserved.\n\n"
+    "Copyright (c) 2000 BeOpen.com.\nAll Rights Reserved.\n\n"
+    "Copyright (c) 1995-2001 Corporation for National Research Initiatives.\nAll Rights Reserved.\n\n"
+    "Copyright (c) 1991-1995 Stichting Mathematisch Centrum, Amsterdam.\nAll Rights Reserved."
+)
+warnoptions = []
+_xoptions = {}
+dont_write_bytecode = False
+pycache_prefix = None
+# The names of CPython's standard library, whether or not a provider exists.
+stdlib_module_names = frozenset("""
+    __future__ _abc _aix_support _android_support _apple_support _ast _ast_unparse _asyncio _bisect
+    _blake2 _bz2 _codecs _codecs_cn _codecs_hk _codecs_iso2022 _codecs_jp _codecs_kr _codecs_tw
+    _collections _collections_abc _colorize _compat_pickle _contextvars _csv _ctypes _curses
+    _curses_panel _datetime _dbm _decimal _elementtree _frozen_importlib _frozen_importlib_external
+    _functools _gdbm _hashlib _heapq _hmac _imp _interpchannels _interpqueues _interpreters _io
+    _ios_support _json _locale _lsprof _lzma _markupbase _math_integer _md5 _multibytecodec
+    _multiprocessing _opcode _opcode_metadata _operator _osx_support _overlapped _pickle _posixshmem
+    _posixsubprocess _py_abc _py_warnings _pydatetime _pydecimal _pyio _pylong _pyrepl _queue
+    _random _remote_debugging _scproxy _sha1 _sha2 _sha3 _signal _sitebuiltins _socket _sqlite3 _sre
+    _ssl _stat _statistics _string _strptime _struct _suggestions _symtable _sysconfig _thread
+    _threading_local _tkinter _tokenize _tracemalloc _types _typing _uuid _warnings _weakref
+    _weakrefset _winapi _wmi _zoneinfo _zstd abc annotationlib antigravity argparse array ast
+    asyncio atexit base64 bdb binascii bisect builtins bz2 cProfile calendar cmath cmd code codecs
+    codeop collections colorsys compileall compression concurrent configparser contextlib
+    contextvars copy copyreg csv ctypes curses dataclasses datetime dbm decimal difflib dis doctest
+    email encodings ensurepip enum errno faulthandler fcntl filecmp fileinput fnmatch fractions
+    ftplib functools gc genericpath getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac
+    html http idlelib imaplib importlib inspect io ipaddress itertools json keyword linecache locale
+    logging lzma mailbox marshal math mimetypes mmap modulefinder msvcrt multiprocessing netrc nt
+    ntpath nturl2path numbers opcode operator optparse os pathlib pdb pickle pickletools pkgutil
+    platform plistlib poplib posix posixpath pprint profile profiling pstats pty pwd py_compile
+    pyclbr pydoc pydoc_data pyexpat queue quopri random re readline reprlib resource rlcompleter
+    runpy sched secrets select selectors shelve shlex shutil signal site smtplib socket socketserver
+    sqlite3 ssl stat statistics string stringprep struct subprocess symtable sys sysconfig syslog
+    tabnanny tarfile tempfile termios textwrap this threading time timeit tkinter token tokenize
+    tomllib trace traceback tracemalloc tty turtle turtledemo types typing unicodedata unittest
+    urllib uuid venv warnings wave weakref webbrowser winreg winsound wsgiref xml xmlrpc zipapp
+    zipfile zipimport zlib zoneinfo
+""".split())
+builtin_module_names = tuple("""
+    _abc _ast _asyncio _codecs _collections _contextvars _datetime _functools _hashlib _imp _io
+    _locale _opcode _operator _signal _sre _ssl _stat _string _suggestions _symtable _sysconfig
+    _thread _tokenize _tracemalloc _types _typing _warnings _weakref atexit builtins errno
+    faulthandler gc itertools marshal posix pwd sys time
+""".split())
+
+
+class _Implementation:
+    def __init__(self) -> None:
+        self.name = "pcc"
+        self.version = version_info
+        self.hexversion = hexversion
+        self.cache_tag = None
 
 
 # A local import or a module passed as an argument reads these fields
@@ -79,17 +208,12 @@ hexversion: int = (
     | 0xF0
 )
 maxsize: int = 9223372036854775807
-
-
-class _HashInfo:
-    """The parameters of the hash of a number."""
-
-    modulus = 2305843009213693951
-    inf = 314159
-    nan = 0
-
-
-hash_info = _HashInfo()
+implementation = _Implementation()
+prefix = _native_sys.prefix
+base_prefix = _native_sys.base_prefix
+exec_prefix = prefix
+base_exec_prefix = base_prefix
+orig_argv = [executable, *argv[1:]]
 
 
 def getdefaultencoding() -> str:
@@ -120,6 +244,118 @@ def _getframe(depth=0, /):
     # len(range()) reads depth as an index and a negative one as 0, as
     # CPython does. One more activation is this function's own.
     return _native_sys._getframe(len(range(depth)) + 1)
+
+
+def _getframemodulename(depth=0):
+    """The name of the module the frame ``depth`` runs in, or None."""
+    try:
+        frame = _native_sys._getframe(len(range(depth)) + 1)
+    except ValueError:
+        return None
+    return frame.f_globals.get("__name__")
+
+
+def getsizeof(object, default=_NO_DEFAULT, /):
+    """The size of ``object`` in bytes as its ``__sizeof__`` answers."""
+    method = getattr(type(object), "__sizeof__", None)
+    if method is None:
+        # A builtin type here has no such method; the runtime knows its layout.
+        return _memory_size(object)
+    try:
+        size = _index_value(method(object))
+    except TypeError:
+        if default is not _NO_DEFAULT:
+            return default
+        raise
+    if size < 0:
+        raise ValueError("__sizeof__() should return >= 0")
+    return size
+
+
+def getrefcount(object, /):
+    """The references to ``object``: a compiled program keeps fewer of its
+    own than CPython's stack does."""
+    return _reference_count(object)
+
+
+def displayhook(object, /):
+    """Print the repr of a value that is not None."""
+    if object is None:
+        return
+    _native_sys.stdout.write(repr(object) + "\n")
+    builtins = modules.get("builtins")
+    if builtins is not None:
+        builtins._ = object
+
+
+def excepthook(exctype, value, traceback, /):
+    """Print an exception with its traceback to standard error.
+
+    The runtime calls the function a program assigned to ``sys.excepthook``
+    for an exception that nothing handled (py_exc_handle_uncaught).
+    """
+    if not isinstance(value, BaseException):
+        raise TypeError(
+            "print_exception(): Exception expected for value, " + type(value).__name__ + " found")
+    if traceback is not None and value.__traceback__ is None:
+        value = value.with_traceback(traceback)
+    _print_unhandled(value)
+
+
+__displayhook__ = displayhook
+__excepthook__ = excepthook
+
+
+def is_finalizing():
+    """Whether the program is shutting down: its code runs before that."""
+    return False
+
+
+_switch_interval = 0.005
+
+
+def getswitchinterval():
+    return _switch_interval
+
+
+def setswitchinterval(interval, /):
+    global _switch_interval
+    interval = float(interval)
+    if interval <= 0:
+        raise ValueError("switch interval must be strictly positive")
+    _switch_interval = interval
+
+
+def get_int_max_str_digits():
+    """The most digits that int() reads and str() of an int writes, or 0."""
+    return _digits_limit()
+
+
+def set_int_max_str_digits(maxdigits):
+    limit = _index_value(maxdigits)
+    if limit != 0 and limit < 640:
+        raise ValueError(f"maxdigits must be >= {640} or 0 for unlimited")
+    _digits_set_limit(limit)
+
+
+def gettrace():
+    return None
+
+
+def getprofile():
+    return None
+
+
+def settrace(function, /):
+    """Compiled code has no trace events: only None, which stops them, works."""
+    if function is not None:
+        raise NotImplementedError("sys.settrace: compiled code has no trace events")
+
+
+def setprofile(function, /):
+    """Compiled code has no profile events: only None, which stops them, works."""
+    if function is not None:
+        raise NotImplementedError("sys.setprofile: compiled code has no profile events")
 
 
 def exception():

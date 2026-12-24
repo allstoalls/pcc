@@ -171,6 +171,9 @@ pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
+pcc_class_builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
+pcc_class_object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int32)
@@ -2051,6 +2054,9 @@ def py_class_is_bytes_subclass(cls) -> int:
     return 0
 
 
+_FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
+
+
 @c_abi_export("py_class_takes_no_arguments")
 def py_class_takes_no_arguments(cls) -> int:
     """1 when calling ``cls`` reaches object's own constructor: its MRO holds
@@ -2062,8 +2068,13 @@ def py_class_takes_no_arguments(cls) -> int:
     if (flags & (_EXCEPTION_SUBCLASS_CLASS_FLAG | PY_FLAG_CLASS_DICT_SUBCLASS
                  | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
         return 0
-    if ptr_is_null(_class_lookup_in_mro(cls, cstr("__init__"))) == 0:
-        # The usual class: one method-table probe answers for it.
+    init = _class_lookup_in_mro(cls, cstr("__init__"))
+    if (ptr_is_null(init) == 0 and is_tagged_int(init) == 0
+            and (load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC
+                 or ptr_is_null(load_ptr(init, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0)):
+        # The usual class: one method-table probe answers for it. A compiled
+        # method has a vector descriptor; object's own, which
+        # ``C.__init__ = object.__init__`` stores, has none.
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
@@ -2532,14 +2543,11 @@ def _instance_moved_field_store(inst, fields_dict, cls, idx: int, value) -> int:
 
 
 def _class_keeps_fields_out_of_dict(cls) -> int:
-    """1 for classes whose `__dict__` leaves the fixed fields in place:
-    exception subclasses, whose runtime reads `args` and its other payload
-    fields from their slots, and classes whose fields are all `__slots__`
-    slots, whose values CPython keeps out of the instance `__dict__`."""
+    """1 for classes whose `__dict__` leaves the fixed fields in place: their
+    fields are all `__slots__` slots, whose values CPython keeps out of the
+    instance `__dict__`."""
     flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (flags & (_EXCEPTION_SUBCLASS_CLASS_FLAG | _SLOT_FIELDS_CLASS_FLAG)) != 0:
-        return 1
-    return 0
+    return 1 if (flags & _SLOT_FIELDS_CLASS_FLAG) != 0 else 0
 
 
 def _instance_materialize_dict(inst):
@@ -2742,15 +2750,61 @@ def py_obj_vars(o):
     return null()
 
 
+def _public_members(attrs):
+    """NEW dict: ``attrs`` without the ``__pcc_`` entries, which a compiled
+    dataclass keeps for pcc's own dataclasses module."""
+    shown = py_dict_new()
+    pair = stack_alloc(2 * C_POINTER_SIZE)
+    position: int = 0
+    while ptr_is_null(shown) == 0 and position >= 0:
+        store_ptr(pair, 0, null())
+        store_ptr(pair, C_POINTER_SIZE, null())
+        position = py_dict_entry_step(attrs, position, 1, pair, ptr_add(pair, C_POINTER_SIZE))
+        if position >= 0:
+            key = load_ptr(pair, 0)
+            text = null()
+            if is_tagged_int(key) == 0 and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                text = py_str_utf8(key)
+            private: int = 0
+            if ptr_is_null(text) == 0 and strlen(text) > 6 and load_i32(text, 0) == 0x63705F5F:  # "__pc"
+                private = 1 if load_i8(text, 4) == 99 and load_i8(text, 5) == 95 else 0
+            if private == 0:
+                py_dict_set(shown, key, load_ptr(pair, C_POINTER_SIZE))
+            py_decref(key)
+            py_decref(load_ptr(pair, C_POINTER_SIZE))
+            position = position + 1
+    return shown
+
+
 def _class_vars(cls):
     """``cls.__dict__``: its own namespace, the descriptors of its slots
     included. NEW reference."""
     if pcc_class_slot_members_fill(cls) != 0:
         return null()
     attrs = py_class_attrs_dict(cls, 1)
-    if ptr_is_null(attrs) == 0:
+    if ptr_is_null(attrs) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        if ptr_is_null(attrs) == 0:
+            if _class_own_member(cls, cstr("__pcc_dataclass_fields__")) != 0:
+                return _public_members(attrs)
+            py_incref(attrs)
+        return attrs
+    # The members of a builtin type that live beside the class (vars(list)).
+    members = null()
+    index: int = _builtin_namespace_index(cls)
+    if index >= 0:
+        members = pcc_class_builtin_namespace(index)
+    elif ptr_eq(cls, _object_root()) != 0:
+        members = pcc_class_object_namespace()
+    if ptr_is_null(members) != 0:
+        if py_err_occurred() != 0:
+            return null()
         py_incref(attrs)
-    return attrs
+        return attrs
+    merged = py_dict_new()
+    if ptr_is_null(merged) == 0:
+        py_dict_update(merged, members)
+        py_dict_update(merged, attrs)
+    return merged
 
 
 @c_abi_export("pcc_class_slot_exchange")
@@ -4023,22 +4077,6 @@ def _class_getattr_found(cls, name):
     value = pcc_class_slot_member(cls, name)
     if ptr_is_null(value) == 0 or py_err_occurred() != 0:
         return value
-    if ptr_is_null(metaclass) == 0:
-        meta_attr = _class_attr_lookup_in_mro(metaclass, name)
-        if ptr_is_null(meta_attr) == 0:
-            if (is_tagged_int(meta_attr) == 0
-                    and load_i32(meta_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
-                    and _function_binds_instance(meta_attr) != 0):
-                # A class is an instance of its metaclass, whose functions
-                # bind to it as a class's do to an instance.
-                out = py_instance_bind_method(meta_attr, cls, name)
-                py_decref(meta_attr)
-                return out
-            out = _descriptor_call_get(meta_attr, cls, metaclass)
-            if ptr_is_null(out) == 0 or py_err_occurred() != 0:
-                py_decref(meta_attr)
-                return out
-            return meta_attr
     method = py_class_lookup(cls, name)
     if ptr_is_null(method) == 0:
         # __name__ and __mro__ are made for each reading; the others belong
@@ -4059,6 +4097,23 @@ def _class_getattr_found(cls, name):
         member = _object_namespace_get(name)
         if ptr_is_null(member) == 0:
             return _object_member_value(member, null(), cls, name)
+    if py_err_occurred() == 0 and ptr_is_null(metaclass) == 0:
+        # After every class of the MRO, object among them (type_getattro).
+        meta_attr = _class_attr_lookup_in_mro(metaclass, name)
+        if ptr_is_null(meta_attr) == 0:
+            if (is_tagged_int(meta_attr) == 0
+                    and load_i32(meta_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+                    and _function_binds_instance(meta_attr) != 0):
+                # A class is an instance of its metaclass, whose functions
+                # bind to it as a class's do to an instance.
+                out = py_instance_bind_method(meta_attr, cls, name)
+                py_decref(meta_attr)
+                return out
+            out = _descriptor_call_get(meta_attr, cls, metaclass)
+            if ptr_is_null(out) == 0 or py_err_occurred() != 0:
+                py_decref(meta_attr)
+                return out
+            return meta_attr
     if py_err_occurred() == 0 and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
         # type.__module__ of a builtin type, whose namespace does not hold it
         # (CPython keeps none in int.__dict__).
@@ -6130,7 +6185,7 @@ def _instance_assign_dict(inst, cls, value) -> int:
     if _ptr_can_have_header(value):
         if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT:
             is_dict = 1
-    if is_dict == 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
+    if is_dict == 0:
         py_raise_owned(py_exc_new(3, cstr("__dict__ must be set to a dictionary")))
         return -1
     if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & _SLOT_FIELDS_CLASS_FLAG) != 0:

@@ -105,6 +105,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -739,7 +740,7 @@ def _class_new_over_classes(name, bases, n_bases: int):
     """
     out = stack_alloc(C_POINTER_SIZE)
     store_ptr(out, 0, null())
-    layout_n: int = _runtime_bases_layout(bases, n_bases, out)
+    layout_n: int = _runtime_bases_layout(name, bases, n_bases, out)
     if layout_n < 0:
         return null()
     if _runtime_native_base_count(bases, n_bases) != 0:
@@ -779,7 +780,7 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     """
     out = stack_alloc(C_POINTER_SIZE)
     store_ptr(out, 0, null())
-    layout_n: int = _runtime_bases_layout(bases, n_bases, out)
+    layout_n: int = _runtime_bases_layout(name, bases, n_bases, out)
     if layout_n < 0:
         return null()
     layout = load_ptr(out, 0)
@@ -848,7 +849,44 @@ def _runtime_native_base_count(bases, n_bases: int) -> int:
     return native_n
 
 
-def _runtime_bases_layout(bases, n_bases: int, out) -> int:
+def _refuse_instance_base(name, bases, n_bases: int, base) -> None:
+    """``class name(base)`` for a ``base`` that is no class: the statement
+    calls ``type(base)``, whose own TypeError it then reports."""
+    kind = py_type_builtin(base)
+    args = py_tuple_new(3)
+    parents = py_tuple_new(n_bases)
+    text = py_str_new(name, strlen(name))
+    namespace = py_dict_new()
+    made = null()
+    if (ptr_is_null(kind) == 0 and ptr_is_null(args) == 0 and ptr_is_null(parents) == 0
+            and ptr_is_null(text) == 0 and ptr_is_null(namespace) == 0):
+        index: int = 0
+        while index < n_bases:
+            py_tuple_set_item(parents, index, pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE)))
+            index = index + 1
+        py_tuple_set_item(args, 0, text)
+        py_tuple_set_item(args, 1, parents)
+        py_tuple_set_item(args, 2, namespace)
+        made = py_obj_call(kind, args, null())
+    for_release = stack_alloc(6 * C_POINTER_SIZE)
+    store_ptr(for_release, 0, made)
+    store_ptr(for_release, 8, namespace)
+    store_ptr(for_release, 16, text)
+    store_ptr(for_release, 24, parents)
+    store_ptr(for_release, 32, args)
+    store_ptr(for_release, 40, kind)
+    position: int = 0
+    while position < 6:
+        held = load_ptr(for_release, position * C_POINTER_SIZE)
+        if ptr_is_null(held) == 0:
+            py_decref(held)
+        position = position + 1
+    if py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(11, cstr(
+            "a class statement whose base is an instance of a class that accepts it is not implemented")))
+
+
+def _runtime_bases_layout(name, bases, n_bases: int, out) -> int:
     """The field layout run-time ``bases`` share: its length, with its names
     stored at ``out``; -1, with the exception set, when there is none. A C
     extension type base lays out no field here."""
@@ -862,7 +900,7 @@ def _runtime_bases_layout(bases, n_bases: int, out) -> int:
                     and pcc_capi_is_type_object_value(base) != 0):
                 index = index + 1
                 continue
-            py_raise_owned(py_exc_new(3, cstr("bases must be types")))
+            _refuse_instance_base(name, bases, n_bases, base)
             return -1
         count: int = load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET)
         if count > 0:
@@ -2119,13 +2157,13 @@ def py_abc_module_init() -> None:
         py_raise_owned(py_exc_new(19, cstr("abc: out of memory")))
 
 
-@c_abi_export("py_abc_abstractmethod")
-def py_abc_abstractmethod():
-    """``abc.abstractmethod``: a new reference, or NULL with an exception set."""
+@c_abi_export("py_abc_member")
+def py_abc_member(name):
+    """Member ``name`` of abc: a new reference, or NULL with an exception set."""
     module = py_abc_module()
     if ptr_is_null(module) != 0:
         return null()
-    value = py_obj_getattr(module, cstr("abstractmethod"))
+    value = py_obj_getattr(module, name)
     py_decref(module)
     return value
 

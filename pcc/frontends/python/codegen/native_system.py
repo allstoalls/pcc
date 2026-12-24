@@ -30,7 +30,7 @@ def sys_encoding_query(name: str) -> Optional[str]:
 
 class NativeSystemLoweringMixin:
     def _emit_sys_version_info_tuple(self) -> ir.Value:
-        values = PYTHON_TARGET_VERSION_INFO
+        values = PYTHON_TARGET_VERSION_INFO + ("final", 0)
         version_info = self.builder.call(
             self.runtime["py_tuple_new"],
             [ir.Constant(_I64, len(values))],
@@ -42,7 +42,7 @@ class NativeSystemLoweringMixin:
                 [
                     version_info,
                     ir.Constant(_I64, idx),
-                    self.builder.call(
+                    self._emit_str_literal(value) if isinstance(value, str) else self.builder.call(
                         self.runtime["py_int_from_i64"],
                         [ir.Constant(_I64, value)],
                         name=self._fresh("sys.version_info.part"),

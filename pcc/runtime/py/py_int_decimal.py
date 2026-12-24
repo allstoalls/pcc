@@ -2,23 +2,80 @@
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import extern, c_abi_export, c_int64, c_ptr
+from pcc.extern import extern, c_abi_export, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET
 from pcc.unsafe import (
+    cstr,
+    define_global_i64,
     free,
+    global_addr,
     load_i8,
     load_i32,
+    load_i64,
     malloc,
     memmove,
     null,
     ptr_add,
     ptr_is_null,
+    stack_alloc,
     store_i8,
     store_i32,
+    store_i64,
+    strlen,
 )
 
 
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+
+# The most decimal digits that a conversion between int and text accepts, 0 for
+# no limit (sys.set_int_max_str_digits). The conversions take quadratic time.
+define_global_i64("pcc_int_max_str_digits", 4300)
+
+
+@c_abi_export("py_int_max_str_digits")
+def py_int_max_str_digits() -> int:
+    return load_i64(global_addr("pcc_int_max_str_digits"), 0)
+
+
+@c_abi_export("py_int_set_max_str_digits")
+def py_int_set_max_str_digits(limit: int) -> None:
+    store_i64(global_addr("pcc_int_max_str_digits"), 0, limit)
+
+
+def _append_text(out, end: int, text) -> int:
+    length: int = strlen(text)
+    memmove(ptr_add(out, end), text, length + 1)
+    return end + length
+
+
+def _append_number(out, end: int, value: int) -> int:
+    divisor: int = 1
+    while value // divisor >= 10:
+        divisor = divisor * 10
+    while divisor > 0:
+        store_i8(out, end, 48 + (value // divisor) % 10)
+        end = end + 1
+        divisor = divisor // 10
+    store_i8(out, end, 0)
+    return end
+
+
+@c_abi_export("py_int_refuse_digits")
+def py_int_refuse_digits(limit: int, digits: int) -> None:
+    """Raise the ValueError of a conversion of more than ``limit`` digits;
+    ``digits`` is their number in a text, or 0 for a number to convert."""
+    message = stack_alloc(256)
+    end: int = _append_text(message, 0, cstr("Exceeds the limit ("))
+    end = _append_number(message, end, limit)
+    end = _append_text(message, end, cstr(" digits) for integer string conversion"))
+    if digits > 0:
+        end = _append_text(message, end, cstr(": value has "))
+        end = _append_number(message, end, digits)
+        end = _append_text(message, end, cstr(" digits"))
+    _append_text(message, end, cstr("; use sys.set_int_max_str_digits() to increase the limit"))
+    py_raise_owned(py_exc_new(2, message))
 
 
 def _load_u32(obj, offset: int) -> int:
@@ -85,6 +142,11 @@ def py_bigint_to_cstr(b):
         return s
 
     ndigits: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
+    limit: int = py_int_max_str_digits()
+    # A 32-bit limb is more than 9.6 decimal digits.
+    if limit > 0 and (ndigits - 1) * 96 // 10 > limit:
+        py_int_refuse_digits(limit, 0)
+        return null()
     bufsz: int = ndigits * 10 + 2
     buf = malloc(bufsz)
     if ptr_is_null(buf):
@@ -117,6 +179,10 @@ def py_bigint_to_cstr(b):
                 k = k + 1
     free(tmp)
 
+    if limit > 0 and bufsz - 1 - pos > limit:
+        free(buf)
+        py_int_refuse_digits(limit, 0)
+        return null()
     if load_i32(b, PYINTOBJECT_SIGN_OFFSET) < 0:
         pos = pos - 1
         store_i8(buf, pos, 45)

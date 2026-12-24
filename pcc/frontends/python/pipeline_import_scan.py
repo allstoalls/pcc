@@ -1190,6 +1190,50 @@ def _false_implementation_guard(line, alias, implementation):
     return False
 
 
+# The names that ``sys.<name>`` reads without the provider: the values of
+# attr_load_lowering._native_sys_attribute_projection and the functions of
+# native_system.py. ``implementation`` has only its name and cache_tag.
+_NATIVE_SYS_NAMES = frozenset({
+    "__stderr__", "__stdin__", "__stdout__", "_getframe", "addaudithook", "argv", "audit", "base_prefix",
+    "byteorder", "exc_info", "exception", "executable", "exit", "getdefaultencoding",
+    "getfilesystemencodeerrors", "getfilesystemencoding", "getrecursionlimit", "implementation", "intern",
+    "maxsize", "maxunicode", "modules", "path", "platform", "prefix", "setrecursionlimit", "stderr",
+    "stdin", "stdout", "version", "version_info",
+})
+
+
+def _name_end(source, start: int) -> int:
+    end = start
+    while end < len(source) and (source[end].isalnum() or source[end] == "_"):
+        end += 1
+    return end
+
+
+def _sys_members_need_module(source, alias) -> bool:
+    """Whether a ``sys.<name>`` in ``source`` reads what only the provider has."""
+    start = source.find(alias + ".")
+    while start >= 0:
+        first = start + len(alias) + 1
+        end = _name_end(source, first)
+        if end > first and (start == 0 or not (source[start - 1].isalnum() or source[start - 1] in "_.")):
+            name = source[first:end]
+            if name not in _NATIVE_SYS_NAMES:
+                return True
+            member = source[end + 1:_name_end(source, end + 1)] if source[end:end + 1] == "." else ""
+            if name == "implementation" and member not in ("name", "cache_tag"):
+                return True
+            if name == "version_info" and member not in ("major", "minor", "micro"):
+                # The bare value is a sys.version_info. A plain tuple does for
+                # a comparison, an item and a slice.
+                while source[end:end + 1] in (" ", "\t"):
+                    end += 1
+                follows = source[end:end + 1]
+                if follows != "[" and follows != "<" and follows != ">" and source[end:end + 2] not in ("==", "!="):
+                    return True
+        start = source.find(alias + ".", start + 1)
+    return False
+
+
 def sys_import_needs_module(source):
     """Keep direct builtin projections cheap in a shallow or deferred import.
 
@@ -1211,7 +1255,8 @@ def sys_import_needs_module(source):
             return True
         # Consult unmasked text for uses: an f-string can carry the module
         # itself. Extra matches in comments can only add a dependency.
-        return source.count(alias) != 1 + source.count(alias + ".")
+        return (source.count(alias) != 1 + source.count(alias + ".")
+                or _sys_members_need_module(source, alias))
     return True
 
 
@@ -1307,6 +1352,19 @@ def _without_inactive_runtime_imports(source):
     )
 
 
+def _without_lazy_keyword(text: str) -> str:
+    """Spell ``lazy import m`` as the import it becomes at the first use."""
+    if "lazy" not in text:
+        return text
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        words = line.split(None, 2)
+        if len(words) == 3 and words[0] == "lazy" and words[1] in ("import", "from"):
+            line = line[:len(line) - len(line.lstrip())] + line.lstrip()[4:].lstrip()
+        lines.append(line)
+    return "".join(lines)
+
+
 def _source_import_discovery_text(source: str) -> str:
     """Mask strings/comments while preserving source layout.
 
@@ -1334,7 +1392,7 @@ def _source_import_discovery_text(source: str) -> str:
         )
         out.append(masked_line)
         out.append("\n")
-    masked = "".join(out)
+    masked = _without_lazy_keyword("".join(out))
     if _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:

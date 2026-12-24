@@ -15,9 +15,11 @@ _type_parameter and _type_alias (pcc/frontends/python/type_parameters.py).
 The other names of typing (Optional, List, ParamSpec, ...) are in
 _typing_forms, which a program contains only when it evaluates one.
 
-Not provided: runtime_checkable protocol checks, and refusing to instantiate
-a protocol class.
+Not provided: the DeprecationWarning of a check with a protocol that only
+inherits @runtime_checkable.
 """
+
+from abc import ABCMeta
 
 
 class _NoDefaultType:
@@ -49,6 +51,16 @@ def _type_repr(obj):
         if module == "builtins":
             return qualname
         return module + "." + qualname
+    if type(obj).__name__ in ("function", "builtin_function_or_method"):
+        module = obj.__module__
+        if module is None:
+            # A method of a builtin type: the module of the object it is bound to.
+            owner = getattr(obj, "__self__", None)
+            if owner is not None:
+                module = (owner if isinstance(owner, type) else type(owner)).__module__
+        if module is None or module == "builtins":
+            return obj.__qualname__
+        return module + "." + obj.__qualname__
     return repr(obj)
 
 
@@ -451,7 +463,175 @@ def _generic_init_subclass(cls):
     cls.__parameters__ = tuple(tvars)
 
 
-class Protocol(Generic):
+# What a protocol class can define without making it a member.
+_EXCLUDED_ATTRIBUTES = frozenset((
+    "__abstractmethods__", "__annotate__", "__annotate_func__", "__annotations__", "__annotations_cache__",
+    "__class_getitem__", "__dict__", "__doc__", "__firstlineno__", "__init__", "__match_args__", "__module__",
+    "__new__", "__non_callable_proto_members__", "__orig_bases__", "__orig_class__", "__parameters__",
+    "__protocol_attrs__", "__slots__", "__static_attributes__", "__subclasshook__", "__type_params__",
+    "__typing_is_deprecated_inherited_runtime_protocol__", "__weakref__", "_is_protocol",
+    "_is_runtime_protocol", "_MutableMapping__marker",
+))
+# The classes that a protocol can derive from although they are none.
+_PROTOCOL_BASES = {
+    "collections.abc": (
+        "Callable", "Awaitable", "Iterable", "Iterator", "AsyncIterable", "AsyncIterator", "Hashable", "Sized",
+        "Container", "Collection", "Reversible", "Buffer",
+    ),
+    "contextlib": ("AbstractContextManager", "AbstractAsyncContextManager"),
+    "io": ("Reader", "Writer"),
+    "os": ("PathLike",),
+}
+
+
+def _annotated_names(cls):
+    """The names that the body of ``cls`` annotates."""
+    names = cls.__dict__.get("__annotate_func__")
+    if isinstance(names, tuple):
+        # The module that defines the class compiled only the names.
+        return names
+    return tuple(cls.__annotations__)
+
+
+def _get_protocol_attrs(cls):
+    """The members of a protocol: what it and the protocols above it define
+    or annotate."""
+    attrs = set()
+    for base in cls.__mro__[:-1]:
+        if base.__name__ == "Protocol" or base.__name__ == "Generic":
+            continue
+        for attr in (*base.__dict__, *_annotated_names(base)):
+            if not attr.startswith("_abc_") and attr not in _EXCLUDED_ATTRIBUTES:
+                attrs.add(attr)
+    return attrs
+
+
+_MISSING = object()
+
+
+def _static_class_attribute(cls, attr):
+    """``attr`` in the namespace of ``cls`` or of a class above it."""
+    for entry in cls.__mro__:
+        namespace = entry.__dict__
+        if attr in namespace:
+            return namespace[attr]
+    return _MISSING
+
+
+def _static_attribute(instance, attr):
+    """The attribute without running code of it (inspect.getattr_static), or
+    _MISSING."""
+    if isinstance(instance, type):
+        found = _static_class_attribute(instance, attr)
+        if found is not _MISSING:
+            return found
+        return _static_class_attribute(type(instance), attr)
+    cls = type(instance)
+    found = _static_class_attribute(cls, attr)
+    if found is not _MISSING:
+        return found
+    if "__static_attributes__" not in cls.__dict__:
+        # Not every builtin type lists its members (a file's does not), and
+        # reading one of those runs no code of the program.
+        return getattr(instance, attr, _MISSING)
+    try:
+        namespace = object.__getattribute__(instance, "__dict__")
+    except AttributeError:
+        return _MISSING
+    return namespace.get(attr, _MISSING)
+
+
+class _ProtocolMeta(ABCMeta):
+    """The metaclass of protocols: isinstance() and issubclass() with a
+    @runtime_checkable protocol compare members."""
+
+    # A check that abc makes for a class above a protocol does not need
+    # @runtime_checkable (py_abc_runtime.py).
+    _abc_asks_directly = True
+
+    def __init__(cls, name, bases, namespace, **kwargs):
+        if name == "Protocol" and bases == (Generic,):
+            return
+        if Protocol in bases:
+            for base in bases:
+                if not (base is object or base is Generic
+                        or base.__name__ in _PROTOCOL_BASES.get(base.__module__, ())
+                        or issubclass(base, Generic) and getattr(base, "_is_protocol", False)):
+                    raise TypeError("Protocols can only inherit from other protocols, got " + repr(base))
+        if getattr(cls, "_is_protocol", False):
+            cls.__protocol_attrs__ = _get_protocol_attrs(cls)
+
+    def __subclasscheck__(cls, other):
+        if cls is Protocol:
+            return type.__subclasscheck__(cls, other)
+        if getattr(cls, "_is_protocol", False):
+            if not getattr(cls, "_is_runtime_protocol", False):
+                _check_is_class(other)
+                raise TypeError("Instance and class checks can only be used with @runtime_checkable protocols")
+            if (cls.__non_callable_proto_members__
+                    and cls.__dict__.get("__subclasshook__") is _proto_hook):
+                _check_is_class(other)
+                names = sorted(cls.__non_callable_proto_members__)
+                raise TypeError("Protocols with non-method members don't support issubclass()."
+                                " Non-method members: " + str(names)[1:-1] + ".")
+        return ABCMeta.__subclasscheck__(cls, other)
+
+    def __instancecheck__(cls, instance):
+        # A member can be assigned in __init__, so this asks the instance.
+        if cls is Protocol:
+            return type.__instancecheck__(cls, instance)
+        if not getattr(cls, "_is_protocol", False):
+            return ABCMeta.__instancecheck__(cls, instance)
+        if not getattr(cls, "_is_runtime_protocol", False):
+            raise TypeError("Instance and class checks can only be used with @runtime_checkable protocols")
+        if ABCMeta.__instancecheck__(cls, instance):
+            return True
+        for attr in cls.__protocol_attrs__:
+            value = _static_attribute(instance, attr)
+            if value is _MISSING or value is None and attr not in cls.__non_callable_proto_members__:
+                return False
+        return True
+
+
+def _check_is_class(value):
+    if not isinstance(value, type):
+        raise TypeError("issubclass() arg 1 must be a class")
+
+
+@classmethod
+def _proto_hook(cls, other):
+    if not cls.__dict__.get("_is_protocol", False):
+        return NotImplemented
+    for attr in cls.__protocol_attrs__:
+        value = _static_class_attribute(other, attr)
+        if value is None:
+            return NotImplemented
+        if value is _MISSING:
+            if not (issubclass(other, Generic) and getattr(other, "_is_protocol", False)
+                    and attr in other.__protocol_attrs__):
+                return NotImplemented
+    return True
+
+
+def _no_init_or_replace_init(self, *args, **kwargs):
+    """The __init__ of a protocol without one: it refuses an instance of the
+    protocol, and gives a concrete class below it the __init__ it inherits."""
+    cls = type(self)
+    if cls._is_protocol:
+        raise TypeError("Protocols cannot be instantiated")
+    if cls.__init__ is not _no_init_or_replace_init:
+        return
+    for base in cls.__mro__:
+        init = base.__dict__.get("__init__", _no_init_or_replace_init)
+        if init is not _no_init_or_replace_init:
+            cls.__init__ = init
+            break
+    else:
+        cls.__init__ = object.__init__
+    cls.__init__(self, *args, **kwargs)
+
+
+class Protocol(Generic, metaclass=_ProtocolMeta):
     """Base class for protocol classes (typing.Protocol)."""
 
     __slots__ = ()
@@ -466,9 +646,14 @@ class Protocol(Generic):
                 if base is Protocol:
                     protocol = True
             cls._is_protocol = protocol
+        if "__subclasshook__" not in cls.__dict__:
+            cls.__subclasshook__ = _proto_hook
+        if cls._is_protocol and cls.__init__ is Protocol.__init__:
+            cls.__init__ = _no_init_or_replace_init
 
 
-Protocol.__module__ = "typing"
+for _class in (Protocol, _ProtocolMeta):
+    _class.__module__ = "typing"
 
 
 class _GenericAlias:

@@ -1,6 +1,6 @@
 """Threads, compiled from CPython's own pure-Python implementation.
 
-Adapted from CPython v3.15.0 ``Lib/threading.py`` (Python Software Foundation
+Adapted from CPython v3.15.3 ``Lib/threading.py`` (Python Software Foundation
 License; notices in ``tokenize.LICENSE.txt``). ``Thread``, ``Timer``,
 ``Barrier``, the iterator wrappers and the module functions are CPython's
 code. There is no GIL: every thread runs in parallel with the others.

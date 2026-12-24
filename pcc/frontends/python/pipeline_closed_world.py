@@ -359,6 +359,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         dynamic_field_layout = bool(info.get("dynamic_field_layout", False))
         runtime_layout = bool(info.get("runtime_layout", False))
         asks_metaclass = bool(info.get("asks_metaclass", False))
+        protocol_metaclass = bool(info.get("protocol_metaclass", False))
         base_inits = []
         # A class whose own __class_getitem__ answers ``Base[int]`` is no base
         # of that statement: what the hook returns is, known when it runs.
@@ -391,6 +392,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 runtime_layout = True
             if base_info.get("asks_metaclass", False):
                 asks_metaclass = True
+            if base_info.get("protocol_metaclass", False):
+                protocol_metaclass = True
             append_fields(base_info)
             for name in base_info.get("class_none_defaults", ()):
                 none_defaults[name] = True
@@ -427,6 +430,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         info["dynamic_field_layout"] = dynamic_field_layout or runtime_layout
         info["runtime_layout"] = runtime_layout
         info["asks_metaclass"] = asks_metaclass or runtime_layout
+        info["protocol_metaclass"] = protocol_metaclass
         visiting.remove(marker)
         resolved[marker] = init
         return init

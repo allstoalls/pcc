@@ -250,7 +250,7 @@ def test_t2_typing_runtime_protocol_generic_compiled(tmp_path):
         print(get_args(alias)[0].__name__)
         """,
     )
-    assert lines == ["7", "True", "Optional", "int"]
+    assert lines == ["7", "True", "Union", "int"]
 
 
 def test_t3_mutable_dataclass_default_none_setattr_compiled(tmp_path):

@@ -86,6 +86,8 @@ py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_exc_set_implicit_context_slots = extern("py_exc_set_implicit_context_slots", (c_ptr, c_ptr), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -1765,6 +1767,67 @@ def py_sys_getframe(depth: int):
     return _getframe_finish(slots, records, 1)
 
 
+def _run_excepthook(exc) -> int:
+    """Pass ``exc`` to the function the program assigned to sys.excepthook.
+
+    0 when there is none, as in every program without the sys provider: the
+    caller prints the traceback. The exception leaves the thread state first,
+    as an attribute read answers nothing while one is pending.
+    """
+    if ptr_is_null(exc) != 0:
+        return 0
+    slots = stack_alloc(_TB_SLOT_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _TB_SLOT_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
+    held = ptr_add(slots, _TB_EXCEPTION * C_POINTER_SIZE)
+    module_slot = ptr_add(slots, _TB_CHAIN * C_POINTER_SIZE)
+    hook_slot = ptr_add(slots, _TB_CLASS * C_POINTER_SIZE)
+    first_slot = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    args_slot = ptr_add(slots, _TB_ENTRY * C_POINTER_SIZE)
+    result_slot = ptr_add(slots, _TB_FRAME * C_POINTER_SIZE)
+    py_incref(exc)
+    pcc_gc_store_root(held, exc)
+    py_clear_exception()
+    ran: int = 0
+    module = py_sys_modules_import_cached(cstr("sys"))
+    if ptr_is_null(module) == 0:
+        pcc_gc_store_root(module_slot, module)
+        hook = py_obj_getattr(module, cstr("excepthook"))
+        if ptr_is_null(hook) == 0:
+            pcc_gc_store_root(hook_slot, hook)
+            first = py_obj_getattr(module, cstr("__excepthook__"))
+            if ptr_is_null(first) == 0:
+                pcc_gc_store_root(first_slot, first)
+            if ptr_eq(hook, first) == 0:
+                ran = 1
+    py_clear_exception()
+    if ran != 0:
+        args = py_tuple_new(3)
+        if ptr_is_null(args) == 0:
+            pcc_gc_store_root(args_slot, args)
+            py_tuple_set_item(args, 0, py_obj_getattr(exc, cstr("__class__")))
+            py_incref(exc)
+            py_tuple_set_item(args, 1, exc)
+            py_tuple_set_item(args, 2, py_obj_getattr(exc, cstr("__traceback__")))
+            result = py_obj_call(hook, args, null())
+            if ptr_is_null(result) == 0:
+                pcc_gc_store_root(result_slot, result)
+        if py_err_occurred() != 0:
+            write(2, cstr("Error in sys.excepthook:\n"), 25)
+            py_exc_print_unhandled(py_current_exception())
+            py_clear_exception()
+            write(2, cstr("\nOriginal exception was:\n"), 25)
+            ran = 0
+    index: int = 0
+    while index < _TB_SLOT_COUNT:
+        if index != _TB_EXCEPTION:
+            py_cleanup_one_root_preserving_exception(ptr_add(slots, index * C_POINTER_SIZE))
+        index = index + 1
+    py_cleanup_one_root_preserving_exception(held)
+    pcc_gc_frame_leave(slots)
+    return ran
+
+
 @c_abi_export("py_exc_handle_uncaught")
 def py_exc_handle_uncaught(exc) -> int:
     """Exit status for an exception that reached the top of the program.
@@ -1810,9 +1873,17 @@ def py_exc_handle_uncaught(exc) -> int:
                 py_decref(text)
             return 1
     keyboard_interrupt = py_exc_builtin_class(54)  # PY_EXC_KEYBOARDINTERRUPT
-    py_exc_print_unhandled(exc)
-    if ptr_is_null(exc) == 0 and ptr_is_null(keyboard_interrupt) == 0:
-        if py_exc_matches(exc, keyboard_interrupt) != 0:
+    # The thread state's reference goes when the hook runs.
+    if ptr_is_null(exc) == 0:
+        py_incref(exc)
+    if _run_excepthook(exc) == 0:
+        py_exc_print_unhandled(exc)
+    if ptr_is_null(exc) == 0:
+        interrupted: int = 0
+        if ptr_is_null(keyboard_interrupt) == 0:
+            interrupted = py_exc_matches(exc, keyboard_interrupt)
+        py_decref(exc)
+        if interrupted != 0:
             fflush(null())
             if pcc_signal_set_disposition(2, 0) == 0:
                 platform_kill(getpid(), 2)

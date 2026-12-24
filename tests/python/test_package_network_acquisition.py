@@ -158,6 +158,18 @@ def test_owned_acquisition_respects_target_python_metadata(tmp_path):
     assert result["target_python"] == "3.11"
 
 
+@pytest.mark.parametrize("specifier, target, expected", [
+    ("==3.15.3", "3.15", True), (">=3.15.1", "3.15", True), ("<3.15.3", "3.15", False),
+    ("==3.15.0", "3.15", False), ("==3.15.0", "3.15.0", True), (">=3.14.2", "3.14", False),
+])
+def test_a_bare_target_line_means_the_release_pcc_implements(specifier, target, expected):
+    from pcc.driver import cli_bootstrap
+    from pcc.package.acquire import requires_python_allows
+
+    assert requires_python_allows(specifier, target) is expected
+    assert cli_bootstrap._native_requires_python_allows(specifier, target) is expected
+
+
 @pytest.mark.parametrize(
     "configured, expected_version, expected_target",
     [
@@ -347,7 +359,7 @@ def test_host_acquisition_is_labeled_and_publishes_immutable_artifact(
     assert result["artifact_origin"] == "host-pip"
     assert result["target_python"] == "3.15"
     argv = argv_path.read_text(encoding="utf-8").splitlines()
-    assert argv[argv.index("--python-version") + 1] == "3.15"
+    assert argv[argv.index("--python-version") + 1] == "3.15.3"
     assert "--no-binary=:all:" in argv
     assert Path(str(result["artifact_path"])).parent.name == digest
 
