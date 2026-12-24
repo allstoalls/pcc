@@ -1890,6 +1890,12 @@ class SSABuilder:
                         f"{self._state.function_name}: unsupported struct-value argument {arg.name!r}"
                     )
                 arg_tn = self._expr_type_name_safe(arg, env)
+                if arg_tn == "void":
+                    # Let AST codegen diagnose the invalid argument, rather
+                    # than lowering a void result as a scalar SSA value.
+                    raise SSAConstructionError(
+                        f"{self._state.function_name}: unsupported void call argument"
+                    )
                 if (
                     arg_tn is not None
                     and (arg_tn.startswith("struct ") or arg_tn.startswith("union "))
