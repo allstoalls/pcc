@@ -55,6 +55,7 @@ py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_set_field = extern("py_instance_set_field", (c_ptr, c_int32, c_ptr), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -67,6 +68,7 @@ py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 
 # The compiler's words: C strings and integers.
 CODE_MODULE = 0  # the module whose namespace its names are in
@@ -380,6 +382,14 @@ def py_func_globals(func):
     return namespace
 
 
+def _is_source_function(descriptor) -> int:
+    """Whether it is a wrapper of _pcc_eval, which runs source text."""
+    module = load_ptr(descriptor, CODE_PUBLIC_MODULE)
+    if ptr_is_null(module) != 0 or strcmp(module, cstr("_pcc_eval")) != 0:
+        return 0
+    return 1 if strcmp(load_ptr(descriptor, CODE_NAME), cstr("function")) == 0 else 0
+
+
 @c_abi_export("py_func_closure")
 def py_func_closure(func):
     """NEW ``func.__closure__``: None or a tuple of cells in the order of
@@ -396,6 +406,18 @@ def py_func_closure(func):
         py_incref(none)
         return none
     held = py_tuple_get(captures, 0)
+    if _is_source_function(descriptor) != 0:
+        # Its one variable is what the evaluator keeps of the function.
+        first: int = load_i64(load_ptr(descriptor, CODE_CAPTURED), 16)
+        record = py_tuple_get(held, first >> 1)
+        py_decref(held)
+        if _tag(record) == PY_TYPE_LIST:
+            variable = record
+            record = py_list_get(variable, 0)
+            py_decref(variable)
+        cells = py_obj_getattr(record, cstr("closure"))
+        py_decref(record)
+        return cells
     cells = py_tuple_new(count)
     index: int = 0
     while ptr_is_null(cells) == 0 and index < count:

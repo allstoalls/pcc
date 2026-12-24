@@ -694,6 +694,13 @@ def register_at_fork(*positional, before=_unchanged, after_in_child=_unchanged,
         _after_fork_in_parent.append(after_in_parent)
 
 
+def _forget_fork_hooks():
+    """What a program's end does before its modules go: an object that only a
+    hook holds would outlive the functions of this module."""
+    for hooks in (_before_fork, _after_fork_in_parent, _after_fork_in_child):
+        hooks.clear()
+
+
 def _run_fork_hooks(hooks):
     for hook in list(hooks):
         try:

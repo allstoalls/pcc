@@ -14,7 +14,7 @@ a scan for the end of a name, number or comment stays inside its line.
 from token import (
     COMMENT, DEDENT, ENDMARKER, FSTRING_END, FSTRING_MIDDLE, FSTRING_START,
     INDENT, NAME, NEWLINE, NL, NUMBER, OP, STRING, TSTRING_END,
-    TSTRING_MIDDLE, TSTRING_START,
+    TSTRING_MIDDLE, TSTRING_START, TYPE_COMMENT,
 )
 
 _TAB_SIZE = 8
@@ -798,6 +798,10 @@ class SourceTokens(TokenizerIter):
         self.brackets = []
         self.comments = []
         self._warn = warn
+        # With ``type_comments`` a "# type: ..." is a token of its own. The rows
+        # and ends of the "# type: ignore..." go to ``type_ignores``.
+        self.type_comments = False
+        self.type_ignores = []
         # Whether the last token, or the failure, met the end of the source.
         self.ended = False
         # Whether the failure is one of the layout: an indentation, a backslash.
@@ -816,6 +820,14 @@ class SourceTokens(TokenizerIter):
                 comment = start
                 self.comments.append((
                     (self._lineno, start - self._line_start), (self._lineno, end - self._line_start)))
+                if self.type_comments:
+                    found = self._type_comment(start, end)
+                    if found == -2:
+                        comment = -1
+                    elif found >= 0:
+                        kind, start = TYPE_COMMENT, found
+                        self._comment_newline = False
+                        break
             elif kind == NL:
                 comment = -1
             else:
@@ -839,6 +851,27 @@ class SourceTokens(TokenizerIter):
             if comment >= 0:
                 start = comment
         return kind, text, (first_lineno, start - line_start), (lineno, end_column)
+
+    def _type_comment(self, start, end):
+        """Where the type begins in the comment between two positions, -1 if it
+        has none and -2 if it says to ignore."""
+        text = self._text
+        start += 1
+        while text[start] in " \t":
+            start += 1
+        if not text.startswith("type:", start):
+            return -1
+        start += 5
+        if start == end == len(text) - 1 and self._ends_open and self._implicit_newline:
+            return -1
+        while text[start] in " \t":
+            start += 1
+        last = text[start + 6] if start + 6 < end else " "
+        if not text.startswith("ignore", start) or not last.isascii() or last.isalnum():
+            return start
+        # Alone in its line, it takes the end of the line with it.
+        self.type_ignores.append((self._lineno, text[start + 6:end + self._comment_newline]))
+        return -2
 
     def place(self):
         """The row and column the reader has reached."""

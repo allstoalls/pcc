@@ -97,3 +97,38 @@ def nested():
 print(nested())
 print([sorted(sys._getframe().f_locals) for i in range(1)], [sorted(locals()) for z in range(1)])
 ''', {"__name__": "source", "sys": sys})
+
+# Closures: cells that share their variable, and exec() with a closure.
+import types
+
+names = {}
+exec('''
+def outer(a, b=2):
+    def inner():
+        return a, later
+    def change(value):
+        nonlocal a
+        a = value
+    first = inner.__closure__
+    later = b
+    return inner, change, first
+inner, change, first = outer(1)
+''', names)
+inner, change, first = names["inner"], names["change"], names["first"]
+print(names["outer"].__closure__, inner.__code__.co_freevars, [cell.cell_contents for cell in change.__closure__])
+change("new")
+print(inner(), change.__closure__[0].cell_contents, type(change.__closure__[0]) is types.CellType, len(first))
+change.__closure__[0].cell_contents = "set"
+print(inner())
+cells = types.CellType([]), types.CellType(5)
+code = compile("def outer():\n def inner():\n  nonlocal b\n  a.append(b); b += 1\n a = b = 0\n return inner", "<c>", "exec")
+exec(code, names)
+code = names["outer"]().__code__
+exec(code, {}, {}, closure=cells)
+exec(code, {}, closure=cells)
+print(cells[0].cell_contents, cells[1].cell_contents)
+for closure in None, (), cells[:1], list(cells), (1, 2):
+    try:
+        exec(code, {}, closure=closure)
+    except TypeError as error:
+        print(error)

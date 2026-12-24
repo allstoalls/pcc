@@ -8,7 +8,7 @@ they are met, and last the free variables. A cell is a list with one item,
 which is ``UNBOUND`` while the variable has no value.
 """
 
-import ast
+import _ast as ast
 import sys
 
 import _pcc_symbols
@@ -312,19 +312,68 @@ class code(_CodeType):
     def co_freevars(self):
         return self._freevars
 
+    @property
+    def co_code(self):
+        """What dis reads: two bytes for the start of the block and for each
+        instruction. Only the start, a return and a yield are CPython's; the
+        others are a NOP there, whose second byte tells them from each other."""
+        code = bytearray((128, 0))
+        for pc in range(len(self._ops)):
+            op = abs(self._ops[pc])
+            if op == RETURN or op == YIELD:
+                code.append(33 if op == RETURN else 119)
+                code.append(0)
+            else:
+                code.append(25)
+                code.append((op * 7 + self._args[pc]) & 255)
+        return bytes(code)
+
+    @property
+    def _co_code_adaptive(self):
+        return self.co_code
+
+    @property
+    def co_exceptiontable(self):
+        return b""
+
+    def _varname_from_oparg(self, index, /):
+        names = self._varnames
+        return (names + tuple([name for name in self._cellvars if name not in names]) + self._freevars)[index]
+
     def co_positions(self):
         """The place in the source of each instruction, after that of the
         start of the block."""
         shift = self._shift
         line = 0 if self._qualname == "<module>" else self._first + shift
         yield line, line + (not line), 0, 0
-        for line, last, column, end in self._places:
-            yield (None, None, None, None) if line < 0 else (line + shift, last + shift, column, end)
+        targets = self._targets()
+        place = None, None, None, None
+        for pc in range(len(self._places)):
+            line, last, column, end = self._places[pc]
+            if line >= 0:
+                place = line + shift, last + shift, column, end
+            elif pc in targets:
+                place = None, None, None, None
+            yield place
+
+    def _targets(self):
+        """The instructions that a jump or an error leads to."""
+        found = set()
+        for pc in range(len(self._ops)):
+            op = abs(self._ops[pc])
+            if (op == JUMP or op == JUMP_IF_FALSE or op == JUMP_IF_TRUE or op == FALSE_OR_POP or op == TRUE_OR_POP
+                    or op == JUMP_IF_NONE or op == FOR_ITER or op == SETUP or op == SETUP_WITH):
+                found.add(self._args[pc])
+        return found
 
     def co_lines(self):
         """(start, end, line) of the instructions, two units each as f_lasti
         counts them: the first two are the start of the block."""
         lines = self._lines()
+        targets = self._targets()
+        for pc in range(1, len(lines)):
+            if lines[pc] < 0 and pc not in targets:
+                lines[pc] = lines[pc - 1]       # it goes on in that line
         current = 0 if self._qualname == "<module>" else self._first
         first = 0
         for index in range(len(lines) + 1):
@@ -718,9 +767,11 @@ class _Compiler:
         if node is NOWHERE:
             return pending
         if node is None or node.lineno != pending.lineno:
-            unit.ops.append(NOP)
-            unit.args.append(0)
-            unit.nodes.append(pending)
+            # At the start two, as dis skips what CPython has after RESUME.
+            for _ in range(1 if unit.ops else 2):
+                unit.ops.append(NOP)
+                unit.args.append(0)
+                unit.nodes.append(pending)
         return node
 
     def constant(self, value, node):
@@ -946,11 +997,7 @@ class _Compiler:
             if annotation is None:
                 continue
             self.constant(self.unit.block.mangle(argument.arg), node)
-            if type(annotation) is ast.Starred and not self.flags & FUTURE_ANNOTATIONS:
-                self.expression(annotation.value)
-                self.emit(UNPACK, 1, annotation)
-            else:
-                self.annotation(annotation)
+            self.annotation(annotation)
             count += 1
         if node.returns is not None:
             self.constant("return", node)
@@ -972,6 +1019,9 @@ class _Compiler:
             from _pcc_annotation_text import annotation_text
 
             self.constant(annotation_text(node), node)
+        elif type(node) is ast.Starred:
+            self.expression(node.value)
+            self.emit(UNPACK, 1, node)
         else:
             self.expression(node)
 
@@ -1011,13 +1061,13 @@ class _Compiler:
             self.mark(skip)
         self.end_annotations(node, 0)
 
-    def type_expression(self, node, name, key):
+    def type_expression(self, node, name, key, starred=False):
         """A function of a bound, a default or an alias, called when it is
         asked for."""
         self.constant((1,), node)
         self.enter(key, name, node.lineno)
         self.begin_annotations(node)
-        if type(node) is ast.Starred:
+        if type(node) is ast.Starred and starred:
             self.expression(node.value)
             self.emit(UNPACK, 1, node)
         else:
@@ -1034,7 +1084,8 @@ class _Compiler:
                 self.type_expression(bound, node.name, ("bound", id(node)))
             if node.default_value is not None:
                 seen_default = True
-                self.type_expression(node.default_value, node.name, ("default", id(node)))
+                self.type_expression(node.default_value, node.name, ("default", id(node)),
+                                     kind is ast.TypeVarTuple)
             elif seen_default:
                 self.fail("non-default type parameter '" + node.name
                           + "' follows default type parameter", node)
@@ -1899,6 +1950,8 @@ class _Compiler:
         elif kind is ast.FormattedValue:
             self.expression(node.value)
             if node.conversion != -1:
+                if node.conversion not in (115, 114, 97):
+                    raise SystemError("Unrecognized conversion character " + str(node.conversion))
                 self.emit(CONVERT, node.conversion, node)
             if node.format_spec is not None:
                 self.expression(node.format_spec)

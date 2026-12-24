@@ -283,7 +283,21 @@ async def pipes():
     print(await stream.read())
 
 
-PARTS = {'communicate': communicate, 'streams': streams, 'signals': signals,
+async def forked():
+    # The child has no running loop and can run one of its own.
+    pid = os.fork()
+    if pid == 0:
+        code = 1
+        try:
+            if asyncio._get_running_loop() is None:
+                code = asyncio.run(asyncio.sleep(0, 7))
+        finally:
+            os._exit(code)
+    print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+    print(asyncio.get_running_loop().is_running())
+
+
+PARTS = {'forked': forked, 'communicate': communicate, 'streams': streams, 'signals': signals,
          'waiting': waiting, 'options': options, 'failures': failures,
          'protocols': protocols, 'pipes': pipes}
 

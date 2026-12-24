@@ -14,7 +14,7 @@ lists them. An alternative with an action that gives None ends its rule.
 from _tokenize import looks_ahead
 from token import (
     DEDENT, ENDMARKER, FSTRING_END, FSTRING_MIDDLE, FSTRING_START, INDENT, NAME,
-    NEWLINE, NUMBER, OP, STRING, TSTRING_END, TSTRING_MIDDLE, TSTRING_START,
+    NEWLINE, NUMBER, OP, STRING, TSTRING_END, TSTRING_MIDDLE, TSTRING_START, TYPE_COMMENT,
 )
 
 # The recursion limit is for programs; this parser has its own.
@@ -26,6 +26,12 @@ _DEEPEST = 5000
 _GRAMMAR = """\
 file: statements? ENDMARKER
 eval: expressions NEWLINE* ENDMARKER
+func_type: '(' [type_expressions] ')' '->' expression NEWLINE* ENDMARKER
+type_expressions: ','.expression+ ',' '*' expression ',' '**' expression
+  | ','.expression+ ',' '*' expression | ','.expression+ ',' '**' expression
+  | '*' expression ',' '**' expression | '*' expression | '**' expression | ','.expression+
+func_type_comment: NEWLINE t=TYPE_COMMENT &(NEWLINE INDENT) {t} | invalid_double_type_comments
+  | TYPE_COMMENT
 interactive: compound_stmt NEWLINE | simple_stmts | NEWLINE
 statements: statement+
 statement: compound_stmt | simple_stmts
@@ -41,7 +47,7 @@ compound_stmt: &('def' | '@' | 'async') function_def | &'if' if_stmt | &('class'
 assignment: NAME ':' expression ['=' d=annotated_rhs {d}]
   | ('(' b=single_target ')' {b} | single_subscript_attribute_target) ':' expression ['='
   d=annotated_rhs {d}]
-  | (z=star_targets '=' {z})+ annotated_rhs !'=' | single_target augassign ~ annotated_rhs
+  | (z=star_targets '=' {z})+ annotated_rhs !'=' [TYPE_COMMENT] | single_target augassign ~ annotated_rhs
   | invalid_assignment
 annotated_rhs: yield_expr | star_expressions
 augassign: '+=' | '-=' | '*=' | '@=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>=' | '**='
@@ -77,8 +83,8 @@ class_def_raw: invalid_class_def_raw
   | 'class' NAME [type_params] ['(' z=[arguments] ')' {z}] ':' block
 function_def: decorators function_def_raw | function_def_raw
 function_def_raw: invalid_def_raw
-  | 'def' NAME [type_params] '(' [params] ')' ['->' z=expression {z}] ':' block
-  | 'async' 'def' NAME [type_params] '(' [params] ')' ['->' z=expression {z}] ':' block
+  | 'def' NAME [type_params] '(' [params] ')' ['->' z=expression {z}] ':' [func_type_comment] block
+  | 'async' 'def' NAME [type_params] '(' [params] ')' ['->' z=expression {z}] ':' [func_type_comment] block
 params: invalid_parameters | parameters
 parameters: slash_no_default param_no_default* param_with_default* [star_etc]
   | slash_with_default param_with_default* [star_etc]
@@ -90,10 +96,11 @@ star_etc: invalid_star_etc | '*' param_no_default param_maybe_default* [kwds]
   | '*' param_no_default_star_annotation param_maybe_default* [kwds]
   | '*' ',' param_maybe_default+ [kwds] | kwds
 kwds: invalid_kwds | '**' a=param_no_default {a}
-param_no_default: a=param ',' {a} | a=param &')' {a}
-param_no_default_star_annotation: a=param_star_annotation ',' {a} | a=param_star_annotation &')' {a}
-param_with_default: param default ',' | param default &')'
-param_maybe_default: param default? ',' | param default? &')'
+param_no_default: a=param ',' TYPE_COMMENT? {a} | a=param TYPE_COMMENT? &')' {a}
+param_no_default_star_annotation: a=param_star_annotation ',' TYPE_COMMENT? {a}
+  | a=param_star_annotation TYPE_COMMENT? &')' {a}
+param_with_default: param default ',' TYPE_COMMENT? | param default TYPE_COMMENT? &')'
+param_maybe_default: param default? ',' TYPE_COMMENT? | param default? TYPE_COMMENT? &')'
 param: NAME annotation?
 param_star_annotation: NAME star_annotation
 annotation: ':' a=expression {a}
@@ -105,11 +112,11 @@ elif_stmt: invalid_elif_stmt | 'elif' named_expression ':' block elif_stmt
   | 'elif' named_expression ':' block [else_block]
 else_block: invalid_else_stmt | 'else' &&':' b=block {b}
 while_stmt: invalid_while_stmt | 'while' named_expression ':' block [else_block]
-for_stmt: invalid_for_stmt | 'for' star_targets 'in' ~ star_expressions ':' block [else_block]
-  | 'async' 'for' star_targets 'in' ~ star_expressions ':' block [else_block] | invalid_for_target
-with_stmt: invalid_with_stmt_indent | 'with' '(' ','.with_item+ ','? ')' ':' block
-  | 'with' ','.with_item+ ':' block | 'async' 'with' '(' ','.with_item+ ','? ')' ':' block
-  | 'async' 'with' ','.with_item+ ':' block | invalid_with_stmt
+for_stmt: invalid_for_stmt | 'for' star_targets 'in' ~ star_expressions ':' [TYPE_COMMENT] block [else_block]
+  | 'async' 'for' star_targets 'in' ~ star_expressions ':' [TYPE_COMMENT] block [else_block] | invalid_for_target
+with_stmt: invalid_with_stmt_indent | 'with' '(' ','.with_item+ ','? ')' ':' [TYPE_COMMENT] block
+  | 'with' ','.with_item+ ':' [TYPE_COMMENT] block | 'async' 'with' '(' ','.with_item+ ','? ')' ':' block
+  | 'async' 'with' ','.with_item+ ':' [TYPE_COMMENT] block | invalid_with_stmt
 with_item: expression 'as' star_target &(',' | ')' | ':') | invalid_with_item | expression
 try_stmt: invalid_try_stmt | 'try' &&':' block finally_block
   | 'try' &&':' block except_block+ [else_block] [finally_block]
@@ -188,7 +195,7 @@ star_named_expressions_sequence: a=','.star_named_expression_sequence+ [','] {a}
 star_named_expression: '*' bitwise_or {=starred} | named_expression
 star_named_expression_sequence: invalid_starred_expression_unpacking_sequence
   | star_named_expression
-assignment_expression: NAME ':=' ~ expression {=named expression}
+assignment_expression: NAME ':=' ~ expression {assigned :named expression}
 named_expression: assignment_expression | invalid_named_expression | expression !':='
 disjunction*: conjunction ('or' c=conjunction {c})+ {=expression} | conjunction
 conjunction*: inversion ('and' c=inversion {c})+ {=expression} | inversion
@@ -389,6 +396,7 @@ invalid_parameters: a="/" ',' {at a :at least one parameter must precede /}
   | param_maybe_default+ '/' a='*' {at a :expected comma between / and *}
 invalid_default: a='=' &(')' | ',') {at a :expected default value expression}
 invalid_star_etc: a='*' (')' | ',' (')' | '**')) {at a :named parameters must follow bare *}
+  | '*' ',' TYPE_COMMENT {last :bare * has associated type comment}
   | '*' param a='=' {at a :var-positional parameter cannot have default value}
   | '*' (param_no_default | ',') param_maybe_default* a='*' (param_no_default | ',') {at a :* may
   appear only once}
@@ -417,6 +425,8 @@ invalid_lambda_kwds: '**' lambda_param a='=' {at a :var-keyword parameter cannot
   | '**' lambda_param ',' a=lambda_param {at a :parameters cannot follow var-keyword parameter}
   | '**' lambda_param ',' a=('*' | '**' | '/') {at a :parameters cannot follow var-keyword
   parameter}
+invalid_double_type_comments: TYPE_COMMENT NEWLINE TYPE_COMMENT NEWLINE INDENT {last :Cannot have
+  two type comments on def}
 invalid_with_item: expression 'as' a=expression &(',' | ')' | ':') {target star a}
 invalid_for_if_clause: 'async'? 'for' (bitwise_or (',' bitwise_or)* [',']) !'in' {last :'in'
   expected after for-loop variables}
@@ -577,7 +587,7 @@ _KINDS = {
     "NAME": NAME, "NUMBER": NUMBER, "STRING": STRING, "NEWLINE": NEWLINE, "INDENT": INDENT,
     "DEDENT": DEDENT, "ENDMARKER": ENDMARKER, "FSTRING_START": FSTRING_START,
     "FSTRING_MIDDLE": FSTRING_MIDDLE, "FSTRING_END": FSTRING_END, "TSTRING_START": TSTRING_START,
-    "TSTRING_MIDDLE": TSTRING_MIDDLE, "TSTRING_END": TSTRING_END,
+    "TSTRING_MIDDLE": TSTRING_MIDDLE, "TSTRING_END": TSTRING_END, "TYPE_COMMENT": TYPE_COMMENT,
 }
 _SOFT_KEYWORDS = ("_", "case", "lazy", "match", "type")
 # These rules begin with themselves.
@@ -889,7 +899,16 @@ class _Reader:
         parser = self.parser
         if self.place is not None:
             return self.place
-        return parser.tokens.place() if self.fill >= len(parser.kinds) else parser.ends[self.fill - 1]
+        if self.fill >= len(parser.kinds):
+            return parser.tokens.place()
+        row, column = parser.ends[self.fill - 1]
+        if column < 0:                  # a DEDENT: it has read the spaces of the line
+            following = [place for place in parser.starts[self.fill:] if place[1] >= 0]
+            if following and following[0][0] == row:
+                column = following[0][1]
+            else:
+                column = len(parser.lines[row - 1]) if row <= len(parser.lines) else 0
+        return row, column
 
     # -- errors ------------------------------------------------------------------
 
@@ -1103,6 +1122,10 @@ class _Reader:
             return self.node(message, parts, start)
         if not arguments and not message:
             return names[verb]
+        if verb == "assigned":
+            if self.parser.version < 8:
+                self.at_last(SyntaxError, "Assignment expressions are only supported in Python 3.8 and greater")
+            return self.node(message, parts, start)
         if verb == "last":              # at the last token that was read
             self.at_last(SyntaxError, message)
         if verb == "next":              # at the next token
@@ -1361,6 +1384,13 @@ def several_statements(parser, place):
     reader.fill = len(parser.kinds)
     return reader.made(
         SyntaxError, "multiple statements found while compiling a single statement")
+
+
+def refusal(parser, message, count):
+    """An error that CPython's parser raises itself, at the last of ``count`` tokens."""
+    reader = _Reader(parser, 0)
+    reader.fill = count
+    return reader.rest(reader.made(SyntaxError, message))
 
 
 def explain(parser):

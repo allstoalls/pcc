@@ -2652,8 +2652,12 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
-    # sys.settrace and the like; only the reference interpreter needs types.
-    "_pcc_eval": ("_pcc_watch", "types"),
+    "_ast_parser": ("_pcc_tree",),  # its text names what brings the module
+    "_pcc_compile": ("_pcc_tree",),
+    "_pcc_symbols": ("_pcc_tree",),
+    # sys.settrace and the like; compile() of a tree; only the reference
+    # interpreter needs types.
+    "_pcc_eval": ("_pcc_tree", "_pcc_watch", "types"),
     "_pcc_frames": ("_pcc_watch",),
     "_pcc_jumps": ("_pcc_compile",),
     "_pcc_watch": ("_pcc_eval", "_pcc_frames"),  # a program that runs source has them
@@ -2662,8 +2666,8 @@ _UNLINKED_PROVIDER_EDGES = {
     # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
     "_typing": ("_pcc_eval", "_pcc_type_alias", "annotationlib", "builtins"),
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
-    "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
-    "ast": ("inspect",),  # get_docstring
+    "annotationlib": ("_ast_unparse", "_pcc_eval", "_pcc_tree", "annotationlib", "builtins"),  # a text evaluated
+    "ast": ("_ast_unparse", "_colorize", "_pcc_tree", "argparse", "inspect", "re"),
     # TLS, which brings ssl. These modules spell the names of the edges below.
     "asyncio": ("asyncio.sslproto",),
     "asyncio.base_events": ("asyncio.sslproto",),
@@ -2754,7 +2758,17 @@ _NAMED_PROVIDER_EDGES = tuple([
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
 ]) + (
+    ("ast", ".main", "argparse"),
+    ("ast", ".dump", "_colorize"),
     ("ast", "get_docstring", "inspect"),
+    ("ast", "get_source_segment", "re"),
+    ("ast", ".unparse", "_ast_unparse"),
+    # A tree that compile() gets, or changes for ast.parse(optimize=...).
+    ("ast.", "compile", "_pcc_tree"),
+    ("ast.", "optimize", "_pcc_tree"),
+    ("from ast import", "compile", "_pcc_tree"),
+    ("from ast import", "optimize", "_pcc_tree"),
+    ("compile", "PyCF_ONLY_AST", "_pcc_tree"),
     ("asyncio", "ssl", "asyncio.sslproto"),
     ("asyncio", "sslproto", "asyncio.sslproto"),
     ("asyncio", "start_tls", "asyncio.sslproto"),

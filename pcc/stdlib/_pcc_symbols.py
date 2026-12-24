@@ -6,7 +6,7 @@ free variable of an outer one or a global. The rules and the errors are those
 of CPython's ``symtable``.
 """
 
-import ast
+import _ast as ast
 from _ast_parser import FUTURE_ANNOTATIONS, docstring
 
 # The functions that count toward the recursion limit: one in every cycle of calls.

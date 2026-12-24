@@ -1,6 +1,6 @@
 """``ast.parse`` of the owned ``ast`` module agrees with CPython's.
 
-The parser builds nodes through ``ast`` and reads tokens from ``_tokenize``.
+The parser builds nodes through ``_ast`` and reads tokens from ``_tokenize``.
 Under CPython those names give CPython's own modules, so the first tests
 compare the parser alone with ``ast.parse``: every field and position. The
 owned node classes are then compared through ``dump``, and the last test does
@@ -13,6 +13,7 @@ import glob
 import os
 import subprocess
 import sys
+import types
 import warnings
 
 import pytest
@@ -124,25 +125,41 @@ def test_real_files(parse_source):
         ), path
 
 
-def test_owned_nodes_match_cpython():
-    owned = host_evaluator.load("ast")
-    parser = host_evaluator.load("_ast_parser", {"ast": owned, "_tokenize": host_evaluator.tokenizer})
+def _owned():
+    """pcc's ``ast`` over its own node classes, and the parser that makes them."""
+    nodes = host_evaluator.load("_ast")
+    owned = host_evaluator.load("ast", {"_ast": nodes})
+    return owned, host_evaluator.load("_ast_parser", {"_ast": nodes, "_tokenize": host_evaluator.tokenizer})
+
+
+def _made(kind):
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        try:
+            result = {name: type(value).__name__ for name, value in vars(kind()).items()}
+        except TypeError as error:
+            result = str(error)
+    return result, [str(item.message) for item in given]
+
+
+def test_owned_nodes_match_cpython(monkeypatch):
+    owned, parser = _owned()
+    monkeypatch.setitem(sys.modules, "_pcc_warn", types.SimpleNamespace(
+        warn=lambda category, text: warnings.warn(text, category, 2)))
     kinds = [
         name for name, kind in vars(owned).items()
-        if isinstance(kind, type) and issubclass(kind, owned.AST) and kind is not owned.AST
+        if isinstance(kind, type) and issubclass(kind, owned.AST)
     ]
     assert len(kinds) > 110
     for name in kinds:
         mine, theirs = getattr(owned, name), getattr(ast, name)
+        assert [mine.__name__, mine.__qualname__, mine.__module__, mine.__doc__, mine.__match_args__] == [
+            theirs.__name__, theirs.__qualname__, theirs.__module__, theirs.__doc__, theirs.__match_args__], name
         assert (mine._fields, mine._attributes) == (theirs._fields, theirs._attributes), name
-        outcomes = []
-        for kind in (mine, theirs):
-            try:
-                outcomes.append(sorted(vars(kind())) if kind is mine else None)
-            except TypeError as error:
-                outcomes.append(str(error))
-        if outcomes[0] != [] and isinstance(outcomes[1], str):
-            assert outcomes[0] == outcomes[1]
+        assert mine.__annotations__.keys() == theirs.__annotations__.keys(), name
+        for field, text in theirs.__annotations__.items():
+            assert repr(mine.__annotations__[field]) == repr(text), (name, field)
+        assert _made(mine) == _made(theirs), name
     for source in VALID:
         expected = _parse(ast.parse, source)
         actual = parser.parse_source(source, "sample.py", "exec")
@@ -159,8 +176,7 @@ def test_owned_nodes_match_cpython():
 
 
 def test_literal_eval_of_nodes():
-    owned = host_evaluator.load("ast")
-    parser = host_evaluator.load("_ast_parser", {"ast": owned, "_tokenize": host_evaluator.tokenizer})
+    owned, parser = _owned()
     for source in ["1", "-2.5", "1+2j", "(1, ['a', {b'c': None}], {3}, set())", "f(1)", "x", "1+2", "{**a}", "+True"]:
         outcomes = []
         for module, tree in (
