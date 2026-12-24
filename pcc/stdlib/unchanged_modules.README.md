@@ -12,12 +12,15 @@ so their `encodings.<name>` modules are not here.
 | --- | --- | --- |
 | `Lib/_markupbase.py` | 14695 | `01046da4883344a898fb1261a0805a7ab1bae371e95ade31311ac03b43b33c98` |
 | `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
+| `Lib/_sitebuiltins.py` | 3007 | `90f81ebf8ec61dd3f79d642cbab7c6e92c6dfd746cbd121fb11f83cf5647d47c` |
 | `Lib/_strptime.py` | 36884 | `19929250bbd4494d586343214961c035a935fcc6f46352ce88390f460d9b8ee3` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
 | `Lib/calendar.py` | 32396 | `af59a85ff831a28bc9d37b0fabcd260b198e55b09db32fb170536f0e2f8daf1c` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
+| `Lib/code.py` | 13386 | `69c888362e47838ffbe9e5d31af204fcf2b23e614d629f4e343402b4c8a0f66b` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
+| `Lib/codeop.py` | 5892 | `439aee4fb7caea581d11fdcaeb5cba9fcf98ebc1407e72e95970defac16c3e04` |
 | `Lib/colorsys.py` | 4062 | `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d` |
 | `Lib/configparser.py` | 57307 | `833ab776ea575dc42f3a2278844eb440cf07c8999a66bf140f5a473f0954d95c` |
 | `Lib/filecmp.py` | 10652 | `f895d4defb64409dd31f860e8af58f3d2877bfc17aed4f93217d1417c791c28a` |

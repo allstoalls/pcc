@@ -2,7 +2,7 @@
 
 CPython's site module puts two Quitter objects in builtins; pcc ports
 the class as the owned ``_sitebuiltins`` module and binds an unshadowed
-``exit`` or ``quit`` to its instances, as a value and as a direct call.
+``exit`` or ``quit`` to the instances of ``_pcc_site``, as a value and as a direct call.
 Calling one closes sys.stdin and raises SystemExit. ``sys.exit`` read as
 a value (``f = sys.exit``, ``from sys import exit``) is one builtin
 function of module sys, with CPython's argument errors. A local or a
@@ -106,6 +106,8 @@ def test_import_scan_pulls_in_sitebuiltins_only_for_the_names():
     assert _source_names_builtin("q = quit\n", names)
     assert not _source_names_builtin("import sys\nsys.exit(1)\n", names)
     assert not _source_names_builtin("on_exit = 1\nquitting = 2\n", names)
+    assert not _source_names_builtin("exit = 1\nf(quit=2, exit = 3)\n  # quit\n", names)
+    assert _source_names_builtin("exit == 1\n", names)
 
 
 def _run_both(tmp_path, name, program):

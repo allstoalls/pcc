@@ -2598,6 +2598,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     "ast": ("inspect",),  # get_docstring
     "base64": ("getopt", "io", "sys"),  # its command line
+    "builtins": ("_pcc_breakpoint",),
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
@@ -2610,6 +2611,8 @@ _UNLINKED_PROVIDER_EDGES = {
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "_sitebuiltins": ("os", "pydoc"),  # license; help
+    "sys": ("_pcc_breakpoint",),
     "time": ("_strptime",),
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
@@ -2626,6 +2629,7 @@ _NAMED_PROVIDER_EDGES = (
     ("datetime", "strptime", "_strptime"),
     ("functools", "cache_info", "collections"),
     ("operator", "methodcaller", "functools"),
+    ("sys", "breakpointhook", "_pcc_breakpoint"),
     ("time", "strptime", "_strptime"),
     ("warnings", "_setoption", "builtins"),
     ("warnings", "filterwarnings", "re"),

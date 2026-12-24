@@ -1984,10 +1984,6 @@ def _rare_builtin(name):
         import _pcc_exception_groups
 
         value = getattr(_pcc_exception_groups, name)
-    elif name == "exit" or name == "quit":
-        import _sitebuiltins
-
-        value = getattr(_sitebuiltins, name)
     elif name == "aiter":
         value = aiter
     elif name == "anext":

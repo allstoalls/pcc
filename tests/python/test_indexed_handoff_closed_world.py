@@ -24,7 +24,7 @@ SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
 # of them is linked.
 WARNINGS_MODULES = {
     "warnings", "_py_warnings", "_warnings", "_contextvars", "_thread", "linecache", "_pcc_type_alias",
-    "sys", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
+    "sys", "_namespace", "_pcc_site", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
 }
 # What the first and the second need, functools and inspect with traceback,
 # is linked for a program that uses warnings.deprecated or runs coroutines.
@@ -137,8 +137,10 @@ def test_handoff_owned_import_census_source_policy():
         "linecache": {"pcc.extern", "sys"},
         "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
-        "sys": {"__future__", "pcc.driver.python_target", "pcc.extern", "sys"},
-        "_sitebuiltins": {"sys"},
+        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "pcc.driver.python_target", "pcc.extern", "sys"},
+        "_namespace": {"__future__", "pcc.extern"},
+        "_pcc_site": {"_sitebuiltins", "sys"},
+        "_sitebuiltins": {"os", "pydoc", "pydoc", "sys", "_pyrepl.pager"},
         "_pcc_audit": set(),
         "pcc.driver.python_target": set(),
     }

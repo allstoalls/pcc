@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
+from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES, SITE_BUILTIN_MODULES
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, VALUE_MODULES
@@ -679,7 +679,9 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
 
     The module's injected wrapper imports the owned module behind such a
     builtin when the name is read, so the module must be in the program.
-    ``builtins.eval`` counts, ``sys.exit`` and other attributes do not.
+    ``builtins.eval`` counts, ``sys.exit`` and other attributes do not, nor
+    does a name that an assignment binds or a call has as a keyword, nor one
+    in a line that is a comment.
     """
     for name in names:
         start = source.find(name)
@@ -696,7 +698,12 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
                              or _renamed_import(source, start, end))):
                     start = source.find(name, end)
                     continue
-                return True
+                while after == " ":
+                    end += 1
+                    after = source[end] if end < len(source) else ""
+                if ((after != "=" or source[end + 1 : end + 2] == "=")
+                        and not source[source.rfind("\n", 0, start) + 1 : start].lstrip().startswith("#")):
+                    return True
             start = source.find(name, start + 1)
     return False
 
@@ -722,7 +729,8 @@ def _iter_source_import_specs_with_scope_state(
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
-    ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
+    the module of each builtin that site adds, such as ``exit``,
+    ``pdb`` for one that calls ``breakpoint``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
     ``_pcc_async`` for one that may hold an async generator and
@@ -744,8 +752,12 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_vthread_scope")
     if _source_uses_vthread_loop(source):
         out.append("_pcc_vthread_loop")
-    if _source_names_builtin(source, ("exit", "quit")):
-        out.append("_sitebuiltins")
+    for name in SITE_BUILTIN_MODULES:
+        if SITE_BUILTIN_MODULES[name] not in out and _source_names_builtin(source, (name,)):
+            out.append(SITE_BUILTIN_MODULES[name])
+    if _source_names_builtin(source, ("breakpoint",)):
+        out.append("_pcc_breakpoint")
+        out.append("pdb")
     for name in sorted(PYTHON_BUILTIN_CLASSES):
         if _source_names_builtin(source, (name,)):
             out.append(PYTHON_BUILTIN_CLASSES[name])

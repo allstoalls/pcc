@@ -19,12 +19,12 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_markupbase", "_py_warnings", "_strptime", "_weakrefset", "base64", "calendar", "cmd", "codecs",
-    "colorsys", "configparser", "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "graphlib",
-    "hmac", "html/__init__", "html/entities", "html/parser", "io", "locale", "mimetypes", "netrc", "nturl2path",
-    "numbers", "optparse", "pty", "quopri", "reprlib", "sched", "secrets", "shlex", "stat", "stringprep",
-    "tabnanny", "textwrap", "timeit", "tokenize", "tty", "types", "urllib/parse", "warnings", "wave", "weakref",
-    "webbrowser",
+    "_markupbase", "_py_warnings", "_sitebuiltins", "_strptime", "_weakrefset", "base64", "calendar", "cmd",
+    "code", "codecs", "codeop", "colorsys", "configparser", "filecmp", "fileinput", "fnmatch", "getopt",
+    "getpass", "gettext", "graphlib", "hmac", "html/__init__", "html/entities", "html/parser", "io", "locale",
+    "mimetypes", "netrc", "nturl2path", "numbers", "optparse", "pty", "quopri", "reprlib", "sched", "secrets",
+    "shlex", "stat", "stringprep", "tabnanny", "textwrap", "timeit", "tokenize", "tty", "types",
+    "urllib/parse", "warnings", "wave", "weakref", "webbrowser",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
