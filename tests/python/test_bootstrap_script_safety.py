@@ -577,7 +577,8 @@ def test_stage2_that_reproduces_pcc1_ends_the_chain(tmp_path, monkeypatch, capsy
     assert ran == [1, 2]
     assert not options.stage_output(3).exists()
     out = capsys.readouterr().out
-    assert "PCC_BOOTSTRAP_STAGE_IDENTITY stage=2 compiler=pcc1 output=pcc2 identical=1" in out
+    first, second = options.stage_output(1).name, options.stage_output(2).name
+    assert f"PCC_BOOTSTRAP_STAGE_IDENTITY stage=2 compiler={first} output={second} identical=1" in out
     assert "OK — Self-host gate passed at stage 2." in out
 
 

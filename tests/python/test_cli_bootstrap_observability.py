@@ -70,6 +70,8 @@ def test_bootstrap_cli_writes_profile_json_on_success(monkeypatch, tmp_path):
     assert "phase_totals_s" in data
 
 
+# The stand-in program is a shell script.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_bootstrap_cli_without_output_compiles_to_temp_and_runs(monkeypatch, tmp_path):
     import pcc.driver.cli_bootstrap as cli
 
@@ -91,6 +93,8 @@ def test_bootstrap_cli_without_output_compiles_to_temp_and_runs(monkeypatch, tmp
     assert calls
 
 
+# The stand-in program is a shell script.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_bootstrap_cli_without_output_reuses_run_cache(monkeypatch, tmp_path):
     import pcc.driver.cli_bootstrap as cli
 
@@ -112,6 +116,8 @@ def test_bootstrap_cli_without_output_reuses_run_cache(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
+# The stand-in program is a shell script.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cli_core_without_output_cache_separates_link_args(monkeypatch, tmp_path):
     import pcc.driver.cli_core as cli
     import pcc.frontends.python.pipeline as pipeline
@@ -259,8 +265,6 @@ def test_bootstrap_cli_pytest_mode_uses_pcc1_native_runner(monkeypatch, tmp_path
 
     def fake_run(cmd, *, check, timeout=None):
         calls.append((cmd, check))
-        if cmd[:2] == ["mkdir", "-p"]:
-            Path(cmd[2]).mkdir(parents=True, exist_ok=True)
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -270,16 +274,12 @@ def test_bootstrap_cli_pytest_mode_uses_pcc1_native_runner(monkeypatch, tmp_path
     status = cli.bootstrap_cli_main(["--pytest", str(test_dir), "-q", "-n0"])
 
     assert status == 0
-    assert calls[0] == (
-        ["mkdir", "-p", str(tmp_path / ("pcc1-pytest-" + str(os.getpid())))],
-        True,
-    )
     scratch = tmp_path / ("pcc1-pytest-" + str(os.getpid()))
     runners = list(scratch.glob("runner_*.py"))
     assert len(runners) == 1
     runner = runners[0]
     executable = runner.with_suffix(".out")
-    assert calls[1:] == [
+    assert calls == [
         (["/tmp/pcc1", str(runner), "-o", str(executable), "--ir-scaffold=on"], True),
         ([str(executable)], True),
     ]
@@ -294,8 +294,6 @@ def test_bootstrap_cli_pytest_mode_defaults_to_tests(monkeypatch, tmp_path):
 
     def fake_run(cmd, *, check, timeout=None):
         calls.append((cmd, check))
-        if cmd[:2] == ["mkdir", "-p"]:
-            Path(cmd[2]).mkdir(parents=True, exist_ok=True)
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -313,7 +311,7 @@ def test_bootstrap_cli_pytest_mode_defaults_to_tests(monkeypatch, tmp_path):
     status = cli.bootstrap_cli_main(["--pytest"])
 
     assert status == 0
-    assert calls[1][0][0] == "/tmp/pcc1"
+    assert calls[0][0][0] == "/tmp/pcc1"
 
 
 def test_bootstrap_cli_pytest_mode_reports_failure(monkeypatch, capsys):
@@ -348,8 +346,6 @@ def test_bootstrap_cli_pytest_mode_honors_integration_marker(monkeypatch, tmp_pa
 
     def fake_run(cmd, *, check, timeout=None):
         calls.append((cmd, check))
-        if cmd[:2] == ["mkdir", "-p"]:
-            Path(cmd[2]).mkdir(parents=True, exist_ok=True)
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -385,8 +381,6 @@ def test_bootstrap_cli_pytest_mode_honors_literal_skipif(monkeypatch, tmp_path):
 
     def fake_run(cmd, *, check, timeout=None):
         calls.append((cmd, check))
-        if cmd[:2] == ["mkdir", "-p"]:
-            Path(cmd[2]).mkdir(parents=True, exist_ok=True)
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -578,9 +572,6 @@ def test_bootstrap_cli_pytest_mode_does_not_run_failed_compile(
 
     def fake_run(cmd, *, check, timeout=None):
         calls.append((cmd, check, timeout))
-        if cmd[:2] == ["mkdir", "-p"]:
-            Path(cmd[2]).mkdir(parents=True, exist_ok=True)
-            return subprocess.CompletedProcess(cmd, 0)
         raise subprocess.CalledProcessError(1, cmd)
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -594,7 +585,6 @@ def test_bootstrap_cli_pytest_mode_does_not_run_failed_compile(
     assert len(runners) == 1
     runner = runners[0]
     assert calls == [
-        (["mkdir", "-p", str(scratch)], True, 7),
         (["/tmp/pcc1", str(runner), "-o", str(runner.with_suffix(".out")),
           "--ir-scaffold=on"], True, 7),
     ]

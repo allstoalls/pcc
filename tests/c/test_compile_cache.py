@@ -1,5 +1,6 @@
 import pcc.frontends.c.evaluator.c_evaluator as c_evaluator
 
+import os
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,8 @@ def test_default_compile_cache_dir_prefers_xdg_cache_home(monkeypatch, tmp_path)
 def test_default_compile_cache_dir_falls_back_to_home_cache(monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("PCC_COMPILE_CACHE_DIR", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for variable in ("HOME", "USERPROFILE"):  # USERPROFILE names it on Windows.
+        monkeypatch.setenv(variable, str(tmp_path / "home"))
 
     path = Path(c_evaluator._default_compile_cache_dir())
 
@@ -199,7 +201,8 @@ def test_cache_publish_is_atomic_under_same_process_competing_writers(tmp_path):
     output = Path(c_evaluator._compile_cache_path(str(tmp_path), key))
     assert json.loads(output.read_text()) in values
     assert list(output.parent.iterdir()) == [output]
-    assert output.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows has no permission bits.
+        assert output.stat().st_mode & 0o777 == 0o600
 
 
 def test_compile_cache_key_tracks_disabled_pass_selection(monkeypatch):

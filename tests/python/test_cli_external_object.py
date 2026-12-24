@@ -90,6 +90,7 @@ def test_python_run_cache_binds_native_object_content(tmp_path, monkeypatch):
     assert second != _python_run_cache_key(str(script), **options)
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize('mode,objects,link_args', (
     ('pcc', ['foreign.o'], ['-lm']),
     ('cc', [], ['foreign.o', '-lm']),
@@ -106,4 +107,4 @@ def test_cli_keeps_reference_link_arguments_explicit(tmp_path, monkeypatch, mode
     assert main(['--backend', 'self', '--link-arg', 'foreign.o', '--link-arg=-lm',
                  str(source), '-o', str(tmp_path / 'output')]) == 0
     assert list(calls[0]['object_inputs']) == objects
-    assert calls[0]['link_args'] == link_args
+    assert list(calls[0]['link_args']) == link_args

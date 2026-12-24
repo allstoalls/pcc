@@ -39,14 +39,14 @@ def _jobs(build):
         tokens = shlex.split(entry["command"])
         target = Path(entry["output"])
         if (Path(entry["directory"]).resolve() != build or not tokens
-                or tokens[-3:] != [entry["file"], "-o", str(target)]
+                or tokens[-3:-1] != [entry["file"], "-o"] or Path(tokens[-1]) != target
                 or not str(target).endswith(".pyx.c") or target.is_absolute()
                 or ".." in target.parts or target in jobs):
-            raise ValueError(f"invalid or duplicate Cython output: {target}")
+            raise ValueError(f"invalid or duplicate Cython output: {target.as_posix()}")
         source = Path(entry["file"])
         relative = source.relative_to(build.parents[2]) if source.is_absolute() else source
         if ".." in relative.parts or relative.parts[:1] != ("numpy",):
-            raise ValueError(f"invalid configured Cython input: {source}")
+            raise ValueError(f"invalid configured Cython input: {source.as_posix()}")
         jobs[target] = tokens[1:-3], source
     return jobs
 
