@@ -18,7 +18,7 @@ from copy import deepcopy
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.sema import Scope, retained_serial
-from pcc.frontends.cpp.types import ReferenceType, const_qualified, unqualified
+from pcc.frontends.cpp.types import ReferenceType, const_qualified, is_enum_type, unqualified
 
 
 class DefaultArgument:
@@ -97,7 +97,7 @@ def bind(parser, record):
         raise CppDiagnostic('cpp.unsupported.default-argument-context',
                             'recursive default-argument binding is not implemented', record.coord)
     from pcc.frontends.cpp.parser import CppToken, Expression, TokenCursor
-    from pcc.frontends.cpp.constants import unmodeled
+    from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
     previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
                 getattr(parser, 'default_argument_binding', None), parser.unevaluated_depth)
     position_used, parser.position_used = parser.position_used, False
@@ -127,8 +127,12 @@ def bind(parser, record):
         if parser.position_used and not record.at_call:
             record.expression = Expression(None, dtype)
             return record.expression
-        record.expression = Expression(node, dtype, constant_fact=unmodeled(
-            dtype, 'default argument is evaluated at its call site', record.coord))
+        fact = None
+        if parser.types.integral(dtype) or is_enum_type(dtype):
+            fact = converted_fact(parser._constant_fact(expression), dtype, parser.types, record.coord)
+        if fact is None or fact.status != KNOWN:
+            fact = unmodeled(dtype, 'default argument is evaluated at its call site', record.coord)
+        record.expression = Expression(node, dtype, constant_fact=fact)
         return record.expression
     finally:
         record.binding, parser.position_used = False, position_used or parser.position_used

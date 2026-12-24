@@ -102,6 +102,11 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).
 5. **NumPy and the value model.** Complete the [object census](../scripts/numpy_compile_census.py) with both compilers.
+   The independent Linux CI check proves the pinned stock source, TU flags, public
+   config, API and template outputs only. It does not compile target objects
+   without private config. When Linux Stage1 is scheduled, its same-run bundle
+   supplies the owned runtime for the strict host `alloc.c` and `halffloat.cpp`
+   object checks and native `alloc.c` check. Neither job qualifies the package.
    On macOS arm64 at `b967a4097`, pcc0 and pcc1 passed the
    [version](../tests/integration/test_numpy_l4_pcc1_gate.py) and
    [array and polynomial fit](../tests/integration/test_numpy_l5_pcc1_gate.py)

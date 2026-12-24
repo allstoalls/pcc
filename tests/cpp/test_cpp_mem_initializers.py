@@ -45,7 +45,8 @@ struct Stream { int id; template<class T> int wait(T &event) const { return even
 int cpp_test_entry() {
     int n = 8; Kind a, b(&n), c(nullptr); printf("%d %d %d\n", a.read(), b.read(), c.read());
     Pair p(2), q(4, 5); Named m(7, "seven"); printf("%d %d %d %.1f %s\n", p.n, q.n, m.n, m.d, m.s);
-    Stream s{4}; Event e; printf("%d ", s.wait(e)); printf("%d %d\n", s.twice(e), e.total);
+    Stream s{4}; Event e; printf("%d ", s.wait(e));
+    int twice = s.twice(e); printf("%d %d\n", twice, e.total);
   return recorded();
 }
 '''),

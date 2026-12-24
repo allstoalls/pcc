@@ -213,7 +213,9 @@ specialization (`retained_templates.py`) when one of these holds:
 - it takes or returns a pointer, such as `T *` or `buffer<T> *`, or takes a
   reference other than `T&`, or takes a class by value
 - its signature names `typename T::type`, or has a trailing result type
-- it has a parameter of enumeration type or of function pointer type
+- it has a parameter of enumeration type, or a parameter or result of function pointer
+  type, also one named by an alias; so can a member template
+  ([tests](../tests/cpp/test_cpp_callback_template_signatures.py))
 - its body has a dependent cast, a variable template bound per specialization, a name such as `T::member`, `T{}`, a compiler
   builtin, a jump, `throw`, `try`, a class template-id, or a call `f<T>(x)` of another such template
 
@@ -360,6 +362,11 @@ other arguments give the parameters. The specialization matches if the tokens
 then form the actual argument, and does not match if they form no type
 ([tests](../tests/cpp/test_cpp_nondeduced_specializations.py)). When two
 specializations match and one has such an argument, their order is diagnosed.
+
+The type of a constant parameter can depend on earlier parameters, as in
+`template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0>`
+([tests](../tests/cpp/test_cpp_dependent_value_parameters.py)). Class partial
+specializations that name such a parameter are diagnosed.
 
 A class template keeps its body tokens, and each specialization is parsed as an
 ordinary class (`retained_class_templates.py`). The definition itself is also
@@ -561,7 +568,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 
 | Construction | Status | Boundary |
 | --- | --- | --- |
-| In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
+| In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. A constant object also needs a non-union class with integral fields, no base, virtual members or destructor, an empty body and a literal or by-value parameter for each field; any other one is diagnosed there. |
 | Internal `thread_local` objects | supported | A scalar, including a pointer or a floating value, with a constant initializer or none, or a `constinit` class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
 | General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies and separate `constexpr` declarations remain diagnosed under `cpp.unsupported.classes`. |
 
@@ -574,9 +581,10 @@ object's members are not modeled, so a function that reads them has no constant
 value ([member tests](../tests/cpp/test_cpp_constexpr_member_functions.py)).
 Recursion is evaluated up to 40 nested calls. An operand or branch that the
 evaluation does not reach is not evaluated. Loops, `switch`, assignment to
-objects, omitted default arguments and class or pointer operands have no modeled
-value, which a context that requires a constant reports. Explicit specializations
-of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
+objects and class or pointer operands have no modeled value, which a context that
+requires a constant reports. An omitted argument has the value of its default
+argument when that is an integral or enumeration constant. Explicit
+specializations of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
 compare values and rejections with a C++17 reference.
 
 A `volatile` type is a distinct template argument, partial specialization pattern
@@ -697,7 +705,9 @@ A namespace object of a class with constructors or a destructor is constructed
 before `main`, in the order of the unit, and destroyed at exit in the reverse
 order, together with the functions given to `atexit`
 (`dynamic_initialization.py`). `T a(1);` is an object unless the clause can be a
-parameter list. Arrays of such classes, `constexpr` constructors that do not give
+parameter list. An object without a destructor that a `constexpr` constructor gives
+a constant value, as in `std::atomic<int> n{0};`, has that value before any of this
+code runs ([tests](../tests/cpp/test_cpp_constant_namespace_objects.py)). Arrays of such classes, `constexpr` constructors that do not give
 a constant, references, and an object declared right after the class body are
 diagnosed ([tests](../tests/cpp/test_cpp_namespace_class_objects.py)).
 
@@ -829,6 +839,12 @@ before the others ([over.match.list]). The array of such a list belongs to the
 enclosing block, or to the full-expression if its elements have destructors.
 Aggregates with a destructor, and list arguments that leave out the braces of a
 subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
+The conversions `T{}` and `T{x}` and the objects `T a{x};` and `T a = {x};`, also
+those with static storage and `static constexpr` members, take a pointer, an
+enumeration or an arithmetic type. An integer initializes an enumeration with a
+fixed underlying type directly, as in `std::byte{7}`, unless that narrows it
+([tests](../tests/cpp/test_cpp_scalar_list_initialization.py)). A `constexpr`
+local with an initializer in parentheses is diagnosed.
 
 Range-based `for` works for arrays, lists and classes with `begin` and `end`
 as members or as associated functions (`range_loops.py`). `auto` declares block

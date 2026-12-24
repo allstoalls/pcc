@@ -83,9 +83,10 @@ def compile_rust(source: str, *, experimental_rustc_checked: bool = False,
 
     `cfg` is an explicit owned cfg configuration (rustc's --cfg/--test/-C
     debug-assertions/-C panic) evaluated against PCC's record of the target's
-    built-in cfg. TargetPlatformFacts admits just arch/OS/byte-order values,
-    never assuming package options are absent. Without cfg, configuration
-    still needs an actual CheckedRustSource command.
+    built-in cfg. TargetPlatformFacts admits arch/OS/byte-order values and,
+    when explicitly provided, the feature set of a single package unit. An
+    unprovided package feature set or other cfg option is never assumed absent.
+    Without cfg, configuration still needs an actual CheckedRustSource command.
     `env` is the explicit compile-time environment env!/option_env! read
     (a CompileEnvironment or a str->str mapping); the host environment is
     never consulted.

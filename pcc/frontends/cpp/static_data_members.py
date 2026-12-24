@@ -200,20 +200,22 @@ def _declare_constant(parser, name, dtype, definition):
     coord = name.coord
     dtype = qualify_const(dtype)
     if pointer_to_function(dtype):
-        if parser._peek().value != "=":
-            _gap("a constexpr static data member requires an equals initializer here", parser._peek().coord)
+        if parser._peek().value not in ("=", "{"):
+            _gap("a constexpr static data member requires an equals or braced initializer here", parser._peek().coord)
         return dtype, None, static_initializer(parser, dtype, coord)[0]
     floating = floating_constants.width(dtype, parser.types) is not None
     if not floating and not parser.types.integral(unqualified(dtype)) and not is_enum_type(dtype):
         _gap("constexpr static data members are implemented for arithmetic, enumeration, function pointer and "
              "aggregate class types only", coord)
-    if parser._peek().value != "=":
-        _gap("a constexpr static data member requires an equals initializer here", parser._peek().coord)
-    parser._expect("=")
+    equals = parser._accept("=")
     if parser._peek().value == "{":
-        _gap("list initialization of a constexpr static data member is not implemented", parser._peek().coord)
-    from pcc.frontends.cpp.conversion_functions import converted
-    expression = converted(parser, parser._expression(), unqualified(dtype), coord)
+        from pcc.frontends.cpp.braced_lists import scalar_element
+        expression = scalar_element(parser, dtype, copied=equals is not None)
+    elif equals is None:
+        _gap("a constexpr static data member requires an equals or braced initializer here", parser._peek().coord)
+    else:
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(parser, parser._expression(), unqualified(dtype), coord)
     parser._require_value(expression)
     parser._convert(expression, dtype, coord)
     proof = converted_fact(parser._constant_fact(expression), unqualified(dtype), parser.types, coord)

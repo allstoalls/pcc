@@ -122,6 +122,11 @@ def constant_object(parser, dtype, coord):
         return lower_aggregate_initializer(dtype, clauses, parser.types, static_element(parser), scope=parser.scope)
     copied = parser._accept("=") is not None
     if copied and parser._peek().value != "{":
+        from pcc.frontends.cpp.constructors import parse_constructor_argument
+        from pcc.frontends.cpp.retained_templates import _named_type
+        if _named_type(parser, parser.cursor.position) is None:
+            # [dcl.init]/17.6.3: a converting constructor takes the value.
+            return _constructed(parser, dtype, [parse_constructor_argument(parser)], coord, listed=False, copied=True)
         if unqualified(parser._type(check_lowering=False)) is not owner:
             _gap("a constant object of class type requires an initializer of the same type", coord)
         copied = False
@@ -130,6 +135,31 @@ def constant_object(parser, dtype, coord):
         return _constructed(parser, dtype, arguments, coord, listed=True, copied=copied)
     parser._expect("(")
     return _constructed(parser, dtype, parser._call_arguments(), coord, listed=False, copied=copied)
+
+
+def constant_construction(parser, dtype, coord):
+    """The constant initializer ahead for an object that code can modify, or None.
+
+    [basic.start.static]/2: such an object has its value before any code runs.
+    None leaves the initializer to dynamic_initialization.py, which reports the
+    errors in it and the constexpr constructors that have no modeled values.
+    """
+    definition = unqualified(dtype).definition
+    if definition.destructor is not None or not any(
+            getattr(constructor, "constexpr", False) for constructor in definition.constructors.overloads):
+        return None
+    cursor = parser.cursor
+    start, halved = cursor.position, cursor.halved
+    try:
+        if parser._peek().value in (";", ","):
+            return _constructed(parser, dtype, [], coord, listed=False, copied=False)
+        initializer = constant_object(parser, dtype, coord)
+        if parser._peek().value in (";", ","):
+            return initializer
+    except CppDiagnostic:
+        pass
+    cursor.position, cursor.halved = start, halved
+    return None
 
 
 def _element(parser, item):
@@ -156,6 +186,9 @@ def _constructed(parser, dtype, arguments, coord, *, listed, copied):
         raise CppDiagnostic("cpp.explicit-constructor", "copy initialization cannot use an explicit constructor", coord)
     if not arguments and getattr(selected, "constructor_trivial", False):
         return c_ast.InitList([], coord)  # [dcl.init]/8: zero-initialized.
+    retained = getattr(selected, "class_template_instance", None)
+    if selected.constexpr and hasattr(retained, "bind"):
+        retained.bind(parser)  # [temp.inst]/7: constant evaluation needs the definition.
     bindings = getattr(selected, "constexpr_member_initializers", None)
     if not selected.constexpr or bindings is None or len(bindings) != len(definition.members):
         _gap("a constant object needs a constexpr constructor whose member values are modeled", coord)

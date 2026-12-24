@@ -136,7 +136,6 @@ INVALID = (
 # Valid programs that are not implemented.
 GAPS = (
     ('struct S{[[noreturn]] virtual void f(){throw 1;}};', 'cpp.unsupported.exceptions'),
-    ('template<class T>struct C{T f(T);};template<class T>T C<T>::f(T a){return a;}', 'cpp.unsupported.template-id-declarators'),
     ('struct S{int v;S(int);~S();};[[noreturn]] S f(){throw 1;}', 'cpp.unsupported.class-result-fallthrough'),
 )
 

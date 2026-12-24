@@ -121,8 +121,6 @@ INVALID = (
     ('namespace A{int value;}int A::value(){return 0;}', 'cpp.namespace-member-not-found'),
     # [namespace.qual]/6: cross-namespace class/enum names are not hidden by
     # functions. Validate the full lookup set before declaration-owner filtering.
-    ('namespace A{struct f{};inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
-    ('namespace A{int f();inline namespace V{struct f{};}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
     ('namespace A{enum f{value};inline namespace V{int f();}}int g(){return A::f();}', 'cpp.ambiguous-name'),
     ('namespace A{int f;inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
     ('namespace A{int f();}int A::f(){return later();}namespace A{int later();}', 'cpp.undeclared'),
@@ -164,7 +162,9 @@ def test_canonical_owner_and_body_namespace_are_retained():
 
 # Clang accepts the definition for an enum, though it rejects each use of the
 # name, so this form has no reference.
-INVALID_WITHOUT_REFERENCE = (
+INVALID_WITHOUT_REFERENCE = (  # clang takes the function
+    ('namespace A{struct f{};inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
+    ('namespace A{int f();inline namespace V{struct f{};}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
     ('namespace A{enum f{value};inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
 )
 

@@ -7,7 +7,7 @@ owns the member templates of a class template specialization, whose own
 parameters are already declared as its arguments, and those of another class
 with a form that the other lane has no rules for: `constexpr`, default
 arguments, a parameter of enumeration, pointer or dependent type, a reference
-result, a signature with `typename` or an alias template, and the bodies that
+result, a signature with `typename`, an alias template or a pointer to a function, and the bodies that
 retained_templates.py lists. Declarations, overloads and calls stay with the
 other modules.
 
@@ -36,7 +36,7 @@ def ahead(parser, definition, parameters):
         return False
     return (instantiated
             or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
-                                  "class object", "class result"})
+                                  "class object", "class result", "callback"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 

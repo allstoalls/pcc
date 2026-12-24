@@ -47,7 +47,7 @@ def test_unnamed_enum_abi_symbols_match_genuine_cpp17_reference(tmp_path, monkey
     (tmp_path/'reference.stderr.bin').write_bytes(result.stderr)
     (tmp_path/'reference-command.json').write_text(json.dumps({'command':command, 'returncode':result.returncode}))
     assert result.returncode == 0, result.stderr
-    reference = set(re.findall(r'^\s*\.globl\s+(_Z\w+)', assembly.read_text(), re.M))
+    reference = set(re.findall(r'^\s*\.globl\s+_?(_Z\w+)', assembly.read_text(), re.M))
     actual = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
               if symbol.binding == 1 and symbol.section_index and symbol.name.startswith('_Z')}
     (tmp_path/'owned.o').write_bytes(artifact.objects[0])

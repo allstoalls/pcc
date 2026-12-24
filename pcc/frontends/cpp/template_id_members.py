@@ -219,6 +219,19 @@ def _select_member(owner, name, scope, coord):
     return symbol
 
 
+def require_named_member(parser):
+    """Report the member that `typename C::name` ahead does not find in a complete class."""
+    from pcc.frontends.cpp.declarators import QualifiedName
+    if parser._peek().kind != 'ID':
+        return
+    with parser.cursor.tentative():
+        name = parser._name()
+    if len(name.parts) > 1:
+        owner = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord))
+        if owner is not None and owner.kind == 'type' and is_class_type(owner.dtype) and owner.dtype.complete:
+            _select_member(owner.dtype, name.parts[-1], parser.scope, name.coord)
+
+
 def _member_type(parser, owner):
     """The type that `[template] name [<arguments>]` at the cursor names in `owner`."""
     keyword = parser._accept('template')
