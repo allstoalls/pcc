@@ -357,9 +357,9 @@ def inspect_artifact(
     if raw_path is not None and raw_path.is_dir():
         package_name = package_name or _local_project_name(raw_path)
         file_paths = tuple(_iter_files(raw_path))
-        names = tuple(str(p.relative_to(raw_path)) for p in file_paths)
+        names = tuple(p.relative_to(raw_path).as_posix() for p in file_paths)
         generated_from_content = [
-            str(p.relative_to(raw_path))
+            p.relative_to(raw_path).as_posix()
             for p in file_paths
             if is_build_relevant_path(raw_path, p) and _looks_generated_c(p)
         ]
