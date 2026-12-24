@@ -117,7 +117,7 @@ def test_owned_stdlib_only_discovery_runs_no_host_probe(monkeypatch, tmp_path, k
     monkeypatch.setattr(closure, "_HOST_FIND_SPEC_ORIGIN_CACHE", {})
 
     assert _probe(kind) == ("" if kind == "origin" else [])
-    assert closure._locate_stdlib_module_source("http.client") is None
+    assert closure._locate_stdlib_module_source("turtledemo") is None
     assert not marker.exists()
 
 

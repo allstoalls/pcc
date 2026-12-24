@@ -135,7 +135,7 @@ def generate() -> str:
     special = {}
     for one in owners:
         for name, value in one.__dict__.items():
-            texts = _texts(value)
+            texts = _texts(value.__func__ if isinstance(value, staticmethod) else value)
             if name == "__doc__" or name == "__hash__" and value is None or isinstance(value, type) or not any(texts):
                 continue
             members.setdefault(one.__name__, {})[name] = texts
