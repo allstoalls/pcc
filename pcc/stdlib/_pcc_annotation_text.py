@@ -1,10 +1,10 @@
 """The text that ``from __future__ import annotations`` stores for an annotation.
 
 CPython's compiler writes it from the tree with rules of its own, which are
-simpler than those of ``ast.unparse``.
+simpler than those of the ast module.
 """
 
-import ast
+import _ast as ast
 
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = ("_text", "_constant",)
