@@ -1,10 +1,11 @@
 # A shared layer for functions, closures and data
 
 Status 2026-12-24: built, and used by OCaml, Scheme, Prolog, TypeScript and
-Haskell. Their programs run in tests on macOS arm64. The tests replace the
-managed runtime by an [observer](../../tests/java/object_execution.py) that counts
-every object. The layer has not run on the real managed runtime, and no command
-of pcc reaches it. "What is missing" below lists the rest.
+Haskell. Their programs run in tests on macOS arm64, and those of Haskell that
+need no C library also ran on x86-64 Linux. The tests replace the managed runtime
+by an [observer](../../tests/java/object_execution.py) that counts every object.
+The layer has not run on the real managed runtime, and no command of pcc reaches
+it. "What is missing" below lists the rest.
 
 ## Why it exists
 

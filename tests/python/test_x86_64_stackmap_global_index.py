@@ -32,6 +32,7 @@ BASELINE_PLANNER_UNPARSE_SHA256 = "edc2ef8324602596e51a8254588ecc2465d6570a02ef7
 @pytest.fixture(autouse=True)
 def fixed_emission_configuration(monkeypatch):
     monkeypatch.delenv("PCC_CODE_PROFILE", raising=False)
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
     monkeypatch.setenv("PCC_SELF_TARGET_PASSES", "none")
     monkeypatch.setenv("PCC_SELF_TARGET_PASS_TRANSPORT", "text")
 

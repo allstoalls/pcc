@@ -86,7 +86,9 @@ a library may contain some. Missing modules include threads and `STM`, and
 `GHC.Prim` lacks `Array#`, `SmallArray#`, `pdep`, `pext` and `fma`.
 
 PCC's C compiler has no vector types. A package whose C file for one machine uses
-them, such as `text` with NEON, is built from its file for every machine.
+them, such as `text` with NEON, is built from its file for every machine. On
+x86-64 the C files of `bytestring` and `text` include `x86intrin.h` or
+`emmintrin.h` without such an alternative, so the two do not compile there yet.
 
 What differs from GHC without a message:
 
