@@ -272,6 +272,12 @@ class NativeHost(LambdaHelperLoweringMixin, dispatch.ExprDispatchLoweringMixin):
         ptr = ir.IntType(8).as_pointer()
         return ir.Function(self.module, ir.FunctionType(ptr, [ptr, ptr]), name=body_fn.name + "_tuple")
 
+    def _open_python_activation(self, fn):
+        """The frame record of the body is not modeled."""
+
+    def _instrument_python_activation(self, fn, qualname=None, module_frame=False):
+        """The frame record of the body is not modeled."""
+
     def _lambda_free_vars(self, expr, param_names):
         return self.free
 
