@@ -4,10 +4,10 @@ These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma`, `_zstd` and `select`. `hashlib` itself is pcc's, because CPython's
-writes functions with `exec`. A program holds the single-byte codecs as
-tables (`_codec_tables`, `_codec_fallback`), so their `encodings.<name>`
-modules are not here.
+`_bz2`, `_lzma`, `_zstd`, `_socket` and `select`. `hashlib` itself is pcc's,
+because CPython's writes functions with `exec`. A program holds the
+single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
+`encodings.<name>` modules are not here.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -61,6 +61,7 @@ modules are not here.
 | `Lib/selectors.py` | 19457 | `4b8a60cfbb619d080f87dffe1578372e56e8c0ac826f043224a154cf7b77606d` |
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
+| `Lib/socket.py` | 37843 | `5505ab72fad4d3f96becab4510cf3c6c9df902078a0b3d170f53cf0bfe641d28` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
