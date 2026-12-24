@@ -9,6 +9,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, Name, StrType, Subscript, TupleExpr, TupleType, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
+from pcc.frontends.python.codegen.namespace_class_lowering import namespace_reader_names
 from pcc.frontends.python.codegen.class_body_scope import (
     class_body_hidden_names,
     enter_class_nested_scope,
@@ -318,7 +319,7 @@ class ComprehensionLoweringMixin:
             # reads the body's bindings, so it is evaluated before they are
             # hidden (class_body_scope.py).
             iter0_safe = self._prehoist_outermost_comp_iter(
-                iter0, comp_bound_names | class_body_hidden_names(self)
+                iter0, comp_bound_names | class_body_hidden_names(self) | namespace_reader_names(self)
             )
             if iter0_safe is not iter0:
                 generators[first] = (tgt0, iter0_safe, ifs0, async0)

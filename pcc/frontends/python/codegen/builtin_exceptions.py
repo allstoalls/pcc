@@ -129,8 +129,14 @@ def _module_has_no_builtins(host) -> bool:
 
 def _in_builtin_helper(host) -> bool:
     """A builtin's own wrapper and helpers call the builtin itself."""
-    current = host.current_func_def
+    current = getattr(host, "current_func_def", None)
     return current is not None and current.name.startswith(BUILTIN_HELPER_PREFIX)
+
+
+def builtin_helper_means_builtin(host, name: str) -> bool:
+    """``name`` in a builtin's own wrapper is the builtin, whatever the
+    module that the wrapper was added to binds it to."""
+    return name in _BUILTIN_NAMES and _in_builtin_helper(host)
 
 
 def module_global_shadows_builtin(host, name: str) -> bool:

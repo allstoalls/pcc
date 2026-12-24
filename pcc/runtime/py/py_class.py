@@ -90,29 +90,30 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.unsafe import (
     atomic_cas_i64,
-    define_global_ptr_null,
+    atomic_load_i32,
     atomic_load_i64,
     atomic_rmw_i32,
     atomic_rmw_i64,
-    atomic_load_i32,
-    cstr,
-    define_global_i32,
-    define_global_i64,
-    define_thread_local_i32,
-    define_thread_local_ptr_null,
     call_ptr1,
     call_ptr2,
     call_ptr3,
     call_ptr4,
+    cstr,
+    define_global_i32,
+    define_global_i64,
+    define_global_ptr_null,
+    define_thread_local_i32,
+    define_thread_local_ptr_null,
+    free,
     function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
-    is_tagged_int,
     int_to_ptr,
-    load_i8,
+    is_tagged_int,
     load_i32,
     load_i64,
+    load_i8,
     load_ptr,
     malloc,
     memcpy,
@@ -125,9 +126,9 @@ from pcc.unsafe import (
     ptr_to_int,
     realloc,
     stack_alloc,
-    store_i8,
     store_i32,
     store_i64,
+    store_i8,
     store_ptr,
     strlen,
 )
@@ -331,12 +332,19 @@ _dir_adopt = extern("pcc_class_dir_adopt", (c_ptr, c_ptr, c_int64), c_int64)
 _class_is_module_locked = extern("pcc_class_is_module_locked", (c_ptr,), c_int64)
 _number_new_type_error = extern("pcc_class_number_new_type_error", (c_int64, c_ptr, c_int64), c_ptr)
 _new_receiver_error = extern("pcc_class_new_receiver_error", (c_ptr, c_ptr, c_int64), c_ptr)
+_class_slot_field = extern("pcc_class_slot_field", (c_ptr, c_ptr), c_ptr)
+py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
+py_frozenset_from_iterable = extern("py_frozenset_from_iterable", (c_ptr,), c_ptr)
+_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
+py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 _builtin_member_code = extern("pcc_class_builtin_member_code", (c_ptr, c_ptr), c_int64)
 _builtin_member = extern("pcc_class_builtin_member", (c_ptr, c_ptr, c_int64), c_ptr)
 
 # As in the other py_class modules (tests/python/test_py_class_modules.py).
 _SLOT_FIELDS_CLASS_FLAG = 134217728
+# frozenset's py_builtin_type_class_tag: a set object, it has no tag of its own.
+_FROZENSET_CLASS_TAG = -6
 _EXCEPTION_SUBCLASS_CLASS_FLAG = 16777216
 _SPECIAL_SETATTR = 13
 _SPECIAL_DELATTR = 14
@@ -378,6 +386,7 @@ define_global_ptr_null("pcc_nameerror_namespace")
 define_global_ptr_null("pcc_syntaxerror_namespace")
 define_global_ptr_null("pcc_stopiteration_namespace")
 define_global_ptr_null("pcc_systemexit_namespace")
+define_global_ptr_null("pcc_frozenset_namespace")
 define_global_i32("pcc_builtin_namespaces_registered", 0)
 define_global_i32("pcc_class_construct_owned_frame_map", 5)
 define_global_i32("pcc_class_construct_borrowed_frame_map", -2)
@@ -2386,12 +2395,42 @@ def _instance_fields_dict(inst, cls):
     return dyn
 
 
+def _slots_declare(cls, field) -> int:
+    """Whether ``cls.__slots__``, its own, names ``field``."""
+    declared = _class_attr_lookup_in_mro(cls, cstr("__slots__"))
+    if ptr_is_null(declared) != 0:
+        return 0
+    if _member_tag(declared) == PY_TYPE_STR:
+        same: int = _strs_eq(py_str_utf8(declared), field)
+        py_decref(declared)
+        return same
+    names = py_tuple_from_splat(declared)
+    py_decref(declared)
+    if ptr_is_null(names) != 0:
+        return 0
+    found: int = 0
+    index: int = 0
+    while found == 0 and index < py_tuple_len(names):
+        slot = py_tuple_get(names, index)
+        if _member_tag(slot) == PY_TYPE_STR:
+            mangled = _class_slot_field(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), py_str_utf8(slot))
+            if ptr_is_null(mangled) == 0:
+                found = _strs_eq(mangled, field)
+                free(mangled)
+        py_decref(slot)
+        index = index + 1
+    py_decref(names)
+    return found
+
+
 def _field_is_base_slot(cls, idx: int) -> int:
-    """1 when a base's ``__slots__`` lays out field ``idx`` of ``cls``, whose
-    own instances have a ``__dict__``: the slot keeps the value, and the
-    dict never shows it. Asked only once an instance's fields moved to its
-    dict, or are about to."""
+    """1 when the ``__slots__`` of ``cls`` or a base lays out field ``idx`` of
+    ``cls``, whose own instances have a ``__dict__``: the slot keeps the
+    value, and the dict never shows it. Asked only once an instance's fields
+    moved to its dict, or are about to."""
     name = load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE)
+    if _class_own_member(cls, cstr("__slots__")) != 0 and _slots_declare(cls, name) != 0:
+        return 1
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 1
@@ -3413,6 +3452,73 @@ def _set_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _container_new(PY_TYPE_SET, args)
 
 
+def _frozenset_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``frozenset.__new__(cls, iterable=())``: the frozen set itself, or a
+    new ``cls`` instance that holds it."""
+    cls = py_tuple_get(args, 0)
+    positional = py_tuple_get(args, 1)
+    keywords = py_tuple_get(args, 2)
+    result = null()
+    if ptr_is_null(cls) == 0 and ptr_is_null(positional) == 0 and ptr_is_null(keywords) == 0:
+        result = _frozenset_new(cls, positional, keywords)
+    py_decref(keywords)
+    py_decref(positional)
+    py_decref(cls)
+    return result
+
+
+@c_abi_export("py_frozenset_subclass_new")
+def py_frozenset_subclass_new(cls, args, kwargs) -> c_ptr:
+    """``cls(*args, **kwargs)`` before ``__init__``, for a subclass of
+    frozenset without a ``__new__`` of its own; ``args`` and ``kwargs`` may
+    be NULL. NULL without an exception for any other class."""
+    if _class_has_container_base(cls, _FROZENSET_CLASS_TAG) == 0:
+        return null()
+    positional = args
+    if ptr_is_null(args) != 0:
+        positional = py_tuple_new(0)
+    result = _frozenset_new(cls, positional, global_load_ptr("py_None") if ptr_is_null(kwargs) != 0 else kwargs)
+    if ptr_is_null(args) != 0:
+        py_decref(positional)
+    return result
+
+
+def _frozenset_new(cls, positional, keywords) -> c_ptr:
+    exact: int = 0
+    if not _ptr_is_class(cls):
+        return _new_receiver_error(cstr("frozenset"), cls, 0)
+    if py_builtin_type_class_tag(cls) == _FROZENSET_CLASS_TAG:
+        exact = 1
+    elif _class_has_container_base(cls, _FROZENSET_CLASS_TAG) == 0:
+        return _new_receiver_error(cstr("frozenset"), cls, 1)
+    if (ptr_eq(keywords, global_load_ptr("py_None")) == 0 and py_dict_len(keywords) != 0
+            and (exact != 0 or _object_overrides(cls, cstr("__init__")) == 0)):
+        py_raise_owned(py_exc_new(3, cstr("frozenset() takes no keyword arguments")))
+        return null()
+    given: int = py_tuple_len(positional)
+    if given > 1:
+        message = stack_alloc(200)
+        length: int = _type_new_message_append(message, 0, cstr("frozenset expected at most 1 argument, got "))
+        number = stack_alloc(24)
+        length = _type_new_message_append(message, length, _member_decimal(number, given))
+        store_i8(message, length, 0)
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    if given == 0:
+        value = py_frozenset_new()
+    else:
+        source = py_tuple_get(positional, 0)
+        value = py_frozenset_from_iterable(source)
+        py_decref(source)
+    if ptr_is_null(value) != 0 or exact != 0:
+        return value
+    instance = py_instance_new(cls)
+    if ptr_is_null(instance) == 0:
+        pcc_gc_store_ptr(instance, _instance_builtin_payload_slot(instance, cls), value)
+    py_decref(value)
+    return instance
+
+
 def _container_new(tag: int, args: c_ptr) -> c_ptr:
     """``dict.__new__(cls, ...)``, or list's or set's: an empty ``cls``; only
     __init__ reads the other arguments."""
@@ -3508,14 +3614,14 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 @c_abi_export("pcc_class_has_cached_new")
 def _has_cached_new(owner) -> int:
     """Whether ``owner`` is a builtin class whose ``__new__`` is made when
-    something first asks for it: object, type, str, dict, list, set and the
-    exceptions."""
+    something first asks for it: object, type, str, dict, list, set, frozenset
+    and the exceptions."""
     if ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
         return 1
     tag: int = py_builtin_type_class_tag(owner)
     if tag == PY_TYPE_STR or tag == PY_TYPE_CLASS:
         return 1
-    if tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET:
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG:
         return 1
     return _is_builtin_exception_class(owner)
 
@@ -3547,6 +3653,8 @@ def _object_new_cache_fill(root, result_slot) -> None:
                     function = py_func_new_bound(_list_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_SET:
                     function = py_func_new_bound(_set_new_entry, captures, cstr("__new__"), null())
+                elif tag == _FROZENSET_CLASS_TAG:
+                    function = py_func_new_bound(_frozenset_new_entry, captures, cstr("__new__"), null())
                 else:
                     function = py_func_new_bound(_object_new_entry, captures, cstr("__new__"), null())
             py_decref(captures)
@@ -3784,6 +3892,32 @@ def _class_qualname(cls):
 
 @c_abi_export("py_class_getattr")
 def py_class_getattr(cls, name):
+    """``cls.name``, NEW; NULL without an exception when nothing answers. The
+    metaclass's ``__getattr__`` is asked last."""
+    found = _class_getattr_found(cls, name)
+    if ptr_is_null(found) == 0 or py_err_occurred() != 0 or not _ptr_is_class(cls):
+        return found
+    metaclass = _metaclass(cls)
+    if ptr_is_null(metaclass) != 0 or ptr_is_null(name) != 0:
+        return null()
+    hook = _class_attr_lookup_in_mro(metaclass, cstr("__getattr__"))
+    if ptr_is_null(hook) != 0:
+        return null()
+    result = null()
+    bound = py_instance_bind_method(hook, cls, cstr("__getattr__"))
+    arguments = py_tuple_new(1)
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(bound) == 0 and ptr_is_null(arguments) == 0 and ptr_is_null(key) == 0:
+        py_tuple_set_item(arguments, 0, key)
+        result = py_obj_call(bound, arguments, null())
+    py_decref(key)
+    py_decref(arguments)
+    py_decref(bound)
+    py_decref(hook)
+    return result
+
+
+def _class_getattr_found(cls, name):
     if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
         return null()
     cls = cls

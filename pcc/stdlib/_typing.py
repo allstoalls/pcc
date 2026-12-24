@@ -332,6 +332,8 @@ def _generic_class_getitem(cls, args):
 class Generic:
     """Abstract base class for generic types (typing.Generic)."""
 
+    __slots__ = ()
+
     def __class_getitem__(cls, params):
         return _generic_class_getitem(cls, params)
 
@@ -376,6 +378,7 @@ def _generic_init_subclass(cls):
 class Protocol(Generic):
     """Base class for protocol classes (typing.Protocol)."""
 
+    __slots__ = ()
     _is_protocol = True
     _is_runtime_protocol = False
 

@@ -1212,6 +1212,31 @@ def _hoist_fast_stmt_may_need(stmt) -> bool:
     return False
 
 
+_COMPREHENSION_CALLS = ("_list_comp", "_dict_comp", "_set_comp", "_gen_comp")
+
+
+def _comprehension_captures(node, inside) -> bool:
+    """Whether a comprehension in ``node`` contains a lambda, which shares
+    the comprehension's own cells (hoist_boxing.rewrite_comprehension_cells)."""
+    if node is None or isinstance(node, (str, int, float, bool, bytes)):
+        return False
+    if isinstance(node, tuple):
+        for item in node:
+            if _comprehension_captures(item, inside):
+                return True
+        return False
+    if isinstance(node, _Lambda):
+        return inside or _comprehension_captures(node.body, False)
+    if isinstance(node, _Call) and isinstance(node.func, _Name) and node.func.ident in _COMPREHENSION_CALLS:
+        inside = True
+    for slot in _dataclass_field_names(node):
+        if slot in ("span", "ty", "annotation", "return_ty"):
+            continue
+        if _comprehension_captures(_dataclass_field_value(node, slot, None), inside):
+            return True
+    return False
+
+
 def module_may_need_hoist_fast(stmts) -> bool:
     """Cheap pre-scan for modules that cannot need nested-def hoisting.
 
@@ -1232,7 +1257,11 @@ def module_may_need_hoist_fast(stmts) -> bool:
                     _dataclass_field_value(item, "body", ())
                 ):
                     return True
+                if not _hoist_is_funcdef(item) and _comprehension_captures(item, False):
+                    return True
             continue
+        if _comprehension_captures(stmt, False):
+            return True
         # A definition in a block of a module-level compound statement.
         for slot in ("body", "else_body", "finally_body"):
             if module_may_need_hoist_fast(_dataclass_field_value(stmt, slot, ())):

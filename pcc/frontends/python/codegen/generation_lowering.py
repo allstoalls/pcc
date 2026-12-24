@@ -724,7 +724,9 @@ class GenerationLoweringMixin:
         if not self._freestanding_module and not getattr(self, "_runtime_port_module", False):
             if getattr(self, "_module_del_target_names", None) is None:
                 self._module_del_target_names = set()
-            self._module_del_target_names.update(possibly_unbound_globals(self.ast_module.body))
+            unbound_names, unbound_classes = possibly_unbound_globals(self.ast_module.body)
+            self._module_del_target_names.update(unbound_names)
+            self._module_unbound_classes = unbound_classes
 
         stmt_index = 0
         for stmt in self.ast_module.body:

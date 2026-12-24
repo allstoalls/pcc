@@ -4,10 +4,6 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
-from pcc.frontends.python.codegen.unary_call_lowering import (
-    NATIVE_FLOAT_TYPE_MEMBERS,
-    NATIVE_INT_TYPE_MEMBERS,
-)
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_FLOAT,
@@ -775,11 +771,11 @@ class MethodCallFallbackLoweringMixin:
             # TypeError for arguments, and publish its new tuple.
             return self._emit_slot_call_object(expr, label="float.as_integer_ratio")
         if (isinstance(obj_ty, (IntType, FloatType, BoolType))
-                and attr.name in (NATIVE_FLOAT_TYPE_MEMBERS if isinstance(obj_ty, FloatType)
-                                  else NATIVE_INT_TYPE_MEMBERS)
+                and attr.name not in ("from_number", "__getformat__")
                 and not self._expr_looks_cpython(attr.obj)):
-            # The int (bool through int) or float type namespace has the
-            # member. A positional call loads the unbound member, so its
+            # The int (bool through int) or float type namespace or object
+            # has the member, or the load raises AttributeError. The two
+            # names left out are CPython's and not native. A positional call loads the unbound member, so its
             # argument errors name the defining type, as a direct call does.
             return self._emit_slot_method_call(expr, "number." + attr.name)
         if isinstance(obj_ty, (IntType, FloatType, BoolType)):

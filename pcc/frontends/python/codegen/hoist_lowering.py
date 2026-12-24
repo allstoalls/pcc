@@ -58,6 +58,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_UNBOUND,
     local_method_capture_key,
     box_outer_body,
+    rewrite_comprehension_cells,
     collect_scope_bindings,
     function_boxed_names,
     function_local_bindings,
@@ -2427,6 +2428,8 @@ class _HoistLoweringPass:
                         member, owner, same_name_methods.get(member.name, ()),
                         _hoist_method_qual_prefix(qualname, member), stmt.name,
                     )
+                else:
+                    member = rewrite_comprehension_cells((member,))[0]
                 methods.append(member)
             return _replace(stmt, body=tuple(methods))
 
@@ -2445,7 +2448,8 @@ class _HoistLoweringPass:
                 elif isinstance(stmt, _ClassDef):
                     rewritten = rewrite_module_class(stmt)
                 else:
-                    rewritten = map_statement_blocks(stmt, rewrite_module_block)
+                    rewritten = map_statement_blocks(
+                        rewrite_comprehension_cells((stmt,))[0], rewrite_module_block)
                 changed = changed or rewritten is not stmt
                 body.append(rewritten)
             return tuple(body) if changed else stmts

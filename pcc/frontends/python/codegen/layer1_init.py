@@ -247,6 +247,9 @@ class Layer1InitMixin:
         self.env: dict[str, tuple[ir.Value, ir.Type, Type]] = {}
         self._module_globals: dict[str, tuple[ir.GlobalVariable, Type]] = {}
         self._module_global_init_flags: dict[str, ir.GlobalVariable] = {}
+        # Module classes that code may read before they exist
+        # (module_unbound_reads.py).
+        self._module_unbound_classes = frozenset()
         # The pipeline fills this with the parser input path.  Keep it explicit
         # constructor state because an empty package has no statement span from
         # which module/resource ``__file__`` could otherwise be recovered.

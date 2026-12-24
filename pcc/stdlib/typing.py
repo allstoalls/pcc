@@ -32,17 +32,19 @@ class _Marker:
 
 
 class _SubscriptableBase:
+    __slots__ = ()
+
     @classmethod
     def __class_getitem__(cls, key):
         return _GenericAlias(cls, key)
 
 
 class Generic(_SubscriptableBase):
-    pass
+    __slots__ = ()
 
 
 class Protocol(_SubscriptableBase):
-    pass
+    __slots__ = ()
 
 
 List      = _Marker("List")

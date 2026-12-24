@@ -193,6 +193,8 @@ from pcc.frontends.python.codegen.namespace_class_lowering import (
     emit_namespace_class,
     enter_run_function_scope,
     leave_namespace_scope,
+    metaclass_is_ordinary,
+    slot_names_from_expr,
     statement_calls_metaclass,
 )
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -2090,6 +2092,12 @@ _CONTAINER_SUBCLASS_RUNTIME_MEMBERS = {
         "__ge__", "__init__",
     )),
 }
+_CONTAINER_SUBCLASS_RUNTIME_MEMBERS["frozenset"] = frozenset((
+    "copy", "difference", "intersection", "isdisjoint", "issubset", "issuperset",
+    "symmetric_difference", "union", "__iter__", "__len__", "__contains__", "__or__",
+    "__ror__", "__and__", "__rand__", "__sub__", "__rsub__", "__xor__", "__rxor__",
+    "__repr__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__",
+))
 
 
 def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
@@ -2299,6 +2307,8 @@ class ClassInfo:
         # binds what that call returns (namespace_class_lowering), and the
         # names its body binds there. ``class_cell_var`` then holds a cell.
         self.calls_metaclass = False
+        # Its metaclass is type or ABCMeta (metaclass_is_ordinary).
+        self.ordinary_metaclass = False
         self.namespace_names: tuple = ()
         self.slots_only = False
         self.struct_sequence = False
@@ -3427,6 +3437,7 @@ class ClassLowering:
                         info.struct_sequence = True
         info.metaclass_name = metaclass_name
         info.calls_metaclass = calls_metaclass
+        info.ordinary_metaclass = metaclass_is_ordinary(self, cd, metaclass_name, info.runtime_bases)
         if calls_metaclass:
             info.namespace_names = bound_namespace_names(cd.body)
         info.dataclass_frozen = bool(dataclass_options.get("frozen", False))
@@ -3513,8 +3524,21 @@ class ClassLowering:
     def _resolve_metaclass_name_for_class(self, cd: ClassDef) -> Optional[str]:
         for key, value in cd.keywords:
             if key == "metaclass":
-                return self._resolve_metaclass_expr_name(cd, value)
+                return self._most_derived_metaclass(cd, self._resolve_metaclass_expr_name(cd, value))
         return self._resolve_metaclass_name_from_bases(cd)
+
+    def _most_derived_metaclass(self, cd: ClassDef, written: Optional[str]) -> Optional[str]:
+        """The header's metaclass, or a base's when that one derives from it."""
+        info = self.classes.get(written) if written is not None else None
+        if info is None or not self.class_derives_builtin_type(info):
+            return written
+        inherited = self._resolve_metaclass_name_from_bases(cd)
+        if (inherited is None or inherited == _METACLASS_CONFLICT
+                or self._class_info_is_subclass(written, inherited)):
+            return inherited if inherited == _METACLASS_CONFLICT else written
+        if self._class_info_is_subclass(inherited, written):
+            return inherited
+        return _METACLASS_CONFLICT
 
     def _resolve_metaclass_expr_name(self, cd: ClassDef, value: Expr) -> Optional[str]:
         if _is_ast_node(value, Name):
@@ -5109,7 +5133,7 @@ class ClassLowering:
         if info.calls_metaclass:
             # type.__new__ reads them from the namespace it gets.
             return
-        slot_names = _slot_names_from_expr(value_expr)
+        slot_names = slot_names_from_expr(value_expr)
         if slot_names is None:
             raise NotImplementedError(
                 f"Layer 1 only supports literal string/list/tuple __slots__ "
@@ -6715,7 +6739,11 @@ class ClassLowering:
             builder.store(current, info.class_cell_var)
 
     def _emit_metaclass_conflict_typeerror(self, cd: ClassDef) -> None:
-        msg_ptr = self.parent._pooled_cstr_ptr("metaclass conflict", ".exc.msg")
+        msg_ptr = self.parent._pooled_cstr_ptr(
+            "metaclass conflict: the metaclass of a derived class must be a "
+            "(non-strict) subclass of the metaclasses of all its bases",
+            ".exc.msg",
+        )
         exc = self.parent.builder.call(
             self.parent.runtime["py_exc_new"],
             [ir.Constant(_I64, 3), msg_ptr],
@@ -6949,12 +6977,14 @@ class ClassLowering:
                 raise ClassLoweringError(
                     "native class base 'tuple' is rebound and is not a resolved class"
                 )
-            if (b.ident in ("dict", "list", "set")
+            if (b.ident in ("dict", "list", "set", "frozenset")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # The builtin joins native C3 like str and tuple; the class is
                 # marked below so that MRO entry answers from the builtin's
                 # native namespace and instances keep their own container.
-                container_tag = {"dict": PY_TYPE_DICT, "list": PY_TYPE_LIST, "set": PY_TYPE_SET}[b.ident]
+                # frozenset has no type tag of its own: -6 names its class.
+                container_tag = {"dict": PY_TYPE_DICT, "list": PY_TYPE_LIST, "set": PY_TYPE_SET,
+                                 "frozenset": -6}[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
                     [ir.Constant(_I64, container_tag)],
@@ -6973,7 +7003,7 @@ class ClassLowering:
                     name=self._fresh(".base.type"),
                 ))
                 continue
-            if (b.ident in ("frozenset", "bytearray")
+            if (b.ident == "bytearray"
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # An instance would need the container's own storage, which
                 # no native class layout provides; dropping the base like a
@@ -8825,7 +8855,8 @@ class ClassLowering:
             return info.class_attrs[name]
         dict_member = name in self._DICT_SUBCLASS_RUNTIME_METHODS
         container_member = (name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["list"]
-                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["set"])
+                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["set"]
+                            or name in _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["frozenset"])
         for b in info.bases_ast:
             if _is_ast_node(b, Name):
                 base_info = self.classes.get(b.ident)
@@ -9363,20 +9394,20 @@ class ClassLowering:
         return "dict" in self._class_ancestor_names(info)
 
     def _class_builtin_container_base(self, info) -> Optional[str]:
-        """``"list"`` or ``"set"`` when ``info`` (transitively) derives from
-        that builtin, else None. A local class of the same name is an ordinary
+        """``"list"``, ``"set"`` or ``"frozenset"`` when ``info`` (transitively)
+        derives from that builtin, else None. A local class of the same name is an ordinary
         base, not the builtin."""
         for name in self._class_ancestor_names(info):
-            if name in ("list", "set") and name not in self.classes:
+            if name in ("list", "set", "frozenset") and name not in self.classes:
                 return name
         return None
 
     def class_holds_builtin_value(self, info) -> bool:
         """Whether ``info`` (transitively) derives from int, float, str,
-        tuple or bytes. The builtin's ``__new__`` gives such an instance its
+        tuple, bytes or frozenset. The builtin's ``__new__`` gives such an instance its
         value, also when the call has no arguments."""
         for name in self._class_ancestor_names(info):
-            if name in ("int", "float", "str", "tuple", "bytes") and name not in self.classes:
+            if name in ("int", "float", "str", "tuple", "bytes", "frozenset") and name not in self.classes:
                 return True
         return False
 
@@ -10091,19 +10122,6 @@ def _is_valueclass_decorator_name(name: Optional[str]) -> bool:
     return _classgen_name_eq(name, "valueclass") or _classgen_name_eq(
         name, "pcc.valueclass"
     )
-
-
-def _slot_names_from_expr(expr: Expr) -> Optional[list[str]]:
-    if _is_ast_node(expr, StrLit):
-        return [expr.value]
-    if _is_ast_node(expr, (TupleExpr, ListExpr)):
-        out: list[str] = []
-        for elem in expr.elems:
-            if not _is_ast_node(elem, StrLit):
-                return None
-            out.append(elem.value)
-        return out
-    return None
 
 
 def _class_body_may_bind_descriptor(body) -> bool:

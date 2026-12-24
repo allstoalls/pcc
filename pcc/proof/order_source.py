@@ -38,6 +38,8 @@ def takes() -> List[Order]:
         Cons(Acquire(),  # freestanding_windows_process.py: lock
         Cons(AcqRel(),  # freestanding_windows_signal.py: ensure_handler
         Cons(AcqRel(),  # freestanding_windows_socket.py: ensure
+        Cons(Acquire(),  # py_capi_thread_runtime.py: PyThread_acquire_lock
+        Cons(Acquire(),  # py_capi_thread_runtime.py: PyThread_acquire_lock_timed
         Cons(Acquire(),  # py_capi_type_runtime.py: PyMutex_Lock
         Cons(AcqRel(),  # py_dlpack_runtime.py: _managed_deleter
         Cons(AcqRel(),  # py_gen.py: py_gen_take_completed
@@ -51,7 +53,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _start_fresh_on_carrier
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_cancel
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_carrier_pool_stop
-        Nil())))))))))))))))))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))))))))))))))))))
     )
 
 
@@ -78,11 +80,12 @@ def gives() -> List[Order]:
         Cons(Release(),  # freestanding_windows.py: _atexit_release
         Cons(Release(),  # freestanding_windows.py: fd_unlock
         Cons(Release(),  # freestanding_windows_process.py: unlock
+        Cons(Release(),  # py_capi_thread_runtime.py: PyThread_release_lock
         Cons(Release(),  # py_capi_type_runtime.py: PyMutex_Unlock
         Cons(Release(),  # py_runtime_log.py: _write_lock_release
         Cons(Release(),  # py_str_accessors.py: _intern_unlock
         Cons(Release(),  # py_virtual_thread_runtime.py: _raw_queue_unlock
-        Nil()))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))
     )
 
 

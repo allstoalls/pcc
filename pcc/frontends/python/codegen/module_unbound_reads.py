@@ -269,8 +269,28 @@ def _runs_code(stmt) -> bool:
     return True
 
 
-def possibly_unbound_globals(body) -> set:
-    """Names of the module that some code may read while they are unbound."""
+def _collect_classes(value, classes) -> None:
+    """Names that a class statement of the module, or of a block in it, binds."""
+    if isinstance(value, tuple):
+        for item in value:
+            _collect_classes(item, classes)
+        return
+    if isinstance(value, ClassDef):
+        classes.add(value.name)
+        return
+    if isinstance(value, FuncDef):
+        return
+    for attribute in ("body", "else_body", "finally_body", "handlers"):
+        child = getattr(value, attribute, None)
+        if isinstance(child, tuple):
+            _collect_classes(child, classes)
+
+
+def possibly_unbound_globals(body) -> tuple:
+    """The variables and the classes of the module that some code may read
+    while they are unbound, two sets of names."""
+    classes: set = set()
+    _collect_classes(body, classes)
     bound: set = set()
     _collect_bound(body, bound)
     unbound: set = set()
@@ -293,4 +313,4 @@ def possibly_unbound_globals(body) -> set:
             break  # what follows never runs
         state = after
     unbound |= later - state
-    return unbound & bound
+    return unbound & bound, unbound & classes

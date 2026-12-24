@@ -480,11 +480,11 @@
     },
     {
       "id": "python.classes.builtin-container-bases",
-      "title": "Classes deriving from frozenset and bytearray",
+      "title": "Classes deriving from bytearray",
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A class whose base is the builtin frozenset or bytearray. Native class layouts carry no storage of those types, so lowering rejects the class definition explicitly instead of dropping the base. list and set bases are python.classes.list-set-bases, bytes bases python.classes.bytes-subclasses; dict subclasses keep item storage and str and tuple subclasses keep payload views. A user class named like one of them is an ordinary base. No runtime support is claimed.",
+      "scope": "A class whose base is the builtin bytearray. Native class layouts carry no storage of that type, so lowering rejects the class definition explicitly instead of dropping the base. list, set and frozenset bases are python.classes.list-set-bases, bytes bases python.classes.bytes-subclasses; dict subclasses keep item storage and str and tuple subclasses keep payload views. A user class named bytearray is an ordinary base. No runtime support is claimed.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_builtin_container_bases.py::test_builtin_container_base_is_rejected_explicitly",
@@ -497,11 +497,11 @@
     },
     {
       "id": "python.classes.list-set-bases",
-      "title": "Classes deriving from list and set",
+      "title": "Classes deriving from list, set and frozenset",
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A class whose base is the builtin list or set, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable, and inherited operations return plain list and set objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
+      "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:5cf0a4d827cfc142479d85c0839eaddf1e6e851f2a4e509a7f26e6d92a92165f",
@@ -527,7 +527,8 @@
       "acceptance": [],
       "tests": [
         "tests/python/test_native_list_set_subclasses.py::test_container_subclasses_lower_natively_and_mark_their_classes",
-        "tests/python/test_native_list_set_subclasses.py::test_list_and_set_subclass_program_matches_cpython"
+        "tests/python/test_native_list_set_subclasses.py::test_list_and_set_subclass_program_matches_cpython",
+        "tests/python/test_native_class_scope.py::test_program_matches_cpython"
       ],
       "diagnostics": [],
       "evidence": []

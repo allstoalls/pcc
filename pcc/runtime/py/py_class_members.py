@@ -207,6 +207,10 @@ py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
 py_obj_xor = extern("py_obj_xor", (c_ptr, c_ptr), c_ptr)
 py_obj_inplace_op = extern("py_obj_inplace_op", (c_ptr, c_ptr, c_int64), c_ptr)
 py_set_new = extern("py_set_new", (), c_ptr)
+py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
+py_frozenset_hash = extern("py_frozenset_hash", (c_ptr,), c_int64)
+py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+_class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
 py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
 
 # list.sort through a method object (defined below), called with raw slots.
@@ -271,6 +275,8 @@ _super_new_prepare = extern("pcc_class_super_new_prepare", (c_ptr,), c_void)
 
 # As in the other py_class modules (tests/python/test_py_class_modules.py).
 _SLOT_FIELDS_CLASS_FLAG = 134217728
+# frozenset's py_builtin_type_class_tag: a set object, it has no tag of its own.
+_FROZENSET_CLASS_TAG = -6
 _SPECIAL_SETATTR = 13
 _SPECIAL_DELATTR = 14
 _DIR_SOURCE = 1
@@ -2140,6 +2146,8 @@ def _builtin_namespace_names(index: int):
         return cstr(' __init__ ')
     if index == 4:
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
+    if index == 12:
+        return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
     return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy ')
 
 
@@ -2167,6 +2175,8 @@ def _builtin_namespace_slot(index: int):
         return global_addr("pcc_stopiteration_namespace")
     if index == 11:
         return global_addr("pcc_systemexit_namespace")
+    if index == 12:
+        return global_addr("pcc_frozenset_namespace")
     return global_addr("pcc_dict_namespace")
 
 
@@ -2250,13 +2260,15 @@ def py_class_exception_override(cls, name) -> int:
 
 @c_abi_export("pcc_class_container_namespace_index")
 def _container_namespace_index(m) -> int:
-    """3 for the builtin list type object, 4 for set, else -1."""
+    """3 for the builtin list type object, 4 for set, 12 for frozenset, else -1."""
     if ptr_is_null(m) != 0:
         return -1
     if ptr_eq(m, global_load_ptr("pcc_type_cls_list")) != 0:
         return 3
     if ptr_eq(m, global_load_ptr("pcc_type_cls_set")) != 0:
         return 4
+    if ptr_eq(m, global_load_ptr("pcc_type_cls_frozenset")) != 0:
+        return 12
     return -1
 
 
@@ -3108,7 +3120,7 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("with_traceback"), py_func_new_bound(_exception_with_traceback_entry, captures, cstr("with_traceback"), null()), 0)
         elif index == 1:
             status = status | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_keyerror_str_entry, captures, cstr("__str__"), null()), 0)
-        elif index == 3 or index == 4:
+        elif index == 3 or index == 4 or index == 12:
             status = status | _container_namespace_fill(namespace, index, captures)
         elif _exception_namespace_tag(index) >= 0:
             status = status | _exception_namespace_fill(namespace, index, captures)
@@ -3248,29 +3260,35 @@ def py_dict_namespace_member(name):
     return _builtin_namespace_get(2, name)
 
 
-# ---- list and set subclasses ---------------------------------------------
-# A class deriving from the builtin list or set keeps that type object in its
+# ---- list, set and frozenset subclasses ------------------------------------
+# A class deriving from the builtin list, set or frozenset keeps that type object in its
 # MRO (PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS). _class_lookup_in_mro answers
 # its entry from the native namespaces built here, so user definitions earlier
 # in the MRO win, and super(), the class call's __init__, attribute access and
 # every special-method protocol find list's and set's own members. An instance
 # keeps its container in the appended payload slot, as a dict subclass keeps
-# its items. A member acts on an exact list or set receiver as well; anything
+# its items; frozenset.__new__ stores its frozen set there. A member acts on an
+# exact list, set or frozenset receiver as well; anything
 # else gets CPython's descriptor TypeError.
 def _container_type_name(tag: int):
     if tag == PY_TYPE_LIST:
         return cstr("list")
+    if tag == _FROZENSET_CLASS_TAG:
+        return cstr("frozenset")
     return cstr("set")
 
 
 @c_abi_export("pcc_class_has_container_base")
 def _class_has_container_base(cls, tag: int) -> int:
-    """Whether ``cls``'s MRO holds the builtin list (``tag`` LIST) or set."""
+    """Whether ``cls``'s MRO holds the builtin list (``tag`` LIST), set or
+    frozenset (_FROZENSET_CLASS_TAG)."""
     if ptr_is_null(cls) != 0:
         return 0
     if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) == 0:
         return 0
     wanted: int = 3 if tag == PY_TYPE_LIST else 4
+    if tag == _FROZENSET_CLASS_TAG:
+        wanted = 12
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     found: int = 0
@@ -3283,8 +3301,8 @@ def _class_has_container_base(cls, tag: int) -> int:
 
 
 def _container_storage(inst, tag: int, create: int):
-    """The list or set (borrowed) a container subclass instance holds, made
-    empty on first use when ``create``; NULL otherwise."""
+    """The list, set or frozenset (borrowed) a container subclass instance
+    holds, made empty on first use when ``create``; NULL otherwise."""
     cls = _object_receiver_class(inst)
     if ptr_is_null(cls) != 0:
         return null()
@@ -3296,6 +3314,8 @@ def _container_storage(inst, tag: int, create: int):
         return storage
     if tag == PY_TYPE_LIST:
         fresh = py_list_new(0)
+    elif tag == _FROZENSET_CLASS_TAG:
+        fresh = py_frozenset_new()
     else:
         fresh = py_set_new()
     if ptr_is_null(fresh) != 0:
@@ -3334,15 +3354,22 @@ def _builtin_member_kept(cls, namespace_index: int, name) -> int:
 @c_abi_export("py_container_subclass_storage")
 def py_container_subclass_storage(value, tag: int):
     """The list or set (borrowed) behind an instance of a subclass of the
-    builtin with ``tag``, created on first use; NULL for anything else."""
-    if _ptr_is_instance(value) and _class_has_container_base(_object_receiver_class(value), tag) != 0:
+    builtin with ``tag``, created on first use; NULL for anything else. The
+    set of a frozenset subclass is a frozenset."""
+    if not _ptr_is_instance(value):
+        return null()
+    if _class_has_container_base(_object_receiver_class(value), tag) != 0:
         return _container_storage(value, tag, 1)
+    if tag == PY_TYPE_SET and _class_has_container_base(_object_receiver_class(value), _FROZENSET_CLASS_TAG) != 0:
+        return _container_storage(value, _FROZENSET_CLASS_TAG, 1)
     return null()
 
 
 def _container_like(value, tag: int):
     """``value`` itself when it is an exact list/set (``tag``), the storage of
     a subclass instance, else NULL without an exception."""
+    if tag == _FROZENSET_CLASS_TAG and _member_tag(value) == PY_TYPE_SET and py_set_is_frozen(value) != 0:
+        return value
     if _member_tag(value) == tag:
         return value
     return py_container_subclass_storage(value, tag)
@@ -3403,6 +3430,8 @@ def _container_member_kind(tag: int, name) -> int:
     """Slot wrapper (0) or method descriptor (1) in the list/set namespace."""
     if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
         return 1
+    if _strs_eq(name, cstr("__hash__")) != 0:
+        return 0
     if tag == PY_TYPE_LIST:
         if _strs_eq(name, cstr("__getitem__")) != 0 or _strs_eq(name, cstr("__reversed__")) != 0:
             return 1
@@ -3434,8 +3463,9 @@ def _container_bool(value: int):
 
 
 def _container_compare(storage, other, tag: int, op: int):
-    """list/set rich comparison: NotImplemented for another kind of operand."""
-    other_storage = _container_like(other, tag)
+    """list/set rich comparison: NotImplemented for another kind of operand.
+    A set and a frozenset compare as sets."""
+    other_storage = _container_like(other, PY_TYPE_LIST if tag == PY_TYPE_LIST else PY_TYPE_SET)
     if ptr_is_null(other_storage) != 0:
         if py_err_occurred() != 0:
             return null()
@@ -3484,12 +3514,17 @@ def _container_set_repr(receiver, storage):
         return null()
     inner = null()
     inner_len: int = 0
+    inner_start: int = 0
     if py_obj_len(storage) != 0:
         inner = py_obj_repr(storage)
         if ptr_is_null(inner) != 0:
             py_decref(shown)
             return null()
         inner_len = load_i64(inner, PYSTROBJECT_BYTE_LEN_OFFSET)
+        if py_set_is_frozen(storage) != 0:
+            # The storage shows as frozenset({...}).
+            inner_start = 10
+            inner_len = inner_len - 11
     shown_len: int = load_i64(shown, PYSTROBJECT_BYTE_LEN_OFFSET)
     total: int = shown_len + inner_len + 2
     buf = malloc(total + 1)
@@ -3500,7 +3535,7 @@ def _container_set_repr(receiver, storage):
         memcpy(buf, py_str_utf8(shown), shown_len)
         store_i8(buf, shown_len, 40)  # (
         if inner_len > 0:
-            memcpy(ptr_add(buf, shown_len + 1), py_str_utf8(inner), inner_len)
+            memcpy(ptr_add(buf, shown_len + 1), ptr_add(py_str_utf8(inner), inner_start), inner_len)
         store_i8(buf, shown_len + 1 + inner_len, 41)  # )
         store_i8(buf, total, 0)
         result = py_str_new(buf, total)
@@ -3601,7 +3636,8 @@ def _container_member_apply(slots, receiver, storage, tag: int, owner, name):
         return _container_delegate(storage, name, slots)
     expected: int = 1
     if (_strs_eq(name, cstr("__len__")) != 0 or _strs_eq(name, cstr("__iter__")) != 0
-            or _strs_eq(name, cstr("__repr__")) != 0 or _strs_eq(name, cstr("__reversed__")) != 0):
+            or _strs_eq(name, cstr("__repr__")) != 0 or _strs_eq(name, cstr("__reversed__")) != 0
+            or _strs_eq(name, cstr("__hash__")) != 0):
         expected = 0
     elif _strs_eq(name, cstr("__setitem__")) != 0:
         expected = 2
@@ -3614,7 +3650,9 @@ def _container_member_apply(slots, receiver, storage, tag: int, owner, name):
             return py_obj_iter(storage)
         if _strs_eq(name, cstr("__reversed__")) != 0:
             return _container_reversed(storage)
-        if tag == PY_TYPE_SET:
+        if _strs_eq(name, cstr("__hash__")) != 0:
+            return py_int_from_i64(py_frozenset_hash(storage))
+        if tag != PY_TYPE_LIST:
             return _container_set_repr(receiver, storage)
         return py_obj_repr(storage)
     first = _object_call_arg(slots, 0)
@@ -3789,8 +3827,43 @@ def _container_member_add(namespace, signature_captures, tag: int, name) -> int:
     return status
 
 
+def _frozenset_namespace_fill(namespace, captures) -> int:
+    tag: int = _FROZENSET_CLASS_TAG
+    status: int = _container_member_add(namespace, captures, tag, cstr("__hash__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__repr__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__lt__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__le__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__eq__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__ne__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__gt__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__ge__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__iter__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__len__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__contains__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__sub__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__rsub__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__and__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__rand__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__xor__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__rxor__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__or__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("__ror__"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("copy"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("difference"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("intersection"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("isdisjoint"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("issubset"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("issuperset"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("symmetric_difference"))
+    status = status | _container_member_add(namespace, captures, tag, cstr("union"))
+    return status
+
+
 def _container_namespace_fill(namespace, index: int, captures) -> int:
-    """list's (``index`` 3) or set's (4) members. Both are unhashable."""
+    """list's (``index`` 3), set's (4) or frozenset's (12) members. A list and
+    a set are unhashable; a frozenset has no member that changes it."""
+    if index == 12:
+        return _frozenset_namespace_fill(namespace, captures)
     none = global_load_ptr("py_None")
     py_incref(none)
     status: int = _object_namespace_add(namespace, cstr("__hash__"), none, 0)
@@ -3874,13 +3947,16 @@ def _container_namespace_fill(namespace, index: int, captures) -> int:
 
 @c_abi_export("py_class_mark_builtin_container_subclass")
 def py_class_mark_builtin_container_subclass(cls) -> None:
-    """``cls`` derives from the builtin list or set, which its MRO holds."""
+    """``cls`` derives from the builtin list, set or frozenset, which its MRO
+    holds."""
     if ptr_is_null(cls) != 0:
         return
     # Special-method lookup reads these namespaces under the graph lock, where
-    # it cannot build them: publish both before any instance exists.
+    # it cannot build them: publish them before any instance exists.
     _builtin_namespace(3)
     _builtin_namespace(4)
+    if _class_mro_holds(cls, global_load_ptr("pcc_type_cls_frozenset")) != 0:
+        _builtin_namespace(12)
     _class_reserve_payload(cls)
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET,
                    PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS, "relaxed")

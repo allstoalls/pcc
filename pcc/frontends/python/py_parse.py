@@ -2111,7 +2111,9 @@ class Parser:
         name = self._expect(TK_NAME)
         parameters = self._parse_type_parameters()
         self._expect(TK_OP, "=")
-        return _TypeAlias(name.text, parameters, self._parse_expr(), keyword.line)
+        alias = _TypeAlias(name.text, parameters, self._parse_expr(), keyword.line)
+        self._expect(TK_NEWLINE)
+        return alias
 
     def _parse_async_stmt(self, decorators: list | None = None):
         kw = self._expect(TK_KEYWORD, "async")

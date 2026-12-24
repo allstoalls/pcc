@@ -31,7 +31,19 @@ from pcc.frontends.python.py_lift import parse_and_lift
     ("from abc import D, B\n@D\nclass C(B): pass\ndef f(): return D, B\n", set()),
 ])
 def test_only_reads_that_can_come_too_early_are_checked(source, expected):
-    assert possibly_unbound_globals(parse_and_lift(source, "m.py", "m").body) == expected
+    assert possibly_unbound_globals(parse_and_lift(source, "m.py", "m").body)[0] == expected
+
+
+@pytest.mark.parametrize("source,expected", [
+    ("class C: pass\ndef f(): return C\nf()\n", set()),
+    ("def f(): return C\nclass C: pass\nf()\n", set()),
+    ("def f(): return C\nf()\nclass C: pass\n", {"C"}),
+    ("if c():\n    class C: pass\nC\n", {"C"}),
+    ("try:\n    class C: raise ValueError\nexcept ValueError: pass\nC\n", {"C"}),
+    ("def f():\n    class C: pass\n    return C\nf()\n", set()),
+])
+def test_only_classes_that_may_not_exist_yet_are_checked(source, expected):
+    assert possibly_unbound_globals(parse_and_lift(source, "m.py", "m").body)[1] == expected
 
 
 PROGRAM = '''\

@@ -311,6 +311,7 @@ py_tuple_class_call = extern("py_tuple_class_call", (c_ptr, c_ptr, c_ptr), c_ptr
 py_class_is_str_subclass = extern("py_class_is_str_subclass", (c_ptr,), c_int64)
 py_class_takes_no_arguments = extern("py_class_takes_no_arguments", (c_ptr,), c_int64)
 py_class_method_for_call = extern("py_class_method_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_frozenset_subclass_new = extern("py_frozenset_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_subclass_new = extern("py_str_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
@@ -5539,7 +5540,7 @@ def _py_unbound_method_entry(captures, args):
         receiver_tag = load_i32(receiver, 8)  # the header type tag
         if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
             receiver_tag = -6  # frozenset's descriptors take only frozensets
-    if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET):
+    if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == -6):
         # A subclass instance: act on the container it holds, past an override.
         held = py_container_subclass_storage(receiver, tag)
         if ptr_is_null(held) == 0:
@@ -8089,6 +8090,10 @@ def _class_call_new(callable_obj, args, kwargs):
     if ptr_is_null(new_method) != 0 and py_class_derives_type(callable_obj) != 0:
         # A metaclass without a __new__ of its own inherits type.__new__.
         return _metaclass_type_new(callable_obj, args, kwargs)
+    if ptr_is_null(new_method) != 0:
+        frozen = py_frozenset_subclass_new(callable_obj, args, kwargs)
+        if ptr_is_null(frozen) == 0 or py_err_occurred() != 0:
+            return frozen
     if ptr_is_null(new_method) != 0 or is_tagged_int(new_method) != 0:
         return _require_call_result(
             py_instance_new(callable_obj),

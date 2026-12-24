@@ -142,6 +142,26 @@ def builtin_type_value_tag(name: str):
     return builtin_tags.get(name)
 
 
+def check_class_bound(host, expr) -> None:
+    """Raise NameError when the module class ``expr`` names is not made yet,
+    or its class statement failed. Only a name that may be read then
+    (module_unbound_reads.py) is checked."""
+    if expr.ident not in getattr(host, "_module_unbound_classes", ()) or expr.ident in host.env:
+        return
+    info = host.class_lowering.classes.get(expr.ident)
+    if info is None or info.owning_module:
+        return
+    current = host.builder.load(info.global_var, name=host._fresh("class.bound"))
+    unbound = host.current_function.append_basic_block(name=host._fresh("class.unbound"))
+    bound = host.current_function.append_basic_block(name=host._fresh("class.bound.ok"))
+    host.builder.cbranch(
+        host.builder.icmp_unsigned("==", current, ir.Constant(current.type, None)), unbound, bound)
+    host.builder.position_at_end(unbound)
+    host._emit_builtin_exception_and_branch(
+        "NameError", "name '" + expr.ident + "' is not defined", expr.span)
+    host.builder.position_at_end(bound)
+
+
 class NameLoweringMixin:
     def _emit_module_attr_get(
         self, module_name: str, attr_name: str, module_name_ptr, attr_name_ptr, name: str = "",
@@ -943,7 +963,8 @@ class NameLoweringMixin:
             return self._take_slot_call_root(class_value)
         check_local_bound(self, expr)
         if live_import_name_slot(self, expr.ident) is not None:
-            return self._emit_owned_module_name_lookup(expr)
+            return self._emit_owned_module_name_lookup(
+                expr, builtin_fallback=builtin_name_uses_module_lookup(self, expr.ident))
         slot = self.env.get(expr.ident)
         if slot is None:
             # Method-body ``__class__`` is a compiler-created cell in
@@ -1111,6 +1132,7 @@ class NameLoweringMixin:
                 and expr.ident in self.class_lowering.classes
             ):
                 info = self.class_lowering.classes[expr.ident]
+                check_class_bound(self, expr)
                 return self.builder.load(
                     info.global_var,
                     name=self._fresh(f"cls.{expr.ident}"),
@@ -1389,6 +1411,8 @@ class NameLoweringMixin:
             # Module-body bindings also live in env. Their slot can remain
             # empty after a zero-iteration loop or be cleared by del; a bare
             # expression read needs the same check as a call operand.
+            if builtin_name_uses_module_lookup(self, expr.ident):
+                return self._emit_owned_module_name_lookup(expr, builtin_fallback=True)
             self._emit_module_global_bound_check(expr.ident, expr)
         if (
             expr.ident in getattr(self, "_gc_rooted_local_names", set())

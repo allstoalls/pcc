@@ -1044,6 +1044,7 @@ class _InferCtx:
     _attribute_interceptors: Optional[set[str]]
     _store_interceptors: Optional[set[str]]
     _assigned_attribute_names: Optional[dict]
+    _class_block_names: Optional[dict]
     module_bound_builtin_names: frozenset
 
     def __init__(
@@ -1202,6 +1203,7 @@ class _InferCtx:
         self._attribute_interceptors = None
         self._store_interceptors = None
         self._assigned_attribute_names = None
+        self._class_block_names = None
 
     # -- helpers -----------------------------------------------------------
 
@@ -2629,6 +2631,11 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             # ``py_cpy_getattr``. See
             # docs/investigations/pcc-py-type-infer-property-return-type.md.
             attr_ty = _lookup_class_attr_type(ctx, obj_ty, expr.name)
+            if (attr_ty is not None and isinstance(obj, Name) and scope.is_class_object(obj.ident)
+                    and _class_blocks_leave_out(ctx, obj_ty, expr.name)):
+                # The field belongs to the instances: the class itself has a
+                # slot's descriptor, what other code stored, or nothing.
+                attr_ty = TYPE_DYN
             if attr_ty is not None:
                 return replace(expr, obj=obj, ty=ctx.resolve_type_refs(attr_ty))
         if isinstance(obj_ty, ComplexType) and expr.name in ("real", "imag"):
@@ -5096,6 +5103,33 @@ def _lookup_class_attr_type(ctx: _InferCtx, cls_ty: ClassType, attr_name: str) -
                 return TYPE_DYN if _field_stores_may_convert(ctx, cls_ty) else fty
         i += 1
     return None
+
+
+def _class_blocks_leave_out(ctx: _InferCtx, cls_ty: ClassType, name: str) -> bool:
+    """Whether no class block of ``cls_ty``'s MRO binds ``name``; False when
+    one of them is not a plain top-level class of this module."""
+    known = ctx._class_block_names
+    if known is None:
+        known = {}
+        for stmt in ctx.module.body:
+            if isinstance(stmt, ClassDef):
+                bound: Optional[set] = set()
+                for item in stmt.body:
+                    if isinstance(item, (FuncDef, ClassDef)):
+                        bound.add(item.name)
+                    elif not _stmt_bound_names(item, bound):
+                        bound = None
+                        break
+                # A second statement of the same name leaves both unknown.
+                known[stmt.name] = None if stmt.name in known else bound
+        ctx._class_block_names = known
+    for cls in _class_mro_list(cls_ty):
+        if _class_type_module(cls) not in ("", ctx.module_name):
+            return False
+        names = known.get(_class_type_name(cls))
+        if names is None or name in names:
+            return False
+    return True
 
 
 def _lookup_class_field(cls_ty: ClassType, field_name: str) -> Optional[Type]:

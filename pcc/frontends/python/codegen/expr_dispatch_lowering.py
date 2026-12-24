@@ -36,6 +36,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen.layer1_support import _as_native_float
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.closure_cell_lowering import emit_closure_cell_expr
+from pcc.frontends.python.codegen.name_lowering import check_class_bound
 from pcc.frontends.python.codegen.str_default_cells import (
     emit_str_default_cell_load,
     str_default_cell_ref,
@@ -466,6 +467,8 @@ class ExprDispatchLoweringMixin:
         if _expr_is_subscript(expr, expr_kind):
             return self._emit_subscript_load(expr)
         if _expr_is_attr(expr, expr_kind):
+            if isinstance(expr.obj, Name):
+                check_class_bound(self, expr.obj)
             return self._emit_attr(expr)
         if _expr_is_binop(expr, expr_kind):
             # Fold ``"a" + "b"`` to one literal.  CPython's peephole does this,
@@ -747,6 +750,9 @@ class ExprDispatchLoweringMixin:
         if _expr_is_bool(expr, expr_kind):
             return self._emit_boolexpr(expr)
         if _expr_is_call(expr, expr_kind):
+            callee = expr.func.obj if isinstance(expr.func, Attr) else expr.func
+            if isinstance(callee, Name) and not expr.builtin_callee:
+                check_class_bound(self, callee)
             cell_value = emit_closure_cell_expr(self, expr)
             if cell_value is not None:
                 return cell_value

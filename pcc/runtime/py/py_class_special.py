@@ -412,7 +412,9 @@ def _special_lookup_locked(cls, name, record, start_index: int = 0):
             if ptr_is_null(container_slot) == 0:
                 store_i64(record, 0, 1)
                 return container_slot
-        elif ptr_is_null(owner) == 0:
+        # The builtin's own attributes hold the __new__ that
+        # _super_new_prepare cached.
+        if ptr_is_null(owner) == 0:
             attrs = pcc_gc_resolve_root_slot_unlocked(ptr_add(owner, PYCLASSOBJECT_ATTRS_OFFSET), 0)
             if ptr_is_null(attrs) == 0:
                 entries = load_ptr(attrs, PYDICTOBJECT_ENTRIES_OFFSET)

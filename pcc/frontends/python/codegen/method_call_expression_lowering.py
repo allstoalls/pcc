@@ -3255,6 +3255,7 @@ class MethodCallExpressionLoweringMixin:
                     pending.append(parent)
                 elif (self._native_builtin_value_for_name(base) in _RUNTIME_NEW_BASES
                         or bindings.get(base) in _RUNTIME_NEW_BASES
+                        or name == "frozenset" and not self._iterator_builtin_is_shadowed(name)
                         or builtin_exc_tag_or_missing(name) >= 0):
                     return True
         return False

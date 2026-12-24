@@ -230,6 +230,11 @@ py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 # Helpers of the other py_class modules.
 _class_require_result = extern("pcc_class_require_result", (c_ptr, c_ptr, c_ptr), c_ptr)
 _object_root = extern("pcc_class_object_root", (), c_ptr)
+py_str_isidentifier = extern("py_str_isidentifier", (c_ptr,), c_int64)
+py_class_number_base = extern("py_class_number_base", (c_ptr,), c_int64)
+py_class_is_bytes_subclass = extern("py_class_is_bytes_subclass", (c_ptr,), c_int64)
+py_class_is_tuple_subclass = extern("py_class_is_tuple_subclass", (c_ptr,), c_int64)
+py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 _ptr_can_have_header = extern("pcc_class_ptr_can_have_header", (c_ptr,), c_bool)
 _ptr_is_class_of_validated_instance = extern("pcc_class_ptr_is_class_of_validated_instance", (c_ptr,), c_bool)
 _ptr_is_class = extern("pcc_class_ptr_is_class", (c_ptr,), c_bool)
@@ -299,6 +304,8 @@ py_class_write_namespace_slots = extern("py_class_write_namespace_slots", (c_ptr
 
 # As in the other py_class modules (tests/python/test_py_class_modules.py).
 _ABSTRACT_CLASS_FLAG = 268435456
+# frozenset's py_builtin_type_class_tag: a set object, it has no tag of its own.
+_FROZENSET_CLASS_TAG = -6
 _STORES_MAY_HOOK = 1
 _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
@@ -339,7 +346,7 @@ def _dealloc_ptr_is_instance(o) -> bool:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float, bytes, dict, list and set
+    """How many of str, tuple, int, float, bytes, dict, list, set and frozenset
     ``cls``'s MRO holds: each keeps its value or its items in the one
     appended payload owner, so two conflict."""
     if not _ptr_is_class(cls):
@@ -351,7 +358,8 @@ def _class_payload_bases(cls) -> int:
     while index < n_mro:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
-                or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET):
+                or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == _FROZENSET_CLASS_TAG):
             count = count + 1
         index = index + 1
     return count
@@ -807,15 +815,8 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     if _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
-    if keep_dict != 0:
-        return cls
-    index = 0
-    while index < n_bases:
-        base = pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))
-        if (load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) == 0:
-            return cls
-        index = index + 1
-    py_class_mark_slots_only(cls)
+    if keep_dict == 0:
+        py_class_mark_slots_only(cls)
     return cls
 
 
@@ -973,6 +974,39 @@ def _refuse_final_base(base) -> int:
     return -1
 
 
+def _refuse_repeated_base(bases, index: int) -> int:
+    """-1 with CPython's TypeError when base ``index`` also comes earlier."""
+    base = pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))
+    earlier: int = 0
+    while earlier < index:
+        if ptr_eq(pcc_gc_load_ptr(null(), ptr_add(bases, earlier * C_POINTER_SIZE)), base) != 0:
+            message = stack_alloc(200)
+            length: int = _type_new_message_append(message, 0, cstr("duplicate base class "))
+            length = _type_new_message_append(message, length, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+            store_i8(message, length, 0)
+            py_raise_owned(py_exc_new(3, message))
+            return -1
+        earlier = earlier + 1
+    return 0
+
+
+def _raise_mro_conflict(roots, n_bases: int) -> None:
+    """CPython's TypeError for bases that C3 cannot order."""
+    message = stack_alloc(200)
+    length: int = _type_new_message_append(
+        message, 0, cstr("Cannot create a consistent method resolution order (MRO) for bases "))
+    owners = pcc_gc_load_ptr(null(), ptr_add(roots, 8))
+    index: int = 0
+    while index < n_bases:
+        if index > 0:
+            length = _type_new_message_append(message, length, cstr(", "))
+        base = pcc_gc_load_ptr(owners, ptr_add(owners, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
+        length = _type_new_message_append(message, length, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+        index = index + 1
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))
+
+
 @c_abi_export("pcc_class_mro_holds")
 def _class_mro_holds(cls, base) -> int:
     """1 when ``base`` is on the MRO of ``cls``, a class or NULL."""
@@ -1010,6 +1044,9 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
             py_raise_owned(py_exc_new(3, cstr("struct sequence type is not an acceptable base type")))
             return _class_construct_finish(roots, borrowed, 0)
         if _refuse_final_base(pcc_gc_load_ptr(null(), ptr_add(bases, base_index * C_POINTER_SIZE))) != 0:
+            _class_construct_input_leave(handles, n_bases)
+            return _class_construct_finish(roots, borrowed, 0)
+        if _refuse_repeated_base(bases, base_index) != 0:
             _class_construct_input_leave(handles, n_bases)
             return _class_construct_finish(roots, borrowed, 0)
         base_index = base_index + 1
@@ -1181,6 +1218,7 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
                     pick = pick + 1
                 if found == 0:
                     free(seqs)
+                    _raise_mro_conflict(roots, n_bases)
                     return _class_construct_finish(roots, borrowed, 0)
                 _class_construct_tuple_set(roots, 24, borrowed, 0, tail_len)
                 tail_len = tail_len + 1
@@ -1305,7 +1343,7 @@ def _class_mark_builtin_roles(cls) -> None:
         tag: int = py_builtin_type_class_tag(base)
         if tag == PY_TYPE_DICT or (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
             py_class_mark_dict_subclass(cls)
-        if (tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+        if (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG
                 or (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0):
             py_class_mark_builtin_container_subclass(cls)
         index = index + 1
@@ -1345,7 +1383,8 @@ def _class_new_default_module(slots: c_ptr, tokens: c_ptr) -> int:
 
 
 def _class_declared_slots(slots: c_ptr, tokens: c_ptr) -> int:
-    """Leave the namespace's ``__slots__``, or NULL, in the module slot."""
+    """Leave the namespace's ``__slots__``, or NULL, in the module slot, and
+    with ``__slots__`` the namespace's items in the attrs slot."""
     if py_dict_storage_slots(ptr_add(slots, _CLASS_OBJECTS_NAMESPACE * C_POINTER_SIZE),
                              ptr_add(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE)) != 0:
         return -1
@@ -1361,7 +1400,8 @@ def _class_declared_slots(slots: c_ptr, tokens: c_ptr) -> int:
         return -1
     _special_drop(slots, tokens, _CLASS_OBJECTS_KEY)
     status: int = _class_check_declared_qualname(load_ptr(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE))
-    _special_drop(slots, tokens, _CLASS_OBJECTS_ATTRS)
+    if status != 0 or ptr_is_null(load_ptr(slots, _CLASS_OBJECTS_MODULE * C_POINTER_SIZE)) != 0:
+        _special_drop(slots, tokens, _CLASS_OBJECTS_ATTRS)
     return status
 
 
@@ -1410,6 +1450,7 @@ def _class_check_declared_qualname(namespace) -> int:
     return -1
 
 
+@c_abi_export("pcc_class_slot_field")
 def _class_slot_field(class_name, slot):
     """A malloc'd copy of a ``__slots__`` name, private names mangled with
     the class's name. The class keeps it: classes are immortal."""
@@ -1434,7 +1475,40 @@ def _class_slot_field(class_name, slot):
     return field
 
 
-def _class_new_with_slots(name, bases, n_bases: int, declared):
+def _refuse_slot(namespace, slot, bases, n_bases: int) -> int:
+    """-1 with CPython's exception when a class with this ``namespace`` and
+    ``bases`` cannot have the ``__slots__`` name ``slot``."""
+    index: int = 0
+    while index < n_bases:
+        base = pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))
+        # The value of an int, bytes or tuple has no fixed size.
+        if (py_class_number_base(base) == PY_TYPE_INT or py_class_is_bytes_subclass(base) != 0
+                or py_class_is_tuple_subclass(base) != 0):
+            parts = stack_alloc(3 * C_POINTER_SIZE)
+            store_ptr(parts, 0, cstr("arbitrary __slots__ not supported for subtype of '"))
+            store_ptr(parts, C_POINTER_SIZE, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+            store_ptr(parts, 2 * C_POINTER_SIZE, cstr("'"))
+            _super_raise_message(3, parts, 3)
+            return -1
+        index = index + 1
+    bound = py_dict_get(namespace, slot)
+    if ptr_is_null(bound) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    py_decref(bound)
+    if (_strs_eq(py_str_utf8(slot), cstr("__qualname__")) != 0
+            or _strs_eq(py_str_utf8(slot), cstr("__classcell__")) != 0):
+        return 0
+    shown = py_obj_repr(slot)
+    if ptr_is_null(shown) == 0:
+        conflict = stack_alloc(2 * C_POINTER_SIZE)
+        store_ptr(conflict, 0, py_str_utf8(shown))
+        store_ptr(conflict, C_POINTER_SIZE, cstr(" in __slots__ conflicts with class variable"))
+        _super_raise_message(2, conflict, 2)
+        py_decref(shown)
+    return -1
+
+
+def _class_new_with_slots(name, bases, n_bases: int, declared, namespace):
     """py_class_new_runtime_slots_layout for ``declared``, the value a class
     namespace has for ``__slots__``: a name or an iterable of names. NULL
     with an exception set when it is neither."""
@@ -1466,8 +1540,16 @@ def _class_new_with_slots(name, bases, n_bases: int, declared):
             failed = 1
         else:
             text = py_str_utf8(item)
-            if _strs_eq(text, cstr("__dict__")) != 0:
+            if py_str_isidentifier(item) == 0:
+                py_raise_owned(py_exc_new(3, cstr("__slots__ must be identifiers")))
+                failed = 1
+            elif _strs_eq(text, cstr("__dict__")) != 0:
+                failed = keep_dict
+                if keep_dict != 0:
+                    py_raise_owned(py_exc_new(3, cstr("__dict__ slot disallowed: we already got one")))
                 keep_dict = 1
+            elif _refuse_slot(namespace, item, bases, n_bases) != 0:
+                failed = 1
             elif _strs_eq(text, cstr("__weakref__")) == 0:
                 field = _class_slot_field(name, text)
                 failed = ptr_is_null(field)
@@ -1563,7 +1645,9 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
                   py_class_new_runtime_layout(own_name, base_items, n_bases))
     else:
         store_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE,
-                  _class_new_with_slots(own_name, base_items, n_bases, declared))
+                  _class_new_with_slots(own_name, base_items, n_bases, declared,
+                                        load_ptr(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE)))
+        _special_drop(slots, tokens, _CLASS_OBJECTS_ATTRS)
         _special_drop(slots, tokens, _CLASS_OBJECTS_MODULE)
     if _special_adopt(slots, tokens, _CLASS_OBJECTS_RESULT) != 0:
         return -1
@@ -1735,13 +1819,31 @@ def _class_new_from_objects(metatype, name_obj, bases_obj, namespace, keywords):
     return pcc_gc_take_slot(output)
 
 
+def _instances_have_dict(base) -> int:
+    """Whether the instances of ``base``, a class, have a ``__dict__``."""
+    if (load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+        return 0
+    if ptr_eq(base, _object_root()) != 0 or ptr_to_int(base) == atomic_load_i64(
+            global_addr("pcc_abc_class_bits"), 0, "acquire"):
+        return 0
+    tag: int = py_builtin_type_class_tag(base)
+    return 0 if tag >= PY_TYPE_NONE or tag == _FROZENSET_CLASS_TAG else 1
+
+
 @c_abi_export("py_class_mark_slots_only")
 def py_class_mark_slots_only(cls) -> None:
     # A tracked class's header flags are shared with the collectors, so the
     # marker is set atomically, on its own class-specific bit. A metaclass
-    # can answer a class statement with another object.
+    # can answer a class statement with another object. A base whose instances
+    # have a __dict__ gives this class's instances one as well.
     if not _ptr_is_class(cls):
         return
+    bases = load_ptr(cls, PYCLASSOBJECT_BASES_OFFSET)
+    index: int = 0
+    while index < load_i32(cls, PYCLASSOBJECT_N_BASES_OFFSET):
+        if _instances_have_dict(pcc_gc_load_ptr(cls, ptr_add(bases, index * C_POINTER_SIZE))) != 0:
+            return
+        index = index + 1
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_CLASS_SLOTS_ONLY, "relaxed")
 
 

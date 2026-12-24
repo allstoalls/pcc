@@ -72,6 +72,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
     snapshot_local_bindings,
 )
 from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
+from pcc.frontends.python.codegen.namespace_class_lowering import active_namespace_root
 from pcc.frontends.python.assignment_expressions import written_name
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
@@ -121,8 +122,10 @@ def _source_call_with_caller_namespaces(host, expr):
     """
     if (not expr.args or len(expr.args) > 3
             or host._has_unpacked_operands(expr.args, expr.kwargs)
-            or host._runtime_port_module or host._freestanding_module
-            or getattr(host, "_class_namespace_context", None) is not None):
+            or host._runtime_port_module or host._freestanding_module):
+        return expr
+    in_class_block = active_namespace_root(host) is not None
+    if not in_class_block and getattr(host, "_class_namespace_context", None) is not None:
         return expr
     for argument in expr.args[1:]:
         if not isinstance(argument, NoneLit):
@@ -144,12 +147,13 @@ def _source_call_with_caller_namespaces(host, expr):
             have_closure = True
         else:
             return expr
-    if host.current_func_def is not None and snapshot_local_bindings(host) is None:
+    if (host.current_func_def is not None and not in_class_block
+            and snapshot_local_bindings(host) is None):
         return expr
     dynamic = DynType(name="dyn")
     operands = [expr.args[0]]
     for name in ("globals", "locals"):
-        if name == "locals" and host.current_func_def is None:
+        if name == "locals" and host.current_func_def is None and not in_class_block:
             break
         symbol = Name(span=expr.span, ty=dynamic, ident=name)
         operands.append(Call(span=expr.span, ty=dynamic, func=symbol, args=(), builtin_callee=True))
@@ -623,6 +627,25 @@ class CallExpressionLoweringMixin:
             phi.add_incoming(value, block)
         self._note_owned_dynamic_call_value(phi)
         return phi
+
+    def _emit_class_block_namespace(self, expr, name):
+        """``locals()`` and ``vars()`` of a class block: the namespace itself.
+        ``dir()`` is its sorted names."""
+        if name == "dir":
+            dynamic = DynType(name="dyn")
+            namespace = Call(span=expr.span, ty=dynamic, func=Name(expr.span, dynamic, "locals"),
+                             args=(), builtin_callee=True)
+            return self._emit_expr(Call(
+                span=expr.span, ty=expr.ty, func=Name(expr.span, dynamic, "sorted"),
+                args=(namespace,), builtin_callee=True,
+            ))
+        sink = self._slot_call_result_sink(expr)
+        output = sink if sink is not None else self._new_slot_call_root("class.locals")
+        self._slot_call_copy_source(output, active_namespace_root(self), False, expr.span)
+        if sink is not None:
+            self._slot_call_note_published(output)
+            return self.builder.load(output, name=self._fresh("class.locals.current"))
+        return self._take_slot_call_root(output)
 
     def _emit_locals_snapshot(self, expr, bindings):
         """Build a fresh dictionary of the currently bound locals (PEP 667)."""
@@ -1791,6 +1814,10 @@ class CallExpressionLoweringMixin:
             if len(expr.args) == 1:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum", 2)
+        if (name in ("locals", "vars", "dir") and not expr.args and not expr.kwargs
+                and active_namespace_root(self) is not None
+                and (expr.builtin_callee or not self._iterator_builtin_is_shadowed(name))):
+            return self._emit_class_block_namespace(expr, name)
         if (name == "locals" and not expr.args and not expr.kwargs
                 and not module_locals_are_globals(self)):
             if not expr.builtin_callee and self._iterator_builtin_is_shadowed(name):
@@ -2154,6 +2181,8 @@ class CallExpressionLoweringMixin:
                 )
             return self._emit_owned_hasattr_call(expr)
         if name == "dir" and not self._iterator_builtin_is_shadowed(name):
+            if not expr.args and not expr.kwargs and active_namespace_root(self) is not None:
+                return self._emit_class_block_namespace(expr, name)
             if not expr.args and not expr.kwargs:
                 raise L1CodegenError(
                     "native dir() requires a frame-local namespace provider"

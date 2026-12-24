@@ -985,6 +985,7 @@ class UnaryCallLoweringMixin:
             if (
                 builtin_name in (
                     "object", "str", "int", "float", "tuple", "bytes", "bytearray", "dict", "list", "set",
+                    "frozenset",
                 )
                 or builtin_exc_tag_or_missing(builtin_name) >= 0
             ):

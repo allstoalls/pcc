@@ -166,6 +166,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_virtual_literal_dict_expr_bindings",
     "_module_bound_builtin_names",
     "_module_del_target_names",
+    "_module_unbound_classes",
     "_module_globals",
     "_module_global_init_flags",
     "_module_source_path",

@@ -180,7 +180,8 @@ def emit_builtin_runtime_isinstance_impl(
         )
         matched = host.builder.or_(matched, is_bool, name=host._fresh("builtin.isinstance.int"))
     if class_ident in _SUBCLASSABLE_BUILTINS:
-        matched = _emit_user_subclass_isinstance(host, obj_val, actual, tag, matched)
+        class_tag = _FROZENSET_CLASS_TAG if class_ident == "frozenset" else tag
+        matched = _emit_user_subclass_isinstance(host, obj_val, actual, class_tag, matched)
     # The runtime predicates borrow. An enclosing tuple check supplies its
     # own operand and retires it after all members have inspected it.
     if evaluated_operand:
@@ -190,7 +191,9 @@ def emit_builtin_runtime_isinstance_impl(
 
 # Builtin types a Python class may subclass whose own instances answer by tag
 # (str and tuple use their subclass-aware runtime predicates instead).
-_SUBCLASSABLE_BUILTINS = ("int", "float", "list", "dict", "set", "bytes", "bytearray", "complex")
+_SUBCLASSABLE_BUILTINS = ("int", "float", "list", "dict", "set", "frozenset", "bytes", "bytearray", "complex")
+# frozenset shares set's instance tag; its class has a tag of its own.
+_FROZENSET_CLASS_TAG = -6
 
 
 def _emit_user_subclass_isinstance(host, obj_val, actual, tag: int, matched):

@@ -229,8 +229,8 @@ runtime is threaded and counts references atomically.
 
 The [feature inventory](specs/features/python.json) records the behavior that
 has been checked and the known gaps. The gaps include annotation scopes, lazy
-type aliases and classes that derive from `frozenset` or `bytearray`. CPython's
-own `Lib/test` suite has no native pcc results yet. The
+type aliases and classes that derive from `bytearray`. CPython's own `Lib/test`
+suite has no native pcc results yet. The
 [semantics evidence](docs/python-scorecard.md) and
 [issue 164](https://github.com/allstoalls/pcc/issues/164) track the rest.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_helper_means_builtin
 from pcc.frontends.python.py_ast import Attr, DynType, Name
 
 _I8 = ir.IntType(8)
@@ -26,6 +27,8 @@ def live_import_global_slot(host, name):
 
 
 def live_import_name_slot(host, name):
+    if builtin_helper_means_builtin(host, name):
+        return None
     slot = live_import_global_slot(host, name)
     local = host.env.get(name)
     if local is not None and local[0] is not slot:

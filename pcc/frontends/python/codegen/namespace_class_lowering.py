@@ -4,7 +4,9 @@ A class statement runs its body in a namespace and then calls the metaclass
 with it (Language Reference 3.3.3). class_gen makes most classes the other
 way round: it creates the class first and stores what the body binds straight
 into it, which nothing can observe while the metaclass is ``type``, ABCMeta
-or a class with no more than an ``__init__``. A metaclass with a ``__new__``
+or a class with no more than an ``__init__``. A body that asks for its own
+namespace (``locals()``, ``__qualname__``) observes it, and type.__new__ reads
+``__slots__`` there when no literal says what it holds. A metaclass with a ``__new__``
 or ``__prepare__`` of its own does observe it, and so does one that only the
 running program knows. ``*bases`` in the header stands for any number of
 classes, so such a statement takes the same steps. This module emits those
@@ -31,6 +33,7 @@ from pcc.frontends.python.class_body_statements import (
     run_call_parts,
     run_function_declared_names,
 )
+from pcc.frontends.python.codegen.class_body_scope import class_nested_scope_env
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
 from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
@@ -47,6 +50,7 @@ from pcc.frontends.python.py_ast import (
     FuncDef,
     IntLit,
     IntType,
+    ListExpr,
     Name,
     NoneLit,
     NoneType,
@@ -100,12 +104,114 @@ def _metaclass_has_hook(lowering, metaclass_name, hooks) -> bool:
     return False
 
 
+# Builtins that answer from the namespace of the block that calls them, and the
+# names a class block's namespace starts with.
+NAMESPACE_CALLS = ("locals", "vars", "dir", "exec", "eval")
+_NAMESPACE_START = ("__qualname__", "__module__")
+
+
+def slot_names_from_expr(expr):
+    """The names a literal ``__slots__`` value lists, or None."""
+    if isinstance(expr, StrLit):
+        return [expr.value]
+    if isinstance(expr, (TupleExpr, ListExpr)):
+        out = []
+        for elem in expr.elems:
+            if not isinstance(elem, StrLit):
+                return None
+            out.append(elem.value)
+        return out
+    return None
+
+
+def _slots_need_namespace(cd, value) -> bool:
+    """Whether only type.__new__ can say what ``__slots__ = value`` does: the
+    value is no literal, keeps a ``__dict__``, or is one that it refuses."""
+    names = slot_names_from_expr(value)
+    if names is None:
+        return True
+    bound = bound_namespace_names(cd.body)
+    for name in names:
+        if name == "__dict__" or not name.isidentifier() or name in bound:
+            return True
+    if names:
+        for base in cd.bases:
+            if isinstance(base, Name) and base.ident in ("int", "bool", "bytes", "tuple"):
+                return True
+    return False
+
+
+def body_observes_namespace(cd) -> bool:
+    """Whether the class body asks for its namespace, or its ``__slots__``
+    has to be read there."""
+    for statement in cd.body:
+        run = run_call_parts(statement)
+        if run is not None and "__slots__" in run[1]:
+            return True
+        reads = (statement,)
+        if isinstance(statement, FuncDef):
+            if is_run_function(statement):
+                reads = statement.body
+            else:
+                # The body is another scope; only these run in the class.
+                reads = (statement.decorators, tuple(arg.default for arg in statement.args))
+        elif isinstance(statement, ClassDef):
+            reads = (statement.bases, statement.keywords, statement.decorators)
+        elif isinstance(statement, Assign) and statement.has_value:
+            for target in statement.targets:
+                if (isinstance(target, Name) and target.ident == "__slots__"
+                        and _slots_need_namespace(cd, statement.value)):
+                    return True
+        for name in class_scope_reads(reads):
+            if name in NAMESPACE_CALLS or name in _NAMESPACE_START:
+                return True
+    return False
+
+
+def active_namespace_root(host):
+    """The mapping the class block being emitted runs in, or None."""
+    context = getattr(host, "_class_namespace_context", None)
+    if context is None or len(context) <= 4 or not context[4] or context[0] is not host.current_function:
+        return None
+    return context[1]
+
+
+def namespace_reader_names(host) -> frozenset:
+    """The names whose meaning is the class block's while one is emitted."""
+    if active_namespace_root(host) is None:
+        return frozenset()
+    return frozenset(NAMESPACE_CALLS + _NAMESPACE_START)
+
+
+def metaclass_is_ordinary(lowering, cd, metaclass_name, runtime_bases) -> bool:
+    """Whether the metaclass is known to be ``type`` or ABCMeta, which prepare
+    an empty dict."""
+    if metaclass_name is not None or runtime_bases:
+        return False
+    for key, _value in cd.keywords:
+        if key == "**":
+            return False
+    for base in cd.bases:
+        if is_unpacked_base(base):
+            return False
+    value = lowering._class_metaclass_expr(cd)
+    return value is None or lowering._abc_marker(value) or _names_ordinary_metaclass(lowering, value)
+
+
+def _names_ordinary_metaclass(lowering, value) -> bool:
+    return (isinstance(value, Name) and value.ident in _ORDINARY_METACLASSES
+            and value.ident not in lowering.classes
+            and value.ident not in lowering.module_value_names())
+
+
 def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
     """Whether the class statement ``cd`` must run as this module does.
 
     ``metaclass_name`` is the metaclass class_gen resolved, or None. Every
     metaclass, type too, takes the header's keywords with its call.
     """
+    if body_observes_namespace(cd):
+        return True
     for key, _value in cd.keywords:
         if key == "**" or not lowering._class_keyword_is_noop(cd, key):
             return True
@@ -123,9 +229,7 @@ def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
     value = lowering._class_metaclass_expr(cd)
     if value is None or lowering._abc_marker(value):
         return False
-    return not (isinstance(value, Name) and value.ident in _ORDINARY_METACLASSES
-                and value.ident not in lowering.classes
-                and value.ident not in lowering.module_value_names())
+    return not _names_ordinary_metaclass(lowering, value)
 
 
 # ------------------------------------------------------ the class scope
@@ -141,9 +245,12 @@ def _namespace_names(lowering, info, statements) -> tuple:
     names = []
     for name in info.namespace_names:
         names.append(name)
-    if info.metaclass_name is None or _metaclass_has_hook(lowering, info.metaclass_name, ("__prepare__",)):
+    if not info.ordinary_metaclass and (
+            info.metaclass_name is None
+            or _metaclass_has_hook(lowering, info.metaclass_name, ("__prepare__",))):
         for name in class_scope_reads(statements):
-            if name not in names and name not in SENTINEL_NAMES and not name.startswith("__pcc_"):
+            if (name not in names and name not in SENTINEL_NAMES and not name.startswith("__pcc_")
+                    and name not in NAMESPACE_CALLS):
                 names.append(name)
     return tuple(names)
 
@@ -168,10 +275,13 @@ def enter_namespace_scope(lowering, info, namespace_root, statements, declared, 
     """
     parent = lowering.parent
     saved = (getattr(parent, "_class_namespace_context", None), parent._class_body_scope, parent.env)
-    outer_env = dict(parent.env)
+    # A class block around this one is no scope of its names (4.2.2).
+    outer_env = class_nested_scope_env(parent)
+    if outer_env is None:
+        outer_env = dict(parent.env)
     missing = object()
     hidden = {}
-    env = dict(parent.env)
+    env = dict(outer_env)
     binding = parent._alloca_in_entry(_PTR, name=parent._fresh("class.namespace.name"), init_null=True)
     for name in _namespace_names(lowering, info, statements):
         if name not in declared:

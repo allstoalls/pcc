@@ -42,6 +42,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
+from pcc.frontends.python.codegen.name_lowering import check_class_bound
 from pcc.frontends.python.codegen.builtin_exceptions import (
     BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG,
     builtin_call_is_rebound,
@@ -1131,6 +1132,8 @@ class CallObjectLoweringMixin:
             global_entry = self._module_globals.get(expr.ident)
             if global_entry is not None and global_entry[0] is slot:
                 if self._module_global_needs_bound_check(expr.ident):
+                    if builtin_name_uses_module_lookup(self, expr.ident):
+                        return None  # _emit_name falls back to the builtin
                     self._emit_module_global_bound_check(expr.ident, expr)
                 if getattr(self, "_cpy_module_flags", {}).get(expr.ident, False):
                     raise CPythonValueRequired("slot-call CPython global requires an output-slot bridge: " + expr.ident)
@@ -1169,12 +1172,15 @@ class CallObjectLoweringMixin:
             if isinstance(declared_ty, RawPointerType):
                 raise L1CodegenError("raw pointer cannot be a slot-call operand: " + expr.ident)
             if self._module_global_needs_bound_check(expr.ident):
+                if builtin_name_uses_module_lookup(self, expr.ident):
+                    return None  # _emit_name falls back to the builtin
                 self._emit_module_global_bound_check(expr.ident, expr)
             if self._module_global_needs_teardown(slot, declared_ty):
                 return slot, False
             return None
         classes = getattr(getattr(self, "class_lowering", None), "classes", {})
         if expr.ident in classes:
+            check_class_bound(self, expr)
             return classes[expr.ident].global_var, False
         return None
 
