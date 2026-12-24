@@ -7659,8 +7659,8 @@ class ClassLowering:
 
         This private native representation is not dataclasses.Field metadata.
         dataclasses.fields() reads the names and options that the class
-        publishes as __pcc_dataclass_fields__. __dataclass_fields__ itself is
-        not implemented and raises AttributeError.
+        publishes as __pcc_dataclass_fields__, and so does a read of
+        __dataclass_fields__ (py_dataclass.py).
         """
         parent = self.parent
         previous = parent._current_try_err_block()

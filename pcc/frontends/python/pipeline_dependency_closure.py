@@ -2584,6 +2584,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "collections": ("copy",),
     "contextlib": ("os",),
     "datetime": ("_strptime",),
+    "enum": ("dataclasses",),  # a member whose value is a dataclass has the module
     "functools": ("collections",),
     "operator": ("functools",),
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
@@ -2591,10 +2592,21 @@ _UNLINKED_PROVIDER_EDGES = {
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "sys": ("_sys_tools",),
     "time": ("_strptime",),
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
 }
+
+# What sys.__getattr__ takes from _sys_tools.
+_SYS_TOOL_NAMES = (
+    "_base_executable", "_clear_internal_caches", "_clear_type_cache", "_framework", "_get_cpu_count_config",
+    "_git", "_home", "_is_gil_enabled", "abi_info", "activate_stack_trampoline", "call_tracing",
+    "deactivate_stack_trampoline", "get_asyncgen_hooks", "get_coroutine_origin_tracking_depth",
+    "get_lazy_imports", "get_lazy_imports_filter", "getallocatedblocks", "is_remote_debug_enabled",
+    "is_stack_trampoline_active", "lazy_modules", "monitoring", "remote_exec", "set_asyncgen_hooks",
+    "set_coroutine_origin_tracking_depth", "set_lazy_imports", "set_lazy_imports_filter",
+)
 
 # (library module, a name that a program writes to reach the import, the module
 # imported): these edges of the table above come back when it does. A name
@@ -2603,6 +2615,8 @@ _UNLINKED_PROVIDER_EDGES = {
 _NAMED_PROVIDER_EDGES = (
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
+    # The attribute's value is made by the module; the word itself holds "dataclass".
+    ("dataclass", "__dataclass_fields__", "dataclasses"),
     ("datetime", "strptime", "_strptime"),
     ("functools", "cache_info", "collections"),
     ("operator", "methodcaller", "functools"),
@@ -2616,7 +2630,7 @@ _NAMED_PROVIDER_EDGES = (
     ("types", ".coroutine", "_collections_abc"),
     ("weakref", "finalize", "atexit"),
     ("weakref", "__deepcopy__", "copy"),
-)
+) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 
 def _linked_provider_edges(module_name, names):
@@ -2665,6 +2679,8 @@ def _has_word(text, word):
             return True
         at = text.find(word, end)
     return False
+
+
 def _library_source(module_name):
     path = _locate_native_stdlib_module_source(module_name)
     if path is None:

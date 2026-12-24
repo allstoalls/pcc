@@ -29,6 +29,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "collections_abc_mixins",
     "coroutine_conditions_and_close",
     "coroutine_and_proxy_types",
+    "dataclass_fields_attribute",
     "decorated_definitions",
     "definitions_in_module_blocks",
     "descriptor_accessors",
