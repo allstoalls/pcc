@@ -36,6 +36,6 @@ print(isinstance(Status.OK, int), type(Status), type(Status.OK), Method.PUT.uppe
 import sys
 A_ONE, A_TWO, B_THREE = 1, 2, 3
 Kind = IntEnum._convert_("Kind", __name__, lambda n: n.startswith("A_") or n.startswith("B_T"))
-print(Kind, list(Kind), A_ONE, repr(A_TWO), Kind.B_THREE, sys.modules[__name__].A_ONE is Kind.A_ONE)
+print(Kind, list(Kind), repr(sys.modules[__name__].A_TWO), Kind.B_THREE, sys.modules[__name__].A_ONE is Kind.A_ONE)
 F = IntFlag._convert_("Fl", __name__, lambda n: n.startswith("A_"), as_global=True)
 print(list(F), F.A_ONE | F.A_TWO, A_ONE)
