@@ -3080,6 +3080,39 @@ def _sorted_permute_work_list(work, order, positions, count: int) -> None:
     pcc_py_gc_minor_graph_unlock()
 
 
+@c_abi_export("py_list_sort_by_keys")
+def py_list_sort_by_keys(values, keys, reverse: int) -> int:
+    """Rearrange the list ``values`` by the parallel list ``keys``.
+
+    For ``list.sort(key=...)`` whose key the compiler evaluated itself. Both
+    lists are private to that sort. Keys compare with ``<`` alone, and equal
+    keys keep their items' order, for reverse=True too. Returns 0, or -1 with
+    the exception a comparison raised and ``values`` unchanged.
+    """
+    count: int = py_list_len(values)
+    if py_list_len(keys) != count:
+        py_raise_owned(py_exc_new(2, cstr("list.sort lost a key")))
+        return -1
+    if count < 2:
+        return 0
+    order = malloc(count * 8)
+    scratch = malloc(count * 8)
+    status: int = -1
+    if ptr_is_null(order) != 0 or ptr_is_null(scratch) != 0:
+        py_raise_owned(py_exc_new(19, cstr("list.sort: out of memory")))
+    else:
+        index: int = 0
+        while index < count:
+            store_i64(order, index * 8, index)
+            index = index + 1
+        status = _sorted_merge_indices(keys, _KEYED_LIST, order, scratch, count, reverse)
+        if status == 0:
+            _sorted_permute_work_list(values, order, scratch, count)
+    free(scratch)
+    free(order)
+    return status
+
+
 @c_abi_export("py_obj_sorted")
 def py_obj_sorted(x):
     if ptr_is_null(x) != 0:
