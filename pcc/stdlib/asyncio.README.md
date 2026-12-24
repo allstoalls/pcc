@@ -45,6 +45,17 @@ process's memory. A native program has none of them. `windows_events` and
 On Windows they need `_overlapped`, which is absent, so the loop there is the
 one of `unix_events` and there is no proactor loop.
 
+What a program can still see of the difference between compiled code and an
+interpreter:
+
+- A generator expression written directly in a call such as `next(...)` or
+  `list(...)` runs inside the calling function, so `sys._getframe()` and a call
+  graph have no `<genexpr>` frame.
+- A frame of source that `exec()` runs has no `f_generator` while it runs. It
+  has one while its generator is suspended.
+- The frame of a generator or coroutine that another thread runs shows the line
+  of its last suspension, or its first line, and has no `f_back`.
+
 Upstream SHA-256:
 
 | File | Bytes | SHA-256 |
