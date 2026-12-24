@@ -1,11 +1,14 @@
 """Implementation module for Zstandard compression."""
 # A port of CPython's Modules/_zstd over the system's libzstd.
 
+from _clibrary import (
+    c_text as _c_text, int_argument as _int_argument, library_function as _library_function,
+    octets as _octets, octets_address as _octets_address, open_library as _open_library,
+    size_argument as _size_argument,
+)
 from _compression_library import (
-    Codec as _Codec, Decompressor as _Decompressor, Output as _Output, c_text as _c_text,
-    int_argument as _int_argument, library_function as _library_function, octets as _octets,
-    octets_address as _octets_address, open_library as _open_library,
-    refuse_subclass as _refuse_subclass, size_argument as _size_argument,
+    Codec as _Codec, Decompressor as _Decompressor, Output as _Output,
+    refuse_subclass as _refuse_subclass,
 )
 from pcc.unsafe import (
     call_c_abi as _call_c_abi, call_i64_ptr1 as _call_i64_ptr1, call_ptr0 as _call_ptr0, free as _free,

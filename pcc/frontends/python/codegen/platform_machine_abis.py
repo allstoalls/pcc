@@ -179,6 +179,7 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_posix_call": ("(c_int64,c_int64,c_int64,c_int64,c_int64,c_int64,c_int64)", "c_int64"),
     "pcc_thread_blocking_enter": ("(c_ptr,)", "c_int64"),
     "pcc_thread_blocking_leave": ("(c_int64,)", "c_void"),
+    "pcc_thread_blocking_interrupt": ("()", "c_ptr"),
     # libSystem leaves of freestanding_darwin_posix. Descriptors, identifiers,
     # flags and raw buffers; ``variadic`` arguments follow the listed ones.
     "alarm": ("(c_uint32,)", "c_int32"),
