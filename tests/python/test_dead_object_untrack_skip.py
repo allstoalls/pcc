@@ -117,6 +117,34 @@ def test_a_leaf_with_a_record_elsewhere_is_disposed_as_before(flag):
     assert finish(flag, abi.PY_TYPE_STR, leaf=1)[-1] == "dealloc"
 
 
+def free_dead_instance(watched=0, plain=1, retired=1):
+    """(result, steps) of the real pcc_gc_free_dead_instance."""
+    source = RUNTIME.with_name("py_gc_backend.py")
+    node = next(node for node in ast.parse(source.read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name == "pcc_gc_free_dead_instance")
+    node.decorator_list = []
+    steps = []
+    namespace = {
+        "global_addr": lambda name: name,
+        "load_i32": lambda name, offset: {"pcc_gc_free_watch_used": watched}[name],
+        "_gc0_terminal_free_has_no_metadata": lambda o: plain,
+        "py_gc_untrack": lambda o: steps.append("untrack"),
+        "pcc_allocator_object_retire_live": lambda o: steps.append("retire") or retired,
+        "free": lambda o: steps.append("free"),
+    }
+    exec(compile(ast.Module([node], type_ignores=[]), str(source), "exec"), namespace)
+    return namespace["pcc_gc_free_dead_instance"]("instance"), steps
+
+
+def test_a_dead_instance_is_freed_in_one_step_only_without_records():
+    assert free_dead_instance() == (1, ["untrack", "retire", "free"])
+    # A watch, or anything recorded for the object: the full disposal decides.
+    assert free_dead_instance(watched=1) == (0, [])
+    assert free_dead_instance(plain=0) == (0, [])
+    # Not this allocator's object: it is untracked and nothing more.
+    assert free_dead_instance(retired=0) == (0, ["untrack", "retire"])
+
+
 @pytest.mark.parametrize("tag", (abi.PY_TYPE_LIST, abi.PY_TYPE_TUPLE, abi.PY_TYPE_DICT, abi.PY_TYPE_INSTANCE))
 def test_an_object_with_references_never_takes_the_leaf_step(tag):
     assert "leaf" not in finish(0, tag, leaf=1)
