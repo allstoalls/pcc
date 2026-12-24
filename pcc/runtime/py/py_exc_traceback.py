@@ -1239,7 +1239,10 @@ def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, caret
         store_ptr(value, 0, py_dict_new())
     if _tb_set_value(slots, _TB_FRAME, cstr("f_globals")) != 0:
         return -1
-    if ptr_is_null(namespace) == 0 and strcmp(_tb_cstr_or(func_name, cstr("<module>")), cstr("<module>")) == 0:
+    of_module: int = ptr_is_null(func_name)
+    if of_module == 0 and strcmp(func_name, cstr("<module>")) == 0:
+        of_module = 1
+    if of_module != 0 and ptr_is_null(namespace) == 0:
         py_incref(namespace)
         store_ptr(value, 0, namespace)
     else:
