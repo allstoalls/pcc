@@ -653,7 +653,7 @@ def _part_54(out):
 def _part_55(out):
     _append_method(out, '_slot_call_runtime_call', (('self', 'pos', False), ('runtime_name', 'pos', False), ('roots', 'pos', False), ('', 'kw_only', False), ('result_slot', 'kw_only', True), ('suffix_args', 'kw_only', True), ('argument_order', 'kw_only', True), ('span', 'kw_only', True), ('exception_slot', 'kw_only', True)))
     _append_method(out, '_emit_slot_call_sequence', (('self', 'pos', False), ('elems', 'pos', False), ('label', 'pos', False), ('tuple_result', 'pos', False)))
-    _append_method(out, '_emit_slot_call_args_tuple', (('self', 'pos', False), ('args', 'pos', False), ('label', 'pos', True)))
+    _append_method(out, '_emit_slot_call_args_tuple', (('self', 'pos', False), ('args', 'pos', False), ('label', 'pos', True), ('display', 'pos', True)))
     _append_method(out, '_slot_call_deferred_star', (('self', 'pos', False), ('args', 'pos', False)))
     _append_method(out, '_finish_slot_call_deferred_star', (('self', 'pos', False), ('args_root', 'pos', False), ('span', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_set', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))

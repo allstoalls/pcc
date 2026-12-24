@@ -411,8 +411,9 @@ def test_generator_splat_publishes_call_before_cleanup():
 def probe():
     return slot_args_probe(*items())
 """)
-    assert _calls(text, "py_list_extend")
-    assert _calls(text, "py_tuple_from_list")
+    # The one splat is the argument tuple: no list collects its items.
+    assert _calls(text, "py_tuple_loop_source")
+    assert not _calls(_probe_function(text), "py_list_new")
     # The precise returned owner is immediately stored. The old call-ret
     # retain/root/unregister route cannot appear between return and store.
     match = re.search(r"(%[^ ]+) = call ptr[^\n]*@user_[^\n(]*_items\([^\n]*\n([^\n]+)", text)

@@ -1465,6 +1465,14 @@ def _instance_bound_object_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
                                  cstr("class callback returned NULL without setting an exception"))
 
 
+@c_abi_export("pcc_is_instance_bound_method")
+def pcc_is_instance_bound_method(function: c_ptr) -> int:
+    """Whether a live function object is a compiled function bound to an
+    instance: its first capture is the pair of that function and the instance.
+    """
+    return ptr_eq(load_ptr(function, 56), function_addr("pcc_instance_bound_method_entry"))
+
+
 def _is_bound_method_entry(entry: c_ptr) -> int:
     if ptr_eq(entry, function_addr("pcc_instance_bound_method_entry")) != 0:
         return 1

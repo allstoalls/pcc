@@ -213,6 +213,9 @@ py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64
 py_compiled_module_register_init = extern("py_compiled_module_register_init", (c_ptr, c_ptr), c_int64)
 py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
+py_func_try_vector_call_keywords = extern(
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -3279,6 +3282,10 @@ def py_obj_call_method_kwargs(method, self_obj, args, kwargs):
     """
     if ptr_is_null(self_obj) != 0:
         return py_obj_call(method, args, kwargs)
+    handled = stack_alloc(8)
+    result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, null(), handled)
+    if load_i64(handled, 0) != 0:
+        return result
     n: int = 0
     if ptr_is_null(args) == 0:
         n = py_tuple_len(args)
@@ -3310,11 +3317,13 @@ def py_obj_call_method_snapshot(method, self_obj, args, kwargs, snapshot):
     if ptr_is_null(self_obj) != 0 or ptr_is_null(snapshot) != 0:
         _special_error(cstr("missing prepared method snapshot"))
         return null()
+    handled = stack_alloc(8)
     if ptr_is_null(kwargs) != 0 or ptr_eq(kwargs, global_load_ptr("py_None")) != 0:
-        handled = stack_alloc(8)
         result = py_func_try_vector_call_snapshot(method, self_obj, args, snapshot, handled)
-        if load_i64(handled, 0) != 0:
-            return result
+    else:
+        result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, snapshot, handled)
+    if load_i64(handled, 0) != 0:
+        return result
     slots = stack_alloc(3 * C_POINTER_SIZE)
     memset(slots, 0, 3 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_method_snapshot_frame_map"), slots)
