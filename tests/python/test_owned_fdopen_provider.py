@@ -50,6 +50,7 @@ class FileRuntime(Runtime):
             'define_global_ptr_to_global':lambda a,b:self.global_store(a,self.global_addr(b)),
             'atomic_cas_i32':self.cas,'atomic_store_i32':lambda p,n,v,*_:self.write(p,n,v),
             'fd_control':self.fd_control,'seek_file':self.seek,'close':self.close,
+            'fstat_fields':self.fstat_fields,
             'read':self.read_fd,'write':self.write_fd,
             'pcc_errno_set':lambda value:setattr(self,'errno',value),
             'pcc_errno_get':lambda:self.errno,'pcc_errno_message_into':self.errno_message,
@@ -243,6 +244,12 @@ class FileRuntime(Runtime):
 
         try:return fcntl.fcntl(fd,command,value)
         except OSError as error:return -error.errno
+
+    def fstat_fields(self,fd,fields):
+        try:mode=os.fstat(fd).st_mode
+        except OSError as error:return -error.errno
+        self.write(fields,0,mode)
+        return 0
 
     def seek(self,fd,offset,whence):
         try:return os.lseek(fd,offset,whence)
