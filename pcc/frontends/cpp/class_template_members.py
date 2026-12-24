@@ -314,7 +314,9 @@ def request_body(parser, symbol, coord, *, table_use=False):
     if context is None or (parser.unevaluated_depth and not table_use):
         return
     if parser.constant_manifest and symbol.constant_body is not None:
-        return  # The call is evaluated, and nothing emits it.
+        # The call is evaluated, and nothing emits it.
+        parser.lowered.select(symbol, lambda at: context.request(parser, at))
+        return
     context.request(parser, coord)
 
 

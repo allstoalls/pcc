@@ -339,7 +339,7 @@ def _object(parser, symbol, dtype, constexpr, coord):
                                 "namespace class objects require lifetime/static initialization semantics", coord)
         from pcc.frontends.cpp.inline_variables import constant_object
         symbol.dtype, symbol.object_declaration = qualify_const(dtype), None
-        symbol.inline_object = constant_object(parser, symbol.dtype, coord)
+        symbol.inline_object = constant_object(parser, symbol, symbol.dtype, coord)
         symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
         return None
     has_initializer = parser._peek().value in ("=", "{")

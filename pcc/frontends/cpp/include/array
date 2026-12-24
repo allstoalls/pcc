@@ -8,6 +8,7 @@
  */
 #ifndef PCC_OWNED_CPP_ARRAY
 #define PCC_OWNED_CPP_ARRAY
+#include <__pcc_constexpr20.h>
 #include <cstddef>
 
 namespace std {
@@ -26,27 +27,27 @@ struct array {
 
   T __elements[N];
 
-  void fill(const T &__value) { for (size_t __i = 0; __i < N; ++__i) __elements[__i] = __value; }
+  _PCC_CONSTEXPR20 void fill(const T &__value) { for (size_t __i = 0; __i < N; ++__i) __elements[__i] = __value; }
 
-  T *begin() { return __elements; }
-  const T *begin() const { return __elements; }
-  T *end() { return __elements + N; }
-  const T *end() const { return __elements + N; }
-  const T *cbegin() const { return __elements; }
-  const T *cend() const { return __elements + N; }
+  constexpr T *begin() { return __elements; }
+  constexpr const T *begin() const { return __elements; }
+  constexpr T *end() { return __elements + N; }
+  constexpr const T *end() const { return __elements + N; }
+  constexpr const T *cbegin() const { return __elements; }
+  constexpr const T *cend() const { return __elements + N; }
 
   constexpr size_t size() const { return N; }
   constexpr size_t max_size() const { return N; }
   constexpr bool empty() const { return N == 0; }
 
-  T &operator[](size_t __n) { return __elements[__n]; }
-  const T &operator[](size_t __n) const { return __elements[__n]; }
-  T &front() { return __elements[0]; }
-  const T &front() const { return __elements[0]; }
-  T &back() { return __elements[N - 1]; }
-  const T &back() const { return __elements[N - 1]; }
-  T *data() { return __elements; }
-  const T *data() const { return __elements; }
+  constexpr T &operator[](size_t __n) { return __elements[__n]; }
+  constexpr const T &operator[](size_t __n) const { return __elements[__n]; }
+  constexpr T &front() { return __elements[0]; }
+  constexpr const T &front() const { return __elements[0]; }
+  constexpr T &back() { return __elements[N - 1]; }
+  constexpr const T &back() const { return __elements[N - 1]; }
+  constexpr T *data() { return __elements; }
+  constexpr const T *data() const { return __elements; }
 };
 
 }

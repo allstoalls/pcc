@@ -91,12 +91,12 @@ INVALID = (
     'int f(int *p) { static_assert(p == p); return 0; }',
     'constexpr int *g(int *p) { return p; } int f(int *p) { static_assert(g(p) == p); return 0; }',
 )
-GAPS = (
-    ('struct S { int a, b; }; S s; static_assert(&s.a != &s.b);', 'cpp.unsupported.static-assert'),
-    ('int a[2]; static_assert(&a[0] != &a[1]);', 'cpp.unsupported.static-assert'),
-    ('int a[2]; static_assert(a < a + 1);', 'cpp.unsupported.static-assert'),
-    ('struct A { int a; }; struct B { int b; }; struct C : A, B { }; C c; static_assert(static_cast<B *>(&c) == &c);', 'cpp.unsupported.static-assert'),
-    ('constexpr int v = 3; constexpr const int *g() { return &v; } constexpr const int *p = g();', 'cpp.unsupported.static-initialization-analysis'),
+ADMITTED = (
+    'struct S { int a, b; }; S s; static_assert(&s.a != &s.b);',
+    'int a[2]; static_assert(&a[0] != &a[1]);',
+    'int a[2]; static_assert(a < a + 1);',
+    'struct A { int a; }; struct B { int b; }; struct C : A, B { }; C c; static_assert(static_cast<B *>(&c) == &c);',
+    'constexpr int v = 3; constexpr const int *g() { return &v; } constexpr const int *p = g();',
 )
 
 
@@ -141,8 +141,6 @@ def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     assert rejected, message
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code
+@pytest.mark.parametrize('source', ADMITTED)
+def test_former_gaps_are_admitted(source):
+    CppParser('arm64-apple-darwin').parse(units(source)[0][1])

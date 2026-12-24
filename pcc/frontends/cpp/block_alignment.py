@@ -21,7 +21,8 @@ def take_specifiers(parser):
             expression = alignment(parser, token)
         else:
             parser._expect("(")
-            expression = parser._expression()
+            from pcc.frontends.cpp.lowered_unit import constant_argument
+            expression = constant_argument(parser, parser._expression, token.coord)
             parser._expect(")")
         fact = expression.constant_fact
         if (not parser.types.integral_operand(expression.dtype)

@@ -22,6 +22,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.objects import static_initializer, static_value, zero_initializer
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
@@ -91,6 +92,13 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     if isinstance(dtype, ReferenceType):
         raise CppDiagnostic('cpp.unsupported.references',
                             'static reference initialization is not implemented', name.coord)
+    if constexpr and is_class_type(dtype) and not thread:
+        from pcc.frontends.cpp.block_constexpr import class_object
+        declaration = class_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'))
+        parser.scope.names[name.value].jump_entry = 'static'
+        parser._expect(';')
+        declaration.storage = storage
+        return _share(parser, owner, name, declaration) if shared else declaration
     if constexpr:
         from pcc.frontends.cpp.block_constexpr import object_type
         dtype = object_type(parser, dtype, name.coord)
@@ -141,7 +149,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
             initializer, _ = static_value(parser, expression, dtype, name.coord)
         else:
             parser._convert(expression, dtype, name.coord)
-            proof = converted_fact(parser._constant_fact(expression), dtype, parser.types, name.coord)
+            proof = converted_fact(required_fact(parser, expression), dtype, parser.types, name.coord)
             if proof.status != KNOWN:
                 from pcc.frontends.cpp.dynamic_initialization import NotStatic
                 raise NotStatic('cpp.unsupported.dynamic-initialization',
@@ -164,6 +172,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     symbol.jump_entry = 'static'
     if isinstance(dtype, ConstType) and proof is not None:
         symbol.constant_fact = proof
+    parser.lowered.publish(symbol, initializer)
     declaration = parser._decl(symbol.c_name, dtype, name.coord, initializer)
     declaration.storage = storage
     return _share(parser, owner, name, declaration) if shared else declaration

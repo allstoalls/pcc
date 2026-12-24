@@ -573,28 +573,37 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 
 | Construction | Status | Boundary |
 | --- | --- | --- |
-| In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. A constant object also needs a non-union class with integral fields, no base, virtual members or destructor, an empty body and a literal or by-value parameter for each field; any other one is diagnosed there. |
+| In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. |
 | Internal `thread_local` objects | supported | A scalar, including a pointer or a floating value, with a constant initializer or none, or a `constinit` class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
-| General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies and separate `constexpr` declarations remain diagnosed under `cpp.unsupported.classes`. |
+| Constant objects of class type | supported | The constructor and the functions that it calls run in the compiler. A class with virtual functions, virtual bases or a base that reuses its tail padding, and an array of objects with constructors, are diagnosed. |
 
-A call of a `constexpr` function in a constant expression takes its value from
-the function body, bound with the values of the arguments (`constant_calls.py`).
-Parameters and results are arithmetic, enumeration or pointer types. The body may contain
-blocks, `if`, `static_assert`, type aliases, const scalar objects and `return`.
-A pointer has a value there if it is null or the address of a whole object or function
-with static storage. `==`, `!=` and a conversion to `bool` read it. The order of
-pointers, pointer arithmetic, and addresses inside an object have no modeled value
-([pointer tests](../tests/cpp/test_cpp_pointer_constants.py)).
-A static or non-static member function works the same way. The values of an
-object's members are not modeled, so a function that reads them has no constant
-value ([member tests](../tests/cpp/test_cpp_constexpr_member_functions.py)).
-Recursion is evaluated up to 40 nested calls. An operand or branch that the
-evaluation does not reach is not evaluated. Loops, `switch`, assignment to
-objects and class operands have no modeled value, which a context that
-requires a constant reports. An omitted argument has the value of its default
-argument when that is an integral or enumeration constant. Explicit
-specializations of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
-compare values and rejections with a C++17 reference.
+Two evaluators give the value of a call in a constant expression. The first
+binds the function body with the values of the arguments (`constant_calls.py`).
+It takes arithmetic, enumeration and pointer operands and a body of blocks,
+`if`, `static_assert`, type aliases, const scalar objects and `return`. Every
+expression can use it. The second runs the C code that the frontend makes from
+the expression (`constant_evaluation.py`). It takes over where the language requires
+a constant: in `static_assert`, array bounds, template arguments, enumerators,
+`case`, `if constexpr`, `noexcept`, `alignas`, `constexpr` objects and the
+initializers of objects with static storage. There a function can also loop,
+assign, call by reference, and use local arrays, class objects, unions, lambdas
+and pointers into an object. It binds the bodies of templates that the
+expression calls, and each is still bound once.
+
+An access outside an object or its lifetime, a read of an object that has no
+value or is not constant, signed overflow, an exception that leaves the
+expression and a call of a function that is not `constexpr` make the expression
+no constant. Allocation, virtual calls, member pointers,
+wide strings, `goto`, the order of two members of one object, more than 512
+nested calls and more than 1048576 steps have no modeled value, which is
+reported as a gap and not as an error of the program. A braced initializer
+still needs a value from the first evaluator to prove that it does not narrow. An
+omitted argument has the value of its default argument. Explicit
+specializations of function templates can be `constexpr`. The tests compare
+[calls](../tests/cpp/test_cpp_constant_calls.py),
+[members](../tests/cpp/test_cpp_constexpr_member_functions.py),
+[pointers](../tests/cpp/test_cpp_pointer_constants.py) and
+[statements and objects](../tests/cpp/test_cpp_constant_evaluation.py) with a reference compiler.
 
 A `volatile` type is a distinct template argument, partial specialization pattern
 and mangled name. Every access to a volatile object of scalar type is one load or
@@ -726,10 +735,10 @@ A namespace object of a class with constructors or a destructor is constructed
 before `main`, in the order of the unit, and destroyed at exit in the reverse
 order, together with the functions given to `atexit`
 (`dynamic_initialization.py`). `T a(1);` is an object unless the clause can be a
-parameter list. An object without a destructor that a `constexpr` constructor gives
-a constant value, as in `std::atomic<int> n{0};`, has that value before any of this
-code runs ([tests](../tests/cpp/test_cpp_constant_namespace_objects.py)). Arrays of such classes, `constexpr` constructors that do not give
-a constant, references, and an object declared right after the class body are
+parameter list. An object whose construction is a constant expression, as in
+`std::atomic<int> n{0};`, has its value before any of this code runs, also if the class has
+a destructor (`constant_objects.py`, [tests](../tests/cpp/test_cpp_constant_namespace_objects.py)).
+Arrays of such classes, references, and an object declared right after the class body are
 diagnosed ([tests](../tests/cpp/test_cpp_namespace_class_objects.py)).
 
 Function templates, members of class templates and member templates can return
@@ -775,8 +784,7 @@ of these calls remains open.
 the numbers of comparisons are within the bounds of the standard also for
 adversarial input. The algorithms that may allocate a buffer fall back to a
 slower form without it. The overloads with an execution policy are missing.
-Those that C++20 makes `constexpr` are declared so, but a constant expression
-cannot run their loops yet. `<numeric>` has the C++17 operations and
+Those that C++20 makes `constexpr` are declared so. `<numeric>` has the C++17 operations and
 `std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
 
 In C++20, `<ranges>`, `<iterator>` and `<algorithm>` have the parts of
@@ -935,7 +943,7 @@ members of an xvalue and `c ? std::move(a) : std::move(b)` are diagnosed. The ow
 The owned `<tuple>` has `tuple` with its constructors, assignments and comparisons,
 `get` by position and by type, `make_tuple`, `tie`, `ignore`, `forward_as_tuple`, `tuple_cat`,
 `apply` and `make_from_tuple`. Each element is a member of a chain of classes, so no class
-needs several bases. `constexpr` tuple objects, `std::tuple t(1, 2)` without
+needs several bases. `std::tuple t(1, 2)` without template
 arguments, elements that are rvalue references and member pointers in `apply`
 are diagnosed ([tests](../tests/cpp/test_cpp_tuple_header.py)).
 
@@ -952,7 +960,7 @@ diagnosed.
 ### Constants, `<array>`, `<atomic>` and `<functional>`
 
 A block can declare `constexpr` and `static constexpr` objects of arithmetic,
-enumeration and pointer type with `=` (`block_constexpr.py`), and `static`
+enumeration and pointer type with `=` and of class type (`block_constexpr.py`), and `static`
 objects of scalar type with a constant initializer or of trivial class type
 without one (`local_statics.py`). Any other object
 with static storage in a block is initialized when control first reaches it
@@ -1109,8 +1117,7 @@ and `operator<=>` and `operator==` implement the comparisons that a class does
 not declare, also with the operands reversed. The owned `<compare>` provides the
 category types, their conversions, `std::is_lt` and the other named functions,
 `std::common_comparison_category` and `std::compare_three_way_result`. A
-defaulted comparison, a category value in a constant expression, and the
-comparison algorithms and concepts are not implemented
+defaulted comparison and the comparison algorithms and concepts are not implemented
 ([tests](../tests/cpp/test_cpp_three_way_comparison.py)).
 
 `<bit>` has the C++20 counts, powers of two, rotations, `std::endian` and
@@ -1395,8 +1402,7 @@ Windows, where class results are not implemented.
 `time_point`, the conversions with `floor`, `ceil`, `round` and `abs`, the literals and the
 three clocks of C++17, and the coarse durations and `sys_time` of C++20
 ([tests](../tests/cpp/test_cpp_chrono_header.py)). `steady_clock` does not count
-the time that a Mac sleeps. A `constexpr` object of these classes is not
-implemented. Calendars, time zones, formatting, stream output and the other clocks of C++20 are
+the time that a Mac sleeps. Calendars, time zones, formatting, stream output and the other clocks of C++20 are
 missing. `<ctime>` also declares the POSIX functions of its C library.
 
 The six original translation units now reach the compiler check at

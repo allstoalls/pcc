@@ -31,6 +31,7 @@ NOT_CONSTANT = "NOT_CONSTANT"
 UNMODELED = "UNMODELED"
 POINTER = "POINTER"
 NOT_CONSTEXPR_CALL = "call to a non-constexpr function"
+NON_CONST_READ = "read of a non-const object"
 
 
 class ConstantFact:
@@ -71,7 +72,7 @@ def glvalue_fact(dtype, types, coord=None):
     further analysis where the type is not const.
     """
     if not isinstance(dtype, ConstType) and (pointer_type(dtype) or is_enum_type(dtype) or types.arithmetic_operand(dtype)):
-        return not_constant(dtype, "read of a non-const object", coord)
+        return not_constant(dtype, NON_CONST_READ, coord)
     return unmodeled(dtype, "the constant value of this object is not modeled", coord)
 
 

@@ -264,6 +264,8 @@ class CppParser:
         self.constant_skipped = 0
         self.constant_manifest = 0
         self.instance_registry = InstanceRegistry()
+        from pcc.frontends.cpp.lowered_unit import LoweredUnit
+        self.lowered = LoweredUnit(self)
         self.completing_class = False  # A class template specialization needs its layout now.
         self.class_template_declarations = []
         # Whether a specialization can contain a class that is defined elsewhere.
@@ -346,24 +348,8 @@ class CppParser:
             if symbol.internal_linkage and not symbol.defined:
                 raise CppDiagnostic("cpp.unsupported.internal-object-declaration",
                                     "undefined internal objects need ODR-use tracking", symbol.coord)
-        from pcc.frontends.cpp.class_templates import ClassTemplatePattern, emit_instance
-        from pcc.frontends.cpp.retained_class_templates import DeferredMember, order_records
-        from pcc.frontends.cpp.variable_templates import VariableTemplateInstance, finish_instance
-        from pcc.frontends.cpp.explicit_specializations import ExplicitSpecialization, emit as emit_specialization
-        from pcc.frontends.cpp.default_constructors import DefaultedConstructorDefinition, emit_definition
-        from pcc.frontends.cpp.default_destructors import (
-            DefaultedDestructorDefinition,
-            emit_definition as emit_defaulted_destructor,
-        )
-        instances = self.instance_registry.drain(
-            lambda entry: emit_instance(self, entry) if isinstance(entry.context, ClassTemplatePattern)
-            else finish_instance(entry.context) if isinstance(entry.context, VariableTemplateInstance)
-            else emit_definition(self, entry.context) if isinstance(entry.context, DefaultedConstructorDefinition)
-            else emit_defaulted_destructor(self, entry.context) if isinstance(entry.context, DefaultedDestructorDefinition)
-            else entry.context.bind(self) if isinstance(entry.context, DeferredMember)
-            else emit_specialization(self, entry) if isinstance(entry.context, ExplicitSpecialization)
-            else self._instantiate_body(entry.value, entry.context),
-        )
+        from pcc.frontends.cpp.retained_class_templates import order_records
+        instances = self.instance_registry.drain(self._bind_entry)
         instances = [item for item in instances if item is not None] + self.closure_definitions
         declarations += self.variable_definitions
         if self.variadic_virtual_obligations is not None:
@@ -404,6 +390,44 @@ class CppParser:
         from pcc.frontends.cpp.exceptions import finish as finish_exceptions
         unit = seal_projection(c_ast.FileAST(declarations), self.has_class_result_plans, self.open_temporaries)
         return finish_exceptions(self, unit)
+
+    def _bind_entry(self, entry):
+        """The definition that a request of the instance registry stands for."""
+        from pcc.frontends.cpp.class_templates import ClassTemplatePattern, emit_instance
+        from pcc.frontends.cpp.default_constructors import DefaultedConstructorDefinition, emit_definition
+        from pcc.frontends.cpp.default_destructors import (
+            DefaultedDestructorDefinition,
+            emit_definition as emit_defaulted_destructor,
+        )
+        from pcc.frontends.cpp.explicit_specializations import ExplicitSpecialization, emit as emit_specialization
+        from pcc.frontends.cpp.retained_class_templates import DeferredMember
+        from pcc.frontends.cpp.variable_templates import VariableTemplateInstance, finish_instance
+        context = entry.context
+        if isinstance(context, ClassTemplatePattern):
+            return emit_instance(self, entry)
+        if isinstance(context, VariableTemplateInstance):
+            return finish_instance(context)
+        if isinstance(context, DefaultedConstructorDefinition):
+            return emit_definition(self, context)
+        if isinstance(context, DefaultedDestructorDefinition):
+            return emit_defaulted_destructor(self, context)
+        if isinstance(context, DeferredMember):
+            return context.bind(self)
+        if isinstance(context, ExplicitSpecialization):
+            return emit_specialization(self, entry)
+        return self._instantiate_body(entry.value, context)
+
+    def bind_instance(self, entry, coord):
+        """The definition of a requested function, bound now for the expression being parsed."""
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        from pcc.support.instantiation import InstanceState
+        if entry.state is InstanceState.QUEUED:
+            saved = enter(self, (CppToken("EOF", "", coord),), self.scope.global_scope(), None, None)
+            try:
+                self.instance_registry.run(entry, self._bind_entry)
+            finally:
+                leave(self, saved)
+        return entry.result
 
     @property
     def pending_instances(self):
@@ -1043,10 +1067,10 @@ class CppParser:
 
     def _array_bound(self):
         if not self.parsing_template:
-            from pcc.frontends.cpp.conversion_functions import constant_operand
+            from pcc.frontends.cpp.lowered_unit import constant_argument
             from pcc.frontends.cpp.static_asserts import constant_expression
             coord = self._peek().coord
-            return constant_operand(self, constant_expression(self), coord)
+            return constant_argument(self, lambda: constant_expression(self), coord)
         coord = self._peek().coord
         bound = self._expression() if self.retained_signature else None
         from pcc.frontends.cpp.arrays import bound_parameter
@@ -1397,7 +1421,8 @@ class CppParser:
         from pcc.frontends.cpp.template_defaults import retain_value
         if retain_value(self, parameter, parameters):
             return
-        expression = self._expression(template_argument=True)
+        from pcc.frontends.cpp.lowered_unit import constant_argument
+        expression = constant_argument(self, lambda: self._expression(template_argument=True), coord)
         self._require_value(expression)
         parameter.default_value = convert_integral_argument(expression, parameter.dtype, self.types, coord)
 
@@ -2581,7 +2606,7 @@ class CppParser:
         function = c_ast.FuncDef(declaration, None, body, coord)
         if self.variadic_virtual_obligations is not None and symbol.variadic:
             self.variadic_virtual_obligations.bound(symbol, function)
-        return function
+        return self.lowered.define(symbol, function)
 
     def _block(self, new_scope=True):
         start = self._expect("{")
@@ -3152,10 +3177,11 @@ class CppParser:
         from pcc.frontends.cpp.conversion_functions import converted
         expression = converted(self, expression, "bool", coord, direct=True)
         self._require_value(expression)
-        fact = self._constant_fact(expression)
-        if fact is None or fact.status != KNOWN or not self.types.integral_operand(expression.dtype):
+        from pcc.frontends.cpp.lowered_unit import required_fact
+        fact = required_fact(self, expression)
+        if fact.status != KNOWN or not self.types.integral_operand(expression.dtype):
             raise CppDiagnostic("cpp.unsupported.if-constexpr",
-                                "this condition has no modeled constant value", coord)
+                                "this condition has no modeled constant value: " + fact.reason, coord)
         if fact.value not in (0, 1):
             raise CppDiagnostic("cpp.narrowing-conversion",
                                 "if constexpr requires a non-narrowing constant conversion to bool", coord)
@@ -4410,6 +4436,8 @@ class CppParser:
         if (self.constant_manifest and selected.template_origin is not None
                 and selected.template_origin.constexpr_function):
             self.constant_calls.used.add((selected.template_origin, selected.template_arguments))
+            self.lowered.select(selected, lambda at: self.instance_registry.request(
+                (selected.template_origin, selected.template_arguments), selected, context=at))
         elif selected.template_origin is not None and not self.unevaluated_depth:
             origin = selected.template_origin
             entry = self.instance_registry.request(
@@ -4574,8 +4602,8 @@ class CppParser:
                 argument = TemplateArgument("value", kept, coord)
             else:
                 from pcc.frontends.cpp.function_pointers import overloaded
-                from pcc.frontends.cpp.conversion_functions import constant_operand
-                expression = constant_operand(self, self._expression(template_argument=True), coord)
+                from pcc.frontends.cpp.lowered_unit import constant_argument
+                expression = constant_argument(self, lambda: self._expression(template_argument=True), coord)
                 if not overloaded(expression):
                     self._require_value(expression)
                 elif self.template_function is not None:

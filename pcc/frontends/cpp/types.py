@@ -232,6 +232,8 @@ def volatile_qualified(dtype):
 
 
 def unqualified(dtype):
+    if isinstance(dtype, str):
+        return dtype
     if array_type(dtype):
         return ArrayType(unqualified(dtype.element), dtype.bound)
     while isinstance(dtype, (ConstType, VolatileType)):
@@ -585,16 +587,23 @@ class ArithmeticTypes:
         self.target_triple = c_target_triple(target_triple)
         # Whether the unit needs the record of class_result_abi.c_declaration().
         self.uses_result_register = False
+        self._builtin = {}  # The width and the signedness of each fundamental type.
+
+    def _builtin_layout(self, name):
+        found = self._builtin.get(name) if isinstance(name, str) else None
+        if found is None:
+            names = c_type_names(name)
+            found = (builtin_scalar_layout(names, self.target_triple).size * 8,
+                     name == "bool" or builtin_integer_is_unsigned(names, self.target_triple))
+            if isinstance(name, str):
+                self._builtin[name] = found
+        return found
 
     def width(self, name):
-        name = unqualified(name)
-        return builtin_scalar_layout(c_type_names(name), self.target_triple).size * 8
+        return self._builtin_layout(unqualified(name))[0]
 
     def unsigned(self, name):
-        name = unqualified(name)
-        return name == "bool" or builtin_integer_is_unsigned(
-            c_type_names(name), self.target_triple
-        )
+        return self._builtin_layout(unqualified(name))[1]
 
     def integral(self, name):
         return unqualified(name) in _RANKS

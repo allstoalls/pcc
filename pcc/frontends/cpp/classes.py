@@ -717,6 +717,7 @@ def _parse_class_definition(parser, keyword, dtype):
     dtype.is_final = final is not None
     definition.bases = bases
     definition.layout_types = parser.types
+    parser.lowered.records.classes.append(definition.dtype)
     parent = parser.scope
     parser.scope = definition.scope
     try:

@@ -15,6 +15,7 @@ from pcc.frontends.cpp.arrays import (
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.initializers import parse_initializer_list
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.objects import static_value
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
@@ -50,7 +51,7 @@ def declare(parser, name, dtype, *, for_init=False):
                                     'local static const-char pointer arrays require string or null elements', coord)
             return static_value(parser, expression, target, coord)[0]
         parser._convert(expression, target, coord)
-        proof = converted_fact(parser._constant_fact(expression), target, parser.types, coord)
+        proof = converted_fact(required_fact(parser, expression), target, parser.types, coord)
         if proof.status != KNOWN:
             raise CppDiagnostic('cpp.unsupported.dynamic-initialization',
                                 'a local static array initializer requires modeled target constants', coord)

@@ -485,7 +485,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
         parser.member_function, parser.this_symbol, parser.return_type = previous_member, previous_this, previous_return
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     declare_nonthrowing(parser, symbol)
-    return c_ast.FuncDef(declaration, None, body, coord)
+    return parser.lowered.define(symbol, c_ast.FuncDef(declaration, None, body, coord))
 
 
 def _function_declaration_ahead(parser):

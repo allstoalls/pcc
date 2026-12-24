@@ -232,8 +232,8 @@ class RetainedArgument(_Retained):
 
         def parse(parser):
             parser.constant_manifest = 1
-            from pcc.frontends.cpp.conversion_functions import constant_operand
-            expression = constant_operand(parser, parser._expression(), self.coord)
+            from pcc.frontends.cpp.lowered_unit import constant_argument
+            expression = constant_argument(parser, parser._expression, self.coord)
             parser._require_value(expression)
             return convert_integral_argument(expression, dtype, parser.types, self.coord)
         value = self._parse(arguments, parse)

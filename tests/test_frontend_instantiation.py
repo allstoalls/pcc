@@ -99,3 +99,41 @@ def test_reentrant_drain_fails_instead_of_executing_one_body_twice():
     with pytest.raises(RuntimeError, match='cannot be drained recursively') as failure:
         registry.drain(lambda current: registry.drain(lambda nested: None))
     assert entry.state is InstanceState.FAILED and entry.failure is failure.value
+
+
+def test_an_instance_that_runs_early_keeps_its_place_in_the_worklist():
+    registry = InstanceRegistry()
+    first, second = registry.request('first', object()), registry.request('second', object())
+    ran = []
+    def bind(entry):
+        ran.append(entry.key)
+        return entry.key.upper()
+    registry.run(second, bind)
+    assert second.state is InstanceState.COMPLETE and first.state is InstanceState.QUEUED
+    with pytest.raises(RuntimeError, match='only a queued instance'):
+        registry.run(second, bind)
+    assert registry.drain(bind) == ['FIRST', 'SECOND'] and ran == ['second', 'first']
+
+
+def test_an_instance_can_run_another_one_while_the_worklist_drains():
+    registry = InstanceRegistry()
+    first, second = registry.request('first', object()), registry.request('second', object())
+    def bind(entry):
+        if entry is first:
+            registry.run(second, bind)
+            assert second.result == 'second'
+        return entry.key
+    assert registry.drain(bind) == ['first', 'second']
+
+
+def test_a_failed_early_run_poisons_the_registry():
+    registry = InstanceRegistry()
+    entry, error = registry.request('a', object()), ValueError('diagnostic')
+    def fail(current):
+        raise error
+    with pytest.raises(ValueError):
+        registry.run(entry, fail)
+    assert entry.state is InstanceState.FAILED and entry.failure is error
+    with pytest.raises(ValueError) as repeated:
+        registry.drain(fail)
+    assert repeated.value is error

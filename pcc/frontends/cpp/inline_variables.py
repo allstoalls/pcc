@@ -8,7 +8,7 @@ its definition with the first use, and none without one.
 
 A class object needs a constant initializer: the braced list of an aggregate,
 the value-initialization of a class with a trivial default constructor, or a
-constexpr constructor whose member values are modeled. An inline variable that
+constexpr constructor that constant_objects.py can run. An inline variable that
 needs code before main stays diagnosed, because several units would run it, and
 so does one that is not const, because the object writers coalesce constants only.
 """
@@ -62,13 +62,19 @@ def define_variable(parser, name, dtype, storage, *, inline, constexpr):
         symbol.constexpr_variable = symbol.value_only_constant = True
         symbol.constexpr_object, symbol.constant_fact = True, proof
     else:
-        symbol.inline_object = initializer
+        symbol.constexpr_object, symbol.inline_object = constexpr, initializer
 
 
 def _initializer(parser, symbol, dtype, constexpr, coord):
     from pcc.frontends.cpp.objects import check_static_array, define
     if is_class_type(dtype):
-        return constant_object(parser, dtype, coord), None
+        try:
+            return constant_object(parser, symbol, dtype), None
+        except CppDiagnostic as error:
+            if constexpr or _gap_in(error):
+                raise
+            _gap("an inline variable whose initializer is not a constant is not implemented (" + error.message + ")",
+                 error.coord)
     has_initializer, dynamic = parser._peek().value in ("=", "{"), len(parser.dynamic_initializers)
     if constexpr and not has_initializer:
         raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
@@ -93,7 +99,7 @@ def define_member(parser, symbol, dtype, inline, coord):
     if not is_class_type(dtype):
         _gap("a constexpr definition of a member that the class declares without constexpr is implemented for "
              "class types only", coord)
-    initializer = constant_object(parser, dtype, coord)
+    initializer = constant_object(parser, symbol, dtype, coord)
     parser._expect(";")
     symbol.defined = symbol.initialization_complete = True
     definition = parser._decl(symbol.c_name, symbol.dtype, coord, initializer)
@@ -107,8 +113,42 @@ def define_member(parser, symbol, dtype, inline, coord):
     return None
 
 
-def constant_object(parser, dtype, coord):
-    """The C initializer of a class object, from the constant initializer ahead."""
+def constant_object(parser, symbol, dtype, coord=None):
+    """The C initializer of the constant class object `symbol`, whose initializer is ahead.
+
+    The members come from constant facts where these describe them, and from
+    an evaluation of the constructor otherwise.
+    """
+    from pcc.frontends.cpp.constant_objects import evaluated
+    coord = symbol.coord if coord is None else coord
+    cursor = parser.cursor
+    start, halved = cursor.position, cursor.halved
+    try:
+        return _modeled_object(parser, dtype, coord)
+    except CppDiagnostic as error:
+        if not _evaluable(dtype):
+            raise
+        first = error
+    cursor.position, cursor.halved = start, halved
+    try:
+        return evaluated(parser, symbol, dtype, complete=True)
+    except CppDiagnostic as error:
+        if _gap_in(first) and _gap_in(error):
+            raise CppDiagnostic(first.code, first.message + " (" + error.message + ")", first.coord)
+        raise error if _gap_in(first) else first
+
+
+def _gap_in(error):
+    return error.code.startswith("cpp.unsupported.")
+
+
+def _evaluable(dtype):
+    """[basic.types]/10: a literal type has a trivial destructor."""
+    definition = unqualified(dtype).definition
+    return definition is not None and definition.destructor is None
+
+
+def _modeled_object(parser, dtype, coord):
     from pcc.frontends.cpp.classes import require_complete, trivial_special_members
     from pcc.frontends.cpp.initializers import lower_aggregate_initializer, parse_initializer_list
     from pcc.frontends.cpp.objects import braced_clauses, static_element
@@ -155,7 +195,7 @@ def constant_construction(parser, dtype, coord):
     try:
         if parser._peek().value in (";", ","):
             return _constructed(parser, dtype, [], coord, listed=False, copied=False)
-        initializer = constant_object(parser, dtype, coord)
+        initializer = _modeled_object(parser, dtype, coord)
         if parser._peek().value in (";", ","):
             return initializer
     except CppDiagnostic:
