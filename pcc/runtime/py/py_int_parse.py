@@ -73,6 +73,7 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_decimal_text = extern("py_str_decimal_text", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_slice = extern("py_str_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
@@ -639,6 +640,15 @@ def _needs_counted_parse(s: c_ptr, base: int) -> int:
     return 0
 
 
+def _beyond_ascii(source: c_ptr, length: int) -> int:
+    i: int = 0
+    while i < length:
+        if load_i8(source, i) & 128 != 0:
+            return 1
+        i = i + 1
+    return 0
+
+
 def _int_from_text(value, text, base: int):
     """int() of the str ``text``; an error shows ``value``, the str or the
     str subclass instance that holds it."""
@@ -647,6 +657,13 @@ def _int_from_text(value, text, base: int):
         return null()
     source = py_str_utf8(text)
     length: int = py_str_byte_len(text)
+    if _beyond_ascii(source, length) != 0:
+        plain = py_str_decimal_text(text)
+        if ptr_is_null(plain):
+            return null()
+        number = _int_from_text(value, plain, base)
+        py_decref(plain)
+        return number
     if _cstr_length(source) == length:
         if _needs_counted_parse(source, base) != 0:
             result = _parse_counted_ascii_int(source, length, base)
@@ -711,6 +728,13 @@ def py_int_from_cstr_or_raise(s: c_ptr, base: int):
             py_raise_owned(py_exc_new(2, cstr("int() base must be >= 2 and <= 36, or 0")))
             return null()
     v = null()
+    if ptr_is_null(s) == 0 and _beyond_ascii(s, _cstr_length(s)) != 0:
+        text = py_str_new(s, _cstr_length(s))
+        if ptr_is_null(text) != 0:
+            return null()
+        v = _int_from_text(text, text, base)
+        py_decref(text)
+        return v
     if ptr_is_null(s) == 0 and _needs_counted_parse(s, base) != 0:
         v = _parse_counted_ascii_int(s, _cstr_length(s), base)
         if ptr_is_null(v) == 0 or py_err_occurred() != 0:

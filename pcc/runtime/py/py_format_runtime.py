@@ -131,6 +131,7 @@ py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_str_decimal_text = extern("py_str_decimal_text", (c_ptr,), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -390,7 +391,18 @@ def _raise_float_text(value) -> None:
 def _float_from_text(value, source) -> float:
     """Parse the str ``source``; ``value`` is the object an error names."""
     text = py_str_utf8(source)
-    limit = ptr_add(text, py_str_byte_len(source))
+    size: int = py_str_byte_len(source)
+    at: int = 0
+    while at < size and (load_i8(text, at) & 128) == 0:
+        at = at + 1
+    if at < size:
+        plain = py_str_decimal_text(source)
+        if ptr_is_null(plain) != 0:
+            return 0.0
+        number: float = _float_from_text(value, plain)
+        py_decref(plain)
+        return number
+    limit = ptr_add(text, size)
     while (
         load_i8(text, 0) == 32
         or load_i8(text, 0) == 9
