@@ -16,8 +16,9 @@ from pcc.frontends.python.py_parse import parse
 
 
 def rows(source, module="m", library=False):
-    raw = parse(textwrap.dedent(source), filename=module + ".py")
-    return _closed_world_raw_module_attribute_writes(raw, module, False, library)[2]
+    source = textwrap.dedent(source)
+    raw = parse(source, filename=module + ".py")
+    return _closed_world_raw_module_attribute_writes(raw, module, False, library, source)[2]
 
 
 def test_rows_name_each_way_to_make_a_subclass():
@@ -62,9 +63,23 @@ def test_rows_name_each_way_to_make_a_subclass():
     ("exec('import %s' % name)", False),
     ("run(exec, code)", True),
     ("eval(source)", False),
+    ("import runpy\nrunpy.run_path(name)", True),
+    ("import importlib\nimportlib.import_module(name)", True),
+    ("import importlib\nimportlib.import_module('json')", False),
 ))
 def test_source_known_at_run_time_opens_every_class(source, opens):
     assert (("m", "", [""], ["*"], ["*"]) in rows(source)) is opens
+
+
+def test_a_changed_path_opens_the_classes_of_a_program_with_the_evaluator():
+    row = ("m", ".", [""], ["*"], ["*"])
+    assert rows("import sys\nsys.path.insert(0, folder)\nimport plugin") == [row]
+    exports = {"base": {"Base": record("base", "Base", (), ("handle",))}}
+    publish_inner_subclasses(exports, [row])
+    assert "inner_subclass_names" not in exports["base"]["Base"]
+    exports.update(_imp={}, _pcc_eval={})
+    publish_inner_subclasses(exports, [row])
+    assert exports["base"]["Base"]["inner_subclass_names"] == ("*",)
 
 
 def test_the_import_system_and_timed_statements_open_no_class():

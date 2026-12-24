@@ -243,7 +243,7 @@ def build_closed_world_context(
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
         raw_writes, needs_bodies, raw_subclasses = _closed_world_raw_module_attribute_writes(
             raw_mod, mod_name, os.path.basename(src) == "__init__.py",
-            _native_stdlib_root_for_path(src) is not None,
+            _native_stdlib_root_for_path(src) is not None, source,
         )
         module_attribute_writes.extend(raw_writes)
         subclasses.extend(raw_subclasses)

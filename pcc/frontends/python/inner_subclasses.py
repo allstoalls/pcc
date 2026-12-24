@@ -18,7 +18,8 @@ export graph and records on each base class the names a subclass may bind
 (INNER_MOVED_FIELDS), for class_override_index.
 
 ``exec`` of a source that is known only when the program runs can subclass
-any class and bind any name.
+any class and bind any name. So can a source file that a loader or an import
+runs (pipeline_import_links.py).
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG
 from pcc.frontends.python.codegen.class_override_index import (
     INNER_MOVED_FIELDS, INNER_SUBCLASS_NAMES, export_class_index, export_class_parents,
 )
+from pcc.frontends.python.pipeline_import_links import changes_sys_path, linked_import_modules
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_parse import (
     _Assign, _AugAssign, _Attr, _Await, _BinOp, _BoolOp, _Call, _ClassDef, _Dict, _Expr, _For,
@@ -37,6 +39,9 @@ ANY = "*"
 # The class name of a row for a call that makes a class only if each base it
 # names is one: ``Meta("Handler", (Base,), {...})``, not ``f(x, (a, b), {})``.
 MAYBE = "?"
+# That of a module that changes ``sys.path``: its imports run source files if
+# the program has what runs them.
+ON_PATH = "."
 
 # Library modules whose ``exec`` runs a timed statement, an option file or a
 # module found by the import system. A program of the last kind names what
@@ -270,10 +275,15 @@ def _call_row(call, module_name, aliases, library):
     return (module_name, name, paths, names, shadows)
 
 
-def subclass_rows(raw_mod, module_name: str, aliases: dict, library: bool) -> list:
+def subclass_rows(raw_mod, module_name: str, aliases: dict, library: bool, source: str) -> list:
     """The subclasses a raw module makes outside its top-level statements:
     ``(module, class name, base paths, bound names, shadowing names)``."""
     rows = []
+    if not library:
+        if "_pcc_eval" in linked_import_modules(source):
+            rows.append((module_name, "", [""], [ANY], [ANY]))
+        elif changes_sys_path(source):
+            rows.append((module_name, ON_PATH, [""], [ANY], [ANY]))
     pending = []
     calls = []
     for stmt in raw_mod.body:
@@ -379,7 +389,7 @@ def publish_inner_subclasses(native_exports, rows) -> None:
     graph = _Graph(native_exports)
     inner = {}
     for row in rows:
-        if row[1] and row[1] != MAYBE:
+        if row[1] not in ("", MAYBE, ON_PATH):
             inner.setdefault((row[0], row[1]), []).append(row)
     names = {}
     moved = {}
@@ -395,7 +405,8 @@ def publish_inner_subclasses(native_exports, rows) -> None:
             else:
                 known.append((path is not paths[0] or any_base, keys))
         if any_base:
-            if class_name == MAYBE:
+            if class_name == MAYBE or class_name == ON_PATH and not (
+                    "_imp" in native_exports and "_pcc_eval" in native_exports):
                 continue
             everywhere.update(bound)
             everywhere_moved.update(shadows)

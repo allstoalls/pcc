@@ -1168,7 +1168,7 @@ def _closed_world_raw_dotted_path(expr, aliases: dict):
 
 
 def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool,
-                                              library: bool = False) -> tuple:
+                                              library: bool, source: str) -> tuple:
     """Return module attribute writes, whether the exports need every body, and
     the subclasses the exports do not name (inner_subclasses.subclass_rows).
 
@@ -1296,7 +1296,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             object_writes[name] = True
     for name in object_writes:
         writes.append(("", name))
-    return writes, needs_bodies, subclass_rows(raw_mod, module_name, aliases, library)
+    return writes, needs_bodies, subclass_rows(raw_mod, module_name, aliases, library, source)
 
 
 def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:
