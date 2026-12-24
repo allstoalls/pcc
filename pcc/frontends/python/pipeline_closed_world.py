@@ -1106,6 +1106,7 @@ def _write_reexport_edges_wire(path: str, edges, module_dependencies=(),
             "writes": [[path_name, name] for path_name, name in global_writes.get("writes", ())],
             "assignable": dict(global_writes.get("assignable", {})),
             "definitions": dict(global_writes.get("definitions", {})),
+            "star_sources": list(global_writes.get("star_sources", ())),
         }
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(payload))
@@ -1396,6 +1397,14 @@ def _read_global_writes_wire(path: str):
     for module_name, names in (record.get("definitions") or {}).items():
         definitions[str(module_name)] = [str(name) for name in names]
     return writes, assignable, definitions
+
+
+def _read_star_sources_wire(path: str) -> list:
+    """The modules whose sources the star imports of an export shard read."""
+    with open(path, "r", encoding="utf-8") as f:
+        payload = json.loads(f.read())
+    record = payload.get("global_writes") or {}
+    return [str(name) for name in record.get("star_sources", ())]
 
 
 def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):

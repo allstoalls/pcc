@@ -389,6 +389,7 @@ def test_an_edit_compiles_one_module_to_the_same_program(tmp_path):
         assert done.returncode == 0, done.stderr
         counters = json.loads(profile.read_text())
         ran = subprocess.run([out], capture_output=True, text=True, timeout=30)
+        exports_kept.append(find(counters, "multi_frontend_kept_export_hits"))
         return hashlib.sha256(out.read_bytes()).hexdigest(), ran.stdout, find(counters, "multi_frontend_kept_object_hits")
 
     def find(value, name):
@@ -401,6 +402,7 @@ def test_an_edit_compiles_one_module_to_the_same_program(tmp_path):
                     return found
         return None
 
+    exports_kept = []
     objects = str(tmp_path / "objects")
     app.write_text(program.format(""))
     first = build(objects)
@@ -417,3 +419,42 @@ def test_an_edit_compiles_one_module_to_the_same_program(tmp_path):
     changed = build(objects)
     assert changed[1] == "one two\nthree other 2\n" and changed[2] >= modules - 2
     assert build("off")[:2] == changed[:2]
+    # The export workers parse only the edited module, whatever reads it.
+    assert exports_kept == [0, modules, modules - 1, None, modules - 1, None]
+
+
+@pytest.mark.integration
+def test_a_kept_module_follows_what_others_do_to_it(tmp_path):
+    """Another module assigns a kept module's function, and a star import
+    reads a kept module's names."""
+    (tmp_path / "provider.py").write_text(
+        "def hook():\n    return 'own'\ndef call():\n    return hook()\n")
+    (tmp_path / "names.py").write_text("def first():\n    return 'names'\n")
+    (tmp_path / "chosen.py").write_text(
+        "try:\n    from names import *\nexcept ImportError:\n    def first():\n        return 'fallback'\n"
+        "def second():\n    return first()\n")
+    app = tmp_path / "app.py"
+    plain = "import provider\nimport chosen\nprint(provider.call(), chosen.second())\n"
+    replacing = plain.replace("print(", "provider.hook = lambda: 'replaced'\nprint(")
+    env = dict(os.environ, PCC_NO_AUTO_PCC1="1", PYTHONPATH=str(ROOT))
+    for name in ("PCC_WORKER_TREE_STATE_PATH", "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY"):
+        env.pop(name, None)
+
+    def build(setting):
+        done = subprocess.run(
+            [sys.executable, "-m", "pcc", "--backend", "self", str(app), "-o", str(tmp_path / "app")],
+            env=dict(env, PCC_MODULE_OBJECT_CACHE_DIR=setting), capture_output=True, text=True, timeout=300)
+        assert done.returncode == 0, done.stderr
+        ran = subprocess.run([tmp_path / "app"], capture_output=True, text=True, timeout=30)
+        return hashlib.sha256((tmp_path / "app").read_bytes()).hexdigest(), ran.stdout
+
+    objects = str(tmp_path / "objects")
+    for program, output in ((plain, "own names\n"), (replacing, "replaced names\n")):
+        app.write_text(program)
+        fresh = build("off")
+        assert fresh[1] == output
+        assert build(objects) == fresh and build(objects) == fresh
+    app.write_text(plain)
+    assert build(objects)[1] == "own names\n"
+    (tmp_path / "names.py").write_text("other = 1\n")
+    assert build(objects) == build("off")

@@ -81,9 +81,17 @@ What code generation asked about the rest of the program and the file system
 is stored with the object and asked again. The entry module's object belongs to
 one list of modules.
 
+The lifted syntax tree, the exports and the import edges that an export worker
+makes from a module are kept there too, so a compile parses only the modules
+whose source changed. They are used again while the compiler, the settings and
+the module's path and source are the same, and while each name in the module
+stands for a module of the program exactly where it did before. A module with
+star imports also needs the sources they read to be the same. One whose
+definitions another module assigns has results of its own for those names.
+
 | Limit | Value |
 |---|---:|
-| Objects kept for one module and settings | 8 |
+| Objects, and sets of exports, kept for one module and settings | 8 |
 | Total size, checked at most once every five minutes | 512 MiB |
 
 The least recently used objects are deleted first. `PCC_MODULE_OBJECT_CACHE_DIR`

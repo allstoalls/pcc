@@ -319,42 +319,62 @@ class ProgramObjects:
 
     def limit_size(self) -> None:
         """After storing objects, remove old ones now and then."""
-        if not self._stored:
+        if self._stored:
+            limit_size(self._directory)
+
+
+def limit_size(directory: str) -> None:
+    """Remove the oldest files now and then."""
+    swept = os.path.join(directory, _SWEPT)
+    try:
+        if os.path.isfile(swept) and time.time() - os.path.getmtime(swept) < _SWEEP_SECONDS:
             return
-        swept = os.path.join(self._directory, _SWEPT)
-        try:
-            if os.path.isfile(swept) and time.time() - os.path.getmtime(swept) < _SWEEP_SECONDS:
-                return
-            with open(swept, "wb"):
-                pass
-            os.utime(swept)
-            sweep(self._directory, _KEPT_BYTES)
-        except OSError:
-            # Another compile is removing or adding files.
-            return
+        with open(swept, "wb"):
+            pass
+        os.utime(swept)
+        sweep(directory, _KEPT_BYTES)
+    except OSError:
+        # Another compile is removing or adding files.
+        return
+
+
+def program_settings(ir_scaffold_mode: str, executable: str) -> tuple[str, str]:
+    """The cache directory and a digest of the compiler and its settings; the
+    directory is "" when nothing is kept."""
+    directory = cache_directory()
+    if not directory:
+        return "", ""
+    from pcc.frontends.python.direct_object_cache import _keyed_settings
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.frontends.python.provider_platform import provider_platform
+
+    try:
+        identity = _compiler_identity(executable, directory)
+    except (OSError, ValueError):
+        return "", ""
+    if not identity:
+        return "", ""
+    fields = [_SCHEMA, identity, host_target_triple(), provider_platform(), ir_scaffold_mode, "settings"]
+    fields.extend(_keyed_settings())
+    return directory, _digest("\n".join(fields))
 
 
 def open_program(src_paths, module_names, exports_path: str, ast_dir: str, *,
                  entry_module: str, sibling_inits, ir_scaffold_mode: str, executable: str):
     """The kept objects of this program, or None when objects are not kept."""
-    directory = cache_directory()
+    directory, settings = program_settings(str(ir_scaffold_mode), executable)
     if not directory:
         return None
-    from pcc.frontends.python.direct_object_cache import _keyed_settings
     from pcc.frontends.python.pipeline_exports import indexed_export_rows
-    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     try:
-        identity = _compiler_identity(executable, directory)
         exports = indexed_export_rows(exports_path, _digest)
     except (OSError, ValueError):
         return None
-    if not identity or exports is None:
+    if exports is None:
         return None
-    fields = [_SCHEMA, identity, host_target_triple(), str(ir_scaffold_mode), "settings"]
-    fields.extend(_keyed_settings())
     return ProgramObjects(
-        directory, _digest("\n".join(fields)), src_paths, module_names,
+        directory, settings, src_paths, module_names,
         sibling_inits, ast_dir, str(entry_module), exports,
     )
 

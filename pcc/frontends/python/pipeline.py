@@ -3542,6 +3542,7 @@ def _build_python_frontend_shared_exports_parallel(
     profile: Optional[dict] = None,
     module_dependency_map=None,
     run_worker_manifest_in_process=None,
+    kept_exports=None,
 ) -> str:
     owned_summary_wire = (
         _closed_world_vthread_effect_export_surface is _OWNED_VTHREAD_EFFECT_EXPORT_SURFACE
@@ -3606,6 +3607,7 @@ def _build_python_frontend_shared_exports_parallel(
         profile_counter=_profile_counter,
         pipeline_error=PyPipelineError,
         run_worker_manifest_in_process=run_worker_manifest_in_process,
+        kept_exports=kept_exports,
     )
 
 
