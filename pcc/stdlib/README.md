@@ -28,7 +28,7 @@ that bring them back.
 | `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
 | `asyncio` | port | CPython 3.15's `Lib/asyncio` on kqueue (macOS arm64), epoll (Linux x86_64 and arm64) or WSAPoll (Windows x86_64); see `asyncio.README.md` for what is absent. [Programs for each part](../../tests/python/test_native_asyncio_package.py) are compared with CPython; [stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
-| `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
+| `argparse`, `_colorize` | CPython's file | see `unchanged_modules.README.md` |
 | `colorsys`, `getopt`, `graphlib`, `nturl2path`, `optparse`, `quopri`, `reprlib`, `sched` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `random`, `_random` | port | CPython 3.15 `Lib/random.py` without its test program and command line, over a port of the Mersenne Twister; see `random.README.md` |
 | `marshal` | finite port | Format version 6 for data. A CPython code object raises `NotImplementedError`. |
@@ -42,7 +42,7 @@ that bring them back.
 | `linecache` | port | CPython 3.15.3's `Lib/linecache.py` without `os` and `tokenize`; its header lists the differences |
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
-| `heapq` | port | The functions of CPython 3.15 `Lib/heapq.py`, `merge`, `nsmallest`, `nlargest` and the max-heap ones included |
+| `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
 | `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
 | `json` | port | CPython 3.15's `json` package without `json.tool`; see `json.README.md` |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
@@ -74,7 +74,10 @@ that bring them back.
 | `fcntl`, `termios` | port | macOS and Linux |
 | `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
 | `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
-| `string` | finite port | constants, `capwords`, `Template` with the default syntax, `Formatter` |
+| `string`, `string.templatelib`, `_string`, `_templatelib` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_string`; `_templatelib` holds the `Template` and `Interpolation` that a t-string makes. Source text given to `exec` cannot hold a t-string yet |
+| `email` | CPython's files | see `unchanged_modules.README.md`. `EmailMessage` and the header classes of `email.policy.default` raise TypeError: they are made while the program runs, over two classes with fields |
+| `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
+| `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
 | `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
