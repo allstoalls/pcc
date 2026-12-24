@@ -3097,7 +3097,17 @@ def _file_method_arity(file, code: int, count: int) -> int:
     length: int = 0
     name = _file_method_name(code)
     if most == 0 or least == 1 and most == 1:
-        length = _file_message_type(message, 0, file)
+        kind: int = py_file_type_kind(file)
+        owner = cstr("TextIOWrapper")
+        if kind == 1:
+            owner = cstr("BufferedReader")
+        elif kind == 2:
+            owner = cstr("BufferedWriter")
+        elif kind == 3:
+            owner = cstr("BufferedRandom")
+        elif kind == 4:
+            owner = cstr("FileIO")
+        length = _file_message_append(message, 0, owner, strlen(owner))
         length = _file_message_append(message, length, cstr("."), 1)
         length = _file_message_append(message, length, name, strlen(name))
         middle = cstr("() takes no arguments (") if most == 0 else cstr("() takes exactly one argument (")

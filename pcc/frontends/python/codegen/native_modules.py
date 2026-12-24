@@ -1916,6 +1916,7 @@ class NativeModuleAliasMixin:
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
+                rebound: list[tuple[str, Optional[str]]] = []
                 for export_name, export_info in _native_star_export_items(exports):
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
@@ -1934,6 +1935,18 @@ class NativeModuleAliasMixin:
                         self._copy_native_module_global_import(
                             export_name, src_module, export_name, export_info,
                         )
+                    elif (
+                        bound
+                        and self.builder is not None
+                        and self.current_func_def is None
+                        and export_name in self._module_globals
+                    ):
+                        # The module binds this name elsewhere too, so its
+                        # uses read the module's own cell, which the static
+                        # binding of a function or class does not fill.
+                        rebound.append((export_name, None))
+                if rebound:
+                    self._emit_compiled_module_import_from(src_module, rebound)
                 if self.builder is not None:
                     self._emit_compiled_module_import_star(src_module)
                 continue

@@ -3879,39 +3879,11 @@ def _raise_attribute_error(o, name):
         return _raise_module_attribute_error(o, attr)
     type_name = cstr("object")
     if ptr_is_null(o) == 0:
-        if is_tagged_int(o) != 0:
-            type_name = cstr("int")
-        else:
-            tag: int = load_i32(o, 8)
-            # A user instance carries its class name; the tag table only knows
-            # the builtins, so consulting it alone reported every instance as
-            # "object". Same lookup order as py_obj_type_name. Track the hit
-            # with a flag rather than comparing against a second
-            # ``cstr("object")`` -- two identical literals need not be the same
-            # pointer, and that comparison silently lost NoneType.
-            resolved: int = 0
-            if _is_instance_tag(tag) != 0:
-                cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
-                if ptr_is_null(cls) == 0:
-                    cls_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-                    if ptr_is_null(cls_name) == 0:
-                        type_name = _library_c_type(cls, cls_name)
-                        resolved = 1
-            elif tag == PY_TYPE_EXC:
-                # Every exception shares one tag; its class names the type.
-                cls = pcc_gc_load_ptr(o, ptr_add(o, 16))
-                if ptr_is_null(cls) == 0:
-                    cls_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-                    if ptr_is_null(cls_name) == 0:
-                        type_name = cls_name
-                        resolved = 1
-            elif tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
-                type_name = cstr("frozenset")
-                resolved = 1
-            if resolved == 0:
-                candidate = _type_name_cstr_for_tag(tag)
-                if ptr_is_null(candidate) == 0:
-                    type_name = candidate
+        type_name = cstr("int")
+        if is_tagged_int(o) == 0:
+            type_name = _obj_type_name_cstr(o)
+            if ptr_is_null(type_name) != 0:
+                type_name = cstr("object")
     total: int = strlen(type_name) + strlen(attr) + 32
     buf = malloc(total)
     if ptr_is_null(buf) != 0:

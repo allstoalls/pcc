@@ -2103,6 +2103,16 @@ def _dir_type_names(type_name):
         return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __getnewargs__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __sizeof__ copy fromkeys get items keys values ')
     if _names_contain(cstr(' mappingproxy '), type_name) != 0:
         return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __ior__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __str__ copy get items keys values ')
+    if _names_contain(cstr(' TextIOWrapper '), type_name) != 0:
+        return cstr(' _CHUNK_SIZE __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ _checkClosed _checkReadable _checkSeekable _checkWritable _finalizing buffer close closed detach encoding errors fileno flush isatty line_buffering mode name newlines read readable readline readlines reconfigure seek seekable tell truncate writable write write_through writelines ')
+    if _names_contain(cstr(' BufferedReader '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ __sizeof__ _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing close closed detach fileno flush isatty mode name peek raw read read1 readable readinto readinto1 readline readlines seek seekable tell truncate writable write writelines ')
+    if _names_contain(cstr(' BufferedWriter '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ __sizeof__ _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing close closed detach fileno flush isatty mode name raw read read1 readable readinto readinto1 readline readlines seek seekable tell truncate writable write writelines ')
+    if _names_contain(cstr(' BufferedRandom '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __next__ __repr__ __sizeof__ _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing close closed detach fileno flush isatty mode name peek raw read read1 readable readinto readinto1 readline readlines seek seekable tell truncate writable write writelines ')
+    if _names_contain(cstr(' FileIO '), type_name) != 0:
+        return cstr(' __del__ __dict__ __doc__ __enter__ __exit__ __getstate__ __init__ __iter__ __module__ __new__ __next__ __repr__ _blksize _checkClosed _checkReadable _checkSeekable _checkWritable _dealloc_warn _finalizing _isatty_open_only close closed closefd fileno flush isatty mode read readable readall readinto readline readlines seek seekable tell truncate writable write writelines ')
     if _names_contain(cstr(' cell '), type_name) != 0:
         return cstr(' __doc__ __eq__ __ge__ __gt__ __hash__ __le__ __lt__ __ne__ __new__ __repr__ cell_contents ')
     return null()

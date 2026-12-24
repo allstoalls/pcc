@@ -11,6 +11,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PYBYTESOBJECT_DATA_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BOOL,
@@ -33,6 +35,8 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import c_abi_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i64,
+    atomic_store_i64,
     call_i64_i64_ptr,
     cstr,
     define_global_ptr_null,
@@ -43,6 +47,7 @@ from pcc.unsafe import (
     f64_signbit,
     free,
     global_load_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_f64,
     load_i8,
@@ -50,10 +55,12 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     malloc,
+    memcpy,
     null,
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     realloc,
     stack_alloc,
     store_f64,
@@ -1786,14 +1793,72 @@ def _parse_format_spec(spec, length: int, parsed, default_type: int, default_ali
     return 0
 
 
-def _group_digits(digits, count: int, min_width: int, group: int, separator: int, upper: int, meta):
+# The conventions of LC_NUMERIC for the type "n", which _locale gives after a
+# setlocale(). NULL stands for the C locale's. Each text has its length and up
+# to 16 bytes; the group sizes are those of localeconv(). A block is never
+# freed, because another thread can be reading it.
+define_global_ptr_null("pcc_format_numeric_locale")
+_LOCALE_DECIMAL = 0
+_LOCALE_SEPARATOR = 24
+_LOCALE_GROUPS = 48
+_LOCALE_BYTES = 64
+
+
+def _locale_text(block, offset: int, text) -> None:
+    length: int = py_str_byte_len(text)
+    if length > 16:
+        length = 16
+    store_i64(block, offset, length)
+    memcpy(ptr_add(block, offset + 8), py_str_utf8(text), length)
+
+
+@c_abi_export("py_format_set_numeric_locale")
+def py_format_set_numeric_locale(decimal, separator, groups) -> int:
+    """Take the decimal point, the thousands separator and the group sizes,
+    as bytes, of the present locale. Returns -1 when there is no memory."""
+    block = malloc(_LOCALE_BYTES)
+    if ptr_is_null(block) != 0:
+        return -1
+    memset(block, 0, _LOCALE_BYTES)
+    _locale_text(block, _LOCALE_DECIMAL, decimal)
+    _locale_text(block, _LOCALE_SEPARATOR, separator)
+    count: int = load_i64(groups, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    if count > 15:
+        count = 15
+    memcpy(ptr_add(block, _LOCALE_GROUPS), ptr_add(groups, PYBYTESOBJECT_DATA_OFFSET), count)
+    atomic_store_i64(global_addr("pcc_format_numeric_locale"), 0, ptr_to_int(block), "release")
+    return 0
+
+
+def _numeric_locale():
+    return int_to_ptr(atomic_load_i64(global_addr("pcc_format_numeric_locale"), 0, "acquire"))
+
+
+def _utf8_count(text, length: int) -> int:
+    count: int = 0
+    index: int = 0
+    while index < length:
+        if (load_i8(text, index) & 192) != 128:
+            count = count + 1
+        index = index + 1
+    return count
+
+
+def _group_digits(digits, count: int, min_width: int, group: int, separator: int, upper: int, locale, meta):
     # CPython _PyUnicode_InsertThousandsGrouping, written right to left.  With
     # sign-aware zero padding ``min_width`` asks for leading zeros, which are
     # grouped too ("0,001,234").  Returns a malloc'd buffer; the text is at
-    # meta[0] for meta[8] bytes.
+    # meta[0] for meta[8] bytes, which are meta[16] characters.
     if min_width < 0:
         min_width = 0
-    capacity: int = 2 * (count + min_width) + 8
+    separator_size: int = 1
+    separator_chars: int = 1
+    group_index: int = 0
+    if ptr_is_null(locale) == 0:
+        separator_size = load_i64(locale, _LOCALE_SEPARATOR)
+        separator_chars = _utf8_count(ptr_add(locale, _LOCALE_SEPARATOR + 8), separator_size)
+    extra: int = 0
+    capacity: int = (1 + separator_size) * (count + min_width) + 8
     out = malloc(capacity)
     if ptr_is_null(out) != 0:
         return out
@@ -1803,6 +1868,15 @@ def _group_digits(digits, count: int, min_width: int, group: int, separator: int
     use_separator: int = 0
     finished: int = 0
     while finished == 0:
+        if ptr_is_null(locale) == 0:
+            # A size stands for one group, the last one for all others, and
+            # CHAR_MAX (127) ends the grouping.
+            step: int = load_i8(locale, _LOCALE_GROUPS + group_index)
+            if step == 127:
+                group = 0
+            elif step != 0:
+                group = step
+                group_index = group_index + 1
         size: int = remaining
         if min_width > size:
             size = min_width
@@ -1816,7 +1890,11 @@ def _group_digits(digits, count: int, min_width: int, group: int, separator: int
         chars: int = remaining
         if chars > size:
             chars = size
-        if use_separator != 0:
+        if use_separator != 0 and ptr_is_null(locale) == 0:
+            write = write - separator_size
+            memcpy(ptr_add(out, write), ptr_add(locale, _LOCALE_SEPARATOR + 8), separator_size)
+            extra = extra + separator_size - separator_chars
+        elif use_separator != 0:
             write = write - 1
             store_i8(out, write, separator)
         index: int = 0
@@ -1841,9 +1919,10 @@ def _group_digits(digits, count: int, min_width: int, group: int, separator: int
         elif remaining <= 0 and min_width <= 0:
             finished = 1
         else:
-            min_width = min_width - 1
+            min_width = min_width - separator_chars
     store_i64(meta, 0, write)
     store_i64(meta, 8, capacity - write)
+    store_i64(meta, 16, capacity - write - extra)
     return out
 
 
@@ -1863,6 +1942,11 @@ def _layout_number(parsed, spec, parts):
         sign_count = 1
     prefix_len: int = load_i64(parts, _NUM_PREFIX_LEN)
     decimal: int = load_i64(parts, _NUM_DECIMAL)
+    locale = null()
+    if load_i64(parsed, _SPEC_TYPE) == 110:
+        locale = _numeric_locale()
+        if decimal != 0 and ptr_is_null(locale) == 0:
+            decimal = _utf8_count(ptr_add(locale, _LOCALE_DECIMAL + 8), load_i64(locale, _LOCALE_DECIMAL))
     frac_len: int = load_i64(parts, _NUM_FRAC_LEN)
     frac_separator: int = load_i64(parts, _NUM_FRAC_SEPARATOR)
     frac_chars: int = frac_len
@@ -1881,9 +1965,10 @@ def _layout_number(parsed, spec, parts):
     if fill_len == 1 and load_i8(fill, 0) == 48 and align == 61:
         min_width = width - other
     digit_len: int = load_i64(parts, _NUM_DIGITS_LEN)
-    grouped_meta = stack_alloc(16)
+    grouped_meta = stack_alloc(24)
     store_i64(grouped_meta, 0, 0)
     store_i64(grouped_meta, 8, 0)
+    store_i64(grouped_meta, 16, 0)
     grouped = null()
     if digit_len > 0:
         # Only %c and inf/nan have no digits; CPython pads those with the
@@ -1895,13 +1980,14 @@ def _layout_number(parsed, spec, parts):
             load_i64(parts, _NUM_GROUP),
             load_i64(parts, _NUM_SEPARATOR),
             load_i64(parts, _NUM_UPPER),
+            locale,
             grouped_meta,
         )
         if ptr_is_null(grouped) != 0:
             py_raise_owned(py_exc_new(19, cstr("out of memory")))
             return null()
     grouped_len: int = load_i64(grouped_meta, 8)
-    padding: int = width - (other + grouped_len)
+    padding: int = width - (other + load_i64(grouped_meta, 16))
     left: int = 0
     middle: int = 0
     right: int = 0
@@ -1928,7 +2014,9 @@ def _layout_number(parsed, spec, parts):
     _buffer_fill(state, fill, fill_len, middle)
     if grouped_len > 0:
         _buffer_append(state, ptr_add(grouped, load_i64(grouped_meta, 0)), grouped_len)
-    if decimal != 0:
+    if decimal != 0 and ptr_is_null(locale) == 0:
+        _buffer_append(state, ptr_add(locale, _LOCALE_DECIMAL + 8), load_i64(locale, _LOCALE_DECIMAL))
+    elif decimal != 0:
         _buffer_char(state, 46)
     if frac_len > 0:
         frac = load_ptr(parts, _NUM_FRAC)
