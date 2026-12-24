@@ -103,7 +103,7 @@ def test_decltype_nullptr_originals_execute_against_explicit_cpp17_reference(nam
     ('template<class T> int f(T x){using U=decltype(x);return 0;}','cpp.unsupported.decltype-templates'),
     ('using T=decltype(missing);','cpp.undeclared'),
     ('int f(int);int f(double);using T=decltype(f);','cpp.unsupported.decltype-functions'),
-    (PREFIX+'int f(){N n=0;return 0;}','cpp.invalid-conversion'),
+    (PREFIX+'int f(){N n=1;return 0;}','cpp.invalid-conversion'),
     (PREFIX+'int f(){N n=nullptr;int x=n;return x;}','cpp.invalid-conversion'),
     (PREFIX+'int f(){N n=nullptr;bool b=n;return 0;}','cpp.invalid-conversion'),
     (PREFIX+'int f(){const N n=nullptr;return +n;}','cpp.unsupported.pointer-operators'),

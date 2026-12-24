@@ -26,8 +26,20 @@ def _only_trivial_default(definition):
                for constructor in definition.constructors.overloads)
 
 
+def _default_only(owner):
+    """Whether only a trivial default constructor makes objects of this empty class."""
+    from pcc.frontends.cpp.inheritance import base_chain
+    return all(_only_trivial_default(step.definition) for step in [owner, *base_chain(owner)])
+
+
+def _copied_trivially(definition):
+    from pcc.frontends.cpp.constructors import is_copy_constructor
+    return not any(is_copy_constructor(constructor, definition.dtype)
+                   for constructor in definition.constructors.overloads)
+
+
 def empty_value(dtype):
-    """A complete empty class whose special members are implicit or defaulted, and trivial."""
+    """A complete empty class whose copies and destruction are trivial."""
     from pcc.frontends.cpp.classes import ClassType
     from pcc.frontends.cpp.inheritance import base_chain
     owner = unqualified(dtype)
@@ -35,7 +47,7 @@ def empty_value(dtype):
         return False
     for step in [owner, *base_chain(owner)]:
         definition = step.definition
-        if (definition.members or definition.polymorphic or not _only_trivial_default(definition)
+        if (definition.members or definition.polymorphic or not _copied_trivially(definition)
                 or definition.destructor is not None):
             return False
     return True
@@ -49,7 +61,8 @@ def left_out(parser, dtype, coord):
     if not isinstance(owner, ClassType):
         return False
     complete_layout = getattr(owner, "complete_layout", None)
-    if complete_layout is not None and not owner.complete and owner.template_origin.dtype.members is not None:
+    if (complete_layout is not None and getattr(owner, "layout_state", None) == "incomplete"
+            and owner.template_origin.dtype.members is not None):
         complete_layout(coord)
     triple = parser.types.target_triple
     return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))
@@ -75,9 +88,12 @@ def initializer(parser, expression, dtype):
 
 def split_parameters(parser, declarations, symbols, dtypes):
     """The C parameters, and the objects that named empty parameters denote."""
+    from pcc.frontends.cpp.class_parameters import declaration as address_declaration, indirect
     passed, objects = [], []
     for declaration, symbol, dtype in zip(declarations, symbols, dtypes):
-        if not left_out(parser, dtype, declaration.coord):
+        if indirect(parser, dtype, declaration.coord):
+            passed.append(address_declaration(parser, declaration, symbol, dtype))
+        elif not left_out(parser, dtype, declaration.coord):
             passed.append(declaration)
         elif symbol is not None:
             objects.append(parser._decl(symbol.c_name, dtype, declaration.coord,
@@ -114,7 +130,10 @@ def accepts(parser, argument, target, coord):
             or not ordinary_class_result_context(parser) or not left_out(parser, target, coord)):
         return False
     if unqualified(argument.dtype) is unqualified(target):
-        return True
+        from pcc.frontends.cpp.implicit_members import copying_constructors
+        return (not any(constructor.template_parameters
+                        for constructor in unqualified(target).definition.constructors.overloads)
+                or copying_constructors(parser, target, argument, coord) is None)
     if not derived_to_base(argument.dtype, target):
         return False
     require_accessible_base(parser.scope, unqualified(argument.dtype), unqualified(target), coord)
@@ -176,6 +195,10 @@ def temporary(parser, dtype, coord):
     if parser._peek().value == "{":
         from pcc.frontends.cpp.initializers import parse_initializer_list
         return listed(parser, owner, parse_initializer_list(parser), coord)
+    if not _default_only(owner):
+        from pcc.frontends.cpp.class_values import from_arguments, parse_call_arguments
+        from pcc.frontends.cpp.constructors import parse_constructor_argument
+        return from_arguments(parser, owner, parse_call_arguments(parser, parse_constructor_argument), coord)
     parser._expect("(")
     if not parser._accept(")"):
         raise CppDiagnostic("cpp.unsupported.class-initialization",
@@ -194,6 +217,10 @@ def listed(parser, dtype, clauses, coord, *, copy_initialization=False):
         only = clauses.clauses[0]
         if len(clauses.clauses) == 1 and not isinstance(only, ListInitializer) and unqualified(only.dtype) is owner:
             return only
+    if not _default_only(owner):
+        from pcc.frontends.cpp.class_values import constructed_from_list
+        return constructed_from_list(parser, owner, clauses, coord, copy_initialization=copy_initialization)
+    if clauses.clauses:
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a temporary of an empty class is implemented only with an empty initializer", coord)
     if copy_initialization and any(constructor.constructor_explicit

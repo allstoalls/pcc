@@ -142,12 +142,6 @@ INVALID = (
 )
 
 COPY_CLASS = 'struct S{S(int){}S(const S&){} };'
-DEFERRED = (
-    # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
-    # The original namespace object precedes the reference default and needs its own lifetime owner.
-    ('class-reference-default', 'struct N{};N node;struct H{H(const N&n=node){}};',
-     'cpp.unsupported.default-argument-context'),
-)
 
 
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
@@ -201,11 +195,4 @@ def test_invalid_class_reference_constructor_stops_before_emission(name, source,
     monkeypatch.setattr(owned_object_emit, 'emit_owned_object', forbidden)
     with pytest.raises(CppDiagnostic) as error:
         compile_host_cpp(((name+'.cpp', source),))
-    assert error.value.code == code
-
-
-@pytest.mark.parametrize('name,source,code', DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_unowned_class_reference_domains_remain_explicit(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
     assert error.value.code == code

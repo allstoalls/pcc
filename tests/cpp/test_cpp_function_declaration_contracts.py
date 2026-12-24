@@ -1,7 +1,7 @@
 """N4659 [except.spec], [dcl.attr.noreturn]: declaration contracts, not EH.
 
-No noexcept or noreturn definitions are admitted until runtime enforcement
-exists. A call needs none: the contract obliges the function that is called.
+A call relies on the contract, which obliges the function that is called.
+Definitions of [[noreturn]] functions run in test_cpp_specialization_bodies.py.
 """
 import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
@@ -52,8 +52,6 @@ def test_nodiscard_is_accepted_and_is_no_contract():
     ('extern "C" int f() noexcept; namespace n{extern "C" int f();}', 'cpp.conflicting-exception-specification'),
     ('void f(); [[noreturn]] void f();', 'cpp.invalid-noreturn'),
     ('[[noreturn]] int object;', 'cpp.invalid-noreturn'),
-    ('[[noreturn]] void f(){}', 'cpp.unsupported.exceptions'),
-    ('[[noreturn]] void f(); void f(){}', 'cpp.unsupported.exceptions'),
     ('int x; int f() noexcept(x);', 'cpp.unsupported.exceptions'),
     ('int x; int f() noexcept(x=1);', 'cpp.unsupported.exceptions'),
     ('int side(); int f() noexcept(side());', 'cpp.unsupported.exceptions'),

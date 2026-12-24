@@ -74,6 +74,20 @@ def allocation_support(ir):
     return [unit[1] for unit in units]
 
 
+# For a program that prints: `recorded()` is one number for all the text that it printed.
+RECORDER = '''#undef snprintf
+extern "C" int snprintf(char *, unsigned long, const char *, ...);
+static char recorded_text[8192];
+static int recorded_size;
+static int recorded() {
+    unsigned total = 0;
+    for (int i = 0; i < recorded_size; i++) total = total * 31 + recorded_text[i];
+    return total & 0x7fffffff;
+}
+#define printf(...) (recorded_size += snprintf(recorded_text + recorded_size, sizeof recorded_text - recorded_size, __VA_ARGS__))
+'''
+
+
 def run_owned_cpp(units, tmp_path, monkeypatch):
     """Compile every unit, run the observer, return cpp_test_entry()'s int."""
     from pcc.backend import macho_exec, macho_obj

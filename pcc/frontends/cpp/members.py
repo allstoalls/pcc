@@ -31,7 +31,13 @@ def encoded_member_name(name, parameters=()):
     return str(len(name)) + name
 
 
-def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None, conversion=None):
+def encoded_qualifiers(method):
+    """The cv-qualifiers and the ref-qualifier in the nested name of a member function."""
+    return ("K" if method.method_const else "") + {None: "", "&": "R", "&&": "O"}[method.method_ref_qualifier]
+
+
+def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None, conversion=None,
+                  reference=None):
     substitutions = [] if substitutions is None else substitutions
     prefix = _mangle_type(unqualified(owner), substitutions)
     # Use the type owner's real namespace/template-prefix substitution order.
@@ -40,7 +46,8 @@ def mangle_member(owner, name, parameters, const=False, variadic=False, substitu
         prefix = prefix[1:-1]
     encoded_name = (encoded_member_name(name, parameters) if conversion is None
                     else "cv" + _mangle_type(conversion, substitutions))
-    encoded = "_ZN" + ("K" if const else "") + prefix + encoded_name + "E"
+    encoded = ("_ZN" + ("K" if const else "") + {None: "", "&": "R", "&&": "O"}[reference]
+               + prefix + encoded_name + "E")
     return encoded + ("".join(_mangle_type(unqualified(t), substitutions)
                               for t in parameters) + ("z" if variadic else "") or "v")
 
@@ -49,8 +56,9 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
     if symbol.template_parameters:
         from pcc.frontends.cpp.member_templates import declare_member_template
         return declare_member_template(definition, symbol, const, outside, static)
-    if static and const:
-        raise CppDiagnostic("cpp.static-member-cv", "a static member function cannot have cv-qualifiers", symbol.coord)
+    if static and (const or symbol.method_ref_qualifier):
+        raise CppDiagnostic("cpp.static-member-cv", "a static member function cannot have cv-qualifiers or a ref-qualifier",
+                            symbol.coord)
     scope = definition.scope
     group = scope.names.get(symbol.name)
     if group is not None and (group.kind != "function"
@@ -71,7 +79,9 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
                                         "static and non-static members cannot share an explicit signature", symbol.coord)
                 if const:
                     raise CppDiagnostic("cpp.static-member-cv", "a static member function cannot have cv-qualifiers", symbol.coord)
-            if previous.parameters != symbol.parameters or previous.method_const != const:
+            check_ref_qualifiers(previous, symbol, previous.parameters == symbol.parameters)
+            if (previous.parameters != symbol.parameters or previous.method_const != const
+                    or previous.method_ref_qualifier != symbol.method_ref_qualifier):
                 continue
             if not same_type(previous.dtype, symbol.dtype):
                 raise CppDiagnostic("cpp.conflicting-return-type", "member return type differs", symbol.coord)
@@ -92,7 +102,7 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
     symbol.internal_linkage = definition.dtype.internal_linkage
     if encode_name:
         symbol.c_name = mangle_member(definition.dtype, symbol.name, symbol.parameters, const, symbol.variadic,
-                                      conversion=symbol.conversion_type)
+                                      conversion=symbol.conversion_type, reference=symbol.method_ref_qualifier)
     if group is None:
         group = Symbol(symbol.name, "function", symbol.coord)
         group.class_owner = definition.dtype
@@ -103,6 +113,33 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
     return symbol
 
 
+def check_ref_qualifiers(first, second, same_parameters):
+    """[over.load]/2.3: with the same parameters, each function or none has a ref-qualifier."""
+    if same_parameters and (first.method_ref_qualifier is None) != (second.method_ref_qualifier is None):
+        raise CppDiagnostic("cpp.ref-qualifier-overload", "member functions with the same parameters cannot be "
+                            "overloaded with and without a ref-qualifier", second.coord)
+
+
+def accepting_object(methods, rvalue):
+    """The functions whose object parameter binds an object of this value category.
+
+    [over.match.funcs]/4-5: one without a ref-qualifier takes any object, and
+    `const &` also takes an rvalue. [over.ics.rank]/3.2.3: `&&` is better then.
+    The candidates that remain differ in the cv-qualification at most, which
+    their pointer parameters rank.
+    """
+    from pcc.frontends.cpp.templates import type_key
+    accepted = [method for method in methods if method.method_ref_qualifier is None or (
+        method.method_ref_qualifier == "&&" or method.method_const if rvalue else method.method_ref_qualifier == "&")]
+    moving = [method for method in accepted if method.method_ref_qualifier == "&&"] if rvalue else []
+
+    def replaced(method):
+        return method.method_ref_qualifier == "&" and any(
+            other.method_const and list(map(type_key, other.parameters)) == list(map(type_key, method.parameters))
+            and bool(other.template_parameters) == bool(method.template_parameters) for other in moving)
+    return [method for method in accepted if not replaced(method)] if moving else accepted
+
+
 def object_pointer_type(method):
     owner = ConstType(method.class_owner) if method.method_const else method.class_owner
     return PointerType(owner)
@@ -111,7 +148,7 @@ def object_pointer_type(method):
 def select_member_overload(parser, group, object_expression, arguments, coord):
     """Shared implicit-object ranking, usable before body projection."""
     candidates = Symbol(group.name, "function", coord)
-    for method in group.overloads:
+    for method in accepting_object(group.overloads, object_expression.rvalue_object):
         candidate = Symbol(method.name, "function", method.coord, dtype=method.dtype,
                            parameters=(object_pointer_type(method),) + method.parameters)
         candidate.neutral_object = getattr(method, "method_static", False)
@@ -160,9 +197,9 @@ def call_named_member(parser, group, arguments, coord, virtual_dispatch=True):
     try:
         object_expression = parser._implicit_object(group.class_owner, coord)
     except CppDiagnostic as error:
-        if error.code != "cpp.nonstatic-member-without-object":
+        if error.code not in ("cpp.nonstatic-member-without-object", "cpp.lambda-uncaptured"):
             raise
-        object_expression = None
+        object_expression, missing = None, error
     from pcc.frontends.cpp.parser import Expression
     contrived = object_expression or Expression(None, PointerType(group.class_owner))
     selected = select_member_overload(parser, group, contrived,
@@ -170,7 +207,7 @@ def call_named_member(parser, group, arguments, coord, virtual_dispatch=True):
     if getattr(selected, "method_static", False):
         return call_static_member(parser, single_overload(group, selected, coord), arguments, coord)
     if object_expression is None:
-        raise CppDiagnostic("cpp.nonstatic-member-without-object", "a non-static member requires an object", coord)
+        raise missing
     return call_member(parser, single_overload(group, selected, coord), object_expression, arguments, coord,
                        virtual_dispatch=virtual_dispatch)
 

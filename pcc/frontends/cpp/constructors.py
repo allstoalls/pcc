@@ -562,6 +562,8 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
                     raise
                 symbol.constexpr = False  # [dcl.constexpr]/6: this specialization is still valid.
         body.block_items = list(symbol.parameter_objects) + storage + stores + body.block_items
+        from pcc.frontends.cpp.class_parameters import place
+        place(parameter_scope.names.values(), body)
     finally:
         parser.full_expression, parser.temporary_storage = enclosing
         parser.scope = parent
@@ -843,13 +845,17 @@ def _require_value_parameter(parser, owner, dtype, coord, *, used):
         if not used:
             return
         complete_layout(coord)
-    if not available(parser, plain):
+    from pcc.frontends.cpp.class_parameters import indirect
+    if not available(parser, plain) and not indirect(parser, plain, coord):
         raise CppDiagnostic("cpp.unsupported.class-value-abi",
                             "constructor class-by-value arguments require copy semantics", coord)
 
 
 def convert_constructor_argument(parser, expression, dtype, coord):
     """The C argument of a selected constructor's parameter."""
+    if expression.parameter_object:
+        from pcc.frontends.cpp.class_parameters import passed
+        return passed(expression, coord)
     if is_class_type(dtype):
         from pcc.frontends.cpp.class_values import same_class_value
         _require_value_parameter(parser, None, dtype, coord, used=True)

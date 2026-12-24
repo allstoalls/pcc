@@ -7,13 +7,17 @@ Calls clone typed bound expressions, never reparse names in the caller scope.
 A function template that is bound per specialization keeps the tokens of its
 defaults. A call that needs one binds it for the selected specialization, with
 the template parameters as concrete types and constants ([temp.inst]/10).
+
+The default of a reference or a class is bound for each call, because the
+full-expression of the call owns the temporary objects. Its names are those
+that the declaration found.
 """
 from copy import deepcopy
 
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.sema import Scope, retained_serial
-from pcc.frontends.cpp.types import ReferenceType, unqualified
+from pcc.frontends.cpp.types import ReferenceType, const_qualified, unqualified
 
 
 class DefaultArgument:
@@ -29,14 +33,12 @@ class DefaultArgument:
         self.declaration_index = None
         self.template_parameters = None  # Of the declaration that this default belongs to.
         self.serial = None
+        self.at_call = False  # Bound for one call, whose full-expression owns the temporaries.
 
 
 def collect(parser, dtype):
     """Retain the exact assignment-expression token interval, no rewriting."""
     token = parser._expect('=')
-    if isinstance(dtype, ReferenceType):
-        raise CppDiagnostic('cpp.unsupported.default-argument-context',
-                            'reference defaults require binding/lifetime semantics', token.coord)
     signature = parser.signature_parameters if parser.retained_signature else None
     if (parser.parsing_template or parser.template_function is not None) and signature is None:
         raise CppDiagnostic('cpp.unsupported.default-argument-context',
@@ -75,9 +77,9 @@ def collect(parser, dtype):
     scope = Scope(parser.scope.parent)
     scope.names.update(parser.scope.names)
     record = DefaultArgument(tokens, dtype, scope, tuple(scope.names.values()), token.coord)
+    record.serial = retained_serial(scope)
     if signature is not None:
         record.template_parameters, record.scope = signature
-        record.serial = retained_serial(scope)
     elif scope.parent.kind != 'class':
         # This also precedes introduction of the function's own declarator name.
         bind(parser, record)
@@ -107,10 +109,14 @@ def bind(parser, record):
         # Each declaration has its own potentially-evaluated context, even
         # when binding is requested by a call inside another default's sizeof.
         parser.unevaluated_depth = 0
-        expression = parser._expression()
-        if parser._peek().kind != 'EOF':
-            raise CppDiagnostic('cpp.unsupported.default-argument-context',
-                                'default expression requires unimplemented grammar', parser._peek().coord)
+        makes_object = _makes_object(record.dtype)
+        if makes_object and not record.at_call:
+            _check_object(parser, record)
+            record.expression = Expression(None, unqualified(record.dtype))
+            return record.expression
+        expression = _whole_expression(parser)
+        if makes_object:
+            return expression
         from pcc.frontends.cpp.conversion_functions import converted
         expression = converted(parser, expression, unqualified(record.dtype), record.coord)
         parser._require_value(expression)
@@ -125,14 +131,52 @@ def bind(parser, record):
          parser.default_argument_binding, parser.unevaluated_depth) = previous
 
 
-def _bind_specialization(parser, record, selected, index):
-    """The default of parameter `index` of a function template specialization."""
+def _makes_object(dtype):
+    from pcc.frontends.cpp.classes import is_class_type
+    return isinstance(dtype, ReferenceType) or is_class_type(dtype)
+
+
+def _whole_expression(parser):
+    expression = parser._expression()
+    if parser._peek().kind != 'EOF':
+        raise CppDiagnostic('cpp.unsupported.default-argument-context',
+                            'default expression requires unimplemented grammar', parser._peek().coord)
+    return expression
+
+
+def _check_object(parser, record):
+    """[dcl.fct.default]/5: the declaration checks the initialization, which each call evaluates."""
+    from pcc.frontends.cpp.class_temporaries import FullExpression
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.references import convert_call_arguments, materialize_arguments
+    previous = parser.full_expression, parser.temporary_storage, parser.open_temporaries
+    parser.full_expression, parser.temporary_storage, parser.open_temporaries = FullExpression(), [], {}
+    record.at_call = True
+    try:
+        expression = _whole_expression(parser)
+        if (isinstance(record.dtype, ReferenceType) and not record.dtype.rvalue
+                and is_class_type(record.dtype.referent) and not const_qualified(record.dtype.referent)
+                and unqualified(expression.dtype) is unqualified(record.dtype.referent) and not expression.lvalue):
+            raise CppDiagnostic("cpp.invalid-reference-binding",
+                                "a reference to a type that is not const requires an lvalue", record.coord)
+        _, bound = materialize_arguments(parser, [expression], [record.dtype], record.coord)
+        convert_call_arguments(parser, bound, [record.dtype], record.coord)
+    finally:
+        record.at_call = False
+        parser.full_expression, parser.temporary_storage, parser.open_temporaries = previous
+
+
+def _bind_call(parser, record, selected, index):
+    """The default of parameter `index` for one call or for a function template specialization."""
     from pcc.frontends.cpp.retained_class_templates import parameter_scope
     root = record.scope.global_scope()
     horizon, instantiating = root.definition_horizon, parser.instantiating_template
-    bound = DefaultArgument(
-        record.tokens, selected.parameters[index],
-        parameter_scope(record.scope, record.template_parameters, selected.template_arguments), (), record.coord)
+    scope, parameters = record.scope, record.parameters
+    if record.template_parameters is not None:
+        scope, parameters = parameter_scope(scope, record.template_parameters, selected.template_arguments), ()
+    bound = DefaultArgument(record.tokens, selected.parameters[index], scope, parameters, record.coord)
+    bound.function = record.function
+    bound.at_call = _makes_object(bound.dtype)
     root.definition_horizon, parser.instantiating_template = record.serial, False
     try:
         return bind(parser, bound)
@@ -201,7 +245,7 @@ def expand(parser, symbol, arguments, coord):
         if record is None:
             raise CppDiagnostic('cpp.no-viable-overload', 'missing required argument', coord)
         if record.template_parameters is not None:
-            result.append(_bind_specialization(parser, record, symbol, index))
+            result.append(_bind_call(parser, record, symbol, index))
             continue
         active = getattr(parser, 'default_argument_binding', None)
         forward_default = (active is not None and record.scope.parent is active.scope.parent
@@ -216,6 +260,9 @@ def expand(parser, symbol, arguments, coord):
             # silently admit the forward-use extension as C++17 support.
             raise CppDiagnostic('cpp.unsupported.default-argument-context',
                                 'forward use of a later class default argument is not implemented', coord)
+        if bound.node is None:
+            result.append(_bind_call(parser, record, symbol, index))
+            continue
         # Keep semantic dtype identity; deepcopy only the projected C AST.
         result.append(Expression(deepcopy(bound.node), bound.dtype,
                                  constant_fact=bound.constant_fact))

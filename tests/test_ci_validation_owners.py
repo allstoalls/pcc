@@ -22,12 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
     "aggregate_and_string_arrays": 6, "alias_templates": 2, "array_references": 4, "assignment_functions": 4,
-    "assignment_lvalues": 5, "assignment_order": 6, "atomic_header": 3, "block_alignment": 4,
-    "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21, "c_compatibility_headers": 1,
-    "c_header_declarations": 4, "call_and_initialization_gaps": 4, "class_casts_and_queries": 5,
-    "class_member_constants_and_conversions": 8, "class_parameter_packs": 5, "class_prvalues": 4,
-    "class_result_objects": 5, "class_result_register": 3, "class_temporaries": 10, "class_values": 18,
-    "constant_calls": 3, "constant_packs": 2, "constant_static_members": 4, "constexpr_member_functions": 14,
+    "assignment_lvalues": 5, "assignment_operands": 3, "assignment_order": 6, "atomic_header": 3,
+    "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
+    "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
+    "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
+    "class_parameters": 5, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
+    "class_temporaries": 10, "class_values": 18, "condition_declarations": 1, "constant_calls": 3,
+    "constant_packs": 2, "constant_static_members": 4, "constexpr_member_functions": 14,
     "constructor_templates": 8, "conversion_functions": 13, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deleted_functions": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
     "dependent_template_bases": 1, "dollar_identifiers": 1, "dynamic_initialization": 1,
@@ -40,17 +41,18 @@ CPP_DARWIN_FEATURES = {
     "library_header_forms": 5, "library_values": 6, "limits_headers": 2, "max_alignment": 2,
     "member_and_explicit_templates": 4, "member_function_template_instances": 19, "member_pointers": 1,
     "memory_builtins": 1, "minmax": 6, "mutex_and_vector_headers": 3, "namespace_class_objects": 7,
-    "nested_casts_and_array_parameters": 1, "noexcept_operator": 3, "nondeduced_specializations": 1,
-    "null_macro": 1, "parameter_member_types": 3, "partial_template_ids": 4, "pointer_templates": 1,
-    "qualified_template_types": 3, "range_loops": 12, "record_alignment": 1, "reference_members": 17,
-    "restricted_pointers": 1, "retained_class_templates": 10, "returned_lists_and_function_names": 2,
-    "rvalue_references": 34, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 9,
-    "specialization_bound_templates": 6, "static_cast_objects": 13, "static_class_arrays": 2,
-    "static_tables_and_instantiations": 6, "static_variable_templates": 1, "std_function": 6,
-    "tag_dispatch_templates": 2, "template_addresses": 3, "template_class_results": 7, "template_defaults": 2,
-    "template_parameter_bases": 19, "thread_local_scalars": 1, "three_way_comparison": 6, "tuple_header": 3,
-    "tuple_language_forms": 4, "type_traits": 7, "unit_local_classes": 8, "unordered_containers": 6,
-    "utility_header": 17, "variable_template_signatures": 1}
+    "nested_casts_and_array_parameters": 1, "new_initializers": 1, "noexcept_operator": 3,
+    "nondeduced_specializations": 1, "null_macro": 1, "parameter_member_types": 3, "partial_template_ids": 4,
+    "pointer_templates": 1, "qualified_template_types": 3, "range_loops": 12, "record_alignment": 1,
+    "ref_qualifiers": 2, "reference_members": 17, "restricted_pointers": 1, "retained_class_templates": 10,
+    "returned_lists_and_function_names": 2, "rvalue_references": 34, "shared_definitions": 2, "sign_traits": 1,
+    "signature_expressions": 9, "specialization_bodies": 7, "specialization_bound_templates": 6,
+    "static_cast_objects": 13, "static_class_arrays": 2, "static_tables_and_instantiations": 6,
+    "static_variable_templates": 1, "std_function": 6, "tag_dispatch_templates": 2, "template_addresses": 3,
+    "template_class_results": 7, "template_defaults": 2, "template_parameter_bases": 19,
+    "thread_local_scalars": 1, "three_way_comparison": 6, "tuple_header": 3, "tuple_language_forms": 4,
+    "type_traits": 7, "unit_local_classes": 8, "unordered_containers": 6, "utility_header": 17,
+    "variable_template_signatures": 1}
 # Other shared modules with tests for a Darwin host or its tools, by tests/<name>.py: how many
 # tests macOS owns for each set of tools they take from PATH.
 SHARED_DARWIN_MODULES = {
@@ -386,9 +388,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 674 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 727 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 211
+    assert len(grouped_native) == 693 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 746 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 223
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

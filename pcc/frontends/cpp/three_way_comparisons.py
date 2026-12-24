@@ -58,7 +58,7 @@ def _operand_type(parser, lhs, rhs, coord):
 
 
 def compare(parser, lhs, rhs, coord):
-    from pcc.frontends.cpp.class_values import _from_arguments, value
+    from pcc.frontends.cpp.class_values import from_arguments, value
     from pcc.frontends.cpp.parser import Expression
     if parser.template_function is not None:
         raise CppDiagnostic("cpp.unsupported.three-way-comparison",
@@ -83,7 +83,7 @@ def compare(parser, lhs, rhs, coord):
                  c_ast.TernaryOp(test("=="), number("0"), number("2"), coord))
     order = c_ast.TernaryOp(test("<"), c_ast.UnaryOp("-", number("1"), coord),
                             c_ast.TernaryOp(test(">"), number("1"), unordered, coord), coord)
-    result = _from_arguments(parser, owner, [Expression(order, "int"), parser._literal("int", "0", "nullptr", coord)], coord)
+    result = from_arguments(parser, owner, [Expression(order, "int"), parser._literal("int", "0", "nullptr", coord)], coord)
     body = c_ast.Compound([*declarations, result.node], coord)
     return value(c_ast.StmtExpr(body, coord), owner, coord)
 

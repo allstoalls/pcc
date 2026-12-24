@@ -41,13 +41,13 @@ def _found(parser, operator, operands, coord):
     if functions is not None:
         combined.overloads.extend(functions.overloads)
     if group is not None:
-        members, errors = member_template_calls.candidates(parser, group, list(operands[1:]), coord)
+        # [over.match.funcs]/5: a member without a ref-qualifier takes a temporary object too.
+        temporary = not (operands[0].lvalue or operands[0].assignment_result) or operands[0].rvalue_object
+        members, errors = member_template_calls.candidates(parser, group, list(operands[1:]), coord, rvalue=temporary)
         for candidate in members.overloads:
             method = candidate.member_origin
             owner = object_pointer_type(method).pointee
-            # [over.match.funcs]/5: a member without a ref-qualifier takes a temporary object too.
-            temporary = not (operands[0].lvalue or operands[0].assignment_result)
-            bound = RvalueReferenceType if temporary and not getattr(method, "method_const", False) else ReferenceType
+            bound = RvalueReferenceType if not operands[0].lvalue and temporary and not getattr(method, "method_const", False) else ReferenceType
             receiver = bound(owner)
             candidate.parameters = (receiver,) + method.parameters
             candidate.member_group = group
@@ -69,7 +69,7 @@ def _declares_inequality(candidate):
     group = None if scope is None else scope.names.get("operator!=")
 
     def signature(symbol):
-        return (len(symbol.template_parameters), getattr(symbol, "method_const", False),
+        return (len(symbol.template_parameters), getattr(symbol, "method_const", False), symbol.method_ref_qualifier,
                 tuple(map(type_key, symbol.parameters)))
     return group is not None and any(signature(other) == signature(origin) for other in group.overloads)
 

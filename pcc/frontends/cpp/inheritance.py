@@ -134,11 +134,19 @@ def parse_base_clause(parser, definition_keyword, dtype):
             unsupported("virtual base classes are not implemented", parser._peek().coord)
     from pcc.frontends.cpp.retained_class_templates import names_argument
     dependent = names_argument(parser, parser.cursor.position, ("{", ","))
+    from pcc.frontends.cpp.classes import ClassType, require_complete
+    if parser._peek().value == "decltype":
+        from pcc.frontends.cpp.template_id_members import member_follows, nested_type
+        from pcc.frontends.cpp.type_queries import parse_decltype
+        coord, base = parser._peek().coord, parse_decltype(parser)
+        base = unqualified(nested_type(parser, base) if member_follows(parser) else base)
+        if not isinstance(base, ClassType):
+            raise CppDiagnostic("cpp.invalid-base", "a base specifier requires a class name", coord)
+        return _concrete_base(parser, base, access, coord, dependent)
     name = parser._name()
     symbol = parser._template_named(parser.scope.resolve_name(name))
     from pcc.frontends.cpp.templates import TypeParameter
     from pcc.frontends.cpp.class_templates import InjectedClassPattern
-    from pcc.frontends.cpp.classes import ClassType, require_complete
     if (name.template_arguments if hasattr(name, "template_arguments") else False) or parser._peek().value == "<":
         # [temp.dep]/3: a concrete simple-template-id base has the same
         # definition-point binding as an ordinary nondependent named base.
@@ -154,12 +162,7 @@ def parse_base_clause(parser, definition_keyword, dtype):
                 base = unqualified(member)
                 if not isinstance(base, ClassType):
                     raise CppDiagnostic("cpp.invalid-base", "a base specifier requires a class name", name.coord)
-            require_complete(base, name.coord)
-            if base.is_final:
-                raise CppDiagnostic("cpp.derive-final-class",
-                                    "cannot derive from final class '" + base.name + "'", name.coord)
-            _require_single_base(parser)
-            return BaseSpecifier(base, access, name.coord, dependent)
+            return _concrete_base(parser, base, access, name.coord, dependent)
         previous = getattr(parser, 'class_template_member_declaration', False)
         previous_alias = getattr(parser, 'class_template_member_alias', False)
         parser.class_template_member_declaration = True
@@ -192,13 +195,17 @@ def parse_base_clause(parser, definition_keyword, dtype):
             raise CppDiagnostic("cpp.invalid-base", "a base specifier requires a class name", name.coord)
     if base is dtype:
         raise CppDiagnostic("cpp.invalid-base", "a class cannot be its own base", name.coord)
-    require_complete(base, name.coord)
-    if base.is_final:
-        raise CppDiagnostic("cpp.derive-final-class",
-                            "cannot derive from final class '" + base.name + "'", name.coord)
-    _require_single_base(parser)
     del colon
-    return BaseSpecifier(base, access, name.coord, dependent)
+    return _concrete_base(parser, base, access, name.coord, dependent)
+
+
+def _concrete_base(parser, base, access, coord, dependent):
+    from pcc.frontends.cpp.classes import require_complete
+    require_complete(base, coord)
+    if base.is_final:
+        raise CppDiagnostic("cpp.derive-final-class", "cannot derive from final class '" + base.name + "'", coord)
+    _require_single_base(parser)
+    return BaseSpecifier(base, access, coord, dependent)
 
 
 def using_declaration(parser, definition):
@@ -281,7 +288,7 @@ def instantiate_base(parser, specifier, arguments, instance):
 
 def record_fields(dtype, types, coord):
     """Storage facts in ClassDefinition.c_declaration order: (layout, data size)."""
-    from pcc.frontends.cpp.size_queries import object_layout
+    from pcc.frontends.cpp.size_queries import member_layout, object_layout
     from pcc.frontends.c.c_abi_layout import pointer_scalar_layout
     definition = unqualified(dtype).definition
     fields = []
@@ -293,7 +300,7 @@ def record_fields(dtype, types, coord):
     if specifier is not None and not is_empty_class(specifier.dtype):
         fields.append((object_layout(specifier.dtype, types, coord), data_size(specifier.dtype, types, coord)))
     for member in definition.members:
-        layout = object_layout(member.dtype, types, member.coord)
+        layout = member_layout(member, types)
         fields.append((layout, layout.size))  # A member's tail padding is never reused.
     return fields
 
@@ -314,12 +321,12 @@ def _reuses_tail_padding(base, member, types, coord):
     the derived class as a C record. An aligned first member consumes the
     entire gap even if the base's last field left several padding bytes.
     """
-    from pcc.frontends.cpp.size_queries import object_layout
+    from pcc.frontends.cpp.size_queries import member_layout, object_layout
     end = data_size(base, types, coord)
     size = object_layout(base, types, coord).size
     if end >= size:
         return False
-    alignment = object_layout(member.dtype, types, member.coord).alignment
+    alignment = member_layout(member, types).alignment
     return ((end + alignment - 1) & ~(alignment - 1)) < size
 
 
@@ -451,6 +458,7 @@ def base_subobject(parser, expression, base, coord):
         result.discarded_known = expression.discarded_known
         result.discarded_node = expression.discarded_node
         result.discarded_fact = expression.discarded_fact
+        result.rvalue_object = expression.rvalue_object
         if step is unqualified(base):
             return result
     raise ValueError("base_subobject requires a proper base")

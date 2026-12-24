@@ -36,7 +36,8 @@ def mangle_member_instance(origin, arguments, substitutions=None):
         name = 'C1' if constructor else operator or str(len(origin.name)) + origin.name
         substitutions.append(key)
     args = mangle_function_arguments(declared, arguments, substitutions, private, packs)
-    result = '_ZN' + ('K' if origin.method_const else '') + prefix + name + 'I' + args + 'EE'
+    from pcc.frontends.cpp.members import encoded_qualifiers
+    result = '_ZN' + ('' if constructor else encoded_qualifiers(origin)) + prefix + name + 'I' + args + 'EE'
     if not constructor:  # 5.1.5.1: a constructor's return type is not encoded.
         result += mangle_template_type(origin.dtype, substitutions, private)
     result += ''.join(mangle_template_type(t, substitutions, private) for t in origin.parameters) or 'v'
@@ -64,7 +65,7 @@ def make_candidate(parser, origin, bindings):
                        arity=len(origin.parameters))
     candidate.template_origin = origin
     candidate.template_arguments = bindings
-    for key in ('class_owner', 'method_const', 'method_static', 'access', 'owner',
+    for key in ('class_owner', 'method_const', 'method_ref_qualifier', 'method_static', 'access', 'owner',
                 'internal_linkage', 'variadic', 'noreturn', 'deleted_template'):
         setattr(candidate, key, getattr(origin, key))
     from pcc.frontends.cpp.exception_specifications import specialize
@@ -98,7 +99,8 @@ def instantiate_body(parser, instance, request_coord):
     from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
     from pcc.frontends.cpp.members import object_pointer_type
     origin = instance.template_origin
-    if origin.retained_body is not None:
+    from pcc.frontends.cpp.member_templates import binds_tokens
+    if binds_tokens(origin, instance.template_arguments):
         from pcc.frontends.cpp.retained_member_templates import instantiate_body as instantiate_retained
         return instantiate_retained(parser, instance, request_coord)
     if origin.pattern is None:

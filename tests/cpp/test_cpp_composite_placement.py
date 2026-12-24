@@ -112,12 +112,6 @@ POTENTIALLY_THROWING = (
 )
 
 DEFERRED = (
-    ('implicit-trivial-composite-d1-stays-outside-this-batch',
-     'struct M{};struct O{M member;};void f(O*p){p->~O();}',
-     'cpp.unsupported.destructor-subobjects'),
-    ('implicit-composite-placement-c1',
-     'struct M{int n;};struct O{M member;~O(){}};void f(void*p){new(p)O;}',
-     'cpp.unsupported.placement-implicit-construction'),
     ('array-member-lifetimes',
      'struct M{M(){}~M(){}};struct O{M members[2];O(){}~O(){}};',
      'cpp.unsupported.class-array-members'),

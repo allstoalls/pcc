@@ -1,0 +1,117 @@
+"""Assignment from a braced list and `C::operator@(arguments)`.
+
+N4659 [expr.ass]/9, [over.ass], [over.oper]/4. `x = {v}` initializes the parameter of
+an `operator=`, or a new value of a scalar type. `Base::operator=(other)` assigns the
+base subobject, also when the class or the base declares no operator. GAPS are explicit.
+"""
+import pytest
+
+from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.darwin_execution import (
+    RECORDER, REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+)
+from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp
+from tests.cpp.test_cpp_owned_execution import owned_only
+
+PROGRAMS = (
+    ('braced-lists', 1936304008, r'''
+#include <string>
+#include <vector>
+#include <initializer_list>
+''' + RECORDER + r'''
+struct A { int x; A(int v) { x = v; } A(int a, int b) : x(a * b) {} };
+struct B { int s = 0; B &operator=(std::initializer_list<int> l) { s = 0; for (int i : l) s += i; return *this; } B &operator=(const B &) = default; };
+struct C { std::string a; int b; };
+template <class T> struct D { T t; D() : t(5) {} D(T v) : t(v) {} template <class U = T> D &operator=(U &&u) { t = u + 100; return *this; } };
+static void program() {
+  A a(1); a = {2}; printf("%d ", a.x); a = {3, 4}; printf("%d ", a.x);
+  B b; b = {1, 2, 3}; printf("%d ", b.s); b = {}; printf("%d\n", b.s);
+  std::vector<int> v; v = {1, 2, 3}; printf("%d ", (int)v.size()); v = {}; printf("%d\n", (int)v.size());
+  std::string s = "abc"; s = {}; printf("%d ", (int)s.size()); s = 'q'; printf("%s ", s.c_str()); s = {'a', 'b'}; printf("%s\n", s.c_str());
+  D<int> d; d = {7}; printf("%d ", d.t); d = 7; printf("%d\n", d.t);
+}
+int cpp_test_entry() { program(); return recorded(); }
+'''),
+    ('qualified-operators', 2107045608, RECORDER + r'''
+struct B { int v; B() : v(1) {} B &operator=(const B &o) { v = o.v + 1; return *this; } int operator+(int x) { return v + x; } int operator-(int x) { return v - x; } };
+struct D : B { D() {} D &operator=(const D &o) { B::operator=(o); return *this; } int f() { return B::operator+(4); } int operator-(int x) { return 100 + B::operator-(x); } };
+struct T { int x; }; struct U : T { U() { x = 3; } U &operator=(const U &o) { T::operator=(o); T::operator=(T{x + 1}); return *this; } };
+struct M { int *p; M() : p(new int(1)) {} M(M &&o) : p(o.p) { o.p = nullptr; } M &operator=(M &&o) { delete p; p = o.p; o.p = nullptr; return *this; } ~M() { delete p; } }; struct N : M { N() {} N(N &&) = default; N &operator=(N &&o) { M::operator=(static_cast<M &&>(o)); return *this; } };
+static void program() { D a, b; b.v = 6; a = b; printf("%d %d %d %d\n", a.v, a.f(), a.B::operator+(2), a - 1); a.B::operator=(b); printf("%d\n", a.v); U u, w; w.x = 9; u = w; printf("%d\n", u.x); N m, n; *n.p = 5; m = static_cast<N &&>(n); printf("%d %d\n", *m.p, n.p == nullptr); D *q = &a; q->B::operator=(b); printf("%d %d\n", a.v, q->B::operator-(1)); }
+int cpp_test_entry() { program(); return recorded(); }
+'''),
+    ('qualified-operators-in-templates', 1155526705, RECORDER + r'''
+template <class T> struct B { T v; B() : v(1) {} B &operator=(const B &o) { v = o.v + 1; return *this; } T operator+(T x) { return v + x; } T get() { return v; } };
+template <class T> struct D : B<T> { D() {} D &operator=(const D &o) { B<T>::operator=(o); return *this; } T f() { return B<T>::operator+(4) + B<T>::get(); } };
+struct E : B<int> { E() {} using Base = B<int>; E &operator=(const E &o) { B<int>::operator=(o); Base::operator=(o); return *this; } };
+static void program() { D<int> a, b; b.v = 6; a = b; printf("%d %d\n", a.v, a.f()); E e, f; f.v = 9; e = f; printf("%d\n", e.v); }
+int cpp_test_entry() { program(); return recorded(); }
+'''),
+)
+# Rejected by both compilers.
+INVALID = (
+    ('void f(int a){a={3.5};}', 'cpp.narrowing-conversion'),
+    ('void f(int a){a={1,2};}', 'cpp.too-many-initializers'),
+    ('struct A{int x;explicit A(int v):x(v){}};void f(A a){a={2};}', 'cpp.explicit-copy-list'),
+    ('void f(){const int a=1;a={2};}', 'cpp.const-assignment'),
+    ('int a[2];void f(){a={1,2};}', 'cpp.array-not-assignable'),
+    ('struct B{B&operator=(const B&)=delete;};struct D:B{void f(const D&o){B::operator=(o);}};', 'cpp.use-of-deleted-function'),
+    ('struct B{};struct D:B{void f(const D&o){B::operator=(o,o);}};', 'cpp.no-viable-overload'),
+    ('struct B{private:B&operator=(const B&);};struct D:B{void f(const D&o){B::operator=(o);}};', 'cpp.member-access'),
+    ('struct B{};struct C{};struct D:B{void f(const D&o){C::operator=(o);}};', 'cpp.nonstatic-member-without-object'),
+)
+# Valid programs that are not implemented.
+GAPS = (
+    ('struct B{};struct D:B{void f(){B::operator=({});}};', 'cpp.unsupported.class-operators'),
+    ('struct B{int v;};B&g();void f(B&b){g().B::operator=(b);}', 'cpp.unsupported.class-operators'),
+)
+
+
+def units(source, target='arm64-apple-darwin'):
+    return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp',
+                                        cpp_args=['-std=c++17'])),)
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+    linux = units(source, 'x86_64-unknown-linux-gnu')
+    artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+    assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expected, source, tmp_path, monkeypatch):
+    assert run_owned_cpp(units(source), tmp_path, monkeypatch) == expected
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++17') == expected
+
+
+@pytest.mark.parametrize('source,code', INVALID)
+def test_invalid_programs_are_rejected(source, code):
+    with pytest.raises(CppDiagnostic) as caught:
+        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
+    assert caught.value.code == code
+
+
+@pytest.mark.parametrize('source', [row[0] for row in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
+    rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++17')
+    assert rejected, message
+
+
+@pytest.mark.parametrize('source,code', GAPS)
+def test_unimplemented_forms_stay_diagnosed(source, code):
+    with pytest.raises(CppDiagnostic) as caught:
+        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
+    assert caught.value.code == code

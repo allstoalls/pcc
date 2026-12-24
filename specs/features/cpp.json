@@ -890,11 +890,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:68e1735bfc09a48ee0a69a75a5e5045915a02a5d7971dd96ad7e2400008a3279",
+        "source_revision": "sha256:4447257a6970858fcc893bba1ece4e8da4293d9c46601962fda6decfd443db49",
         "sources": [
           {
             "path": "pcc/frontends/cpp/conversion_functions.py",
-            "sha256": "2fcd022ecaf8f21cb46a6056bc50fa59bf9cf5bb913e2db60bc3309b39f79faa"
+            "sha256": "d08428345d517301dc47b202976dbb052bb9e38602761ea59798e422997a124d"
           },
           {
             "path": "pcc/frontends/cpp/dependent_template_values.py",
@@ -903,6 +903,200 @@
           {
             "path": "pcc/frontends/cpp/function_names.py",
             "sha256": "11c0c5c05c1f61a5f0498c3063304ca0ebcf078509a147ee9a327bcb12f959f9"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.ref-qualified-members",
+      "title": "Member functions with a ref-qualifier",
+      "chapter_ids": [
+        "over",
+        "class.mfct.non-static",
+        "dcl.fct"
+      ],
+      "scope": "Functions, operators and function templates of classes and class templates with & or && after their parameters, also with const. The value category of the object takes part in overload resolution, the qualifier is in the symbol name, and overloads with and without one are rejected. The const of a class prvalue that a function returns stays for the object of a call. Not conversion functions with a ref-qualifier, pointers to such members, or aliases of function types with a qualifier. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_ref_qualifiers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8eeb1ae2cab822d9aa72ca2cc7394237c6f4f5a8f9cf1a65acf4c026f97c0ff3",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/member_templates.py",
+            "sha256": "a396892a61d9f4b24954b2f1fe6c5c385b032512b4a4c0cdee18ac15e483e0c2"
+          },
+          {
+            "path": "pcc/frontends/cpp/members.py",
+            "sha256": "655a814d557443522521449ff1f6b41c5fd9b0371bc1e83690123ba70d6479a4"
+          },
+          {
+            "path": "pcc/frontends/cpp/references.py",
+            "sha256": "806e5017ad50b21346e5aa8334e4a86ee0eb9a110d8c7f6e6c894fc6268eff19"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.condition-objects",
+      "title": "Objects declared in conditions, and init-statements",
+      "chapter_ids": [
+        "stmt",
+        "conv"
+      ],
+      "scope": "One object of any type that converts to the type of the condition in if, switch, while and for, with its destruction at the end of the statement or of each iteration, and init-statements of if and switch. Not a constexpr declaration, a declaration in the condition of if constexpr, or a loop step that names the object of the condition. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_condition_declarations.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bdaf2a69d2e1e1e959477a2df0daf5029ffee97528c158fd0a9609557f526fa0",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/condition_declarations.py",
+            "sha256": "40cb249e187f9dab00792d837f3fd8bc2f2b813d9b373d2647b752c0f4747da3"
+          },
+          {
+            "path": "pcc/frontends/cpp/switches.py",
+            "sha256": "01b2018eb7c22f5cfccef6540f99c68b7f9949681bca74ef644cd01c6fc4e6c4"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.new-initializers",
+      "title": "Initializers of new-expressions and pseudo-destructor calls",
+      "chapter_ids": [
+        "expr.new",
+        "expr.pseudo",
+        "dcl.init"
+      ],
+      "scope": "T, T(), T(args) and T{args} in placement and ordinary new for scalars, pointers, enumerations, aggregates and classes with constructors, also in templates, and p->~T() for scalar and class types. Not braced initializers of new[], or value-initialization of a class with default member initializers and no constructor. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_new_initializers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fe565f8f6275703e31064810d8b7f6dc93e9ce947337e22940ec13dbf50354be",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/allocation.py",
+            "sha256": "584557fd9b9ae6cd1e0c395f779342436132ac5713ed9c5f39eb1158bb79ee1a"
+          },
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "c758be7653c562c2dfd0d306ef049ded2489ca7171e44b9b9ba83c72d53cafa8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.class-parameters",
+      "title": "Parameters of classes with a copy constructor or a destructor",
+      "chapter_ids": [
+        "expr.call",
+        "class.temporary",
+        "dcl.fct"
+      ],
+      "scope": "The caller constructs the object, passes its address and destroys it at the end of the full-expression, in functions, members, virtual functions, operators and constructors, so that objects of pcc and of another Itanium C++ compiler agree. A default argument of a class or reference type is evaluated by each call. Empty classes with constructors are passed as well. Not such a class through an ellipsis, in the type of a function pointer or as a copied capture, a braced default argument, or an aggregate member that such a prvalue initializes. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_parameters.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:487cec127953c918cc5c42e73b951de42fd33d6d2dc1fd637e8b1013fbb38366",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_parameters.py",
+            "sha256": "4d195aca8a7003e34d12021d4ece17bd63bd89872ada096bc40b3607a7f855a0"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_arguments.py",
+            "sha256": "d45f395812d5065c10093e82b94f378432830cff2545c3e64517da8e4ad9143c"
+          },
+          {
+            "path": "pcc/frontends/cpp/empty_values.py",
+            "sha256": "e9a764e6eeb74a364ab48e287101d2f37ac8ebf51edf1f4bdf2ad8b5b0fc261b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.assignment-operands",
+      "title": "Assignment from braced lists and qualified operator calls",
+      "chapter_ids": [
+        "expr",
+        "over",
+        "over.match.oper"
+      ],
+      "scope": "x = {...} for scalars, aggregates and classes with operator=, and C::operator@(arguments) for an operator of a class or its base, also the implicit assignment and in class templates. Not a braced list as the argument of a named operator=, or an object that is a prvalue or a call. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_assignment_operands.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8d6ecdc947649fcb528c8839afeb865d686e0cc290f00951b9d24b32e1101b30",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "ab434a10ff4922a9e6e971ab29c5d61fa2cc9a59556a5ebb2d4e97704664f56d"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "9f9d48fd8badbd60052aa325a4d9ebf473ddf2a5fa2dd7281257b835a69a2198"
+          },
+          {
+            "path": "pcc/frontends/cpp/qualified_member_calls.py",
+            "sha256": "8ca078e03739fe3a262e830aa11bc0d43c03a900031c3a4f71c3e0e05613e6f1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.specialization-bodies",
+      "title": "Definitions bound to the tokens of a specialization",
+      "chapter_ids": [
+        "temp.inst",
+        "temp",
+        "dcl.dcl",
+        "class.derived"
+      ],
+      "scope": "Members of class templates and member templates whose arguments are classes, references or other types that the definition bound once does not cover, failures of such substitutions in overload resolution, static members of specializations in signatures and their symbol names, alignas on data members, a decltype(...) base class, and [[noreturn]] definitions, which trap if they return. Not members of class templates defined outside the class, virtual [[noreturn]] functions, or a [[noreturn]] function with a class result in memory. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_specialization_bodies.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a9bb1b683cd646ba44de85b035e97b4e29a69ff729be19c2b63c3ed9515a776d",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/expression_abi.py",
+            "sha256": "dfd7de572a2a5e72d7489f22c9cced50bdf08849d72bf45b425e735cf64c2334"
+          },
+          {
+            "path": "pcc/frontends/cpp/noreturn.py",
+            "sha256": "6a3e81a4ab756c85192c323c2c2417bdd95056270d12235a759e1c255143623c"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "b805e4ed4b825e58f06de9258684214637465e7a780439a55e0c8b2e666b8b4a"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_member_templates.py",
+            "sha256": "6eb6c7c44e1682b3da3ba2eba9813828f2433c0b692a9a13c8eca4a4ce81ac0b"
           }
         ]
       }
@@ -923,7 +1117,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:9115f68c1619c3099e7093bf1b8fc60d0daf868ea8e19c00fb713d2973e5a527",
+        "source_revision": "sha256:0a12cde00c62d9cd25acf0fc7615c4d7d60e978c583922f50c0d388dcecea975",
         "sources": [
           {
             "path": "pcc/frontends/cpp/include/compare",
@@ -931,11 +1125,11 @@
           },
           {
             "path": "pcc/frontends/cpp/rewritten_comparisons.py",
-            "sha256": "ce54605617acf0252a164d5c4a31ac0fb3deb2fe22b8a8bafe3e41977017c1fa"
+            "sha256": "21d23ca4e01c4bcc4da4e21b74ada31cf06510cde343e487c5d3a1acca3379d1"
           },
           {
             "path": "pcc/frontends/cpp/three_way_comparisons.py",
-            "sha256": "f770e3a5129126cd239b9ec0b77386abc28bfae16c866135bf59a9c836131604"
+            "sha256": "32fbcf582b3e2241f416a37543b69b8241b3732252dfe1d3f1ec6c307d29bc99"
           }
         ]
       }
@@ -1966,7 +2160,7 @@
         "special",
         "stmt"
       ],
-      "scope": "Functions, static and non-virtual member functions and closures that return a class with a nontrivial copy, move or destructor. The caller provides the storage and the callee constructs the result there, without a copy where every return names one local object. The storage address is the hidden first argument on x86-64 and x8 on AArch64, so that objects of pcc and of another Itanium C++ compiler can call each other. Not virtual functions, calls through function pointers, or class parameters by value with a destructor or copy of their own. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Functions, static and non-virtual member functions and closures that return a class with a nontrivial copy, move or destructor. The caller provides the storage and the callee constructs the result there, without a copy where every return names one local object. The storage address is the hidden first argument on x86-64 and x8 on AArch64, so that objects of pcc and of another Itanium C++ compiler can call each other. Not virtual functions or calls through function pointers. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_result_abi_owner.py",
         "tests/cpp/test_cpp_class_result_objects.py",
@@ -4134,38 +4328,6 @@
       "evidence": []
     },
     {
-      "id": "cpp.switch-condition-declaration",
-      "title": "Switch condition declaration \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "stmt"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.switch-condition-declaration in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [
-        "tests/cpp/test_cpp_switch.py"
-      ],
-      "diagnostics": [
-        "cpp.unsupported.switch-condition-declaration"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "cpp.switch-init-statement",
-      "title": "Switch init statement \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "stmt"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.switch-init-statement in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [
-        "tests/cpp/test_cpp_switch.py"
-      ],
-      "diagnostics": [
-        "cpp.unsupported.switch-init-statement"
-      ],
-      "evidence": []
-    },
-    {
       "id": "cpp.switch-templates",
       "title": "Switch templates \u2014 remaining capability boundary",
       "chapter_ids": [
@@ -5290,20 +5452,6 @@
       "evidence": []
     },
     {
-      "id": "cpp.pseudo-destructors",
-      "title": "Pseudo destructors \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "expr.pseudo"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.pseudo-destructors in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.pseudo-destructors"
-      ],
-      "evidence": []
-    },
-    {
       "id": "cpp.temporary-destruction",
       "title": "Temporary destruction \u2014 remaining capability boundary",
       "chapter_ids": [
@@ -5558,7 +5706,7 @@
         "basic.stc.dynamic",
         "replacement.functions"
       ],
-      "scope": "new T, new T() and new T(args) call operator new(sizeof(T)) (_Znwm) and then initialize: a declared constructor through the shared C1 owner, a class whose special members are all trivial by nothing or by value-initialization, a scalar by nothing, zero or the converted argument. new E[n] for trivially destructible E (no cookie) calls operator new[](n*sizeof(E)), passing SIZE_MAX when the size overflows or n is negative so allocation fails. delete p destroys a non-null complete object through its D1 and calls the sized operator delete (_ZdlPvm, [expr.delete]/10); delete[] p calls the unsized operator delete[] (_ZdaPv). Class template members keep typed new-object/new-array/delete Patterns that lower at instantiation after re-checking the substituted types and counts. Every translation unit implicitly declares the usual functions; programs may replace the usual unaligned forms, and C++ executables link owned weak defaults over malloc/free/abort whose array and sized forms forward as the defaults do (default-allocator execution is unrun: it needs the owned runtime). Allocation failure throws std::bad_alloc, and the storage is freed when the initialization or the destructor throws. Class-specific allocation functions, aligned and nothrow forms, braced and initialized-array new-initializers, multidimensional array-new, class elements with lifetimes and deleting a polymorphic object remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "new T, new T() and new T(args) call operator new(sizeof(T)) (_Znwm) and then initialize: a declared constructor through the shared C1 owner, a class whose special members are all trivial by nothing or by value-initialization, a scalar by nothing, zero or the converted argument. new E[n] for trivially destructible E (no cookie) calls operator new[](n*sizeof(E)), passing SIZE_MAX when the size overflows or n is negative so allocation fails. delete p destroys a non-null complete object through its D1 and calls the sized operator delete (_ZdlPvm, [expr.delete]/10); delete[] p calls the unsized operator delete[] (_ZdaPv). Class template members keep typed new-object/new-array/delete Patterns that lower at instantiation after re-checking the substituted types and counts. Every translation unit implicitly declares the usual functions; programs may replace the usual unaligned forms, and C++ executables link owned weak defaults over malloc/free/abort whose array and sized forms forward as the defaults do (default-allocator execution is unrun: it needs the owned runtime). Allocation failure throws std::bad_alloc, and the storage is freed when the initialization or the destructor throws. Class-specific allocation functions, aligned and nothrow forms, initialized-array new-initializers, multidimensional array-new, class elements with lifetimes and deleting a polymorphic object remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_heap_allocation.py::test_heap_allocation_programs_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_heap_allocation.py::test_new_and_delete_call_the_selected_usual_functions",
@@ -7253,14 +7401,6 @@
         }
       },
       {
-        "code": "cpp.unsupported.pseudo-destructors",
-        "feature_id": "cpp.pseudo-destructors",
-        "source": {
-          "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
-        }
-      },
-      {
         "code": "cpp.unsupported.qualified-names",
         "feature_id": "cpp.qualified-names",
         "source": {
@@ -7359,22 +7499,6 @@
       {
         "code": "cpp.unsupported.switch-class-lifetime",
         "feature_id": "cpp.switch-class-lifetime",
-        "source": {
-          "path": "pcc/frontends/cpp/switches.py",
-          "sha256": "d7ac5265dad925e33d8f5ab49a662486762cf04beeea7d77e0047e09048f2616"
-        }
-      },
-      {
-        "code": "cpp.unsupported.switch-condition-declaration",
-        "feature_id": "cpp.switch-condition-declaration",
-        "source": {
-          "path": "pcc/frontends/cpp/switches.py",
-          "sha256": "d7ac5265dad925e33d8f5ab49a662486762cf04beeea7d77e0047e09048f2616"
-        }
-      },
-      {
-        "code": "cpp.unsupported.switch-init-statement",
-        "feature_id": "cpp.switch-init-statement",
         "source": {
           "path": "pcc/frontends/cpp/switches.py",
           "sha256": "d7ac5265dad925e33d8f5ab49a662486762cf04beeea7d77e0047e09048f2616"

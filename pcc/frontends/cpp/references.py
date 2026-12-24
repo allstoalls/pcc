@@ -98,15 +98,20 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
                              discarded_known=no_fetch, discarded_node=node if no_fetch else None,
                              constant_fact=not_constant(unqualified(dtype.referent), 'reference call', coord))
         return xvalue(denoted, coord) if dtype.rvalue else denoted
+    constant_object = is_class_type(dtype) and const_qualified(dtype)
     dtype = unqualified(dtype)
     if constant_fact is not None:
-        return Expression(node, dtype, constant_fact=constant_fact)
+        result = Expression(node, dtype, constant_fact=constant_fact)
+        result.constant_object = constant_object
+        return result
     declared = getattr(selected, 'template_origin', None) or selected
     if getattr(declared, 'constexpr_function', False):
         fact = unmodeled(dtype, 'constexpr function evaluation is not implemented', coord)
     else:
         fact = not_constant(dtype, 'call to a non-constexpr function', coord)
-    return Expression(node, dtype, constant_fact=fact)
+    result = Expression(node, dtype, constant_fact=fact)
+    result.constant_object = constant_object
+    return result
 
 
 def xvalue(denoted, coord):
@@ -121,6 +126,14 @@ def xvalue(denoted, coord):
                            discarded_known=denoted.discarded_known, discarded_node=denoted.discarded_node)
     result.xvalue_object = denoted
     return result
+
+
+def object_of_xvalue(expression):
+    """The lvalue of the object that an xvalue denotes, as the object of a member function call."""
+    from copy import copy
+    denoted = copy(expression.xvalue_object)
+    denoted.rvalue_object = True
+    return denoted
 
 
 def directly_compatible(source, destination, lvalue):
@@ -298,6 +311,9 @@ Overload selection and the call owner retain by-value, variadic and template
 gates. This is argument conversion, not general class value conversion.
 """
     reject_pending('argument conversion', coord, expression)
+    if expression.parameter_object:
+        from pcc.frontends.cpp.class_parameters import passed
+        return passed(expression, coord)
     from pcc.frontends.cpp.classes import is_class_type
     if isinstance(dtype, ReferenceType) and is_class_type(dtype.referent):
         if not ordinary_class_result_context(parser):
@@ -310,7 +326,7 @@ gates. This is argument conversion, not general class value conversion.
 def convert_call_arguments(parser, arguments, parameters, coord):
     from pcc.frontends.cpp.classes import is_class_type
     for index, argument in enumerate(arguments):
-        if argument is not None and is_class_type(argument.dtype):
+        if argument is not None and is_class_type(argument.dtype) and not argument.parameter_object:
             target = parameters[index] if index < len(parameters) else None
             if isinstance(target, ReferenceType) and is_class_type(target.referent):
                 continue
@@ -342,7 +358,7 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
         full_expression_storage, may_refer_to_object, same_class_value, trivially_copied,
     )
     from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.empty_values import accepts, empty_value, evaluation
+    from pcc.frontends.cpp.empty_values import accepts, empty_value, evaluation, left_out
     from pcc.frontends.cpp.inheritance import derived_to_base
     from pcc.frontends.cpp.parser import Expression
     declarations, result = [], []
@@ -359,11 +375,22 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             if not isinstance(target, ReferenceType) or target.rvalue or binds_temporary(target.referent):
                 argument = converted(parser, argument, unqualified(
                     target.referent if isinstance(target, ReferenceType) else target), coord)
+        if (is_class_type(target) and unqualified(argument.dtype) is not unqualified(target)
+                and left_out(parser, target, coord)):
+            from pcc.frontends.cpp.class_values import converted_value, value as class_value
+            made = converted_value(parser, argument, target, coord)
+            argument = argument if made is None else class_value(made, unqualified(target), coord)
         if target is not None and accepts(parser, argument, target, coord):
             evaluated = evaluation(argument, coord)
             if evaluated is not None:
                 declarations.append(evaluated)
             result.append(None)
+            continue
+        from pcc.frontends.cpp.class_parameters import materialize
+        made = materialize(parser, argument, target, coord)
+        if made is not None:
+            result.append(made[0])
+            declarations.append(made[1])
             continue
         value = None
         if isinstance(target, ReferenceType):
@@ -396,7 +423,7 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
         name = parser._fresh_projection_name("__pcc_cpp_bound_")
         storage = None
         if result_type is not None and may_refer_to_object(result_type) and (
-                not is_class_type(referent) or trivially_copied(referent)):
+                not is_class_type(referent) or trivially_copied(referent) or empty_value(referent)):
             storage = full_expression_storage(parser)
         if storage is None:
             declarations.append(parser._decl(name, referent, coord, value))
@@ -404,7 +431,8 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             # These objects need no cleanup. Each site owns a distinct cell so
             # two live references can be compared in the same expression.
             storage.append(parser._decl(name, referent, coord))
-            declarations.append(c_ast.Assignment("=", c_ast.ID(name, coord), value, coord))
+            declarations.append(value if empty_value(referent) else
+                                c_ast.Assignment("=", c_ast.ID(name, coord), value, coord))
         held = Expression(c_ast.ID(name, coord), referent, True)
         held.materialized = True
         result.append(held)

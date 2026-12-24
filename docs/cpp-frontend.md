@@ -154,10 +154,13 @@ and reuses the C generator's short-circuit branch nodes, not an eager helper
 call. Shift operands undergo independent integral promotions. `if`/`else` and
 `while` conditions are contextually converted to bool, and unbraced substatements
 have their own lexical scopes. Templates retain these statements as patterns
-and re-check them after substitution. Condition declarations, init-statements
-and range `for` remain unsupported. This does
-not itself introduce object cleanup; the normal-exit lifetime owner described
-below now inserts supported complete-object cleanup at branches and returns.
+and re-check them after substitution. A condition of `if`, `switch`, `while` or
+`for` can declare an object, and `if` and `switch` can start with an
+init-statement (`condition_declarations.py`). The object is destroyed when the
+statement ends, in a loop at the end of each iteration. A `constexpr`
+declaration, a declaration in `if constexpr` and a loop step that names the
+object of the condition are diagnosed
+([tests](../tests/cpp/test_cpp_condition_declarations.py)).
 
 The void/return increment admits void free-function results, explicit discarded
 expressions and `return;` / `return void_expression;`. A sole unnamed `void`
@@ -357,6 +360,10 @@ reference parameters, a member whose type is a class template-id, a parameter of
 enumeration type, a `static_assert`, a template-id with an expression as its
 argument, or a partial or explicit specialization with members. A member body is
 bound when something uses it, so an error in an unused member is not reported.
+A class template or member template that is bound once is bound again from its
+tokens for an argument that the first binding does not cover, such as a class
+([tests](../tests/cpp/test_cpp_specialization_bodies.py)). `alignas` applies to
+data members, and `decltype(...)` can name a base class.
 
 The base of such a class may be a template parameter, `typename T::type` or a
 template-id of the parameters (`inheritance.py`). It is bound with the
@@ -431,7 +438,18 @@ constructor arguments is diagnosed. `auto` works for local objects and for
 Operator functions can be members, free functions or templates. An expression
 with a class operand considers the members of the left operand's class and the
 functions that ordinary and argument-dependent lookup find (`operators.py`). A
-call by name, such as `operator++()` in a member function, works too.
+call by name, such as `operator++()` in a member function, works too, also with
+the class as in `Base::operator=(other)`, which assigns the base subobject even
+when the assignment is implicit. `x = {...}` calls the `operator=` that takes
+the list, or assigns a new value of a scalar or aggregate type
+([tests](../tests/cpp/test_cpp_assignment_operands.py)).
+
+Member functions, operators and member templates can end in `&` or `&&`. The
+value category of the object then takes part in overload resolution, and the
+qualifier is in the symbol name. A function that returns `const S` gives a const
+object to the call on its result. Conversion functions with such a qualifier and
+pointers to such members are diagnosed
+([tests](../tests/cpp/test_cpp_ref_qualifiers.py)).
 For [member arrow](../tests/cpp/test_cpp_retained_class_templates.py),
 the receiver is evaluated once. Each selected non-static member supplies
 the next receiver until a pointer is reached. A repeated receiver type
@@ -451,13 +469,18 @@ A block may declare a function, as in `int f(int);`
 namespace. Inside a template, with a local type or with a class result it is
 diagnosed.
 
-A call may name a function that is declared `noexcept` or `[[noreturn]]`; the
-definition of a `[[noreturn]]` function is diagnosed. A free function may have a
+A call may name a function that is declared `noexcept` or `[[noreturn]]`. The
+definition of a `[[noreturn]]` function traps where it would return
+(`noreturn.py`); a virtual one is diagnosed. A free function may have a
 trailing result type, except `decltype`. Comma expressions work in statements,
 conditions and `return`.
 
 `new (std::nothrow) T` returns null when the allocation fails, and
 `::operator new(n)` and `::operator delete(p)` work by name with `<new>`.
+Ordinary and placement new accept `T`, `T()`, `T(args)` and `T{args}` for
+scalars, aggregates and classes, and `p->~T()` of a scalar type does nothing. A
+braced initializer of `new T[n]` is diagnosed
+([tests](../tests/cpp/test_cpp_new_initializers.py)).
 On macOS arm64, `pcc.build(..., kind="sharedlib")` supplies the same weak
 allocation defaults as an executable when the C++ objects need them.
 The [shared library tests](../tests/c/test_owned_shared_api.py) check that
@@ -581,7 +604,7 @@ Pointers to functions are objects, members, array elements, parameters and
 results, also in tables at namespace scope (`function_pointers.py`). The target
 type selects one function of an overload set. No analysis assumes that a call
 through a pointer cannot throw. References to functions and functions with an
-ellipsis are diagnosed. Classes by value work when they are passed as C
+ellipsis are diagnosed. In the type of a pointer to a function, classes by value work when they are passed as C
 aggregates, and empty classes in parameters, where they occupy nothing. In the templates that are bound per specialization, a pointer to
 function may also be a parameter or result if its type is not dependent.
 
@@ -609,8 +632,7 @@ change that, except on Windows, where the result of a function with such a class
 type is diagnosed. Unqualified calls with class arguments use argument-dependent
 lookup. A prvalue that needs an object gets a temporary. If the result could
 still refer to it, as in `make().begin()`, the temporary lives in the enclosing
-block. A conditional expression may select between such values, and `x = {...}`
-assigns an aggregate.
+block. A conditional expression may select between such values.
 
 A class with a destructor or copy constructor is returned in storage that the
 caller provides (`class_result_objects.py`). A local object that every `return`
@@ -660,8 +682,13 @@ the next one starts. Rvalue reference members, references to functions and
 default member initializers of references are diagnosed
 ([tests](../tests/cpp/test_cpp_reference_members.py)).
 
-These uses are diagnosed: temporaries in default arguments, `c ? S(1) : S(2)`
-and passing such a class by value. The
+For a parameter of such a class the caller constructs the object, passes its
+address and destroys it at the end of the full-expression
+(`class_parameters.py`), as the Itanium C++ ABI says. Each call evaluates a
+default argument of a class or reference type. Passing such a class through an
+ellipsis, capturing it by copy, a braced default argument and
+`c ? S(1) : S(2)` are diagnosed
+([tests](../tests/cpp/test_cpp_class_parameters.py)). The
 [temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
 [result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
 construction and destruction with a C++17 reference.
@@ -693,11 +720,12 @@ initialization with clauses for members that need such functions, `A(A &) =
 default` and classes whose only constructors are defaulted copies are
 diagnosed ([tests](../tests/cpp/test_cpp_implicit_members.py)).
 
-An empty class whose special members are all implicit can be a tag: `T{}`,
-`S<1>{}` and by-value parameters of free functions work (`empty_values.py`). On
+An empty class whose copies and destructor are implicit can be a tag: `T{}`,
+`S<1>{}` and by-value parameters work, also when the class has constructors
+(`empty_values.py`). On
 macOS arm64 and x86-64 Linux such an argument occupies no register and no stack,
 so the C function has no parameter for it. AArch64 Linux and Windows pass a
-byte, which stays diagnosed, as do by-value parameters of member functions.
+byte, which stays diagnosed.
 Assignment evaluates its operands and copies nothing. Functions return an empty class by value and a local object can be
 copied from one. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
@@ -713,7 +741,7 @@ and parameters bind to its object, and `decltype` gives `T &&`
 ([cast tests](../tests/cpp/test_cpp_static_cast_objects.py)).
 
 `static_cast<T>(x)` and `(T)x` for a class `T` construct the value of `T(x)`.
-Conversions to empty classes are diagnosed. A using-declaration can name an
+A using-declaration can name an
 operator, as in `using a::operator<<`. `std::is_standard_layout` follows
 [class]/7 ([class query tests](../tests/cpp/test_cpp_class_casts_and_queries.py)).
 

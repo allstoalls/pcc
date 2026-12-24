@@ -98,10 +98,19 @@ class DeferredClassResultDeclaration:
 
 def materialize_completed_class(parser, definition):
     from pcc.frontends.cpp.class_values import trivially_copied
-    for coord in definition.own_value_parameters:
-        if not trivially_copied(definition.dtype):
+    from pcc.frontends.cpp.class_parameters import indirect
+    from pcc.frontends.cpp.empty_values import left_out, split_parameters
+    for coord, function, declarations, parameters in definition.own_value_parameters:
+        if trivially_copied(definition.dtype):
+            break
+        if not indirect(parser, definition.dtype, coord) and not left_out(parser, definition.dtype, coord):
             raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                 'class by-value function ABI/lifetime is not implemented', coord)
+        for declaration, symbol, dtype in parameters:
+            passed, objects = split_parameters(parser, [declaration], [symbol], [dtype])
+            position = [item is declaration for item in declarations].index(True)
+            declarations[position:position + 1] = passed
+            function.parameter_objects = [*function.parameter_objects, *objects]
     replacements = {}
     for index, item in enumerate(definition.method_declarations):
         if isinstance(item, DeferredClassResultDeclaration):

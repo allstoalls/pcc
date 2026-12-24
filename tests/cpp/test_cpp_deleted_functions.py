@@ -113,7 +113,7 @@ INVALID = (
     ('struct R{int x;R(int k):x(k){}~R()=delete;};int main(){R a(0);return 0;}', 'cpp.invalid-destructor'),
     ('int f(int){return 0;}int f(double)=delete;int main(){return f(1.5);}', 'cpp.use-of-deleted-function'),
     ('struct S{int f(int){return 0;}int f(double)=delete;};int main(){S s;return s.f(1.5);}', 'cpp.use-of-deleted-function'),
-    ('struct R{R(){}R(const R&)=delete;};void f(R r){}int main(){R a;f(a);return 0;}', 'cpp.unsupported.class-value-abi'),
+    ('struct R{R(){}R(const R&)=delete;};void f(R r){}int main(){R a;f(a);return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{int x;R(){x=0;}R(const R&)=delete;};struct Q{R r;};int main(){Q q;Q p=q;return p.r.x;}', 'cpp.use-of-deleted-function'),
     ('struct R{int x;R()=delete;};int main(){R a=R();return a.x;}', 'cpp.use-of-deleted-function'),
     ('struct R{int x;R()=delete;};struct Q{R r;};int main(){Q q;return 0;}', 'cpp.deleted-default-constructor'),
@@ -177,8 +177,6 @@ GAPS = (
     ('int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;};int f(int k){R a;while(k--){R b;if(k==2)goto out;}return 5;out:return g_;}int main(){return f(4)-1+g_;}', 'cpp.unsupported.goto-lifetime'),
     ('struct S{operator int()=delete;};int main(){S a;return 0;}', 'cpp.unsupported.classes'),
     ('struct S{virtual void f()=delete;};int main(){return 0;}', 'cpp.unsupported.virtual-functions'),
-    ('struct R{~R()=delete;int x;};int main(){R*p=new R;return p==nullptr;}', 'cpp.unsupported.destructor-subobjects'),
-    ('struct R{~R()=delete;int x;};void f(R){}int main(){return 0;}', 'cpp.unsupported.class-value-abi'),
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
 )
 

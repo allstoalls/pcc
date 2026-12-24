@@ -220,6 +220,10 @@ def _encode(node, substitutions):
         return "fpT"
     if kind == "object":
         return "L_Z" + encode_scoped_name(*node.value, [] if substitutions is None else substitutions) + "E"
+    if kind == "static-member":
+        from pcc.frontends.cpp.members import mangle_member
+        owner, name = node.value
+        return "L" + mangle_member(owner, name, (), substitutions=substitutions)[:-1] + "E"
     if kind == "member":
         owner, arrow, name = node.value
         return ("pt" if arrow else "dt") + _encode(owner, substitutions) + _encode_level(name, substitutions)
@@ -230,7 +234,7 @@ def _encode(node, substitutions):
 
 def _encode_as_argument(node, substitutions):
     encoded = _encode(node, substitutions)
-    return encoded if node.kind in ("type", "literal", "object") else "X" + encoded + "E"
+    return encoded if node.kind in ("type", "literal", "object", "static-member") else "X" + encoded + "E"
 
 
 def _encode_level(level, substitutions):
@@ -537,6 +541,7 @@ class _Reader:
 
     def _name(self):
         parser, token = self.parser, self.parser._peek()
+        first = parser.cursor.position
         start = "gs" if self._separator() else ""
         symbols, levels = [], []
         while True:
@@ -548,15 +553,17 @@ class _Reader:
                 symbols.append(parser.scope.lookup(levels[0][0]))
             else:
                 symbols.append(self._qualified_symbol(levels[-1][0], symbols, token.coord))
+            last = parser.cursor.position
             if not self._separator():
                 break
+            owner = parser.cursor.tokens[first:last]
         if len(levels) == 1:
             node = self._unqualified(symbols[0], levels[0], token.coord) if not start else None
             if node is not None:
                 return node
             return self._function_name(symbols[0], start, levels, token.coord)
         if any(symbol is not None and symbol.kind not in ("namespace", "namespace-alias") for symbol in symbols[:-1]):
-            return self._member_of_type(symbols, start, levels, token.coord)
+            return self._member_of_type(symbols, start, levels, owner, token.coord)
         return self._function_name(symbols[-1], start, levels, token.coord)
 
     def _qualified_symbol(self, name, symbols, coord):
@@ -607,7 +614,25 @@ class _Reader:
         named = any(argument.dependent for argument in arguments)
         return _Node("name", coord, (start, None, levels), (), named, named)
 
-    def _member_of_type(self, symbols, start, levels, coord):
+    def _static_member(self, owner, name, coord):
+        """The constant that `C::name` finds in the class that the tokens `owner` name."""
+        from pcc.frontends.cpp.classes import is_class_type, require_complete
+        from pcc.frontends.cpp.inheritance import find_member
+        parser = self.parser
+        dtype = unqualified(_read(parser, owner, parser.scope, parser.signature_parameters[0],
+                                  parser.scope.global_scope().definition_horizon,
+                                  lambda reader: reader._type(check_lowering=False)))
+        if is_class_type(dtype) and not is_dependent(dtype):
+            require_complete(dtype, coord)
+            symbol, declaring = find_member(dtype, name)
+            if symbol is not None and symbol.kind == "enumerator":
+                return self._constant(symbol, coord)
+            if symbol is not None and (getattr(symbol, "static_data_member", False)
+                                       or getattr(symbol, "template_static_constant", False)):
+                return _Node("static-member", coord, (declaring, name))
+        _unsupported(coord, "the symbol name of a signature with a member of this class is not implemented")
+
+    def _member_of_type(self, symbols, start, levels, owner, coord):
         """`T::name`, or `C<T>::name` for a class or alias template."""
         from pcc.frontends.cpp.templates import TypeParameter
         first = symbols[0]
@@ -622,5 +647,5 @@ class _Reader:
         if symbols[-1] is not None and symbols[-1].kind == "enumerator":
             return self._constant(symbols[-1], coord)
         if not any(argument.dependent for _, arguments in levels[:-1] for argument in arguments or ()):
-            _unsupported(coord, "the symbol name of a signature with a member of this class is not implemented")
+            return self._static_member(owner, levels[-1][0], coord)
         return _Node("name", coord, (start, None, levels), (), True, True)

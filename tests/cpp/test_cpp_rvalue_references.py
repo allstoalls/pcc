@@ -237,7 +237,6 @@ GAPS = [
     ('int main(){int x=3,y=4;return (x,static_cast<int&&>(y))-4;}', 'cpp.unsupported.references'),
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
     ('struct A{int v;A(int x):v(x){}A(const A&o):v(o.v+10){}A(A&&o):v(o.v+100){}~A(){}};struct B:A{B(int x):A(x){}};A f(B&b){return static_cast<B&&>(b);}int main(){B b(1);return f(b).v-101;}', 'cpp.unsupported.class-result-prvalue'),
-    ('struct S{int v;S(int x):v(x){}S(const S&)=delete;S(S&&o):v(o.v+1){}~S(){}};int f(S s){return s.v;}int main(){S a(4);return f(static_cast<S&&>(a))-5;}', 'cpp.unsupported.class-value-abi'),
     ('struct S{int a[2];};int f(S&&s){return static_cast<S&&>(s).a[1];}int main(){return f(S{0,0});}', 'cpp.unsupported.references'),
 ]
 

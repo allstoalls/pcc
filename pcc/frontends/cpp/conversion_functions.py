@@ -234,7 +234,8 @@ def _call(parser, expression, function, coord):
     if pending_node(expression.node):
         return through_object(parser, expression, coord, lambda held: _call(parser, held, function, coord))
     if expression.xvalue_object is not None:
-        expression = expression.xvalue_object
+        from pcc.frontends.cpp.references import object_of_xvalue
+        expression = object_of_xvalue(expression)
     if not expression.lvalue:
         if not available(parser, expression.dtype) and not empty_value(unqualified(expression.dtype)):
             raise CppDiagnostic("cpp.unsupported.class-conversions",

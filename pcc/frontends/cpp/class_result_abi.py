@@ -122,8 +122,10 @@ class IndirectResult:
                 or getattr(symbol, 'method_virtual', False)):
             _unsupported(coord, 'variadic/template/virtual class result ABI is not owned')
         from pcc.frontends.cpp.class_values import trivially_copied
+        from pcc.frontends.cpp.class_parameters import indirect
         from pcc.frontends.cpp.empty_values import left_out
-        if any(contains_function(t) or is_class_type(t) and not (trivially_copied(t) or left_out(parser, t, coord))
+        if any(contains_function(t) or is_class_type(t) and not (
+                trivially_copied(t) or left_out(parser, t, coord) or indirect(parser, t, coord))
                for t in symbol.parameters):
             _unsupported(coord, 'class by-value or callback arguments need separate ABI owners')
         self.result_type = unqualified(symbol.dtype)

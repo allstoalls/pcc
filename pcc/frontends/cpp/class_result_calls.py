@@ -7,7 +7,7 @@ access selection is performed here; the caller supplies the checked winner.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.class_result_abi import IndirectResult
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import PointerType, unqualified
+from pcc.frontends.cpp.types import PointerType, const_qualified, unqualified
 
 
 def _reject(coord, message):
@@ -75,4 +75,6 @@ def selected_call(parser, selected, converted_arguments, coord,
     from pcc.frontends.cpp.parser import Expression
     plan = CallResultPlan(parser, selected, converted_arguments, coord,
                           object_expression, discarded_object, temporaries)
-    return Expression(plan, plan.source_type)
+    result = Expression(plan, plan.source_type)
+    result.constant_object = const_qualified(selected.dtype)
+    return result

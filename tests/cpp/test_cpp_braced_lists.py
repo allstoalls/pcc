@@ -168,7 +168,6 @@ INVALID = [
     ('struct A{int a,b;};struct B{int a,b;};int f(A){return 1;}int f(B){return 2;}int main(){return f({1,2});}', 'cpp.ambiguous-overload'),
 ]
 GAPS = [
-    ('struct M{int a;M(int a):a(a){}M(M&&o):a(o.a){}~M(){}};struct S{int k;S(M m,int z):k(m.a+z){}};int main(){S s{M(3),4};return s.k-7;}', 'cpp.unsupported.class-value-abi'),
 ]
 
 

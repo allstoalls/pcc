@@ -40,8 +40,13 @@ _VALUES = ("value", "enumerator", "template-value", "template-constant", "functi
 
 
 # What an expression reports when it is not valid for the types of its operands.
-_INVALID_OPERANDS = frozenset(("cpp.no-viable-overload", "cpp.invalid-operands", "cpp.no-member", "cpp.not-a-class",
-                               "cpp.deleted-function", "cpp.invalid-member-access"))
+_INVALID_OPERANDS = frozenset("cpp." + name for name in (
+    "abstract-class", "ambiguous-conversion", "ambiguous-overload", "const-assignment", "deleted-default-constructor",
+    "deleted-function", "explicit-constructor", "explicit-copy-list", "incomplete-class", "invalid-array-conversion",
+    "invalid-conversion", "invalid-dereference", "invalid-member-access", "invalid-operands",
+    "invalid-reference-binding", "invalid-scalar-initializer", "invalid-subscript", "member-access",
+    "narrowing-conversion", "no-matching-function", "no-member", "no-viable-overload", "not-a-class", "not-callable",
+    "not-lvalue", "too-many-initializers", "use-of-deleted-function", "void-value"))
 
 
 def _named(dtype):

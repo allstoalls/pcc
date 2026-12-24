@@ -106,7 +106,6 @@ DEFERRED = (
     ('static-member-class-ellipsis', 'struct S{int n;};struct H{static int f(int,...);};'
      'int g(){S s{42};return H::f(0,s);}', 'cpp.unsupported.class-value-abi'),
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
-    ('reference-default', 'struct S{};S&object();int f(const S&s=object());', 'cpp.unsupported.default-argument-context'),
     ('variadic-reference-signature', 'struct S{};int f(const S&,...);', 'cpp.unsupported.references'),
 )
 

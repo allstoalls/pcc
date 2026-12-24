@@ -81,6 +81,7 @@ def sequence_arguments(parser, arguments, parameters, *, result_type=None):
     cannot bind directly gets a temporary, as in an ordinary call. Saving the
     bound address, not the referent value, preserves aliasing across clauses.
     """
+    from pcc.frontends.cpp.class_parameters import passed
     from pcc.frontends.cpp.constructors import convert_constructor_argument
     from pcc.frontends.cpp.references import materialize_arguments
     declarations, values = [], []
@@ -90,6 +91,9 @@ def sequence_arguments(parser, arguments, parameters, *, result_type=None):
         declarations.extend(bound)
         if expression is None:
             continue  # An empty class, which the C function has no parameter for.
+        if expression.parameter_object:
+            values.append(passed(expression, coord))
+            continue
         converted = convert_constructor_argument(parser, expression, dtype, coord)
         name = parser._fresh_projection_name("__pcc_cpp_constructor_arg_")
         declarations.append(parser._decl(name, dtype, coord, converted))

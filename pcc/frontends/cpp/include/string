@@ -78,6 +78,16 @@ public:
         swap(__copy);
         return *this;
     }
+    basic_string &operator=(CharT __c) {
+        basic_string __copy(&__c, 1);
+        swap(__copy);
+        return *this;
+    }
+    basic_string &operator=(initializer_list<CharT> __list) {
+        basic_string __copy(__list);
+        swap(__copy);
+        return *this;
+    }
     void swap(basic_string &__other) {
         CharT *__p = __data;
         size_t __n = __size;
