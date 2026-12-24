@@ -30,14 +30,29 @@ def port(monkeypatch):
     set_handled.argtypes, set_handled.restype = [ctypes.py_object], None
     extern = types.ModuleType("pcc.extern")
     extern.c_obj = extern.c_void = None
-    extern.extern = lambda name, arguments, result: set_handled
+    registered = []
+
+    def bind(name, arguments, result):
+        if name == "py_handled_context_set":
+            return set_handled
+        if name == "py_register_type_alias_constructors":
+            # Record the actual owned constructors; the host has no PCC registry.
+            return lambda *constructors: registered.append(constructors)
+        raise AssertionError("unexpected owned extern: " + name)
+
+    extern.extern = bind
     monkeypatch.setitem(sys.modules, "pcc.extern", extern)
-    monkeypatch.setitem(sys.modules, "_pcc_type_alias", types)  # for GenericAlias
-    module = types.ModuleType("_pcc_exception_groups")
-    monkeypatch.setitem(sys.modules, module.__name__, module)
-    path = _ROOT / "pcc" / "stdlib" / "_pcc_exception_groups.py"
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)
-    return module
+
+    def load_owned(name):
+        path = _ROOT / "pcc" / "stdlib" / (name + ".py")
+        module = types.ModuleType(name)
+        monkeypatch.setitem(sys.modules, name, module)
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)
+        return module
+
+    aliases = load_owned("_pcc_type_alias")
+    assert registered == [(aliases.GenericAlias, aliases._union, aliases.Union)]
+    return load_owned("_pcc_exception_groups")
 
 
 def _output(run, source, names):
@@ -68,6 +83,20 @@ def test_split_keeps_metadata(port):
             assert part.__traceback__ is caught.__traceback__
             assert (part.__cause__, part.__context__) == (cause, caught.__context__)
             assert part.__notes__ == ["note"] and part.__notes__ is not caught.__notes__
+
+
+@pytest.mark.parametrize("name", ["BaseExceptionGroup", "ExceptionGroup"])
+def test_group_generic_alias_uses_owned_dependency(port, name):
+    import builtins
+
+    cls = getattr(port, name)
+    alias = cls[ValueError]
+    expected = getattr(builtins, name)[ValueError]
+    assert type(alias) is sys.modules["_pcc_type_alias"].GenericAlias
+    assert alias.__origin__ is cls
+    assert alias.__args__ == expected.__args__
+    assert alias.__parameters__ == expected.__parameters__
+    assert repr(alias) == repr(expected)
 
 
 @pytest.mark.parametrize("source, message", [

@@ -71,8 +71,12 @@ _NATIVE_CODECS = (
     ("utf_8_sig", ("utf_8_sig", "utf8_sig")),
 )
 
-# The codecs that a module of the package asks the registry for.
-_CODEC_NEEDS = {"encodings.idna": ("encodings.punycode",)}
+# The codecs that a module of the library asks the registry for.
+_CODEC_NEEDS = {
+    "encodings.idna": ("encodings.punycode",),
+    "http.client": ("encodings.idna",),
+    "ssl": ("encodings.idna",),
+}
 
 # Ordinary words and numbers that count as a codec only where the program
 # passes them as one, or names other codecs of the package.
@@ -146,7 +150,7 @@ def _is_other_codec(name):
 
 
 def needed_codec_modules(module_name):
-    """The modules that a linked module of the encodings package needs."""
+    """The codecs' modules that a linked module of the library needs."""
     return _CODEC_NEEDS.get(module_name, ())
 
 

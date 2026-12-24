@@ -29,6 +29,7 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
 from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
 from pcc.frontends.python.codegen.str_default_cells import emit_module_str_default_cells
+from pcc.frontends.python.pipeline_import_policy import native_builtin_import_from_owns
 
 _UNSAFE_SCAFFOLD_MODULES = frozenset({"pcc.unsafe"})
 _TYPE_SCAFFOLD_MODULES = frozenset({"pcc"})
@@ -412,6 +413,7 @@ class GenerationLoweringMixin:
         setattr(self, "_vthread_may_park_func_names", set())
         setattr(self, "_vthread_may_park_method_ids", set())
         setattr(self, "_vthread_may_park_method_keys", set())
+        setattr(self, "_vthread_may_park_method_names", set())
         setattr(self, "_vthread_rejected_park_boundaries", {})
         setattr(self, "current_class", None)
         setattr(self, "current_method_kind", None)
@@ -579,6 +581,9 @@ class GenerationLoweringMixin:
         setattr(self, "_vthread_may_park_func_names", may_park_names)
         setattr(self, "_vthread_may_park_method_ids", may_park_method_ids)
         setattr(self, "_vthread_may_park_method_keys", may_park_method_keys)
+        setattr(self, "_vthread_may_park_method_names", _generation_effects.collect_all_method_effect_names(
+            self.ast_module, self._native_module_exports, may_park_method_keys,
+        ))
         if not share_effect_rows:
             rejected_park_boundaries = classify_vthread_park_boundaries(
                 self.ast_module,
@@ -901,12 +906,19 @@ class GenerationLoweringMixin:
                 # Function bodies are emitted before module initialization.
                 # Seed pcc's callable type markers before function bodies while
                 # keeping real exports on the normal predeclaration path.
-                if self._resolve_relative_import(stmt) == "pcc":
+                # So do the names of a line that builtin dispatch owns, such as
+                # RLock in "from threading import current_thread, RLock".
+                resolved_import = self._resolve_relative_import(stmt)
+                if resolved_import == "pcc" or any(
+                    native_builtin_import_from_owns(resolved_import, name)
+                    for name, _alias in _import_names_from_stmt(stmt)
+                ):
                     remaining_import_names = []
                     for binding in _import_names_from_stmt(stmt):
                         member_stmt = ImportFrom(stmt.span, stmt.module, (binding,), stmt.level)
-                        if not self._register_native_builtin_import_from_aliases(
-                            member_stmt, self._resolve_relative_import(stmt)
+                        if not (
+                            (resolved_import == "pcc" or native_builtin_import_from_owns(resolved_import, binding[0]))
+                            and self._register_native_builtin_import_from_aliases(member_stmt, resolved_import)
                         ):
                             remaining_import_names.append(binding)
                     stmt = ImportFrom(stmt.span, stmt.module, tuple(remaining_import_names), stmt.level)

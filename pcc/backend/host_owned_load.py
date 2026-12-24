@@ -6,7 +6,7 @@ pcc1 executes its emitted files; it never imports this host adapter.
 
 from __future__ import annotations
 
-import ctypes
+lazy import ctypes
 import mmap
 import os
 import struct

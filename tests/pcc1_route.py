@@ -43,13 +43,26 @@ _SESSION = {}
 _HOST_C_ARTIFACT = None
 # Bound before any test replaces subprocess.Popen to forbid external build
 # tools: the routed compiler is the compiler under test, not one of those.
-_popen = subprocess.Popen
+_COMPILER_PROCESS = subprocess.Popen
+_popen = _COMPILER_PROCESS
 
 
 def _run_compiler(argv, *, env, timeout=900, **options):
     """``subprocess.run`` with captured text, through the process seam above."""
+    if os.name == "posix":
+        options["start_new_session"] = True
     with _popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, **options) as process:
+        if os.name == "posix" and isinstance(process, _COMPILER_PROCESS):
+            # The real worker can spawn its own groups or sessions; this
+            # capture uses kernel liveness reads without running a helper
+            # executable. Inert process models retain their explicit seam.
+            from tests.python.process_timeout import run_process_tree_timeout
+
+            return run_process_tree_timeout(
+                argv, env=env, timeout=timeout, evidence=None, max_output_bytes=None,
+                started_process=process, kernel_states=True,
+            )
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except BaseException:

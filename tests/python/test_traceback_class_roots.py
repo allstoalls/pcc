@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from test_foreign_address_leases import _functions
+from pcc.runtime.py import py_abi_constants as abi
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "pcc/runtime/py/py_exc_traceback.py"
@@ -37,7 +38,7 @@ class Model:
         self.moves = 0
         self.collections = 0
         self.ns = dict(
-            C_POINTER_SIZE=8, PY_FLAG_IMMORTAL=1, _TB_VALUE=8,
+            C_POINTER_SIZE=abi.C_POINTER_SIZE, PY_FLAG_IMMORTAL=abi.PY_FLAG_IMMORTAL, _TB_VALUE=8,
             null=lambda: 0, ptr_is_null=lambda x: int(x == 0),
             ptr_eq=lambda x, y: int(x == y), ptr_add=lambda p, n: p + n,
             cstr=lambda s: s, global_addr=lambda s: s,
@@ -50,7 +51,8 @@ class Model:
             pcc_mutex_lock=self.lock, pcc_mutex_unlock=self.unlock,
             _tb_cache_mutex=lambda: 99,
             py_runtime_error_if_unset_abi=self.set_error,
-            py_class_new_builtin=self.construct, atomic_rmw_i32=self.atomic,
+            py_class_new_builtin=self.construct,
+            atomic_rmw_i32=self.atomic,
             pcc_gc_note_slot_write_barrier=lambda owner, slot, value: self.check(value),
             py_cleanup_one_root_preserving_exception=self.clear,
             pcc_gc_foreign_lease_acquire=self.acquire,
@@ -72,10 +74,16 @@ class Model:
         self.memory[slot] = value
         return slot
 
-    def object(self, kind='class', immortal=True):
+    def object(self, kind='class', immortal=None):
+        # py_class_new_builtin makes a static type, which is immortal.
+        if immortal is None:
+            immortal = kind in ("None", "class")
         value = self.alloc()
         self.objects[value] = (kind, len(self.constructed))
-        self.memory[value + 12] = int(immortal)
+        self.memory[value + abi.PYOBJECTHEADER_REFCOUNT_OFFSET] = 1
+        self.memory[value + abi.PYOBJECTHEADER_FLAGS_OFFSET] = abi.PY_FLAG_IMMORTAL if immortal else 0
+        if kind == "class":
+            self.memory[value + abi.PYOBJECTHEADER_TYPE_TAG_OFFSET] = abi.PY_TYPE_CLASS
         return value
 
     def check(self, value):
@@ -127,10 +135,24 @@ class Model:
         self.roots.add(slot)
         return 1
 
+    def retain(self, value):
+        self.check(value)
+        if value and not (self.load(value, abi.PYOBJECTHEADER_FLAGS_OFFSET) & abi.PY_FLAG_IMMORTAL):
+            count = self.load(value, abi.PYOBJECTHEADER_REFCOUNT_OFFSET)
+            assert count > 0
+            self.memory[value + abi.PYOBJECTHEADER_REFCOUNT_OFFSET] = count + 1
+
     def root_store(self, slot, value):
         self.check(value)
         assert slot in self.roots
+        old = self.load(slot)
+        if old == value:
+            return
+        # pcc_gc_store_root retains the incoming counted owner and publishes
+        # it before releasing the displaced owner. Equal values are a no-op.
+        self.retain(value)
         self.memory[slot] = value
+        self.decref(old)
 
     def construct(self, name, bases, n_bases, fields, n_fields):
         assert not self.mutex and not self.depth
@@ -146,10 +168,25 @@ class Model:
         self.constructed.append(self.objects[value])
         return value
 
+    def decref(self, value):
+        self.move()
+        if not value:
+            return
+        self.check(value)
+        if self.load(value, abi.PYOBJECTHEADER_FLAGS_OFFSET) & abi.PY_FLAG_IMMORTAL:
+            return
+        count = self.load(value, abi.PYOBJECTHEADER_REFCOUNT_OFFSET)
+        assert count > 0
+        self.memory[value + abi.PYOBJECTHEADER_REFCOUNT_OFFSET] = count - 1
+        if count > 1:
+            return
+        assert all(self.load(root) != value for root in self.roots)
+        self.destroyed.append(self.objects.pop(value))
+
     def atomic(self, operation, value, offset, mask, order):
         assert operation == 'and' and self.depth > 0
         self.check(value)
-        assert mask == ~1
+        assert offset == abi.PYOBJECTHEADER_FLAGS_OFFSET and mask == ~abi.PY_FLAG_IMMORTAL
         self.memory[value + offset] &= mask
 
     def clear(self, slot):
@@ -157,9 +194,12 @@ class Model:
         old = self.load(slot)
         self.check(old)
         self.memory[slot] = 0
-        if old and not (self.load(old, 12) & 1):
-            assert all(self.load(root) != old for root in self.roots)
-            self.destroyed.append(self.objects.pop(old))
+        self.decref(old)
+
+    def assert_cache_class(self, cached):
+        cls = self.load(cached)
+        assert self.load(cls, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET) == abi.PY_TYPE_CLASS
+        assert self.load(cls, abi.PYOBJECTHEADER_FLAGS_OFFSET) & abi.PY_FLAG_IMMORTAL
 
     def set_error(self, helper, message):
         if self.error is None:
@@ -206,6 +246,7 @@ def test_cache_survives_collection_and_registers_once():
     assert m.load(destination) == m.load(700)
     assert m.registrations == {700: 1}
     assert len(m.constructed) == 1 and not m.destroyed
+    m.assert_cache_class(700)
     assert not m.mutex and m.depth == 0 and m.collections > 0 and m.moves == 0
 
 
@@ -218,6 +259,10 @@ def test_reentrant_constructor_publishes_once_and_retires_loser():
     assert m.load(outer) == m.load(nested) == m.load(700)
     assert m.registrations == {700: 1}
     assert len(m.constructed) == 2 and len(m.destroyed) == 1
+    m.assert_cache_class(700)
+    m.clear(outer)
+    m.clear(nested)
+    m.assert_cache_class(700)
     assert not m.load(candidate) and not m.load(nested_candidate)
     assert not m.mutex and m.depth == 0
 
@@ -233,6 +278,7 @@ def test_cache_failure_allows_retry(failure):
     assert m.cache(700, 800, destination, candidate) == 0
     assert m.load(destination) == m.load(700)
     assert m.registrations == {700: 1}
+    m.assert_cache_class(700)
 
 
 def test_instance_constructor_keeps_rooted_class_and_roots_new_result():
@@ -330,6 +376,7 @@ def test_publication_lock_failure_retires_unpublished_candidate():
     assert len(m.destroyed) == 1
     assert not m.mutex and m.depth == 0
     assert m.cache(700, 800, destination, candidate) == 0
+    m.assert_cache_class(700)
 
 
 def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch):
@@ -374,3 +421,84 @@ def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch)
     assert pointer and re.search(r'getelementptr i8, ptr ' + re.escape(pointer[1]) + r', i64 12', reads)
     assert disposal.index('atomicrmw and') < disposal.index('@pcc_py_gc_minor_graph_unlock(')
     assert disposal.index('@pcc_py_gc_minor_graph_unlock(') < disposal.index('@py_cleanup_one_root_preserving_exception(')
+
+
+@pytest.mark.integration
+def test_native_traceback_cache_is_one_static_type(tmp_path, pcc_runtime_archive):
+    # Exercise the same production cache entry as the model.
+    import os
+    import subprocess
+    from tests.owned_runtime_c_fixture import link_c_harness_bounded
+
+    source = tmp_path / "traceback-cache.c"
+    binary = tmp_path / "traceback-cache"
+    source.write_text(r'''
+#include "py_runtime.h"
+#include <stdint.h>
+extern PyObject *py_traceback_object_type(int64_t);
+
+static int valid_module(PyObject *value) {
+    if (!value) return 0;
+    pcc_thread_no_park_enter();
+    PyObjectHeader *header = (PyObjectHeader *)value;
+    int ok = header->type_tag == PY_TYPE_STR && py_str_byte_len(value) == 8;
+    if (ok) {
+        const char *bytes = py_str_utf8(value);
+        const char *expected = "builtins";
+        if (!bytes) ok = 0;
+        else for (int i = 0; i < 8; i++) if (bytes[i] != expected[i]) ok = 0;
+    }
+    pcc_thread_no_park_exit();
+    return ok;
+}
+
+static int valid_class(PyObject *value) {
+    if (!value) return 0;
+    pcc_thread_no_park_enter();
+    PyObjectHeader *header = (PyObjectHeader *)value;
+    int ok = header->type_tag == PY_TYPE_CLASS && (header->flags & PCC_TEST_IMMORTAL_MASK);
+    pcc_thread_no_park_exit();
+    return ok;
+}
+
+static int check(int64_t frame) {
+    PyObject *roots[2] = {0,0};
+    void *handles[2];
+    for (int i = 0; i < 2; i++) {
+        handles[i] = pcc_gc_scheduler_root_register_handle(&roots[i]);
+        if (!handles[i]) return 1;
+    }
+    int64_t before = pcc_gc_scheduler_root_count();
+    roots[0] = py_traceback_object_type(frame);
+    if (!valid_class(roots[0]) || pcc_gc_scheduler_root_count() != before + 1) return 2;
+    roots[1] = py_obj_getattr(roots[0], "__module__");
+    if (!valid_module(roots[1])) return 3;
+    uintptr_t cls = (uintptr_t)roots[0];
+    pcc_gc_store_root(&roots[1], 0);
+    pcc_gc_store_root(&roots[0], 0);
+    py_gc_collect();
+    /* The first collection may register roots of its own. */
+    int64_t settled = pcc_gc_scheduler_root_count();
+    roots[0] = py_traceback_object_type(frame);
+    if ((uintptr_t)roots[0] != cls) return 4;
+    if (!valid_class(roots[0])) return 5;
+    if (pcc_gc_scheduler_root_count() != settled) return 6;
+    for (int i = 0; i < 2; i++) {
+        pcc_gc_store_root(&roots[i], 0);
+        pcc_gc_scheduler_root_unregister_handle(handles[i]);
+    }
+    /* Remove two local handles; the cache retains exactly its own. */
+    return pcc_gc_scheduler_root_count() == settled - 2 ? 0 : 7;
+}
+
+int main(void) {
+    py_gc_init();
+    int status = check(0); if (status) return 50 + status;
+    status = check(1); if (status) return 70 + status;
+    return 42;
+}
+'''.replace('PCC_TEST_IMMORTAL_MASK', str(abi.PY_FLAG_IMMORTAL)))
+    linked = link_c_harness_bounded(source, binary, runtime_archive=pcc_runtime_archive)
+    assert linked.returncode == 0, (linked.stdout, linked.stderr)
+    result = subprocess.run([str(binary)], env=dict(os.environ, PATH=""), capture_output=True, timeout=30)
+    assert (result.returncode, result.stdout, result.stderr) == (42, b"", b"")

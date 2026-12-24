@@ -2268,6 +2268,26 @@ class CParser(PLYParser):
                               c_ast.ExprList([p[3], p[5]], coord),
                               coord)
 
+    def p_primary_expression_types_compatible(self, p):
+        """ primary_expression : BUILTIN_TYPES_COMPATIBLE LPAREN gnu_type_operand COMMA gnu_type_operand RPAREN
+        """
+        coord = self._coord(p.lineno(1))
+        p[0] = c_ast.FuncCall(c_ast.ID(p[1], coord),
+                              c_ast.ExprList([p[3], p[5]], coord),
+                              coord)
+
+    def p_gnu_type_operand(self, p):
+        """ gnu_type_operand : type_name
+                             | TYPEOF LPAREN expression RPAREN
+                             | TYPEOF LPAREN type_name RPAREN
+        """
+        # This type query is admitted within the builtin, not as a general
+        # declaration specifier. Its operand must remain unevaluated.
+        if len(p) == 2:
+            p[0] = p[1]
+        else:
+            p[0] = c_ast.UnaryOp("typeof", p[3], self._coord(p.lineno(1)))
+
     def p_primary_expression_nullptr(self, p):
         """ primary_expression  : NULLPTR
         """

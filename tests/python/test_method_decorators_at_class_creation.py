@@ -381,7 +381,7 @@ def test_mixed_method_decorators_match_cpython(tmp_path, pcc_runtime_archive, py
     ("staticmethod", True), ("classmethod", True), ("property", True),
     ("functools.cached_property", False), ("abc.abstractmethod", True),
     ("functools.lru_cache", False), ("functools.cache", False), ("lru_cache", False),
-    ("memory.cache", True), ("value.setter", True), ("np.errstate", True),
+    ("memory.cache", False), ("value.setter", True), ("np.errstate", False), ("lex.TOKEN", False),
     ("unittest.skip", False), ("support.cpython_only", False), ("functools.wraps", False),
     ("register", False),
 ))

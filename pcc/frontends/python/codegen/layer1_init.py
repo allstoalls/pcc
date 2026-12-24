@@ -213,6 +213,7 @@ class Layer1InitMixin:
         self._vthread_may_park_func_names: set[str] = set()
         self._vthread_may_park_method_ids: set[int] = set()
         self._vthread_may_park_method_keys: set[str] = set()
+        self._vthread_may_park_method_names: set[str] = set()
         self._vthread_rejected_park_boundaries: dict[str, str] = {}
         self.builder: Optional[ir.IRBuilder] = None
         self.current_function: Optional[ir.Function] = None
@@ -224,6 +225,8 @@ class Layer1InitMixin:
         # Lazily built set of the names that the module's statements assign.
         self._module_assigned_names: Optional[set] = None
         self._module_declared_names: Optional[set] = None
+        self._module_import_origins: Optional[dict] = None
+        self._module_import_conflicts: Optional[frozenset] = None
         # Source keys of local loads bound on every path (no check needed).
         self._definitely_bound_loads: set = set()
         self._entry_alloca_insert_index = -1

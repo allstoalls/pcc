@@ -37,7 +37,7 @@ from pcc.unsafe import (
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
 py_bigint_shl = extern("py_bigint_shl", (c_ptr, c_int64), c_ptr)
 py_bigint_shr = extern("py_bigint_shr", (c_ptr, c_int64), c_ptr)
-py_bigint_to_i64 = extern("py_bigint_to_i64", (c_ptr,), c_int64)
+py_bigint_to_i64 = extern("py_bigint_to_i64", (c_ptr, c_ptr), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 
@@ -367,7 +367,9 @@ def py_bigint_true_divide(a, b) -> float:
     if status != 0:
         return _out_of_memory()
     bits: int = _bit_length_mag(load_ptr(parts, 0))
-    value: int = py_bigint_to_i64(load_ptr(parts, 0))
+    # The scaled quotient has at most 56 bits (fewer for a subnormal),
+    # so it fits i64. The ABI still requires its optional overflow slot.
+    value: int = py_bigint_to_i64(load_ptr(parts, 0), null())
     if load_i32(load_ptr(parts, 8), PYINTOBJECT_SIGN_OFFSET) != 0:
         inexact = 1
     free(load_ptr(parts, 0))

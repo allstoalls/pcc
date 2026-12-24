@@ -33,7 +33,7 @@ def _static_constructor_contract(module, function, status, output_slot):
     require(len(matches) == 1, "Static constructor status lacks its exact parsed call")
     producer, position, invoke = matches[0]
     arguments = roots.args(invoke)
-    require(len(arguments) == 9, "Static constructor ABI changed")
+    require(len(arguments) == 8, "Static constructor ABI changed")
     output = roots.slot(arguments[-1])
     require(output == roots.slot(output_slot.lstrip("%")), "Static constructor output identity changed")
     frame = roots.require_owning(output, allow_lifo=True)[:2]

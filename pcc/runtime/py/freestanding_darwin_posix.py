@@ -174,6 +174,8 @@ gethostbyaddr_c = extern("gethostbyaddr", (c_ptr, c_uint32, c_int32), c_ptr)
 sigaltstack_c = extern("sigaltstack", (c_ptr, c_ptr), c_int32)
 pthread_self_c = extern("pthread_self", (), c_int64)
 pthread_kill_c = extern("pthread_kill", (c_int64, c_int32), c_int32)
+pthread_threadid_np_c = extern("pthread_threadid_np", (c_int64, c_ptr), c_int32)
+pthread_setname_np_c = extern("pthread_setname_np", (c_ptr,), c_int32)
 mmap_c = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
 munmap_c = extern("munmap", (c_int64, c_int64), c_int32)
 msync_c = extern("msync", (c_int64, c_int64, c_int32), c_int32)
@@ -602,6 +604,23 @@ def _signal_default(number: i64) -> i64:
 def pcc_system_thread_identity() -> i64:
     """The calling thread, for pcc_system_thread_signal."""
     return pthread_self_c()
+
+
+@c_abi_export("pcc_system_thread_number")
+def pcc_system_thread_number() -> i64:
+    """The number by which the system's tools show the calling thread."""
+    number = stack_alloc(8)
+    store_i64(number, 0, 0)
+    pthread_threadid_np_c(0, number)
+    return load_i64(number, 0)
+
+
+@c_abi_export("pcc_system_thread_set_name")
+def pcc_system_thread_set_name(name: c_ptr) -> i64:
+    """Give the calling thread the name that the system's tools show. 0 or a
+    negative errno."""
+    error: i64 = pthread_setname_np_c(name)
+    return 0 - error
 
 
 @c_abi_export("pcc_system_thread_signal")

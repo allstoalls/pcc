@@ -42,6 +42,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_EXC,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
+    PY_TYPE_COROUTINE,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -135,6 +136,7 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
+py_frame_is = extern("py_frame_is", (c_ptr,), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -169,6 +171,8 @@ py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
+py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
+pcc_class_bind_member = extern("pcc_class_bind_member", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_file_repr = extern("py_file_repr", (c_ptr,), c_ptr)
 py_weakref_repr = extern("py_weakref_repr", (c_ptr,), c_ptr)
 py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
@@ -1337,6 +1341,8 @@ def _buffer_object_fill(slots, mutable: int) -> int:
             return _buffer_new_raw(slots, _bytes_data(load_ptr(leaf, 0)), py_bytes_len(load_ptr(leaf, 0)), 1)
         if py_err_occurred() != 0:
             return -1
+    elif tag == PY_TYPE_CLASS and py_obj_has_index(load_ptr(source, 0)) != 0:
+        return _buffer_count_fill(slots, mutable)
     store_ptr(item, 0, py_obj_iter(load_ptr(source, 0)))
     if ptr_is_null(load_ptr(item, 0)) != 0:
         if py_err_occurred() != 0 and _type_error_pending() == 0:
@@ -5503,6 +5509,11 @@ def _default_object_repr(o, tag: int):
             head = _cat_take(head, py_str_new(qualname, strlen(qualname)))
             head = _cat_take(head, py_str_new(cstr(" at "), 4))
             return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_COROUTINE and ptr_is_null(load_ptr(o, 16)) == 0:
+        qualname = load_ptr(o, 16)
+        head = _cat_take(py_str_new(cstr("<coroutine object "), 18), py_str_new(qualname, strlen(qualname)))
+        head = _cat_take(head, py_str_new(cstr(" at "), 4))
+        return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
     shown = null()
     if pcc_capi_is_cext_type_tag(tag) != 0:
         # A C-extension object's type is a PyTypeObject, not a pcc class:
@@ -5523,6 +5534,37 @@ def _default_object_repr(o, tag: int):
     out = _cat_take(_str_lit1(60), shown)  # '<'
     out = _cat_take(out, py_str_new(cstr(" object at "), 11))
     return _cat_take(_cat_take(out, _identity_hex(o)), _str_lit1(62))  # '>'
+
+
+def _attribute_text(o, name, quoted: int):
+    """NEW text of the attribute ``name``, or NULL with an error."""
+    value = py_obj_getattr(o, name)
+    if ptr_is_null(value) != 0:
+        return null()
+    text = py_obj_repr(value) if quoted != 0 else py_obj_str(value)
+    py_decref(value)
+    return text
+
+
+def _frame_repr(o):
+    """``<frame at 0x..., file 'a.py', line 3, code f>``"""
+    code = py_obj_getattr(o, cstr("f_code"))
+    if ptr_is_null(code) != 0:
+        return null()
+    file = _attribute_text(code, cstr("co_filename"), 1)
+    name = _attribute_text(code, cstr("co_name"), 0)
+    py_decref(code)
+    line = _attribute_text(o, cstr("f_lineno"), 1)
+    if ptr_is_null(file) != 0 or ptr_is_null(name) != 0 or ptr_is_null(line) != 0:
+        py_decref(file)
+        py_decref(name)
+        py_decref(line)
+        return null()
+    out = _cat_take(py_str_new(cstr("<frame at "), 10), _identity_hex(o))
+    out = _cat_take(_cat_take(out, py_str_new(cstr(", file "), 7)), file)
+    out = _cat_take(_cat_take(out, py_str_new(cstr(", line "), 7)), line)
+    out = _cat_take(_cat_take(out, py_str_new(cstr(", code "), 7)), name)
+    return _cat_take(out, _str_lit1(62))  # '>'
 
 
 @c_abi_export("py_obj_default_repr")
@@ -5772,6 +5814,22 @@ def py_obj_repr(o):
         return py_weakref_repr(o)
     if tag == PY_TYPE_FILE:
         return py_file_repr(o)
+    if py_frame_is(o) != 0:
+        return _frame_repr(o)
+    sync_class = py_threading_class_of(o)
+    if ptr_is_null(sync_class) == 0:
+        # A lock, event, condition or semaphore: its class writes it.
+        result = null()
+        method = pcc_class_bind_member(sync_class, o, cstr("__repr__"))
+        py_decref(sync_class)
+        if ptr_is_null(method) == 0:
+            arguments = py_tuple_new(0)
+            if ptr_is_null(arguments) == 0:
+                result = py_obj_call(method, arguments, null())
+                py_decref(arguments)
+            py_decref(method)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
     return _default_object_repr(o, tag)
 
 

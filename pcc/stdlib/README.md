@@ -17,7 +17,7 @@ that bring them back.
 | Module | Status | Notes |
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup; the builtins that `site` adds (`_pcc_site`, `_pcc_site_texts`) |
-| `sys` | partial | everything but import hooks (`meta_path`, `path_hooks`), the frames and exceptions of other threads and the allocator's statistics. `settrace`, `setprofile`, `sys.monitoring` and `call_tracing` see the source that `exec` runs; compiled code gives no events, and a program without `compile`, `eval` or `exec` gets `NotImplementedError` (`_pcc_watch`). Lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`). Programs link these when they name them |
+| `sys` | partial | everything but the frames and exceptions of other threads and the allocator's statistics. `meta_path`, `path_hooks` and `path_importer_cache` are there in a program that names one of them (`_imp`). `settrace`, `setprofile`, `sys.monitoring` and `call_tracing` see the source that `exec` runs; compiled code gives no events, and a program without `compile`, `eval` or `exec` gets `NotImplementedError` (`_pcc_watch`). Lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`). Programs link these when they name them |
 | `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source, `_pcc_watch` its trace, profile and monitoring events, `_pcc_jumps` a debugger's jumps. Refused: template strings and `compile` of a tree; the module's docstring lists the rest |
 | `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
@@ -37,17 +37,21 @@ that bring them back.
 | `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
 | `zlib`, `_bz2`, `_lzma`, `_zstd` | port | CPython's C modules in Python over libz, libbz2, liblzma and libzstd, opened when the module is imported. `zlib` imports without its library; the others raise `ImportError`, as CPython built without them. |
+| `socketserver`, `http`, `urllib`, `wsgiref`, `ftplib`, `poplib`, `imaplib`, `smtplib` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `_scproxy`, the proxies of the system's settings on macOS, is a Python port. |
+| `_pcc_url_client` | provider | The download client of pcc's own package tools over libcurl, which links neither `http` nor `ssl` |
+| `socket`, `selectors`, `ssl` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
+| `_socket`, `select` | port | CPython's C modules in Python over the system's calls, with the names and values of macOS, Linux or Windows. A program that looks up host names outside ASCII has to name the `idna` codec |
+| `_ssl` | port | CPython's `_ssl.c` in Python over the system's OpenSSL 3 (on macOS that of Homebrew or MacPorts), opened when the module is imported. Without the library, and always on Windows, `import ssl` raises `ImportError`, as CPython built without it does |
 | `gzip`, `bz2`, `lzma`, `compression` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `tarfile`, `zipfile`, `zipapp`, `shutil` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `zipfile.PyZipFile.writepy` writes no bytecode here and raises. |
-| `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
+| `logging`, `logging.handlers`, `logging.config` | port | CPython 3.15's files, unchanged; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings`, `_py_warnings`, `_warnings` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_warnings`. `sys.warnoptions` is always empty. A program that only calls `warn` links no `re`: `filterwarnings` does |
 | `linecache` | port | CPython 3.15.3's `Lib/linecache.py` without `os` and `tokenize`; its header lists the differences |
-| `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
-| `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
+| `importlib`, `runpy`, `pkgutil`, `zipimport`, `site` | port | CPython 3.15's files over the port `_imp`; only `runpy` has an addition, which runs the program's own module under another name. A linked module is found by `_imp.LinkedImporter` and runs its compiled code; `PathFinder` finds source files on `sys.path` while the program runs, and `_pcc_eval` runs them. A program links `_pcc_eval`, `zipimport` and the import system itself when its text asks for them ([rule](../frontends/python/pipeline_import_links.py)); without them an import of a linked module does not use importlib. `reload` of a linked module runs its compiled code again, not a changed file. No `.pyc` files are written. |
 | `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
-| `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
+| `concurrent.futures` | CPython's files | see `unchanged_modules.README.md`. Its executors link only when a program names them; `ProcessPoolExecutor` needs `multiprocessing`, which pcc does not have yet |
 | `json` | port | CPython 3.15's `json` package; see `json.README.md`. `json.tool` is CPython's file |
 | `math` | complete | Modules/mathmodule.c in Python over pcc's own libm; `fma` works on exact integers |
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
@@ -59,7 +63,7 @@ that bring them back.
 | `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
 | `_pcc_frozendict` | provider | The builtin `frozendict` of CPython 3.15; the compiler adds it to programs that name it |
 | `_pcc_sentinel` | provider | The builtin `sentinel` of CPython 3.15; the compiler adds it to programs that name it |
-| `itertools` | skeleton | chain, repeat, islice |
+| `itertools` | port | The iterator classes of CPython 3.15.3's `Modules/itertoolsmodule.c` in Python. A call with wrong arguments names `itertools.count.__new__()` where CPython names `count()` |
 | `collections` | port | `Counter`, `ChainMap`, `UserDict`, `UserList` and `UserString` of CPython 3.15.3; `OrderedDict`, `defaultdict` and `deque`, C classes in CPython, are Python classes. `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.3's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.3/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |
@@ -76,7 +80,7 @@ that bring them back.
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
 | `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
-| `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. The trace and profile hooks see the source that `exec` runs in the thread. |
+| `threading` | port | CPython 3.15's file over native threads; its header lists the differences. Direct calls such as `threading.Event()` make the runtime's own objects, whose types are `threading`'s and `_thread`'s classes. The trace and profile hooks see the source that `exec` runs in the thread. |
 | `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
 | `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
 | `resource` | port | macOS and Linux, with `prlimit` on Linux |
@@ -91,17 +95,20 @@ that bring them back.
 | `email` | CPython's files | see `unchanged_modules.README.md` |
 | `_uuid` | port | Modules/_uuidmodule.c in Python over macOS's libSystem |
 | `mmap` | port | Modules/mmapmodule.c in Python; macOS and Linux |
+| `_multiprocessing`, `_posixshmem` | port | Modules/_multiprocessing/semaphore.c and posixshmem.c in Python over the named semaphores and shared memory of the system; macOS and Linux. On Windows both raise `ImportError` |
 | `faulthandler` | port | macOS and Linux; on Windows only `dump_traceback` and `dump_traceback_later`. A handler and the watching thread write the frames of compiled functions. The C stack is not written: the text is that of a CPython without `backtrace()`. |
 | `tracemalloc`, `_tracemalloc` | port | CPython's file, see `unchanged_modules.README.md`, over the runtime's allocator. The sizes are those asked for, of every block given to the program and to the runtime since `start()`: objects and what lists, dicts and the like keep outside of them. Memory that a system library allocates is not counted. The numbers differ from CPython's, whose objects have other sizes. |
 | `signal`, `_signal` | port | CPython's file, see `unchanged_modules.README.md`, over a Python `_signal`. The main thread runs a handler at the next function entry, loop back edge or return from an interruptible wait. |
 | `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
+| `curses`, `_curses`, `_curses_panel` | port | CPython's files, see `unchanged_modules.README.md`, over Python ports of the two C modules. The ncurses and panel libraries of the system open when a program imports them; macOS and Linux. |
+| `readline` | port | Modules/readline.c in Python over the system's libedit (macOS) or libreadline (Linux), opened when the module is imported. `input()` reads from a terminal through it once a program has imported it. |
+| `ctypes`, `_ctypes` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_ctypes`, which calls and is called through the libffi of the system; macOS and Linux. Without a libffi, as on Windows, the import raises `ImportError`. `pythonapi` finds the C API functions that the program exports. |
+| `sqlite3`, `_sqlite3` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_sqlite3`. The SQLite library of the system opens when the module is imported; without one the import raises `ImportError`, as on Windows. |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` counts the lines of source that `exec` runs; compiled code has no trace events |
 | `cProfile`, `profiling`, `profiling.tracing` | CPython's file | see `unchanged_modules.README.md`. `_lsprof` below them is `Modules/_lsprof.c` over `sys.monitoring`: a report has the functions of the source that `exec` runs and what they call. A compiled function is one line of it, and compiled code that nothing of that source calls is not in it. `profiling.sampling` is absent |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
-| `urllib.parse` | CPython's file | see `unchanged_modules.README.md` |
-| `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
 | `typing` | compiled forms | Every name of `typing.__all__` in 3.15.3. The compiler links the `_typing*` modules that define the names a program evaluates (`typing_values`). `get_type_hints` and `evaluate_forward_ref` are CPython's over `annotationlib`. Overloads are recorded in a module that names `get_overloads` or `clear_overloads`; `@final` marks a function in one that names `__final__` |
 | `types`, `_types`, `_namespace` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`; `_namespace` has `SimpleNamespace`, which `sys.implementation` is. A code object made by `CodeType(...)` cannot be executed. `FunctionType` makes a function from the code of a compiled one, and only with the globals of that code's module. Code objects have no `co_names`, `co_consts` or bytecode, and `co_varnames` lists the parameters alone |
 | `annotationlib` | CPython's file, changed | `Lib/annotationlib.py` of 3.15.3; its header lists the changes. Expressions are kept as text, not as `ast` nodes. The evaluator is linked for a program that names `evaluate`, `get_annotations(eval_str=...)` or `Format.FORWARDREF` |

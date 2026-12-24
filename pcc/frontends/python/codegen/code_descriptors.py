@@ -15,7 +15,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_READ, COMPREHENSION_CELL_PREFIX, local_method_capture_key,
 )
 from pcc.frontends.python.private_names import source_name
-from pcc.frontends.python.py_ast import Call, ExprStmt, ImportFrom, Name, StrLit
+from pcc.frontends.python.py_ast import Assign, Call, ExprStmt, ImportFrom, Name, StrLit
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I64 = ir.IntType(64)
@@ -76,6 +76,28 @@ def lambda_captures(body, names) -> tuple:
     return tuple(out)
 
 
+def main_module_runs_by_name(host) -> bool:
+    """Whether the module is the program's and code of the program can run it
+    under another ``__name__``, as ``runpy.run_path`` does."""
+    return not host._skip_program_main and "runpy" in getattr(host, "_sibling_module_inits", ())
+
+
+def public_module_name(host, line: int = 0) -> str:
+    """The ``__name__`` of the module where ``line`` runs: what a definition
+    there has as ``__module__``. A module may give itself another name first
+    (``__name__ = "datetime"`` in _pydatetime.py)."""
+    name = "__main__"
+    if host._skip_program_main and host.ast_module.name:
+        name = host.ast_module.name
+    for statement in host.ast_module.body:
+        if (isinstance(statement, Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], Name) and statement.targets[0].ident == "__name__"
+                and isinstance(statement.value, StrLit)
+                and statement.span is not None and int(statement.span.line) < line):
+            name = statement.value.value
+    return name
+
+
 def _future_annotations(module) -> bool:
     for statement in module.body:
         if isinstance(statement, ImportFrom):
@@ -87,6 +109,14 @@ def _future_annotations(module) -> bool:
         elif not isinstance(statement, ExprStmt):
             return False
     return False
+
+
+def runs_a_generator(fd) -> bool:
+    """Whether the descriptor of ``fd`` has a flag of a generator, a coroutine
+    or an async generator, whose body shows the descriptor of its function."""
+    from pcc.frontends.python.codegen.generator_lowering import function_kind_flags
+
+    return ASYNC_GENERATOR_BODY in fd.name or function_kind_flags(fd) != 0
 
 
 def _function_flags(host, fd, qualname: str) -> int:
@@ -154,7 +184,7 @@ def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVaria
 
     module_name = host.ast_module.name or "__main__"
     # Functions record the module's __name__ as __module__.
-    public_name = module_name if host._skip_program_main else "__main__"
+    public_name = public_module_name(host, line)
     null = ir.Constant(_CSTR, None)
     if fd is None:
         words = [

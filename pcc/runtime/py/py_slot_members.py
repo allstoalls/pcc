@@ -35,6 +35,7 @@ pcc_class_object_receiver_class = extern("pcc_class_object_receiver_class", (c_p
 pcc_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 pcc_class_slot_exchange = extern("pcc_class_slot_exchange", (c_ptr, c_int64, c_ptr, c_int64), c_ptr)
 pcc_class_slots_declare = extern("pcc_class_slots_declare", (c_ptr, c_ptr), c_int64)
+pcc_descriptor_behind = extern("pcc_descriptor_behind", (c_ptr, c_ptr), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -100,6 +101,7 @@ _QUALNAME = 4
 _MEMBERS = 5
 
 
+@c_abi_export("pcc_slot_descriptor_kind")
 def _descriptor_kind(value) -> int:
     """_SLOT_MEMBER, _GETSET or, for no descriptor of this file, -1."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
@@ -189,7 +191,10 @@ def _slot_access(descriptor, instance, name, value, operation: int):
                 py_builtin_member_receiver_error(1, py_str_utf8(owner_name), name, instance)
                 py_decref(owner_name)
     elif builtin != 0:
-        result = _attribute_access(owner, instance, name, value, operation)
+        # An instance of a class derived from property keeps a property.
+        source = pcc_descriptor_behind(owner, instance)
+        if ptr_is_null(source) == 0:
+            result = _attribute_access(owner, source, name, value, operation)
     else:
         index: int = pcc_class_lookup_field_index(pcc_class_object_receiver_class(instance), name)
         if index < 0:
@@ -197,6 +202,24 @@ def _slot_access(descriptor, instance, name, value, operation: int):
         else:
             result = pcc_class_slot_exchange(instance, index, value, operation)
     py_decref(owner)
+    return result
+
+
+@c_abi_export("pcc_slot_descriptor_access")
+def pcc_slot_descriptor_access(descriptor, instance, value, operation: int):
+    """``__get__`` (0), ``__set__`` (1) or ``__delete__`` (2) of a descriptor
+    of this file on ``instance``: NEW. NULL without an exception for any other
+    value."""
+    if _descriptor_kind(descriptor) < 0:
+        return null()
+    if operation == _GET and ptr_eq(instance, global_load_ptr("py_None")) != 0:
+        py_incref(descriptor)
+        return descriptor
+    name = py_instance_get_field(descriptor, _NAME)
+    if ptr_is_null(name) != 0:
+        return null()
+    result = _slot_access(descriptor, instance, py_str_utf8(name), value, operation)
+    py_decref(name)
     return result
 
 
@@ -439,15 +462,15 @@ def _attribute_names(cls, kind: int):
     if strcmp(name, cstr("BaseException")) == 0:
         return cstr("__cause__ __context__ __dict__ __traceback__ args ") if getset != 0 else cstr("__suppress_context__ ")
     if strcmp(name, cstr("generator")) == 0:
-        return cstr("__name__ __qualname__ gi_code gi_frame gi_running gi_state gi_suspended ") if getset != 0 else null()
+        return cstr("__name__ __qualname__ gi_code gi_frame gi_running gi_state gi_suspended gi_yieldfrom ") if getset != 0 else null()
     if strcmp(name, cstr("coroutine")) == 0:
-        return cstr("__name__ __qualname__ cr_code cr_frame cr_running cr_state cr_suspended ") if getset != 0 else cstr("cr_origin ")
+        return cstr("__name__ __qualname__ cr_await cr_code cr_frame cr_running cr_state cr_suspended ") if getset != 0 else cstr("cr_origin ")
     if strcmp(name, cstr("method")) == 0:
         return cstr("__doc__ ") if getset != 0 else cstr("__func__ __self__ ")
     if strcmp(name, cstr("code")) == 0:
         return cstr("co_freevars co_varnames ") if getset != 0 else cstr("co_argcount co_filename co_firstlineno co_flags co_kwonlyargcount co_name co_posonlyargcount co_qualname ")
     if strcmp(name, cstr("frame")) == 0:
-        return cstr("f_back f_code f_globals f_lasti f_lineno f_locals ") if getset != 0 else null()
+        return cstr("f_back f_code f_generator f_globals f_lasti f_lineno f_locals ") if getset != 0 else null()
     if strcmp(name, cstr("traceback")) == 0:
         return cstr("tb_next tb_lineno ") if getset != 0 else cstr("tb_frame tb_lasti ")
     if strcmp(name, cstr("module")) == 0:
@@ -457,7 +480,7 @@ def _attribute_names(cls, kind: int):
     if strcmp(name, cstr("property")) == 0:
         return cstr("__isabstractmethod__ __name__ ") if getset != 0 else cstr("__doc__ fdel fget fset ")
     if strcmp(name, cstr("staticmethod")) == 0 or strcmp(name, cstr("classmethod")) == 0:
-        return cstr("__dict__ __isabstractmethod__ ") if getset != 0 else cstr("__func__ __wrapped__ ")
+        return cstr("__annotate__ __annotations__ __dict__ __isabstractmethod__ ") if getset != 0 else cstr("__func__ __wrapped__ ")
     if getset != 0:
         return null()
     if strcmp(name, cstr("OSError")) == 0:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from pcc.extern import c_int64, extern
+from pcc.frontends.python.symbol_names import set_program_modules
 
 
 _native_current_rss_bytes = extern("pcc_os_current_rss_bytes", (), c_int64)
@@ -815,6 +816,7 @@ def read_worker_manifest(path: str):
         raise FrontendWorkerContractError(
             "frontend codegen worker manifest has trailing records"
         )
+    set_program_modules(module_names)
     result = {
         "result_path": result_path,
         "ir_dir": ir_dir,

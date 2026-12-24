@@ -2875,7 +2875,7 @@ class UserFunctionLoweringMixin:
                     self.builder.cbranch(absent, missing_name, found)
                     self.builder.position_at_end(missing_name)
                     self._emit_builtin_exception_and_branch(
-                        "NameError", "name '" + expr.ident + "' is not defined", expr.span,
+                        "NameError", "name '" + expr.ident + "' is not defined", expr.span, about=expr.ident,
                     )
                     self.builder.position_at_end(found)
             finally:
@@ -3886,7 +3886,7 @@ class UserFunctionLoweringMixin:
         self.builder.position_at_end(err_bb)
         # The shared raise releases the exception after py_raise retains it.
         self._emit_builtin_exception_and_branch(
-            "NameError", "name '" + name + "' is not defined", span,
+            "NameError", "name '" + name + "' is not defined", span, about=name,
         )
         self.builder.position_at_end(ok_bb)
         return value

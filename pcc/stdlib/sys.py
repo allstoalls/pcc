@@ -4,10 +4,11 @@ codegen/attr_load_lowering.py answers the common names (``argv``, ``path``,
 ``platform``, ...) itself; a program that uses another one, or the module as
 a value, has this module (pipeline_import_scan.sys_import_needs_module).
 
-_sys_tools has the names that few programs use. Those of the bytecode
-interpreter's machinery are missing, so that a program cannot rely on them:
-import hooks (``meta_path``, ``path_hooks``), the frames and exceptions of
-other threads, and the memory allocator's statistics.
+_sys_tools has the names that few programs use, and _imp gives ``meta_path``,
+``path_hooks`` and ``path_importer_cache`` to a program that names one of
+them. Those of the bytecode interpreter's machinery are missing, so that a
+program cannot rely on them: the frames and exceptions of other threads, and
+the memory allocator's statistics.
 """
 
 from __future__ import annotations
@@ -119,7 +120,7 @@ del _class, _name
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
 version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
-version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host)"
+version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
 # A program has no interpreter options; these are the defaults.
 flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((
@@ -347,7 +348,10 @@ def _report_unraisable(error, message, object):
     try:
         hook(_UnraisableHookArgs((type(error), error, error.__traceback__, message, object)))
     except BaseException as failed:
-        failed.__traceback__ = failed.__traceback__.tb_next  # without this frame
+        frames = failed.__traceback__
+        while frames is not None and frames.tb_frame.f_code.co_name == "_report_unraisable":
+            frames = frames.tb_next
+        failed.__traceback__ = frames
         __unraisablehook__(_UnraisableHookArgs(
             (type(failed), failed, failed.__traceback__, "Exception ignored in sys.unraisablehook", hook)))
 
@@ -501,16 +505,27 @@ def setrecursionlimit(limit, /) -> None:
         raise
 
 
+_IMPORT_SYSTEM_NAMES = ("meta_path", "path_hooks", "path_importer_cache")
+
+
 def __getattr__(name):
-    """A name of _sys_tools, which only a program that writes the name links
-    (pipeline_dependency_closure.py)."""
+    """A name of _sys_tools, or of the import system, which only a program
+    that writes the name links (pipeline_dependency_closure.py)."""
     try:
+        if name in _IMPORT_SYSTEM_NAMES:
+            import _imp  # its start sets them
+
+            return globals()[name]
         if name == "monitoring" or name == "call_tracing":
             import _pcc_watch
             return getattr(_pcc_watch, name)
-        import _sys_tools
-        if name in _sys_tools._SYS_NAMES:
-            return getattr(_sys_tools, name)
+        if not name.startswith("__"):
+            import _sys_tools
+            if name in _sys_tools._SYS_NAMES:
+                return getattr(_sys_tools, name)
     except ImportError:
         pass
+    if name == "getwindowsversion" and platform == "win32":
+        import _sys_windows
+        return _sys_windows.getwindowsversion
     raise AttributeError("module 'sys' has no attribute " + repr(name))

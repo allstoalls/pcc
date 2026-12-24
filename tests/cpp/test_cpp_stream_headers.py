@@ -2,6 +2,8 @@
 
 N4659 [iostreams.base], [stream.buffers], [iostream.format], [string.streams], [file.streams], [stream.iterators].
 """
+import sys
+
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
@@ -19,10 +21,38 @@ PROGRAMS = (
 #include <limits>
 #include <sstream>
 #include <string_view>
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+#include <type_traits>
+#include <cstdio>
+#endif
 ''' + RECORDER + r'''
 template<class T> void show(const T &value, std::ios_base::fmtflags flags, int width, int precision = 6, char fill = '.') {
   std::ostringstream o; o.flags(flags); o.width(width); o.precision(precision); o.fill(fill);
-  o << value; printf("[%s]%d ", o.str().c_str(), (int)o.width());
+  o << value;
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+  if constexpr (std::is_same_v<T, bool>) {
+    if (flags & std::ios::boolalpha) {
+      // libstdc++ pads and resets width; libc++ can insert the unpadded facet name and retain width.
+      std::string word = value ? "true" : "false";
+      std::string padding(width > (int)word.size() ? width - word.size() : 0, fill);
+      std::string padded = (flags & std::ios::left) ? word + padding : padding + word;
+      bool ok = (o.str() == padded && o.width() == 0) || (o.str() == word && o.width() == width);
+      printf("[bool:%d]%d ", ok, value); return;
+    }
+  }
+  if constexpr (std::is_same_v<T, const void *>) {
+    if (!value) {
+      // %p's null spelling is not specified. Keep the width, padding and representation checks.
+      std::ostringstream plain; plain << value; std::string null = plain.str();
+      std::string padded = null + std::string(width > (int)null.size() ? width - null.size() : 0, fill);
+      void *decoded = &plain; int consumed = -1;
+      bool ok = std::sscanf(null.c_str(), "%p%n", &decoded, &consumed) == 1
+             && consumed == (int)null.size() && decoded == nullptr && o.str() == padded;
+      printf("[null:%d]%d ", ok, (int)o.width()); return;
+    }
+  }
+#endif
+  printf("[%s]%d ", o.str().c_str(), (int)o.width());
 }
 template<class T> void integers(T value) {
   const std::ios_base::fmtflags bases[] = {std::ios::dec, std::ios::oct, std::ios::hex, std::ios_base::fmtflags(0)};
@@ -46,7 +76,13 @@ int cpp_test_entry() {
   o << std::noshowbase << std::uppercase << std::hex << 255 << std::nouppercase << 255 << std::dec << std::showpos << 1 << std::noshowpos << 1 << std::setprecision(3) << 1.23456 << std::fixed << 1.5 << std::scientific << 1.5 << std::hexfloat << 1.5 << std::defaultfloat << 1.5;
   o << std::showpoint << 1.0 << std::noshowpoint << 1.0 << std::boolalpha << true << std::noboolalpha << true << std::left << std::setw(4) << 1 << std::right << std::setw(4) << 2 << std::setiosflags(std::ios::hex) << 17 << std::resetiosflags(std::ios::hex) << 17;
   printf("%s\n", o.str().c_str());
-  char wide[] = "x"; char *pointer = wide; o.str(""); o << pointer << wide << std::ends << 'z' << std::flush << (void *)nullptr; printf("%zu %d\n", o.str().size(), (int)o.str()[2]);
+  char wide[] = "x"; char *pointer = wide; o.str(""); o << pointer << wide << std::ends << 'z' << std::flush << (void *)nullptr;
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+  std::ostringstream plain; plain << (void *)nullptr; std::string tail = plain.str(), contents = o.str();
+  printf("%d %d\n", contents == std::string("xx\0z", 4) + tail, (int)contents[2]);
+#else
+  printf("%zu %d\n", o.str().size(), (int)o.str()[2]);
+#endif
   std::ostringstream() << "temporary " << 5; printf("%s\n", static_cast<std::ostringstream &&>(std::ostringstream() << "kept " << 5).str().c_str());
   return recorded();
 }
@@ -56,10 +92,38 @@ int cpp_test_entry() {
 #include <limits>
 #include <sstream>
 #include <string_view>
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+#include <type_traits>
+#include <cstdlib>
+#endif
 ''' + RECORDER + r'''
 template<class T> void show(const T &value, std::ios_base::fmtflags flags, int width, int precision = 6, char fill = '.') {
   std::ostringstream o; o.flags(flags); o.width(width); o.precision(precision); o.fill(fill);
-  o << value; printf("[%s]%d ", o.str().c_str(), (int)o.width());
+  o << value;
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+  std::string text = o.str();
+  if constexpr (std::is_same_v<T, long double>) {
+    if ((flags & std::ios::floatfield) == std::ios::floatfield) {
+      // Different mantissas and %La spellings must still round-trip the exact long double.
+      std::ostringstream plain; plain.flags(flags); plain.precision(precision); plain << value;
+      std::string raw = plain.str(); char *end = nullptr; long double decoded = std::strtold(raw.c_str(), &end);
+      bool plus = (flags & std::ios::showpos) != 0, upper = (flags & std::ios::uppercase) != 0;
+      std::string padded = raw; size_t pad = width > (int)raw.size() ? width - raw.size() : 0;
+      padded.insert(plus && (flags & std::ios::internal) ? 1 : 0, pad, fill);
+      bool ok = end == raw.c_str() + raw.size() && decoded == value && (raw[0] == '+') == plus
+             && raw.compare(plus ? 1 : 0, 2, upper ? "0X" : "0x") == 0
+             && raw.find(upper ? 'P' : 'p') != std::string::npos && text == padded;
+      printf("[hex-long-double:%d]%d ", ok, (int)o.width()); return;
+    }
+  }
+  // The libraries disagree on fixed|uppercase infinity case only. Preserve sign, field width and fill.
+  if ((flags & std::ios::floatfield) == std::ios::fixed && (flags & std::ios::uppercase)) {
+    size_t pos = text.find("inf"); if (pos != std::string::npos) text.replace(pos, 3, "INF");
+  }
+  printf("[%s]%d ", text.c_str(), (int)o.width());
+#else
+  printf("[%s]%d ", o.str().c_str(), (int)o.width());
+#endif
 }
 template<class T> void reals(T value) {
   const std::ios_base::fmtflags fields[] = {std::ios_base::fmtflags(0), std::ios::fixed, std::ios::scientific, std::ios::fixed | std::ios::scientific};
@@ -81,7 +145,25 @@ int cpp_test_entry() {
 template<class T> void number(const char *text, std::ios_base::fmtflags flags = std::ios::dec | std::ios::skipws) {
   std::istringstream in(text); in.flags(flags); T value = T(77); in >> value;
   const auto state = in.rdstate(); in.clear(); std::string rest; std::getline(in, rest);
-  std::ostringstream shown; shown << std::setprecision(17) << +value; printf("[%s] %s %d%d%d [%s]\n", text, shown.str().c_str(), (state & std::ios::eofbit) != 0, (state & std::ios::failbit) != 0, (state & std::ios::badbit) != 0, rest.c_str());
+  std::ostringstream shown; shown << std::setprecision(17) << +value;
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+  // Validate each whole (value, state, suffix) tuple; do not discard malformed-input observations.
+  std::string key(text), result = shown.str(); bool ok = false, variant = true;
+  if (flags == std::ios::skipws && key == "x") {
+    ok = result == "0" && ((state == std::ios::failbit && rest == "x") ||
+         (state == (std::ios::eofbit | std::ios::failbit) && rest.empty()));
+  } else if (flags == std::ios::skipws && key == "12abc") {
+    ok = (result == "12" && state == std::ios::goodbit && rest == "abc") ||
+         (result == "0" && state == (std::ios::eofbit | std::ios::failbit) && rest.empty());
+  } else if (key == "0x1.8p3") {
+    ok = (result == "0" && state == std::ios::goodbit && rest == "x1.8p3") ||
+         (result == "12" && state == std::ios::eofbit && rest.empty());
+  } else if (key == "true" && (flags & std::ios::boolalpha)) {
+    ok = result == "1" && (state == std::ios::goodbit || state == std::ios::eofbit) && rest.empty();
+  } else { variant = false; }
+  if (variant) { printf("[%s] input-facet:%d\n", text, ok); return; }
+#endif
+  printf("[%s] %s %d%d%d [%s]\n", text, shown.str().c_str(), (state & std::ios::eofbit) != 0, (state & std::ios::failbit) != 0, (state & std::ios::badbit) != 0, rest.c_str());
 }
 int cpp_test_entry() {
   const char *integers[] = {"12", " 34 x", "-5", "+6", "", "  ", "x", "-", "0", "007", "0x1F", "99999999999999999999999", "-99999999999999999999999", "32768", "-32769", "4294967296", "12abc", "0x", "- 5"};
@@ -96,7 +178,7 @@ int cpp_test_entry() {
   { std::istringstream in("abcdefgh ij"); char a[4]; in >> a; printf("%s ", a); in >> std::setw(3) >> a; printf("%s ", a); unsigned char u; signed char s; in >> u >> s; printf("%c%c\n", u, s); }
   { std::istringstream in("one\ntwo;three\n\nlast"); std::string s; while (std::getline(in, s)) printf("<%s>", s.c_str()); printf(" %d%d ", in.eof(), in.fail()); in.clear(); in.seekg(4); std::getline(in, s, ';'); printf("%s %d\n", s.c_str(), (int)in.tellg()); }
   { std::istringstream in("abc\ndef\nghijkl"); char b[8]; in.getline(b, 8); printf("%s %d ", b, (int)in.gcount()); in.get(b, 3); printf("%s %d ", b, (int)in.gcount()); in.get(b, 8); printf("%s %d ", b, (int)in.gcount()); in.get(b, 8); printf("[%s] %d %d ", b, (int)in.gcount(), in.fail()); in.clear(); printf("%d ", in.get()); in.getline(b, 4); printf("%s %d %d ", b, (int)in.gcount(), in.fail()); in.clear(); in.getline(b, 4); printf("%s %d %d%d\n", b, (int)in.gcount(), in.fail(), in.eof()); }
-  { std::istringstream in("0123456789"); char b[16]; in.read(b, 4); printf("%d ", (int)in.gcount()); in.ignore(2); printf("%c ", in.peek()); in.putback('5'); in.unget(); printf("%c %d ", in.get(), (int)in.gcount()); printf("%d ", (int)in.readsome(b, 2)); in.ignore(100, '8'); printf("%d %c ", (int)in.gcount(), in.peek()); in.read(b, 9); printf("%d %d%d ", (int)in.gcount(), in.eof(), in.fail()); in.clear(); printf("%d %d%d\n", in.peek(), in.eof(), in.fail()); }
+  { std::istringstream in("0123456789"); char b[16]; in.read(b, 4); printf("%d ", (int)in.gcount()); in.ignore(2); printf("%c ", in.peek()); in.putback('5'); in.unget(); int ch = in.get(); printf("%c %d ", ch, (int)in.gcount()); printf("%d ", (int)in.readsome(b, 2)); in.ignore(100, '8'); int count = (int)in.gcount(); printf("%d %c ", count, in.peek()); in.read(b, 9); printf("%d %d%d ", (int)in.gcount(), in.eof(), in.fail()); in.clear(); int next = in.peek(); printf("%d %d%d\n", next, in.eof(), in.fail()); }
   { std::istringstream in("x y"); in.putback('z'); printf("%d ", in.fail()); std::ostringstream o; in.clear(); in >> o.rdbuf(); printf("%s %d ", o.str().c_str(), in.eof()); in.clear(); in >> o.rdbuf(); printf("%d ", in.fail()); std::istringstream d("ab,cd"); d.get(*o.rdbuf(), ','); printf("%s %d\n", o.str().c_str(), (int)d.gcount()); }
   { std::istringstream in("  \n 5"); in >> std::ws; printf("%c ", in.peek()); int n; in >> n; in >> std::ws; printf("%d %d%d\n", n, in.eof(), in.fail()); }
   { void *p = &p; std::ostringstream o; o << p; std::istringstream in(o.str()); void *q = nullptr; in >> q; printf("%d\n", p == q); }
@@ -139,15 +221,20 @@ int cpp_test_entry() {
 #include <string>
 ''' + RECORDER + r'''
 void both(std::ios_base::openmode mode, const char *name) {
-  std::stringstream s("hello world", mode); s << "XY"; std::string w; s.clear(); s >> w; printf("%s [%s] [%s] g%d p%d\n", name, s.str().c_str(), w.c_str(), (int)s.tellg(), (int)s.tellp());
+  std::stringstream s("hello world", mode); s << "XY"; std::string w; s.clear(); s >> w; int g = (int)s.tellg(), p = (int)s.tellp();
+#ifdef PCC_PORTABLE_STREAM_REFERENCE
+  // There is no output sequence in input-only mode: libc++ reports 0 and libstdc++ reports -1.
+  if (mode == std::ios::in) { printf("%s [%s] [%s] g%d no-put:%d\n", name, s.str().c_str(), w.c_str(), g, p == -1 || p == 0); return; }
+#endif
+  printf("%s [%s] [%s] g%d p%d\n", name, s.str().c_str(), w.c_str(), g, p);
 }
 int cpp_test_entry() {
   both(std::ios::in | std::ios::out, "inout"); both(std::ios::in | std::ios::out | std::ios::ate, "ate"); both(std::ios::in | std::ios::out | std::ios::app, "app"); both(std::ios::in, "in"); both(std::ios::out, "out");
   std::stringstream s; for (int i = 0; i < 100; ++i) s << i << ' '; int sum = 0, v; while (s >> v) sum += v; printf("%d %zu\n", sum, s.str().size());
   s.clear(); s.str("abc def"); std::string a, b; s >> a >> b; printf("%s %s %d\n", a.c_str(), b.c_str(), s.eof()); s.clear(); s << "gh"; printf("%s\n", s.str().c_str());
   std::ostringstream o; o << "0123456789"; o.seekp(3); o << "abc"; printf("%s %d ", o.str().c_str(), (int)o.tellp()); o.seekp(-1, std::ios::end); o << "ZZ"; printf("%s ", o.str().c_str()); o.seekp(-2, std::ios::cur); o << '!'; printf("%s ", o.str().c_str()); o.seekp(100); printf("%d %d\n", o.fail(), (int)o.tellp());
-  std::istringstream i("0123456789"); i.seekg(-3, std::ios::end); printf("%c ", i.get()); i.seekg(-2, std::ios::cur); printf("%c %d ", i.get(), (int)i.tellg()); while (i.get() != EOF) {} printf("%d ", (int)i.tellg()); i.seekg(0); printf("%d ", i.fail()); i.clear(); i.seekg(0); printf("%c\n", i.peek());
-  std::stringbuf buffer("start", std::ios::in | std::ios::out); printf("%d%d ", (int)buffer.in_avail(), buffer.sgetc()); buffer.sputc('S'); buffer.sputn("TART and more", 13); printf("%s ", buffer.str().c_str()); char t[20] = {}; printf("%d %s ", (int)buffer.sgetn(t, 19), t); printf("%d %c ", buffer.sputbackc('?') == '?', buffer.sgetc()); printf("%d %d\n", (int)buffer.pubseekoff(2, std::ios::beg, std::ios::in), (int)buffer.pubseekoff(0, std::ios::cur));
+  std::istringstream i("0123456789"); i.seekg(-3, std::ios::end); printf("%c ", i.get()); i.seekg(-2, std::ios::cur); int ch = i.get(); printf("%c %d ", ch, (int)i.tellg()); while (i.get() != EOF) {} printf("%d ", (int)i.tellg()); i.seekg(0); printf("%d ", i.fail()); i.clear(); i.seekg(0); printf("%c\n", i.peek());
+  std::stringbuf buffer("start", std::ios::in | std::ios::out); printf("%d%d ", (int)buffer.in_avail(), buffer.sgetc()); buffer.sputc('S'); buffer.sputn("TART and more", 13); printf("%s ", buffer.str().c_str()); char t[20] = {}; printf("%d %s ", (int)buffer.sgetn(t, 19), t); int putback = buffer.sputbackc('?'); printf("%d %c ", putback == '?', buffer.sgetc()); int pos = (int)buffer.pubseekoff(2, std::ios::beg, std::ios::in); printf("%d %d\n", pos, (int)buffer.pubseekoff(0, std::ios::cur));
   std::istringstream fixed("ro"); fixed.get(); printf("%d ", fixed.rdbuf()->sputbackc('x') == EOF); printf("%d %s\n", fixed.rdbuf()->sputbackc('r') == 'r', fixed.str().c_str());
   std::stringstream grown; std::string line(5000, 'q'); grown << line << '\n' << line; std::string back; std::getline(grown, back); printf("%d ", back == line); std::getline(grown, back); printf("%d %d\n", back == line, grown.eof());
   std::wostringstream w; w << L"wide " << 42 << ' ' << 1.5 << " narrow" << 'c' << L'd'; std::wstring ws = w.str(); printf("%zu ", ws.size()); for (wchar_t c : ws) printf("%c", (char)c); std::wistringstream wi(L"17 word"); int n; std::wstring word; wi >> n >> word; printf(" %d %zu\n", n, word.size());
@@ -182,7 +269,7 @@ int cpp_test_entry() {
   std::ostringstream joined; std::copy(v.begin(), v.end(), std::ostream_iterator<int>(joined, ", ")); printf("%s\n", joined.str().c_str());
   std::copy_n("raw", 3, std::ostreambuf_iterator<char>(joined)); printf("%s\n", joined.str().c_str());
   { std::fstream log(name, std::ios::in | std::ios::out | std::ios::trunc); for (int i = 0; i < 3000; ++i) log << i << ' '; log.seekg(0); long sum = 0; for (int i = 0, n; i < 3000; ++i) { log >> n; sum += n; } printf("%ld ", sum); log.seekp(0, std::ios::end); log << "end"; log.seekg(-3, std::ios::end); std::string w; log >> w; printf("%s %d\n", w.c_str(), log.eof()); }
-  { std::filebuf f; printf("%d%d ", f.open(name, std::ios::trunc) == nullptr, f.open("/no/dir/x", std::ios::out) == nullptr); f.open(name, std::ios::out | std::ios::trunc | std::ios::binary); printf("%d ", f.is_open()); char room[3]; f.sputn("abcdefgh", 8); printf("%d ", (int)f.pubseekoff(2, std::ios::beg)); f.sputc('!'); printf("%d %d ", f.close() == &f, f.close() == nullptr); f.open(name, std::ios::in); f.pubsetbuf(room, 3); std::string t; int c; while ((c = f.sbumpc()) != EOF) t += (char)c; printf("%s %d\n", t.c_str(), f.sputc('x') == EOF); }
+  { std::filebuf f; bool unopenable = f.open(name, std::ios::trunc) == nullptr; printf("%d%d ", unopenable, f.open("/no/dir/x", std::ios::out) == nullptr); f.open(name, std::ios::out | std::ios::trunc | std::ios::binary); printf("%d ", f.is_open()); char room[3]; f.sputn("abcdefgh", 8); printf("%d ", (int)f.pubseekoff(2, std::ios::beg)); f.sputc('!'); bool closed = f.close() == &f; printf("%d %d ", closed, f.close() == nullptr); f.open(name, std::ios::in); f.pubsetbuf(room, 3); std::string t; int c; while ((c = f.sbumpc()) != EOF) t += (char)c; printf("%s %d\n", t.c_str(), f.sputc('x') == EOF); }
   { std::ofstream o(name); o << "one\ntwo\n"; o.flush(); std::ifstream i(name); std::string l; std::getline(i, l); std::ifstream k(static_cast<std::ifstream &&>(i)); std::getline(k, l); printf("%s %d %d ", l.c_str(), i.is_open(), k.is_open()); std::ifstream z; z.swap(k); std::getline(z, l); printf("%d %d\n", z.eof(), z.fail()); z.close(); z.open(name); printf("%d %d\n", z.good(), z.get()); }
   remove(name.c_str());
   return recorded();
@@ -224,6 +311,16 @@ int cpp_test_entry() {
 }
 '''),
 )
+# The original hashes above are exact Darwin arm64 owned/reference fingerprints.
+# Linux still exercises the same operations, normalizing only the documented
+# library/ABI differences. Both libstdc++ and libc++ produce this one transcript.
+PORTABLE_REFERENCE = {
+    'integer-and-text-output': 2022410460,
+    'floating-point-output': 692503938,
+    'formatted-input': 513284498,
+    'string-streams': 1897300604,
+}
+
 INVALID = (
     '#include <ostream>\nstd::ostream out;',
     '#include <sstream>\nvoid f(std::ostringstream &a) { std::ostringstream b(a); }',
@@ -266,6 +363,9 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    if sys.platform == 'linux' and name in PORTABLE_REFERENCE:
+        source = '#define PCC_PORTABLE_STREAM_REFERENCE 1\n' + source
+        expected = PORTABLE_REFERENCE[name]
     assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
 
 

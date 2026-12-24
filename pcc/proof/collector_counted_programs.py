@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.collection import Action, Member, Ref, marks_after, reclaimed
+from pcc.proof.collection import Action, Member, Ref
 from pcc.proof.collector_counted_garbage import FromKept, Garbage, garbage_goes
 from pcc.proof.collector_counted_heap import (
     Bare, Ended, Ends, EndsWell, InLine, IsSingle, Nobody, ends_run, in_nobody, longer, one, passed_on,
@@ -25,7 +25,7 @@ from pcc.proof.heap_safety import (
     Acquire, Allocate, Collect, Good, Heap, Link, Reach, Release, Run, Sound, Stop, Then, Unlink, empty_good, empty_heap, named_is_live, perform,
     run_good,
 )
-from pcc.proof.prelude import Both, Eq, List, Nil, Refl, Unit, cong
+from pcc.proof.prelude import Both, Eq, List, Nil, Refl, cong
 from pcc.proof.runtime import Bool, Data, Fn, Nat
 
 

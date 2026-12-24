@@ -19,6 +19,7 @@ skip instead of letting it escape.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
@@ -221,11 +222,12 @@ def test_class_decorators_match_cpython_on_five_collectors(
 
 
 @pytest.mark.integration
-def test_static_unittest_runner_honours_skips(
+def test_unittest_main_honours_skips(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "unittest_skips.py"
     source.write_text(RUNNER_PROGRAM, encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     binary = tmp_path / "unittest_skips"
     python_program_compiler(
         str(source), str(binary), backend="self",
@@ -236,6 +238,7 @@ def test_static_unittest_runner_honours_skips(
             [str(binary)], capture_output=True, text=True, timeout=60,
             env=_environment(backend),
         )
-        # The failing test is the runner's exit status, as before.
-        assert ran.returncode == 1, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == "2 passed, 1 failed, 3 skipped\n", f"GC{backend}: {ran.stderr}"
+        shown = [re.sub(r"tests in .*s$", "tests", text, flags=re.M) for text in (ran.stderr, expected.stderr)]
+        assert (ran.returncode, ran.stdout) == (1, ""), f"GC{backend}: {ran.stdout}{ran.stderr}"
+        assert shown[0] == shown[1], f"GC{backend}"
+        assert shown[0].endswith("FAILED (failures=1, skipped=3)\n")

@@ -61,6 +61,7 @@ class BufferModel:
             py_memoryview_new=self.new_view,
             py_buffer_method_view=lambda obj: 0, py_err_occurred=lambda: 0,
             py_obj_special_state=lambda obj, name: 0,
+            py_memoryview_format=lambda view: view + abi.PYMEMORYVIEWOBJECT_FORMAT_OFFSET,
             global_addr=lambda s: s,
             pcc_thread_no_park_enter=lambda: self.guard(1),
             pcc_thread_no_park_exit=lambda: self.guard(-1),

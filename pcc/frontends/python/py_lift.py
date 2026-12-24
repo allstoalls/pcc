@@ -371,9 +371,13 @@ class _Lifter:
         self.module_classes: set[str] = set()
         self.dataclass_scopes: list[int] = []
         # Functions made for the generator expressions and lambdas of the
-        # statement being lifted, to be placed in front of it. None where no
-        # definition can be placed: a comprehension body and the class scope.
+        # statement being lifted, to be placed in front of it; in a class body
+        # in front of the class statement, as such a function does not see the
+        # names of the class. None in the body of a comprehension, which has
+        # no place for a definition: ``blocked_definitions`` counts those it
+        # wanted (_e_Comp).
         self.generator_functions = None
+        self.blocked_definitions = 0
         self.generator_count = 0
         # Awaits and asynchronous comprehensions lifted so far
         # (_generator_call).
@@ -479,7 +483,7 @@ class _Lifter:
         for b in body:
             if annotates:
                 out.extend(self.annotate_definitions(statements_before(b, self, True)))
-            self.generator_functions = None if in_class_scope else []
+            self.generator_functions = enclosing_functions if in_class_scope else []
             try:
                 lifted = self.lift_stmt(b)
             except Exception as ex:
@@ -501,7 +505,7 @@ class _Lifter:
                     + " in "
                     + self.filename
                 )
-            if self.generator_functions:
+            if self.generator_functions and not in_class_scope:
                 out.extend(self.generator_functions)
             if isinstance(lifted, list):
                 out.extend(lifted)
@@ -1482,10 +1486,7 @@ class _Lifter:
         enclosing_names = self.walrus_names
         enclosing_yields = self.yields
         # A definition in front of the statement would evaluate defaults there.
-        as_function = enclosing_functions is not None
-        for arg in args:
-            if arg.has_default:
-                as_function = False
+        as_function = enclosing_functions is not None and _defaults_move_freely(args)
         self.generator_functions = [] if as_function else None
         self.generator_walruses = []
         self.walrus_names = []
@@ -1513,6 +1514,8 @@ class _Lifter:
                 pa.FuncDef(span, name, args, None, body, source_name="<lambda>")
             )
             return pa.Name(span, _DYN, name)
+        if enclosing_functions is None and yields:
+            self.blocked_definitions += 1
         if yields and enclosing_functions is not None and _defaults_move_freely(args):
             # A yielding lambda is a generator function without a name, and
             # only a ``def`` gets a generator's body. Its defaults are names
@@ -1543,17 +1546,43 @@ class _Lifter:
         # so the lowering stage can rewrite to an explicit loop.
         # ``consumed`` says that the code around a generator expression reads
         # all of its values at once and never sees the generator.
-        if e.kind == "gen" and not consumed and self.generator_functions is not None:
-            functions = list(self.generator_functions)
-            generator = self._generator_call(e)
-            if generator is not None:
-                return generator
+        functions = self.generator_functions
+        if e.kind == "gen" and not consumed:
+            if functions is None:
+                self.blocked_definitions += 1
+            else:
+                generator = self._function_call(e)
+                if generator is not None:
+                    return generator
+        blocked = self.blocked_definitions
+        self.blocked_definitions = 0
+        count = 0 if functions is None else len(functions)
+        walruses = list(self.walrus_names)
+        result = self._comprehension_loop(e, functions)
+        wanted = self.blocked_definitions
+        self.blocked_definitions = blocked
+        if not wanted:
+            return result
+        # Its body holds a generator expression, or a lambda that has to be a
+        # function: each iteration defines that one, in a function too.
+        if functions is None:
+            self.blocked_definitions += 1  # the outermost one becomes it
+            return result
+        del functions[count:]
+        self.walrus_names = walruses
+        made = self._function_call(e)
+        return self._comprehension_loop(e, functions) if made is None else made
+
+    def _function_call(self, e: pp._Comp) -> Optional[pa.Call]:
+        """_generator_call, or None and nothing placed in front of the
+        statement."""
+        functions = self.generator_functions
+        count = len(functions)
+        made = self._generator_call(e)
+        if made is None:
+            del functions[count:]
             self.generator_functions = functions
-        enclosing_functions = self.generator_functions
-        self.generator_functions = None
-        result = self._comprehension_loop(e, enclosing_functions)
-        self.generator_functions = enclosing_functions
-        return result
+        return made
 
     def _generator_call(self, e: pp._Comp) -> Optional[pa.Call]:
         """A generator expression as the call of a generator function, or None.
@@ -1565,7 +1594,8 @@ class _Lifter:
                     if cond:
                         yield elt
 
-        placed in front of the statement. As in Python the first iterable is
+        placed in front of the statement. The function of a list, set or dict
+        comprehension fills one and returns it. As in Python the first iterable is
         evaluated at once and everything else while the generator runs. A
         walrus binds in the enclosing scope (PEP 572), so the function
         declares its name nonlocal or global. An await or ``async for`` makes
@@ -1587,6 +1617,12 @@ class _Lifter:
         awaits = self.await_count
         self.walrus_names = []
         body = self._generator_clauses(e, 0, name + "iterator")
+        source_name = "<genexpr>"
+        if e.kind != "gen":
+            source_name = "<" + e.kind + "comp>"
+            made = pa.Name(span, _DYN, name + "iteratorvalues")
+            empty = pa.Call(span, _DYN, pa.Name(span, _DYN, e.kind), (), (), builtin_callee=True)
+            body = (pa.Assign(span, (made,), empty),) + body + (pa.Return(span, made),)
         self.generator_functions = enclosing_functions
         names = self.walrus_names
         if self.await_count != awaits:
@@ -1602,7 +1638,7 @@ class _Lifter:
         self.generator_functions.append(
             pa.FuncDef(
                 span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
-                source_name="<genexpr>",
+                source_name=source_name,
             )
         )
         return pa.Call(span, _DYN, pa.Name(span, _DYN, name), (first,), ())
@@ -1611,8 +1647,19 @@ class _Lifter:
         self.generator_functions = []
         if index == len(e.generators):
             span = self._espan(e)
+            if e.kind == "dict":
+                key, value = _dict_comp_parts(e.elt)
+                key = self.lift_expr(key)
+                value = self.lift_expr(value)
+                target = pa.Subscript(span, _DYN, pa.Name(span, _DYN, iterator + "values"), key)
+                return tuple(self.generator_functions) + (pa.Assign(span, (target,), value),)
             value = self.lift_expr(e.elt)
-            produce = pa.Call(span, _DYN, pa.Name(span, _DYN, "_yield"), (value,), ())
+            if e.kind == "gen":
+                producer = pa.Name(span, _DYN, "_yield")
+            else:
+                producer = pa.Attr(span, _DYN, pa.Name(span, _DYN, iterator + "values"),
+                                   "append" if e.kind == "list" else "add")
+            produce = pa.Call(span, _DYN, producer, (value,), ())
             return tuple(self.generator_functions) + (pa.ExprStmt(span, produce),)
         clause = e.generators[index]
         # A failing iteration is reported at the iterable. The span also names
@@ -1642,6 +1689,7 @@ class _Lifter:
         return functions + (pa.If(self._espan(conditions[position]), condition, body),)
 
     def _comprehension_loop(self, e: pp._Comp, enclosing_functions) -> pa.Call:
+        self.generator_functions = None
         span = self._espan(e)
         sym = {
             "list": "_list_comp",
@@ -1650,18 +1698,7 @@ class _Lifter:
             "gen": "_gen_comp",
         }[e.kind]
         if e.kind == "dict":
-            pair = e.elt
-            pair_kind = type(pair).__name__
-            if pair_kind == "_Tuple":
-                elems = pair.elems
-                k = elems[0]
-                v = elems[1]
-            elif pair_kind == "_DictCompElt":
-                k = pair.key
-                v = pair.value
-            else:
-                k = pair[0]
-                v = pair[1]
+            k, v = _dict_comp_parts(e.elt)
             elt = pa.TupleExpr(span, _DYN, (self.lift_expr(k), self.lift_expr(v)))
         else:
             elt = self.lift_expr(e.elt)
@@ -1695,6 +1732,7 @@ class _Lifter:
                 (),
             )
             gens.append(gen_call)
+        self.generator_functions = enclosing_functions
         return pa.Call(span, _DYN, pa.Name(span, _DYN, sym), (elt, *gens), ())
 
     def _e_Yield(self, e: pp._Yield) -> pa.Call:
@@ -1744,6 +1782,16 @@ _CONSUMING_BUILTINS = frozenset((
     "sorted", "sum", "tuple",
 ))
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
+
+
+def _dict_comp_parts(pair) -> tuple:
+    """The key and the value of a dict comprehension's element."""
+    kind = type(pair).__name__
+    if kind == "_Tuple":
+        return pair.elems[0], pair.elems[1]
+    if kind == "_DictCompElt":
+        return pair.key, pair.value
+    return pair[0], pair[1]
 
 
 def _is_async_iterable(node) -> bool:

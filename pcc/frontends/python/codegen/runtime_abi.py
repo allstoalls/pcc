@@ -876,19 +876,33 @@ def _runtime_signatures_part_20():
     "py_module_import_star": (_I64, [_CSTR, _PYOBJ], False),
     "py_compiled_module_register_init": (_I64, [_CSTR, _PTR], False),
     "py_compiled_module_register_component": (_I64, [_CSTR, _PTR], False),
+    "py_compiled_module_runs_again": (_I64, [_CSTR], False),
+    "py_compiled_module_note_file": (_VOID, [_CSTR, _CSTR], False),
     "py_main_module_publish": (_I64, [_CSTR], False),
     "py_main_module": (_PYOBJ, [], False),
+    "py_main_module_register": (_VOID, [_CSTR, _CSTR, _PTR], False),
+    "py_main_module_start": (_I64, [], False),
+    "py_main_module_name": (_PYOBJ, [], False),
     }
 
 
 def _runtime_signatures_part_21():
     return {
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
+    "py_linked_module_import": (_PYOBJ, [_CSTR], False),
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     # ModuleNotFoundError for a module, whose parent may be no package.
     "py_raise_module_not_found": (_VOID, [_CSTR, _CSTR], False),
     "py_import_error_name": (_VOID, [_CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_builtin_import_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
+    # Import statements: a replaced builtins.__import__, a module that only the
+    # running program finds, and what a from-import binds.
+    "py_import_replaced": (_PYOBJ, [_CSTR, _CSTR, _CSTR, _I64], False),
+    "py_import_unlinked": (_PYOBJ, [_CSTR, _CSTR, _CSTR, _CSTR, _I64, _I64], False),
+    "py_import_member": (_PYOBJ, [_PYOBJ, _CSTR], False),
+    # A module's own __spec__ or __loader__, which the import system gives it.
+    "py_module_import_attribute": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),
     "py_module_attr_del": (_I64, [_CSTR, _CSTR], False),
     "py_module_attr_len": (_I64, [_CSTR], False),
@@ -1398,6 +1412,7 @@ def _runtime_signatures_part_32():
     "py_valuebox_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_valuebox_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
     "py_instance_new": (_PYOBJ, [_PYOBJ], False),
+    "py_object_new": (_PYOBJ, [_PYOBJ], False),
     "py_instance_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_instance_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_getattr_default": (_PYOBJ, [_PYOBJ, _CSTR], False),

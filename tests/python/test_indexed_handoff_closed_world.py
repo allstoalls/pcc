@@ -152,7 +152,7 @@ def test_handoff_owned_import_census_source_policy():
         "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
         # sys.__getattr__ imports _sys_tools; no provider here reads one of its names.
-        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "_sys_tools", "pcc.driver.python_target", "pcc.extern", "sys"},
+        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "_sys_tools", "_sys_windows", "pcc.driver.python_target", "pcc.extern", "sys"},
         "_namespace": {"__future__", "pcc.extern"},
         "_pcc_site": {"_sitebuiltins", "sys"},
         "_sitebuiltins": {"os", "pydoc", "pydoc", "sys", "_pyrepl.pager"},

@@ -240,6 +240,6 @@ def test_native_dynamic_constructor_audit_keeps_original_contracts(mutation, emi
 
 def test_native_constructor_audit_does_not_count_declarations_or_static_as_persistent(static_ir):
     target = re.search(r'(?m)^target triple = "[^"]+"', static_ir).group()
-    assert _audit(target + "\ndeclare i64 @py_func_new_static_def(ptr, ptr, ptr, ptr, ptr, ptr, i64, ptr, ptr)\n") == []
+    assert _audit(target + "\ndeclare i64 @py_func_new_static_def(ptr, ptr, ptr, ptr, ptr, i64, ptr, ptr)\n") == []
     with pytest.raises(RuntimeError, match="persistent constructor output"):
         _audit(static_ir, True)

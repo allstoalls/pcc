@@ -41,7 +41,7 @@ def test_module_creators_publish_new_results_before_parking(tmp_path, monkeypatc
         _assert_new_is_published(factory, 'py_instance_new')
         _assert_new_is_published(factory, 'py_str_new')
         body = _ir_body(text, 'user_' + module + '__compiled_module_import_into')
-        wrapper_names = ['py_compiled_module_import_by_name']
+        wrapper_names = ['py_linked_module_import']
         mapping = 'pcc_compiled_module_frame_map'
     else:
         body = _ir_body(text, 'user_' + module + '__native_extension_import_into')
@@ -50,7 +50,7 @@ def test_module_creators_publish_new_results_before_parking(tmp_path, monkeypatc
         assert '@pcc_capi_is_moduledef' not in body
         # The union classifier is inline, so a raw definition is never leased
         # merely to survive a polling classification helper.
-        wrapper_names = ['py_native_extension_import', 'py_native_extension_import_by_name']
+        wrapper_names = ['py_native_extension_load', 'py_native_extension_import_by_name']
         mapping = 'pcc_extension_module_frame_map'
     _assert_new_is_published(body, 'py_sys_modules_import_cached')
     _assert_new_is_published(body, 'py_sys_modules_finish_import')

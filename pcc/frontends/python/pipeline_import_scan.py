@@ -1011,11 +1011,15 @@ def _iter_source_importlib_literal_specs(
     """Retain canonical literal imports from real source calls only."""
     # Every supported call marker (including f-string expressions) needs this
     # literal prefix. Preserve custom string/truth callbacks on the old path.
-    if type(source) is str and type(top_level_only) is bool and "importlib." not in source:
-        return []
+    marker = "importlib.import_module("
+    if type(source) is str and type(top_level_only) is bool:
+        if "from importlib import" in source:
+            marker = "import_module("
+        elif "importlib." not in source:
+            return []
     out: list[str] = []
     for _line, _active, calls in _literal_import_call_lines(
-        source, ["importlib.import_module("], top_level_only=top_level_only,
+        source, [marker], top_level_only=top_level_only,
     ):
         for rest in calls:
             name = _literal_import_name(rest)
