@@ -66,3 +66,10 @@ ValueError: Zero padding is not allowed in complex format specifier
 ValueError: Zero padding is not allowed in complex format specifier
 ValueError: '=' alignment flag is not allowed in complex format specifier
 ValueError: '=' alignment flag is not allowed in complex format specifier
+True False False True False ('float', 3.75, '2.25')
+False False False False False ('other',)
+False False True False False ('complex', (3-4j))
+False False False False True ('other',)
+False False False False False ('other',)
+True False False True False ('float', 4.0, '2.5')
+False True False True False ('int', 2)

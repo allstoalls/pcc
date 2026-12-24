@@ -75,3 +75,20 @@ for spec in ("", ".2f", "10.1f", "+.3g", "<14", "*^16", "e", ".3", "n", "E"):
     print(repr(format(value, spec)), repr(format(1.5 - 2j, spec)), repr(format(2j, spec)))
 for spec in ("d", "%", "s", "010", "=10"):
     print(attempt(format, value, spec), attempt(format, 1j, spec), sep="\n")
+
+
+# isinstance() with a number type finds it among the bases of a C type, in a
+# condition too, and the branch reads the object as that number.
+def described(o):
+    if isinstance(o, complex):
+        return "complex", o * 2
+    elif isinstance(o, int):
+        return "int", o + 1
+    elif isinstance(o, float):
+        return "float", float(o) + 1.5, float.__repr__(o)
+    return "other",
+
+
+for each in (number, two, value, letters, low, 2.5, True):
+    print(isinstance(each, float), isinstance(each, int), isinstance(each, complex), isinstance(each, (int, float)),
+          isinstance(each, str), described(each))

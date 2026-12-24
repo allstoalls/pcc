@@ -56,6 +56,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_FUNC,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
+    PY_TYPE_NONE,
     PY_TYPE_STR,
     PY_TYPE_USER_CLASS_START,
 )
@@ -145,7 +146,7 @@ pcc_capi_is_seqiter = extern("pcc_capi_is_seqiter", (c_ptr,), c_int64)
 pcc_capi_seqiter_next = extern("pcc_capi_seqiter_next", (c_ptr,), c_ptr)
 PySeqIter_New = extern("PySeqIter_New", (c_ptr,), c_ptr)
 pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
-PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int64)
+PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_richcompare = extern("py_obj_richcompare", (c_ptr, c_ptr, c_int64), c_ptr)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
@@ -303,9 +304,20 @@ def pcc_capi_cext_object_is_iterator(o) -> int:
     return 1
 
 
+def _slot_type(o) -> c_ptr:
+    """The C type whose slots answer for ``o``, NULL when it has none. A
+    static type object has no C type in its tag: ob_type is its metatype."""
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if (ptr_is_null(type_obj) and not ptr_is_null(o) and not is_tagged_int(o)
+            and load_i32(o, 8) == PY_TYPE_NONE and not ptr_eq(o, global_load_ptr("py_None"))
+            and pcc_capi_is_type_object(o) != 0):
+        return load_ptr(o, 16)
+    return type_obj
+
+
 @c_abi_typed_export("pcc_capi_cext_object_getitem", "ptr", ("ptr", "ptr"))
 def pcc_capi_cext_object_getitem(o, key) -> c_ptr:
-    type_obj = pcc_capi_cext_type_for_object(o)
+    type_obj = _slot_type(o)
     if ptr_is_null(type_obj):
         return null()
     mapping = load_ptr(type_obj, (120))
@@ -523,7 +535,7 @@ def pcc_capi_cext_object_setattr(o, name, value) -> int:
         return -1
     setattro = load_ptr(type_obj, (160))
     if not ptr_is_null(setattro):
-        result = _signed_i32_result(call_ptr3(setattro, o, name_obj, pcc_capi_class_to_type(value)))
+        result = _signed_i32_result(call_i64_ptr3(setattro, o, name_obj, pcc_capi_class_to_type(value)))
     else:
         result = PyObject_GenericSetAttr(o, name_obj, value)
     if result != 0:
@@ -913,8 +925,8 @@ def _operand_answer(o, type_obj, left, right, op: int, reflected: int) -> c_ptr:
 def _number_operands(left, right, op: int) -> c_ptr:
     """binary_op1: the left operand, then the right one; the right one first
     when its type derives from the left one's and has a slot of its own."""
-    left_type = pcc_capi_cext_type_for_object(left)
-    right_type = pcc_capi_cext_type_for_object(right)
+    left_type = _slot_type(left)
+    right_type = _slot_type(right)
     right_slot = _number_slot_of(right_type, _number_offset(op))
     ask_right: int = 1
     if not ptr_is_null(right_type):
