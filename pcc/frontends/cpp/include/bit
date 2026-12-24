@@ -1,0 +1,98 @@
+#ifndef __PCC_CPP_BIT
+#define __PCC_CPP_BIT
+
+// [bit.syn] for C++20 and later. bit_cast copies the bytes when it runs and
+// has no value in a constant expression.
+#if __cplusplus >= 202002L
+
+#include <cstring>
+#include <limits>
+#include <type_traits>
+
+namespace std {
+
+enum class endian {
+    little = __ORDER_LITTLE_ENDIAN__,
+    big = __ORDER_BIG_ENDIAN__,
+    native = __BYTE_ORDER__,
+};
+
+// [basic.fundamental]/2: the unsigned integer types, which bool and the
+// character types are not.
+template <class _Tp> struct __pcc_unsigned_integer : false_type {};
+template <> struct __pcc_unsigned_integer<unsigned char> : true_type {};
+template <> struct __pcc_unsigned_integer<unsigned short> : true_type {};
+template <> struct __pcc_unsigned_integer<unsigned int> : true_type {};
+template <> struct __pcc_unsigned_integer<unsigned long> : true_type {};
+template <> struct __pcc_unsigned_integer<unsigned long long> : true_type {};
+
+// [bit.count]
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, int> countl_zero(_Tp __x) noexcept {
+    return __x == 0 ? numeric_limits<_Tp>::digits
+                    : __builtin_clzll(__x) - (numeric_limits<unsigned long long>::digits - numeric_limits<_Tp>::digits);
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, int> countr_zero(_Tp __x) noexcept {
+    return __x == 0 ? numeric_limits<_Tp>::digits : __builtin_ctzll(__x);
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, int> countl_one(_Tp __x) noexcept {
+    return std::countl_zero(static_cast<_Tp>(~__x));
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, int> countr_one(_Tp __x) noexcept {
+    return std::countr_zero(static_cast<_Tp>(~__x));
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, int> popcount(_Tp __x) noexcept {
+    return __builtin_popcountll(__x);
+}
+
+// [bit.pow.two]
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, bool> has_single_bit(_Tp __x) noexcept {
+    return __x != 0 && (__x & (__x - 1)) == 0;
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, int> bit_width(_Tp __x) noexcept {
+    return numeric_limits<_Tp>::digits - std::countl_zero(__x);
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, _Tp> bit_floor(_Tp __x) noexcept {
+    return __x == 0 ? _Tp(0) : static_cast<_Tp>(_Tp(1) << (std::bit_width(__x) - 1));
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, _Tp> bit_ceil(_Tp __x) noexcept {
+    return __x < 2 ? _Tp(1) : static_cast<_Tp>(_Tp(1) << std::bit_width(static_cast<_Tp>(__x - 1)));
+}
+
+// [bit.rotate]: a negative count rotates the other way.
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, _Tp> rotl(_Tp __x, int __count) noexcept {
+    const int __digits = numeric_limits<_Tp>::digits;
+    const int __left = (__count % __digits + __digits) % __digits;
+    return __left == 0 ? __x : static_cast<_Tp>((__x << __left) | (__x >> (__digits - __left)));
+}
+template <class _Tp>
+constexpr enable_if_t<__pcc_unsigned_integer<_Tp>::value, _Tp> rotr(_Tp __x, int __count) noexcept {
+    const int __digits = numeric_limits<_Tp>::digits;
+    const int __right = (__count % __digits + __digits) % __digits;
+    return __right == 0 ? __x : static_cast<_Tp>((__x >> __right) | (__x << (__digits - __right)));
+}
+
+// [bit.cast]
+template <class _To, class _From>
+enable_if_t<sizeof(_To) == sizeof(_From) && is_trivially_copyable_v<_To> && is_trivially_copyable_v<_From>
+            && is_trivially_default_constructible_v<_To>, _To>
+bit_cast(const _From &__from) noexcept {
+    _To __to;
+    std::memcpy(&__to, &__from, sizeof(_To));
+    return __to;
+}
+
+} // namespace std
+
+#endif
+
+#endif

@@ -264,6 +264,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[counts-and-powers]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[rotations-order-and-casts]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_block_alignment.py::test_programs_run_natively_with_owned_compile_assemble_and_link[above-the-stack-alignment]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

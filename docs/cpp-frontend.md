@@ -937,6 +937,10 @@ category types, their conversions, `std::is_lt` and the other named functions,
 defaulted comparison, a category value in a constant expression, and the
 comparison algorithms and concepts are not implemented
 ([tests](../tests/cpp/test_cpp_three_way_comparison.py)).
+
+`<bit>` has the C++20 counts, powers of two, rotations, `std::endian` and
+`std::bit_cast`. A `std::bit_cast` has no value in a constant expression
+([tests](../tests/cpp/test_cpp_bit_header.py)).
 A `static constexpr` member of scalar type is used by value. The unit defines
 the object, as a weak definition, only if something needs its address. On
 Windows and for floating and function pointer constants that use is diagnosed. A class template member
