@@ -25,15 +25,6 @@ from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.type_parameter_names import ALIAS, GENERIC, PARAMETER, PREFIX
 
 _LIST_KINDS = ("ParamSpec", "TypeVarTuple")
-# What makes the annotations of a function readable at run time.
-_READERS = ("__type_params__", "__annotations__", "__annotate__", "get_type_hints", "signature", "annotationlib")
-
-
-def reads_annotations(source: str) -> bool:
-    for name in _READERS:
-        if name in source:
-            return True
-    return False
 
 
 class _Variable:
@@ -399,6 +390,22 @@ class _Rewrite:
             self.expr(node.msg, env, inner)
         elif isinstance(node, pp._Del):
             self.exprs(node.targets, env, inner)
+
+
+def rename_reads(nodes, names, prefix: str) -> list:
+    """Put ``prefix`` before the reads of ``names`` in the expressions
+    ``nodes``, in place, and return the names that they read."""
+    rewrite = _Rewrite(True, None, None)
+    seen = {}
+    for name in names:
+        seen[name] = _Variable(prefix + name, None)
+    for node in nodes:
+        rewrite.expr(node, seen, {})
+    out = []
+    for name in names:
+        if seen[name].evaluated:
+            out.append(name)
+    return out
 
 
 def _name(ident: str, line: int):

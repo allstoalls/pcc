@@ -170,7 +170,7 @@ def lower_namedtuple_classes(module):
             stmt = lowering.statement(stmt, set(), True)
             if lowering.factory != imported[0]:
                 result.append(pa.ImportFrom(
-                    stmt.span, "collections", (("namedtuple", lowering.factory),)))
+                    stmt.span, "collections", (("_namedtuple_declared", lowering.factory),)))
             if lowering.maker != imported[1]:
                 result.append(pa.ImportFrom(
                     stmt.span, "collections", (("_namedtuple_class", lowering.maker),)))

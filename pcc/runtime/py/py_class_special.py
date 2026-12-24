@@ -122,6 +122,7 @@ py_func_new_bound = extern(
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_mark_class_namespace = extern("py_dict_mark_class_namespace", (c_ptr,), c_void)
+pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
@@ -1886,7 +1887,6 @@ _DIR_BASE = 7
 _DIR_ATTRIBUTES = 8
 _DIR_KEYS = 9
 _DIR_SLOTS = 10
-_DIR_SLOT_NAME = 11
 _DIR_RESULT = 12
 _DIR_FRAME_COUNT = 14
 
@@ -2002,68 +2002,6 @@ def _dir_add_keys(slots, tokens, class_body: int) -> int:
             return -1
         index = index + 1
     _special_drop(slots, tokens, _DIR_KEYS)
-    return 0
-
-
-def _dir_slot_name(slots, tokens) -> int:
-    key = load_ptr(slots, _DIR_SLOT_NAME * C_POINTER_SIZE)
-    if is_tagged_int(key) != 0 or load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
-        return _special_error(cstr("dir requires a string slot name"))
-    size: int = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = py_str_utf8(key)
-    if (size > 2 and load_i8(data, 0) == 95 and load_i8(data, 1) == 95
-            and (load_i8(data, size - 1) != 95 or load_i8(data, size - 2) != 95)):
-        owner = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
-        name = load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET)
-        while load_i8(name, 0) == 95:
-            name = ptr_add(name, 1)
-        length: int = strlen(name)
-        if length > 0:
-            if size > 9223372036854775806 - length:
-                return _special_error(cstr("slot name is too large"))
-            spelling = malloc(1 + length + size)
-            if ptr_is_null(spelling) != 0:
-                py_raise_owned(py_exc_new(19, cstr("dir slot name allocation failed")))
-                return -1
-            store_i8(spelling, 0, 95)
-            memcpy(ptr_add(spelling, 1), name, length)
-            memcpy(ptr_add(spelling, length + 1), data, size)
-            status: int = _dir_add_name(slots, tokens, spelling, length + size + 1)
-            free(spelling)
-            return status
-    py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE), key, global_load_ptr("py_None"))
-    return -1 if py_err_occurred() != 0 else 0
-
-
-def _dir_declared_slots(slots, tokens) -> int:
-    declared = ptr_add(slots, _DIR_SLOTS * C_POINTER_SIZE)
-    value = load_ptr(declared, 0)
-    if is_tagged_int(value) != 0:
-        return _special_error(cstr("dir requires a complete slot layout"))
-    kind: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if kind == PY_TYPE_STR:
-        if _special_copy(slots, tokens, _DIR_SLOT_NAME, declared, 0) != 0:
-            return -1
-        status: int = _dir_slot_name(slots, tokens)
-        _special_drop(slots, tokens, _DIR_SLOT_NAME)
-        return status
-    if kind == PY_TYPE_TUPLE:
-        count: int = py_tuple_len(value)
-    elif kind == PY_TYPE_LIST:
-        count = py_list_len(value)
-    else:
-        return _special_error(cstr("dir requires a complete slot layout"))
-    index: int = 0
-    while index < count:
-        target = ptr_add(slots, _DIR_SLOT_NAME * C_POINTER_SIZE)
-        if kind == PY_TYPE_TUPLE:
-            store_ptr(target, 0, py_tuple_get(load_ptr(declared, 0), index))
-        else:
-            store_ptr(target, 0, py_list_get(load_ptr(declared, 0), index))
-        if _dir_adopt(slots, tokens, _DIR_SLOT_NAME) != 0 or _dir_slot_name(slots, tokens) != 0:
-            return -1
-        _special_drop(slots, tokens, _DIR_SLOT_NAME)
-        index = index + 1
     return 0
 
 
@@ -2187,6 +2125,10 @@ def _dir_class_body(slots, tokens) -> int:
             table = _dir_type_names(load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
         if ptr_is_null(table) == 0:
             return _dir_add_table(slots, tokens, table)
+    # A slot is a descriptor even when it has never held a value. An ordinary
+    # inferred field only appears after an instance assignment.
+    if pcc_class_slot_members_fill(base) != 0:
+        return -1
     if _special_copy(slots, tokens, _DIR_ATTRIBUTES,
                      ptr_add(base, PYCLASSOBJECT_ATTRS_OFFSET), 0) != 0:
         return -1
@@ -2211,11 +2153,6 @@ def _dir_class_body(slots, tokens) -> int:
     _special_drop(slots, tokens, _DIR_KEY)
     if ptr_is_null(load_ptr(declared, 0)) != 0:
         if _dir_add_layout_names(slots, tokens) != 0:
-            return -1
-    else:
-        # A slot is a descriptor even when it has never held a value. An
-        # ordinary inferred field only appears after an instance assignment.
-        if _dir_declared_slots(slots, tokens) != 0:
             return -1
     _special_drop(slots, tokens, _DIR_SLOTS)
     _special_drop(slots, tokens, _DIR_ATTRIBUTES)

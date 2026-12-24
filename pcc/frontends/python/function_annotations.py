@@ -350,7 +350,7 @@ def _accessor_definitions(name, entries, future, module_name):
     items = []
     for entry in entries:
         if future:
-            value = repr(_unparse(entry[1]))
+            value = repr(unparse_annotation(entry[1]))
         else:
             value = "None"
         items.append(repr(entry[0]) + ": " + value)
@@ -418,7 +418,7 @@ def _insertion_index(body):
 # -------------------------------------------------------------- ast.unparse
 
 
-def _unparse(expr):
+def unparse_annotation(expr):
     """``ast.unparse`` of an annotation expression the lifter keeps exactly."""
     if isinstance(expr, Name):
         return expr.ident
@@ -441,16 +441,16 @@ def _unparse(expr):
     if isinstance(expr, UnaryOp) and expr.op == "-" and (
         isinstance(expr.operand, IntLit) or isinstance(expr.operand, FloatLit)
     ):
-        return "-" + _unparse(expr.operand)
+        return "-" + unparse_annotation(expr.operand)
     if isinstance(expr, TupleExpr):
         return "(" + _unparse_elements(expr.elems) + ")"
     if isinstance(expr, ListExpr):
         return "[" + ", ".join(_unparse_all(expr.elems)) + "]"
     if isinstance(expr, BinOp) and expr.op == "|":
-        right = _unparse(expr.rhs)
+        right = unparse_annotation(expr.rhs)
         if isinstance(expr.rhs, BinOp):
             right = "(" + right + ")"
-        return _unparse(expr.lhs) + " | " + right
+        return unparse_annotation(expr.lhs) + " | " + right
     raise NotImplementedError(
         "PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED: the source text of a "
         + type(expr).__name__ + " annotation under 'from __future__ import annotations'"
@@ -458,7 +458,7 @@ def _unparse(expr):
 
 
 def _unparse_primary(expr):
-    text = _unparse(expr)
+    text = unparse_annotation(expr)
     if isinstance(expr, BinOp) or isinstance(expr, UnaryOp):
         return "(" + text + ")"
     return text
@@ -467,7 +467,7 @@ def _unparse_primary(expr):
 def _unparse_index(expr):
     if isinstance(expr, TupleExpr) and expr.elems:
         return _unparse_elements(expr.elems)
-    return _unparse(expr)
+    return unparse_annotation(expr)
 
 
 def _unparse_elements(elems):
@@ -480,5 +480,5 @@ def _unparse_elements(elems):
 def _unparse_all(elems):
     parts = []
     for elem in elems:
-        parts.append(_unparse(elem))
+        parts.append(unparse_annotation(elem))
     return parts

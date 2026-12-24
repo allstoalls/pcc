@@ -721,6 +721,15 @@ _NAMEDTUPLE_SPECIAL = ('__name__', '__module__', '__annotations__', '__annotate_
                        '__annotate_func__', '__annotations_cache__')
 
 
+def _namedtuple_declared(typename, field_names, *, module):
+    """The class of a ``class typename(typing.NamedTuple)`` statement that only
+    declares fields, in a module that reads no annotations: a read from
+    elsewhere says that they were not compiled."""
+    made = namedtuple(typename, field_names, module=module)
+    setattr(made, '__annotate_func__', NotImplemented)
+    return made
+
+
 def _namedtuple_class(typename, bases, ns, *, fields):
     """The class of a ``class typename(typing.NamedTuple)`` statement that ran
     its body in ``ns``, which annotates ``fields``: typing.NamedTupleMeta."""
@@ -738,6 +747,9 @@ def _namedtuple_class(typename, bases, ns, *, fields):
                             f"{', '.join(default_names)}")
     nm_tpl = namedtuple(typename, fields, defaults=[ns[n] for n in default_names],
                         module=ns['__module__'])
+    annotate = ns.get('__annotate_func__')
+    if annotate is not None:
+        setattr(nm_tpl, '__annotate_func__', annotate)
     for key, val in ns.items():
         if key in _NAMEDTUPLE_PROHIBITED:
             raise AttributeError("Cannot overwrite NamedTuple attribute " + key)

@@ -46,6 +46,7 @@ from pcc.frontends.python.assignment_expressions import (
     walrus_declarations,
 )
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
+from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
 from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
@@ -55,7 +56,14 @@ from pcc.frontends.python.class_body_statements import (
     refuse_conditional_fields,
     with_static_attributes,
 )
+from pcc.frontends.python.class_annotations import (
+    ANNOTATE_FUNCTION,
+    annotate_function,
+    annotated_statements,
+    note_conditional_annotations,
+)
 from pcc.frontends.python.function_annotations import (
+    unparse_annotation,
     add_decorated_annotate_accessors,
     add_function_annotation_accessors,
     decorated_accessor_key,
@@ -134,6 +142,7 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     lower_annotation_scopes(mod)
     L = _Lifter(filename)
+    L.reads_annotations = mod.reads_annotations
     L.enter_marker_scope(mod.body, False, None)
     for s in mod.body:
         if isinstance(s, pp._ClassDef):
@@ -272,6 +281,9 @@ class _Lifter:
         self.uses_async = False
         # Names read as ``NAME.__annotations__`` (function_annotations.py).
         self.annotation_reads: list[str] = []
+        # Whether classes keep a function for their annotations
+        # (class_annotations.py).
+        self.reads_annotations = False
         # Local names of typing.overload and of the typing module, from the
         # imports lifted so far (method_decorators.drop_superseded_overloads).
         self.overload_names: set[str] = set()
@@ -656,6 +668,37 @@ class _Lifter:
             and not _is_own_form_name(_annotation_head_name(ann), self),
         )
 
+    def _class_annotations(self, s: pp._ClassDef):
+        """The lifted statements that keep the annotations of the class
+        ``s``, whose scope is the current one."""
+        statements = annotated_statements(s.body)
+        if not statements:
+            return ()
+        for base in s.bases:
+            if self.dataclass_imports.member(base)[1] == "TypedDict":
+                return ()  # typeddict_classes.py makes no class.
+        if not self.reads_annotations:
+            for statement in statements:
+                if statement[1] < 0:
+                    return ()  # class_gen.py notes them.
+            line = s.line
+            return self._lift_stmt_list([pp._Assign(
+                target=pp._Name(ident=ANNOTATE_FUNCTION, line=line),
+                value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
+            )])
+        texts = None
+        if self.dataclass_imports.future:
+            texts = []
+            for statement in statements:
+                texts.append(unparse_annotation(self.lift_expr(statement[0].annotation)))
+        bindings: dict = {}
+        _collect_marker_bindings(s.body, bindings, [])
+        out = []
+        for function in self._lift_stmt_list([annotate_function(s, statements, list(bindings), texts)]):
+            # CPython's name of the function, whatever the class calls it.
+            out.append(_py_ast_node_replace(function, {"source_name": "__annotate__"}))
+        return tuple(out)
+
     def _s_ClassDef(self, s: pp._ClassDef) -> pa.ClassDef:
         if s.type_params:
             raise LiftError(
@@ -682,6 +725,8 @@ class _Lifter:
         for d in s.decorators:
             deco_list.append(self.lift_expr(d))
         decos = tuple(deco_list)
+        if self.reads_annotations:
+            note_conditional_annotations(s.body, s.line)
         self.enter_marker_scope(s.body, True, None)
         if _names_dataclass(deco_list):
             texts = annotation_texts(
@@ -701,6 +746,7 @@ class _Lifter:
             for base in s.bases:
                 if self.dataclass_imports.member(base) == ("typing", "NamedTuple"):
                     refuse_conditional_fields(class_body)
+        class_body = class_body + self._class_annotations(s)
         self.exit_marker_scope()
         return pa.ClassDef(
             self._span(s.line),

@@ -1546,7 +1546,8 @@ def _object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
-def _object_missing_attribute(receiver, text, tail):
+@c_abi_export("pcc_class_object_missing_attribute")
+def _object_missing_attribute(receiver, text, tail) -> c_ptr:
     parts = stack_alloc(5 * C_POINTER_SIZE)
     store_ptr(parts, 0, cstr("'"))
     store_ptr(parts, C_POINTER_SIZE, _object_type_name(receiver))

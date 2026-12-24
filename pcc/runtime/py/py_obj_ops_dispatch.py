@@ -350,6 +350,7 @@ py_os_error_new = extern("py_os_error_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_file_type_kind = extern("py_file_type_kind", (c_ptr,), c_int64)
+pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_view_class_kind = extern("py_dict_view_class_kind", (c_ptr,), c_int64)
@@ -2233,6 +2234,58 @@ def _type_name_cstr_for_tag(tag: int):
     return cstr("object")
 
 
+def _library_c_type(cls, name):
+    """The tp_name of the C type that pcc's library writes as class ``cls``
+    named ``name``, which has the module in it; ``name`` for other classes."""
+    full = null()
+    module = null()
+    if _names_contain(cstr(" deque defaultdict OrderedDict "), name) != 0:
+        module = cstr("collections")
+        if strcmp(name, cstr("deque")) == 0:
+            full = cstr("collections.deque")
+        elif strcmp(name, cstr("defaultdict")) == 0:
+            full = cstr("collections.defaultdict")
+        else:
+            full = cstr("collections.OrderedDict")
+    elif _names_contain(cstr(" date datetime time timedelta timezone "), name) != 0:
+        module = cstr("datetime")
+        if strcmp(name, cstr("date")) == 0:
+            full = cstr("datetime.date")
+        elif strcmp(name, cstr("datetime")) == 0:
+            full = cstr("datetime.datetime")
+        elif strcmp(name, cstr("time")) == 0:
+            full = cstr("datetime.time")
+        elif strcmp(name, cstr("timedelta")) == 0:
+            full = cstr("datetime.timedelta")
+        else:
+            full = cstr("datetime.timezone")
+    elif strcmp(name, cstr("SimpleNamespace")) == 0:
+        module = cstr("types")
+        full = cstr("types.SimpleNamespace")
+    elif strcmp(name, cstr("partial")) == 0:
+        module = cstr("functools")
+        full = cstr("functools.partial")
+    elif strcmp(name, cstr("Decimal")) == 0:
+        module = cstr("decimal")
+        full = cstr("decimal.Decimal")
+    if ptr_is_null(full) != 0:
+        return name
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return name
+    found = stack_alloc(C_POINTER_SIZE)
+    store_ptr(found, 0, null())
+    same: int = 0
+    if pcc_dict_get_name_bytes(attrs, cstr("__module__"), 10, found) == 1:
+        value = load_ptr(found, 0)
+        if is_tagged_int(value) == 0 and load_i32(value, 8) == PY_TYPE_STR and strcmp(py_str_utf8(value), module) == 0:
+            same = 1
+        py_decref(value)
+    if same != 0:
+        return full
+    return name
+
+
 def _obj_type_name_cstr(o):
     """The type name CPython's messages show for ``o``, as a C string owned
     by the class or a constant: ``type(o).__name__``, or a C type's tp_name.
@@ -2266,7 +2319,7 @@ def _obj_type_name_cstr(o):
         if ptr_is_null(cls) == 0:
             cls_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
             if ptr_is_null(cls_name) == 0:
-                return cls_name
+                return _library_c_type(cls, cls_name)
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         cls = pcc_gc_load_ptr(o, ptr_add(o, 16))
         if ptr_is_null(cls) == 0:
@@ -2329,10 +2382,14 @@ def py_obj_type_dunder_name(o):
     """NEW str ``type(o).__name__``. A C type's or a builtin type's name for
     messages can have the module in it ("numpy.ndarray", "re.Match"), and
     ``__name__`` is the part after its last dot; a Python class's is whole."""
-    name = _obj_type_name_cstr(o)
+    python_class: int = _names_python_class(o)
+    if python_class != 0 and _type_of(o) != PY_TYPE_CLASS:
+        name = load_ptr(pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), PYCLASSOBJECT_NAME_OFFSET)
+    else:
+        name = _obj_type_name_cstr(o)
     length: int = strlen(name)
     start: int = 0
-    if _names_python_class(o) == 0:
+    if python_class == 0:
         at: int = 0
         while at < length:
             if load_i8(name, at) == 46:
@@ -3736,6 +3793,8 @@ def _raise_attribute_error(o, name):
         class_name = null()
         if is_class == 1:
             class_name = load_ptr(o, PYCLASSOBJECT_NAME_OFFSET)
+            if ptr_is_null(class_name) == 0:
+                class_name = _library_c_type(o, class_name)
         else:
             class_name = load_ptr(o, 32)  # a C type's tp_name
         if ptr_is_null(class_name) == 0:
@@ -3773,7 +3832,7 @@ def _raise_attribute_error(o, name):
                 if ptr_is_null(cls) == 0:
                     cls_name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
                     if ptr_is_null(cls_name) == 0:
-                        type_name = cls_name
+                        type_name = _library_c_type(cls, cls_name)
                         resolved = 1
             elif tag == PY_TYPE_EXC:
                 # Every exception shares one tag; its class names the type.

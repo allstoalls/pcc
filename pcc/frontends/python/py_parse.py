@@ -84,6 +84,19 @@ def _join_strings(parts: list[str], sep: str) -> str:
     return out
 
 
+# What makes annotations readable at run time.
+_ANNOTATION_READERS = (
+    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "signature", "annotationlib",
+)
+
+
+def reads_annotations(source: str) -> bool:
+    for name in _ANNOTATION_READERS:
+        if name in source:
+            return True
+    return False
+
+
 def _parse_float_literal(text: str) -> float:
     return float(text.replace("_", ""))
 
@@ -94,6 +107,8 @@ class _Module:
     # 0: no type parameter and no type statement; 1: some; 2: some, in a
     # source that can read annotations or __type_params__ (type_parameters.py).
     type_parameters: int = 0
+    # Whether the source mentions a reader of annotations.
+    reads_annotations: bool = False
 
 
 @dataclass
@@ -843,12 +858,11 @@ class Parser:
             else:
                 stmts.append(stmt)
             stmt_index += 1
+        reads = reads_annotations(self.source)
         level = 0
         if self.type_parameters:
-            from pcc.frontends.python.type_parameters import reads_annotations
-
-            level = 2 if reads_annotations(self.source) else 1
-        return _Module(body=stmts, type_parameters=level)
+            level = 2 if reads else 1
+        return _Module(body=stmts, type_parameters=level, reads_annotations=reads)
 
     # --------------------------------------------------- statements
 

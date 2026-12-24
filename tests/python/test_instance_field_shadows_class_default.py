@@ -142,7 +142,7 @@ def test_instance_receivers_read_declared_fields(tmp_path, monkeypatch):
     # plain.limit reads its field; Box.size and Plain.limit read the live
     # namespace of the class receiver.
     assert probe.count("@py_obj_get_declared_field(") == 1
-    assert probe.count("class.attribute.value") >= 2
+    assert set(re.findall(r"@py_obj_getattr\(ptr %cls\.(\w+)\.", probe)) == {"Box", "Plain"}
     # A data descriptor still wins over Guarded's instance field.
     main = _function_body(text, "main")
     assert "@.pyattr.value," in main

@@ -154,6 +154,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
+from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, lacks_annotate_function
 from pcc.frontends.python.class_body_statements import is_run_function, namespace_run_body, run_call_parts
 from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX
 from pcc.frontends.python.dataclass_bodies import IMPORTED_CLASS, TYPES_ATTRIBUTE, UNKNOWN
@@ -3395,7 +3396,8 @@ class ClassLowering:
                 if not _is_ast_node(base_expr, Name):
                     continue
                 base_info = self.classes.get(base_expr.ident)
-                if base_info is not None and base_info.dynamic_layout:
+                if base_info is not None and (
+                        base_info.dynamic_layout or "__slots__" in base_info.namespace_names):
                     # The base's instance layout is only known once its
                     # own class statement has run; so is this one's.
                     runtime_bases = tuple(False for _ in cd.bases)
@@ -3503,6 +3505,10 @@ class ClassLowering:
             if "__static_attributes__" not in info.class_attrs:
                 self._declare_class_attr(info, "__static_attributes__", TupleExpr(
                     span=cd.span, ty=TupleType(name="tuple", elems=()), elems=(),
+                ))
+            if lacks_annotate_function(cd.body):
+                self._declare_class_attr(info, ANNOTATE_FUNCTION, Name(
+                    span=cd.span, ty=DynType(name="dyn"), ident="NotImplemented",
                 ))
         source_module_name = self.parent.ast_module.name
         if module_has_contract(source_module_name, PY_AST_FIELD_ORDER_CONTRACT):

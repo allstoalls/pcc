@@ -159,6 +159,15 @@ py_func_new_bound = extern(
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_mark_class_namespace = extern("py_dict_mark_class_namespace", (c_ptr,), c_void)
+_object_missing_attribute = extern("pcc_class_object_missing_attribute", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_class_annotate = extern("py_class_annotate", (c_ptr,), c_ptr)
+py_class_annotations = extern("py_class_annotations", (c_ptr,), c_ptr)
+py_class_annotations_key = extern("py_class_annotations_key", (c_ptr, c_int64), c_ptr)
+py_class_annotations_store = extern("py_class_annotations_store", (c_ptr, c_int64, c_ptr), c_int64)
+pcc_class_slot_member = extern("pcc_class_slot_member", (c_ptr, c_ptr), c_ptr)
+pcc_class_slot_kept = extern("pcc_class_slot_kept", (c_ptr, c_ptr), c_int64)
+pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
+pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
@@ -2395,6 +2404,7 @@ def _instance_fields_dict(inst, cls):
     return dyn
 
 
+@c_abi_export("pcc_class_slots_declare")
 def _slots_declare(cls, field) -> int:
     """Whether ``cls.__slots__``, its own, names ``field``."""
     declared = _class_attr_lookup_in_mro(cls, cstr("__slots__"))
@@ -2720,9 +2730,8 @@ def py_obj_vars(o):
     if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
         return py_obj_getattr(o, cstr("__dict__"))
     if _ptr_is_class(o):
-        attrs = py_class_attrs_dict(o, 1)
-        if ptr_is_null(attrs) == 0:
-            py_incref(attrs)
+        attrs = _class_vars(o)
+        if ptr_is_null(attrs) == 0 or py_err_occurred() != 0:
             return attrs
     if _is_c_object(o) != 0 or pcc_capi_is_type_object_value(o) != 0:
         found = py_obj_getattr(o, cstr("__dict__"))
@@ -2730,6 +2739,47 @@ def py_obj_vars(o):
             return found
         py_clear_exception()
     py_raise_owned(py_exc_new(3, cstr("vars() argument must have __dict__ attribute")))
+    return null()
+
+
+def _class_vars(cls):
+    """``cls.__dict__``: its own namespace, the descriptors of its slots
+    included. NEW reference."""
+    if pcc_class_slot_members_fill(cls) != 0:
+        return null()
+    attrs = py_class_attrs_dict(cls, 1)
+    if ptr_is_null(attrs) == 0:
+        py_incref(attrs)
+    return attrs
+
+
+@c_abi_export("pcc_class_slot_exchange")
+def _class_slot_exchange(inst, idx: int, value, operation: int) -> c_ptr:
+    """A slot descriptor's read (``operation`` 0), store (1) or deletion (2)
+    of field ``idx``, whatever a subclass defines under its name: the value
+    or None, NEW."""
+    none = global_load_ptr("py_None")
+    offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE
+    if operation == 1:
+        pcc_gc_store_field_ptr(inst, ptr_add(inst, offset), value)
+        py_incref(none)
+        return none
+    if operation == 0:
+        out = stack_alloc(C_POINTER_SIZE)
+        if _instance_field_load(inst, offset, out) != 0:
+            return null()
+        if ptr_is_null(load_ptr(out, 0)) == 0:
+            return load_ptr(out, 0)
+    elif _instance_field_clear(inst, offset) == 1:
+        py_incref(none)
+        return none
+    if py_err_occurred() == 0:
+        cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+        name = load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE)
+        if operation == 0:
+            _object_missing_attribute(inst, name, cstr("'"))
+        else:
+            py_raise_owned(py_exc_new(6, name))
     return null()
 
 
@@ -2764,12 +2814,18 @@ def _class_attr_lookup_in_mro(cls, name):
             attrs = py_class_attrs_dict(m, 0)
             if ptr_is_null(attrs) == 0:
                 found = py_dict_get(attrs, key)
+                if pcc_is_slot_member(found) != 0:
+                    # An instance reaches its slot by the field, and a read
+                    # from the class asks pcc_class_slot_member.
+                    py_decref(found)
+                    found = null()
         i = i + 1
     if owned != 0:
         py_decref(key)
-    if ptr_is_null(found) == 0 and _strs_eq(name, cstr("__qualname__")) != 0:
+    if _strs_eq(name, cstr("__qualname__")) != 0 and _member_tag(found) == PY_TYPE_STR:
         # type.__new__ takes it out of the namespace: _class_qualname reads it
         # for the class itself, and neither a subclass nor an instance has it.
+        # A builtin descriptor class has a property of the name.
         py_decref(found)
         return null()
     if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
@@ -3922,10 +3978,7 @@ def _class_getattr_found(cls, name):
         return null()
     cls = cls
     if _cstr_is_dunder_dict(name) != 0:
-        attrs = py_class_attrs_dict(cls, 1)
-        if ptr_is_null(attrs) == 0:
-            py_incref(attrs)
-        return attrs
+        return _class_vars(cls)
     metaclass = _metaclass(cls)
     meta_attr = null()
     if ptr_is_null(metaclass) == 0:
@@ -3946,6 +3999,11 @@ def _class_getattr_found(cls, name):
         return py_class_lookup(cls, name)
     if _strs_eq(name, cstr("__qualname__")) != 0:
         return _class_qualname(cls)
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        if _strs_eq(name, cstr("__annotations__")) != 0:
+            return py_class_annotations(cls)
+        if _strs_eq(name, cstr("__annotate__")) != 0:
+            return py_class_annotate(cls)
     if _strs_eq(name, cstr("__new__")) != 0:
         value = _class_new_lookup(cls)
     else:
@@ -3962,6 +4020,9 @@ def _class_getattr_found(cls, name):
             py_decref(value)
             return descriptor_value
         return bound
+    value = pcc_class_slot_member(cls, name)
+    if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+        return value
     if ptr_is_null(metaclass) == 0:
         meta_attr = _class_attr_lookup_in_mro(metaclass, name)
         if ptr_is_null(meta_attr) == 0:
@@ -4207,10 +4268,14 @@ def py_class_setattr(cls, name, value) -> int:
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
-    if _class_store_refused(cls, name, 0) != 0:
+    if _class_store_refused(cls, name, 0) != 0 or pcc_class_slot_kept(cls, name) != 0:
         return -1
     if _cstr_is_dunder_name(name) != 0 or _strs_eq(name, cstr("__qualname__")) != 0:
         return _class_set_own_name(cls, name, value)
+    if _strs_eq(name, cstr("__annotations__")) != 0:
+        return py_class_annotations_store(cls, 0, value)
+    if _strs_eq(name, cstr("__annotate__")) != 0:
+        return py_class_annotations_store(cls, 1, value)
     # ``type.__abstractmethods__``'s setter also decides whether
     # object.__new__ refuses the class.
     abstract: int = -1
@@ -4238,8 +4303,13 @@ def py_class_delattr(cls, name) -> int:
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
-    if _class_store_refused(cls, name, 1) != 0:
+    if _class_store_refused(cls, name, 1) != 0 or pcc_class_slot_kept(cls, name) != 0:
         return -1
+    annotate: int = _strs_eq(name, cstr("__annotate__"))
+    if annotate != 0 or _strs_eq(name, cstr("__annotations__")) != 0:
+        name = py_class_annotations_key(cls, annotate)
+        if ptr_is_null(name) != 0:
+            return -1
     displaced = stack_alloc(C_POINTER_SIZE)
     rc: int = _class_attr_exchange(cls, name, null(), displaced)
     if rc == 0:

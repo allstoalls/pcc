@@ -27,6 +27,7 @@ touches the class again.
 
 from __future__ import annotations
 
+from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, lacks_annotate_function
 from pcc.frontends.python.class_body_statements import (
     class_scope_reads,
     is_run_function,
@@ -527,6 +528,8 @@ class _Body:
         self.bind("__module__", _text(span, module_name), span)
         self.bind("__qualname__", _text(span, self.lowering._class_source_qualname(cd)), span)
         self.bind("__firstlineno__", IntLit(span, IntType(name="int"), self.info.firstlineno), span)
+        if lacks_annotate_function(cd.body):
+            self.bind(ANNOTATE_FUNCTION, Name(span, DynType("dyn"), "NotImplemented"), span)
         names_attributes = False
         for index, statement in enumerate(cd.body):
             if isinstance(statement, Assign):
