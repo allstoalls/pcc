@@ -7,14 +7,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PLATFORM_SOURCE = (
-    REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_platform_rss.py"
-)
+OWNER = "freestanding_windows_rss" if sys.platform == "win32" else "freestanding_platform_rss"
+PLATFORM_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / (OWNER + ".py")
 
 
 def _compile_platform_ir(tmp_path: Path) -> Path:
@@ -115,6 +116,7 @@ def test_platform_rss_self_matches_host_process(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_rss_has_only_named_darwin_boundaries(tmp_path: Path) -> None:
     obj = _build_platform_object(tmp_path, self_backend=False)
     undefined = subprocess.run(
@@ -139,6 +141,7 @@ def test_platform_rss_has_only_named_darwin_boundaries(tmp_path: Path) -> None:
         assert not undefined.stdout.strip()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_linux_platform_rss_uses_proc_status_and_raw_syscalls(
     tmp_path: Path,
     monkeypatch,
@@ -193,7 +196,7 @@ def test_runtime_archive_rss_symbols_are_owned_by_python_port(
     )
     assert members.returncode == 0, members.stdout + members.stderr
     assert "py_os_rss.o" not in members.stdout.splitlines()
-    assert "freestanding_platform_rss.o" in members.stdout.splitlines()
+    assert OWNER + ".o" in members.stdout.splitlines()
     _run_rss_harness(
         tmp_path,
         "platform_rss_archive",

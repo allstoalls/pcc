@@ -18,6 +18,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
     PYFLOATOBJECT_VALUE_OFFSET,
+    PYGENOBJECT_CODE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL,
@@ -341,6 +342,7 @@ py_exc_set_traceback = extern("py_exc_set_traceback", (c_ptr, c_ptr), c_int64)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_get_legacy_value = extern("py_exc_get_legacy_value", (c_ptr,), c_ptr)
 py_file_getattr = extern("py_file_getattr", (c_ptr, c_ptr), c_ptr)
+py_file_store = extern("py_file_store", (c_ptr, c_ptr, c_ptr), c_int64)
 py_unicode_decode_error_new = extern("py_unicode_decode_error_new", (c_ptr,), c_ptr)
 py_unicode_encode_error_new = extern("py_unicode_encode_error_new", (c_ptr,), c_ptr)
 py_unicode_error_get_field = extern("py_unicode_error_get_field", (c_ptr, c_int64), c_ptr)
@@ -474,11 +476,27 @@ py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
+py_gen_line = extern("py_gen_line", (c_ptr,), c_int64)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
+py_gen_state = extern("py_gen_state", (c_ptr,), c_int64)
+py_code_of = extern("py_code_of", (c_ptr,), c_ptr)
+py_coroutine_line = extern("py_coroutine_line", (c_ptr,), c_int64)
+py_frame_suspended = extern("py_frame_suspended", (c_ptr, c_int64), c_ptr)
+py_func_set_code = extern("py_func_set_code", (c_ptr, c_ptr), c_int64)
+py_func_closure = extern("py_func_closure", (c_ptr,), c_ptr)
+py_func_globals = extern("py_func_globals", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, c_ptr), c_ptr)
 py_function_call_member = extern("py_function_call_member", (), c_ptr)
 py_member_owner_class = extern("py_member_owner_class", (c_ptr,), c_ptr)
+py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
+py_annotations_missing = extern("py_annotations_missing", (c_ptr, c_ptr), c_ptr)
+py_annotations_name = extern("py_annotations_name", (c_ptr,), c_int64)
+py_annotations_store = extern("py_annotations_store", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)
+py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
+py_iter_adapter_type = extern("py_iter_adapter_type", (c_int64,), c_ptr)
+pcc_class_owns_function = extern("pcc_class_owns_function", (c_ptr, c_ptr), c_int64)
+py_value_is_abstract = extern("py_value_is_abstract", (c_ptr,), c_int64)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 pcc_builtin_doc = extern("pcc_builtin_doc", (c_ptr, c_ptr, c_int64), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
@@ -1922,7 +1940,7 @@ def _func_own_member(name) -> int:
         return 1
     if (strcmp(name, cstr("__module__")) == 0 or strcmp(name, cstr("__kwdefaults__")) == 0
             or strcmp(name, cstr("__annotations__")) == 0 or strcmp(name, cstr("__annotate__")) == 0
-            or strcmp(name, cstr("__type_params__")) == 0):
+            or strcmp(name, cstr("__type_params__")) == 0 or strcmp(name, cstr("__closure__")) == 0):
         return 1
     return 0
 
@@ -1961,62 +1979,31 @@ def _func_attribute_dict(func, create: int):
     return attrs
 
 
-def _func_annotations(func):
-    """NEW dict: ``func.__annotations__`` when the function lacks it.
+def _function_module(func):
+    """NEW ``__self__`` of a builtin function: its module, once imported."""
+    name = py_obj_getattr_maybe(func, cstr("__module__"))
+    if ptr_is_null(name) != 0:
+        return null()
+    module = null()
+    if is_tagged_int(name) == 0 and _type_of(name) == PY_TYPE_STR:
+        module = py_sys_modules_import_cached(py_str_utf8(name))
+    py_decref(name)
+    return module
 
-    As in CPython, the first read calls ``func.__annotate__(1)`` (VALUE)
-    when the definition set one, else makes an empty dict, and keeps the
-    result with the function's members for every later read.
-    """
-    attrs = _func_member_dict(func, 1)
-    if ptr_is_null(attrs) != 0:
-        return null()
-    py_incref(attrs)
-    key = py_str_new(cstr("__annotate__"), 12)
-    if ptr_is_null(key) != 0:
-        py_decref(attrs)
-        return null()
-    annotate = py_dict_get(attrs, key)
-    py_decref(key)
-    result = null()
-    if (ptr_is_null(annotate) == 0
-            and ptr_eq(annotate, global_load_ptr("py_None")) == 0):
-        args = py_tuple_new(1)
-        if ptr_is_null(args) != 0:
-            py_decref(annotate)
-            py_decref(attrs)
+
+def _func_closure(func, name, fallback):
+    """NEW ``func.__closure__``; the function keeps the cells it showed."""
+    cells = py_func_closure(func)
+    if ptr_is_null(cells) != 0:
+        return _getattr_missing(func, name, fallback)
+    if ptr_eq(cells, global_load_ptr("py_None")) == 0:
+        members = _func_member_dict(func, 1)
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(members) != 0 or ptr_is_null(key) != 0:
             return null()
-        py_tuple_set_item(args, 0, py_int_from_i64(1))
-        result = py_obj_call(annotate, args, null())
-        py_decref(args)
-        py_decref(annotate)
-        if ptr_is_null(result) != 0:
-            py_decref(attrs)
-            return null()
-        if py_obj_type_tag(result) != PY_TYPE_DICT:
-            py_decref(result)
-            py_decref(attrs)
-            py_raise_owned(py_exc_new(3, cstr("__annotate__ returned a non-dict")))
-            return null()
-    else:
-        if ptr_is_null(annotate) == 0:
-            py_decref(annotate)
-        result = py_dict_new()
-        if ptr_is_null(result) != 0:
-            py_decref(attrs)
-            return null()
-    key = py_str_new(cstr("__annotations__"), 15)
-    if ptr_is_null(key) != 0:
-        py_decref(result)
-        py_decref(attrs)
-        return null()
-    py_dict_set(attrs, key, result)
-    py_decref(key)
-    py_decref(attrs)
-    if py_err_occurred() != 0:
-        py_decref(result)
-        return null()
-    return result
+        py_dict_set(members, key, cells)
+        py_decref(key)
+    return cells
 
 
 def _type_ctor_call(ctor, a, b):
@@ -3648,6 +3635,9 @@ def _iter_type_class(o):
     if address == 0:
         made = py_class_new_builtin(_iter_kind_name(kind), null(), 0, null(), 0)
         if ptr_is_null(made) != 0:
+            return null()
+        # memory_iterator, callable_iterator and generator have none.
+        if kind != 6 and kind != 9 and kind != 11 and py_iter_class_add_hint(made) != 0:
             return null()
         # The first class published is every caller's; a builtin class is
         # immortal, so a losing one needs no release.
@@ -6106,7 +6096,16 @@ def _member_owner(function):
         return _builtin_type_class_for_tag(PY_TYPE_STR)
     owner = py_native_member_owner(function)
     if ptr_is_null(owner) != 0:
-        return py_member_owner_class(function)
+        cls = py_member_owner_class(function)
+        if ptr_is_null(cls) == 0:
+            return cls
+        cls = global_load_ptr("pcc_type_cls_tuple")
+        if pcc_class_owns_function(cls, function) == 0:
+            cls = py_iter_adapter_type(8)  # range
+            py_decref(cls)
+            if pcc_class_owns_function(cls, function) == 0:
+                return null()
+        return cls
     if strcmp(owner, cstr("str")) == 0:
         return _builtin_type_class_for_tag(PY_TYPE_STR)
     if strcmp(owner, cstr("bytes")) == 0:
@@ -6239,10 +6238,11 @@ def _native_function_attribute(o, tag: int, name):
     return result
 
 
-def _execution_attribute(name, created, running, suspended, closed, state: int):
+def _execution_attribute(name, created, running, suspended, closed, state: int, descriptor, line: int):
     """A NEW state attribute of a generator or coroutine, or NULL. ``name`` is
-    without its ``gi_`` or ``cr_``: running, suspended, state and, once it is
-    finished, frame. ``state`` is 0 created, 1 running, 2 suspended or 3 closed."""
+    without its ``gi_`` or ``cr_``: running, suspended, state, code and frame.
+    ``state`` is 0 created, 1 running, 2 suspended or 3 closed; ``descriptor``
+    describes the function (py_code_object), and ``line`` is where it waits."""
     truth: int = -1
     if strcmp(name, cstr("running")) == 0:
         truth = 1 if state == 1 else 0
@@ -6267,6 +6267,12 @@ def _execution_attribute(name, created, running, suspended, closed, state: int):
         none = global_load_ptr("py_None")
         py_incref(none)
         return none
+    if ptr_is_null(descriptor) == 0:
+        if strcmp(name, cstr("code")) == 0:
+            return py_code_of(descriptor)
+        # The frame of one that runs is on the stack of its thread.
+        if state != 1 and strcmp(name, cstr("frame")) == 0:
+            return py_frame_suspended(descriptor, line)
     return null()
 
 
@@ -6367,6 +6373,12 @@ def _py_obj_getattr_impl(o, name, fallback):
             return _property_accessor_get(o, field_offset)
         if strcmp(name, cstr("__doc__")) == 0:
             return py_property_doc(o)
+        if strcmp(name, cstr("__name__")) == 0:
+            getter = pcc_gc_load_ptr(o, ptr_add(o, PYPROPERTYOBJECT_FGET_OFFSET))
+            if ptr_is_null(getter) == 0:
+                found = py_obj_getattr_maybe(getter, name)
+                if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+                    return found
 
     if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         func_offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
@@ -6385,6 +6397,9 @@ def _py_obj_getattr_impl(o, name, fallback):
             return copied
 
     if tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
+        if strcmp(name, cstr("__isabstractmethod__")) == 0:
+            abstract: int = py_value_is_abstract(o)
+            return null() if abstract < 0 else py_bool_from_bit(abstract)
         protocol_method = py_descriptor_protocol_method(o, name)
         if ptr_is_null(protocol_method) == 0 or py_err_occurred() != 0:
             return protocol_method
@@ -6446,6 +6461,17 @@ def _py_obj_getattr_impl(o, name, fallback):
         bound_operation: int = _bound_method_operation(tag, name)
         if bound_operation != 0:
             return _py_bound_method(o, bound_operation)
+        if tag == PY_TYPE_ITER and strcmp(name, cstr("__length_hint__")) == 0:
+            kind_class = _iter_type_class(o)
+            hint = null()
+            if ptr_is_null(kind_class) == 0:
+                hint = py_obj_getattr_maybe(kind_class, name)
+                py_decref(kind_class)
+            if ptr_is_null(hint) != 0:
+                return _getattr_missing(o, name, fallback)
+            bound_hint = py_instance_bind_method(hint, o, null())
+            py_decref(hint)
+            return bound_hint
         if tag == PY_TYPE_DICT and strcmp(name, cstr("fromkeys")) == 0:
             dict_type = py_type_builtin(o)
             fromkeys = py_class_getattr(dict_type, name)
@@ -6525,10 +6551,14 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return value
         if strcmp(name, cstr("__get__")) == 0 and py_func_kind(o) != 1:
             return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
-        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2:
-            # A bound method answers __self__ and __func__ itself and every
-            # other attribute from its function, as CPython's method type
-            # does: __module__, __qualname__, __code__, __doc__ ...
+        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2 and _names_contain(
+            cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ "),
+            name,
+        ) == 0:
+            # A bound method answers __self__, __func__ and what every object
+            # has itself, and every other attribute from its function, as
+            # CPython's method type does: __module__, __qualname__, __code__,
+            # __doc__ ...
             original = py_bound_method_function(o)
             if ptr_is_null(original) == 0:
                 if strcmp(name, cstr("__func__")) == 0:
@@ -6554,6 +6584,12 @@ def _py_obj_getattr_impl(o, name, fallback):
             defaults = py_func_get_kwdefaults_metadata(o)
             if ptr_is_null(defaults) == 0 or py_err_occurred() != 0:
                 return defaults
+        if strcmp(name, cstr("__globals__")) == 0:
+            namespace = py_func_globals(o)
+            if ptr_is_null(namespace) == 0 or py_err_occurred() != 0:
+                return namespace
+        if strcmp(name, cstr("__closure__")) == 0:
+            return _func_closure(o, name, fallback)
         if ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
             if _cstr_is_dunder_doc(name) != 0:
                 return pcc_capi_function_text(o, 0)
@@ -6563,13 +6599,10 @@ def _py_obj_getattr_impl(o, name, fallback):
             none = global_load_ptr("py_None")
             py_incref(none)
             return none
-        if strcmp(name, cstr("__annotations__")) == 0:
-            return _func_annotations(o)
-        if strcmp(name, cstr("__annotate__")) == 0:
-            # Set by the definition when it has annotations (the dict above).
-            none = global_load_ptr("py_None")
-            py_incref(none)
-            return none
+        if py_annotations_name(name) != 0:
+            return py_annotations_missing(_func_member_dict(o, 1), name)
+        if strcmp(name, cstr("__type_params__")) == 0 and _func_type_tag(o) == PY_TYPE_FUNC:
+            return py_tuple_new(0)
         if _cstr_is_dunder_self(name) != 0:
             if ptr_is_null(load_ptr(o, 16)) == 0:
                 self_obj = pcc_gc_load_ptr(o, ptr_add(o, 24))
@@ -6578,6 +6611,10 @@ def _py_obj_getattr_impl(o, name, fallback):
             if ptr_is_null(self_obj) == 0:
                 py_incref(self_obj)
                 return self_obj
+            if py_func_kind(o) == 1:
+                self_obj = _function_module(o)
+                if ptr_is_null(self_obj) == 0 or py_err_occurred() != 0:
+                    return self_obj
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_WEAKREF:
         result = py_weakref_getattr(o, name)
@@ -6609,11 +6646,11 @@ def _py_obj_getattr_impl(o, name, fallback):
                 gen_state = 1
             elif (bits & 1) != 0:
                 gen_state = 3
-            elif load_i64(o, 32) != 0:
+            elif py_gen_state(o) != 0:
                 gen_state = 2
             found = _execution_attribute(
                 ptr_add(name, 3), cstr("GEN_CREATED"), cstr("GEN_RUNNING"), cstr("GEN_SUSPENDED"),
-                cstr("GEN_CLOSED"), gen_state)
+                cstr("GEN_CLOSED"), gen_state, load_ptr(o, PYGENOBJECT_CODE_OFFSET), py_gen_line(o))
             if ptr_is_null(found) == 0 or py_err_occurred() != 0:
                 return found
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
@@ -6645,7 +6682,7 @@ def _py_obj_getattr_impl(o, name, fallback):
                 coro_state = 2
             found = _execution_attribute(
                 ptr_add(name, 3), cstr("CORO_CREATED"), cstr("CORO_RUNNING"), cstr("CORO_SUSPENDED"),
-                cstr("CORO_CLOSED"), coro_state)
+                cstr("CORO_CLOSED"), coro_state, load_ptr(o, 64), py_coroutine_line(o))
             if ptr_is_null(found) == 0 or py_err_occurred() != 0:
                 return found
             if strcmp(name, cstr("cr_origin")) == 0:
@@ -7541,6 +7578,10 @@ def py_obj_setattr(o, name, v) -> int:
             if _type_of(v) != PY_TYPE_DICT:
                 py_raise_owned(py_exc_new(3, cstr("function __dict__ must be set to a dictionary")))
                 return -1
+        if py_annotations_name(name) != 0:
+            return py_annotations_store(_func_member_dict(o, 1), name, v, 1)
+        if _cstr_is_dunder_code(name) != 0:
+            return py_func_set_code(o, v)
         # The attribute dictionary is itself one entry of the member dict.
         if _cstr_is_dunder_dict(name) != 0 or _func_own_member(name) != 0:
             attrs = _func_member_dict(o, 1)
@@ -7558,7 +7599,19 @@ def py_obj_setattr(o, name, v) -> int:
         return _raise_attribute_status(o, name)
     if tag == PY_TYPE_PROPERTY:
         return _property_store(o, name, v)
+    if tag == PY_TYPE_FILE:
+        return _file_store(o, name, v)
     return _builtin_attribute_store_error(o, name)
+
+
+def _file_store(o, name, v) -> int:
+    """Store ``name`` on file ``o`` (NULL ``v``: delete it)."""
+    status: int = py_file_store(o, name, v)
+    if status == 1:
+        return _raise_attribute_status(o, name)
+    if status == 2:
+        return _builtin_attribute_store_error(o, name)
+    return status
 
 
 def _property_store(o, name, v) -> int:
@@ -7612,6 +7665,8 @@ def py_obj_delattr(o, name) -> int:
         return _func_delattr(o, name)
     if tag == PY_TYPE_PROPERTY:
         return _property_store(o, name, null())
+    if tag == PY_TYPE_FILE:
+        return _file_store(o, name, null())
     return _builtin_attribute_store_error(o, name)
 
 
@@ -7622,6 +7677,8 @@ def _func_delattr(o, name) -> int:
     if _cstr_is_dunder_dict(name) != 0:
         py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
         return -1
+    if py_annotations_name(name) != 0:
+        return py_annotations_store(_func_member_dict(o, 1), name, null(), 1)
     if _func_own_member(name) != 0:
         attrs = _func_member_dict(o, 0)
     else:
@@ -8703,8 +8760,9 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                 py_raise_owned(py_exc_new(3, cstr("cannot create 'dict_items' instances")))
                 return null()
         if ptr_eq(callable, global_load_ptr("pcc_type_cls_function")) != 0:
-            # A function is built from a code object; pcc compiles code ahead
-            # of time and has no runtime code objects to build one from.
+            function_new = py_class_lookup(callable, cstr("__new__"))
+            if ptr_is_null(function_new) == 0:  # _types is linked
+                return _class_call_new_method(function_new, callable, args, kwargs)
             if nargs == 0 and nkwargs == 0:
                 py_raise_owned(py_exc_new(3, cstr("function() missing required argument 'code' (pos 1)")))
             else:

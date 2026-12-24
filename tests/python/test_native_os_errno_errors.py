@@ -20,7 +20,7 @@ import tempfile
 
 def describe(error, first, second=None):
     return (type(error).__name__, error.errno, error.filename == first,
-            error.filename2 == second, str(error).startswith("[Errno " + str(error.errno) + "]"))
+            error.filename2 == second, str(error).startswith(("[Errno " + str(error.errno) + "]", "[WinError ")))
 
 
 def main():

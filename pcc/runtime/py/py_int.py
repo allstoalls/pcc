@@ -355,7 +355,7 @@ def py_bigint_true_divide(a, b) -> float:
     while shift < 0:
         result = result / 2.0
         shift = shift + 1
-    return 0.0 - result if negative != 0 else result
+    return result * -1.0 if negative != 0 else result
 
 
 def _low_bits_nonzero(value, count: int) -> int:

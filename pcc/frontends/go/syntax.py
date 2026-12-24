@@ -846,8 +846,6 @@ class GoParser:
             receiver = (receiver_names[0], receiver_types[0])
         name = self.take("name")
         type_parameters = self.type_parameter_list() if self.accept("[") else []
-        if receiver is not None and type_parameters:
-            self.fail(name, "methods must not declare function type parameters")
         self.take("(")
         types, names, variadic = self.parameter_list(allow_variadic=True)
         blank = Token("name", "_", name.filename, name.line, name.column)

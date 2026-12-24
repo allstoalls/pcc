@@ -5,9 +5,11 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 
-from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
+from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
+from pcc.frontends.python.private_names import source_name
+from pcc.frontends.python.py_ast import Assign, Name, StrLit, TupleExpr
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I1 = ir.IntType(1)
@@ -15,8 +17,25 @@ _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
-# Function frame descriptors; see py_recursion_runtime's PCC_FRAME_DESC_*.
-_FRAME_CODE_PREFIX = ".pcc.frame.code."
+
+
+def recursion_counted_names(module):
+    """The functions that ``__pcc_recursion_counts__`` lists, or None.
+
+    A library module that stands for C code of CPython, such as the parser,
+    must not use up the program's recursion limit with its helper functions.
+    It names one function of every cycle of its calls; only those count.
+    """
+    for statement in module.body:
+        if isinstance(statement, Assign) and isinstance(statement.value, TupleExpr):
+            for target in statement.targets:
+                if isinstance(target, Name) and target.ident == "__pcc_recursion_counts__":
+                    names: set = set()
+                    for element in statement.value.elems:
+                        if isinstance(element, StrLit):
+                            names.add(element.value)
+                    return names
+    return None
 
 
 def _instruction_opname_text(instr) -> str:
@@ -222,15 +241,18 @@ class CoreHelperMixin:
         self.builder.branch(continuation)
         self.builder.position_at_end(continuation)
 
-    def _instrument_python_activation(self, fn, qualname=None, module_frame=False) -> None:
+    def _instrument_python_activation(self, fn, qualname=None, module_frame=False, captured=None) -> None:
         """Pair an active Python entry with every normal or exceptional return.
 
         The entry also links a frame record, in this native frame, onto the
         thread's chain of Python frames that ``sys._getframe`` walks; its
-        static descriptor names the code, and its first word is the line the
-        body stores before calls (_publish_frame_line). A module body
+        static descriptor (code_descriptors.py) names the code, and its first
+        word is the line the body stores before calls (_publish_frame_line).
+        ``captured`` is its variables from around it, if the caller knows
+        better than function_captures. A module body
         (``module_frame``) links its record without counting toward the
-        recursion limit, so its entry cannot fail.
+        recursion limit, so its entry cannot fail; so does a function that
+        the module's ``__pcc_recursion_counts__`` leaves out.
         """
         if (
             self._freestanding_module or self._runtime_port_module
@@ -248,15 +270,14 @@ class CoreHelperMixin:
         builder = ir.IRBuilder(guard)
         record_storage = builder.define_frame_record(ir.ArrayType(_I64, 3))
         record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
-        descriptor_global = self._python_frame_descriptor(fn, qualname, module_frame)
-        descriptor = builder.bitcast(descriptor_global, _CSTR, name="activation.frame.code")
-        if module_frame:
-            table = self._python_frame_code_table(descriptor_global)
-            if table is not None:
-                builder.call(
-                    self.runtime["py_frame_code_register"],
-                    [builder.bitcast(table, _CSTR, name="activation.frame.table")],
-                )
+        fd = None if module_frame else self.current_func_def
+        if fd is not None:
+            if not qualname:
+                qualname = self._hoisted_qualnames.get(fd.name) or source_name(fd)
+            if captured is None:
+                captured = function_captures(self, fd)
+        descriptor = code_descriptor_pointer(self, fd, qualname, captured)
+        if module_frame or not self._counts_toward_recursion(qualname):
             builder.call(self.runtime["py_frame_push"], [record, descriptor])
             builder.branch(original_entry)
             entered = None
@@ -288,75 +309,20 @@ class CoreHelperMixin:
                 else:
                     builder.call(self.runtime["py_recursion_leave"], [record, entered])
 
+    def _counts_toward_recursion(self, qualname) -> bool:
+        names = self._recursion_counted_names
+        if names is None:
+            return True
+        fd = self.current_func_def
+        if not qualname:
+            qualname = self._hoisted_qualnames.get(fd.name) or fd.name
+        return qualname.rsplit(".", 1)[-1] in names
+
     def _open_python_activation(self, fn) -> None:
         """Let the body of ``fn``, about to be lowered, record its lines in
         the frame record _instrument_python_activation links."""
         if not (self._freestanding_module or self._runtime_port_module):
             fn.open_frame_record()
-
-    def _python_frame_descriptor(self, fn, qualname, module_frame) -> ir.GlobalVariable:
-        """The constant {module, name, qualname, filename, firstlineno,
-        flags} descriptor a frame record of ``fn`` points at
-        (py_recursion_runtime's ``PCC_FRAME_DESC_*``)."""
-        symbol = _FRAME_CODE_PREFIX + fn.name
-        existing = self.module.globals.get(symbol)
-        if isinstance(existing, ir.GlobalVariable):
-            return existing
-        module_name = self.ast_module.name or "__main__"
-        fd = None if module_frame else self.current_func_def
-        span = getattr(fd, "span", None) if fd is not None else None
-        if fd is None:
-            name = "<module>"
-            qualname = "<module>"
-            filename = debug_source_path(self.ast_module)
-            firstlineno = 1
-        else:
-            if not qualname:
-                qualname = getattr(self, "_hoisted_qualnames", {}).get(fd.name) or fd.name
-            name = qualname.rsplit(".", 1)[-1]
-            filename = (span.file if span is not None else None) or ""
-            firstlineno = int(span.line) if span is not None else 0
-        if not filename:
-            filename = "<unknown>"
-        struct_type = ir.LiteralStructType([_CSTR, _CSTR, _CSTR, _CSTR, _I64, _I64])
-        descriptor = ir.GlobalVariable(self.module, struct_type, name=symbol)
-        descriptor.linkage = "internal"
-        descriptor.global_constant = True
-        descriptor.initializer = ir.Constant(struct_type, [
-            ir.Constant(_CSTR, self._pooled_cstr_global(module_name, ".pcc.frame.module")),
-            ir.Constant(_CSTR, self._pooled_cstr_global(name, ".pcc.frame.name")),
-            ir.Constant(_CSTR, self._pooled_cstr_global(qualname, ".pcc.frame.qualname")),
-            ir.Constant(_CSTR, self._pooled_cstr_global(filename, ".pcc.frame.file")),
-            ir.Constant(_I64, firstlineno),
-            ir.Constant(_I64, 1 if module_frame else 0),
-        ])
-        return descriptor
-
-    def _python_frame_code_table(self, module_descriptor) -> "ir.GlobalVariable | None":
-        """The {module name, count, descriptors} table of this module's
-        function frame descriptors, which a function's lazily built
-        ``__code__`` reads its file, first line and qualname from
-        (py_frame_code_register). The module body is generated last, so
-        every instrumented function of the module is already described."""
-        descriptors = [
-            value for name, value in self.module.globals.items()
-            if name.startswith(_FRAME_CODE_PREFIX) and value is not module_descriptor
-        ]
-        if not descriptors:
-            return None
-        # Functions record the module's __name__ as __module__.
-        public_name = (self.ast_module.name or "__main__") if self._skip_program_main else "__main__"
-        array_type = ir.ArrayType(_CSTR, len(descriptors))
-        struct_type = ir.LiteralStructType([_CSTR, _I64, array_type])
-        table = ir.GlobalVariable(self.module, struct_type, name=self._fresh(".pcc.frame.table"))
-        table.linkage = "internal"
-        table.global_constant = True
-        table.initializer = ir.Constant(struct_type, [
-            ir.Constant(_CSTR, self._pooled_cstr_global(public_name, ".pcc.frame.module")),
-            ir.Constant(_I64, len(descriptors)),
-            ir.Constant(array_type, [value.bitcast(_CSTR) for value in descriptors]),
-        ])
-        return table
 
     def _alloca_in_entry(
         self,

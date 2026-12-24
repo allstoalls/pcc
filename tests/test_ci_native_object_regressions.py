@@ -427,6 +427,20 @@ def test_windows_admission_allows_only_named_system_libraries(tmp_path, monkeypa
             gate.verify_native_image(binary)
 
 
+def test_recorded_program_timeout_depends_on_its_own_log_environment(tmp_path, monkeypatch):
+    timeouts = []
+
+    def execute(command, *, env, timeout):
+        timeouts.append(timeout)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(support, "run_process_group_timeout", execute)
+    monkeypatch.setenv("PCC_LOG", "gc")  # The child environment, not the parent's, controls logging.
+    for environment in ({}, {"PCC_LOG": ""}, {"PCC_LOG": "gc"}):
+        support._record_execution(tmp_path, "probe", ["program"], environment)
+    assert timeouts == [10, 10, 120]
+
+
 @pytest.mark.parametrize("native_status", (0, 124))
 def test_canonical_shared_helper_runs_one_native_witness_without_selector(tmp_path, monkeypatch, native_status):
     calls = []

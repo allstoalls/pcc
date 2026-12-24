@@ -198,7 +198,7 @@ def _outputs(tmp_path, name, program):
 
     source = tmp_path / (name + ".py")
     binary = tmp_path / (name + ".out")
-    source.write_text(program, encoding="utf-8")
+    source.write_text(program.replace('"/dev/null"', repr(os.devnull)), encoding="utf-8")
     expected = subprocess.run(
         [sys.executable, "-I", "-W", "ignore", str(source)],
         capture_output=True, text=True, timeout=120, cwd=tmp_path,

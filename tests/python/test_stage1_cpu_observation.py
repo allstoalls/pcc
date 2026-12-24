@@ -201,6 +201,7 @@ def _fake_run(tmp_path, monkeypatch, *, outcome="complete", observe=True, native
     return SimpleNamespace(result=result, error=error, lines=lines, events=events, units=units, samples=samples)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_clock_unit_is_queried_once_per_enabled_run(tmp_path, monkeypatch):
     run = _fake_run(tmp_path, monkeypatch)
     assert run.error is None and len(run.lines) == 2
@@ -223,6 +224,7 @@ def test_mac_is_unavailable_without_queries(monkeypatch):
         assert receipt["unavailable_reason"] == "recurring_observer_does_not_read_cpu_time"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_default_off_keeps_legacy_schema_and_queries(tmp_path, monkeypatch):
     run = _fake_run(tmp_path, monkeypatch, observe=False)
     assert run.error is None and run.units == []
@@ -231,12 +233,14 @@ def test_default_off_keeps_legacy_schema_and_queries(tmp_path, monkeypatch):
     assert set(run.result) == {"seconds", "peak_tree_rss", "log", "command", "launched_command"}
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_native_caller_cannot_enable_cpu_observation(tmp_path, monkeypatch):
     run = _fake_run(tmp_path, monkeypatch, observe=True, native=True)
     assert run.error is None and run.units == [] and not any(run.samples)
     assert all("cpu_time" not in row and "stage1_observation" not in row for row in run.lines)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("outcome", ["complete", "nonzero", "timeout", "memory", "cancel"])
 def test_observation_preserves_enforcement_and_cleanup(tmp_path, monkeypatch, outcome):
     run = _fake_run(tmp_path, monkeypatch, outcome=outcome)
@@ -283,6 +287,7 @@ def test_invalid_environment_values_are_bounded_and_never_echoed(monkeypatch):
         assert len(json.dumps(receipt)) < 2048
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_malformed_cpu_cannot_mask_memory_enforcement(tmp_path, monkeypatch):
     run = _fake_run(tmp_path, monkeypatch, outcome="memory", malformed=True)
     assert type(run.error) is RuntimeError

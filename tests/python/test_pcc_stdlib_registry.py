@@ -53,7 +53,7 @@ def test_locator_supports_dotted_pcc_stdlib_packages():
 
     located = _locate_stdlib_module_source("urllib.parse")
     assert located is not None
-    assert located.endswith("pcc/stdlib/urllib/parse.py"), located
+    assert Path(located).as_posix().endswith("pcc/stdlib/urllib/parse.py"), located
 
 
 def test_locator_finds_py_stdlib_from_stage_binary_ancestor(tmp_path, monkeypatch):

@@ -4,6 +4,7 @@ N4659 [temp.deduct.type]: direct class-template non-type arguments participate
 in deduction; arbitrary dependent expressions are not reverse-evaluated.
 """
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -374,7 +375,8 @@ def test_template_pattern_abi_matches_gcc_without_running_code(tmp_path, const_p
     result = subprocess.run(['/usr/bin/g++','-std=c++17','-pedantic-errors','-S','-o',str(assembly),str(path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     symbol = mangle_instance(f, ('int', size(7)))
-    assert '\n' + symbol + ':\n' in assembly.read_text(encoding='utf-8'), symbol
+    # Mach-O puts an underscore before every symbol.
+    assert re.search('^_?' + symbol + ':', assembly.read_text(encoding='utf-8'), re.M), symbol
 
 
 def test_substitution_refuses_unknown_value_expression_without_callback():
@@ -413,4 +415,5 @@ def test_member_owner_can_compose_template_abi_with_gcc(tmp_path, const_member):
     assembly = tmp_path / 'member.s'
     result = subprocess.run(['/usr/bin/g++','-std=c++17','-pedantic-errors','-S','-o',str(assembly),str(path)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert '\n' + symbol + ':\n' in assembly.read_text(encoding='utf-8'), symbol
+    # Mach-O puts an underscore before every symbol.
+    assert re.search('^_?' + symbol + ':', assembly.read_text(encoding='utf-8'), re.M), symbol

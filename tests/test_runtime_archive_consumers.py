@@ -94,6 +94,16 @@ def _configure_pcc_runtime_cache(
 ) -> tuple[Path, Path]:
     # Pin the supported mode so these tests reach cache/provenance validation.
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
+    # A job that selects a prebuilt runtime must not bypass the cache here.
+    monkeypatch.delenv("PCC_THREADED_RUNTIME_ARCHIVE", raising=False)
+    real_subprocess = runtime_build_cache.subprocess
+    real_admission = runtime_build_cache.require_native_provisioning_allowed
+
+    def admit_only_a_fake_build() -> None:
+        if runtime_build_cache.subprocess is real_subprocess:
+            real_admission()
+
+    monkeypatch.setattr(runtime_build_cache, "require_native_provisioning_allowed", admit_only_a_fake_build)
     source_runtime = tmp_path / "source" / "pcc" / "runtime"
     source_runtime.mkdir(parents=True)
     (source_runtime / "Makefile").write_text("all:\n\t@true\n", encoding="utf-8")

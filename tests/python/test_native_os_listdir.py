@@ -115,7 +115,9 @@ for name in ("missing", "file", "file/below", "n" * 300):
     try:
         print(os.listdir(name))
     except OSError as error:
-        print(type(error).__name__, error.errno, error.filename == name, error)
+        message = str(error)
+        print(type(error).__name__, error.errno, error.filename == name,
+              "[WinError]" if sys.platform == "win32" else message)
 print(os.listdir("."), os.listdir())
 '''
 

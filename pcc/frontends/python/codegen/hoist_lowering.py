@@ -56,6 +56,7 @@ from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _datacl
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_READ,
     CELL_UNBOUND,
+    captured_cells,
     local_method_capture_key,
     box_outer_body,
     rewrite_comprehension_cells,
@@ -78,6 +79,7 @@ from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.pipeline_exports import class_base_root
 from pcc.frontends.python.codegen.module_unbound_reads import local_class_names_read_outside
 from pcc.frontends.python.pipeline_exports import function_bound_module_names
+from pcc.frontends.python.async_generators import ASYNC_GENERATOR_BODY
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.hoist_free_names import compute_free_names as analyze_free_names
 from pcc.frontends.python.codegen.hoist_predicates import body_has_yield, body_needs_nested_rewrite, hoist_stmt_kind
@@ -349,7 +351,16 @@ def _hoist_qualname(st, binds_global, qual_prefix, is_lambda=False):
     """
     if is_lambda:
         return qual_prefix + "<lambda>"
+    if st.name.startswith(ASYNC_GENERATOR_BODY):
+        return qual_prefix[:-len(".<locals>.")]
     return _source_name(st) if binds_global else qual_prefix + _source_name(st)
+
+
+def _hoist_inner_prefix(st, qual_prefix):
+    """The qualified-name prefix of what the body of ``st`` defines."""
+    if st.name.startswith(ASYNC_GENERATOR_BODY):
+        return qual_prefix
+    return qual_prefix + _source_name(st) + ".<locals>."
 
 
 def _hoist_global_class_binding(st, hoist_name):
@@ -705,6 +716,8 @@ class _HoistLoweringPass:
         hoisted_class_capture_params.clear()
         hoisted_method_capture_params = self._hoisted_method_capture_params
         hoisted_method_capture_params.clear()
+        hoisted_capture_cells = self._hoisted_capture_cells
+        hoisted_capture_cells.clear()
         local_class_cells = self._local_class_cells
         local_class_cells.clear()
         local_class_name_cells = self._local_class_name_cells
@@ -1670,6 +1683,8 @@ class _HoistLoweringPass:
                             hoisted_method_capture_params[
                                 local_method_capture_key(hoist_name, method)
                             ] = (tuple(cap_names), tuple(cap_sources))
+                            hoisted_capture_cells[local_method_capture_key(hoist_name, method)] = (
+                                captured_cells(boxed_method, cap_names))
                         new_class_body.append(method)
                     hoisted_bases = rewrite_expr_tuple(st.bases, rename_map)
                     runtime_flags = _hoist_runtime_base_flags(
@@ -1874,7 +1889,7 @@ class _HoistLoweringPass:
                             inner_scope,
                             enclosing_class_name,
                             enclosing_method_kind,
-                            qual_prefix + _source_name(st) + ".<locals>.",
+                            _hoist_inner_prefix(st, qual_prefix),
                             st.body,
                         )
                         forwarded = []
@@ -1952,6 +1967,8 @@ class _HoistLoweringPass:
                         # rewrite has already swapped the ident.
                         hoist_wrap_caps[final_name] = cap_entry
                     hoisted_capture_params[final_name] = tuple(free_names)
+                    if free_names:
+                        hoisted_capture_cells[("", final_name, 0, 0)] = captured_cells(st, free_names)
                     declared_global = name_in(scope_declared_names(call_scope_body, True, False), st.name)
                     hoisted_qualnames[final_name] = _hoist_qualname(
                         st, declared_global, qual_prefix, synthesized_lambda_func)

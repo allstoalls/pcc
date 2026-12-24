@@ -1,4 +1,4 @@
-"""Programs about binding, classes, generators, coroutines and buffers print what CPython prints."""
+"""Programs about binding, classes, generators, coroutines, buffers and compile() print what CPython prints."""
 
 import os
 import subprocess
@@ -22,11 +22,13 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "async_iteration",
     "attribute_store_hooks",
     "bytearray_members",
+    "bound_method_members",
     "class_receivers",
     "class_relations",
     "closure_context_managers",
     "collections_abc_checks",
     "collections_abc_mixins",
+    "compile_modes",
     "coroutine_conditions_and_close",
     "coroutine_and_proxy_types",
     "dataclass_fields_attribute",
@@ -36,6 +38,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "dict_subclass_attributes",
     "dict_subclass_order",
     "dir_of_objects",
+    "evaluated_generators",
     "exception_subclass_members",
     "frozendict_classes",
     "frozendict_objects",
@@ -45,16 +48,20 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "generator_unbound_locals",
     "global_definitions",
     "instance_callback_results",
+    "isinstance_builtin_classes",
     "isinstance_operands",
     "lambda_globals_and_yields",
     "lambda_none_results",
+    "library_star_imports",
     "local_class_scopes",
+    "local_class_values",
     "loop_else_in_generators",
     "match_abstract_collections",
     "match_patterns",
     "memoryview_objects",
     "metaclass_instance_checks",
     "nested_starred_unpacking",
+    "none_special_members",
     "nested_unpacking",
     "percent_format_mappings",
     "replaced_class_bindings",

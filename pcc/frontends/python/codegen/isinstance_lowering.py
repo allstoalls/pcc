@@ -7,7 +7,7 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Attr, BinOp, BoolLit, BoolType, ByteArrayType, BytesLit, BytesType, Call, ClassType, ComplexLit, ComplexType, DictType, DynType, Expr, FloatLit, FloatType, IntLit, IntType, ListType, Name, NoneLit, NoneType, SetType, StrLit, StrType, Subscript, TupleExpr, TupleType
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, BUILTIN_CLASS_KINDS, builtin_call_is_rebound
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
@@ -900,13 +900,10 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
             # "b")`` the host compiler unrolls.
             obj_val = current_operand()
             return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
-        if isinstance(class_arg, Name) and class_arg.ident in BUILTIN_CLASS_KINDS:
-            # map, filter, zip, enumerate, reversed and range are runtime
-            # classes with no type tag: test against the class value.
-            obj_val = current_operand()
-            return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
-        current_operand()
-        return ir.Constant(_I1, 0)
+        # Any other name is a value that the tables above do not know: a
+        # builtin class without an entry (map, property, super) among them.
+        obj_val = current_operand()
+        return emit_dynamic_classinfo_isinstance(obj_val, class_arg)
     obj_val = current_operand()
     return host.class_lowering.emit_isinstance(obj_val, cls_ident)
 

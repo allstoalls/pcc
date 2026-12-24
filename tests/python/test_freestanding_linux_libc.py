@@ -35,9 +35,12 @@ def _object(source: Path, directory: Path, target: str) -> tuple[str, bytes]:
 _LEAF_BOUNDARIES = '''
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_ptr
-from pcc.unsafe import define_global_i32, global_addr, load_i32, store_i32, syscall6
+from pcc.unsafe import define_global_i32, global_addr, load_i32, null, store_i32, syscall6
 __pcc_freestanding__ = True
 define_global_i32("leaf_errno", 0)
+@c_abi_typed_export("pcc_errno_linux_c_locale_message", "ptr", ("i32",))
+def errno_text(value: i64) -> c_ptr:
+    return null()
 @c_abi_typed_export("pcc_errno_location", "ptr", ())
 def errno_location() -> c_ptr:
     return global_addr("leaf_errno")
@@ -124,8 +127,12 @@ def start(initial_stack) -> None:
     errno_set(123)
     store_i64(output, 0, poll(entry, 1, 1))
     syscall6(1, load_i32(pair, 1), output, 1, 0, 0, 0)
-    store_i64(output, 8, poll(entry, 1, -1) * 65536 + load_i32(entry, 4) // 65536)
-    store_i64(output, 16, poll(null(), 1, 0) * 1000 - errno_get())
+    ready: i64 = poll(entry, 1, -1)
+    events: i64 = load_i32(entry, 4)
+    store_i64(output, 8, ready * 65536 + events // 65536)
+    refused: i64 = poll(null(), 1, 0)
+    number: i64 = errno_get()
+    store_i64(output, 16, refused * 1000 - number)
     syscall6(1, 1, output, 24, 0, 0, 0)
     syscall6(60, 0, 0, 0, 0, 0, 0)
 '''

@@ -84,7 +84,8 @@ def test_tempfile_and_shutil_file_ops(tmp_path):
     try:
         ntf.write("x")
         ntf.flush()
-        assert Path(ntf.name).read_text(encoding="utf-8") == "x"
+        # Windows does not open the file a second time.
+        assert Path(ntf.name).stat().st_size == 1
     finally:
         ntf.close()
 
@@ -92,13 +93,6 @@ def test_tempfile_and_shutil_file_ops(tmp_path):
 def test_shlex_existing_surface_still_works():
     assert shlex.split("a 'b c'") == ["a", "b c"]
     assert shlex.join(["a", "b c"]) == "a 'b c'"
-
-
-def test_subprocess_runtime_wrapper_symbols_are_wired():
-    src = Path("pcc/stdlib/subprocess.py").read_text(encoding="utf-8")
-    assert "py_subprocess_check_output" in src
-    assert "py_subprocess_run" in src
-    assert "CompletedProcess" in src
 
 
 def test_subprocess_called_process_error_export_matches_object_int_scaffold_abi():

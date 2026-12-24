@@ -14,6 +14,7 @@ CAP = 1024 ** 3
 ADMISSION_STATE = "PCC_WORKER_POOL_ADMISSION_STATE"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("failed_first", [False, True])
 def test_sibling_compiler_pools_share_one_guard_admission(tmp_path, failed_first):
     # Two genuine compiler pool driver processes, not threads or a simulated
@@ -135,6 +136,7 @@ def _bind_guard(monkeypatch, path, *, deadline):
                        "pcc.worker-tree-recovery.v1\t0.5,1.0\t1.5\t" + str(deadline))
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_shared_lease_keeps_guard_identity_and_original_deadline(tmp_path, monkeypatch):
     import time
 

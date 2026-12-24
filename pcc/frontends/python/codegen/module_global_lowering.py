@@ -325,8 +325,6 @@ class ModuleGlobalLoweringMixin:
                         "time",
                         "string",
                         "platform",
-                        "subprocess",
-                        "tempfile",
                         "fileinput",
                         "shlex",
                         "math",

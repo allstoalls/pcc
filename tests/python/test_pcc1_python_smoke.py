@@ -159,6 +159,8 @@ def _compile_and_run(
     return run_proc.stdout
 
 
+# The deferred link helper writes Mach-O.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_pcc1_mixed_oversized_asm_and_safe_pco_handoff(tmp_path: Path):
     package = tmp_path / "mixed_handoff"
     package.mkdir()
@@ -615,8 +617,8 @@ def test_pcc1_accepts_host_pass_cli_for_python_inputs(tmp_path):
         "self",
         "--ir-scaffold=on",
         "--pass",
-        "called-value-prop",
-        "--disable-pass=called-value-prop",
+        "dce",
+        "--disable-pass=dce",
         str(src),
         "-o",
         str(exe),

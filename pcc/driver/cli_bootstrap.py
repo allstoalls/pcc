@@ -39,10 +39,67 @@ def _bootstrap_subprocess_timeout_seconds() -> int:
     return _DEFAULT_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS
 
 
+def _copy_file(source: str, dest: str) -> None:
+    with open(source, "rb") as reader:
+        with open(dest, "wb") as writer:
+            while True:
+                chunk = reader.read(1048576)
+                if not chunk:
+                    return
+                writer.write(chunk)
+
+
+def _copy_tree(source: str, dest: str) -> None:
+    os.makedirs(dest, exist_ok=True)
+    for name in os.listdir(source):
+        path = os.path.join(source, name)
+        if os.path.isdir(path):
+            _copy_tree(path, os.path.join(dest, name))
+        else:
+            _copy_file(path, os.path.join(dest, name))
+
+
+def _windows_file_command(args) -> bool:
+    """Do what the installer's mkdir, rm, cp, mv and chmod commands ask for.
+
+    Windows has none of these programs. False: ``args`` is another command.
+    """
+    name = args[0]
+    if name == "mkdir":  # mkdir -p DIRECTORY
+        os.makedirs(args[2], exist_ok=True)
+    elif name == "rm":  # rm -f FILE, rm -rf PATH
+        path = args[2]
+        if args[1] == "-rf" and os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            os.unlink(path)
+    elif name == "cp" and args[1] == "-R":  # cp -R SOURCE DIRECTORY
+        source = args[2]
+        dest = args[3]
+        if source.endswith("/."):
+            _copy_tree(source[:-2], dest)
+        elif os.path.isdir(source):
+            _copy_tree(source, os.path.join(dest, os.path.basename(source)))
+        else:
+            _copy_file(source, os.path.join(dest, os.path.basename(source)))
+    elif name == "cp":  # cp FILE DESTINATION
+        dest = args[2]
+        if os.path.isdir(dest):
+            dest = os.path.join(dest, os.path.basename(args[1]))
+        _copy_file(args[1], dest)
+    elif name == "mv":  # mv FILE DESTINATION
+        os.replace(args[1], args[2])
+    elif name != "chmod":  # The name of a file makes it a program.
+        return False
+    return True
+
+
 def _bootstrap_subprocess_run(args, *, check=False):
     """Run one bootstrap child with a host- and pcc1-enforced deadline."""
     if not check:
         raise ValueError("bootstrap subprocess calls must use check=True")
+    if sys.platform == "win32" and _windows_file_command(args):
+        return None
     subprocess.run(
         args,
         check=True,
@@ -520,19 +577,23 @@ def _json_str(text: str) -> str:
     return '"' + _json_escape(text) + '"'
 
 
-def _make_bootstrap_run_tempdir(prefix: str) -> str:
+def _bootstrap_temp_path(name: str) -> str:
     base = os.environ.get("TMPDIR")
     if not base and sys.platform.startswith("win"):
         base = os.environ.get("TEMP") or os.environ.get("TMP") or "."
     if not base:
         base = "/tmp"
+    return os.path.join(base, name)
+
+
+def _make_bootstrap_run_tempdir(prefix: str) -> str:
     pid = os.getpid()
     # Exclusive creation preserves concurrent/nested requests and never removes
     # a pre-existing path (including a symlink) just to acquire scratch space.
     # os.makedirs lowers to the owned platform filesystem implementation.
     attempt = 0
     while attempt < 100:
-        path = os.path.join(base, prefix + str(pid) + "-" + str(attempt))
+        path = _bootstrap_temp_path(prefix + str(pid) + "-" + str(attempt))
         try:
             os.makedirs(path, mode=0o700)
             return path
@@ -4034,7 +4095,7 @@ def _native_meson_build_dir(root: str) -> str:
 def _native_ninja_custom_targets(root: str, search_paths):
     build_dir = _native_meson_build_dir(root)
     ninja = _native_find_tool_path(["ninja"], search_paths) or "ninja"
-    output_path = "/tmp/pcc_ninja_targets_" + str(os.getpid())
+    output_path = _bootstrap_temp_path("pcc_ninja_targets_" + str(os.getpid()))
     command = (
         _native_shell_quote(ninja)
         + " -C "
@@ -4099,7 +4160,7 @@ def _native_meson_command_rows(root: str):
         value = text[first + 1 : second]
         language = _native_source_language(value)
         if language != "unknown":
-            if value.startswith("/"):
+            if os.path.isabs(value):
                 source = value
             else:
                 source = root + "/" + value
@@ -4668,7 +4729,7 @@ def _native_probe_tool(path: str, name: str):
     arg = "--version"
     if name == "cython" or name == "cython3":
         arg = "-V"
-    output_path = "/tmp/pcc_tool_probe_" + str(os.getpid()) + "_" + name
+    output_path = _bootstrap_temp_path("pcc_tool_probe_" + str(os.getpid()) + "_" + name)
     command = (
         "'"
         + path.replace("'", "'\"'\"'")
@@ -5202,72 +5263,34 @@ def _native_libpython_edge(text: str) -> str:
     return ""
 
 
-def _native_libpython_grep_pattern() -> str:
-    # Digit-aware prefilter so ``grep -m 1`` surfaces a real edge line rather
-    # than pcc's own "[pcc-native/no-libpython]" diagnostic;
-    # _native_libpython_match_span stays the authoritative check on the line.
-    return (
-        "libpython[0-9]|-lpython|Python[.]framework([/[:space:]:=,-]|$)"
-        "|python[0-9][0-9.]*[.]dll"
-    )
-
-
-def _native_command_output_line(command: str, label: str) -> str:
-    output_path = "/tmp/pcc_" + label + "_" + str(os.getpid())
-    redirected = command + " > " + _native_shell_quote(output_path) + " 2>/dev/null"
-    try:
-        _bootstrap_subprocess_run(["/bin/sh", "-c", redirected], check=True)
-    except Exception:
-        pass
-    try:
-        with open(output_path, "r") as fh:
-            text = fh.read()
-    except Exception:
-        text = ""
-    try:
-        _bootstrap_subprocess_run(["rm", "-f", output_path], check=True)
-    except Exception:
-        pass
-    pos = _native_find_from(text, "\n", 0)
-    if pos >= 0:
-        text = text[:pos]
-    return text.strip()
+def _native_printable_byte(value: int) -> bool:
+    return value == 9 or (value >= 32 and value < 127)
 
 
 def _native_runtime_artifact_libpython_edge(path: str) -> str:
-    # pcc1 string indexing is intentionally minimal and slow for very large
-    # binary blobs. Probe native artifacts through platform tools and scan only
-    # their small textual output instead of reading full .so/.dylib contents.
-    quoted = _native_shell_quote(path)
-    pattern = _native_shell_quote(_native_libpython_grep_pattern())
-    commands = [
-        "if command -v otool >/dev/null 2>&1; then otool -L "
-        + quoted
-        + " | grep -i -m 1 -E "
-        + pattern
-        + "; fi",
-        "if command -v readelf >/dev/null 2>&1; then readelf -d "
-        + quoted
-        + " | grep -i -m 1 -E "
-        + pattern
-        + "; fi",
-        "if command -v objdump >/dev/null 2>&1; then objdump -p "
-        + quoted
-        + " | grep -i -m 1 -E "
-        + pattern
-        + "; fi",
-        "if command -v strings >/dev/null 2>&1; then strings -a "
-        + quoted
-        + " | grep -i -m 1 -E "
-        + pattern
-        + "; fi",
-    ]
-    i = 0
-    while i < len(commands):
-        text = _native_command_output_line(commands[i], "linkage_scan")
-        if text != "" and _native_text_has_libpython(text):
-            return _native_libpython_edge(text)
-        i += 1
+    """The first libpython edge in the text runs of a native artifact.
+
+    A linked library's name, like any other string, stands in the file as
+    printable bytes, which is what ``strings`` shows of it.
+    """
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except Exception:
+        return ""
+    lower = data.lower()
+    at = lower.find(b"python")
+    while at >= 0:
+        start = at
+        while start > 0 and _native_printable_byte(data[start - 1]):
+            start -= 1
+        end = at + 6
+        while end < len(data) and _native_printable_byte(data[end]):
+            end += 1
+        edge = _native_libpython_edge(data[start:end].decode("ascii"))
+        if edge != "":
+            return edge
+        at = lower.find(b"python", end)
     return ""
 
 
@@ -5283,26 +5306,32 @@ def _native_is_archive_artifact_path(path: str) -> bool:
     )
 
 
+def _native_extract_archive(source: str, destination: str) -> None:
+    """Unpack a wheel, ZIP or tar archive into an existing directory."""
+    lower = source.lower()
+    if sys.platform.startswith("win"):
+        # Windows has no unzip, but its own tar reads ZIP archives as well. A
+        # tar found on PATH may take the drive letter for a host name.
+        system = os.environ.get("SystemRoot") or "C:\\Windows"
+        tar = os.path.join(system, "System32", "tar.exe")
+        command = [tar, "-xf", source, "-C", destination]
+    elif lower.endswith(".whl") or lower.endswith(".zip"):
+        command = ["env", "LC_ALL=C", "LANG=C", "unzip", "-q", source, "-d", destination]
+    else:
+        command = ["env", "LC_ALL=C", "LANG=C", "tar", "-xf", source, "-C", destination]
+    _bootstrap_subprocess_run(command, check=True)
+
+
 def _native_archive_mentions_libpython(path: str) -> str:
-    lower = path.lower()
     if not _native_is_archive_artifact_path(path):
         return ""
-    extract_root = (
-        "/tmp/pcc-linkage-scan-" + _native_basename(path) + "." + str(os.getpid())
+    extract_root = _bootstrap_temp_path(
+        "pcc-linkage-scan-" + _native_basename(path) + "." + str(os.getpid())
     )
     try:
         _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
         _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-        if lower.endswith(".whl") or lower.endswith(".zip"):
-            _bootstrap_subprocess_run(
-                ["env", "LC_ALL=C", "LANG=C", "unzip", "-q", path, "-d", extract_root],
-                check=True,
-            )
-        else:
-            _bootstrap_subprocess_run(
-                ["env", "LC_ALL=C", "LANG=C", "tar", "-xf", path, "-C", extract_root],
-                check=True,
-            )
+        _native_extract_archive(path, extract_root)
         edges = _native_linkage_edges_for_root(extract_root)
         _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
         if len(edges) > 0:
@@ -5356,25 +5385,15 @@ def _native_name_uses_cpython_extension_abi(path: str) -> bool:
 
 
 def _native_archive_uses_cpython_extension_abi(path: str) -> bool:
-    lower = path.lower()
     if not _native_is_archive_artifact_path(path):
         return False
-    extract_root = (
-        "/tmp/pcc-linkage-abi-scan-" + _native_basename(path) + "." + str(os.getpid())
+    extract_root = _bootstrap_temp_path(
+        "pcc-linkage-abi-scan-" + _native_basename(path) + "." + str(os.getpid())
     )
     try:
         _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
         _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-        if lower.endswith(".whl") or lower.endswith(".zip"):
-            _bootstrap_subprocess_run(
-                ["env", "LC_ALL=C", "LANG=C", "unzip", "-q", path, "-d", extract_root],
-                check=True,
-            )
-        else:
-            _bootstrap_subprocess_run(
-                ["env", "LC_ALL=C", "LANG=C", "tar", "-xf", path, "-C", extract_root],
-                check=True,
-            )
+        _native_extract_archive(path, extract_root)
         artifacts = _native_collect_artifacts(extract_root)
         i = 0
         while i < len(artifacts):
@@ -5685,19 +5704,13 @@ def _native_strip_repo_suffix(name: str) -> str:
 
 
 def _native_abs_path(path: str) -> str:
-    if path.startswith("/"):
+    if os.path.isabs(path):
         return path
     return os.getcwd() + "/" + path
 
 
 def _native_basename(path: str) -> str:
-    last = -1
-    i = 0
-    while i < len(path):
-        if path[i] == "/":
-            last = i
-        i += 1
-    return path[last + 1 :]
+    return os.path.basename(path)
 
 
 def _native_str_equal(left: str, right: str) -> bool:
@@ -6627,7 +6640,7 @@ def _native_find_manifest_artifact(root: str, expected: str, abi: str):
         if path is None or idx < 0:
             break
         pos = idx + len(marker)
-        if not path.startswith("/"):
+        if not os.path.isabs(path):
             path = root + "/" + path
         if os.path.isfile(path):
             project = _native_artifact_project_name(path)
@@ -7583,25 +7596,7 @@ def _native_artifact_requires_dist(source, scratch_root: str, diagnostics=None):
     try:
         _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
         _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-        if is_zip:
-            _bootstrap_subprocess_run(
-                [
-                    "env",
-                    "LC_ALL=C",
-                    "LANG=C",
-                    "unzip",
-                    "-q",
-                    source,
-                    "-d",
-                    extract_root,
-                ],
-                check=True,
-            )
-        else:
-            _bootstrap_subprocess_run(
-                ["env", "LC_ALL=C", "LANG=C", "tar", "-xf", source, "-C", extract_root],
-                check=True,
-            )
+        _native_extract_archive(source, extract_root)
         deps = _native_requires_from_tree(extract_root, diagnostics)
         _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
         return deps
@@ -7757,7 +7752,7 @@ def _native_prepare_build_tools(root: str) -> str:
     requirement = _native_cython_build_requirement(root)
     if requirement == "":
         return ""
-    tool_dir = "/tmp/pcc_build_tools_" + str(os.getpid())
+    tool_dir = _bootstrap_temp_path("pcc_build_tools_" + str(os.getpid()))
     try:
         _bootstrap_subprocess_run(["rm", "-rf", tool_dir], check=True)
         _bootstrap_subprocess_run(["mkdir", "-p", tool_dir], check=True)
@@ -7828,7 +7823,7 @@ def _native_build_report_action_json(
 
 
 def _native_redirected_shell_command(command: str, label: str) -> list:
-    log_path = "/tmp/pcc_build_" + str(os.getpid()) + "_" + label + ".log"
+    log_path = _bootstrap_temp_path("pcc_build_" + str(os.getpid()) + "_" + label + ".log")
     redirected = command + " > " + _native_shell_quote(log_path) + " 2>&1"
     return [redirected, log_path]
 
@@ -8060,34 +8055,7 @@ def _native_install_importable_payload(source, target: str, name: str) -> str:
             )
             _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
             _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-            if is_zip:
-                _bootstrap_subprocess_run(
-                    [
-                        "env",
-                        "LC_ALL=C",
-                        "LANG=C",
-                        "unzip",
-                        "-q",
-                        source,
-                        "-d",
-                        extract_root,
-                    ],
-                    check=True,
-                )
-            else:
-                _bootstrap_subprocess_run(
-                    [
-                        "env",
-                        "LC_ALL=C",
-                        "LANG=C",
-                        "tar",
-                        "-xf",
-                        source,
-                        "-C",
-                        extract_root,
-                    ],
-                    check=True,
-                )
+            _native_extract_archive(source, extract_root)
             install_root = _native_install_importable_payload(
                 extract_root, target, name
             )
@@ -8290,12 +8258,7 @@ def _native_prepare_install_source_tree(source, cache_root: str, name: str):
     try:
         _bootstrap_subprocess_run(["rm", "-rf", staging], check=True)
         _bootstrap_subprocess_run(["mkdir", "-p", staging], check=True)
-        if source.lower().endswith(".zip"):
-            _bootstrap_subprocess_run(
-                ["unzip", "-q", source, "-d", staging], check=True
-            )
-        else:
-            _bootstrap_subprocess_run(["tar", "-xf", source, "-C", staging], check=True)
+        _native_extract_archive(source, staging)
     except Exception:
         return [source, None]
     return [_native_select_extracted_source_root(staging), staging]
@@ -10287,6 +10250,10 @@ def _observed_compile_python(
             profile=metadata,
         )
         return None
+    # The report is then all of standard error: workers leave their own out.
+    report_only = options.diagnostic_format != "text"
+    if report_only:
+        os.environ["PCC_DIAGNOSTIC_FORMAT"] = options.diagnostic_format
     try:
         _compile_python(
             compile_input,
@@ -10376,6 +10343,8 @@ def _observed_compile_python(
             sys.stderr.write("error: PCC-PY-COMPILE-001: compile failed\n")
         return "error"
     finally:
+        if report_only:
+            os.environ.pop("PCC_DIAGNOSTIC_FORMAT", None)
         if options.profile_json:
             _write_profile_json(options.profile_json, options, metadata or {})
 

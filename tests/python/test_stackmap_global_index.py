@@ -19,6 +19,8 @@ from tests.python.test_precise_stackmap_abi import (
 from tests.scalar_arena_projection_ci_reference import disable_scalar_projections
 from tests.stackmap_global_index_reference import without_shared_globals_index
 
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 def _native_planner_definition():
     source = Path(planner.__file__).read_text()

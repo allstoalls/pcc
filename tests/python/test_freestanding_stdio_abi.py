@@ -1,3 +1,4 @@
+import ctypes
 from pathlib import Path
 import subprocess
 import sys
@@ -97,9 +98,19 @@ int main(int count, char **arguments) {
 }
 """, encoding="utf-8")
     program = tmp_path / "long"
-    unresolved = ("-Wl,-undefined,dynamic_lookup" if sys.platform == "darwin"
-                  else "-Wl,--unresolved-symbols=ignore-all")
-    build = run_assembler(["clang", str(harness), str(unit), unresolved, "-o", str(program)],
+    unit_object = tmp_path / "stdio.o"
+    unit_build = run_assembler(["clang", "-c", str(unit), "-o", str(unit_object)],
+                               capture_output=True, text=True, timeout=30)
+    assert unit_build.returncode == 0, unit_build.stdout + unit_build.stderr
+    symbols = subprocess.run(["nm", "-u", str(unit_object)], capture_output=True, text=True, timeout=10)
+    assert symbols.returncode == 0, symbols.stderr
+    # Formatting into memory calls none of the runtime functions below the module.
+    host = ctypes.CDLL(None)
+    names = [line.split()[-1].removeprefix("_" if sys.platform == "darwin" else "") for line in symbols.stdout.splitlines()]
+    stubs = tmp_path / "stubs.c"
+    stubs.write_text("#include <stdlib.h>\n" + "".join(
+        f"void {name}(void) {{ abort(); }}\n" for name in names if not hasattr(host, name)), encoding="utf-8")
+    build = run_assembler(["clang", str(harness), str(stubs), str(unit_object), "-o", str(program)],
                           capture_output=True, text=True, timeout=30)
     assert build.returncode == 0, build.stdout + build.stderr
     expected = ("-2 4294967294 23456789" if windows else "8589934590 8589934590 123456789")

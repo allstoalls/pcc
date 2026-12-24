@@ -50,6 +50,10 @@ SINGLE_PROGRAMS = (
      "constexpr State(bool x,bool y):b(y),a(x){}};"
      "int read(bool x){State s(x,true);return !s.a&&s.b&&s.c&&!s.d?42:1;}"
      "int cpp_test_entry(){return read(false);}"),
+    ("constexpr-member-operations", "struct S{constexpr S(int n):value(n+1){}int value;};"
+     "int cpp_test_entry(){S s(41);return s.value;}"),
+    ("constexpr-control-flow", "struct S{constexpr S(int n):value(n){if(n)++value;}int value;};"
+     "int cpp_test_entry(){S s(41),z(0);return s.value+z.value;}"),
     ("explicit-default-initialization", "struct S{explicit S():value(42){}int value;};"
      "int cpp_test_entry(){S s;return s.value;}"),
     ("explicit-default-direct-list", "struct S{explicit S():value(42){}int value;};"
@@ -125,9 +129,12 @@ INVALID = (
 )
 
 DEFERRED = (
-    ("constexpr-member-operations", "struct S{constexpr S(int n):value(n+1){}int value;};",
-     "cpp.unsupported.classes"),
-    ("constexpr-control-flow", "struct S{constexpr S(int n):value(n){if(n)++value;}int value;};",
+    ("constexpr-member-operations-in-a-constant", "struct S{constexpr S(int n):value(n+1){}int value;};constexpr S s(1);",
+     "cpp.unsupported.inline-variables"),
+    ("constexpr-control-flow-in-a-constant",
+     "struct S{constexpr S(int n):value(n){if(n)++value;}int value;};constexpr S s(1);",
+     "cpp.unsupported.inline-variables"),
+    ("constexpr-uninitialized-member", "struct S{constexpr S(int){}int value;};",
      "cpp.unsupported.classes"),
     ("constexpr-ctor-without-definition", "struct S{constexpr S(int);int n;};",
      "cpp.unsupported.classes"),

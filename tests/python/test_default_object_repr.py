@@ -36,6 +36,10 @@ class Named:
 def f():
     pass
 
+def address(value):
+    # The C library writes it: 0x7f.. or 0x000001F2...
+    return int(repr(value).removesuffix(">").rpartition(" ")[2], 16)
+
 w = Writer()
 s = str(w)
 print(s.startswith("<__main__.Writer object at 0x"), s.endswith(">"), repr(w) == s)
@@ -44,14 +48,14 @@ print(Writer.__module__, Writer.__qualname__, Writer.__name__)
 print(Named(), [Named()])
 print(libm.C, libm.C.__module__)
 c = libm.C()
-print(repr(c).startswith("<libm.C object at 0x"), hex(id(c)) in repr(c))
+print(repr(c).startswith("<libm.C object at 0x"), address(c) == id(c))
 print(repr(f).startswith("<function f at 0x"))
 print(str(int), str(type(None)), repr(ValueError), str(type(3.5)))
 before = id(w)
 junk = [[i] for i in range(20000)]
 del junk
 gc.collect()
-print(id(w) == before, hex(id(w)) in repr(w))
+print(id(w) == before, address(w) == id(w))
 """
 
 

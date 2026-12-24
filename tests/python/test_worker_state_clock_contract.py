@@ -48,6 +48,9 @@ def _build_clock_probe(directory, *, mock_darwin):
     with pytest.MonkeyPatch.context() as patch:
         if mock_darwin:
             # Change only clock ABI selection, not the executable's host ABI.
+            # A native pcc1 (tests/pcc1_route.py) would not see the change.
+            patch.setenv("PCC_TEST_COMPILER_HOST_UNIT", "1")
+            patch.delenv("PCC_TEST_COMPILER", raising=False)
             patch.setattr(UnsafeIntrinsicMixin, "_target_sys_platform_text",
                           lambda self: "darwin")
         pipeline.compile_python(
@@ -162,6 +165,7 @@ def test_darwin_clock_abi_matches_host_state_after_system_suspend(
     assert policy.read_tree_state(str(state), 1000, 11, [12]) is None
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_windows_clock_lowering_preserves_logical_kinds(tmp_path, monkeypatch):
     from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
 
@@ -251,6 +255,8 @@ def test_sampler_retry_delay_does_not_relax_admission_freshness(
     budget = 512 * 1024 * 1024
     _write_state(state, 99.99, budget=budget, owner=owner_pid)
     monkeypatch.setenv(policy.TREE_STATE_ENV, str(state))
+    # A guard around this pytest may offer its own workers a longer recovery.
+    monkeypatch.delenv(policy.TREE_RECOVERY_ENV, raising=False)
     # Make both the reported failure and ordinary-PID control deterministic;
     # do not alter the real pytest PID or the process-wide os module.
     monkeypatch.setattr(pool, "os", SimpleNamespace(

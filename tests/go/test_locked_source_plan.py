@@ -145,6 +145,7 @@ def test_locked_runtime_text_is_not_an_alternate_implementation(tmp_path):
         compile_go_packages({'main':[('main.go','package main;import "runtime";func main(){_=runtime.Pretend()}')]},
                             standard_library=plan)
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_genuine_selected_go_sources_must_agree_with_the_pinned_imports(tmp_path):
     m=tiny(tmp_path);go='src/'+ROOT+'/data.go';v=b'package input;import _ "unknown";func Original()int{return 42}'
     write(tmp_path,go,v);m['files'][go]=[len(v),sha(v)]

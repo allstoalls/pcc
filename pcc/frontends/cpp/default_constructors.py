@@ -84,7 +84,8 @@ def _check_constexpr(definition, symbol):
 
     The implicit constructor is constexpr if it initializes every member and
     base. One that does not is an error, but in a class template specialization
-    it is an ordinary constructor.
+    it is an ordinary constructor. The values of the members are not modeled:
+    an object that needs them in a constant expression reports the gap.
     """
     from pcc.frontends.cpp.inheritance import base_chain
     classes = [definition, *(base.definition for base in base_chain(definition.dtype))]
@@ -95,9 +96,6 @@ def _check_constexpr(definition, symbol):
             raise CppDiagnostic('cpp.invalid-defaulted-constructor',
                                 'a constexpr constructor must initialize every member', symbol.coord)
         symbol.constexpr = False
-        return
-    raise CppDiagnostic('cpp.unsupported.classes',
-                        'a defaulted constexpr constructor is implemented for classes without members', symbol.coord)
 
 
 def request_definition(parser, symbol):

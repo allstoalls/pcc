@@ -20,7 +20,7 @@ import sys
 
 import pytest
 
-from tests.go.reference_build_cache import reference_build_slot
+from tests.go.reference_build_cache import REFERENCE_BUILD_SECONDS, reference_build_slot
 
 DARWIN_TARGET = 'arm64-apple-darwin'
 UNAVAILABLE = (None if sys.platform == 'darwin' and platform.machine() == 'arm64'
@@ -95,7 +95,7 @@ def run_reference_go_function(units, function, tmp_path):
     names = [name for name, _ in units] + ['observer_main.go']
     with reference_build_slot(os.environ.get('PCC_GO_REFERENCE_CACHE')):
         subprocess.run([REFERENCE, 'build', '-o', str(directory / 'reference'), *names],
-                       cwd=directory, env=env, check=True, capture_output=True, timeout=120)
+                       cwd=directory, env=env, check=True, capture_output=True, timeout=REFERENCE_BUILD_SECONDS)
     run = subprocess.run([str(directory / 'reference')], capture_output=True, timeout=10, check=True)
     assert len(run.stdout) == 8, run
     return int.from_bytes(run.stdout, 'little')
@@ -111,5 +111,5 @@ def reference_rejection(units, tmp_path):
                GO111MODULE='off', CGO_ENABLED='0', GOCACHE=os.environ.get('PCC_GO_REFERENCE_CACHE') or str(tmp_path / 'cache'))
     with reference_build_slot(os.environ.get('PCC_GO_REFERENCE_CACHE')):
         run = subprocess.run([REFERENCE, 'build', '-o', str(directory / 'reference'), *[name for name, _ in units]],
-                             cwd=directory, env=env, capture_output=True, timeout=120)
+                             cwd=directory, env=env, capture_output=True, timeout=REFERENCE_BUILD_SECONDS)
     return run.returncode, run.stderr.decode('utf-8', 'replace')

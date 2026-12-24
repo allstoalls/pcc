@@ -9,6 +9,10 @@ import sysconfig
 ROOT = Path(__file__).resolve().parents[2]
 NO_SHARED_LINKER = (None if sys.platform == "darwin" and platform.machine() == "arm64"
                     else "requires owned Darwin arm64 shared libraries")
+# pipeline_self_backend_link.native_extension_exports_supported: elsewhere the
+# compiler refuses a program that imports a C extension.
+NO_EXTENSION_LOADER = (None if sys.platform == "darwin" and platform.machine() == "arm64"
+                       else "requires the owned Darwin arm64 extension loader")
 
 
 def run_probe(command, cwd, expected):

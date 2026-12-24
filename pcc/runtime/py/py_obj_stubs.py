@@ -97,6 +97,7 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
     untag_int,
+    target_sys_platform,
 )
 
 define_global_i64_array("pcc_guarded_loop_counters", 0, 0, 0, 0, 0, 0)
@@ -643,7 +644,7 @@ def py_float_pow(a, b):
     if _f64_is_inf(result) != 0:
         return _float_pow_overflow()
     if negate != 0:
-        result = 0.0 - result
+        result = result * -1.0  # a result of 0 becomes -0
     return py_float_from_f64(result)
 
 
@@ -5417,8 +5418,8 @@ def _default_object_repr(o, tag: int):
                 head = py_str_new(cstr("<method '"), 9)
             head = _cat_take(head, py_func_display_name(o))
             owner_class = py_member_owner(o)
-            if type_tag == -7 and ptr_eq(owner_class, global_load_ptr("py_object_root_cache")) != 0:
-                # wrapperdescr_repr leaves object out.
+            if ptr_eq(owner_class, global_load_ptr("py_object_root_cache")) != 0:
+                # descr_repr and wrapperdescr_repr leave object out.
                 owner_class = null()
             if ptr_is_null(owner_class) == 0:
                 head = _cat_take(head, py_str_new(cstr("' of '"), 6))
@@ -5563,7 +5564,8 @@ def _syntax_error_str(o):
         data = py_str_utf8(filename)
         count: int = py_str_byte_len(filename)
         start: int = count
-        while start > 0 and load_i8(data, start - 1) != 47:  # '/'
+        separator: int = 92 if load_i8(target_sys_platform(), 0) == 119 else 47
+        while start > 0 and load_i8(data, start - 1) != separator:
             start = start - 1
         text = _joined_text(text, py_str_new(cstr(" ("), 2))
         text = _joined_text(text, py_str_new(ptr_add(data, start), count - start))

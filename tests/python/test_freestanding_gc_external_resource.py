@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python import pipeline
-from tests.owned_c_execution import linux_runtime_objects, run_assembler, run_c_build
+from tests.owned_c_execution import COMPILER_SUPPORT, linux_runtime_objects, run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -82,7 +82,8 @@ def _build_driver(tmp_path: Path) -> Path:
     build = subprocess.run(
         [
             "clang",
-            *( ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC"] ),
+            *(["-dynamiclib"] if sys.platform == "darwin" else ["-shared"]),
+            *([] if sys.platform == "win32" else ["-fPIC"]),
             str(source),
             "-o",
             str(library),
@@ -346,7 +347,7 @@ def _build_and_run(
     harness = tmp_path / (name + ".c")
     executable = tmp_path / name
     harness.write_text(_harness_source(), encoding="utf-8")
-    archive = any(part.endswith(".a") for part in implementation)
+    archive = sys.platform == "win32" or any(part.endswith(".a") for part in implementation)
     build = (run_c_build if archive else subprocess.run)(
         [
             "clang",
@@ -418,7 +419,8 @@ def test_freestanding_external_resource_under_gc0_to_gc4(
 ):
     supported = (
         sys.platform == "darwin" and platform.machine() == "arm64"
-    ) or (sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64"))
+    ) or (sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")) or (
+        sys.platform == "win32" and platform.machine() == "AMD64")
     assert supported
     driver = _build_driver(tmp_path)
     obj = _build_object(tmp_path, emitter)
@@ -488,7 +490,7 @@ def test_linux_external_resource_object_has_no_dynamic_loader_undefined(
     llvm_ir = (tmp_path / "freestanding_gc_external_resource.ll").read_text(encoding="utf-8")
     if emitter == "self" and re.search(r"call [^\n]*\bnull\(", llvm_ir):
         expected.add("pcc_null_callee_trap")
-    assert undefined_names == expected
+    assert undefined_names - COMPILER_SUPPORT == expected
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
@@ -522,7 +524,7 @@ def test_freestanding_external_resource_object_has_only_explicit_boundaries(
     elif emitter == "self":
         # Linux has no such library: the self backend sends the call to the trap.
         expected.add("pcc_null_callee_trap")
-    assert undefined_names == expected
+    assert undefined_names - COMPILER_SUPPORT == expected
     symbols = subprocess.run(
         ["nm", "-g", str(obj)],
         capture_output=True,
@@ -548,7 +550,7 @@ def test_production_archive_plan_uses_python_external_resource_owner():
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

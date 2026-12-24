@@ -195,10 +195,8 @@ def test_windows_tar_time_model_utf16_conversion_owns_one_buffer(fail):
 def _check_windows_tar_time_handle_binding():
     """Source/dispatcher-fragment model, not compiler or native execution.
 
-    The current extern c_ptr fast path can prefer a module function over a
-    same-named local. Keep the shim outside that unresolved generic defect,
-    and retain an explicit old-name counterexample rather than modeling the
-    Python interpreter's different binding behavior as native evidence.
+    A function name passed as a c_ptr stands for the function's address, but
+    a local variable of the same name hides the function.
     """
     tree = ast.parse(WINDOWS.read_text())
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
@@ -268,7 +266,7 @@ def _check_windows_tar_time_handle_binding():
     class Boundary:
         def __init__(self, locals_):
             self.functions = {name: object() for name in functions}
-            self.locals = locals_
+            self.locals = self.env = locals_
             self.events = []
             self.builder = SimpleNamespace(bitcast=self.bitcast)
             self._EXTERN_CTYPE_IR = {"c_ptr": "fake-pointer-type"}
@@ -297,6 +295,8 @@ def _check_windows_tar_time_handle_binding():
             assert source_type is None and want == "fake-pointer-type" and ctype == "c_ptr"
             return value
 
+    from pcc.frontends.python.codegen.local_bound_lowering import function_named
+
     scenarios = 0
     for api in ("SetFileTime", "CloseHandle"):
         declaration = next(node.value for node in tree.body if isinstance(node, ast.Assign)
@@ -310,17 +310,11 @@ def _check_windows_tar_time_handle_binding():
             rest = tuple(BindingExpression(object()) for _ in argtypes[1:])
             namespace = {"self": owner, "args": (first,) + rest, "argtype_names": argtypes,
                          "ir_args": [], "object_roots": [], "object_arg_indices": [],
-                         "Name": BindingName, "_CSTR": "fake-pointer-type", "ir": SimpleNamespace(Value=object)}
+                         "function_named": function_named, "Name": BindingName, "_CSTR": "fake-pointer-type", "ir": SimpleNamespace(Value=object)}
             exec(code, namespace)
-            if local_name == "metadata_handle":
-                assert namespace["ir_args"][0] is created_handle
-                assert owner.events[0] == ("evaluate", first)
-                assert not any(event[0] == "function-pointer" for event in owner.events)
-            else:
-                assert namespace["ir_args"][0] is owner.functions["handle"]
-                assert namespace["ir_args"][0] is not created_handle
-                assert owner.events[0] == ("function-pointer", owner.functions["handle"])
-                assert ("evaluate", first) not in owner.events
+            assert namespace["ir_args"][0] is created_handle
+            assert owner.events[0] == ("evaluate", first)
+            assert not any(event[0] == "function-pointer" for event in owner.events)
             assert namespace["ir_args"][1:] == [item.value for item in rest]
             assert namespace["object_roots"] == [] and namespace["object_arg_indices"] == []
             scenarios += 1
@@ -328,7 +322,8 @@ def _check_windows_tar_time_handle_binding():
     owner = Boundary({})
     namespace = {"self": owner, "args": (BindingName("handle"),), "argtype_names": ("c_ptr",),
                  "ir_args": [], "object_roots": [], "object_arg_indices": [],
-                 "Name": BindingName, "_CSTR": "fake-pointer-type", "ir": SimpleNamespace(Value=object)}
+                 "function_named": function_named, "Name": BindingName, "_CSTR": "fake-pointer-type",
+                 "ir": SimpleNamespace(Value=object)}
     exec(code, namespace)
     assert namespace["ir_args"] == [owner.functions["handle"]]
     assert owner.events == [("function-pointer", owner.functions["handle"])]

@@ -19,7 +19,9 @@ from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
 from pcc.frontends.python.pipeline_freestanding import source_declares_runtime_port_module
-from pcc.frontends.python.provider_platform import provider_exists, without_other_platforms_imports
+from pcc.frontends.python.provider_platform import (
+    provider_exists, provider_file_name, without_other_platforms_imports,
+)
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
@@ -1419,7 +1421,7 @@ def _locate_native_stdlib_module_source(mod_name: str) -> Optional[str]:
     that the target platform does not have is not there."""
     if not provider_exists(mod_name):
         return None
-    rel = mod_name.replace(".", os.sep)
+    rel = provider_file_name(mod_name).replace(".", os.sep)
     for pcc_package_dir in _pcc_package_dir_candidates():
         for dirname in ("stdlib",):
             root = os.path.join(pcc_package_dir, dirname)
@@ -2605,8 +2607,13 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
+    "_pcc_eval": ("types",),  # only the reference interpreter needs it
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
+    "_typing": ("_pcc_eval", "annotationlib", "builtins"),  # ForwardRef.evaluate
+    "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
+    "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
+    "ast": ("inspect",),  # get_docstring
     "base64": ("getopt", "io", "sys"),  # its command line
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
@@ -2649,7 +2656,16 @@ _SYS_TOOL_NAMES = (
 # imported): these edges of the table above come back when it does. A name
 # with a dot must be read from the module or imported from it; another counts
 # wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
-_NAMED_PROVIDER_EDGES = (
+_NAMED_PROVIDER_EDGES = tuple([
+    (provider, name, target)
+    for provider, name in (
+        ("annotationlib", "evaluate"), ("annotationlib", "call_evaluate_function"),
+        ("annotationlib", "FORWARDREF"), ("annotationlib", "eval_str"), ("inspect", "eval_str"),
+        ("typing", "evaluate"), ("typing", "evaluate_forward_ref"), ("typing", "get_type_hints"),
+    )
+    for target in ("annotationlib", "_pcc_eval", "builtins")
+]) + (
+    ("ast", "get_docstring", "inspect"),
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
     # The attribute's value is made by the module; the word itself holds "dataclass".
@@ -2689,11 +2705,17 @@ _NAMED_PROVIDER_EDGES = (
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 
+# Modules that a provider imports by a name it computes.
+_COMPUTED_PROVIDER_EDGES = {
+    "dbm": ("dbm.dumb", "dbm.ndbm"),
+}
+
+
 def _linked_provider_edges(module_name, names):
     skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
-    if skipped is None:
-        return names
-    return [name for name in names if name.split(".", 1)[0] not in skipped]
+    if skipped is not None:
+        names = [name for name in names if name.split(".", 1)[0] not in skipped]
+    return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
 
 def _named_provider_edges(module_name, source):

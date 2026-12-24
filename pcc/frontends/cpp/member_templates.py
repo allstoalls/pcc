@@ -161,7 +161,15 @@ def bind_member_templates(parser, definition):
                 continue
             keep_tokens(definition, symbol, tokens)
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', symbol.coord),))
-            bind_member_template_body(parser, symbol, result, scope, parameters)
+            try:
+                bind_member_template_body(parser, symbol, result, scope, parameters)
+            except CppDiagnostic as error:
+                if error.code != 'cpp.unsupported.class-values':
+                    raise
+                # A Pattern holds no class values. The tokens form every specialization.
+                from pcc.frontends.cpp.retained_member_templates import retain_tokens
+                retain_tokens(parser, definition, symbol, parameters, tokens)
+                continue
             if parser._peek().kind != 'EOF':
                 raise CppDiagnostic('cpp.unsupported.syntax', 'unexpected member template body tail', parser._peek().coord)
     finally:

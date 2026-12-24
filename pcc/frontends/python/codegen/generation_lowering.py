@@ -14,6 +14,7 @@ from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Rai
 from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_scalar_changes_type
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
+from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
@@ -315,9 +316,11 @@ class GenerationLoweringMixin:
         setattr(self, "ast_module", module)
         setattr(self, "_ast_body", module.body)
         setattr(self, "_module_bound_builtin_names", module_bound_builtin_names(module))
+        setattr(self, "_recursion_counted_names", recursion_counted_names(module))
         setattr(self, "_try_err_block", None)
         if not reuse_initial_ir:
             setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))
+            self.module.context = ir.Context()
         # Target-sensitive builders inspect their owning module while
         # lowering. Replacing it must preserve the selected ABI, not just
         # restore a target directive after instructions have been emitted.
@@ -793,8 +796,6 @@ class GenerationLoweringMixin:
                         "time",
                         "string",
                         "platform",
-                        "subprocess",
-                        "tempfile",
                         "fileinput",
                         "shlex",
                         "math",
@@ -830,8 +831,6 @@ class GenerationLoweringMixin:
                             "sys",
                             "os",
                             "platform",
-                            "subprocess",
-                            "tempfile",
                             "fileinput",
                             "shlex",
                             "math",
@@ -1025,6 +1024,9 @@ class GenerationLoweringMixin:
                             )
                 if not self._freestanding_module:
                     main_body.append(runtime_import_stmt)
+            elif isinstance(stmt, (Pass, Global)):
+                # Neither does anything at module scope.
+                pass
             elif self._freestanding_module and _is_freestanding_marker_assign(stmt):
                 # A compile-time contract marker, not a runtime module global.
                 pass
@@ -1120,7 +1122,7 @@ class GenerationLoweringMixin:
                 raise NotImplementedError(
                     "Layer 1 only supports top-level FuncDef / ClassDef / "
                     f"Import / Assign / AugAssign / ExprStmt / If / While / "
-                    f"For / Try / With / Raise at module scope; got {type(stmt).__name__}"
+                    f"For / Try / With / Delete / Raise / Pass / Global at module scope; got {type(stmt).__name__}"
                     f" (in module {mod_name!r}, stmt_index={stmt_index})"
                 )
             if debug_codegen:

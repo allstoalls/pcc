@@ -1093,7 +1093,7 @@ jobs:
           retention-days: 7
 
   numpy-source-frontier:
-    name: NumPy C/C++ host-PCC source frontier (not native pcc1)
+    name: NumPy stock source and generated inputs (not object or package qualification)
     needs: validation-plan
     if: ${{ needs.validation-plan.outputs.source == 'true' }}
     runs-on: ubuntu-24.04
@@ -1114,9 +1114,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Install frozen host dependencies without building PCC
         run: uv sync --frozen --dev --no-install-project
-      # The runner guards each compiler child at 90 seconds / 1 GiB.
-      # A recorded BLOCKED frontier exits nonzero; it is not project acceptance.
-      - name: Attempt unchanged NumPy translation units with host PCC only
+      # No runtime is provisioned here. The same-run companion owns the real
+      # target objects; the independent check still fails for a broken input.
+      - name: Check original NumPy inputs, public config, API and template generation
         shell: bash
         run: |
           set -euo pipefail
@@ -1124,9 +1124,9 @@ jobs:
           OUT="$RUNNER_TEMP/numpy-source-frontier-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir "$OUT"
           uv run --frozen --no-sync python scripts/numpy_source_frontier.py \
-            --host-pcc-development --output-dir "$OUT/frontier" \
+            --host-inputs-only --output-dir "$OUT/frontier" \
             >"$OUT/runner.stdout" 2>"$OUT/runner.stderr"
-      - name: Retain NumPy blockers, untouched production stages and raw logs
+      - name: Retain generated inputs, unrun target stages and raw logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
@@ -1136,7 +1136,7 @@ jobs:
           path: ${{ runner.temp }}/numpy-source-frontier-${{ github.run_id }}-${{ github.run_attempt }}/
 
   numpy-private-config-frontier:
-    name: NumPy stock private config and native pcc1 alloc.c object
+    name: NumPy stock private config, host C/C++ objects and native alloc.c
     needs: [validation-plan, other-platform-native-wheel]
     # Consume only an already scheduled same-run Linux Stage1 producer. Its
     # later qualification may fail after the separately admitted bundle ships.
@@ -1167,7 +1167,7 @@ jobs:
         with:
           name: stage1-native-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/numpy-private-config-native-input
-      - name: Prove stock private headers and compile the unchanged alloc.c with host PCC and native pcc1
+      - name: Compile original alloc.c and halffloat.cpp with host PCC and alloc.c with native pcc1
         shell: bash
         run: |
           set -euo pipefail
@@ -1176,7 +1176,7 @@ jobs:
           mkdir "$OUT"
           uv run --frozen --no-sync python scripts/numpy_source_frontier.py \
             --host-pcc-development --stage1-private-config-bundle "$RUNNER_TEMP/numpy-private-config-native-input" \
-            --native-alloc-object --output-dir "$OUT/frontier" >"$OUT/runner.stdout" 2>"$OUT/runner.stderr"
+            --native-alloc-object --host-cxx-object --output-dir "$OUT/frontier" >"$OUT/runner.stdout" 2>"$OUT/runner.stderr"
       - name: Retain host and native object results and compiler logs
         if: always()
         uses: actions/upload-artifact@v6
@@ -1187,7 +1187,7 @@ jobs:
           path: ${{ runner.temp }}/numpy-private-config-frontier-${{ github.run_id }}-${{ github.run_attempt }}/
 
   orjson-source-frontier:
-    name: orjson Rust/C host-PCC source frontier (not native pcc1)
+    name: orjson Rust/C host-PCC source frontier (not native pcc1) - diagnostic only, not package qualification
     needs: validation-plan
     if: ${{ needs.validation-plan.outputs.source == 'true' }}
     runs-on: ubuntu-24.04
@@ -1260,7 +1260,7 @@ jobs:
                      'linux-aarch64': 'ubuntu-24.04-arm', 'windows-x86_64': 'windows-2022'}
           # One job per shard, and one for the GC pressure tests, which build
           # a runtime archive of their own.
-          counts = {'not integration': 16, 'integration': 12}
+          counts = {'not integration': 20, 'integration': 16}
           jobs = []
           for platform, runner in runners.items():
               chosen = list(markers)

@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import sys
 
 import pytest
 
@@ -15,6 +14,7 @@ from pcc.package.uv_lock_sync import (
     sync_uv_lock,
 )
 from pcc.package.environment import environment_info_json, resolve_package_environment
+from tests.host_scripts import python_tool
 
 
 def _write_package(root: Path, name: str, value: int) -> None:
@@ -108,9 +108,8 @@ def _fake_pcc1(
     *,
     fail: bool = False,
     failure_diagnostic: str = "forced failure",
-) -> None:
-    script = f"""#!{sys.executable}
-import json
+) -> Path:
+    return python_tool(path, f"""import json
 from pathlib import Path
 import shutil
 import sys
@@ -134,9 +133,7 @@ for child in source.iterdir():
     elif child.suffix == ".py":
         shutil.copy2(child, destination)
 print(json.dumps({{"ok": True, "installs": [{{"build_report": {{"skipped": True}}}}]}}))
-"""
-    path.write_text(script, encoding="utf-8")
-    path.chmod(0o755)
+""")
 
 
 def test_project_uv_lock_selects_frozen_graph_groups_extras_and_markers(tmp_path):
@@ -292,7 +289,7 @@ def test_locked_sync_is_transactional_and_unchanged_repeat_skips_installer(tmp_p
     (old_site / "stale.py").write_text("VALUE = 0\n", encoding="utf-8")
     counter = tmp_path / "pcc1-count"
     pcc1 = tmp_path / "pcc1"
-    _fake_pcc1(pcc1, counter)
+    pcc1 = _fake_pcc1(pcc1, counter)
 
     first = sync_uv_lock(
         project / "uv.lock",
@@ -336,7 +333,7 @@ def test_locked_sync_reselects_python_markers_in_same_native_environment(tmp_pat
     lock_path.write_text(lock_text.replace(old_marker, "python_version >= '3.16'"))
     env = {**_environment(tmp_path), "PCC_PACKAGE_TARGET_PYTHON": "3.15"}
     pcc1 = tmp_path / "pcc1"
-    _fake_pcc1(pcc1, tmp_path / "pcc1-count")
+    pcc1 = _fake_pcc1(pcc1, tmp_path / "pcc1-count")
 
     first = sync_uv_lock(lock_path, project_root=project, pcc1=str(pcc1), environ=env)
     later_env = {**env, "PCC_PACKAGE_TARGET_PYTHON": "3.16"}
@@ -366,7 +363,7 @@ def test_failed_locked_sync_preserves_previous_environment(tmp_path):
     sentinel = site / "keep.py"
     sentinel.write_text("VALUE = 1\n", encoding="utf-8")
     pcc1 = tmp_path / "pcc1-fail"
-    _fake_pcc1(pcc1, tmp_path / "failure-count", fail=True)
+    pcc1 = _fake_pcc1(pcc1, tmp_path / "failure-count", fail=True)
 
     with pytest.raises(UvLockSyncError) as failure:
         sync_uv_lock(
@@ -384,7 +381,7 @@ def test_build_isolation_failure_has_stable_diagnostic(tmp_path):
     project = _graph_project(tmp_path)
     env = _environment(tmp_path)
     pcc1 = tmp_path / "pcc1-build-isolation-fail"
-    _fake_pcc1(
+    pcc1 = _fake_pcc1(
         pcc1,
         tmp_path / "build-isolation-count",
         fail=True,
@@ -413,7 +410,7 @@ def test_publish_failure_restores_complete_previous_environment(tmp_path, monkey
     old_manifest = environment_root / "installed.json"
     old_manifest.write_text('{"schema": "old"}\n', encoding="utf-8")
     pcc1 = tmp_path / "pcc1"
-    _fake_pcc1(pcc1, tmp_path / "publish-failure-count")
+    pcc1 = _fake_pcc1(pcc1, tmp_path / "publish-failure-count")
     real_replace = uv_lock_sync.os.replace
 
     def fail_staging_publish(source, destination):
@@ -524,9 +521,8 @@ def _demo_sdist(directory: Path, value: int) -> Path:
     return archive
 
 
-def _fake_archive_pcc1(path: Path, counter: Path) -> None:
-    script = f"""#!{sys.executable}
-import json, tarfile
+def _fake_archive_pcc1(path: Path, counter: Path) -> Path:
+    return python_tool(path, f"""import json, tarfile
 from pathlib import Path
 import sys
 counter = Path({str(counter)!r})
@@ -543,9 +539,7 @@ with tarfile.open(source) as tar:
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(tar.extractfile(member).read())
 print(json.dumps({{"ok": True, "installs": [{{"build_report": {{"skipped": True}}}}]}}))
-"""
-    path.write_text(script, encoding="utf-8")
-    path.chmod(0o755)
+""")
 
 
 def _demo_lock(sdist_row: str) -> str:
@@ -577,7 +571,7 @@ def test_find_links_sdist_path_is_hashed_and_installed_from_a_verified_snapshot(
     assert row["artifact"] == {"kind": "source-artifact", "path": str(archive.resolve()), "url": None,
                                "sha256": digest}
     counter, pcc1 = tmp_path / "count", tmp_path / "pcc1"
-    _fake_archive_pcc1(pcc1, counter)
+    pcc1 = _fake_archive_pcc1(pcc1, counter)
     env = _environment(tmp_path)
     report = sync_uv_lock(project / "uv.lock", project_root=project, pcc1=str(pcc1), environ=env)
     assert report["changed"] is True and report["downloads"] == 0
@@ -600,7 +594,7 @@ def test_registry_sdist_url_is_downloaded_once_with_its_locked_hash(tmp_path):
     row = '{ url = "' + archive.resolve().as_uri() + '", hash = "sha256:' + digest + '" }'
     project, _projection = _project_lock(tmp_path, _demo_lock(row))
     counter, pcc1 = tmp_path / "count", tmp_path / "pcc1"
-    _fake_archive_pcc1(pcc1, counter)
+    pcc1 = _fake_archive_pcc1(pcc1, counter)
     env = _environment(tmp_path)
     first = sync_uv_lock(project / "uv.lock", project_root=project, pcc1=str(pcc1), environ=env)
     assert first["downloads"] == 1 and first["packages"][0]["downloaded"] is True

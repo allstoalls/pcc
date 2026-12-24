@@ -32,8 +32,10 @@ from .indexed_phase_timing import (
 )
 from .code_profile import apply_function_order_profile
 from .precise_stackmap import precise_stackmap_tables_enabled
-from .self_backend_dynamic_alloca import X86_DYNAMIC_ARRAY
-from .self_backend_x86_dynamic_stack import emit_checked_dynamic_array, has_checked_dynamic_stack
+from .self_backend_dynamic_alloca import STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC, X86_DYNAMIC_ARRAY
+from .self_backend_x86_dynamic_stack import (
+    emit_checked_dynamic_array, emit_stack_pointer_call, has_checked_dynamic_stack,
+)
 from .self_backend_aarch64_darwin_tail_calls import has_required_tail_calls, require_planned_tail_calls
 from .self_backend_emit import emit_function_blocks
 from .self_backend_float_bits import (
@@ -3349,6 +3351,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             )
         if not is_indirect and not _WINDOWS_ABI and callee == X86_DYNAMIC_ARRAY:
             return emit_checked_dynamic_array(func, dest, ret_type, args)
+        if (not is_indirect and not _WINDOWS_ABI
+                and (callee == STACK_SAVE_INTRINSIC or callee == STACK_RESTORE_INTRINSIC)):
+            return emit_stack_pointer_call(func, dest, ret_type, callee, args)
         if not is_indirect and callee == "llvm.pcc.dynamic.alloca":
             # Legacy byte-only records cannot verify count-times-stride
             # overflow. Windows has a different stack/unwind contract.

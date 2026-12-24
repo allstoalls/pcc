@@ -2327,7 +2327,30 @@ def py_member_owner_class(function):
             py_decref(held)
         index = index + 1
     py_decref(key)
+    if ptr_is_null(owner) != 0 and _type_method_name(text) != 0:
+        return global_load_ptr("pcc_type_cls_type")
     return owner
+
+
+@c_abi_export("pcc_class_owns_function")
+def pcc_class_owns_function(cls, function) -> int:
+    """Whether the namespace of builtin class ``cls`` has ``function`` under
+    its own name."""
+    attrs = null()
+    if ptr_is_null(cls) == 0:
+        attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    text = load_ptr(function, 72)
+    key = py_str_new(text, strlen(text))
+    if ptr_is_null(key) != 0:
+        return 0
+    held = py_dict_get(attrs, key)
+    same: int = ptr_eq(held, function)
+    if ptr_is_null(held) == 0:
+        py_decref(held)
+    py_decref(key)
+    return same
 
 
 def _namespace_class(index: int):

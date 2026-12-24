@@ -59,7 +59,7 @@ def _sys_function_is_native(name: str) -> bool:
     """Whether a call of ``sys.<name>`` has a lowering of its own. A function
     for the reason _native_builtin_type_value_names gives."""
     return (name in ("exit", "getrecursionlimit", "setrecursionlimit", "_getframe", "exception", "exc_info")
-            or sys_encoding_query(name) is not None)
+            or sys_encoding_query(name, "") is not None)
 
 
 def _native_builtin_type_value_names():
@@ -458,13 +458,6 @@ class NativeModuleAliasMixin:
         if (
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
-            and self._native_builtin_module_for_name(expr.obj.ident) == "tempfile"
-            and expr.name in ("TemporaryDirectory", "mkdtemp", "NamedTemporaryFile")
-        ):
-            return "tempfile." + expr.name
-        if (
-            isinstance(expr, Attr)
-            and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "traceback"
             and expr.name in ("format_exc", "print_exc")
         ):
@@ -761,12 +754,6 @@ class NativeModuleAliasMixin:
                     value_slot = self._emit_slot_call_module_value("os", attr_name, None, "owned.module.constant")
                     return self._take_slot_call_root(value_slot)
                 return self._emit_native_module_constant({"value_kind": "int", "value": flag})
-        if module_name == "tempfile" and attr_name == "TemporaryDirectory":
-            return self._emit_owned_namespace_runtime_value("py_tempdir_type", ())
-        if module_name == "tempfile" and attr_name == "mkdtemp":
-            return self._emit_owned_namespace_runtime_value("py_tempfile_mkdtemp_function", ())
-        if module_name == "tempfile" and attr_name == "NamedTemporaryFile":
-            return self._emit_owned_namespace_runtime_value("py_namedtempfile_function", ())
         if module_name == "math":
             constants = {
                 "pi": 3.141592653589793,
@@ -1128,8 +1115,6 @@ class NativeModuleAliasMixin:
                 _string_constant_value(attr_name) is not None
                 for attr_name, _as_name in stmt.names
             )
-        if import_module == "tempfile":
-            return all(attr_name in ("TemporaryDirectory", "mkdtemp", "NamedTemporaryFile") for attr_name, _as_name in stmt.names)
         if import_module == "dataclasses":
             return all(attr_name == "replace" for attr_name, _as_name in stmt.names)
         if import_module == "math":
@@ -1276,9 +1261,6 @@ class NativeModuleAliasMixin:
                     local_name,
                     "builtins." + attr_name,
                 )
-                continue
-            if import_module == "tempfile" and attr_name in ("TemporaryDirectory", "mkdtemp", "NamedTemporaryFile"):
-                self._register_native_builtin_value_alias(local_name, "tempfile." + attr_name)
                 continue
             if attr_name == "path" and import_module == "os":
                 self._register_native_builtin_value_alias(local_name, "os.path")

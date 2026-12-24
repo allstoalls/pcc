@@ -30,6 +30,7 @@ class _C3Memory(_Memory):
         self.builtin_classes = {"pcc_type_cls_object": self.root,
                                 "py_object_root_cache": self.root}
         self.parents = []
+        self.raised = []
         self.namespace.update({name:getattr(abi,name) for name in dir(abi) if name.isupper()})
         self.namespace.update({
             "malloc":self.malloc, "free":self.free, "memcpy":self.memcpy,
@@ -55,6 +56,13 @@ class _C3Memory(_Memory):
             "py_exc_builtin_class_if_made":lambda _tag:None,
             # The model has no range or iterator classes.
             "py_iter_adapter_class_kind":lambda _cls:0,
+            "py_weakref_is_proxy_class":lambda _cls:0,
+            # A message is a list of the parts that the runtime would copy.
+            "stack_alloc":lambda _size:[],
+            "_type_new_message_append":lambda message,length,text:message.append(text) or length + len(text),
+            "store_i8":lambda _message,_length,_value:None,
+            "py_exc_new":lambda kind,message:(kind, "".join(message)),
+            "py_raise_owned":self.raised.append,
             # A program's class is a collectable container (py_class_new).
             "py_gc_track":self.tracked.append,
             # The list of live classes is not part of this model.
@@ -65,10 +73,12 @@ class _C3Memory(_Memory):
                    and (node.name in {"py_class_new", "py_class_is_str_subclass", "py_class_is_tuple_subclass",
                                       "_class_payload_bases", "_class_has_exception_base", "_class_mro_holds",
                                       "_ptr_is_class", "_ptr_can_have_header",
-                                      "_class_is_structseq", "_refuse_final_base"}
+                                      "_class_is_structseq", "_refuse_final_base", "_refuse_repeated_base",
+                                      "_raise_mro_conflict"}
                         or node.name.startswith("_class_construct_"))]
         functions[:0] = [node for node in parsed.body if isinstance(node, ast.Assign)
                          and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG",
+                                                                                      "_FROZENSET_CLASS_TAG",
                                                                                       "_STORES_MAY_HOOK", "_HAS_SUBCLASS",
                                                                                       "_FIELD_MAY_BE_DESCRIPTOR", "_HAS_DATA_DESCRIPTOR")
                                  for target in node.targets)]
@@ -102,6 +112,7 @@ class _C3Memory(_Memory):
     def klass(self,name,tail):
         value=self.make(abi.PY_TYPE_CLASS,1)
         value.name=name
+        value.fields[abi.PYCLASSOBJECT_NAME_OFFSET]=name
         payload=self.malloc((1+len(tail))*8)
         payload.name=name+" MRO"
         payload.fields={i*8:item for i,item in enumerate([value]+tail)}
@@ -249,6 +260,7 @@ def test_class_constructor_inconsistent_mro_releases_unpublished_owner():
     y=memory.klass("Y",[b,a,memory.root])
     existing={id(obj) for obj in memory.objects}
     assert memory.construct([x,y]) is None
+    assert memory.raised == [(3, "Cannot create a consistent method resolution order (MRO) for bases X, Y")]
     assert not memory.frames and not memory.handles and memory.pin_metric==0
     assert all(not obj.alive for obj in memory.objects if id(obj) not in existing)
     assert x.alive and y.alive and a.alive and b.alive

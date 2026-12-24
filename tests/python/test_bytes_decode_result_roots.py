@@ -116,6 +116,8 @@ class _DecoderModel(BufferModel):
             # No operand is an instance of a bytes subclass.
             py_bytes_payload=lambda value: None,
             pcc_capi_exporter_bytes=lambda value: None,
+            # No _codecs module is linked, so the native path decides.
+            pcc_text_decode_linked=lambda value, encoding, errors: None,
             py_str_payload=lambda value: value if isinstance(value, tuple)
                 and value[0].tag == abi.PY_TYPE_STR else None,
             py_raise_type_named_error=lambda prefix, value, suffix: self.raise_owned(

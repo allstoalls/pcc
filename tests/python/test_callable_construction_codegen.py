@@ -102,22 +102,26 @@ def test_input_retirement_assertion_rejects_missing_constructors(text):
         _assert_inputs_retire_before_metadata(text)
 
 
-def test_actual_runtime_helper_publishes_new_before_any_callback(tmp_path):
+def test_actual_runtime_helper_publishes_new_before_any_callback(tmp_path, monkeypatch):
     import ast
     from pathlib import Path
+    from pcc.frontends.python import pipeline
     from pcc.frontends.python.pipeline import compile_python
+    monkeypatch.setattr(pipeline, '_PY_RUNTIME_DIR', str(tmp_path))
     root=tmp_path; path=Path(__file__).resolve().parents[2]/'pcc/runtime/py/py_func.py'; source=path.read_text(); tree=ast.parse(source)
     selected=[]
+    # The imports and extern declarations stand before the first function.
+    first_function = min(n.lineno for n in tree.body if isinstance(n, ast.FunctionDef))
     for n in tree.body:
         if isinstance(n,(ast.Import,ast.ImportFrom)) or isinstance(n,ast.Assign) and not any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_METADATA') for t in n.targets):
-            if n.lineno < 141 or any(isinstance(t, ast.Name) and t.id == 'py_func_new_named_raw' for t in getattr(n,'targets',())) or any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_CONSTRUCTION') for t in getattr(n,'targets',())): selected.append(n)
-        if isinstance(n,ast.FunctionDef) and (n.name.startswith('_func_construction') or n.name in ('py_func_new_signature_slots','py_func_new_named','py_func_new_bound')): selected.append(n)
+            if n.lineno < first_function or ast.unparse(getattr(n, 'value', n)).startswith('extern(') or any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_CONSTRUCTION') for t in getattr(n,'targets',())): selected.append(n)
+        if isinstance(n,ast.FunctionDef) and (n.name.startswith('_func_construction') or n.name in ('py_func_new_signature_slots','py_func_new_named','py_func_new_bound','_func_new')): selected.append(n)
     from pcc.runtime.py import py_abi_constants as abi
     selected = [n for n in selected if not (isinstance(n, ast.ImportFrom) and n.module == 'pcc.runtime.py.py_abi_constants')]
     selected[1:1] = [ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=ast.Constant(value=getattr(abi,name))) for name in dir(abi) if name.isupper() and type(getattr(abi,name)) is int]
     selected = [ast.fix_missing_locations(n) for n in selected]
-    probe=root/'constructor_runtime_probe.py'; probe.write_text(ast.unparse(ast.Module(body=selected,type_ignores=[])))
-    compile_python(str(probe),str(root/'constructor_runtime_probe.ll'),emit_llvm_only=True,ir_scaffold_mode='on')
+    probe=root/'py'/'constructor_runtime_probe.py'; probe.parent.mkdir(); probe.write_text(ast.unparse(ast.Module(body=selected,type_ignores=[])))
+    compile_python(str(probe),str(root/'constructor_runtime_probe.ll'),emit_llvm_only=True,ir_scaffold_mode='on',python_library=True)
     text = (root/'constructor_runtime_probe.ll').read_text()
     verify_parsed_module(parse_self_backend_module(text))
     body = re.search(r'^define [^\n]*@py_func_new_signature_slots\([^\n]*\).*?^}', text, re.M | re.S).group(0)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -105,7 +106,12 @@ def test_gc_substrate_storage_and_synchronization_are_pcc_python_owned(
             or symbol.startswith("g_tls_pcc_py_gc_")
         )
     }
-    assert substrate_symbols == PCC_PY_GC_SUBSTRATE_SYMBOLS
+    # Only a Mach-O thread-local variable has a separate initial image symbol.
+    expected = {
+        symbol for symbol in PCC_PY_GC_SUBSTRATE_SYMBOLS
+        if sys.platform == "darwin" or not symbol.endswith("$tlv$init")
+    }
+    assert substrate_symbols == expected
 
     unexpected_c_gc = [
         (member, symbol)

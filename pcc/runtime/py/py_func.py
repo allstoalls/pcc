@@ -53,7 +53,6 @@ from pcc.unsafe import (
     store_i64,
     cstr,
     global_load_ptr,
-    global_store_ptr,
     ptr_add,
     is_tagged_int,
     int_to_ptr,
@@ -97,11 +96,13 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
-py_frame_code_find = extern("py_frame_code_find", (c_ptr, c_ptr), c_ptr)
-# Frame descriptor fields; see py_recursion_runtime's PCC_FRAME_DESC_*.
-_FRAME_DESC_QUALNAME = 16
-_FRAME_DESC_FILENAME = 24
-_FRAME_DESC_FIRSTLINENO = 32
+py_code_class = extern("py_code_class", (), c_ptr)
+py_func_definition_code = extern("py_func_definition_code", (c_ptr,), c_ptr)
+# The function's word for the descriptor of its definition, and that one's
+# words; see py_code_object's CODE_*.
+_FUNC_DEFINITION_OFFSET = 40
+_CODE_QUALNAME = 16
+_CODE_PUBLIC_MODULE = 48
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
@@ -224,10 +225,16 @@ def _func_metadata_set_text(
 
 
 @c_abi_export("py_func_init_metadata_slots")
-def py_func_init_metadata_slots(
-    callable_slot: c_ptr, module_name: c_ptr, qualname: c_ptr,
-) -> int:
-    """Borrow an authoritative callable slot; initialize namespace metadata."""
+def py_func_init_metadata_slots(callable_slot: c_ptr, definition: c_ptr) -> int:
+    """Borrow an authoritative callable slot; record the static descriptor of
+    its definition (py_code_object) and the names that come from it."""
+    if ptr_is_null(definition) != 0:
+        return _func_init_metadata(callable_slot, definition, null(), null())
+    return _func_init_metadata(callable_slot, definition, load_ptr(definition, _CODE_PUBLIC_MODULE), load_ptr(definition, _CODE_QUALNAME))
+
+
+@c_abi_export("py_func_init_metadata_names")
+def _func_init_metadata(callable_slot: c_ptr, definition: c_ptr, module_name: c_ptr, qualname: c_ptr) -> int:
     if py_err_occurred() != 0:
         return -1
     if ptr_is_null(callable_slot) != 0 or ptr_is_null(module_name) != 0:
@@ -275,15 +282,16 @@ def py_func_init_metadata_slots(
                 cstr("function metadata"), cstr("metadata owner is not a function")
             )
         else:
+            store_ptr(function, _FUNC_DEFINITION_OFFSET, definition)
             status = _func_metadata_set_text(slots, tokens, cstr("__module__"), module_name)
-            if status == 0 and ptr_is_null(qualname) == 0:
+            if status == 0:
                 status = _func_metadata_set_text(slots, tokens, cstr("__qualname__"), qualname)
     _func_metadata_close(slots, tokens, handles, registered)
     return status
 
 
 py_func_new_named_raw = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_func_init_metadata_slots_raw = extern("py_func_init_metadata_slots", (c_ptr, c_ptr, c_ptr), c_int64)
+py_func_init_metadata_names = extern("py_func_init_metadata_names", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 
 # Fixed construction frame; expression evaluation remains in the caller.
 _FUNC_CONSTRUCTION_CAPTURES_SLOT = 0
@@ -406,15 +414,15 @@ py_static_aggregate_build = extern("py_static_aggregate_build", (c_ptr,), c_ptr)
 
 @c_abi_export("py_func_new_static_def")
 def py_func_new_static_def(
-    entry: c_ptr, name: c_ptr, signature_desc: c_ptr, module_name: c_ptr,
-    qualname: c_ptr, doc: c_ptr, role: int, cache: c_ptr, output_slot: c_ptr,
+    entry: c_ptr, name: c_ptr, signature_desc: c_ptr, definition: c_ptr,
+    doc: c_ptr, role: int, cache: c_ptr, output_slot: c_ptr,
 ) -> int:
     """Construct a capture-free callable from static data in one call.
 
     The same steps, roots and order the general inline route emits around
     ``py_func_new_signature_slots``: an empty captures tuple, the signature
     built from ``signature_desc`` (a static aggregate descriptor), the
-    callable, its ``__module__``/``__qualname__`` metadata, then ``__doc__``,
+    callable, the metadata of its ``definition``, then ``__doc__``,
     the compiler role flag and the definition cache under one publication
     lease. ``doc`` is null or an immortal static str; ``role`` is 0,
     PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY or
@@ -467,7 +475,7 @@ def py_func_new_static_def(
     _func_construction_close(slots, tokens, handles, registered)
     if status != 0 or py_err_occurred() != 0:
         return -1
-    if py_func_init_metadata_slots(output_slot, module_name, qualname) != 0 or py_err_occurred() != 0:
+    if py_func_init_metadata_slots(output_slot, definition) != 0 or py_err_occurred() != 0:
         return -1
     if ptr_is_null(doc) == 0:
         token = pcc_gc_foreign_lease_acquire(output_slot)
@@ -520,11 +528,6 @@ define_global_ptr_null("pcc_builtin_function_cache")
 define_global_i64("pcc_builtin_function_cache_mutex_bits", 0)
 define_global_i32("pcc_builtin_function_cache_registered", 0)
 
-py_class_new_builtin = extern(
-    "py_class_new_builtin",
-    (c_ptr, c_ptr, c_int32, c_ptr, c_int32),
-    c_ptr,
-)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_func_new_bound_raw = extern(
     "py_func_new_bound",
@@ -713,48 +716,6 @@ def _code_set_owned_attr(code, name, value) -> int:
     return rc
 
 
-def _func_metadata_text(func, key_text):
-    """A borrowed UTF-8 view of the function's str attribute, or NULL."""
-    attrs = pcc_gc_load_ptr(func, ptr_add(func, 88))
-    if ptr_is_null(attrs):
-        return null()
-    key = py_str_new(key_text, strlen(key_text))
-    if ptr_is_null(key):
-        py_clear_exception()
-        return null()
-    value = py_dict_get(attrs, key)
-    py_decref(key)
-    if ptr_is_null(value):
-        return null()
-    text = null()
-    if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-        text = py_str_utf8(value)
-    # The attributes dict keeps the str alive.
-    py_decref(value)
-    return text
-
-
-def _code_set_location(code, func, name) -> int:
-    """co_filename, co_firstlineno and co_qualname from the definition's
-    frame descriptor, found by the function's __module__ and __qualname__.
-    A function without one (a lambda, a compiler helper) keeps the code
-    object without them; only an allocation failure is an error."""
-    module_name = _func_metadata_text(func, cstr("__module__"))
-    qualname = _func_metadata_text(func, cstr("__qualname__"))
-    if ptr_is_null(qualname):
-        qualname = name
-    desc = py_frame_code_find(module_name, qualname)
-    if ptr_is_null(desc):
-        return 0
-    filename = load_ptr(desc, _FRAME_DESC_FILENAME)
-    if _code_set_owned_attr(code, cstr("co_filename"), py_str_new(filename, strlen(filename))) != 0:
-        return -1
-    if _code_set_owned_attr(code, cstr("co_firstlineno"), py_int_from_i64(load_i64(desc, _FRAME_DESC_FIRSTLINENO))) != 0:
-        return -1
-    qualname = load_ptr(desc, _FRAME_DESC_QUALNAME)
-    return _code_set_owned_attr(code, cstr("co_qualname"), py_str_new(qualname, strlen(qualname)))
-
-
 def _code_kind_flags(func) -> int:
     """What calling the function makes: CO_GENERATOR (0x20), CO_COROUTINE
     (0x80), CO_ASYNC_GENERATOR (0x200), or 0 for the result itself."""
@@ -850,15 +811,12 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
             i += 1
         group += 1
 
-    code_class = global_load_ptr("py_func_code_class_cache")
+    code_class = py_code_class()
     if ptr_is_null(code_class):
-        code_class = py_class_new_builtin(cstr("code"), null(), 0, null(), 0)
-        if ptr_is_null(code_class):
-            py_decref(varnames)
-            py_decref(names)
-            py_decref(kinds)
-            return -1
-        global_store_ptr("py_func_code_class_cache", code_class)
+        py_decref(varnames)
+        py_decref(names)
+        py_decref(kinds)
+        return -1
     code = py_instance_new(code_class)
     if ptr_is_null(code):
         py_decref(varnames)
@@ -911,11 +869,6 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
         py_decref(names)
         py_decref(kinds)
         return -1
-    if _code_set_location(code, func, name) != 0:
-        py_decref(code)
-        py_decref(names)
-        py_decref(kinds)
-        return -1
     rc: int = py_obj_setattr(func, cstr("__code__"), code)
     py_decref(code)
     py_decref(names)
@@ -949,6 +902,9 @@ def py_func_get_code_metadata(func):
         return null()
     if load_i32(func, 8) != PY_TYPE_FUNC:
         return null()
+    code = py_func_definition_code(func)
+    if ptr_is_null(code) == 0 or py_err_occurred() != 0:
+        return code
     captures = pcc_gc_load_ptr(func, ptr_add(func, 64))
     if _is_tuple(captures) == 0 or py_tuple_len(captures) != 2:
         return null()
@@ -1192,6 +1148,7 @@ def py_func_redefine(func, defaults):
     if ptr_is_null(made) != 0:
         return null()
     store_ptr(made, _FUNC_VECTOR_DESCRIPTOR_OFFSET, load_ptr(func, _FUNC_VECTOR_DESCRIPTOR_OFFSET))
+    store_ptr(made, _FUNC_DEFINITION_OFFSET, load_ptr(func, _FUNC_DEFINITION_OFFSET))
     roles: int = load_i32(func, PYOBJECTHEADER_FLAGS_OFFSET) & (
         PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY
         | PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS)
@@ -3204,7 +3161,7 @@ def py_builtin_function_publish_in(candidate, module, name, key):
     mutex = _builtin_function_cache_begin(slots, key)
     if ptr_is_null(mutex) or ptr_is_null(load_ptr(slots, 24)) == 0 or py_err_occurred() != 0:
         return _builtin_value_finish(slots, 24)
-    if py_func_init_metadata_slots_raw(ptr_add(slots, 16), module, name) != 0:
+    if py_func_init_metadata_names(ptr_add(slots, 16), null(), module, name) != 0:
         return _builtin_value_finish(slots, 24)
     token: int = pcc_gc_foreign_lease_acquire(ptr_add(slots, 16))
     if token < 0:
@@ -3698,7 +3655,6 @@ def py_functools_update_wrapper(wrapper, wrapped):
 def py_dealloc_func(o) -> None:
     capi_self = pcc_gc_load_ptr(o, ptr_add(o, 24))
     capi_module = pcc_gc_load_ptr(o, ptr_add(o, 32))
-    capi_weakreflist = pcc_gc_load_ptr(o, ptr_add(o, 40))
     captures = pcc_gc_load_ptr(o, ptr_add(o, 64))
     self_obj = pcc_gc_load_ptr(o, ptr_add(o, 80))
     attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
@@ -3706,8 +3662,6 @@ def py_dealloc_func(o) -> None:
         py_decref(capi_self)
     if ptr_is_null(capi_module) == 0:
         py_decref(capi_module)
-    if ptr_is_null(capi_weakreflist) == 0:
-        py_decref(capi_weakreflist)
     py_decref(captures)
     if ptr_is_null(self_obj) == 0:
         py_decref(self_obj)

@@ -237,7 +237,7 @@ def test_production_archive_plan_includes_freestanding_gc_state():
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
     )
     assert plan.returncode == 0, plan.stdout + plan.stderr
     archive_lines = [

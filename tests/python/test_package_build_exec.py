@@ -25,6 +25,10 @@ from pcc.package.build_exec import (
 from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import pcc_native_extension_suffix
 
+# The host build route runs Unix tools: shell scripts stand in for cc, meson
+# and ninja, and cc links shared objects.
+HOST_TOOLS = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 REPO = repo_root()
 
 
@@ -319,6 +323,7 @@ def _write_meson_generated_introspection(project: Path) -> tuple[Path, Path]:
     return generated_header, generated_source
 
 
+@HOST_TOOLS
 def test_execute_build_actions_invokes_fake_generic_toolchain(tmp_path, monkeypatch):
     project = _write_exec_project(tmp_path / "demo_pkg-0.1")
     bin_dir, log = _write_fake_toolchain(tmp_path)
@@ -455,6 +460,7 @@ def test_pcc_native_redirect_absent_in_cpython_compat_mode(tmp_path):
     assert not any(tok.endswith("pcc-capi-include") for tok in cmd), cmd
 
 
+@HOST_TOOLS
 def test_single_c_source_build_gets_pcc_headers_suffix_and_no_libpython(tmp_path):
     project = _write_single_c_extension_project(tmp_path / "generic-ext-0.1")
     suffix = pcc_native_extension_suffix(current_platform_tag())
@@ -533,7 +539,7 @@ def test_build_exec_excludes_non_build_tree_surfaces(tmp_path):
     )
     assert report["ok"] is False
     assert len(report["generated_c_provenance"]) == 1
-    assert report["generated_c_provenance"][0]["pyx"].endswith("demo_pkg/_native.pyx")
+    assert Path(report["generated_c_provenance"][0]["pyx"]).as_posix().endswith("demo_pkg/_native.pyx")
     assert all(action["kind"] != "fortran_compile" for action in report["actions"])
     assert not any(
         diag.get("code") == "PCC-PKG-MISSING-FORTRAN"
@@ -570,6 +576,7 @@ def test_build_exec_does_not_require_vendor_libs_when_meson_allows_fallback(tmp_
     )
 
 
+@HOST_TOOLS
 def test_build_exec_applies_cython_version_from_pyproject(tmp_path):
     project = tmp_path / "demo_pkg-0.1"
     project.mkdir()
@@ -607,6 +614,7 @@ def test_build_exec_applies_cython_version_from_pyproject(tmp_path):
     )
 
 
+@HOST_TOOLS
 def test_execute_build_actions_links_with_vendor_binding(tmp_path, monkeypatch):
     project = _write_exec_project(tmp_path / "demo_pkg-0.1")
     bin_dir, log = _write_fake_toolchain(tmp_path)
@@ -638,6 +646,7 @@ def test_execute_build_actions_links_with_vendor_binding(tmp_path, monkeypatch):
     assert (project / "demo_pkg" / "native.so").exists()
 
 
+@HOST_TOOLS
 def test_execute_build_actions_builds_reusable_numpy_capi_provider_with_include_dirs(
     tmp_path, pcc_runtime_archive,
 ):
@@ -676,6 +685,7 @@ def test_execute_build_actions_builds_reusable_numpy_capi_provider_with_include_
     assert (project / "pccnpapi.so").exists()
 
 
+@HOST_TOOLS
 def test_execute_build_actions_uses_compile_commands_as_action_graph(
     tmp_path, monkeypatch
 ):
@@ -745,11 +755,12 @@ def test_eager_meson_extension_selection_excludes_lazy_function_imports(tmp_path
 
     assert [row["module"] for row in selected] == ["demo_pkg._native"]
     assert selected[0]["target"] == "demo_pkg/_native.cpython-313-darwin.so"
-    assert selected[0]["output"].endswith(
+    assert Path(selected[0]["output"]).as_posix().endswith(
         "demo_pkg/_native" + pcc_native_extension_suffix(current_platform_tag())
     )
 
 
+@HOST_TOOLS
 def test_execute_build_actions_replays_one_meson_target_into_fresh_objects(
     tmp_path, monkeypatch
 ):
@@ -810,6 +821,7 @@ def test_execute_build_actions_replays_one_meson_target_into_fresh_objects(
     assert Path(link_action["output"]).name.endswith("pcc_native-macosx_14_0_arm64.so")
 
 
+@HOST_TOOLS
 def test_execute_build_actions_uses_meson_introspection_as_action_graph(
     tmp_path, monkeypatch
 ):
@@ -846,6 +858,7 @@ def test_execute_build_actions_uses_meson_introspection_as_action_graph(
     assert "-lopenblas" in log_text
 
 
+@HOST_TOOLS
 def test_execute_build_actions_can_configure_meson_before_introspection(
     tmp_path, monkeypatch
 ):
@@ -878,6 +891,7 @@ def test_execute_build_actions_can_configure_meson_before_introspection(
     assert (project / "demo_pkg" / "from_configured_meson.so").exists()
 
 
+@HOST_TOOLS
 def test_execute_build_actions_materializes_meson_generated_targets(
     tmp_path, monkeypatch
 ):
@@ -934,6 +948,7 @@ def test_execute_build_actions_materializes_meson_generated_targets(
     assert " all" not in materialize_commands[0]
 
 
+@HOST_TOOLS
 def test_execute_build_actions_blocks_libpython_linkage(tmp_path, monkeypatch):
     project = _write_exec_project(tmp_path / "demo_pkg-0.1")
     bin_dir, log = _write_fake_toolchain(tmp_path)
@@ -953,6 +968,7 @@ def test_execute_build_actions_blocks_libpython_linkage(tmp_path, monkeypatch):
     assert report["linkage"]["diagnostics"][0]["code"] == "PCC-PKG-003"
 
 
+@HOST_TOOLS
 def test_pcc_package_build_exec_cli(tmp_path):
     project = _write_exec_project(tmp_path / "demo_pkg-0.1")
     bin_dir, log = _write_fake_toolchain(tmp_path)
@@ -1004,6 +1020,7 @@ def test_pcc_package_build_exec_cli(tmp_path):
     assert "-I" + str(include_dir) in log.read_text(encoding="utf-8")
 
 
+@HOST_TOOLS
 def test_pcc1_build_exec_does_not_need_host_python(tmp_path):
     pcc1 = _find_current_pcc1()
     if pcc1 is None:
@@ -1062,6 +1079,7 @@ def test_pcc1_build_exec_does_not_need_host_python(tmp_path):
     assert "PCC_HOST_PYTHON" in env
 
 
+@HOST_TOOLS
 def test_pcc1_build_exec_builds_reusable_numpy_capi_provider_without_host_python(
     tmp_path, pcc_runtime_archive,
 ):
@@ -1166,6 +1184,7 @@ def test_pcc1_generated_c_policy_blocks_missing_artifact(tmp_path):
     )
 
 
+@HOST_TOOLS
 def test_pcc1_build_exec_compile_commands_does_not_need_host_python(tmp_path):
     pcc1 = _find_current_pcc1()
     if pcc1 is None:
@@ -1214,6 +1233,7 @@ def test_pcc1_build_exec_compile_commands_does_not_need_host_python(tmp_path):
     assert any(action["kind"] == "native_link" for action in report["actions"])
 
 
+@HOST_TOOLS
 def test_pcc1_build_exec_meson_introspection_does_not_need_host_python(tmp_path):
     pcc1 = _find_current_pcc1()
     if pcc1 is None:
@@ -1261,6 +1281,7 @@ def test_pcc1_build_exec_meson_introspection_does_not_need_host_python(tmp_path)
     assert any(action["kind"] == "native_link" for action in report["actions"])
 
 
+@HOST_TOOLS
 def test_pcc1_build_exec_can_configure_meson_without_host_python(tmp_path):
     pcc1 = _find_current_pcc1()
     if pcc1 is None:
@@ -1312,6 +1333,7 @@ def test_pcc1_build_exec_can_configure_meson_without_host_python(tmp_path):
     assert "PCC_HOST_PYTHON" in env
 
 
+@HOST_TOOLS
 def test_pcc1_build_exec_materializes_meson_generated_targets_without_host_python(
     tmp_path,
 ):

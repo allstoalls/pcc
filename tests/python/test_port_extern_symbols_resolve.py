@@ -17,9 +17,13 @@ checked by the archive that contains them.
 """
 from __future__ import annotations
 
+import platform
 import re
 import subprocess
+import sys
 from pathlib import Path
+
+from pcc.backend import linux_thread_intrinsics
 
 REPO = Path(__file__).absolute().parents[2]
 PORT_DIR = REPO / "pcc" / "runtime" / "py"
@@ -65,6 +69,10 @@ def test_port_extern_names_resolve_in_runtime_archive(pcc_runtime_archive):
         for name in _EXTERN_RE.findall(src.read_text()):
             externed.setdefault(name, []).append(src.name)
     assert externed, "no extern() bindings found — regex or layout drift"
+    if sys.platform == "linux":
+        # The link adds these machine boundaries, which no compiled module has.
+        helpers = linux_thread_intrinsics.assembly(platform.machine() in ("aarch64", "arm64"))
+        defined |= set(re.findall(r"^\.globl (\w+)$", helpers, re.MULTILINE))
 
     missing = {
         name: files for name, files in externed.items() if name not in defined

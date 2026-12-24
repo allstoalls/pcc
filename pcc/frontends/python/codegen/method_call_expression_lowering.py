@@ -1712,12 +1712,6 @@ class MethodCallExpressionLoweringMixin:
         native_threading_call = self._emit_native_threading_call(expr)
         if native_threading_call is not None:
             return native_threading_call
-        native_subprocess_call = self._emit_native_subprocess_call(expr)
-        if native_subprocess_call is not None:
-            return native_subprocess_call
-        native_tempfile_call = self._emit_native_tempfile_call(expr)
-        if native_tempfile_call is not None:
-            return native_tempfile_call
         native_shlex_call = self._emit_native_shlex_call(expr)
         if native_shlex_call is not None:
             return native_shlex_call

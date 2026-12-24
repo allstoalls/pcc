@@ -11,7 +11,10 @@ import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_owned_fdopen_provider import FileRuntime
-from tests.python.test_owned_tempfile_provider import Obj
+from tests.python.owned_runtime_model import Obj
+
+# The model's calls are the host's os.pwrite and fcntl.
+POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 
 class PositionalRuntime(FileRuntime):
@@ -98,6 +101,7 @@ class PositionalRuntime(FileRuntime):
         assert not self.frames and not self.leases and not self.buffers
 
 
+@POSIX_HOST
 def test_positional_provider_exact_bytes_and_cursor(tmp_path):
     runtime = PositionalRuntime()
     argument = runtime.box(b'XYZ')
@@ -118,6 +122,7 @@ def test_positional_provider_exact_bytes_and_cursor(tmp_path):
     runtime.clean()
 
 
+@POSIX_HOST
 def test_positional_provider_eintr_retries_and_short_success_is_observable(tmp_path):
     runtime = PositionalRuntime()
     runtime.interrupts = 2
@@ -155,6 +160,7 @@ def test_positional_provider_invalid_buffer_precedes_offset_callback():
     runtime.clean()
 
 
+@POSIX_HOST
 def test_positional_provider_index_order_and_original_callback_error(tmp_path):
     runtime = PositionalRuntime()
     events = []
@@ -175,6 +181,7 @@ def test_positional_provider_index_order_and_original_callback_error(tmp_path):
     runtime.clean()
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('kind', ['pwrite', 'ftruncate'])
 def test_positional_provider_error_metadata_and_descriptor_survive(tmp_path, kind):
     runtime = PositionalRuntime()
@@ -189,6 +196,7 @@ def test_positional_provider_error_metadata_and_descriptor_survive(tmp_path, kin
     runtime.clean()
 
 
+@POSIX_HOST
 def test_file_flush_error_is_reported_before_publication(tmp_path):
     runtime = PositionalRuntime()
     descriptor = os.open(tmp_path / 'flush', os.O_RDWR | os.O_CREAT, 0o600)

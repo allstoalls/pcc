@@ -28,7 +28,7 @@ def _file(path):
 
 
 def _sample(path, header, pcs):
-    path.write_text(json.dumps(header) + "\n" + "".join(str(pc) + "\n" for pc in pcs))
+    path.write_text(json.dumps(header) + "\n" + "".join(str(pc) + "\n" for pc in pcs), newline="\n")
 
 
 def _fixture(tmp_path):
@@ -52,9 +52,11 @@ def _fixture(tmp_path):
     write_worker_manifest(str(manifest), str(result), str(ir_dir), str(exports), str(ast_dir),
                           [str(source0), str(source)], ["entry", MODULE], [INDEX], entry_module="entry",
                           sibling_inits=(MODULE,), ir_scaffold_mode="on", verbose=True)
+    # A Windows host's text mode ends the lines with "\r\n".
+    manifest.write_bytes(manifest.read_bytes().replace(b"\r\n", b"\n"))
     artifact = ir_dir / "module_1.direct.pco"
     artifact.write_bytes(elf.emit_relocatable(_exit_42_object()))
-    result.write_text(f"OK\t{INDEX}\t{MODULE}\t0\t0\t0\t{ir_dir / 'module_1.ll'}\t1\t2\t3\tPCO\t{artifact}\n")
+    result.write_text(f"OK\t{INDEX}\t{MODULE}\t0\t0\t0\t{ir_dir / 'module_1.ll'}\t1\t2\t3\tPCO\t{artifact}\n", newline="\n")
     sample_path = ir_dir / f"worker-cpu-pc-{INDEX}-{PID}.samples"
     header = {"schema": "pcc.worker-cpu-pc.v1", "module": MODULE, "index": INDEX, "pid": PID,
               "phase": PHASE, "period_ns": 2_000_000, "capacity": 8192, "count": len(pcs), "dropped": 0,
@@ -174,7 +176,7 @@ def test_independent_launch_and_actual_input_output_binding(tmp_path, damage):
     elif damage == "wrong-artifact-kind": launch["terminal"]["artifact"]["kind"] = "ASM"
     elif damage == "manifest-multiple":
         p = files["manifest_path"]; text = p.read_text(); assert text.endswith("1\n1\n")
-        p.write_text(text[:-4] + "2\n0\n1\n"); launch["manifest"] = _file(p)
+        p.write_text(text[:-4] + "2\n0\n1\n", newline="\n"); launch["manifest"] = _file(p)
         header["manifest_sha256"] = launch["manifest"]["sha256"]; _rewrite_sample(files, launch, header, pcs)
     elif damage == "wrong-sample-path": launch["sample"]["path"] += ".partial"
     else:

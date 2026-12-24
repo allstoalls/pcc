@@ -79,6 +79,7 @@ class _IntTextModel:
             # No operand is an instance of a str or bytes subclass.
             "py_str_payload": lambda _value: None, "py_bytes_payload": lambda _value: None,
             "py_int_to_i64": self.to_i64, "py_obj_index": self.index,
+            "py_int_max_str_digits": sys.get_int_max_str_digits,
             "py_exc_new": self.exception, "py_raise_owned": self.raise_owned,
             "py_err_occurred": lambda: int(self.error is not None),
             "_int_open_root": self.open_root, "_int_close_root": self.close_root,

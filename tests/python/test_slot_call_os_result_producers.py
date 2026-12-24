@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import sys
 import textwrap
 
 import pytest
@@ -245,14 +246,14 @@ PROGRAM = textwrap.dedent('''\
         raise ValueError('later')
     def main():
         value = take(value=os.path.join(part('root'), part('child')))
-        assert value == 'root/child'
+        assert value.replace(os.sep, '/') == 'root/child'
         gc.collect()
         assert events[:2] == ['make:root', 'make:child']
         assert events.count('drop:root') == 1
         assert events.count('drop:child') == 1
         assert take(value=os.path.basename('root/child')) == 'child'
         assert take(value=os.path.dirname('root/child')) == 'root'
-        assert take(value=os.path.join('root', *['leaf'], 'file')) == 'root/leaf/file'
+        assert take(value=os.path.join('root', *['leaf'], 'file')).replace(os.sep, '/') == 'root/leaf/file'
         assert take(value=os.path.normpath('root/../leaf')) == 'leaf'
         assert take(value=os.path.relpath('/root/leaf', '/root')) == 'leaf'
         assert os.path.isabs(take(value=os.path.abspath('.')))
@@ -294,6 +295,8 @@ PROGRAM = textwrap.dedent('''\
         print('OS_RESULT_OWNERSHIP_OK')
     main()
 ''')
+if sys.platform == "win32":  # CPython has no os.uname there.
+    PROGRAM = "".join(line for line in PROGRAM.splitlines(keepends=True) if "os.uname()" not in line)
 
 
 def test_os_result_native_program_reference(tmp_path):

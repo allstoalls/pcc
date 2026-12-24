@@ -542,6 +542,17 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         assert not output.exists()
 
 
+def test_macos_shards_start_one_worker_per_core(tmp_path):
+    for platform_id, width in (('macos-arm64', ['-n', '3']), ('linux-x86_64', []), ('windows-x86_64', [])):
+        command = gate.execution_command(tmp_path, 'integration', 'remainder', platform_id)
+        start = command.index('--tb=short') + 1
+        assert command[start:command.index('-p')] == width
+        assert gate.worker_count(platform_id) == (3 if width else 6)
+        for owner in gate.OWNERS:
+            assert gate.worker_count(platform_id, owner) == 6
+            assert '-n' not in gate.execution_command(tmp_path, 'integration', owner, platform_id)
+
+
 def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path, monkeypatch):
     for platform_id in ('linux-x86_64', 'linux-aarch64', 'macos-arm64'):
         command = gate.watchdog_command(tmp_path, 'integration', platform_id)
@@ -608,7 +619,8 @@ def test_current_host_watchdog_executes_real_pytest_body(tmp_path, monkeypatch):
     env.pop('PYTEST_ADDOPTS', None)
     gate.run_guarded(out, 'not integration', env, gate.host_platform())
     assert (corpus / 'executed').read_text() == 'real body'
-    assert gate.summarize(out, 'not integration')['status'] == 'PASS'
+    workers = gate.worker_count(gate.host_platform())
+    assert gate.summarize(out, 'not integration', workers=workers)['status'] == 'PASS'
 
 
 def test_shared_input_copies_original_receipt_without_symlink_or_build(tmp_path):
@@ -830,7 +842,7 @@ def test_manual_full_chain_keeps_shared_export_stage1_only(tmp_path, monkeypatch
                for chain in result['chains'])
 
 
-@pytest.mark.parametrize('inherited,shard', [(False, None), (True, None), (False, '1/16')])
+@pytest.mark.parametrize('inherited,shard', [(False, None), (True, None), (False, '1/20')])
 def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatch, inherited, shard):
     """Exercise routing with inert artifacts, not native compiler qualification."""
     from types import SimpleNamespace

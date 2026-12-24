@@ -16,6 +16,7 @@ import pytest
 from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
 from pcc.frontends.python import pipeline
 from pcc.tools.ir_to_obj import emit_object
+from tests.owned_c_execution import COMPILER_SUPPORT
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -138,7 +139,7 @@ def test_numeric_object_owns_every_runtime_math_abi_without_recursive_libcalls(
         obj = _numeric_object(tmp_path, target_triple=target_triple)
         assert MATH_SYMBOLS <= _defined_global_names(obj)
         assert MATH_SYMBOLS.isdisjoint(_nm_names(obj, "-u"))
-        assert _nm_names(obj, "-u") <= {"pcc_errno_set"}
+        assert _nm_names(obj, "-u") <= {"pcc_errno_set"} | COMPILER_SUPPORT
 
     linux_ir = _numeric_ir(
         tmp_path, target_triple="x86_64-unknown-linux-gnu"

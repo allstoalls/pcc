@@ -419,7 +419,7 @@ def parse_self_backend_module(ir_text: str) -> ParsedModule:
     # No target has a binary16 register class; carry half values as float.
     ir_text = legalize_half_floats(ir_text)
     type_context = TypeParseContext()
-    if is_x86_64_linux_triple(triple) and X86_DYNAMIC_ARRAY in ir_text:
+    if is_x86_64_linux_triple(triple) and (X86_DYNAMIC_ARRAY in ir_text or "llvm.stack" in ir_text):
         type_context.x86_dynamic_layout_supported = sysv_dynamic_layout_supported(ir_text)
     from .self_backend_debug import parse_debug_metadata
     type_context.debug_info = parse_debug_metadata(ir_text)

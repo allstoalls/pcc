@@ -65,37 +65,125 @@ def _type_repr(obj):
 
 
 class ForwardRef:
-    """A string used as a type argument (typing.ForwardRef)."""
+    """Wrapper that holds a forward reference (annotationlib.ForwardRef).
 
+    Constructor arguments:
+    * arg: a string representing the code to be evaluated.
+    * module: the module where the forward reference was created.
+      Must be a string, not a module object.
+    * owner: The owning object (module, class, or function).
+    * is_argument: Does nothing, retained for compatibility.
+    * is_class: True if the forward reference was created in class scope.
+
+    """
+
+    # annotationlib._Stringifier has the same slots and becomes one of these.
+    __slots__ = (
+        "__forward_is_argument__",
+        "__forward_is_class__",
+        "__forward_module__",
+        "__weakref__",
+        "__arg__",
+        "__globals__",
+        "__extra_names__",
+        "__code__",
+        "__text_node__",
+        "__cell__",
+        "__owner__",
+        "__stringifier_dict__",
+        "__resolved_str_cache__",
+    )
     _union_member = True
 
-    def __init__(self, arg, is_argument=True, module=None, *, is_class=False):
+    def __init__(self, arg, *, module=None, owner=None, is_argument=True, is_class=False):
         if not isinstance(arg, str):
-            raise TypeError("Forward reference must be a string -- got " + repr(arg))
-        self.__forward_arg__ = arg
-        self.__forward_module__ = module
+            raise TypeError(f"Forward reference must be a string -- got {arg!r}")
+        self.__arg__ = arg
+        self.__forward_is_argument__ = is_argument
         self.__forward_is_class__ = is_class
+        self.__forward_module__ = module
+        self.__owner__ = owner
+        # annotationlib gives the ones it makes the names they were read with.
+        self.__globals__ = None
+        self.__cell__ = None
+        self.__extra_names__ = None
+        self.__code__ = None
+        self.__text_node__ = None
+        self.__resolved_str_cache__ = None
+
+    def __init_subclass__(cls, /, *args, **kwds):
+        raise TypeError("Cannot subclass ForwardRef")
+
+    def evaluate(self, *, globals=None, locals=None, type_params=None, owner=None, format=1):
+        """Evaluate the forward reference and return the value.
+
+        If the forward reference cannot be evaluated, raise an exception.
+        """
+        # Its text is evaluated by a parser that few programs need: the import
+        # is linked for one that names evaluate.
+        from annotationlib import _evaluate
+        return _evaluate(self, globals=globals, locals=locals, type_params=type_params, owner=owner, format=format)
+
+    @property
+    def __forward_arg__(self):
+        return self.__arg__
+
+    @property
+    def __resolved_str__(self):
+        # __forward_arg__ with any names from __extra_names__ replaced
+        # with the type_repr of the value they represent
+        if self.__resolved_str_cache__ is None:
+            text = self.__arg__
+            for name, value in (self.__extra_names__ or {}).items():
+                text = text.replace(name, _type_repr(value))
+            self.__resolved_str_cache__ = text
+        return self.__resolved_str_cache__
+
+    @property
+    def __forward_code__(self):
+        from annotationlib import _forward_code
+        return _forward_code(self)
+
+    def _identity(self):
+        cell = self.__cell__
+        names = self.__extra_names__
+        return (
+            self.__arg__,
+            self.__forward_module__,
+            id(self.__globals__),  # dictionaries are not hashable, so hash by identity
+            self.__forward_is_class__,
+            # Two separate cells are always considered unequal in forward refs.
+            tuple(sorted([(name, id(held)) for name, held in cell.items()])) if isinstance(cell, dict) else id(cell),
+            self.__owner__,
+            tuple(sorted(names.items())) if names else None,
+        )
 
     def __eq__(self, other):
         if not isinstance(other, ForwardRef):
             return NotImplemented
-        return (self.__forward_arg__ == other.__forward_arg__
-                and self.__forward_module__ == other.__forward_module__
-                and self.__forward_is_class__ == other.__forward_is_class__)
+        return self._identity() == other._identity()
 
     def __hash__(self):
-        return hash((self.__forward_arg__, self.__forward_module__, self.__forward_is_class__))
+        return hash(self._identity())
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
 
     def __repr__(self):
-        extra = ""
+        extra = []
         if self.__forward_module__ is not None:
-            extra = ", module=" + repr(self.__forward_module__)
+            extra.append(f", module={self.__forward_module__!r}")
         if self.__forward_is_class__:
-            extra = extra + ", is_class=True"
-        return "ForwardRef(" + repr(self.__forward_arg__) + extra + ")"
+            extra.append(", is_class=True")
+        if self.__owner__ is not None:
+            extra.append(f", owner={self.__owner__!r}")
+        return f"ForwardRef({self.__resolved_str__!r}{''.join(extra)})"
 
 
-ForwardRef.__module__ = "typing"
+ForwardRef.__module__ = "annotationlib"
 
 
 def _type_convert(arg):

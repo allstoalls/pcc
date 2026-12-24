@@ -120,7 +120,7 @@ class KernelModel:
             pcc_cond_wait=self.cond_wait,
             pthread_cond_broadcast=self.raw_broadcast,
             pthread_cond_destroy=self.raw_destroy,
-            function_addr=lambda name: name, pthread_create=self.create,
+            function_addr=lambda name: name, pcc_os_thread_create=self.create,
             pthread_join=self.join, pthread_detach=lambda handle: 0,
             stack_alloc=lambda size: "stack", call_ptr1=self.callback,
             pcc_current_thread_id=self.register,
@@ -209,7 +209,7 @@ class KernelModel:
         self.events.append((event, status, pointer))
         self.actions.append(("log", event))
 
-    def create(self, handle, attributes, entry, start):
+    def create(self, handle, entry, start):
         self.actions.append(("create",))
         self.start_record = start
         self.store(handle, 0, 1000)

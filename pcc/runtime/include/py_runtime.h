@@ -1984,7 +1984,6 @@ PyObject *py_file_open(PyObject *path, PyObject *mode);
 PyObject *py_file_open_options(PyObject *path, PyObject *mode, PyObject *encoding,
                                PyObject *errors, PyObject *newline);
 PyObject *py_file_fdopen_function(void);
-PyObject *py_namedtempfile_function(void);
 PyObject *py_file_fspath(PyObject *path);
 PyObject *py_os_open_function(void);
 PyObject *py_os_close_function(void);
@@ -2100,11 +2099,6 @@ PyObject *py_shlex_split(PyObject *text);
 PyObject *py_shutil_which(PyObject *name);
 PyObject *py_shutil_which_path(PyObject *name, PyObject *path);
 PyObject *py_shutil_rmtree(PyObject *path, int32_t ignore_errors);
-/* Canonical managed tempfile.TemporaryDirectory class, NEW reference. */
-PyObject *py_tempdir_type(void);
-PyObject *py_tempfile_mkdtemp_function(void);
-PyObject *py_tempdir_new(PyObject *prefix);
-void py_tempdir_cleanup(PyObject *path);
 PyObject *py_time_monotonic(void);
 PyObject *py_time_perf_counter(void);
 PyObject *py_time_time(void);
@@ -2187,6 +2181,7 @@ PyObject   *py_os_makedirs(PyObject *path, int64_t mode, int32_t exist_ok);
 PyObject   *py_os_unlink(PyObject *path);
 PyObject   *py_os_rmdir(PyObject *path);
 PyObject   *py_os_replace(PyObject *source, PyObject *destination);
+PyObject   *py_os_rename(PyObject *source, PyObject *destination);
 PyObject   *py_os_chmod(PyObject *path, int64_t mode);
 PyObject   *py_os_fsync(int64_t fd);
 /* `os.access(path, mode)` — returns 1 (accessible) / 0 (not). */

@@ -61,7 +61,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "PyCpyHandleObject": ("foreign_ref", "c_owners"),
     "PyStrObject": ("byte_len", "cp_len", "hash", "data"),
     "PyListObject": ("length", "capacity", "items"),
-    "PyGenObject": ("qualname",),
+    "PyGenObject": ("code",),
     "PyInlineGenObject": ("length", "items"),
     "PyTupleObject": ("len", "items"),
     "PyDictObject": ("size", "capacity", "indices", "entries", "entries_used"),

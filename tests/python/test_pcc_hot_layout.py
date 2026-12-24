@@ -120,6 +120,8 @@ def test_every_hot_word_has_a_role_and_a_group():
         assert group, name
 
 
+# The tool reads Mach-O executables.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_isolated_groups_have_no_conflict_in_a_linked_executable(
     tmp_path, threaded_pcc_runtime_archive,
 ):

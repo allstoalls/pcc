@@ -668,24 +668,30 @@ def _source_uses_except_star(source: str) -> bool:
 def _source_uses_template_strings(source: str) -> bool:
     """Whether ``source`` may hold a ``t"..."`` literal, whose object the
     owned ``_templatelib`` makes."""
-    found = False
-    for quoted in ('t"', "t'", 'T"', "T'", 'tr"', "tr'", 'tR"', "tR'", 'Tr"', "Tr'", 'TR"', "TR'"):
-        start = source.find(quoted)
-        while start >= 0 and not found:
-            before = start
-            if len(quoted) == 2 and before > 0 and source[before - 1] in "rR":
-                before -= 1
-            # After a quote, a backslash or an option's dash it is text.
-            found = before == 0 or not (source[before - 1].isalnum() or source[before - 1] in "_\"'\\-")
-            start = source.find(quoted, start + 1)
-    if not found:
+    if not _holds_template_prefix(source, True):
         return False
-    # The masked text keeps the prefix of a literal and nothing of its inside.
-    for line in _source_import_discovery_text(source).splitlines():
-        for word in line.replace("(", " ").replace("[", " ").replace("{", " ").replace("=", " ").replace(
-                ",", " ").replace(":", " ").split():
-            if word.lower() in ("t", "rt", "tr"):
-                return True
+    # The masked text has a blank where the literal was, after its prefix.
+    masked = _source_import_discovery_text(source).splitlines()
+    for number, line in enumerate(source.splitlines()):
+        if _holds_template_prefix(line, True) and _holds_template_prefix(masked[number], False):
+            return True
+    return False
+
+
+def _holds_template_prefix(text: str, quoted: bool) -> bool:
+    """Whether a template string's prefix stands before a quote, or before
+    the blank of the masked text."""
+    for prefix in ("t", "T", "tr", "tR", "Tr", "TR"):
+        for after in ('"', "'") if quoted else (" ",):
+            start = text.find(prefix + after)
+            while start >= 0:
+                before = start
+                if len(prefix) == 1 and before > 0 and text[before - 1] in "rR":
+                    before -= 1
+                # After a quote, a backslash or an option's dash it is text.
+                if before == 0 or not (text[before - 1].isalnum() or text[before - 1] in "_\"'\\-"):
+                    return True
+                start = text.find(prefix + after, start + 1)
     return False
 
 

@@ -29,7 +29,7 @@ runs (user_function_lowering).
 from __future__ import annotations
 
 from pcc.frontends.python import py_parse as pp
-from pcc.frontends.python.class_annotations import _name, _number, _store, _text
+from pcc.frontends.python.class_annotations import _name, _number, _store, _text, with_fake_globals
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import (
@@ -210,6 +210,11 @@ def _annotating_decorator(node, name, lifter) -> list:
     ]
 
 
+def annotate_definition(name, entries, lifter, line):
+    """The accessor of the decorated module-level ``def name`` on ``line``."""
+    return _definition(ACCESSOR_PREFIX + decorated_accessor_key(name, line), entries, [], lifter, line)
+
+
 def _definition(key, entries, scope, lifter, line):
     """``def key(format): return {...}``. ``scope`` is the expression of the
     class the annotations belong to and the names that its body binds."""
@@ -229,18 +234,23 @@ def _definition(key, entries, scope, lifter, line):
             else_body=[], line=line,
         ),
     ]
-    if scope and not lifter.dataclass_imports.future:
-        owner = scope[0]
+
+    def build(shown):
+        return [pp._Return(value=pp._Dict(keys=keys, values=shown, line=line), line=line)]
+
+    def value_of(name):
+        if name not in scope[1:]:
+            return _name(name, line)
+        return pp._Ternary(
+            cond=pp._Compare(op="in", lhs=_text(name, line), rhs=_member(scope[0], "__dict__", line), line=line),
+            then_expr=_member(scope[0], name, line), else_expr=_name(name, line), line=line,
+        )
+
+    if not lifter.dataclass_imports.future:
+        body.extend(with_fake_globals(values, value_of, build, line))
         for name in rename_reads(values, scope[1:], _CLASS_VALUE):
-            body.append(_store(
-                _name(_CLASS_VALUE + name, line),
-                pp._Ternary(
-                    cond=pp._Compare(op="in", lhs=_text(name, line), rhs=_member(owner, "__dict__", line), line=line),
-                    then_expr=_member(owner, name, line), else_expr=_name(name, line), line=line,
-                ),
-                line,
-            ))
-    body.append(pp._Return(value=pp._Dict(keys=keys, values=values, line=line), line=line))
+            body.append(_store(_name(_CLASS_VALUE + name, line), value_of(name), line))
+    body.extend(build(values))
     return pp._FuncDef(
         name=key, params=[("", "format", None, None)], body=body, line=line, decorators=[], type_params=[],
     )
@@ -256,7 +266,7 @@ def decorated_accessor_key(name, line):
 
 
 def add_decorated_annotate_accessors(module, candidates, pcc_names=()):
-    """``module`` with an ``__annotate__`` accessor per ``(key, entries)``
+    """``module`` with an ``__annotate__`` accessor per ``(key, entries, definitions)``
     whose decorated def the module still holds (an overload stub a later
     def replaces is gone) and some decorator of which runs at run time.
 
@@ -275,6 +285,9 @@ def add_decorated_annotate_accessors(module, candidates, pcc_names=()):
     definitions = []
     for candidate in candidates:
         if candidate[0] not in kept:
+            continue
+        if candidate[2]:
+            definitions.extend(candidate[2])
             continue
         for stmt in _accessor_definitions(candidate[0], candidate[1], future, module.name):
             definitions.append(stmt)

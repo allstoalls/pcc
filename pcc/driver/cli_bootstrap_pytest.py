@@ -402,7 +402,7 @@ def run_pcc1_pytest(argv, executable: str, timeout_seconds: int) -> int:
     i = 0
     while i < len(files):
         src = files[i]
-        tag = _pcc1_pytest_sanitize_tag(src)
+        tag = _pcc1_pytest_sanitize_tag(src)[-80:]  # Windows bounds a whole path.
         runner_src = os.path.join(
             scratch,
             "runner_" + str(i) + "_" + tag + ".py",

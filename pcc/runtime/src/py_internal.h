@@ -927,7 +927,9 @@ typedef struct {
     void *capi_method;
     PyObject *capi_self;
     PyObject *capi_module;
-    PyObject *capi_weakreflist;
+    /* Static descriptor of the definition (py_code_object.CODE_*), or NULL;
+     * not an object: neither counted nor visited by the collector. */
+    const void *definition;
     void *capi_vectorcall;
     /* pcc-private native-function payload follows the public C-API prefix. */
     PyNativeFuncEntry entry;
@@ -956,10 +958,10 @@ typedef struct {
     int64_t state;
     int64_t done;
     PyObject *send_value;
-    /* The generator function's __qualname__, a static C string the
-     * compiler emits (outer.<locals>.gen); __name__ is its last dotted
-     * part. NULL when the creator named none. */
-    const char *qualname;
+    /* The static descriptor of the generator function's definition, which
+     * the compiler emits (py_code_object.py). NULL when the creator gave
+     * none. */
+    const void *code;
 } PyGenObject;
 
 typedef struct {

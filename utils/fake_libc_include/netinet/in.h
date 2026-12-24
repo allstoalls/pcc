@@ -90,4 +90,9 @@ struct sockaddr_in6 {
 #define INADDR_LOOPBACK 0x7f000001U
 #define INADDR_BROADCAST 0xffffffffU
 #define INADDR_NONE 0xffffffffU
+
+__uint16_t htons(__uint16_t value);
+__uint16_t ntohs(__uint16_t value);
+__uint32_t htonl(__uint32_t value);
+__uint32_t ntohl(__uint32_t value);
 #endif

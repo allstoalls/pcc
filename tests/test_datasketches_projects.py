@@ -84,9 +84,9 @@ def test_rust_crate_stops_at_a_range_expression_argument():
     # operators (bloom/sketch.rs:33:31), `fn union` (185:12, a weak keyword),
     # the `for` tuple pattern with its `|=` (194:13, 195:19) and the
     # reference pattern of `for &word in` (434:17): a `..=` range expression
-    # is passed as an argument (RangeInclusive values are not parsed).
+    # is passed as an argument (RangeInclusive values are not implemented).
     with pytest.raises(RustError, match=r"^src/lib\.rs: src/bloom/mod\.rs: src/bloom/sketch\.rs: 486:46: "
-                                        r"expected ',', found '\.\.='"):
+                                        r"range expressions outside a for loop are not implemented"):
         parse_crate_sources('src/lib.rs', units, crate_name='datasketches', edition=2024,
                             configuration=configuration)
 

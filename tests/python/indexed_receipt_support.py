@@ -396,10 +396,11 @@ def read_indexed_inputs(dump, record, binary, read_bounded, *,
     outer gate calls this again and re-runs semantic predicates; PASS is not input.
     """
     files = inventory_dump(dump)
-    if "indexed-capture-failed" in files:  # The producer's own reason, for the test log.
-        print("indexed capture failed:", files["indexed-capture-failed"].read_bytes()[:1024])
+    # The producer's own reason, which a missing manifest leaves as the only clue.
+    failed = files.get("indexed-capture-failed")
+    reason = failed.read_bytes()[:1024].decode("utf-8", "replace") if failed else ""
     assert "invocation.json" in files and "link.json" in files, (
-        "MISSING: indexed completion manifest among " + ", ".join(sorted(files)[:8])
+        "MISSING: indexed completion manifest among " + ", ".join(sorted(files)[:8]) + " " + reason
     )
     sizes = {name: path.stat().st_size for name, path in files.items()}
     json_names = [name for name in files if name.endswith(".json")]

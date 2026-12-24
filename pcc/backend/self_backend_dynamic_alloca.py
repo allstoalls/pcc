@@ -30,6 +30,11 @@ from .self_backend_wide_int import (
 
 
 DYNAMIC_ALLOCA_INTRINSIC = "llvm.pcc.dynamic.alloca"
+# LLVM LangRef: stacksave returns the stack pointer, and stackrestore releases
+# every dynamic allocation made since then. Both need a frame that is addressed
+# and left through the frame pointer, as a dynamic allocation does.
+STACK_SAVE_INTRINSIC = "llvm.stacksave"
+STACK_RESTORE_INTRINSIC = "llvm.stackrestore"
 X86_DYNAMIC_ARRAY = "llvm.pcc.x86.dynamic.array"
 _X86_DYNAMIC_ARRAY_DECL = "declare ptr @" + X86_DYNAMIC_ARRAY + "(i64, i64, i64)"
 _DYNAMIC_ALLOCA_DECLARATION = "declare ptr @" + DYNAMIC_ALLOCA_INTRINSIC + "(i64, i64)"
@@ -187,9 +192,9 @@ def _sysv_counted_array_line(indent, result, marker, element_type, count_type, c
     # the machine multiply can reject wrap *before* changing the stack.
     if count_type not in ("i1", "i8", "i16", "i32", "i64"):
         raise BackendUnavailable("x86_64 dynamic alloca requires a supported unsigned count width")
-    # Unmarked or stripped IR might be a C block-scoped VLA, for which
-    # the frontend does not yet emit every required stackrestore. Retain
-    # the rejection rather than inferring function lifetime from absence.
+    # Unmarked or stripped IR might be a C block-scoped array whose frontend
+    # did not emit the stackrestore that bounds its storage. Retain the
+    # rejection rather than inferring that promise from absence.
     proof = None
     plain = []
     prefix = "!pcc.alloca.function_lifetime "

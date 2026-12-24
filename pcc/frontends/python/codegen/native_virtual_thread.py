@@ -30,6 +30,7 @@ from pcc.frontends.python.codegen.generator_lowering import (
     generator_may_park_child_slot,
     take_generator_frame_result,
 )
+from pcc.frontends.python.codegen.local_bound_lowering import function_named
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.vthread_effect_analysis import (
     vthread_proven_direct_name_call,
@@ -2028,7 +2029,7 @@ class NativeVirtualThreadLoweringMixin:
                 "pcc.virtual_thread.spawn requires a closed-world function "
                 "name; dynamic callable targets cannot prove may_park"
             )
-        fn = self.functions.get(target.ident)
+        fn = function_named(self, target.ident)
         if fn is None:
             raise L1CodegenError(
                 "pcc.virtual_thread.spawn target is not a compiled "

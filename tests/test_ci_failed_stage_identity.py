@@ -312,6 +312,7 @@ def test_diagnostic_cannot_alias_success_bundle_or_native_inputs(fixture, monkey
         native_inputs.admit(case["root"], directory, domain="python", lane="integration")
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("failure_phase", ["canary_compile", "canary_run", None])
 def test_real_producer_owner_records_only_failed_child_and_preserves_budgets(fixture, monkeypatch, failure_phase):
     case = fixture()
@@ -400,6 +401,7 @@ def test_early_failure_removes_stale_identity_without_rebinding_it(tmp_path, mon
     assert not stale.exists()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_actual_shared_then_reused_gc0_failure_keeps_its_own_identity_and_limits(fixture, monkeypatch):
     case = fixture()
     root = case["root"]
@@ -515,6 +517,7 @@ def test_failure_json_inventory_rejects_wrong_canary_diagnostic(tmp_path, fault)
         _assert_failure_json_inventory(tmp_path, marker)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("fault", ["create", "write", "write_cleanup", "close", "publish", "cleanup_published"])
 def test_output_faults_preserve_original_failure_and_never_publish_partial_json(fixture, monkeypatch, fault):
     case = fixture()
@@ -895,6 +898,7 @@ def test_emission_requires_this_captured_invocation_not_just_valid_failure_json(
     assert not output(case).exists()
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_repeated_same_lease_failure_cannot_reuse_previous_occurrence(fixture, monkeypatch):
     case = fixture()
     state = _modeled_producer(case, monkeypatch, child_fails=True)

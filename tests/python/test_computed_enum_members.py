@@ -617,7 +617,9 @@ def test_a_function_reads_the_enum_names_of_its_scope():
 def test_the_compiler_does_not_depend_on_enum():
     root = Path(__file__).resolve().parents[2]
     listed = subprocess.run(["git", "ls-files", "pcc"], cwd=root, capture_output=True, text=True, check=True)
-    named = [root / name for name in listed.stdout.splitlines() if name.endswith(".py")]
+    # The standard library is not the compiler: pstats has enums of its own.
+    named = [root / name for name in listed.stdout.splitlines()
+             if name.endswith(".py") and not name.startswith("pcc/stdlib/")]
     assert len(named) > 1000
     users = []
     for path in named:

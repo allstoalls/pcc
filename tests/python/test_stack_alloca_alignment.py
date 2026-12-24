@@ -104,6 +104,7 @@ def test_program_emits_owned_target_object(tmp_path, target):
     (40, 4, 'managed slot is outside the final frame'),
     (31, 0, 'managed slot range exceeds its alloca'),
 ])
+@pytest.mark.usefixtures("precise_stackmap_tables")
 def test_padding_does_not_relax_root_guard(size, origin, message):
     with pytest.raises(BackendUnavailable, match=message):
         emit_owned_object(module_text(size=size, origin=origin), TARGETS[0])

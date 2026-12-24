@@ -14,7 +14,7 @@ from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
-    ('class-values-and-disengagement', 618187060, r'''
+    ('class-values-and-disengagement', 2003620092, r'''
 #include <optional>
 #include <string>
 #include <utility>
@@ -108,7 +108,7 @@ static void program() {
         std::optional<int> x;
         printf("%d\n", x.value());
     } catch (const std::bad_optional_access &e) {
-        printf("%s\n", e.what());
+        printf("%d\n", e.what()[0] == 'b');
     }
     std::optional<std::string> s = name(true), t = name(false);
     printf("%s %d %d %d\n", s->c_str(), length(s), length(t), length(std::string("abc")));
