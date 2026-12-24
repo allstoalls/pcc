@@ -11,6 +11,7 @@ from pcc.ir.managed import I1, I8, I32, I64, word
 
 from .runtime import FLOAT, FUNCTION, PARTIAL, TEXT, special_word
 
+ARGUMENTS = 1 << 17  # Bytes of program arguments that are read on Linux.
 CONDITIONS = {}
 OPERATIONS = {}
 
@@ -312,6 +313,34 @@ def _write_to(runtime, builder, descriptor, value):
     builder.call(runtime.output.write_helper(), [
         _descriptor(runtime, builder, descriptor), runtime.payload(builder, handle), runtime.element_count(builder, handle)])
     return word(1)
+
+
+@operation("arguments", "")
+def _arguments(runtime, builder):
+    """The name of the program and its arguments, each with a zero byte after it."""
+    def emit(function, b):
+        output, double = runtime.output, I8.as_pointer().as_pointer()
+        if output.darwin:
+            count = b.load(b.call(output.external("_NSGetArgc", I32.as_pointer(), []), []))
+            vector = b.load(b.call(output.external("_NSGetArgv", double.as_pointer(), []), []))
+            first = b.load(vector)  # The system stores the arguments one after another.
+            last = b.load(b.gep(vector, [b.sub(b.sext(count, I64), word(1))]))
+            end = b.add(b.ptrtoint(last, I64), b.call(output.external("strlen", I64, [I8.as_pointer()]), [last]))
+            size = b.add(b.sub(end, b.ptrtoint(first, I64)), word(1))
+            text = runtime.new_bytes(b, size)
+            runtime.move(b, runtime.payload(b, text), first, size)
+        else:
+            path = runtime.bytes_data(b"/proc/self/cmdline")
+            descriptor = output.open(b, path, "input")
+            block = runtime.new_bytes(b, word(ARGUMENTS))
+            size = output.read(b, descriptor, runtime.payload(b, block), word(ARGUMENTS))
+            size = b.select(b.icmp_signed("<", size, word(0)), word(0), size)
+            output.close(b, descriptor)
+            text = runtime.new_bytes(b, size)
+            runtime.move(b, runtime.payload(b, text), runtime.payload(b, block), size)
+            runtime.drop(b, block)
+        b.ret(b.ptrtoint(text, I64))
+    return builder.call(runtime.helper("arguments", I64, [], emit), [])
 
 
 @operation("close", "i", "i")

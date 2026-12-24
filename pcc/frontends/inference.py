@@ -20,9 +20,26 @@ class Variable:
 
 class Constructed:
     __slots__ = ("name", "arguments")
+    link = None
 
     def __init__(self, name, arguments=()):
         self.name, self.arguments = name, tuple(arguments)
+
+
+class Rigid(Constructed):
+    """An unknown type that a signature or a pattern introduces.
+
+    A pattern may reveal what it is. `Inference.refine` then gives it a link,
+    which `restore` removes after the part of the program that the pattern guards.
+    """
+    __slots__ = ("link", "age")
+    ages = 0
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.link = None
+        Rigid.ages += 1
+        self.age = Rigid.ages
 
 
 @dataclass(frozen=True)
@@ -51,12 +68,31 @@ def functions(parameters, result):
 
 def prune(type_):
     """The type itself, without the variables that stand for it."""
-    found = type_
-    while isinstance(found, Variable) and found.link is not None:
+    found, lasting = type_, True
+    while found.link is not None:
+        lasting = lasting and type(found) is Variable
         found = found.link
-    while isinstance(type_, Variable) and type_.link is not None:
+    while lasting and type_.link is not None:
         type_.link, type_ = found, type_.link
     return found
+
+
+def named(type_):
+    """Like `prune`, but an unknown type that a pattern revealed keeps its name."""
+    while type(type_) is Variable and type_.link is not None:
+        type_ = type_.link
+    return type_
+
+
+def mentions(type_, part):
+    pending = [type_]
+    while pending:
+        item = prune(pending.pop())
+        if item is part:
+            return True
+        if not isinstance(item, Variable):
+            pending.extend(item.arguments)
+    return False
 
 
 def variables_of(type_):
@@ -75,6 +111,7 @@ class Inference:
     def __init__(self):
         self.level = 0
         self.bound = None  # Called with (variable, type) when a variable with classes gets a type.
+        self.refined = []  # The unknown types with a link, in order.
 
     def fresh(self):
         return Variable(self.level)
@@ -88,18 +125,46 @@ class Inference:
     def unify(self, left, right):
         pending = [(left, right)]
         while pending:
-            a, b = pending.pop()
-            a, b = prune(a), prune(b)
+            first, second = pending.pop()
+            a, b = prune(first), prune(second)
             if a is b:
                 continue
             if isinstance(a, Variable):
-                self.assign(a, b, left, right)
+                self.assign(a, named(second), left, right)
             elif isinstance(b, Variable):
-                self.assign(b, a, left, right)
+                self.assign(b, named(first), left, right)
             elif a.name != b.name or len(a.arguments) != len(b.arguments):
                 raise Mismatch(left, right)
             else:
                 pending.extend(zip(a.arguments, b.arguments))
+
+    def refine(self, left, right):
+        """Assume that two types are equal, until `restore`. False if they cannot be."""
+        pending = [(left, right)]
+        while pending:
+            a, b = map(prune, pending.pop())
+            if a is b:
+                continue
+            if isinstance(a, Variable) or isinstance(b, Variable):
+                self.unify(a, b)
+            elif isinstance(a, Rigid) or isinstance(b, Rigid):
+                if not isinstance(a, Rigid) or isinstance(b, Rigid) and b.age > a.age:
+                    a, b = b, a
+                if mentions(b, a):
+                    return False
+                a.link = b
+                self.refined.append(a)
+            elif a.name != b.name or len(a.arguments) != len(b.arguments):
+                return False
+            else:
+                pending.extend(zip(a.arguments, b.arguments))
+        return True
+
+    def restore(self, count):
+        """Forget what was assumed after the first `count` refinements."""
+        for item in self.refined[count:]:
+            item.link = None
+        del self.refined[count:]
 
     def assign(self, variable, type_, left, right):
         """Let the variable stand for the type, whose variables must outlive it."""

@@ -81,6 +81,7 @@ class Matching:
 
     def __init__(self, fresh, lazy=False):
         self.fresh, self.lazy = fresh, lazy
+        self.settled = set()  # Names of variables whose values are not suspended.
 
     def compile(self, subjects, clauses, failure):
         """Match variables against clauses; `failure` is the term for no match."""
@@ -111,8 +112,9 @@ class Matching:
             for name in names:
                 result = Let(name, bound[name], result)
             return result
-        if self.lazy:
+        if self.lazy and subjects[column].name not in self.settled:
             forced = self.fresh("value")
+            self.settled.add(forced)
             value = subjects[column]
             subjects = [*subjects[:column], Var(forced), *subjects[column + 1:]]
             rows = [(item[0], self.rename(item[1], value, Var(forced)), *item[2:]) for item in rows]
@@ -219,10 +221,13 @@ class Matching:
                 if first.identity is None or pattern.identity is None:
                     again.append(len(yes))  # Both tests may succeed.
                     yes.append(row)
-        return If(first.test(subjects[column]), self.settled(subjects, yes, again, column, fail),
+        test = first.test(subjects[column])
+        if isinstance(test, Int) and test.value:
+            return self.settled_rows(subjects, yes, again, column, fail)
+        return If(test, self.settled_rows(subjects, yes, again, column, fail),
                   self.match(subjects, no, fail))
 
-    def settled(self, subjects, rows, again, column, fail):
+    def settled_rows(self, subjects, rows, again, column, fail):
         """The rows after a test succeeded. Rows in `again` still have a test of the same value."""
         if not again:
             return self.open(subjects, rows, column, fail)

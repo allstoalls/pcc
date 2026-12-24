@@ -33,10 +33,14 @@ def link(module, entry="run"):
                                    parse_relocatable(observer_object()), parse_relocatable(program)], entry="_start")
 
 
-def execute(module, directory, rounds=1, timeout=20):
-    """Run `rounds` times in one process. Outcome.growth is what the last round kept."""
+def execute(module, directory, rounds=1, timeout=20, text=""):
+    """Run `rounds` times in one process, in `directory`, with `text` as standard input.
+
+    Outcome.growth is what the last round kept.
+    """
     path = Path(directory) / "program"
     path.unlink(missing_ok=True)  # macOS kills a program whose signed file was rewritten in place.
     path.write_bytes(link(module))
     os.chmod(path, 0o755)
-    return Outcome(subprocess.run([str(path), "0", str(rounds)], capture_output=True, timeout=timeout))
+    return Outcome(subprocess.run([str(path), "0", str(rounds)], input=text.encode(), capture_output=True,
+                                  timeout=timeout, cwd=directory))
