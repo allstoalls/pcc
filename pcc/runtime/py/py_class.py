@@ -2842,21 +2842,25 @@ def _class_vars(cls):
         members = pcc_class_builtin_namespace(index)
     elif ptr_eq(cls, _object_root()) != 0:
         members = pcc_class_object_namespace()
-    if ptr_is_null(members) != 0:
+    if ptr_is_null(members) != 0 and py_err_occurred() != 0:
+        return null()
+    doc = _builtin_class_text(cls, 2)
+    if ptr_is_null(members) != 0 and ptr_is_null(doc) != 0:
         if py_err_occurred() != 0:
             return null()
         py_incref(attrs)
         return attrs
     merged = py_dict_new()
     if ptr_is_null(merged) == 0:
-        py_dict_update(merged, members)
+        if ptr_is_null(members) == 0:
+            py_dict_update(merged, members)
         py_dict_update(merged, attrs)
-        doc = _builtin_class_text(cls, 2)
         if ptr_is_null(doc) == 0:
             key = py_str_new(cstr("__doc__"), 7)
             py_dict_set(merged, key, doc)
             py_decref(key)
-            py_decref(doc)
+    if ptr_is_null(doc) == 0:
+        py_decref(doc)
     return merged
 
 
@@ -2941,8 +2945,15 @@ def _class_attr_lookup_in_mro(cls, name):
 
 
 def _generated_doc(owner, absent):
-    """The docstring that a dataclass without one generates when it is first
-    read, or ``absent``. ``owner`` keeps the text, as in CPython."""
+    """The docstring of a class whose namespace has None for it: a builtin's
+    text, the one that a dataclass generates when it is first read, or
+    ``absent``. A dataclass keeps the text, as in CPython."""
+    if (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        doc = _builtin_class_text(owner, 2)
+        if ptr_is_null(doc) != 0:
+            return absent if py_err_occurred() == 0 else null()
+        py_decref(absent)
+        return doc
     doc = py_dataclass_doc(owner)
     if ptr_is_null(doc) != 0:
         return absent if py_err_occurred() == 0 else null()

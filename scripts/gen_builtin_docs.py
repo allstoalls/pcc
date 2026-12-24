@@ -129,7 +129,7 @@ def generate() -> str:
         if isinstance(value, types.BuiltinFunctionType):
             top[name] = _texts(value)
     for one in owners:
-        doc = one.__dict__.get("__doc__")
+        doc = one.__doc__  # property and type have a descriptor in the namespace
         top[one.__name__] = (one.__text_signature__ or "", doc if isinstance(doc, str) else "")
     members = {}
     special = {}
