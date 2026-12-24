@@ -196,7 +196,7 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
-              "io_file_codecs", "io_file_errors"):
+              "io_file_codecs", "io_file_errors", "buffer_exporters"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("file_control", "terminal_control", "posix_subprocess"):

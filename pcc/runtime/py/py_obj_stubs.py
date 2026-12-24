@@ -152,6 +152,7 @@ py_func_display_name = extern("py_func_display_name", (c_ptr,), c_ptr)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+py_bytes_join_buffers = extern("py_bytes_join_buffers", (c_ptr, c_ptr), c_ptr)
 pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
@@ -3766,8 +3767,7 @@ def _bytes_join_list(sep, sep_len: int, lst):
         total: int = _bytes_join_list_size_locked(sep_len, lst, length_slot)
         pcc_list_unlock(locked)
         if total <= -2:
-            py_raise_owned(py_exc_new(3, cstr("sequence item: expected a bytes-like object")))
-            return null()
+            return py_bytes_join_buffers(sep, lst)
         if total < 0:
             return null()
         length: int = load_i64(length_slot, 0)
@@ -3809,7 +3809,8 @@ def _bytes_join_list(sep, sep_len: int, lst):
 def py_bytes_join(sep, lst):
     # bytes.join / bytearray.join over a list or tuple of bytes-like items.
     # The result takes the separator's
-    # family.  Items that are not bytes/bytearray raise TypeError.  This is
+    # family.  py_bytes_join_buffers takes over when an item is neither bytes
+    # nor bytearray.  This is
     # the O(n) bulk-building primitive (chunks + one join) that replaces
     # quadratic bytearray += under pcc1.
     if ptr_is_null(sep) or ptr_is_null(lst):
@@ -3843,8 +3844,7 @@ def py_bytes_join(sep, lst):
             return null()
         tag: int = _type_of(e)
         if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
-            py_raise_owned(py_exc_new(3, cstr("sequence item: expected a bytes-like object")))
-            return null()
+            return py_bytes_join_buffers(sep, lst)
         if i > 0:
             if total > 9223372036854775807 - sep_len:
                 return null()

@@ -93,6 +93,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_buffer_method_view = extern("py_buffer_method_view", (c_ptr,), c_ptr)
 py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -220,7 +221,7 @@ def PyObject_CheckBuffer(obj) -> int:
     type_obj = pcc_capi_cext_type_for_object(obj)
     if not ptr_is_null(type_obj) and not ptr_is_null(PyType_GetSlot(type_obj, 1)):
         return 1
-    return 0
+    return 1 if py_obj_special_state(obj, cstr("__buffer__")) == 1 else 0
 
 
 def _buffer_get_open_roots(obj, flags: int, roots) -> int:
@@ -326,7 +327,14 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
                 result = stack_alloc(4)
                 call_c_abi(getbuffer, "i32", ("ptr", "ptr", "i32"), (obj, view, flags), result)
                 return load_i32(result, 0)
-        _not_a_buffer(obj, null())
+        exported = py_buffer_method_view(obj)
+        if not ptr_is_null(exported):
+            # view->obj is this memoryview, not the object CPython gives.
+            status: int = PyObject_GetBuffer(exported, view, flags)
+            py_decref(exported)
+            return status
+        if py_err_occurred() == 0:
+            _not_a_buffer(obj, null())
         return -1
     if registered == _GET_READONLY:
         py_raise_owned(py_exc_new(62, cstr("Object is not writable.")))  # PY_EXC_BUFFERERROR
