@@ -84,8 +84,7 @@ def parse(parser, definition, explicit, constexpr, inline=False):
         if not dtype.complete:
             _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
     declared_only = parser._peek().value == ";"
-    if (parser._peek().value != "{" and not declared_only
-            or declared_only and (constexpr or getattr(definition.dtype, "instantiation", None) is not None)):
+    if parser._peek().value != "{" and not declared_only or declared_only and constexpr:
         _unsupported("this declaration of a conversion function is not implemented", parser._peek().coord)
     if not declared_only and definition.dtype.internal_linkage and not static_definitions(definition.dtype):
         raise CppDiagnostic("cpp.unsupported.class-linkage",
@@ -136,16 +135,11 @@ def parse_definition(parser, inline=False):
     """`C::operator T() const {...}`, whose type is looked up in the class."""
     from pcc.frontends.cpp.inline_methods import define_outside
     from pcc.frontends.cpp.members import declare_member_function
-    from pcc.frontends.cpp.classes import require_complete
+    from pcc.frontends.cpp.classes import require_complete, require_enclosing_scope
     parent, coord = parser.scope, parser._peek().coord
     owner = _owner(parser)
     require_complete(owner, coord)
-    enclosing = owner.declaration_scope
-    while enclosing is not None and enclosing is not parent:
-        enclosing = enclosing.parent
-    if enclosing is None:
-        raise CppDiagnostic("cpp.member-definition-namespace",
-                            "a member definition must be in an enclosing namespace", coord)
+    require_enclosing_scope(parser, owner, parent, coord)
     definition = owner.definition
     parser.scope = Scope(definition.scope)
     try:
@@ -164,6 +158,9 @@ def parse_definition(parser, inline=False):
     declaration, this = _declaration(parser, symbol, coord)
     if is_class_type(dtype):
         declaration = declaration.materialize(parser)
+    if parser.kept_definition is not None:
+        from pcc.frontends.cpp.outside_members import keep_function
+        return keep_function(parser, symbol, dtype, scope, [], declaration, this, coord)
     define_outside(parser, symbol, declaration, inline, coord)
     return parser._bind_function_body(symbol, dtype, scope, [], declaration, this, definition, coord)
 

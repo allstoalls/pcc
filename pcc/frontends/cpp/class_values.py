@@ -468,8 +468,8 @@ def _user_assignment(parser, lhs, rhs, coord):
         require_usable(method, coord)
     if getattr(method, "deleted", False) or method.dtype != ReferenceType(owner):
         return None
-    if (getattr(owner, "template_origin", None) is not None
-            and getattr(method, "class_template_instance", None) is None):
+    from pcc.frontends.cpp.outside_members import has_body
+    if getattr(owner, "template_origin", None) is not None and not has_body(method):
         # A declaration alone may suppress implicit copies without providing
         # an assignment implementation. Only request an actual member body.
         return None

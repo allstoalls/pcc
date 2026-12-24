@@ -111,7 +111,7 @@ def test_namespace_string_is_constructed_before_main():
 @pytest.mark.parametrize("source,code", (
     ("template<class T=T> struct Bad;", "cpp.invalid-template-default"),
     ("template<class T=int,class U> struct Bad;", "cpp.invalid-template-default-order"),
-    ("template<class T> struct X; template<class T=int> struct X;", "cpp.unsupported.template-default-arguments"),
+    ("template<class T=int> struct X; template<class T=int> struct X;", "cpp.default-argument-redefinition"),
     ("template<class T> struct X; X<> *p;", "cpp.template-argument-count"),
     ("template<class T> struct X; X<int,int>*p;", "cpp.template-argument-count"),
 ))

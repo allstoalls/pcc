@@ -362,13 +362,20 @@ _THREAD_SPECIFIERS = ("constinit", "static", "thread_local")
 
 
 def thread_local_ahead(parser):
-    """Whether `thread_local` is among the specifiers that start this declaration."""
+    """Whether `thread_local` is among the specifiers that start this declaration of no class member."""
+    from pcc.frontends.cpp.member_pointers import separator_at
     tokens, index = parser.cursor.tokens, parser.cursor.position
+    found = False
     while tokens[index].value in _THREAD_SPECIFIERS:
-        if tokens[index].value == "thread_local":
-            return True
+        found = found or tokens[index].value == "thread_local"
         index += 1
-    return False
+    if not found:
+        return False
+    while tokens[index].value not in ("=", ";", "{", "(", "[") and tokens[index].kind != "EOF":
+        index += 1
+    # `T C::m`
+    return not (tokens[index - 1].kind == "ID" and tokens[index - 2].value in ("::", ":") and (
+        separator_at(tokens, index - 2) or separator_at(tokens, index - 3)))
 
 
 def parse_thread_local(parser):

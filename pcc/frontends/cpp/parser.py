@@ -250,6 +250,9 @@ class CppParser:
         self.partial_variant = None
         # The parameters and the scope of the partial specialization whose arguments are being parsed.
         self.partial_template_patterns = None
+        # The specialization whose member is being defined after its class, and what
+        # keeps the body of that definition for a request (outside_members.py).
+        self.outside_member = self.kept_definition = None
         self.instantiating_template = False
         self.unevaluated_depth = 0
         from pcc.frontends.cpp.constant_calls import ConstantCalls
@@ -315,6 +318,7 @@ class CppParser:
         self.nonthrowing_entries = []
         self.exception_types = None
         self.explicit_instantiations = set()
+        self.explicit_class_instantiations = set()
         # The goto statements and labels of the body that is being bound.
         self.function_jumps = None
         self.constexpr_if_depth = 0
@@ -406,7 +410,13 @@ class CppParser:
         return self.instance_registry.pending
 
     def _declarations(self, namespace_body=False, single=False):
-        from pcc.frontends.cpp.explicit_instantiations import ahead as explicit_instantiation_ahead
+        from pcc.frontends.cpp.explicit_instantiations import (
+            ahead as explicit_instantiation_ahead,
+            class_declaration_ahead as class_instantiation_declaration_ahead,
+        )
+        from pcc.frontends.cpp.outside_members import (
+            define_function as define_specialization_function, function_ahead as specialization_function_ahead,
+        )
         from pcc.frontends.cpp.specialization_members import (
             ahead as specialization_member_ahead, define as define_specialization_member,
         )
@@ -437,6 +447,9 @@ class CppParser:
             elif value == "template" and explicit_instantiation_ahead(self):
                 from pcc.frontends.cpp.explicit_instantiations import parse as parse_instantiation
                 parse_instantiation(self)
+            elif value == "extern" and class_instantiation_declaration_ahead(self):
+                from pcc.frontends.cpp.explicit_instantiations import parse_declaration
+                parse_declaration(self)
             elif value == "template":
                 specialization = self._template()
                 if specialization is not None:
@@ -445,6 +458,8 @@ class CppParser:
                 definition = define_specialization_member(self)
                 if definition is not None:
                     declarations.append(definition)
+            elif specialization_function_ahead(self):
+                declarations.append(define_specialization_function(self))
             else:
                 from pcc.frontends.cpp.inline_methods import parse_special_definition
                 special, declaration = parse_special_definition(self)
@@ -1390,6 +1405,9 @@ class CppParser:
         variable = None if member_definition is not None else variable_template_partials.ahead(self)
         if variable is not None:
             return variable_template_partials.parse(self, variable)
+        if member_definition is None and self.outside_member is None:
+            from pcc.frontends.cpp.outside_members import reject_pack
+            reject_pack(self)
         if pack_ahead(self):
             return parse_pack(self, member_definition)
         from pcc.frontends.cpp import partial_packs
@@ -1479,6 +1497,10 @@ class CppParser:
                                     keyword.coord)
             if member_definition is None and redeclare_constant(self, tuple(parameters), parent):
                 return
+            if member_definition is None and self.outside_member is None:
+                from pcc.frontends.cpp.outside_members import parse as parse_outside_member
+                if parse_outside_member(self, tuple(parameters), parent):
+                    return
             from pcc.frontends.cpp import constructor_templates
             if member_definition is not None and constructor_templates.ahead(self, member_definition):
                 constructor_templates.parse(self, member_definition, tuple(parameters))
@@ -1668,22 +1690,25 @@ class CppParser:
         # of static, inline and the type specifiers does not change its kind.
         namespace_declaration = (member_definition is None and self.scope.kind in ("namespace", "friend"))
         inline_specifiers = [] if (member_definition is not None or namespace_declaration
-                                   or template_parameters) else None
-        virtual_specifier = member_constexpr = None
+                                   or template_parameters or self.outside_member is not None) else None
+        virtual_specifier = member_constexpr = thread_specifier = None
         attributes = []
         from pcc.frontends.cpp.retained_templates import declaration_ahead, definition_ahead
         from pcc.frontends.cpp.retained_member_templates import ahead as retained_member_ahead
         variant, self.pack_variant = self.pack_variant, None
         retained = variant is not None or bool(template_parameters) and (
             noreturn or retained_member_ahead(self, member_definition, template_parameters)
-            if member_definition is not None else noreturn or declaration_scope is not None and declaration_scope.kind in ("namespace", "friend")
+            if member_definition is not None else noreturn or self.outside_member is not None
+            or declaration_scope is not None and declaration_scope.kind in ("namespace", "friend")
             and (declaration_scope.kind == "friend" or definition_ahead(self, template_parameters)
                  or declaration_ahead(self, template_parameters)))
         while (self._peek().value in ("extern", "static", "__attribute__")
                or self._peek().value == "constexpr" and (
-                   retained or member_definition is not None or not template_parameters and namespace_declaration)
+                   retained or member_definition is not None or not template_parameters and (
+                       namespace_declaration or self.outside_member is not None))
                or inline_specifiers is not None and self._peek().value == "inline"
-               or member_definition is not None and self._peek().value == "virtual"):
+               or member_definition is not None and self._peek().value == "virtual"
+               or not template_parameters and self._peek().value == "thread_local"):
             if self._peek().value == "__attribute__":
                 attributes += self._inert_attribute(
                     () if member_definition is None or template_parameters else ("internal_linkage",))
@@ -1701,6 +1726,11 @@ class CppParser:
                     raise CppDiagnostic("cpp.duplicate-constexpr-specifier",
                                         "constexpr may occur only once in a declaration", self._peek().coord)
                 member_constexpr = self.cursor.take()
+                continue
+            if self._peek().value == "thread_local":
+                if thread_specifier is not None:
+                    raise CppDiagnostic("cpp.duplicate-specifier", "duplicate thread_local", self._peek().coord)
+                thread_specifier = self.cursor.take()
                 continue
             if storage is not None:
                 raise CppDiagnostic("cpp.invalid-storage-specifier",
@@ -1790,12 +1820,8 @@ class CppParser:
                 return
             owner = unqualified(target.dtype)
             require_complete(owner, name.coord)
-            enclosing = owner.declaration_scope
-            lexical_parent = declaration_scope if template_parameters else parent
-            while enclosing is not None and enclosing is not lexical_parent:
-                enclosing = enclosing.parent
-            if enclosing is None:
-                raise CppDiagnostic("cpp.member-definition-namespace", "member definition is not in an enclosing namespace", name.coord)
+            from pcc.frontends.cpp.classes import require_enclosing_scope
+            require_enclosing_scope(self, owner, declaration_scope if template_parameters else parent, name.coord)
             member_owner = owner.definition
             if template_parameters:
                 from pcc.frontends.cpp.member_templates import member_parameter_scope
@@ -1916,6 +1942,10 @@ class CppParser:
             from pcc.frontends.cpp.references import check_result, ordinary_class_result_context
             check_result(result_type, name.coord,
                          allow_class=retained or not template_parameters and ordinary_class_result_context(self))
+        if thread_specifier is not None and (is_function or member_owner is None):
+            raise CppDiagnostic("cpp.invalid-storage-specifier" if is_function else "cpp.unsupported.thread-local-objects",
+                                "thread_local does not apply to a function" if is_function else
+                                "this thread_local declaration is not implemented", thread_specifier.coord)
         if not is_function:
             if (constexpr is not None and template_parameters and inline_specifiers
                     and member_owner is None and namespace_owner is None and storage is None
@@ -1945,7 +1975,8 @@ class CppParser:
                     raise CppDiagnostic("cpp.invalid-member-storage",
                                         "a constexpr data member must be static", name.coord)
                 return parse_static_data_member(self, name, result_type, storage, member_definition, member_owner,
-                                                constexpr=member_constexpr, inline=bool(inline_specifiers))
+                                                constexpr=member_constexpr, inline=bool(inline_specifiers),
+                                                thread=thread_specifier)
             if template_parameters:
                 raise CppDiagnostic("cpp.unsupported.variable-templates",
                                     "variable templates require instantiation and ODR semantics", name.coord)
@@ -2374,6 +2405,10 @@ class CppParser:
                                         'external inline functions require external-ODR definition linkage', name.coord)
                 symbol.explicit_inline = True
                 symbol.definition_linkage = declaration.definition_linkage = 'external_odr'
+            elif member_owner is not None and self.kept_definition is not None:
+                from pcc.frontends.cpp.outside_members import keep_function
+                return keep_function(self, symbol, result_type, parameter_scope, parameter_symbols, declaration,
+                                     this_symbol, name.coord)
             elif member_owner is not None:
                 define_outside(self, symbol, declaration, bool(inline_specifiers), name.coord)
             if befriending:
@@ -2414,6 +2449,10 @@ class CppParser:
             # the body: do not turn one inline static local into one per TU.
             symbol.explicit_inline = True
             symbol.definition_linkage = declaration.definition_linkage = "external_odr"
+        elif member_owner is not None and self.kept_definition is not None:
+            from pcc.frontends.cpp.outside_members import keep_function
+            return keep_function(self, symbol, result_type, parameter_scope, parameter_symbols, declaration,
+                                 this_symbol, name.coord)
         elif member_owner is not None:
             define_outside(self, symbol, declaration, bool(inline_specifiers), name.coord)
         if befriending:
@@ -4841,7 +4880,8 @@ class CppParser:
                                   symbol.dtype, True, symbol, decltype_entity=symbol.dtype)
             from pcc.frontends.cpp.class_template_static_constants import value_expression
             return value_expression(self, symbol, token.coord)
-        if getattr(symbol, "inline_object", None) is not None:
+        if getattr(symbol, "inline_object", None) is not None or symbol.template_definition is not None or (
+                getattr(symbol, "static_data_member", False) and not symbol.defined):
             from pcc.frontends.cpp.static_data_members import object_expression
             return object_expression(self, symbol, token.coord)
         if symbol.kind == "placeholder":

@@ -22,16 +22,21 @@ from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 
 
 def ahead(parser, definition, parameters):
-    """Whether the in-class definition of a member template ahead is of this lane."""
+    """Whether the in-class definition of a member template ahead is of this lane.
+
+    In a specialization, so is a declaration, which a later definition completes (outside_members.py).
+    """
     from pcc.frontends.cpp.function_arguments import lane_parameter
     from pcc.frontends.cpp.retained_templates import _signature_ahead, body_ahead
     from pcc.frontends.cpp.template_defaults import has_default
     index, specifiers = _signature_ahead(parser, parameters)
-    if specifiers is None or parser.cursor.tokens[index].value != "{":
+    instantiated = getattr(definition.dtype, "instantiation", None) is not None
+    if specifiers is None or parser.cursor.tokens[index].value != "{" and not (
+            instantiated and parser.cursor.tokens[index].value == ";"):
         return False
-    return (getattr(definition.dtype, "instantiation", None) is not None
+    return (instantiated
             or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
-                                    "class object", "class result"})
+                                  "class object", "class result"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 
@@ -47,7 +52,8 @@ def retain(parser, definition, symbol, parameter_symbols, outside=False):
 def retain_tokens(parser, definition, symbol, parameter_symbols, tokens):
     from pcc.frontends.cpp.retained_templates import declare
     instantiation = getattr(definition.dtype, "instantiation", None)
-    symbol.definition_serial = (retained_serial(definition.scope) if instantiation is None
+    symbol.definition_serial = (parser.kept_definition.serial if parser.kept_definition is not None
+                                else retained_serial(definition.scope) if instantiation is None
                                 else instantiation.pattern.definition_serial)
     symbol.parameter_symbols, symbol.class_definition = parameter_symbols, definition
     symbol.definition_scope = definition.scope

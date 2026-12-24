@@ -169,7 +169,7 @@ INVALID = (
     ('struct T{int a;};struct S{static T u;};T S::u={1};T S::u={2};', 'cpp.redefinition'),
     ('struct T{int a;};struct S{static T u;};int S::u=1;', 'cpp.conflicting-object-type'),
     ('struct T{int a;};class S{static T u;};T S::u={1};int g(){return S::u.a;}', 'cpp.member-access'),
-    ('template<class T>struct L;template<>struct L<int>{static const int x;};template<>const int L<int>::x=2;', 'cpp.unsupported.explicit-specialization'),
+    ('template<class T>struct L;template<>struct L<int>{static const int x;};template<>const int L<int>::x=2;', 'cpp.invalid-explicit-specialization'),
     ('template<class T>struct L;template<>struct L<int>{static int x;};namespace N{int L<int>::x=2;}', 'cpp.member-definition-namespace'),
     ('template<class T,class U>struct L;template<class T>struct L<T,int>{static int x;};int L<char,int>::x=2;', 'cpp.unsupported.explicit-specializations'),
 )
@@ -178,9 +178,6 @@ GAPS = (
     ('struct S{static constexpr float x=1.5f;};const float*p=&S::x;', 'cpp.unsupported.static-data-members'),
     ('struct S{static constexpr float x=1.5f;};float f(const float&r){return r;}float g(){return f(S::x);}', 'cpp.unsupported.static-data-members'),
     ('struct T{T(){}int a;};struct S{static T u;};T S::u;', 'cpp.unsupported.static-class-lifetime'),
-    ('template<class T>struct L{static int x;};template<>int L<int>::x=2;int g(){return L<int>::x;}', 'cpp.unsupported.explicit-specialization'),
-    ('template<class T>struct L{static int x;};template<class T>int L<T>::x=2;int g(){return L<int>::x;}', 'cpp.unsupported.template-id-declarators'),
-    ('template<class T>struct L;template<>struct L<int>{int f();};int L<int>::f(){return 1;}', 'cpp.unsupported.template-id-declarators'),
 )
 
 

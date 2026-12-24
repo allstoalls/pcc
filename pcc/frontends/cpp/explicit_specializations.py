@@ -68,9 +68,12 @@ def check_scope(scope, name, origin):
 
 def parse(parser):
     """After `template <>`: the declaration to emit, or None."""
+    from pcc.frontends.cpp.outside_members import define_function, member_ahead
     start = parser._peek().coord
     if parser.scope.kind != "namespace":
         _unsupported(start, "explicit specializations of members are not implemented")
+    if member_ahead(parser):
+        return define_function(parser, explicit=True)
     inline, constexpr = _specifiers(parser)
     result = parser._abstract_pointer_type(parser._type(check_lowering=False))
     name = parser._name()

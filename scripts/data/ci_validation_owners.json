@@ -5528,6 +5528,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_outside_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_outside_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[objects-and-specializations]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_overload_sets.py::test_programs_run_natively_with_owned_compile_assemble_and_link[overload-sets]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

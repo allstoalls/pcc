@@ -30,6 +30,29 @@ def has_default(parameter):
             or parameter.retained_default is not None)
 
 
+def check_defaults(parameters):
+    """[temp.param]/11: the parameters after one with a default have one."""
+    seen = False
+    for parameter in parameters:
+        if seen and not has_default(parameter):
+            raise CppDiagnostic("cpp.invalid-template-default-order",
+                                "class template parameters following a default require defaults", parameter.coord)
+        seen = seen or has_default(parameter)
+
+
+def merge_defaults(parameters, redeclared):
+    """[temp.param]/10,12: a later declaration of a class template can add defaults."""
+    for parameter, other in zip(parameters, redeclared):
+        if not has_default(other):
+            continue
+        if has_default(parameter):
+            raise CppDiagnostic("cpp.default-argument-redefinition",
+                                "a template parameter has a default argument in two declarations", other.coord)
+        parameter.default_type, parameter.default_value = other.default_type, other.default_value
+        parameter.retained_default = other.retained_default
+    check_defaults(parameters)
+
+
 def named_symbol(parser, index):
     """The declaration that the qualified name ending at `index` names, or None."""
     from pcc.frontends.cpp.parser import _KEYWORDS

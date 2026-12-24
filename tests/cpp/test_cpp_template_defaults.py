@@ -72,7 +72,7 @@ INVALID = (
     ('template<class T,T v=> struct S;', 'cpp.invalid-template-default'),
 )
 GAPS = (
-    ('template<class T,int N=1> struct S; template<class T,int N> struct S{}; template<class T=int,int N> struct S;',
+    ('template<class T,class U=T*> struct S{U u;}; template<class T,class U=S<T>> struct X{U u;}; X<int> x;',
      'cpp.unsupported.template-default-arguments'),
 )
 
