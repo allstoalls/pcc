@@ -36,9 +36,11 @@ class Solver:
         self.wanted = []
         self.givens = []  # of (class, types, Core)
         self.equal = None  # The class of `a ~ b`.
+        self.further = None  # Loads instances that few programs need. Says whether it did.
         self.typeable = self.describe = None  # The class of types with a representation, and what makes an instance of it.
         self.coercible = None  # The class of two types with one representation.
         self.data = {}  # The data types by name.
+        self.phantoms = {}  # See `unused`.
         self.nothing = None  # The dictionary of every equality and type family. No program looks into it.
         self.improved = False  # Whether an open type got a value from a constraint.
 
@@ -198,7 +200,9 @@ class Solver:
                 return None
             (first, before), (second, after) = heads
             if first.name == second.name and len(before) == len(after) and len(first.arguments) == len(second.arguments):
-                pairs = zip((*first.arguments, *before), (*second.arguments, *after))
+                unused = self.unused(first.name)
+                pairs = [pair for index, pair in enumerate(zip(before, after)) if index not in unused]
+                pairs = [*zip(first.arguments, second.arguments), *pairs]
                 return [Evidence(self.coercible, pair, item.position) for pair in pairs]
             inner = self.unwrapped(first, before)
             if inner is not None:
@@ -209,6 +213,30 @@ class Solver:
                 break
             right = inner
         raise SourceError(item.position, "no instance for " + constraint_text(item.klass, item.types))
+
+    def unused(self, name):
+        """The places of the parameters that no value of the type depends on, as in `newtype Ptr a = Ptr Addr#`."""
+        if name in self.phantoms:
+            return self.phantoms[name]
+        self.phantoms[name] = frozenset()  # What a recursive type says about itself.
+        data = self.data.get(name)
+        if data is not None and data.constructors:
+            used, pending = set(), [type_ for info in data.constructors for type_ in info.parameters]
+            for info in data.constructors:
+                pending.extend(type_ for pair in info.equalities for type_ in pair)
+                pending.extend(type_ for _, types in info.context for type_ in types)
+            while pending:
+                head, arguments = spine(pending.pop())
+                skipped = frozenset()
+                if isinstance(head, Open):
+                    used.add(head)
+                else:
+                    pending.extend(head.arguments)
+                    skipped = self.unused(head.name)
+                pending.extend(item for index, item in enumerate(arguments) if index not in skipped)
+            self.phantoms[name] = frozenset(
+                index for index, variable in enumerate(data.parameters) if variable not in used)
+        return self.phantoms[name]
 
     def unwrapped(self, head, arguments):
         data = self.data.get(head.name)
@@ -278,6 +306,8 @@ class Solver:
         if chosen is None:
             if any(self.is_open(type_) for type_ in item.types):
                 return None
+            if self.further is not None and self.further(item):
+                return self.by_instance(item)
             raise SourceError(item.position, "no instance for " + constraint_text(item.klass, item.types))
         instance, found = chosen
         for variable in instance.variables:

@@ -88,7 +88,7 @@ instance (Ix i, Ord e) => Ord (UArray i e) where compare (UArray a) (UArray b) =
 
 class Monad m => World# m where action# :: (World -> Result a) -> m a
 instance World# IO where action# = IO
-instance World# (ST s) where action# = ST
+instance World# (ST s) where action# f = ST (coerce# f)
 class World# m => MArray a e m where
   wrap# :: Array i e -> m (a i e)
   unwrap# :: a i e -> m (Array i e)

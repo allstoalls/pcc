@@ -7,7 +7,7 @@ is weakened until it is consistent.
 """
 from .core import (
     Abstraction, Apply, Bang, Binder, Bindings, Build, Choice, Deconstruct, Equals, Failure, Fall, Match, Named, Operation,
-    Selection, Sequence, Test, Variable, Wildcard, bound_names, components,
+    SUSPENDED, Selection, Sequence, Test, Variable, Wildcard, bound_names, components,
 )
 from .simplifier import DICTIONARY, WORLD, children, uses_of
 
@@ -101,7 +101,7 @@ class Strictness:
                 return EMPTY
             result = EMPTY
             for index, demand in enumerate(demands):
-                if {"assign_field": 2, "new_array": 1}.get(core.name) != index:
+                if SUSPENDED.get(core.name) != index:
                     result = both(result, demand)
             return result
         if isinstance(core, Selection):

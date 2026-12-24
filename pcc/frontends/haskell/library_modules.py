@@ -46,7 +46,6 @@ EXPORTS = {
         atomicWriteIORef""",
     "Data.STRef": "STRef newSTRef readSTRef writeSTRef modifySTRef modifySTRef'",
     "Control.Monad.ST": "ST runST stToIO",
-    "Control.Monad.ST.Unsafe": "unsafeInterleaveST",
     "Control.Monad": """Functor(..) Monad(..) MonadFail(..) MonadPlus(..) mapM mapM_ forM forM_ sequence sequence_ =<< >=> <=< forever void
         join msum mplus mfilter filterM zipWithM zipWithM_ foldM foldM_ replicateM replicateM_ guard when unless liftM liftM2
         ap <$> liftA2""",
@@ -54,17 +53,32 @@ EXPORTS = {
     "Control.Applicative": "Applicative(..) Alternative(..) <$> <$ liftA liftA3 optional Const(..) asum <**> ZipList(..)",
     "Control.Exception": """Exception(..) SomeException(..) ErrorCall(..) ArithException(..) ArrayException(..)
         PatternMatchFail(..) IOException throw throwIO ioError catch handle try evaluate bracket bracket_ finally onException
-        assert""",
-    "System.IO": """IO Handle IOMode(..) BufferMode(..) FilePath stdin stdout stderr hPutStr hPutStrLn hPrint hFlush
-        hSetBuffering hSetBinaryMode hSetEcho openFile hClose withFile hGetContents hGetContents' hGetLine hGetChar hIsEOF putStr putStrLn
-        putChar print getChar getLine getContents interact readLn readIO isEOF readFile writeFile appendFile""",
-    "System.IO.Error": "IOError ioError userError ioeGetErrorString isEOFError isUserError isDoesNotExistError catchIOError",
-    "System.IO.Unsafe": "unsafePerformIO unsafeInterleaveIO",
+        assert mask mask_ uninterruptibleMask uninterruptibleMask_""",
+    "System.IO": """IO Handle IOMode(..) BufferMode(..) FilePath stdin stdout stderr hPutStr hPutStrLn hPutChar hPrint hFlush
+        hSetBuffering hGetBuffering hSetBinaryMode hSetEcho openFile openBinaryFile hClose withFile withBinaryFile hGetContents
+        hGetContents' hGetLine hGetChar hLookAhead hIsEOF putStr putStrLn putChar print getChar getLine getContents getContents'
+        interact readLn readIO isEOF readFile readFile' writeFile appendFile fixIO""",
     "System.Environment": "getArgs getProgName",
     "System.Exit": "ExitCode(..) exitWith exitFailure exitSuccess die",
     "Debug.Trace": "trace",
     "GHC.Stack": "HasCallStack",
     "Text.Show": "Show(..) ShowS shows showString showChar showParen showListWith",
+}
+# Further names of such a module, which another module defines.
+MORE = {
+    "Data.Bits": ("Pcc.Bits", """toIntegralSized bitDefault testBitDefault popCountDefault oneBits .^. .>>. .<<. !>>. !<<.
+        And(And,getAnd) Ior(Ior,getIor) Xor(Xor,getXor) Iff(Iff,getIff)"""),
+    "Control.Monad": ("Pcc.Lists", "liftM3 liftM4 liftM5 mapAndUnzipM"),
+    "Data.Monoid": ("Pcc.Monoids", "Alt(Alt,getAlt) Ap(Ap,getAp)"),
+    "GHC.Exts": ("Pcc.Reflection", "Levity(Lifted,Unlifted) VecCount VecElem RuntimeRep(VecRep,TupleRep,SumRep,BoxedRep,IntRep,"
+                 "Int8Rep,Int16Rep,Int32Rep,Int64Rep,WordRep,Word8Rep,Word16Rep,Word32Rep,Word64Rep,AddrRep,FloatRep,DoubleRep)"),
+    "Data.List": ("Pcc.Lists", """foldl1' iterate' genericSplitAt genericIndex zip5 zip6 zip7 zipWith4 zipWith5 zipWith6 zipWith7
+        unzip4 unzip5 unzip6 unzip7"""),
+    "System.IO": ("GHC.IO.Handle", """hGetBuf hGetBufSome hGetBufNonBlocking hPutBuf hPutBufNonBlocking hSeek hTell hFileSize
+        SeekMode(AbsoluteSeek,RelativeSeek,SeekFromEnd) hIsOpen hIsClosed hIsReadable hIsWritable hIsSeekable hIsTerminalDevice hGetEcho hReady hWaitForInput hShow
+        Newline(LF,CRLF) NewlineMode(NewlineMode,inputNL,outputNL) hSetNewlineMode nativeNewline noNewlineTranslation
+        universalNewlineMode nativeNewlineMode
+        TextEncoding hSetEncoding hGetEncoding utf8 latin1 char8 localeEncoding mkTextEncoding"""),
 }
 for _name in ("Control.Monad.ST", "Data.STRef"):
     EXPORTS[_name + ".Strict"] = EXPORTS[_name]

@@ -88,9 +88,6 @@ instance MonadFix IO where mfix = fixIO
 instance MonadFix (ST s) where
   mfix f = newSTRef (errorWithoutStackTrace "cyclic evaluation in fixST") >>= \r ->
     unsafeInterleaveST (readSTRef r) >>= \x -> f x >>= \y -> writeSTRef r y >> return y
-fixIO :: (a -> IO a) -> IO a
-fixIO f = newIORef (errorWithoutStackTrace "cyclic evaluation in fixIO") >>= \r ->
-  unsafeInterleaveIO (readIORef r) >>= \x -> f x >>= \y -> writeIORef r y >> return y
 class Monad m => MonadZip m where
   mzip :: m a -> m b -> m (a, b)
   mzip = mzipWith (,)
@@ -376,9 +373,10 @@ module Control.DeepSeq (NFData(..), NFData1(..), NFData2(..), deepseq, force, ($
 import Prelude
 import Data.Array (Array, Ix, bounds, elems)
 import Data.Functor.Identity
+import Data.Int
 import Data.List.NonEmpty (NonEmpty(..))
 import Data.Void
-import Data.Word (Word)
+import Data.Word
 infixr 0 $!!, `deepseq`
 class NFData a where
   rnf :: a -> ()
@@ -409,6 +407,14 @@ instance NFData a => NFData (NonEmpty a) where rnf = rnf1
 instance NFData a => NFData (Identity a) where rnf = rnf1
 instance (Ix i, NFData i, NFData e) => NFData (Array i e) where rnf a = rnf (bounds a) `seq` rnf (elems a)
 instance NFData Word
+instance NFData Word8
+instance NFData Word16
+instance NFData Word32
+instance NFData Word64
+instance NFData Int8
+instance NFData Int16
+instance NFData Int32
+instance NFData Int64
 instance NFData Void where rnf = absurd
 (<$!!>) :: (Monad m, NFData b) => (a -> b) -> m a -> m b
 f <$!!> m = m >>= \x -> return $!! f x
@@ -428,6 +434,28 @@ instance (NFData a, NFData b) => NFData (Either a b) where { rnf (Left x) = rnf 
 instance (NFData a, NFData b) => NFData (a, b) where rnf (a, b) = rnf a `seq` rnf b
 instance (NFData a, NFData b, NFData c) => NFData (a, b, c) where rnf (a, b, c) = rnf a `seq` rnf b `seq` rnf c
 instance (NFData a, NFData b, NFData c, NFData d) => NFData (a, b, c, d) where rnf (a, b, c, d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
+'''
+
+MONOIDS = r'''
+{-# LANGUAGE FlexibleContexts, StandaloneDeriving #-}
+module Pcc.Monoids where
+import Control.Applicative
+newtype Alt f a = Alt { getAlt :: f a } deriving (Functor, Applicative, Monad, Alternative)
+deriving instance Eq (f a) => Eq (Alt f a)
+deriving instance Ord (f a) => Ord (Alt f a)
+deriving instance Show (f a) => Show (Alt f a)
+instance Alternative f => Semigroup (Alt f a) where Alt a <> Alt b = Alt (a <|> b)
+instance Alternative f => Monoid (Alt f a) where mempty = Alt empty
+instance Foldable f => Foldable (Alt f) where foldr f z (Alt a) = foldr f z a
+instance Traversable f => Traversable (Alt f) where traverse f (Alt a) = Alt <$> traverse f a
+newtype Ap f a = Ap { getAp :: f a } deriving (Functor, Applicative, Monad, Alternative)
+deriving instance Eq (f a) => Eq (Ap f a)
+deriving instance Ord (f a) => Ord (Ap f a)
+deriving instance Show (f a) => Show (Ap f a)
+instance (Applicative f, Semigroup a) => Semigroup (Ap f a) where Ap a <> Ap b = Ap (liftA2 (<>) a b)
+instance (Applicative f, Monoid a) => Monoid (Ap f a) where mempty = Ap (pure mempty)
+instance Foldable f => Foldable (Ap f) where foldr f z (Ap a) = foldr f z a
+instance Traversable f => Traversable (Ap f) where traverse f (Ap a) = Ap <$> traverse f a
 '''
 
 SEMIGROUP = r'''

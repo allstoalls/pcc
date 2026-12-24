@@ -5,24 +5,27 @@ module; the standard modules are selections of its names. Only what `main`
 needs is lowered.
 """
 from pcc.ir.functional import Call, Global, Int, Program
+from pcc.ir.functional.memory import c_address, c_function
 
 from ..inference import Inference
 from ..source_tree import Node, SourceError
 from . import parse_source, resolve_fixities
-from .core import Abstraction, Named, Operation, Variable
+from .core import Abstraction, Bang, Binder, Build, Match, Missing, Named, Operation, Variable
 from .declarations import Declarations
 from .evaluation import apply
-from .library import SOURCE
-from .library_modules import EXPORTS
+from .extensions import DEFAULT_LANGUAGE
+from .library import SOURCE, TUPLES
+from .library_modules import EXPORTS, MORE
 from .library_sources import SOURCES
 from .lowering import lower
 from .names import ConstructorName, Later, Module, PatternName, Scope, Value, export, import_into, members
+from .packages import Options
 from .pattern_synonyms import BUILT, functions_of
 from .solving import DEFAULTS, Solver
 from .strict_syntax import force_patterns
 from .types import (
-    INTEGER, LIST, UNIT, ConstructorInfo, DataType, Polymorphic, Synonym, TypeReader, applied, constant, spine, tuple_of,
-    unsupported,
+    INTEGER, LIST, STATE, UNIT, ConstructorInfo, DataType, Polymorphic, Synonym, TypeReader, applied, constant, is_state,
+    same, spine, text_of, tuple_of, unboxed_of, unsupported,
 )
 
 BASE = "Prelude"
@@ -34,7 +37,15 @@ MACROS = {
 }
 # The libraries that GHC comes with, as far as sources ask for their versions.
 MACROS.update({f"MIN_VERSION_{name}(a,b,c)": "1" for name in (
-    "array", "containers", "deepseq", "ghc_prim", "mtl", "pretty", "transformers")})
+    "array", "bytestring", "containers", "deepseq", "ghc_prim", "mtl", "pretty", "template_haskell", "text", "transformers")})
+# Types that C code knows: the names that the functional layer has for them.
+C_KINDS = {
+    "Prelude.Int": "u64", "Prelude.Char": "u32", "Prelude.Bool": "u8", "Prelude.Double": "f64", "Prelude.Float": "f32",
+    "Data.Word.Word": "u64", "GHC.Prim.Addr#": "address", "GHC.Prim.ByteArray#": "text",
+    "GHC.Prim.MutableByteArray#": "text",
+    **{f"Data.{module}.{module}{size}": f"{'u' if module == 'Word' or size == 64 else 'i'}{size}"
+       for module in ("Word", "Int") for size in (8, 16, 32, 64)},
+}
 UNSUPPORTED = {"RebindableSyntax": "rebindable-syntax"}  # It would change what a program means.
 
 
@@ -46,12 +57,14 @@ class Elaborator(Declarations):
         self.inference = Inference()
         self.types = TypeReader(self.inference)
         self.solver = Solver(self.inference, self.fresh)
-        self.sources = {name: (text, name + ".hs") for name, text in SOURCES.items()}
+        self.solver.further = self.larger_tuple
+        self.sources = {name: (text, name + ".hs") for name, text in {**SOURCES, **TUPLES}.items()}
         self.sources.update(sources)  # Module name: (text, filename).
         self.modules, self.loading, self.defined = {}, [], {}
         self.globals, self.dictionaries = [], []
         self.used, self.basis = set(), {}
         self.serial = 0
+        self.unclear = []  # Arguments whose types were open when they were checked.
         self.fixities, self.module_name, self.extensions = {}, "", frozenset()
         self.root = Scope()
         self.root_types()
@@ -59,6 +72,9 @@ class Elaborator(Declarations):
         for name, words in EXPORTS.items():
             if name not in sources:
                 self.modules[name] = self.selection(name, words)
+        for name, (origin, words) in MORE.items():
+            if name in self.modules:
+                self.more(self.modules[name], origin, words)
         self.root.types[BUILT + "Maybe"] = self.base.types["Maybe"]
         self.types.equal = self.solver.equal = self.base.types["Equal#"]
         self.solver.coercible = self.base.types["Coercible"]
@@ -114,20 +130,33 @@ class Elaborator(Declarations):
             self.constructor_function(info)
             types.setdefault(info.data.name, info.data)
             values.setdefault(info.name, ConstructorName(info))
+        # What an action gives: an unboxed pair that needs no word for the state.
+        state, a = self.outer_variable(), self.outer_variable()
+        self.result = ConstructorInfo(
+            "Result", self.unboxed_constructor(2).data, 0, ("tag", 0), (state, a), (), (a,),
+            unboxed_of((applied(constant(STATE), state), a)), (False,), short="Result")
+        self.constructor_function(self.result)
+        values["Result"] = ConstructorName(self.result)
 
-    def tuple_constructor(self, size):
-        found = self.tuples.get(size)
+    def tuple_constructor(self, size, whole=tuple_of):
+        found = self.tuples.get((size, whole))
         if found is None:
-            name = "(" + "," * (size - 1) + ")"
             variables = tuple(self.outer_variable() for _ in range(size))
+            name = spine(whole(variables))[0].name
             data = DataType(name, variables)
-            found = self.tuples[size] = ConstructorInfo(
-                name, data, 0, ("tag", 0), variables, (), variables, tuple_of(variables), (False,) * size, short=name)
+            found = self.tuples[size, whole] = ConstructorInfo(
+                name, data, 0, ("tag", 0), variables, (), variables, whole(variables), (False,) * size, short=name)
             data.constructors = [found]
         return found
 
+    def unboxed_constructor(self, size):
+        return self.tuple_constructor(size, unboxed_of)
+
+    def without_states(self, size):
+        """The constructor of what is left of an unboxed tuple."""
+        return self.result if size == 1 else self.unboxed_constructor(size)
+
     def constructor_function(self, info):
-        from .core import Build
         names = tuple(self.fresh("field") for _ in info.parameters)
         self.define(info.name, Abstraction(names, Build(info, tuple(map(Variable, names)))))
 
@@ -151,6 +180,30 @@ class Elaborator(Declarations):
                 module.values[word] = self.base.values[word]
         return module
 
+    def more(self, module, origin, words):
+        """Names of another module, which is loaded when a program mentions one of them."""
+        def later(table, name):
+            return Later(lambda: getattr(self.load(origin, None), table)[name])
+        for word in words.split():
+            word, _, parts = word.rstrip(")").partition("(")
+            if word[0].isupper():
+                module.types[word] = later("types", word)
+            else:
+                parts = word
+            for name in parts.split(",") if parts else ():
+                module.values[name] = later("values", name)
+
+    def larger_tuple(self, item):
+        """Load the instances of a tuple of more than seven parts."""
+        head = spine(item.types[-1])[0]
+        name = getattr(head, "name", "")
+        size = len(name) - 1 if isinstance(name, str) and name.startswith("(,") else 0
+        name = f"Pcc.Tuple{size}"
+        if name not in TUPLES or name in self.modules or name in self.loading:
+            return False
+        self.load(name, None)
+        return True
+
     def load(self, name, node):
         if name in self.modules:
             return self.modules[name]
@@ -158,25 +211,31 @@ class Elaborator(Declarations):
             raise unsupported(node, "a cycle of imports", "import-cycle")
         if name not in self.sources:
             raise unsupported(node, f"the module {name}", "module")
-        return self.load_text(*self.sources[name], name, node)
+        text, filename, *options = self.sources[name]
+        return self.load_text(text, filename, name, node, *options)
 
-    def load_text(self, text, filename, name, node):
+    def load_text(self, text, filename, name, node, options=Options()):
+        """The module of a text. `options` is what the build description of its package says about it."""
         self.loading.append(name)
-        tree = parse_source(text, filename, definitions=MACROS, headers=self.headers)
+        tree = parse_source(text, filename, options.language or DEFAULT_LANGUAGE, options.extensions,
+                            {**MACROS, **options.definitions}, options.headers or self.headers)
         if name != BASE and tree.value != name and name != "Main":
             raise SourceError(tree.position, f"the file contains the module {tree.value}")
-        module = self.module(tree, name)
+        module = self.module(tree, name, options.extensions)
         self.loading.pop()
         self.modules[name] = module
+        if name in MORE:
+            self.more(module, *MORE[name])
         return module
 
-    def module(self, tree, name):
+    def module(self, tree, name, given=()):
         parts = {part.kind: part for part in tree.children}
         scope, own = Scope(self.root), Module(name)
         imports = list(parts["imports"].children) if "imports" in parts else []
         loaded = [(item, self.load(item.value, item)) for item in imports]
-        extensions = frozenset(item.value for pragma in parts["pragmas"].children if pragma.kind == "language"
-                               for item in pragma.children) if "pragmas" in parts else frozenset()
+        pragmas = parts["pragmas"].children if "pragmas" in parts else ()
+        extensions = frozenset(given) | {item.value for pragma in pragmas if pragma.kind == "language"
+                                         for item in pragma.children}
         for extension, code in UNSUPPORTED.items():
             if extension in extensions:
                 raise unsupported(tree, f"the extension {extension}", code)
@@ -205,6 +264,8 @@ class Elaborator(Declarations):
     def declare(self, nodes, scope, own):
         if self.module_name == BASE:
             self.basis, self.base_types = own.values, own.types
+        synonyms, functions, carriers = functions_of(nodes)
+        nodes = [*nodes, *carriers]
         derived = self.declare_types(nodes, scope, own)
         if self.module_name == BASE:
             self.solver.typeable, self.solver.describe = own.types["Typeable"], self.describe
@@ -220,8 +281,7 @@ class Elaborator(Declarations):
                 for item in next((part.children for part in node.children if part.kind == "equations"), ()):
                     self.equation(item, scope)
         instances = [self.read_instance(node, scope) for node in nodes if node.kind == "instance"]
-        instances += self.derive(derived, scope)
-        synonyms, functions = functions_of(nodes)
+        instances += self.derive(derived, scope, own)
         for short, arity in synonyms.items():
             self.enter_value(own, scope, short, PatternName(self.module_name + "." + short, short, arity, own.values))
         plain = [node for node in nodes if node.kind in ("function", "pattern-binding", "signature")] + functions
@@ -237,26 +297,70 @@ class Elaborator(Declarations):
         # Constrained types that nothing decided.
         self.solver.default(self.solver.wanted)
         self.solver.wanted = []
+        for type_, node in self.unclear:
+            if is_state(type_):
+                raise unsupported(node, "a state whose type is known only later", "late-state")
+        self.unclear = []
 
     def definitions_of(self, nodes, scope):
         return super().definitions(nodes, scope, False, lambda name: self.module_name + "." + name)
 
     def foreign(self, node, scope, own):
-        convention = node.value[0]
-        if convention != "prim":
-            raise unsupported(node, "a foreign function", "foreign")
-        name = next(item for item in node.children if item.kind == "var")
-        written = node.children[-1]
-        operation = node.value[2]
+        convention, _, operation = node.value
+        name, written = node.children
         scheme, _ = self.types.signature(written, scope)
-        count, type_ = 0, scheme.type
+        if convention != "prim":
+            unique = self.module_name + "." + name.value
+            self.define(unique, self.c_code(node, (operation or name.value).split(), name.value, scheme.type))
+            self.enter_value(own, scope, name.value, Value(unique, scheme))
+            return
+        parameters, type_ = [], scheme.type
         while getattr(spine(type_)[0], "name", None) == "->" and len(spine(type_)[1]) == 2:
-            count, type_ = count + 1, spine(type_)[1][1]
+            parameter, type_ = spine(type_)[1]
+            parameters.append(self.fresh("world" if is_state(parameter) else "operand"))
         dictionaries = tuple(self.fresh("dictionary") for _ in scheme.context)
-        parameters = tuple(self.fresh("operand") for _ in range(count))
+        body = Operation(operation, tuple(Variable(item) for item in parameters if not item.startswith("world.")))
+        if len(body.arguments) < len(parameters) and not is_state(type_) and operation != "catch":
+            found = self.fresh("found")
+            body = Match((body,), (((Bang(Binder(found)),), Build(self.result, (Variable(found),))),))
         unique = self.module_name + "." + name.value
-        self.define(unique, Abstraction((*dictionaries, *parameters), Operation(operation, tuple(map(Variable, parameters)))))
+        self.define(unique, Abstraction((*dictionaries, *parameters), body) if parameters else body)
         self.enter_value(own, scope, name.value, Value(unique, scheme))
+
+    def c_code(self, node, entity, name, type_):
+        """What a C function or the address of something in C code is to the program."""
+        words = [item for item in entity if item != "static" and not item.endswith(".h")]
+        if entity and entity[0] in ("dynamic", "wrapper", "value"):
+            return Missing("a foreign import of this form is not supported yet", node.position, "foreign")
+        if words and words[0].startswith("&"):
+            return Operation(c_address(words[0][1:] or (words[1:] or [name])[0]), ())
+        parameters = []
+        while getattr(spine(type_)[0], "name", None) == "->" and len(spine(type_)[1]) == 2:
+            parameter, type_ = spine(type_)[1]
+            parameters.append(parameter)
+        head, arguments = spine(type_)
+        action = getattr(head, "name", None) == "Prelude.IO"
+        result = arguments[0] if action else type_
+        given = c_function(words[0] if words else name, tuple(self.c_kind(item, node) for item in parameters),
+                           None if same(result, UNIT) else self.c_kind(result, node))
+        names = tuple(self.fresh("operand") for _ in parameters)
+        body = Operation(given, tuple(map(Variable, names)))
+        if action:
+            names, found = (*names, self.fresh("world")), self.fresh("found")
+            body = Match((body,), (((Bang(Binder(found)),), Build(self.result, (Variable(found),))),))
+        return Abstraction(names, body) if names else body
+
+    def c_kind(self, type_, node):
+        """How C code sees a value of the type. A newtype is what it wraps."""
+        while True:
+            head, arguments = spine(type_)
+            kind = C_KINDS.get(getattr(head, "name", None))
+            if kind is not None:
+                return kind
+            inner = self.solver.unwrapped(head, arguments) if hasattr(head, "name") else None
+            if inner is None:
+                raise unsupported(node, f"the type {text_of(type_)} in a foreign function", "foreign-type")
+            type_ = inner
 
     # The program ----------------------------------------------------------
 
@@ -270,7 +374,7 @@ class Elaborator(Declarations):
         world = "world.0"
         entry = Abstraction((world,), apply(Named(self.basis["runMain"].name), (Named(main.name), Variable(world))))
         self.define("entry", entry)
-        definitions = lower(self.globals, self.dictionaries, self.basis, "entry")
+        definitions = lower(self.globals, self.dictionaries, self.basis, self.without_states, "entry")
         return Program((*definitions, (None, Call(Global("entry"), (Int(0),)))), curried=True, failure_status=1,
                        loop_message=b"<<loop>>\n")
 
@@ -306,8 +410,9 @@ def _fixities(nodes):
 def elaborate(text, filename="Main.hs", sources=None, headers=None):
     """The program of one main module.
 
-    `sources` maps the names of further modules to (text, filename), and
-    `headers` the names of the files that CPP includes to their texts.
+    `sources` maps the names of further modules to (text, filename) or to
+    (text, filename, `packages.Options`), and `headers` the names of the files
+    that CPP includes to their texts.
     """
     elaborator = Elaborator(dict(sources or {}), headers)
     return elaborator.program(elaborator.load_text(text, filename, "Main", None))

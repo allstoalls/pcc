@@ -474,7 +474,7 @@ instance Bits Integer where
   shiftR n k = n `div` 2 ^ k
   testBit n k = odd (shiftR n k)
   bit k = 2 ^ k
-  popCount n = if n < 0 then unsupported# "popCount of a negative Integer" else go 0 n where
+  popCount n = if n < 0 then negate (popCount (negate n)) else go 0 n where
     go !c m = if m == 0 then c else go (if odd m then c + 1 else c) (m `quot` 2)
   zeroBits = 0
 

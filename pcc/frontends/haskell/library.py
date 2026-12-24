@@ -5,12 +5,14 @@ It is one module. `library_modules.EXPORTS` says which names a module such as
 layer, whose arguments are evaluated first. An action is a function of the
 state of the world, whose parameter is always called `world`.
 """
-from . import library_actions, library_base, library_data, library_numbers, library_text
+from . import library_actions, library_base, library_data, library_handles, library_numbers, library_text
+
+_LETTERS = "abcdefghijklmno"
 
 
 def _tuples(size):
     """The instances of the tuples of one size."""
-    names, others = "abcdefg"[:size], "hijklmn"[:size]
+    names, others = _LETTERS[:size], [name + "'" for name in _LETTERS[:size]]
     type_, left, right = ("(" + ", ".join(part) + ")" for part in (names, names, others))
 
     def context(klass):
@@ -26,5 +28,7 @@ instance {context("Show")} => Show {type_} where showsPrec _ {left} = showTuple 
 """
 
 
+# The instances of larger tuples, each size loaded when a program needs one.
+TUPLES = {f"Pcc.Tuple{size}": f"module Pcc.Tuple{size} where\nimport Pcc.Base{_tuples(size)}" for size in range(8, 16)}
 SOURCE = "\n".join([library_base.TEXT, library_numbers.TEXT, library_text.TEXT, library_data.TEXT, library_actions.TEXT,
-                    *map(_tuples, range(2, 8))])
+                    library_handles.TEXT, *map(_tuples, range(2, 8))])

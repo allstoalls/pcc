@@ -4,6 +4,7 @@ A type is a variable, a constant or an application of one type to one other,
 so `m a` unifies with `Maybe Int`. The name of a constant is unique in the
 program: its module and its name.
 """
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from ..inference import Constructed, Variable, prune, replace, variables_of
@@ -50,7 +51,13 @@ def tuple_of(items):
     return applied(constant("(" + "," * (len(items) - 1) + ")"), *items)
 
 
+def unboxed_of(items):
+    """Several results at once. Those of the type `State#` have no place in the value."""
+    return applied(constant("(#" + "," * (len(items) - 1) + "#)"), *items)
+
+
 STRING = list_of(CHAR)
+STATE = "Prelude.State#"  # The state of the world: a token that orders effects.
 
 
 def spine(type_):
@@ -61,6 +68,10 @@ def spine(type_):
         arguments.append(type_.arguments[1])
         type_ = prune(type_.arguments[0])
     return type_, arguments[::-1]
+
+
+def is_state(type_):
+    return getattr(spine(type_)[0], "name", None) == STATE
 
 
 def quantified(variables, context, type_):
@@ -208,6 +219,7 @@ class Class:
     dependencies: tuple = ()  # of (indexes that determine, indexes determined)
     instances: list = field(default_factory=list)
     order: list = field(default_factory=list)  # Method names.
+    signatures: dict = field(default_factory=dict)  # name: the type of its default method, when that has its own.
     names: tuple = ()  # The parameters as they are written.
     families: dict = field(default_factory=dict)  # An associated type family: its default equation or None.
     family: tuple | None = None  # For a type family: its parameters as they are written.
@@ -249,9 +261,16 @@ class Instance:
     methods: dict = field(default_factory=dict)  # Method index: name of the function.
     reuse: tuple | None = None  # The types whose methods these are, for a newtype.
     equalities: tuple = ()  # Pairs of types that must be equal where the instance is used.
+    position: object = "an instance"
 
     def context_index(self, index):
         return len(self.klass.order) + len(self.klass.supers) + index
+
+
+def default_type(klass, name):
+    """The type of a default method, as a function of the dictionary."""
+    scheme = klass.signatures.get(name) or klass.methods[name][1]
+    return Polymorphic((*klass.parameters, *scheme.variables), ((klass, klass.parameters), *scheme.context), scheme.type)
 
 
 def text_of(type_, names=None, level=0):
@@ -271,6 +290,8 @@ def text_of(type_, names=None, level=0):
             return "[" + text_of(arguments[0], names) + "]"
         if text[:2] == "(," and len(arguments) == len(text) - 1:
             return "(" + ", ".join(text_of(item, names) for item in arguments) + ")"
+        if text[:3] == "(#," and len(arguments) == len(text) - 3:
+            return "(# " + ", ".join(text_of(item, names) for item in arguments) + " #)"
     if not arguments:
         return text
     text = " ".join([text, *(text_of(item, names, 2) for item in arguments)])
@@ -278,7 +299,10 @@ def text_of(type_, names=None, level=0):
 
 
 class TypeReader:
-    """Written types to types. `variables` maps the type variables in scope."""
+    """Written types to types. `variables` maps the type variables in scope.
+
+    A `defaultdict` gives unknown types to the names and the holes of a partial signature.
+    """
 
     def __init__(self, inference):
         self.inference = inference
@@ -322,7 +346,7 @@ class TypeReader:
         kind = node.kind
         read = lambda item: self.read(item, scope, variables)
         if kind == "var" or kind == "operator" and node.value in variables:
-            if node.value not in variables:
+            if node.value not in variables and not isinstance(variables, defaultdict):
                 raise SourceError(node.position, f"the type variable {node.value} is not in scope")
             return variables[node.value]
         if kind == "con":
@@ -347,7 +371,7 @@ class TypeReader:
         if kind == "list-type":
             return list_of(read(node.children[0])) if node.children else LIST
         if kind == "tuple" or kind == "unboxed-tuple" and len(node.children) > 1:
-            return tuple_of([read(item) for item in node.children])
+            return (tuple_of if kind == "tuple" else unboxed_of)([read(item) for item in node.children])
         if kind in ("paren", "strict", "lazy", "unpack", "no-unpack", "kinded", "unboxed-tuple"):
             return read(node.children[0])
         if kind == "star":
@@ -360,6 +384,8 @@ class TypeReader:
             polymorphic, _ = self.signature(node, scope, variables)
             return quantified(polymorphic.variables, polymorphic.context, polymorphic.type) \
                 if polymorphic.variables or polymorphic.context else polymorphic.type
+        if kind == "wildcard" and isinstance(variables, defaultdict):
+            return variables.default_factory()
         raise unsupported(node, "this form of type", "type-" + kind)
 
     def arrow(self, parameter, result):
@@ -480,6 +506,11 @@ class TypeReader:
         outer = dict(outer or {})
         explicit, contexts, body = self.opened(node)
         names = self.names(node, outer) if explicit is None else explicit
+        if explicit is not None and contexts:  # In `C a => forall b. …`, nothing binds a.
+            while node.kind == "paren":
+                node = node.children[0]
+            if node.kind == "qualified":
+                names = list(dict.fromkeys([*self.names(node, outer), *explicit]))
         self.inference.enter()
         own = {name: self.inference.fresh() for name in names}
         self.inference.leave()

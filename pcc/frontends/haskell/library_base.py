@@ -1,6 +1,6 @@
 """Part of the base library: what everything else is made of: types, functions, errors and the classes of values."""
 TEXT = r'''
-{-# LANGUAGE MagicHash, FunctionalDependencies, FlexibleInstances, StandaloneDeriving, BangPatterns, ExistentialQuantification, ScopedTypeVariables #-}
+{-# LANGUAGE MagicHash, UnboxedTuples, FunctionalDependencies, FlexibleInstances, StandaloneDeriving, BangPatterns, ExistentialQuantification, ScopedTypeVariables #-}
 module Prelude where
 
 infixr 9 .
@@ -29,7 +29,10 @@ data Double
 data Float
 data Char
 data Text
-data World
+data State# s
+data RealWorld
+type World = State# RealWorld
+type Result a = (# World, a #)
 data Type
 data Constraint
 data Array# a
@@ -117,11 +120,9 @@ foreign import prim "float_acosh" acoshDouble :: Double -> Double
 foreign import prim "float_atanh" atanhDouble :: Double -> Double
 foreign import prim "float_pow" powDouble :: Double -> Double -> Double
 foreign import prim "float_single" single# :: Double -> Double
-foreign import prim "read" readBytes# :: Int -> Text -> Int
 foreign import prim "open_input" openInput# :: Text -> Int
 foreign import prim "open_output" openOutput# :: Text -> Int
 foreign import prim "open_append" openAppend# :: Text -> Int
-foreign import prim "write_to" writeTo# :: Int -> Text -> Int
 foreign import prim "close" close# :: Int -> Int
 foreign import prim "arguments" programArguments# :: Text
 foreign import prim "new_text" newText# :: Int -> Text
@@ -132,7 +133,7 @@ foreign import prim "write" write# :: Text -> Int
 foreign import prim "write_error" writeError# :: Text -> Int
 foreign import prim "exit" exit# :: Int -> Int
 foreign import prim "new_array" newArray# :: Int -> a -> Array# a
-foreign import prim "read_field" readArray# :: Array# a -> Int -> Result a
+foreign import prim "read_field" readArray# :: Array# a -> Int -> (# State# s, a #)
 foreign import prim "assign_field" writeArray# :: Array# a -> Int -> a -> Int
 
 -- Functions and data ------------------------------------------------------
@@ -234,26 +235,12 @@ data ArithException = Overflow | Underflow | LossOfPrecision | DivideByZero | De
   deriving (Eq, Ord)
 data ArrayException = IndexOutOfBounds String | UndefinedElement String deriving (Eq, Ord)
 data PatternMatchFail = PatternMatchFail String
-data IOException = IOError String | EndOfFile String | FileError String
 data ExitCode = ExitSuccess | ExitFailure Int deriving (Eq, Ord, Show)
-type IOError = IOException
 
 instance Show SomeException where showsPrec d (SomeException e) = showsPrec d e
 instance Show ErrorCall where showsPrec _ (ErrorCall s) = showString s
 instance Eq ErrorCall where ErrorCall a == ErrorCall b = a == b
 instance Show PatternMatchFail where showsPrec _ (PatternMatchFail s) = showString s
-instance Show IOException where
-  showsPrec _ (IOError s) = showString ("user error (" ++ s ++ ")")
-  showsPrec _ (EndOfFile s) = showString ("Prelude." ++ s ++ ": end of file")
-  showsPrec _ (FileError s) = showString s
-isEOFError, isUserError, isDoesNotExistError :: IOError -> Bool
-isDoesNotExistError (FileError _) = True
-isDoesNotExistError _ = False
-isEOFError (EndOfFile _) = True
-isEOFError _ = False
-isUserError (IOError _) = True
-isUserError _ = False
-deriving instance Eq IOException
 instance Show ArrayException where
   showsPrec _ (IndexOutOfBounds s) = showString "array index out of range" . showString s
   showsPrec _ (UndefinedElement s) = showString "undefined array element" . showString s
@@ -273,7 +260,6 @@ instance Exception ErrorCall
 instance Exception ArithException
 instance Exception ArrayException
 instance Exception PatternMatchFail
-instance Exception IOException
 instance Exception ExitCode
 
 throw :: Exception e => e -> a

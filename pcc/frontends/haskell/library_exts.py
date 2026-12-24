@@ -1,7 +1,4 @@
-"""Modules about GHC itself: GHC.Exts, GHC.IsList, Data.Type.Equality and the names around them.
-
-An unboxed type is the ordinary one here, so `Int#` is `Int`, and `I#` only evaluates.
-"""
+"""Modules about GHC itself: GHC.Exts, GHC.IsList, Data.Type.Equality and the names around them."""
 IS_LIST = r'''
 {-# LANGUAGE TypeFamilies, FlexibleInstances #-}
 module GHC.IsList where
@@ -26,8 +23,11 @@ instance IsList (NonEmpty a) where
 EQUALITY = r'''
 {-# LANGUAGE GADTs, TypeOperators, KindSignatures, FlexibleInstances #-}
 module Data.Type.Equality where
-infix 4 :~:
+infix 4 :~:, :~~:
 data a :~: b where Refl :: a :~: a
+data a :~~: b where HRefl :: a :~~: a
+instance Eq (a :~~: b) where _ == _ = True
+instance Show (a :~~: b) where showsPrec _ HRefl = showString "HRefl"
 instance Eq (a :~: b) where _ == _ = True
 instance Ord (a :~: b) where compare _ _ = EQ
 instance Show (a :~: b) where showsPrec _ Refl = showString "Refl"
@@ -41,96 +41,28 @@ gcastWith :: (a :~: b) -> ((a ~ b) => r) -> r
 gcastWith Refl x = x
 '''
 
-_BOXES = (("I#", "Int"), ("W#", "Word"), ("C#", "Char"), ("D#", "Double"), ("F#", "Float"))
-# (operation, its type, its meaning) by the type that it works on.
-_COMPARED = {
-    "Int": {"==#": "==", "/=#": "/=", "<#": "<", "<=#": "<=", ">#": ">", ">=#": ">="},
-    "Double": {"==##": "==", "/=##": "/=", "<##": "<", "<=##": "<=", ">##": ">", ">=##": ">="},
-    "Word": {"eqWord#": "==", "neWord#": "/=", "ltWord#": "<", "leWord#": "<=", "gtWord#": ">", "geWord#": ">="},
-    "Char": {"eqChar#": "==", "neChar#": "/=", "ltChar#": "<", "leChar#": "<=", "gtChar#": ">", "geChar#": ">="},
-    "Float": {"eqFloat#": "==", "neFloat#": "/=", "ltFloat#": "<", "leFloat#": "<=", "gtFloat#": ">", "geFloat#": ">="},
-}
-_BINARY = {
-    "Int": {"+#": "+", "-#": "-", "*#": "*", "quotInt#": "quot", "remInt#": "rem", "andI#": ".&.", "orI#": ".|.",
-            "xorI#": "xor"},
-    "Double": {"+##": "+", "-##": "-", "*##": "*", "/##": "/", "**##": "**"},
-    "Word": {"plusWord#": "+", "minusWord#": "-", "timesWord#": "*", "quotWord#": "quot", "remWord#": "rem",
-             "and#": ".&.", "or#": ".|.", "xor#": "xor"},
-    "Float": {"plusFloat#": "+", "minusFloat#": "-", "timesFloat#": "*", "divideFloat#": "/", "powerFloat#": "**"},
-}
-_UNARY = {
-    "negateInt#": ("Int", "Int", "negate"), "notI#": ("Int", "Int", "complement"), "not#": ("Word", "Word", "complement"),
-    "int2Word#": ("Int", "Word", "fromIntegral"), "word2Int#": ("Word", "Int", "fromIntegral"),
-    "int2Double#": ("Int", "Double", "fromIntegral"), "double2Int#": ("Double", "Int", "truncate"),
-    "int2Float#": ("Int", "Float", "fromIntegral"), "float2Int#": ("Float", "Int", "truncate"),
-    "double2Float#": ("Double", "Float", "realToFrac"), "float2Double#": ("Float", "Double", "realToFrac"),
-    "ord#": ("Char", "Int", "fromEnum"), "chr#": ("Int", "Char", "toEnum"),
-    "popCnt#": ("Word", "Word", "fromIntegral . popCount"), "clz#": ("Word", "Word", "fromIntegral . countLeadingZeros"),
-    "ctz#": ("Word", "Word", "fromIntegral . countTrailingZeros"),
-    **{name + kind + "#": (type_, type_, name) for kind, type_ in (("Double", "Double"), ("Float", "Float"))
-       for name in ("negate", "exp", "log", "sqrt", "sin", "cos", "tan")},
-    "fabsDouble#": ("Double", "Double", "abs"), "fabsFloat#": ("Float", "Float", "abs"),
-}
-_SHIFTS = {"uncheckedIShiftL#": ("Int", "shiftL"), "uncheckedIShiftRA#": ("Int", "shiftR"),
-           "uncheckedShiftL#": ("Word", "shiftL"), "uncheckedShiftRL#": ("Word", "shiftR")}
-
-
-def _named(name):
-    return name if name[0].isalpha() else f"({name})"
-
-
-def _applied(meaning, *arguments):
-    return f"{arguments[0]} {meaning} {arguments[1]}" if not meaning[0].isalpha() else " ".join((meaning, *arguments))
-
-
-def _operations():
-    lines = ["infix 4 " + ", ".join([*_COMPARED["Int"], *_COMPARED["Double"]]), "infixl 6 +#, -#, +##, -##",
-             "infixl 7 *#, *##, /##"]
-    for box, type_ in _BOXES:
-        lines += [f"type {type_}# = {type_}", f"pattern {box} :: {type_}# -> {type_}", f"pattern {box} x <- !x where {box} !x = x"]
-    for type_, table in _COMPARED.items():
-        for name, meaning in table.items():
-            lines += [f"{_named(name)} :: {type_} -> {type_} -> Int",
-                      f"{_named(name)} a b = if {_applied(meaning, 'a', 'b')} then 1 else 0"]
-    for type_, table in _BINARY.items():
-        for name, meaning in table.items():
-            lines += [f"{_named(name)} :: {type_} -> {type_} -> {type_}", f"{_named(name)} a b = {_applied(meaning, 'a', 'b')}"]
-    for name, (type_, result, meaning) in _UNARY.items():
-        lines += [f"{name} :: {type_} -> {result}", f"{name} a = ({meaning}) a"]
-    for name, (type_, meaning) in _SHIFTS.items():
-        lines += [f"{name} :: {type_} -> Int -> {type_}", f"{name} a b = {meaning} a b"]
-    return "\n".join(lines)
-
-
 EXTS = r'''
 {-# LANGUAGE MagicHash, PatternSynonyms, BangPatterns, UnboxedTuples, RankNTypes #-}
-module GHC.Exts (module GHC.Exts, module GHC.IsList, Int(I#), Word(W#), Char(C#), Double(D#), Float(F#), Ptr, IsString(..), Down(..), coerce,
-  Coercible, Constraint, seq, maxTupleSize) where
+module GHC.Exts (module GHC.Exts, module GHC.IsList, module GHC.Prim, module GHC.CString, Int(I#), Word(W#), Char(C#), Double(D#),
+  Float(F#), Ptr(..), FunPtr(..), IsString(..), Down(..), coerce, Coercible, Constraint, seq, maxTupleSize) where
+import GHC.CString
 import GHC.IsList
-import Data.Bits
+import GHC.Prim
+import GHC.Ptr
 import Data.Coerce
 import Data.Kind (Constraint)
 import Data.List (sortBy, groupBy)
 import Data.Ord (Down(..), comparing)
 import Data.String (IsString(..))
 import Data.Word (Word)
-import Pcc.Base (shiftRightLogical#)
-''' + _operations() + r'''
-data Ptr a = Ptr#
+
 data SPEC = SPEC | SPEC2
 maxTupleSize :: Int
 maxTupleSize = 64
 isTrue# :: Int -> Bool
 isTrue# n = n == 1
-uncheckedIShiftRL# :: Int -> Int -> Int
-uncheckedIShiftRL# = shiftRightLogical#
-quotRemInt# :: Int -> Int -> (# Int, Int #)
-quotRemInt# a b = (# quot a b, rem a b #)
-quotRemWord# :: Word -> Word -> (# Word, Word #)
-quotRemWord# a b = (# quot a b, rem a b #)
--- "No" only means that nothing is known.
-reallyUnsafePtrEquality# :: a -> a -> Int
-reallyUnsafePtrEquality# _ _ = 0
+unsafePtrEquality# :: a -> a -> Int
+unsafePtrEquality# = reallyUnsafePtrEquality#
 build :: (forall b. (a -> b -> b) -> b -> b) -> [a]
 build g = g (:) []
 augment :: (forall b. (a -> b -> b) -> b -> b) -> [a] -> [a]
@@ -144,8 +76,6 @@ considerAccessible :: Bool
 considerAccessible = True
 oneShot :: (a -> b) -> a -> b
 oneShot f = f
-unpackCString# :: [Char] -> [Char]
-unpackCString# s = s
 sortWith :: Ord b => (a -> b) -> [a] -> [a]
 sortWith f = sortBy (comparing f)
 groupWith :: Ord b => (a -> b) -> [a] -> [[a]]
@@ -160,10 +90,18 @@ TEMPLATES = r'''
 {-# LANGUAGE TemplateHaskellQuotes, MagicHash #-}
 module Language.Haskell.TH.Syntax where
 import Data.List.NonEmpty (NonEmpty)
+import Data.Word (Word8)
 newtype Name = Name# String deriving (Eq, Ord, Show)
-data Exp
+data Exp = VarE Name | ConE Name | LitE Lit | AppE Exp Exp | ListE [Exp]
+data Lit = CharL Char | StringL String | IntegerL Integer | IntPrimL Integer | WordPrimL Integer | StringPrimL [Word8]
+  | BytesPrimL Bytes
+data Bytes = forall p. Bytes p Word Word  -- A `ForeignPtr Word8`, the offset and the size.
 newtype Code m a = Code# (m Exp)
 class Monad m => Quote m where newName :: String -> m Name
+unsafeCodeCoerce :: Quote m => m Exp -> Code m a
+unsafeCodeCoerce = Code#
+unTypeCode :: Quote m => Code m a -> m Exp
+unTypeCode (Code# m) = m
 class Lift t where
   lift :: Quote m => t -> m Exp
   lift _ = [| () |]
@@ -183,4 +121,48 @@ instance Lift a => Lift (NonEmpty a)
 instance (Lift a, Lift b) => Lift (Either a b)
 instance (Lift a, Lift b) => Lift (a, b)
 instance (Lift a, Lift b, Lift c) => Lift (a, b, c)
+'''
+TEMPLATE_PARTS = r'''
+module Language.Haskell.TH.Lib where
+import Data.Word (Word8)
+import Foreign.ForeignPtr (ForeignPtr)
+import Language.Haskell.TH.Syntax
+varE, conE :: Quote m => Name -> m Exp
+varE = pure . VarE
+conE = pure . ConE
+litE :: Quote m => Lit -> m Exp
+litE = pure . LitE
+stringE :: Quote m => String -> m Exp
+stringE = litE . StringL
+appE :: Quote m => m Exp -> m Exp -> m Exp
+appE f x = AppE <$> f <*> x
+listE :: Quote m => [m Exp] -> m Exp
+listE = fmap ListE . sequence
+integerL, intPrimL, wordPrimL :: Integer -> Lit
+integerL = IntegerL
+intPrimL = IntPrimL
+wordPrimL = WordPrimL
+charL :: Char -> Lit
+charL = CharL
+stringL :: String -> Lit
+stringL = StringL
+stringPrimL :: [Word8] -> Lit
+stringPrimL = StringPrimL
+bytesPrimL :: Bytes -> Lit
+bytesPrimL = BytesPrimL
+mkBytes :: ForeignPtr Word8 -> Word -> Word -> Bytes
+mkBytes = Bytes
+'''
+TEMPLATE_LIFT = r'''
+module Language.Haskell.TH.Lift (Lift(..), Code, Quote, Exp, defaultLiftTyped, liftAddrCompat, liftIntCompat) where
+import Data.Word (Word8)
+import Foreign.ForeignPtr (ForeignPtr)
+import Language.Haskell.TH.Lib
+import Language.Haskell.TH.Syntax
+defaultLiftTyped :: (Lift a, Quote m) => a -> Code m a
+defaultLiftTyped = unsafeCodeCoerce . lift
+liftAddrCompat :: Quote m => ForeignPtr Word8 -> Word -> Word -> m Exp
+liftAddrCompat p offset size = litE (bytesPrimL (mkBytes p offset size))
+liftIntCompat :: Quote m => Integer -> m Exp
+liftIntCompat = litE . IntPrimL
 '''

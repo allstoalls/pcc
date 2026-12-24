@@ -3,7 +3,7 @@
 TYPEABLE = r'''
 {-# LANGUAGE MagicHash, RankNTypes, ScopedTypeVariables, GADTs, TypeOperators #-}
 module Data.Typeable (Typeable, TypeRep, TyCon, Proxy(..), (:~:)(..), typeOf, typeRep, cast, eqT, gcast, gcast1, gcast2,
-  showsTypeRep, typeRepTyCon, typeRepArgs, splitTyConApp, tyConName, tyConModule, typeRepFingerprint#, rnfTypeRep, rnfTyCon,
+  mkTyCon#, showsTypeRep, typeRepTyCon, typeRepArgs, splitTyConApp, tyConName, tyConModule, typeRepFingerprint#, rnfTypeRep, rnfTyCon,
   mkFunTy, funResultTy) where
 import Prelude
 import Pcc.Base
@@ -23,6 +23,8 @@ gcast1 :: forall c t t' a. (Typeable t, Typeable t') => c (t a) -> Maybe (c (t' 
 gcast1 x = if typeRep# (Proxy :: Proxy t) == typeRep# (Proxy :: Proxy t') then Just (coerce# x) else Nothing
 gcast2 :: forall c t t' a b. (Typeable t, Typeable t') => c (t a b) -> Maybe (c (t' a b))
 gcast2 x = if typeRep# (Proxy :: Proxy t) == typeRep# (Proxy :: Proxy t') then Just (coerce# x) else Nothing
+mkTyCon# :: String -> String -> TyCon
+mkTyCon# = TyCon#
 showsTypeRep :: TypeRep -> ShowS
 showsTypeRep = shows
 typeRepTyCon :: TypeRep -> TyCon
@@ -47,6 +49,80 @@ funResultTy (TypeRep# _ "->" [a, b]) c | a == c = Just b
 funResultTy _ _ = Nothing
 '''
 
+# Representations with the type in their own type. A type is its constructor and arguments, without its kind.
+REFLECTION = r'''
+{-# LANGUAGE MagicHash, PatternSynonyms, ViewPatterns, GADTs, RankNTypes, ScopedTypeVariables, TypeOperators #-}
+module Pcc.Reflection where
+import Data.Proxy
+import qualified Data.Typeable as T
+import Data.Type.Equality
+import qualified Pcc.Base as P
+newtype TypeRep a = Typed# T.TypeRep
+instance Eq (TypeRep a) where _ == _ = True
+instance Ord (TypeRep a) where compare _ _ = EQ
+instance Show (TypeRep a) where showsPrec d (Typed# r) = showsPrec d r
+type SomeTypeRep = T.TypeRep
+data Some# = forall a. Some# (TypeRep a)
+pattern SomeTypeRep :: () => TypeRep a -> SomeTypeRep
+pattern SomeTypeRep t <- (some# -> Some# t) where SomeTypeRep (Typed# r) = r
+some# :: SomeTypeRep -> Some#
+some# r = Some# (Typed# r)
+typeRep :: forall a. T.Typeable a => TypeRep a
+typeRep = Typed# (P.typeRep# (Proxy :: Proxy a))
+typeOf :: T.Typeable a => a -> TypeRep a
+typeOf _ = typeRep
+someTypeRep :: T.Typeable a => proxy a -> SomeTypeRep
+someTypeRep = T.typeRep
+eqTypeRep :: forall a b. TypeRep a -> TypeRep b -> Maybe (a :~~: b)
+eqTypeRep (Typed# a) (Typed# b) = if a == b then Just (P.coerce# (HRefl :: a :~~: a)) else Nothing
+data Applied# t = forall f x. (t ~ f x) => Applied# (TypeRep f) (TypeRep x) | Not#
+applied# :: TypeRep t -> Applied# t
+applied# (Typed# (P.TypeRep# m n ts)) = case ts of
+  [] -> Not#
+  _ -> P.coerce# (Applied# (Typed# (P.TypeRep# m n (init ts)) :: TypeRep Maybe) (Typed# (last ts) :: TypeRep Int) :: Applied# (Maybe Int))
+pattern App :: () => (t ~ f x) => TypeRep f -> TypeRep x -> TypeRep t
+pattern App f x <- (applied# -> Applied# f x) where App f x = mkTrApp f x
+constructor# :: TypeRep a -> Maybe T.TyCon
+constructor# (Typed# r) = if null (T.typeRepArgs r) then Just (T.typeRepTyCon r) else Nothing
+pattern Con :: T.TyCon -> TypeRep a
+pattern Con c <- (constructor# -> Just c)
+pattern Con' :: T.TyCon -> [SomeTypeRep] -> TypeRep a
+pattern Con' c ks <- (fmap (\c -> (c, [])) . constructor# -> Just (c, ks))
+data Function# t = forall a b. (t ~ (a -> b)) => Function# (TypeRep a) (TypeRep b) | NoFunction#
+function# :: TypeRep t -> Function# t
+function# (Typed# (P.TypeRep# _ "->" [a, b])) = P.coerce# (Function# (Typed# a :: TypeRep Int) (Typed# b :: TypeRep Int))
+function# _ = NoFunction#
+pattern Fun :: () => (t ~ (a -> b)) => TypeRep a -> TypeRep b -> TypeRep t
+pattern Fun a b <- (function# -> Function# a b) where Fun (Typed# a) (Typed# b) = Typed# (T.mkFunTy a b)
+typeRepTyCon :: TypeRep a -> T.TyCon
+typeRepTyCon (Typed# r) = T.typeRepTyCon r
+typeRepKind :: TypeRep a -> TypeRep k
+typeRepKind _ = P.unsupported# "the kind of a type representation"
+mkTrApp :: TypeRep f -> TypeRep x -> TypeRep (f x)
+mkTrApp (Typed# (P.TypeRep# m n ts)) (Typed# x) = Typed# (P.TypeRep# m n (ts ++ [x]))
+mkTrCon :: T.TyCon -> [SomeTypeRep] -> TypeRep a
+mkTrCon c _ = Typed# (P.TypeRep# (T.tyConModule c) (T.tyConName c) [])
+data Module = Module# String String deriving (Eq, Ord, Show)
+type KindBndr = Int
+data RuntimeRep = VecRep VecCount VecElem | TupleRep [RuntimeRep] | SumRep [RuntimeRep] | BoxedRep Levity | IntRep | Int8Rep | Int16Rep
+  | Int32Rep | Int64Rep | WordRep | Word8Rep | Word16Rep | Word32Rep | Word64Rep | AddrRep | FloatRep | DoubleRep deriving (Eq, Show)
+data Levity = Lifted | Unlifted deriving (Eq, Show)
+data VecCount = Vec2 | Vec4 | Vec8 | Vec16 | Vec32 | Vec64 deriving (Eq, Show, Enum, Bounded)
+data VecElem = Int8ElemRep | Int16ElemRep | Int32ElemRep | Int64ElemRep | Word8ElemRep | Word16ElemRep | Word32ElemRep | Word64ElemRep
+  | FloatElemRep | DoubleElemRep deriving (Eq, Show, Enum, Bounded)
+data TypeLitSort = TypeLitSymbol | TypeLitNat | TypeLitChar deriving (Eq, Show)
+data KindRep = KindRepTyConApp T.TyCon [KindRep] | KindRepVar KindBndr | KindRepApp KindRep KindRep | KindRepFun KindRep KindRep
+  | KindRepTYPE !RuntimeRep | KindRepTypeLit TypeLitSort String
+tyConPackage :: T.TyCon -> String
+tyConPackage _ = ""
+tyConKindArgs :: T.TyCon -> Int
+tyConKindArgs _ = 0
+tyConKindRep :: T.TyCon -> KindRep
+tyConKindRep _ = KindRepTYPE (BoxedRep Lifted)
+mkTyCon :: String -> String -> String -> Int -> KindRep -> T.TyCon
+mkTyCon _ m n _ _ = T.mkTyCon# m n
+'''
+
 DATA = r'''
 {-# LANGUAGE MagicHash, RankNTypes, ScopedTypeVariables #-}
 module Data.Data (module Data.Typeable, Data(..), Constr, ConstrRep(..), DataType, DataRep(..), Fixity(..), ConIndex, mkConstr,
@@ -56,7 +132,9 @@ import Prelude
 import Data.Typeable
 import Data.Functor.Identity
 import Data.Functor.Const
+import Data.Int
 import Data.List.NonEmpty (NonEmpty(..))
+import Data.Word
 data Fixity = Prefix | Infix deriving (Eq, Show)
 type ConIndex = Int
 data ConstrRep = AlgConstr ConIndex | IntConstr Integer | FloatConstr Rational | CharConstr Char deriving (Eq, Show)
@@ -145,14 +223,6 @@ intLike# :: Integral a => String -> a -> Constr
 intLike# n i = Constr# (IntConstr (toInteger i)) (show (toInteger i)) [] Prefix (mkIntType n)
 wrongConstr :: Constr -> a
 wrongConstr c = errorWithoutStackTrace ("Data.Data.gunfold: Constructor " ++ show c ++ " is not of the expected type.")
-instance Data Int where
-  toConstr = intLike# "Prelude.Int"
-  gunfold _ z c = case constrRep c of { IntConstr i -> z (fromInteger i); _ -> wrongConstr c }
-  dataTypeOf _ = mkIntType "Prelude.Int"
-instance Data Integer where
-  toConstr = intLike# "Prelude.Integer"
-  gunfold _ z c = case constrRep c of { IntConstr i -> z i; _ -> wrongConstr c }
-  dataTypeOf _ = mkIntType "Prelude.Integer"
 instance Data Char where
   toConstr c = Constr# (CharConstr c) (show c) [] Prefix (mkCharType "Prelude.Char")
   gunfold _ z c = case constrRep c of { CharConstr x -> z x; _ -> wrongConstr c }
@@ -207,7 +277,12 @@ instance (Data a, Data b, Data c) => Data (a, b, c) where
   dataTypeOf _ = tripleType#
 tripleType# :: DataType
 tripleType# = derivedType "GHC.Tuple.(,,)" [("(,,)", [], False)]
-'''
+''' + "".join(f'''instance Data {name.rpartition(".")[2]} where
+  toConstr = intLike# "{name}"
+  gunfold _ z c = case constrRep c of {{ IntConstr i -> z (fromInteger i); _ -> wrongConstr c }}
+  dataTypeOf _ = mkIntType "{name}"
+''' for name in ("Prelude.Int", "Prelude.Integer", "Prelude.Word",
+                 *(f"{kind}{size}" for kind in ("Int", "Word") for size in (8, 16, 32, 64))))
 
 READ_PREC = r'''
 {-# LANGUAGE MagicHash #-}
@@ -241,7 +316,7 @@ READ = r'''
 module Text.Read (Read(..), ReadS, reads, read, readParen, lex, readMaybe, readEither, module Text.ParserCombinators.ReadPrec,
   Lexeme(..), Number#, lexP, expectP, parens, readListDefault, readListPrecDefault) where
 import Prelude
-import Pcc.Base
+import Pcc.Base hiding (IOErrorType(..))
 import Text.ParserCombinators.ReadPrec
 newtype Number# = Number# String deriving (Eq, Show)
 data Lexeme = Char Char | String String | Punc String | Ident String | Symbol String | Number Number# | EOF deriving (Eq, Show)

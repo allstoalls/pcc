@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 
 from ..source_tree import SourceError
-from .pattern_synonyms import BUILDER, MATCHER
+from .pattern_synonyms import BUILDER, FOUND, MATCHER
 from .types import Class, ConstructorInfo, DataType, Polymorphic, Synonym
 
 
@@ -51,6 +51,11 @@ class PatternName:
     def builder(self):
         return self.definitions.get(BUILDER + self.short)
 
+    @property
+    def carrier(self):
+        """The constructor for the parts, when a match provides more than those."""
+        return self.definitions.get(FOUND + self.short)
+
 
 @dataclass(eq=False)
 class Module:
@@ -59,9 +64,15 @@ class Module:
     types: dict = field(default_factory=dict)
     bundles: dict = field(default_factory=dict)  # The pattern synonyms that it exports with a type.
 
+    def complete(self):
+        """Load the modules of the names that were left for later."""
+        for table in (self.values, self.types):
+            table.update({name: item.load() for name, item in table.items() if isinstance(item, Later)})
+
 
 class Later:
-    """A type that is loaded when a program first mentions it."""
+    """A name from a module that is loaded when a program first mentions it."""
+    fixity = None
 
     def __init__(self, load):
         self.load = load
@@ -148,6 +159,8 @@ def selected(module, names, position, strict):
     values, types = {}, {}
     for node in names:
         name, known = node.value, False
+        if strict and isinstance(module.values.get(name) or module.types.get(name), Later):
+            module.complete()
         space = next((part.value for part in node.children if part.kind == "namespace"), None)
         if space == "pattern":
             if isinstance(module.values.get(name), (PatternName, ConstructorName)):

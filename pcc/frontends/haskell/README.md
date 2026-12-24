@@ -3,8 +3,13 @@
 `programs.elaborate(text, filename, sources, headers)` checks the types of a program and
 returns it in the terms of the functional layer, `pcc/ir/functional`, which
 `compile_program` turns into machine code. `sources` maps the names of further
-modules to `(text, filename)`, and `headers` those of included files to their
-texts. No command of pcc reaches this yet; the tests do.
+modules to `(text, filename)`, with an `Options` when a build description says how
+to read them, and `headers` those of included files to their texts. No command
+of pcc reaches this yet; the tests do.
+
+`packages.read_package(path, system, machine, flags)` reads the library of a
+`.cabal` file. Its `sources()` go to `elaborate`, and its `c_code()` gives the C
+files with the options that PCC's C compiler needs for them.
 
 `parse_source(text, filename)` reads one `.hs`, `.lhs` or `.hs-boot` file and
 returns the `module` node of its tree. `resolve_fixities(module, imported)` then
@@ -16,7 +21,8 @@ nests the operators. The grammar is that of GHC 9.14.
 - `types.py`: types and classes, and how written types are read. Inference itself
   is `pcc/frontends/inference.py`, which OCaml uses too.
 - `evaluation.py`, `patterns.py`, `declarations.py`: checking, which produces the
-  expressions of `core.py`. `deriving.py` writes derived instances as Haskell text.
+  expressions of `core.py`. `deriving.py` writes derived instances as Haskell text,
+  and `generics.py` those of `Generic` and `Generic1`.
 - `pattern_synonyms.py`: a pattern synonym becomes one function that matches and
   one that builds. `families.py`: a type family becomes a class whose earlier
   parameters determine the last one, and an equation becomes an instance.
@@ -31,6 +37,10 @@ nests the operators. The grammar is that of GHC 9.14.
 - `library.py` and `library_*.py`: the standard library, in Haskell. The base is one
   module; `library_modules.py` says which names `Data.List` and others show, and
   `library_sources.py` has the modules that only their users compile.
+- `library_prim.py`, `library_memory.py`: `GHC.Prim` on the bytes of the functional
+  layer, and `Foreign` above it. Byte arrays never move, so each has an address.
+- `library_handles.py`, `library_io.py`: files and their buffers. `library_io.py`
+  shows a handle as the record `Handle__` of GHC, for libraries that work on it.
 - `programs.py`: the modules of a program in order, and `elaborate`.
 
 ## What compiles
@@ -44,15 +54,21 @@ nests the operators. The grammar is that of GHC 9.14.
   `Strict` and `StrictData`, and `deriving` with its four strategies.
 - Open, closed and associated type families, equality constraints, constructors
   and numbers as types, and pattern synonyms, also bundled with a type.
-- `GHC.Exts` with the unboxed numbers and tuples, which are ordinary ones here;
-  `coerce`; `Typeable` and `Data`, also derived.
+- `GHC.Exts` and `GHC.Prim` with unboxed numbers, tuples, byte arrays, addresses
+  and `State#`; `foreign import ccall` and `prim`; `Foreign` with pointers,
+  `Storable` and `ForeignPtr`.
+- `coerce`; `Typeable`, `Type.Reflection`, `Data` and `Generic`, also derived;
+  default signatures.
 - `Int`, `Word`, `Integer`, `Double`, `Float`, `Rational`, `Natural` and the integers of a
-  fixed size; showing and reading them as GHC does; exceptions; files, standard
-  input and the arguments of the program; `IORef`, `ST` and arrays.
-- The sources of `transformers`, `mtl`, `containers` and `pretty` that GHC 9.14
-  ships, without changes.
+  fixed size; `Data.Fixed`; showing and reading them as GHC does; `Text.Printf`;
+  exceptions; the arguments of the program; `IORef`, `ST` and arrays.
+- Handles: buffering, seeking, binary mode, encodings and ends of lines, with one
+  handle for strings, `Text` and `ByteString` in turn.
+- The sources of `transformers`, `mtl`, `containers`, `pretty`, `bytestring`,
+  `binary` and `text` that GHC 9.14 ships, without changes, and the C code of the
+  last three with PCC's C compiler.
 
-`tests/haskell/test_execution.py` compares programs with what `ghc` 9.10 prints.
+`tests/haskell/test_execution.py` compares programs with what `ghc` 9.6.7 prints.
 Of GHC's 61 `nofib` programs under `imaginary` and `spectral`, 58 print the same as
 with `ghc` on small inputs. `primetest` is too slow: it computes with numbers of a
 hundred digits, and the library keeps an `Integer` of that size as a list. Of the
@@ -66,16 +82,25 @@ other two, one needs the package `random` and one has no `main`.
 `expression-splice`, `constraint-kinds`, `pattern-synonym-fields`, `module` for a
 library that is missing, and others at their place. A quotation of Template
 Haskell is refused with `template-haskell` only if the program can reach it, so
-a library may contain some. Missing modules include threads and `STM`.
+a library may contain some. Missing modules include threads and `STM`, and
+`GHC.Prim` lacks `Array#`, `SmallArray#`, `pdep`, `pext` and `fma`.
+
+PCC's C compiler has no vector types. A package whose C file for one machine uses
+them, such as `text` with NEON, is built from its file for every machine.
 
 What differs from GHC without a message:
 
 - Kinds are not checked, and some wrong programs are accepted: an ambiguous type
   that only `Show` or `Eq` mentions, or two equal instances.
-- `Generic` can be named and derived, and offers nothing. `reallyUnsafePtrEquality#`
-  always answers that it does not know. An injective type family is an ordinary one.
-- A file is read when it is opened. Characters beyond U+00FF belong to no class.
-- Lazy values that refer to themselves are freed only by a collector of cycles.
+- The names and flags of a `Generic` representation are found at run time. A class
+  cannot match `MetaData` or `MetaSel` in a type. `typeRepKind` fails when it runs.
+- `reallyUnsafePtrEquality#` always answers that it does not know. An injective type
+  family is an ordinary one. Characters beyond U+00FF belong to no class.
+- The finalizers of a `ForeignPtr` run only at `finalizeForeignPtr`. A handle knows
+  UTF-8, Latin-1 and bytes, does not ask whether it is a terminal, and
+  `hGetBufNonBlocking` can wait.
+- Values that refer to themselves are freed only by a collector of cycles. A
+  decoder of `binary` that waits for input is one.
 - A recursion that is too deep ends the process.
 
 ## Syntax

@@ -106,7 +106,8 @@ These steps serve all five:
 3. Write a new object over one of the same size that ends just before it. Then
    measure on real Python programs whether pcc's Python gains from this and from
    keeping dead objects by size.
-4. Large integers as a part of the layer. Scheme, Prolog and Haskell need them.
+4. Large integers from [one kernel](design/shared-integers.md) for the layer and
+   Python. Scheme, Prolog, Haskell and `bigint` need them.
 
 | Language | Abilities it demands | Next step |
 | --- | --- | --- |

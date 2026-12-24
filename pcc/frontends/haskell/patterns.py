@@ -7,8 +7,8 @@ from .core import (
 )
 from .names import ConstructorName, PatternName, Value
 from .types import (
-    CHAR, STRING, UNIT, Polymorphic, applied, constant, function, functions, instantiated, is_quantified, list_of,
-    tuple_of, unsupported,
+    CHAR, STRING, UNIT, Polymorphic, applied, constant, function, functions, instantiated, is_quantified, is_state,
+    list_of, tuple_of, unboxed_of, unsupported,
 )
 
 
@@ -29,7 +29,7 @@ class Patterns:
     def bind(self, name, type_, scope, node):
         if name in scope.values:
             raise SourceError(node.position, f"{name} is bound twice")
-        unique = self.fresh(name)
+        unique = self.fresh("world" if is_state(type_) else name)
         scope.values[name] = Value(unique, Polymorphic((), (), type_), local=True)
         return unique
 
@@ -87,7 +87,12 @@ class Patterns:
             self.pattern(item, item_type, scope, later) for item, item_type in zip(node.children, types)))
 
     def pattern_unboxed_tuple(self, node, type_, scope, later):
-        return (self.pattern_paren if len(node.children) == 1 else self.pattern_tuple)(node, type_, scope, later)
+        if len(node.children) == 1:
+            return self.pattern_paren(node, type_, scope, later)
+        types = tuple(self.inference.fresh() for _ in node.children)
+        self.unify(unboxed_of(types), type_, node)
+        return Deconstruct(self.unboxed_constructor(len(types)), (), tuple(
+            self.pattern(item, item_type, scope, later) for item, item_type in zip(node.children, types)), types)
 
     def pattern_primitive(self, node, type_, scope, later):
         kind, value = node.value
@@ -138,7 +143,10 @@ class Patterns:
             raise unsupported(head, "a pattern synonym with fields", "pattern-synonym-fields")
         if not isinstance(found, ConstructorName):
             raise SourceError(head.position, f"{head.value} is not a constructor")
-        info = found.info
+        return self.entered(found.info, head, type_)
+
+    def entered(self, info, head, type_):
+        """What `opened` gives for a constructor whose value has this type."""
         count = len(info.data.parameters)
         mapping = {variable: self.inference.fresh() for variable in info.variables[:count]}
         for variable in info.variables[count:]:
@@ -167,14 +175,16 @@ class Patterns:
         """A pattern synonym: `Just` the parts that its function finds."""
         if len(arguments) != synonym.arity:
             raise SourceError(node.position, f"the pattern {head.value} has {synonym.arity} arguments")
-        types = [self.inference.fresh() for _ in arguments]
-        parts = types[0] if len(types) == 1 else tuple_of(types) if types else UNIT
+        carrier, types = synonym.carrier, [self.inference.fresh() for _ in arguments]
+        parts = self.inference.fresh() if carrier else types[0] if len(types) == 1 else tuple_of(types) if types else UNIT
         just = self.basis["Just"].info
         core = self.reference(synonym.matcher, function(type_, applied(constant(just.data.name), parts)), head)
         subject, place = self.fresh("viewed"), len(later)
         later.append(None)
+        if carrier:
+            info, names, types = self.entered(carrier.info, head, parts)
         patterns = tuple(self.pattern(item, part, scope, later) for item, part in zip(arguments, types))
-        inner = patterns[0] if len(types) == 1 else \
+        inner = Deconstruct(info, names, patterns) if carrier else patterns[0] if len(types) == 1 else \
             Deconstruct(self.tuple_constructor(len(types)), (), patterns) if types else Wildcard()
         later[place] = View(Apply(core, (Variable(subject),)), Deconstruct(just, (), (inner,)))
         return Binder(subject)

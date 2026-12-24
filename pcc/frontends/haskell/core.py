@@ -40,6 +40,12 @@ class String(Core):
 
 
 @dataclass(frozen=True, eq=False)
+class Bytes(Core):
+    """The address of constant bytes, which a zero byte follows."""
+    data: bytes
+
+
+@dataclass(frozen=True, eq=False)
 class Apply(Core):
     function: Core
     arguments: tuple
@@ -99,9 +105,13 @@ class Missing(Failure):
 
 @dataclass(frozen=True, eq=False)
 class Build(Core):
-    """A constructor with all its arguments, dictionaries first."""
+    """A constructor with all its arguments, dictionaries first.
+
+    `types` are those of the parts of an unboxed tuple, until the simplifier drops the parts without a value.
+    """
     constructor: object
     arguments: tuple
+    types: tuple = ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -175,6 +185,7 @@ class Deconstruct(Core):
     constructor: object
     dictionaries: tuple  # Names for the dictionaries that the value holds.
     fields: tuple
+    types: tuple = ()  # As in `Build`.
 
 
 @dataclass(frozen=True, eq=False)
@@ -194,6 +205,10 @@ class View(Core):
     """A pattern for the value of an expression, matched after the other patterns of its clause."""
     function: Core
     pattern: Core
+
+
+# Operands that an operation takes as they are, without evaluating them.
+SUSPENDED = {"assign_field": 2, "new_array": 1, "keep": 0}
 
 
 def bound_names(pattern):

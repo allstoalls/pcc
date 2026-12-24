@@ -9,18 +9,17 @@ from pcc.ir.functional import (
     Call, Delay, Field, Float, Force, Global, If, Int, Join, Jump, Lambda, Let, LetRec, Make, Primitive, Raise, Text, Try,
     Var,
 )
-from pcc.ir.functional.matching import Any, Bind, Check, Clause, Constant, Construct, Matching
+from pcc.ir.functional.matching import Any, Bind, Check, Clause, Constant, Construct, Evaluated, Matching
 
 from ..source_tree import SourceError
 from .core import (
-    Abstraction, Apply, Bang, Binder, Bindings, Build, Choice, Deconstruct, Equals, Failure, Fall, Match, Named, Number,
-    Operation, Selection, Sequence, String, Test, Variable, Wildcard,
+    Abstraction, Apply, Bang, Binder, Bindings, Build, Bytes, Choice, Deconstruct, Equals, Failure, Fall, Match, Named, Number,
+    Operation, SUSPENDED, Selection, Sequence, String, Test, Variable, Wildcard,
 )
 from .simplifier import DICTIONARY, LIMIT, Real, Simplifier, children, falls, head_and_arguments
 from .strictness import Strictness, evaluated_name, refutable
 
 QUICK = frozenset(["add", "subtract", "multiply", "equal", "not_equal", "less", "less_equal", "greater", "greater_equal"])
-SUSPENDED = {"assign_field": 2, "new_array": 1}  # The operand that is stored as it is.
 OPEN = " open"  # The entry of a function that accepts suspensions.
 
 
@@ -189,6 +188,9 @@ class Lowering:
             return Int(0)
         return Call(Global(self.basis["unpack"].name), (Text(core.text.encode("utf-8", "surrogatepass")), Int(0)))
 
+    def strict_bytes(self, core, fail):
+        return Primitive("text_address", (Text(core.data),))
+
     def strict_abstraction(self, core, fail):
         return Lambda(core.parameters, self.strict(core.body))
 
@@ -221,7 +223,7 @@ class Lowering:
         if core.name == "raise":
             return Raise(self.lazy(core.arguments[0]))
         if core.name == "catch":
-            action, handler, world = core.arguments
+            (action, handler), world = core.arguments, Number(0)
             error = self.fresh("error")
             return Try(self.strict(Apply(action, (world,))), error, self.strict(Apply(handler, (Variable(error), world))))
         kept = SUSPENDED.get(core.name)
@@ -328,11 +330,16 @@ class Lowering:
                 self.settle(pattern.name, pattern.name)
             return Bind(pattern.name, self.pattern(pattern.pattern, subject))
         if isinstance(pattern, Bang):
-            inner = pattern.pattern
-            if isinstance(inner, Binder):
-                self.settle(inner.name, inner.name)
-                return Bind(inner.name, Check(lambda value: Int(1)))
-            return Check(lambda value: Int(1))
+            inner, names = pattern.pattern, []
+            while isinstance(inner, (Bang, Binder)):
+                if isinstance(inner, Binder):
+                    self.settle(inner.name, inner.name)
+                    names.append(inner.name)
+                inner = inner.pattern
+            found = Evaluated() if isinstance(inner, Wildcard) else self.pattern(inner, subject)
+            for name in reversed(names):
+                found = Bind(name, found)
+            return found
         if isinstance(pattern, Equals):
             if pattern.equal is None:
                 return Constant(("int", pattern.literal.value))
@@ -391,7 +398,7 @@ class Lowering:
             if core.name in self.instances:
                 return self.dictionary(core)
             return Global(self.entry_name(core.name) if core.name in self.parameters_of else core.name)
-        if isinstance(core, (Number, Real, Abstraction, Selection)) or self.is_dictionary(core) \
+        if isinstance(core, (Number, Real, Bytes, Abstraction, Selection)) or self.is_dictionary(core) \
                 or isinstance(core, String) and not core.text:
             return self.strict(core)
         if isinstance(core, Build):
@@ -422,6 +429,6 @@ def _mentioned(core):
     return uses_of(core)
 
 
-def lower(definitions, dictionaries, basis, entry):
-    simplifier = Simplifier(definitions, dictionaries, basis)
+def lower(definitions, dictionaries, basis, without_states, entry):
+    simplifier = Simplifier(definitions, dictionaries, basis, without_states)
     return Lowering(simplifier, basis).program(entry)

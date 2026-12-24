@@ -1,42 +1,59 @@
 """Haskell programs compiled to machine code.
 
-Each `.expected` file holds what the program printed when `ghc` 9.10 built it:
+Each `.expected` file holds what the program printed when `ghc` 9.6.7 built it:
 standard output, the exit status and standard error without call stacks.
 """
 from pathlib import Path
 
 import pytest
 
+from pcc.frontends.haskell.packages import read_package
 from pcc.frontends.haskell.programs import elaborate
 from pcc.frontends.source_tree import SourceError
 from pcc.ir.functional import compile_program
-from tests.functional.execution import HOST, UNAVAILABLE, execute, programs
+from tests.functional.execution import DARWIN, HOST, UNAVAILABLE, c_object, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
 LIBRARIES = Path(__file__).parents[2] / "projects/ghc-9.14.2/libraries"
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
-# Lazy values that refer to themselves, such as `fibs = 0 : 1 : zipWith (+) fibs (tail fibs)`, are left to a collector.
-CYCLES = {"arrays", "classes", "containers", "laziness", "monads", "sequences"}
-TRANSFORMERS, CONTAINERS = ("transformers", "mtl"), ("containers/containers/src",)
-REAL = {"monads": TRANSFORMERS, "containers": CONTAINERS, "sequences": CONTAINERS}  # The libraries that a program needs.
-HEADERS = {"containers.h": (LIBRARIES / "containers/containers/include/containers.h").read_text(),
-           "MachDeps.h": "#define WORD_SIZE_IN_BITS 64\n"}
+# Values that refer to themselves, such as `fibs = 0 : 1 : zipWith (+) fibs (tail fibs)` or a decoder that waits for
+# more input, are left to a collector.
+CYCLES = {"arrays", "classes", "containers", "laziness", "monads", "sequences", "texts"}
+CABAL = {"containers": "containers/containers/containers.cabal", **{
+    name: f"{name}/{name}.cabal" for name in ("binary", "bytestring", "mtl", "text", "transformers")}}
+PACKAGES = {  # The packages of GHC that a program needs. They are compiled from their own sources.
+    "monads": ("transformers", "mtl"), "containers": ("containers",), "sequences": ("containers",),
+    "bytestrings": ("bytestring",), "texts": ("containers", "bytestring", "binary", "text")}
+C_LIBRARY = ("reading", "memory", "bytestrings", "texts")  # Programs that call functions of the platform's C library.
 
 
-def libraries(*folders):
-    """The sources of GHC's libraries, by the names of their modules."""
-    return {".".join(path.relative_to(LIBRARIES / folder).with_suffix("").parts): (path.read_text(encoding="utf-8"), path.name)
-            for folder in folders for part in ("Control", "Data", "Utils") for path in (LIBRARIES / folder / part).rglob("*.hs")}
+def package(name):
+    return read_package(LIBRARIES / CABAL[name], "darwin" if HOST == DARWIN else "linux",
+                        "aarch64" if HOST == DARWIN else "x86_64", {"simdutf": False})
+
+
+def libraries(*names):
+    """The sources of packages, by the names of their modules."""
+    return {module: source for name in names for module, source in package(name).sources().items()}
+
+
+def c_objects(*names):
+    """The C code of packages."""
+    found = []
+    for name in names:
+        files, options = package(name).c_code()
+        found.extend(c_object(path.name, path, path.read_text(encoding="utf-8"), **options) for path in files)
+    return found
 
 
 @native
-@pytest.mark.parametrize("name", programs(PROGRAMS, ".hs", "reading"))
+@pytest.mark.parametrize("name", programs(PROGRAMS, ".hs", *C_LIBRARY))
 def test_a_program_prints_what_ghc_prints(tmp_path, name):
     source, given = PROGRAMS / (name + ".hs"), PROGRAMS / (name + ".input")
-    sources = libraries(*REAL.get(name, ()))
-    module = compile_program(elaborate(source.read_text(), source.name, sources, HEADERS), HOST)
-    outcome = execute(module, tmp_path, text=given.read_text() if given.exists() else "")
-    expected = (PROGRAMS / (name + ".expected")).read_text()
+    packages = PACKAGES.get(name, ())
+    module = compile_program(elaborate(source.read_text(), source.name, libraries(*packages)), HOST)
+    outcome = execute(module, tmp_path, text=given.read_text() if given.exists() else "", objects=c_objects(*packages))
+    expected = (PROGRAMS / (name + ".expected")).read_bytes().decode()  # One program writes other ends of lines.
     assert outcome.output + f"--- status {outcome.status}\n" + outcome.errors == expected
     if outcome.status == 0:
         assert outcome.growth[0] == 0 and (outcome.growth[1] == 0 or name in CYCLES)
