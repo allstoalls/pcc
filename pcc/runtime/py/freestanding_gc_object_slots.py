@@ -215,9 +215,9 @@ def _visit_core_container_slots(o, visitor, context) -> i64:
 def _visit_fixed_owner_slots(o, visitor, context) -> i64:
     tag: i64 = load_i32(o, abi_constant("object.header.type_tag_offset"))
     if tag == abi_constant("object.type.func"):
+        # The word at 40 is the static descriptor of the definition, no object.
         _visit_slot(o, 24, 1, visitor, context)
         _visit_slot(o, 32, 1, visitor, context)
-        _visit_slot(o, 40, 1, visitor, context)
         _visit_slot(o, 64, 1, visitor, context)
         _visit_slot(o, 80, 1, visitor, context)
         _visit_slot(o, 88, 1, visitor, context)
@@ -600,7 +600,7 @@ def pcc_gc_visit_object_slots_slice(
         else:
             return 1
     elif tag == abi_constant("object.type.func"):
-        total = 6
+        total = 5
         family = 7
     elif tag == abi_constant("object.type.file"):
         total = 2
@@ -745,10 +745,8 @@ def pcc_gc_visit_object_slots_slice(
             elif cursor == 1:
                 slot_offset = 32
             elif cursor == 2:
-                slot_offset = 40
-            elif cursor == 3:
                 slot_offset = 64
-            elif cursor == 4:
+            elif cursor == 3:
                 slot_offset = 80
             else:
                 slot_offset = 88

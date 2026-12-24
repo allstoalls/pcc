@@ -3655,7 +3655,6 @@ def py_functools_update_wrapper(wrapper, wrapped):
 def py_dealloc_func(o) -> None:
     capi_self = pcc_gc_load_ptr(o, ptr_add(o, 24))
     capi_module = pcc_gc_load_ptr(o, ptr_add(o, 32))
-    capi_weakreflist = pcc_gc_load_ptr(o, ptr_add(o, 40))
     captures = pcc_gc_load_ptr(o, ptr_add(o, 64))
     self_obj = pcc_gc_load_ptr(o, ptr_add(o, 80))
     attrs = pcc_gc_load_ptr(o, ptr_add(o, 88))
@@ -3663,8 +3662,6 @@ def py_dealloc_func(o) -> None:
         py_decref(capi_self)
     if ptr_is_null(capi_module) == 0:
         py_decref(capi_module)
-    if ptr_is_null(capi_weakreflist) == 0:
-        py_decref(capi_weakreflist)
     py_decref(captures)
     if ptr_is_null(self_obj) == 0:
         py_decref(self_obj)
