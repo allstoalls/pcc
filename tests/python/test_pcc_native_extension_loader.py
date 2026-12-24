@@ -4591,7 +4591,9 @@ class Generated(metademo.Meta):
 
 
 class Bound(_c.Meta):
-    pass
+    @staticmethod
+    def owner():
+        return __class__
 
 
 class Named(Meta):
@@ -4605,6 +4607,7 @@ print(issubclass(Generated, metademo.Meta), Generated._DESCRIPTOR_KEY, Generated
 B = Bound("B", (Message,), {"y": 6})
 N = Named("N", (Message,), {})
 print(type(B) is Meta, B.y, issubclass(Bound, Meta), type(N).__name__, Named.TAG, issubclass(Named, Bound))
+print(Bound.owner() is Bound, type("Late", (Meta,), {"LATE": 1}).LATE)
 """
 
 
@@ -4638,6 +4641,7 @@ def test_pcc_native_python_subclass_of_extension_metatype_under_self_backend_no_
         "7 255 1303",
         "True DESCRIPTOR Generated",
         "True 6 True Meta 3 False",
+        "True 1",
     ], run.stdout
 
 
