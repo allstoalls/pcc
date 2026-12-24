@@ -40,6 +40,11 @@ only for zero selected nodes; a globally empty raw inventory remains an error.
 Completed shard receipts and modules still awaiting complete inventory survive
 a later collection failure. Collection alone is never execution PASS.
 
+All guards of a job share one bytecode cache beside its evidence directory, so
+workers do not compile pcc from source again. The source check before and after
+each guard reads a file again only when its inode state, which includes the
+change time, differs. The checks at the start and end of a job read every file.
+
 Only the exact complete canonical-node union feeds the existing global batch
 planner, so undeclared xdist groups spanning collection shards still execute
 together, including transitive module/group components above the target size.

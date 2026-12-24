@@ -4,7 +4,9 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -1363,6 +1365,28 @@ def test_campaign_saves_failed_batch_before_deciding_independent_continuation(tm
         assert receipt["status"] == "INFRASTRUCTURE_OR_RESOURCE_FAILURE"
         assert receipt["unattempted"] == ["b.py::test_0"]
         assert not receipt["batches"][0]["continue_independent_batches"]
+
+
+def test_unchanged_files_are_hashed_once_and_a_same_size_edit_is_seen(tmp_path, monkeypatch):
+    names = ("a.py", "b.py")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name in names:
+        (tmp_path / name).write_text("one\n")
+    subprocess.run(["git", "add", *names], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "t"],
+                   cwd=tmp_path, check=True)
+    reads, read_bytes = [], Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda path: reads.append(path.name) or read_bytes(path))
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "_CONTENT_DIGESTS", {})
+    original = run.identity()
+    assert run.identity() == original and sorted(reads) == list(names)
+    before = (tmp_path / "a.py").stat()
+    (tmp_path / "a.py").write_text("two\n")
+    os.utime(tmp_path / "a.py", ns=(before.st_atime_ns, before.st_mtime_ns))
+    changed = run.identity()
+    assert changed["files"]["a.py"] != original["files"]["a.py"]
+    assert changed["files"]["b.py"] == original["files"]["b.py"] and reads.count("b.py") == 1
 
 
 @pytest.mark.parametrize("domain,lane", [

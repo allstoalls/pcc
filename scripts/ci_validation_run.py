@@ -755,6 +755,25 @@ def pytest_command(directory, files, *, collect=False, workers=DEFAULT_WORKERS):
     return command + files
 
 
+# File digests of the checks around this process's guards, by path.
+_CONTENT_DIGESTS = {}
+
+
+def _content_sha256(path):
+    """The digest of a file, kept while the state of its inode is the same.
+
+    Every write to a file updates its change time, which no program can set,
+    so an equal state has equal content. Hashing 37,000 files around each of
+    65 guards took three minutes of the C++ job.
+    """
+    status = path.stat()
+    state = (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns)
+    known = _CONTENT_DIGESTS.get(path)
+    if known is None or known[0] != state:
+        known = _CONTENT_DIGESTS[path] = (state, hashlib.sha256(path.read_bytes()).hexdigest())
+    return known[1]
+
+
 def identity():
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True,
                          text=True, timeout=10).stdout.strip()
@@ -768,7 +787,7 @@ def identity():
             if not path.exists() and status == "S" and name.startswith("projects/nginx-1.28.3/"):
                 omitted.append(name)
             else:
-                hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                hashes[name] = _content_sha256(path)
     result = {"sha": sha, "files": hashes, "sparse_omissions": omitted}
     if (ROOT / owners.MANIFEST).exists():
         manifest, digest = owners.read_manifest(ROOT)
@@ -1038,10 +1057,14 @@ def run(args):
                  if manifest is not None and platform != manifest["default_platform"] else modules(args.domain))
         save(args.out / "modules.json", files)
         env = dict(os.environ, PCC_NO_AUTO_PCC1="1", PCC_TEST_NO_NATIVE_PROVISIONING="1",
-                   PYTEST_ADDOPTS="", PYTHONDONTWRITEBYTECODE="1", PCC_PYTEST_AUTO_CLEAN="0",
+                   PYTEST_ADDOPTS="", PCC_PYTEST_AUTO_CLEAN="0",
+                   # Outside the checkout and the uploaded evidence. Without it,
+                   # every worker of every batch compiles pcc from source again.
+                   PYTHONPYCACHEPREFIX=str(args.out.with_name(args.out.name + "-bytecode").absolute()),
                    PCC_VALIDATION_REFERENCES=str(REFERENCES),
                    PCC_VALIDATION_SOURCE_MANIFEST=str(args.out / "source-before.json"))
         env.pop("PCC_VALIDATION_SELECTION", None)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
         packed_link_trace = packed_link_trace_requested(env, args.domain, args.lane, platform)
         if packed_link_trace:
             receipt["packed_link_trace_requested"] = True
@@ -1145,6 +1168,7 @@ def run(args):
                 raise ValueError(reason + "; no later batch admitted")
             # Ordinary assertion/fixture failures stay FAIL, but do not suppress
             # independent frozen batches. Resource/session anomalies stop here.
+        _CONTENT_DIGESTS.clear()  # The last check reads every file again.
         final_source = identity()
         save(args.out / "source-after.json", final_source)
         if final_source != original:
