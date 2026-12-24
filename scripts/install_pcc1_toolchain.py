@@ -1104,19 +1104,6 @@ def install(args):
 
     host = root / "host"
     run("venv", ["uv", "venv", "--python", sys.executable, str(host)])
-    # These are helper dependencies, isolated from application/core environments.
-    run(
-        "dependencies",
-        [
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            str(host / "bin/python"),
-            "black==26.3.1",
-        ],
-        timeout=120,
-    )
     launcher = root / "bin/pcc1"
     launcher.parent.mkdir()
     launcher.write_text(launcher_text(root, host))
