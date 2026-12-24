@@ -293,6 +293,11 @@ that imports it.
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
 | `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |
+| `Lib/sqlite3/__init__.py` | 2014 | `24b0d5e0b2c2ddee085bc316a71164a8f40b84d3f173cfecbdcc7787fb0e1d83` |
+| `Lib/sqlite3/__main__.py` | 5378 | `6a44968d6d955f88479dda0266b7f37f363d45d50158d2ca83dd2273382043e7` |
+| `Lib/sqlite3/_completer.py` | 3793 | `e438b509dc37dc505d8a410cc5cb2a326c5da01d8a95befbf56e3c807b91316b` |
+| `Lib/sqlite3/dbapi2.py` | 3120 | `a79d47b93dba1aa26c3908d0d960b513e498e125bb54812cb52fbc75ec0e9f3a` |
+| `Lib/sqlite3/dump.py` | 4370 | `ebbe93df602f6bde103d48835df31a099924d1564e2b393556189f22c2d27bc2` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
