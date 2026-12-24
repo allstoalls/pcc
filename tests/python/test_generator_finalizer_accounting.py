@@ -155,6 +155,10 @@ def test_generator_finalizer_accounting_native(finalizer_accounting_binary):
         [str(finalizer_accounting_binary)], capture_output=True, text=True, timeout=30,
         env=dict(os.environ, PATH='/nonexistent'),
     )
-    assert (result.returncode, result.stdout, result.stderr) == (
-        0, 'GENERATOR_FINALIZER_ACCOUNTING_OK\n', '',
-    ), result
+    assert (result.returncode, result.stdout) == (0, 'GENERATOR_FINALIZER_ACCOUNTING_OK\n'), result
+    # As in CPython, the error that the "failing" generator raises while it is
+    # closed goes to sys.unraisablehook. No other generator reports one.
+    lines = result.stderr.splitlines()
+    assert lines[0].startswith('Exception ignored while closing generator <generator object failing at 0x'), result
+    assert lines[-1] == 'ValueError: cleanup error', result
+    assert result.stderr.count('Exception ignored') == 1, result
