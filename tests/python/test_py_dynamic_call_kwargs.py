@@ -154,7 +154,7 @@ def test_dynamic_async_method_accepts_keyword_args_and_varkw(tmp_path, monkeypat
                 )
                 print(result)
 
-            asyncio.get_event_loop().run_until_complete(main())
+            asyncio.run(main())
             """
         )
     , encoding="utf-8")
@@ -203,7 +203,7 @@ def test_dynamic_async_method_accepts_starstar_kwargs_unpack(tmp_path, monkeypat
                 ret = await run([Proto()], "r", **kw)
                 print(ret)
 
-            asyncio.get_event_loop().run_until_complete(main())
+            asyncio.run(main())
             """
         )
     , encoding="utf-8")

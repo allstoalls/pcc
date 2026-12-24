@@ -184,14 +184,16 @@ def threading_is_main_thread() -> bool:
 def run_process_tree_timeout(
     cmd: Sequence[str],
     *,
-    evidence: Path,
+    evidence: Path | None,
     timeout: float,
     env: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
     check: bool = False,
     text: bool = True,
     capture_output: bool = True,
-    max_output_bytes: int = 1024 * 1024,
+    max_output_bytes: int | None = 1024 * 1024,
+    started_process=None,
+    kernel_states: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Capture a package command without abandoning its POSIX descendants.
 
@@ -200,32 +202,49 @@ def run_process_tree_timeout(
     Each stream is retained on disk up to the explicit byte limit. Overflow
     fails instead of returning truncated output as a successful package plan.
     Windows retains subprocess.run's existing behavior; this is a POSIX fix.
+
+    A routed compiler may supply an already-owned, newly session-isolated
+    Popen and kernel-only telemetry (its tests forbid external processes).
+    With evidence=None and max_output_bytes=None capture has the original
+    in-memory subprocess semantics, including TimeoutExpired byte streams.
     """
     if not text or not capture_output:
         raise ValueError("process-tree capture requires text=True, capture_output=True")
-    if timeout <= 0 or max_output_bytes <= 0:
+    if timeout <= 0 or (max_output_bytes is not None and max_output_bytes <= 0):
         raise ValueError("timeout and output limit must be positive")
     if os.name != "posix":
+        if started_process is not None or kernel_states:
+            raise ValueError("already-started process-tree capture requires POSIX")
         return subprocess.run(
             list(cmd), check=check, text=True, capture_output=True,
             timeout=timeout, env=env, cwd=cwd,
         )
 
+    import contextlib
     import json
     import selectors
     import time
 
     from scripts import run_process_tree_sample as sampler
 
-    evidence = Path(evidence)
-    evidence.mkdir(parents=True, exist_ok=False)
-    output_paths = {name: evidence / (name + ".log") for name in ("stdout", "stderr")}
+    if evidence is not None:
+        evidence = Path(evidence)
+        evidence.mkdir(parents=True, exist_ok=False)
+    streams = ("stdout", "stderr")
+    # In-memory compiler callers formerly used subprocess.run(text=True).
+    # Keep their process encoding, errors and universal-newline translation;
+    # durable package evidence deliberately retains its UTF-8-replace format.
+    preserve_text = evidence is None and max_output_bytes is None
+    text_decoders = {}
+    output_paths = ({name: evidence / (name + ".log") for name in streams}
+                    if evidence is not None else {})
     observed = {}
-    process = None
+    process = started_process
+    read_states = sampler._kernel_process_states if kernel_states else sampler._termination_process_states
     error = None
     cleanup_errors = []
     old_handlers = {}
-    outputs = {name: bytearray() for name in output_paths}
+    outputs = {name: bytearray() for name in streams}
     started = time.monotonic()
     deadline = started + timeout
 
@@ -235,10 +254,9 @@ def run_process_tree_timeout(
         raise SystemExit(128 + signum)
 
     try:
-        with output_paths["stdout"].open("xb") as stdout_log, output_paths["stderr"].open(
-            "xb"
-        ) as stderr_log, selectors.DefaultSelector() as selector:
-            logs = {"stdout": stdout_log, "stderr": stderr_log}
+        with contextlib.ExitStack() as stack:
+            logs = {name: stack.enter_context(path.open("xb")) for name, path in output_paths.items()}
+            selector = stack.enter_context(selectors.DefaultSelector())
 
             def drain(wait):
                 # At most one chunk per ready stream: noisy children cannot starve
@@ -249,38 +267,46 @@ def run_process_tree_timeout(
                         selector.unregister(key.fileobj)
                         continue
                     name = key.data
-                    retained = chunk[:max_output_bytes - len(outputs[name])]
-                    logs[name].write(retained)
-                    logs[name].flush()
+                    retained = (chunk if max_output_bytes is None else
+                                chunk[:max_output_bytes - len(outputs[name])])
+                    if name in logs:
+                        logs[name].write(retained)
+                        logs[name].flush()
                     outputs[name].extend(retained)
                     if len(retained) != len(chunk):
                         raise RuntimeError(f"{name} exceeded {max_output_bytes} captured bytes")
 
             try:
-                if not threading_is_main_thread():
+                main_thread = threading_is_main_thread()
+                if not main_thread and started_process is None:
                     raise RuntimeError("process-tree timeout must run on the main thread")
-                process = subprocess.Popen(
-                    list(cmd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    env=dict(env) if env is not None else None,
-                    cwd=str(cwd) if cwd is not None else None,
-                    start_new_session=True,
-                )
+                if process is None:
+                    process = subprocess.Popen(
+                        list(cmd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        env=dict(env) if env is not None else None,
+                        cwd=str(cwd) if cwd is not None else None,
+                        start_new_session=True,
+                        text=preserve_text,
+                    )
                 identity = sampler._process_identity(process.pid)
-                if identity is None:
-                    raise RuntimeError("cannot identify the launched package process")
+                if identity is None or identity.session_id != process.pid:
+                    raise RuntimeError("cannot identify the launched process's owned session")
                 observed[process.pid] = identity
-                for name in output_paths:
+                for name in streams:
                     pipe = getattr(process, name)
+                    if preserve_text:
+                        text_decoders[name] = (pipe.encoding, pipe.errors)
                     os.set_blocking(pipe.fileno(), False)
                     selector.register(pipe, selectors.EVENT_READ, name)
-                for signum in (signal.SIGINT, signal.SIGTERM):
-                    old_handlers[signum] = signal.getsignal(signum)
-                    signal.signal(signum, interrupt)
+                if main_thread:
+                    for signum in (signal.SIGINT, signal.SIGTERM):
+                        old_handlers[signum] = signal.getsignal(signum)
+                        signal.signal(signum, interrupt)
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired(list(cmd), timeout)
-                    states = sampler._termination_process_states(min(0.25, remaining))
+                    states = read_states(min(0.25, remaining))
                     if states is None:
                         if time.monotonic() >= deadline:
                             raise subprocess.TimeoutExpired(list(cmd), timeout)
@@ -303,12 +329,28 @@ def run_process_tree_timeout(
                 try:
                     if process is not None:
                         try:
-                            sampler._terminate_owned_processes(process, observed)
-                            states = sampler._termination_process_states(0.25)
-                            if states is None or any(
-                                not states[pid].startswith("Z")
-                                for pid in sampler._owned_process_pids(observed, states)
-                            ):
+                            if kernel_states:
+                                sampler._terminate_owned_processes(process, observed, read_states=read_states)
+                            else:
+                                sampler._terminate_owned_processes(process, observed)
+                            # A final SIGKILL is asynchronous. Verify the
+                            # detached workers actually stopped, within the
+                            # same bounded 250ms observation budget.
+                            verified = False
+                            verify_deadline = time.monotonic() + 0.25
+                            while True:
+                                remaining = verify_deadline - time.monotonic()
+                                if remaining <= 0:
+                                    break
+                                states = read_states(remaining)
+                                if states is not None and not any(
+                                    not states[pid].startswith("Z")
+                                    for pid in sampler._owned_process_pids(observed, states)
+                                ):
+                                    verified = True
+                                    break
+                                time.sleep(min(0.01, max(0.0, verify_deadline - time.monotonic())))
+                            if not verified:
                                 raise RuntimeError("owned package process cleanup is unverified")
                         except BaseException as exc:
                             cleanup_errors.append(f"{type(exc).__name__}: {exc}")
@@ -320,7 +362,7 @@ def run_process_tree_timeout(
                                 raise RuntimeError("package output pipes did not reach EOF")
                         except BaseException as exc:
                             cleanup_errors.append(f"{type(exc).__name__}: {exc}")
-                        for name in output_paths:
+                        for name in streams:
                             pipe = getattr(process, name)
                             if pipe is not None:
                                 try:
@@ -341,8 +383,20 @@ def run_process_tree_timeout(
         else:
             cleanup_errors.append(f"{type(exc).__name__}: {exc}")
 
-    stdout = outputs["stdout"].decode("utf-8", "replace")
-    stderr = outputs["stderr"].decode("utf-8", "replace")
+    def decoded(name):
+        if preserve_text and error is None and not cleanup_errors:
+            encoding, errors = text_decoders[name]
+            return outputs[name].decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")
+        return outputs[name].decode("utf-8", "replace")
+
+    # TimeoutExpired retains bytes regardless of text mode, even if output
+    # is not valid in the text decoder. Decode strictly only on completion.
+    try:
+        stdout, stderr = (decoded(name) for name in streams)
+    except UnicodeDecodeError as exc:
+        if error is None:
+            error = exc
+        stdout, stderr = (outputs[name].decode("utf-8", "replace") for name in streams)
     if isinstance(error, subprocess.TimeoutExpired):
         # subprocess.run retains byte output on TimeoutExpired even in text mode.
         error.output = bytes(outputs["stdout"])
@@ -363,14 +417,18 @@ def run_process_tree_timeout(
         "captured_bytes": {name: len(value) for name, value in outputs.items()},
         "artifacts": {name: str(path) for name, path in output_paths.items()},
     }
-    try:
-        (evidence / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    except BaseException as exc:
-        if error is None:
-            error = exc
-        else:
-            error.add_note(f"Could not save process receipt: {exc}")
+    if evidence is not None:
+        try:
+            (evidence / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        except BaseException as exc:
+            if error is None:
+                error = exc
+            else:
+                error.add_note(f"Could not save process receipt: {exc}")
     if error is not None:
-        error.add_note(f"Process artifacts: {evidence}; cleanup errors: {cleanup_errors}")
+        if evidence is not None:
+            error.add_note(f"Process artifacts: {evidence}; cleanup errors: {cleanup_errors}")
+        elif cleanup_errors:
+            error.add_note(f"Process cleanup errors: {cleanup_errors}")
         raise error
     return subprocess.CompletedProcess(list(cmd), process.returncode, stdout, stderr)

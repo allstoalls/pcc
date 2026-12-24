@@ -290,3 +290,206 @@ def test_package_teardown_errors_preserve_original_and_attempt_both_streams(
     receipt = json.loads((evidence / "result.json").read_text())
     assert receipt["cleanup_errors"]
     assert receipt["error"].startswith(type(error).__name__ + ":")
+
+
+@pytest.mark.parametrize("launcher", ("route", "route-thread", "functools", "argparse"))
+def test_compiler_deadline_stops_detached_worker_and_keeps_causal_output(
+    launcher, tmp_path, monkeypatch,
+):
+    from tests import pcc1_route as route
+    from tests.python import test_native_functools_partial, test_py_stdlib_argparse
+
+    child_path = tmp_path / "child.py"
+    parent_path = tmp_path / "uv"
+    identity_path = tmp_path / "child.json"
+    child_out = b"child stdout: caf\xc3\xa9\r\n"
+    child_err = b"child stderr\r\xff\n"
+    parent_out, parent_err = b"parent stdout\r\n", b"parent stderr\r"
+    child_path.write_text(textwrap.dedent(f"""\
+        import json, os, signal, sys, time
+        sys.path.insert(0, {str(Path(__file__).resolve().parents[2])!r})
+        from scripts import run_process_tree_sample as sampler
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        birth = sampler._process_identity(os.getpid())
+        with open({str(identity_path) + ".tmp"!r}, 'w') as stream:
+            json.dump([os.getpid(), os.getsid(0), birth.start_time], stream)
+        os.replace({str(identity_path) + ".tmp"!r}, {str(identity_path)!r})
+        sys.stdout.buffer.write({child_out!r})
+        sys.stdout.buffer.flush()
+        sys.stderr.buffer.write({child_err!r})
+        sys.stderr.buffer.flush()
+        time.sleep(60)
+    """))
+    parent_path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""\
+        import subprocess, sys, time
+        subprocess.Popen([sys.executable, {str(child_path)!r}], start_new_session=True)
+        sys.stdout.buffer.write({parent_out!r})
+        sys.stdout.buffer.flush()
+        sys.stderr.buffer.write({parent_err!r})
+        sys.stderr.buffer.flush()
+        time.sleep(60)
+    """))
+    parent_path.chmod(0o755)
+    real_runner = process_timeout.run_process_tree_timeout
+    deadline = 1.0
+    before = _handlers()
+
+    def short_test_timeout(command, **kwargs):
+        # The production command, timeout, and capture contract must not
+        # change. Only this controlled fixture shortens the deadline.
+        assert kwargs["timeout"] == {"functools": 300, "argparse": 420}[launcher]
+        assert command[:6] == ["uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on"]
+        assert kwargs["kernel_states"] and kwargs["evidence"] is None
+        return real_runner(command, **{**kwargs, "timeout": deadline})
+
+    if launcher.startswith("route"):
+        # The real compiler seam must not start ps or any other external
+        # command to observe descendants, even during timeout cleanup.
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("routed compiler cleanup ran an external process")
+
+        monkeypatch.setattr(subprocess, "Popen", forbidden)
+        def route_invoke():
+            return route._run_compiler(
+                [sys.executable, str(parent_path)], env=dict(os.environ), timeout=deadline,
+            )
+
+        def invoke():
+            if launcher == "route-thread":
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=1) as worker:
+                    return worker.submit(route_invoke).result(6)
+            return route_invoke()
+    else:
+        module = (test_native_functools_partial if launcher == "functools"
+                  else test_py_stdlib_argparse)
+        monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+        monkeypatch.setattr(module, "run_process_tree_timeout", short_test_timeout)
+        invoke = lambda: module._run_pcc_program(tmp_path, "pass\n")
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as raised:
+            invoke()
+        assert raised.value.timeout == deadline
+        assert time.monotonic() - started < 6
+        assert parent_out in raised.value.output
+        assert child_out in raised.value.output
+        assert parent_err in raised.value.stderr
+        assert child_err in raised.value.stderr
+        pid, session, start_time = json.loads(identity_path.read_text())
+        assert pid == session
+        current = sampler._process_identity(pid)
+        states = sampler._kernel_process_states(0.25)
+        assert states is not None
+        assert (current is None or current.start_time != tuple(start_time)
+                or pid not in states or states[pid].startswith("Z"))
+        assert _handlers() == before
+        assert not getattr(raised.value, "__notes__", [])
+    finally:
+        # A regression must not leave this test's detached child alive.
+        if identity_path.exists():
+            pid, session, start_time = json.loads(identity_path.read_text())
+            birth = sampler._process_identity(pid)
+            if (birth is not None and birth.session_id == session == pid
+                    and birth.start_time == tuple(start_time)):
+                sampler._signal_owned_pid(pid, birth, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("returncode", (0, 7))
+@pytest.mark.parametrize("background", (False, True))
+def test_routed_compiler_tree_capture_preserves_normal_exit_without_external_tools(
+    returncode, background, monkeypatch,
+):
+    from tests import pcc1_route as route
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("routed compiler telemetry ran an external process")
+
+    raw_stdout = b"out: caf\xc3\xa9\r\nsecond\rthird\n"
+    raw_stderr = b"diagnostic: \xe2\x80\x94\r\nsecond\rthird\n"
+    command = [
+        sys.executable, "-c",
+        "import sys;sys.stdout.buffer.write(" + repr(raw_stdout)
+        + ");sys.stderr.buffer.write(" + repr(raw_stderr) + ");sys.exit(" + str(returncode) + ")",
+    ]
+    reference = subprocess.run(command, text=True, capture_output=True, timeout=2)
+    assert (reference.returncode, reference.stdout, reference.stderr) == (
+        returncode, "out: café\nsecond\nthird\n", "diagnostic: —\nsecond\nthird\n",
+    )
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    if background:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            result = worker.submit(route._run_compiler, command, env=dict(os.environ), timeout=2).result(4)
+    else:
+        result = route._run_compiler(command, env=dict(os.environ), timeout=2)
+    assert result.args == command
+    assert (result.returncode, result.stdout, result.stderr) == (
+        reference.returncode, reference.stdout, reference.stderr,
+    )
+
+
+@pytest.mark.parametrize("launcher", ("functools", "argparse"))
+@pytest.mark.parametrize("returncode", (0, 7))
+def test_uv_compiler_wrappers_preserve_subprocess_text_capture(
+    launcher, returncode, tmp_path, monkeypatch,
+):
+    from tests.python import test_native_functools_partial, test_py_stdlib_argparse
+
+    raw_out = b"compiler: caf\xc3\xa9\r\nsecond\rthird\n"
+    raw_err = b"diagnostic: \xe2\x80\x94\r\nsecond\rthird\n"
+    uv_path = tmp_path / "uv"
+    app_source = f'#!{sys.executable}\nprint("compiled app")\n'
+    uv_path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""\
+        import sys
+        from pathlib import Path
+        output = Path(sys.argv[sys.argv.index('-o') + 1])
+        output.write_text({app_source!r})
+        output.chmod(0o755)
+        sys.stdout.buffer.write({raw_out!r})
+        sys.stderr.buffer.write({raw_err!r})
+        sys.exit({returncode})
+    """))
+    uv_path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    original = process_timeout.run_process_tree_timeout
+    module = (test_native_functools_partial if launcher == "functools"
+              else test_py_stdlib_argparse)
+    observed = []
+
+    def record(command, **kwargs):
+        result = original(command, **kwargs)
+        assert kwargs["timeout"] == {"functools": 300, "argparse": 420}[launcher]
+        observed.append((result.returncode, result.stdout, result.stderr))
+        return result
+
+    monkeypatch.setattr(module, "run_process_tree_timeout", record)
+    if returncode:
+        with pytest.raises(AssertionError, match="diagnostic: —"):
+            module._run_pcc_program(tmp_path, "pass\n")
+    else:
+        assert module._run_pcc_program(tmp_path, "pass\n") == "compiled app\n"
+    assert observed == [(returncode, "compiler: café\nsecond\nthird\n",
+                         "diagnostic: —\nsecond\nthird\n")]
+
+
+@pytest.mark.parametrize("encoding,errors", (("latin-1", "strict"), ("utf-8", "replace"), ("utf-8", "strict")))
+def test_routed_compiler_capture_keeps_popen_encoding_and_error_policy(encoding, errors):
+    from tests import pcc1_route as route
+
+    command = [sys.executable, "-c", "import os;os.write(1,b'\\xff\\r\\n')"]
+    options = {"encoding": encoding, "errors": errors}
+    if encoding == "utf-8" and errors == "strict":
+        with pytest.raises(UnicodeDecodeError):
+            subprocess.run(command, text=True, capture_output=True, timeout=2, **options)
+        with pytest.raises(UnicodeDecodeError):
+            route._run_compiler(command, env=dict(os.environ), timeout=2, **options)
+    else:
+        reference = subprocess.run(command, text=True, capture_output=True, timeout=2, **options)
+        result = route._run_compiler(command, env=dict(os.environ), timeout=2, **options)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            reference.returncode, reference.stdout, reference.stderr,
+        )
