@@ -408,17 +408,6 @@ def _populate_static_native_exports_0(out):
             (_export_arg("plan_path"),),
         ),
     }
-    out["pcc.frontends.python.preload_delta_worker"] = {
-        "run": _function_export(
-            ("int", 64, True),
-            (("str",), ("str",), ("str",)),
-            (
-                _export_arg("exports_path", ("str",)),
-                _export_arg("roots_path", ("str",)),
-                _export_arg("out_path", ("str",)),
-            ),
-        ),
-    }
     # ``cli_bootstrap.py`` consumes this self-host-safe package contract in
     # standalone as well as closed-world builds.  Keep the imported constants
     # and helpers native in the raw per-module probe; otherwise every call is

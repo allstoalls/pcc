@@ -55,7 +55,6 @@ class Program:
             self.exports[name][name + "_c"] = {"kind": "class", "class_name": name + "_c"}
         self.imports = {"app": ("alpha", "gamma"), "alpha": ("beta",), "beta": (), "gamma": ()}
         self.derived = {}
-        self.preload = {"types": (), "base_keys": (), "roots": {}}
         self.contextual = ()
         self.surface = {}
         for index, name in enumerate(NAMES):
@@ -65,11 +64,9 @@ class Program:
     def open(self):
         names = list(self.names)
         path = self.root / "native_exports.json"
-        preload = dict(self.preload, roots={
-            name: self.preload["roots"].get(name, ((), ())) for name in self.exports})
         _write_native_exports_wire(
             str(path), json.loads(json.dumps(self.exports)), self.derived, (), self.imports,
-            preload, self.contextual, self.surface)
+            self.contextual, self.surface)
         return cache.open_program(
             [str(self.root / (name + ".py")) for name in names], names, str(path),
             str(self.root / "ast"), entry_module=self.entry, sibling_inits=self.inits,
@@ -151,7 +148,6 @@ def test_programs_share_the_modules_they_both_import(program):
     program.inits = ("other",) + NAMES[1:]
     program.exports["other"] = exported(other_f="1")
     program.derived["beta_c"] = ("other", "C")
-    program.preload = {"types": (("dyn",),), "base_keys": (), "roots": {"alpha": (("C",), ())}}
     assert program.kept() == b"object"
     # The entry module starts every module of its program.
     assert program.kept(0) is None

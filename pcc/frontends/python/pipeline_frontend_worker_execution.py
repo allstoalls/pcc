@@ -344,7 +344,6 @@ def run_codegen_worker(
                     # What a module compiles to depends on the modules it
                     # depends on, not on the rest of the program: inference
                     # finds unique classes among those modules alone.
-                    unique_external_class_preload = None
                     native_exports, derived_class_map = module_export_view(
                         native_exports, derived_class_map, root_module,
                     )

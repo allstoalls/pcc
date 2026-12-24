@@ -190,9 +190,6 @@ def test_indexed_reader_bypasses_legacy_whole_document_decoder(tmp_path, monkeyp
         {},
         ("provider.function",),
         module_dependencies={"provider": ()},
-        unique_class_preload_index={
-            "types": (), "base_keys": (), "roots": {"provider": ((), ())}
-        },
     )
 
     original_loads = exports.json.loads
@@ -212,6 +209,6 @@ def test_indexed_reader_bypasses_legacy_whole_document_decoder(tmp_path, monkeyp
     )
     assert restored == native
     assert derived == {}
-    assert preload == {"types": (), "base_keys": (), "drop_keys": (), "set_keys": ()}
+    assert preload is None
     assert indexed is True
     assert calls, "indexed rows were not decoded"

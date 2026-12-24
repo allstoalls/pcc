@@ -203,11 +203,9 @@ def test_source_constant_storage_survives_export_wire(tmp_path, provider_name, b
     restored, _ = _read_native_exports_wire(str(path))
     assert restored == exports
     from pcc.frontends.python.pipeline_exports import _read_native_exports_wire_for_module
-    from pcc.frontends.python.type_infer import build_unique_external_class_preload_index
     indexed_path = tmp_path / "exports.indexed"
     _write_native_exports_wire(str(indexed_path), exports, derived,
-                               module_dependencies={provider_name: ()},
-                               unique_class_preload_index=build_unique_external_class_preload_index(exports))
+                               module_dependencies={provider_name: ()})
     indexed, _, _, is_indexed = _read_native_exports_wire_for_module(str(indexed_path), provider_name)
     assert is_indexed and indexed == exports
     values = restored[provider_name]

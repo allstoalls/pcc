@@ -28,7 +28,6 @@ import time
 
 _WORKER_MODES = (
     "--pcc-python-multi-codegen-worker",
-    "--pcc-preload-delta-worker",
     "--pcc-self-backend-emit-worker",
     "--pcc-self-backend-emit-batch-worker",
     "--pcc-self-backend-indexed-emit-worker",

@@ -39,9 +39,7 @@ def _infer_consumer(tmp_path, consumer, *, mode="memory", aliases=False, provide
     from pcc.frontends.python.pipeline_exports import (
         _read_native_exports_wire_for_module, _write_native_exports_wire,
     )
-    from pcc.frontends.python.type_infer import (
-        build_unique_external_class_preload_index, infer_module,
-    )
+    from pcc.frontends.python.type_infer import infer_module
 
     paths, names, parsed, exports, derived = _context(tmp_path, consumer, aliases=aliases, provider=provider)
     preload = None
@@ -50,7 +48,6 @@ def _infer_consumer(tmp_path, consumer, *, mode="memory", aliases=False, provide
         _write_native_exports_wire(
             str(wire), exports, derived,
             module_dependencies=dict(_closed_world_module_dependencies(parsed, names, paths, names)),
-            unique_class_preload_index=build_unique_external_class_preload_index(exports),
         )
         exports, derived, preload, indexed = _read_native_exports_wire_for_module(
             str(wire), "pkg.consumer",

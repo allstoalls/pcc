@@ -596,7 +596,6 @@ def build_shared_exports(
     ast_dir: str = "",
     profile: Optional[dict] = None,
     module_dependency_map=None,
-    build_unique_class_preload_index=None,
     contextual_host_for_module=None,
     build_contextual_host_export_surface=None,
     write_manifest,
@@ -891,10 +890,10 @@ def build_shared_exports(
     # The final indexed export publication must coexist with the merged export
     # graph, but it no longer needs worker command/result paths, re-export
     # edges, function-object use rows, or summary paths.  Under pcc1, leaving
-    # those dead containers for the next debt-triggered collection forced the
-    # preload index to acquire fresh allocator slabs and left the coordinator
+    # those dead containers for the next debt-triggered collection made the
+    # publication acquire fresh allocator slabs and left the coordinator
     # within kilobytes of the 8 GiB process-tree breaker.  Collect once at the
-    # phase boundary so the index reuses those slots; native_exports remains
+    # phase boundary so it reuses those slots; native_exports remains
     # live and unchanged. A small program has nothing to reclaim there, and
     # the collection walks the whole loaded compiler (34 ms).
     commands = []
@@ -913,7 +912,6 @@ def build_shared_exports(
     class_map = derived_class_map(native_exports)
     _phase_end(profile, "multi_frontend_derived_class_map", class_map_started)
     exports_path = os.path.join(tmp, "native_exports.json")
-    unique_class_preload_index = None
     contextual_modules = []
     contextual_host_exports = None
     if module_dependency_map is not None:
@@ -929,21 +927,6 @@ def build_shared_exports(
                     "frontend module dependency row is missing"
                 )
             module_dependency_map[module_name] = dependencies
-        if build_unique_class_preload_index is None:
-            raise pipeline_error(
-                "indexed native exports require a class preload builder"
-            )
-        preload_phase_started = _phase_begin(profile)
-        preload_started = time.monotonic()
-        unique_class_preload_index = build_unique_class_preload_index(
-            native_exports, tmp
-        )
-        profile_counter(
-            profile,
-            "multi_frontend_unique_class_preload_ms",
-            int((time.monotonic() - preload_started) * 1000),
-        )
-        _phase_end(profile, "multi_frontend_unique_class_preload", preload_phase_started)
         contextual_started = _phase_begin(profile)
         if (
             contextual_host_for_module is None
@@ -968,7 +951,6 @@ def build_shared_exports(
         native_exports,
         class_map,
         module_dependencies=module_dependency_map,
-        unique_class_preload_index=unique_class_preload_index,
         contextual_modules=tuple(contextual_modules),
         contextual_host_exports=contextual_host_exports,
     )

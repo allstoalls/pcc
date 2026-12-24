@@ -744,10 +744,7 @@ def admission_metrics(text, compile_wall, *, dedicated=False):
     for row in events:
         if "module_count" in row:
             assert len(row["modules"]) == row["module_count"]
-            if row["phase"] == "preload-delta":
-                assert row["indices"] == []  # Existing module-only full-graph diagnostics.
-            else:
-                assert len(row["indices"]) == row["module_count"]
+            assert len(row["indices"]) == row["module_count"]
         event, stamp = row["event"], row["monotonic_s"]
         key, task = (row["phase"], row["task"], row["pid"]), (row["phase"], row["task"])
         indices = tuple(row["indices"])

@@ -80,12 +80,6 @@ COMPILED_EXPORT_AUTO_CAP = 10
 COMPILED_SUMMARY_WORKER_PEAK_BYTES = 536870912
 COMPILED_SUMMARY_COORDINATOR_RESERVE_BYTES = 3221225472
 COMPILED_SUMMARY_AUTO_CAP = 10
-# Preload deltas decode the complete export graph in every worker. GC1 reached
-# 3.3 GiB in the coordinator and 6.78 GiB with two children, while six children
-# crossed the 8 GiB guard. Keep this lane separate from 512 MiB export workers.
-COMPILED_PRELOAD_WORKER_PEAK_BYTES = 1879048192
-COMPILED_PRELOAD_COORDINATOR_RESERVE_BYTES = 3758096384
-COMPILED_PRELOAD_AUTO_CAP = 6
 
 
 class FrontendWorkerContractError(ValueError):
@@ -271,17 +265,6 @@ def compiled_native_summary_jobs(jobs: int) -> int:
         COMPILED_SUMMARY_COORDINATOR_RESERVE_BYTES,
         COMPILED_SUMMARY_AUTO_CAP,
     )
-
-
-def compiled_native_preload_jobs(jobs: int) -> int:
-    """Bound whole-export-graph preload workers by the compiler tree budget."""
-    return _compiled_native_light_jobs(
-        jobs,
-        COMPILED_PRELOAD_WORKER_PEAK_BYTES,
-        COMPILED_PRELOAD_COORDINATOR_RESERVE_BYTES,
-        COMPILED_PRELOAD_AUTO_CAP,
-    )
-
 
 
 def summary_worker_peak_bytes(ast_bytes: int, export_bytes: int, collector: int) -> int:
@@ -1119,7 +1102,6 @@ def resource_tasks_for_commands(commands):
     from pcc.frontends.python.worker_process_pool import _command_spec
 
     worker_arg = "--pcc-python-multi-codegen-worker"
-    preload_arg = "--pcc-preload-delta-worker"
     own_prefixes = own_worker_prefixes()
     guarded_direct = (
         sys.implementation.name == "cpython" and sys.platform == "darwin"
@@ -1142,44 +1124,6 @@ def resource_tasks_for_commands(commands):
     input_hashes = {}
     for command in commands:
         argv = shlex.split(command)
-        if preload_arg in argv:
-            position = argv.index(preload_arg)
-            if worker_arg in argv or argv.count(preload_arg) != 1:
-                raise FrontendWorkerContractError("ambiguous frontend worker command")
-            if position < 1 or len(argv) != position + 4:
-                raise FrontendWorkerContractError(
-                    "preload delta worker requires exports, roots and output paths"
-                )
-            exports_path, roots_path, out_path = argv[position + 1:]
-            with open(roots_path, "r", encoding="utf-8") as stream:
-                roots = [line for line in stream.read().splitlines() if line]
-            identities = []
-            for input_path in (exports_path, roots_path):
-                if input_path not in input_hashes:
-                    input_hashes[input_path] = file_sha256(input_path)
-                identities.append(input_hashes[input_path])
-            # Every preload task uses this complete graph. Keep its reader
-            # class separate from indexed codegen and bind measurements to
-            # this graph, execution owner and collector in the private state.
-            owner = " ".join(argv[:position])
-            tasks.append({
-                "class": (
-                    os.path.dirname(roots_path) + "|" + owner
-                    + "|preload-delta|full-graph|"
-                    + str(_ONE_COLLECTOR)
-                    + "|" + identities[0]
-                ),
-                "inputs": [_artifact_size(exports_path), _artifact_size(roots_path), len(roots)],
-                "estimate_bytes": 0,
-                "report_path": out_path + ".rss",
-                "observation_owner": os.path.dirname(roots_path),
-                "diagnostic_phase": "preload-delta",
-                "diagnostic_modules": roots,
-                "diagnostic_indices": [],
-                "restartable": True,
-                "source_identity": "|".join(identities),
-            })
-            continue
         if worker_arg not in argv:
             return None
         position = argv.index(worker_arg)
