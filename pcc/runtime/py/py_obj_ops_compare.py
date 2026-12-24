@@ -32,7 +32,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
-from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
+from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_METACLASS_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
 from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
 from pcc.unsafe import (
     atomic_load_i32,
@@ -640,6 +640,16 @@ def _abs_operand_error(o):
     return null()
 
 
+def _class_has_methods(o, tag: int) -> int:
+    """Whether a class written in Python may define the special methods of
+    ``o``: an instance, or a class with a metaclass of its own."""
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        return 1
+    if tag == PY_TYPE_CLASS and ptr_is_null(load_ptr(o, PYCLASSOBJECT_METACLASS_OFFSET)) == 0:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_abs")
 def py_obj_abs(o):
     if ptr_is_null(o) != 0:
@@ -670,7 +680,7 @@ def py_obj_abs(o):
         magnitude = pcc_capi_cext_unary_number(o, 64)
         if ptr_is_null(magnitude) == 0 or py_err_occurred() != 0:
             return magnitude
-    elif tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+    elif _class_has_methods(o, tag) != 0:
         r = py_user_abs_dispatch(o)
         if ptr_is_null(r) == 0:
             return r
@@ -700,8 +710,7 @@ def py_obj_ne_value(a, b) -> int:
     if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
         ta: int = _type_of(a)
         tb: int = _type_of(b)
-        if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START
-                or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START):
+        if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
             if (pcc_capi_is_cext_type_tag(ta) == 0
                     and pcc_capi_is_cext_type_tag(tb) == 0
                     and _slice_pair(a, b) == 0):
@@ -776,7 +785,7 @@ def py_obj_eq_value(a, b) -> int:
     if ptr_eq(a, b) != 0:
         # A live weakref delegates even self-comparison to its referent.
         if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_COMPLEX and ta != PY_TYPE_INSTANCE
-                and ta != PY_TYPE_WEAKREF and ta != PY_TYPE_MEMORYVIEW and ta < PY_TYPE_USER_CLASS_START):
+                and ta != PY_TYPE_WEAKREF and ta != PY_TYPE_MEMORYVIEW and _class_has_methods(a, ta) == 0):
             return 1
 
     # numpy / C-extension scalar ==: drive its tp_richcompare (Py_EQ=2), same as
@@ -974,8 +983,7 @@ def py_obj_eq_value(a, b) -> int:
 
     # User instances: honor __eq__ for container key lookup and ``==``.
     # Tri-state: -1 = no user __eq__ (or NotImplemented) -> keep the
-    if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START
-            or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START):
+    if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
         dispatched: int = py_user_eq_dispatch(a, b)
         if dispatched >= 0:
             return dispatched
@@ -1061,6 +1069,7 @@ def py_obj_hash(o) -> int:
                     bound_hash = bound_hash ^ py_obj_identity_hash(receiver)
                 py_decref(receiver)
             return -2 if bound_hash == -1 else bound_hash
+        return py_obj_identity_hash(o)
     if tag == PY_TYPE_INT:                      # INT
         return _hash_bigint(o)
     if tag == PY_TYPE_FLOAT:                      # FLOAT
@@ -1166,6 +1175,13 @@ def py_obj_hash(o) -> int:
         cext_hash: int = pcc_capi_cext_object_hash(o, cext_handled)
         if load_i64(cext_handled, 0) != 0:
             return cext_hash
+    if tag == PY_TYPE_CLASS:
+        if _class_has_methods(o, tag) != 0:
+            selected = stack_alloc(8)
+            class_hash: int = py_user_hash_dispatch(o, selected)
+            if load_i64(selected, 0) != 0:
+                return class_hash
+        return py_obj_identity_hash(o)
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
         return py_user_hash_dispatch(o, null())
     if tag == PY_TYPE_WEAKREF:
@@ -1189,12 +1205,7 @@ _ORDER_UNSUPPORTED = -2
 def _user_order(a, b, op: int) -> int:
     ta: int = _type_of(a)
     tb: int = _type_of(b)
-    if (
-        ta != PY_TYPE_INSTANCE
-        and ta < PY_TYPE_USER_CLASS_START
-        and tb != PY_TYPE_INSTANCE
-        and tb < PY_TYPE_USER_CLASS_START
-    ):
+    if _class_has_methods(a, ta) == 0 and _class_has_methods(b, tb) == 0:
         return -1
     return py_user_order_dispatch(a, b, op)
 
@@ -1481,8 +1492,7 @@ def py_obj_richcompare(a, b, op: int):
             return pcc_capi_cext_richcompare_object(a, b, op)
         if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
             return _slice_richcompare(a, b, op)
-        if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START
-                or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START):
+        if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
             selected = stack_alloc(8)
             store_i64(selected, 0, 0)
             result = py_user_richcompare_dispatch(a, b, op, selected)

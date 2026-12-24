@@ -47,7 +47,7 @@ class BitwiseMemory(PercentMemory):
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id.startswith('_BITWISE_') for target in node.targets):
                 nodes.append(node)
-            elif isinstance(node, ast.FunctionDef) and (node.name.startswith('_bitwise_') or node.name in ('_type_of', '_union_operand_len', '_py_obj_bitwise_dispatch', 'py_obj_and', 'py_obj_or', 'py_obj_xor')):
+            elif isinstance(node, ast.FunctionDef) and (node.name.startswith('_bitwise_') or node.name in ('_type_of', '_has_class_operators', '_metaclass_joins', '_union_operand_len', '_py_obj_bitwise_dispatch', 'py_obj_and', 'py_obj_or', 'py_obj_xor')):
                 node.decorator_list = []
                 nodes.append(node)
                 names.add(node.name)
@@ -139,7 +139,7 @@ class BitwiseMemory(PercentMemory):
             pcc_gc_pin=pin, pcc_gc_load_ptr=lambda owner, slot: self.load(slot),
             pcc_py_gc_minor_graph_lock=lock, pcc_py_gc_minor_graph_unlock=unlock,
             py_incref=incref,
-            pcc_capi_is_cext_type_tag=lambda tag: int(tag == 65536),
+            pcc_capi_is_cext_type_tag=lambda tag: int(tag == 65536), py_obj_special_present=lambda value, name: 0,
             pcc_capi_cext_binary_number=lambda a, b, op: protocol(a, b, type('Name', (), {'value': str(op).encode()})(), type('Name', (), {'value': b'cext'})(), None),
             py_int_and=lambda a, b: binary(a, b, 0),
             py_int_or=lambda a, b: binary(a, b, 1),

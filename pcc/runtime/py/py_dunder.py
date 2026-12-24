@@ -51,6 +51,7 @@ from pcc.unsafe import (
 py_bigint_from_any = extern("py_bigint_from_any", (c_ptr,), c_ptr)
 py_bigint_to_cstr = extern("py_bigint_to_cstr", (c_ptr,), c_ptr)
 py_bigint_to_base_cstr = extern("py_bigint_to_base_cstr", (c_ptr, c_int32, c_int32), c_ptr)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_user_special_dispatch = extern(
     "py_user_special_dispatch",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
@@ -552,6 +553,11 @@ def _raise_unhashable(o) -> None:
 def py_user_hash_dispatch(o, handled) -> int:
     if ptr_is_null(o) == 0 and is_tagged_int(o) == 0:
         hash_tag: int = load_i32(o, 8)
+        if hash_tag == PY_TYPE_CLASS and py_obj_special_state(o, cstr("__hash__")) == 2:
+            if ptr_is_null(handled) == 0:
+                store_i64(handled, 0, 1)
+            _raise_unhashable(o)
+            return -1
         if ((hash_tag == PY_TYPE_INSTANCE or hash_tag >= PY_TYPE_USER_CLASS_START)
                 and pcc_capi_is_cext_type_tag(hash_tag) == 0):
             hash_cls = _load_instance_cls(o)

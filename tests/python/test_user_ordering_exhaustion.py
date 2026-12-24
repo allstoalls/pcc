@@ -137,7 +137,7 @@ class _OrderingModel:
         _load_bodies(
             self.namespace, "pcc/runtime/py/py_obj_ops_compare.py",
             {"_slice_pair", "_slice_compare_bit", "_slice_richcompare",
-             "_user_order", "_obj_order", "_builtin_order", "_order_payload",
+             "_class_has_methods", "_user_order", "_obj_order", "_builtin_order", "_order_payload",
              "_order_verdict", "_is_number_tag", "_bytes_orderable",
              *(entry for entry, _, _, _, _ in OPS)},
             ("_ORDER_",),
