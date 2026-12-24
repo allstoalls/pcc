@@ -105,6 +105,14 @@ def _future_annotations(module) -> bool:
     return False
 
 
+def runs_a_generator(fd) -> bool:
+    """Whether the descriptor of ``fd`` has a flag of a generator, a coroutine
+    or an async generator, whose body shows the descriptor of its function."""
+    from pcc.frontends.python.codegen.generator_lowering import function_kind_flags
+
+    return ASYNC_GENERATOR_BODY in fd.name or function_kind_flags(fd) != 0
+
+
 def _function_flags(host, fd, qualname: str) -> int:
     from pcc.frontends.python.codegen.generator_lowering import function_kind_flags
 

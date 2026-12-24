@@ -227,7 +227,12 @@ def test_root_initialization_contract_rejects_unsafe_changes(tmp_path, monkeypat
             body = body.replace(enter.group(0), enter.group(0) + empty, 1)
     elif mutation == "borrowed-cleared":
         parameter = function.args[0].name
-        store = re.search(r"^  store ptr %" + re.escape(parameter) + r", ptr %[^\n]+\n", body, re.M).group(0)
+        # The entry also stores the generator in its frame record.
+        initialization = next(ins for _, _, ins in roots.rows
+                              if ins.kind == "store" and ins.data[1].lstrip("%") == parameter
+                              and roots.slot(ins.data[3]) == borrowed[0])
+        store = "  store ptr %" + parameter + ", ptr %" + initialization.data[3] + "\n"
+        assert body.count(store) == 1
         body = body.replace(store, store.replace("%" + parameter, "null", 1), 1)
     elif mutation in ("borrowed-retire-dropped", "borrowed-retire-early", "borrowed-retire-read"):
         retirement = next(ins for block, _, ins in roots.rows
