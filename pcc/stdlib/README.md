@@ -48,7 +48,7 @@ that bring them back.
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
 | `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
 | `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
-| `json` | port | CPython 3.15's `json` package without `json.tool`; see `json.README.md` |
+| `json` | port | CPython 3.15's `json` package; see `json.README.md`. `json.tool` is CPython's file |
 | `math` | complete | Modules/mathmodule.c in Python over pcc's own libm; `fma` works on exact integers |
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
 | `contextlib` | port | CPython 3.15.3's `Lib/contextlib.py`; its header lists the differences. A `with` over a generator with a static `@contextmanager` is lowered by the compiler |
@@ -65,7 +65,9 @@ that bring them back.
 | `decimal` | port | CPython 3.15 `Lib/_pydecimal.py` with the results and messages of the C module; see `decimal.README.md` |
 | `array` | port | `array` with every type code of CPython 3.15, over a bytearray; `memoryview(a)` shares its items. Not safe to resize while another thread uses it. |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
-| `pathlib` | skeleton | PurePath, Path |
+| `pathlib` | CPython's files | see `unchanged_modules.README.md`. `as_uri` and `from_uri` bring `urllib.request` with them |
+| `unittest`, `unittest.mock` | CPython's files | see `unchanged_modules.README.md`. A module on the command line (`python -m unittest name`) is one that the program was linked with |
+| `mailbox` | CPython's file | see `unchanged_modules.README.md` |
 | `msvcrt` | platform boundary | compile-owned Windows import; non-Windows import parity and unowned CRT operations fail closed |
 | `__future__` | copy | CPython 3.15 `Lib/__future__.py`, unchanged; bound by `import __future__` (a `from __future__` import stays a compiler directive) |
 | `unicodedata` | finite port | Complete Unicode 17.0.0 name lookup, general categories, combining classes, decompositions and NFC/NFD/NFKC/NFKD normalization; bounded East-Asian-width used by Meson terminal formatting |
@@ -96,7 +98,7 @@ that bring them back.
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
-| `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
+| `urllib.parse` | CPython's file | see `unchanged_modules.README.md` |
 | `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
 | `typing` | compiled forms | Every name of `typing.__all__` in 3.15.3. The compiler links the `_typing*` modules that define the names a program evaluates (`typing_values`). `get_type_hints` and `evaluate_forward_ref` are CPython's over `annotationlib`. Overloads are recorded in a module that names `get_overloads` or `clear_overloads`; `@final` marks a function in one that names `__final__` |
 | `types`, `_types`, `_namespace` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`; `_namespace` has `SimpleNamespace`, which `sys.implementation` is. A code object made by `CodeType(...)` cannot be executed. `FunctionType` makes a function from the code of a compiled one, and only with the globals of that code's module. Code objects have no `co_names`, `co_consts` or bytecode, and `co_varnames` lists the parameters alone |
