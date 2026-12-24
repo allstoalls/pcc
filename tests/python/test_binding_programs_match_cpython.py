@@ -1,4 +1,4 @@
-"""Programs about binding, classes, generators, coroutines and buffers print what CPython prints."""
+"""Programs about binding, classes, generators, coroutines, buffers and compile() print what CPython prints."""
 
 import os
 import subprocess
@@ -27,6 +27,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "closure_context_managers",
     "collections_abc_checks",
     "collections_abc_mixins",
+    "compile_modes",
     "coroutine_conditions_and_close",
     "coroutine_and_proxy_types",
     "dataclass_fields_attribute",
@@ -36,6 +37,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "dict_subclass_attributes",
     "dict_subclass_order",
     "dir_of_objects",
+    "evaluated_generators",
     "exception_subclass_members",
     "frozendict_classes",
     "frozendict_objects",

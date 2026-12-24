@@ -1049,7 +1049,7 @@ def py_gen_send(gen, value):
     if load_i64(gen, 32) == 0 and not ptr_is_null(value):
         if ptr_eq(value, none) == 0:
             _gen_leave(gen)
-            exc = py_exc_new(3, null())
+            exc = py_exc_new(3, cstr("can't send non-None value to a just-started generator"))
             py_raise_owned(exc)
             return null()
     _set_send_value(gen, value)

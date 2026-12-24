@@ -168,6 +168,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_literal_dict_expr_bindings",
     "_virtual_literal_dict_expr_bindings",
     "_module_bound_builtin_names",
+    "_recursion_counted_names",
     "_module_del_target_names",
     "_module_unbound_classes",
     "_module_globals",

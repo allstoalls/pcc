@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import ast
 import glob
-import importlib.util
 import os
 import subprocess
 import sys
 import warnings
 
 import pytest
+
+from tests.python import host_evaluator
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STDLIB = os.path.join(ROOT, "pcc", "stdlib")
@@ -64,26 +65,9 @@ INVALID = [
 ]
 
 
-def _load(name, modules=None):
-    """Run ``pcc/stdlib/<name>.py`` with ``modules`` in place of CPython's."""
-    spec = importlib.util.spec_from_file_location(name, os.path.join(STDLIB, name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    saved = {other: sys.modules.get(other) for other in modules or {}}
-    sys.modules.update(modules or {})
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        for other, value in saved.items():
-            if value is None:
-                sys.modules.pop(other, None)
-            else:
-                sys.modules[other] = value
-    return module
-
-
 @pytest.fixture(scope="module")
 def parse_source():
-    return _load("_ast_parser", {"_tokenize": _load("_tokenize")}).parse_source
+    return host_evaluator.parser.parse_source
 
 
 def _files():
@@ -141,8 +125,8 @@ def test_real_files(parse_source):
 
 
 def test_owned_nodes_match_cpython():
-    owned = _load("ast")
-    parser = _load("_ast_parser", {"ast": owned, "_tokenize": _load("_tokenize")})
+    owned = host_evaluator.load("ast")
+    parser = host_evaluator.load("_ast_parser", {"ast": owned, "_tokenize": host_evaluator.tokenizer})
     kinds = [
         name for name, kind in vars(owned).items()
         if isinstance(kind, type) and issubclass(kind, owned.AST) and kind is not owned.AST
@@ -175,8 +159,8 @@ def test_owned_nodes_match_cpython():
 
 
 def test_literal_eval_of_nodes():
-    owned = _load("ast")
-    parser = _load("_ast_parser", {"ast": owned, "_tokenize": _load("_tokenize")})
+    owned = host_evaluator.load("ast")
+    parser = host_evaluator.load("_ast_parser", {"ast": owned, "_tokenize": host_evaluator.tokenizer})
     for source in ["1", "-2.5", "1+2j", "(1, ['a', {b'c': None}], {3}, set())", "f(1)", "x", "1+2", "{**a}", "+True"]:
         outcomes = []
         for module, tree in (

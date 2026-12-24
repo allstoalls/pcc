@@ -75,6 +75,33 @@ def test_from_sys_recursion_limit_reaches_owned_emitter(tmp_path, monkeypatch):
     assert emit_owned_object(ir_text, "arm64-apple-darwin")[:4] == b"\xcf\xfa\xed\xfe"
 
 
+def test_only_the_listed_functions_count():
+    """``__pcc_recursion_counts__`` lists the functions of a library module that count."""
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    source = ("__pcc_recursion_counts__ = ('outer', 'method')\n"
+              "def outer(n):\n    return helper(n)\n"
+              "def helper(n):\n    return n and outer(n - 1)\n"
+              "class Reader:\n"
+              "    def method(self, n):\n        return self.other(n)\n"
+              "    def other(self, n):\n        return n and self.method(n - 1)\n"
+              "def around():\n    def outer(n):\n        return n\n    return outer\n")
+    typed = infer_module(parse_and_lift(source, "counts.py", "counts"))
+    text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
+    entries = {}
+    for part in text.split("\ndefine ")[1:]:
+        code = part.partition("@.pcc.frame.code.")[2].partition(" ")[0]
+        if code:
+            entries[code.strip(",)")] = "@py_recursion_enter(" in part, "@py_frame_push(" in part
+    counted = {name for name, (enters, _) in entries.items() if enters}
+    pushed = {name for name, (_, pushes) in entries.items() if pushes}
+    assert not counted & pushed
+    assert len(counted) == 3 and all("outer" in name or "method" in name for name in counted), counted
+    assert any("helper" in name for name in pushed) and any("other" in name for name in pushed), pushed
+
+
 @pytest.mark.integration
 def test_native_recursion_unwinds_methods_generators_and_errors(
     tmp_path, pcc_runtime_archive, python_program_compiler,

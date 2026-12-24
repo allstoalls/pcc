@@ -1,0 +1,1016 @@
+
+\n
+# c
+x
+x\n
+x = (
+x = (\n
+if a: b\n
+if a:\n  b
+if a:\n  b\n
+if a:\n  b\n\n
+a b\n
+'abc
+'abc\n
+'''abc
+'''abc\n
+f'''abc
+f'abc
+x \\
+x \\\n
+def f():
+def f():\n
+x;
+x\ny
+x\n\n# c\n
+x\n y
+x; y
+if a:\n  b\nelse:
+try:\n  a\n
+1 +
+1 +\n
+f() = 
+f() = \n
+f() =
+class A
+@d
+@d\n
+)
+(]
+a = 007
+$
+\xe9 = 1
+\xe9\u20ac = 1
+x = 5 if
+while
+a.
+lambda
+for x in y
+for x in y\n
+print 1
+if a:\n\tb\n        c
+  x
+x = 1 \\ 2
+x = 1 \\\n + 2 \\ y
+x = 1 \\\n + 2 \\ yyyyyyyyyyyyyyyyyyyyyyy
+x = 1 \\\n + 2 \\\n + 3 \\ yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+x = """a\nb""" 5 6
+x = (1,\n 2 3\n 4)
+x = (1,\n 2\n 4)
+x = (1,\n 2, 5 = 6\n)
+x = """a\nb""" 5 \\ 6
+f'''{a b}\n'''
+f'''{\na b}\n'''
+f'''{\na\n$}\n'''
+x = [\n a b\n ]\ny
+x = '\xe9' \xe9 \xe9
+\xe9 \xe9 = 1
+(\n'\xe9' + \xe9 = 1\n)
+f('\xe9', \xe9 = 1, b)
+x = '''\n'''  $
+'\\N{foo}'
+'''\n\\N{foo}'''
+a\n\n  'b\\x4'
+f'\\x4{a}'
+a + 'x' b'c'
+f'{a!x}'
+f'{a!}'
+f'{a! r}'
+f'{}'
+f'{a b}'
+f'{'
+f'{a'
+f'{a:'
+f'{a:{b}'
+f'}'
+f'{a)}'
+f'{(a}'
+f'{lambda x:1}'
+f'{*a}'
+f'{a=!}'
+f'{**a}'
+f'{=}'
+f'{!r}'
+f'{:x}'
+f'{\\n}'
+f'{a\\nb}'
+f'{a $}'
+f'{a=b}'
+t'{a' 
+f'{yield}'
+f'{a:b\nc}'
+f'''{a:b\nc}'''
+f() = 1
+f() = x = 1
+a = f() = 1
+a.b = 1 2
+if a = 1: pass
+if a.b = 1: pass
+if a = b = 1: pass
+if a[0] = 1 2: pass
+while x = 3: pass
+x = (a = 1)
+x = [a = 1]
+x = [a = 1, 2]
+x = {a = 1}
+x = {a: b = 1}
+f(a=1=2)
+f(True=1)
+f(a for b in c, d)
+f(d, a for b in c)
+f(a, b for b in c, d)
+f(a=b for b in c)
+f(a=)
+f(a, b=)
+f(a=1, b, c=2)
+f(**a = 1)
+f(*a = 1)
+f(a, b c)
+f(a, b c, d)
+f(a "x")
+f("x" a)
+print "x"
+print a b
+exec "x"
+print a, b
+(print a)
+[a b]
+{a, b for a in c}
+[a, for a in c]
+(a, b for a in c)
+{a:b, c:d for a in c}
+{a:b, c}
+{a:b, c:}
+{a: **b}
+{a:b c:d}
+{a:b, **c:d}
+{*a, b:c}
+{a b}
+(a if b)
+x = a if b else pass
+x = pass if a else b
+x = a if b else
+x = a if b else 1 2
+a := 1
+(a.b := 1)
+(a, b := 1)
+(1 := 1)
+f(a.b := 1)
+[a[0] := 1]
+del (a, 1)
+del a, *b
+for f() in x: pass
+for a, 1 in x: pass
+for a x: pass
+for a of x: pass
+for a in: pass
+for x in a b: pass
+[a for f() in x]
+[a for b c]
+[a for b]
+[for a in b]
+[a for a in b if]
+with a as f(): pass
+with a as 1: pass
+with (a as 1): pass
+with a as b
+with (a as b)
+with a b: pass
+with a, : pass
+import a.b as c.d
+import a as 1
+import a from b
+from a import (b
+from a import b as c.d
+from a import (b as 1)
+from . import *, a
+from a import b c
+import a b
+from a.b import c.d
+raise a from
+raise a b
+assert a = 1
+assert a, b = 1
+assert a := 1
+except a, b as c: d
+except a.b as c.d: e
+except a as 1: b
+lambda *: 1
+lambda a, *: 1
+lambda a=1, b: 1
+lambda (a, b): 1
+lambda a, /, b, /: 1
+lambda /: 1
+lambda *, /: 1
+lambda **a, b: 1
+lambda **a = 1: 1
+lambda *a = 1: 1
+lambda *a, *b: 1
+lambda a=: 1
+lambda a b: 1
+lambda: x = 1
+lambda a, a: 1
+global 1
+nonlocal a b
+class A(: pass
+class A B: pass
+class 1: pass
+class A(a b): pass
+class A(b=c, d): pass
+def f: pass
+def f(): 
+def f() pass
+def f()
+def f(a b): pass
+def f(a, a): pass
+def f(*): pass
+def f(*, a): pass
+def f(*, **k): pass
+def f(a, *, **k): pass
+def f(a=1, b): pass
+def f(a=1, /, b): pass
+def f((a, b)): pass
+def f(a, (b)): pass
+def f(/): pass
+def f(a, /, b, /): pass
+def f(*a, /): pass
+def f(a, *, b, /): pass
+def f(a, /*b): pass
+def f(**k, a): pass
+def f(**k, *a): pass
+def f(**k=1): pass
+def f(*a=1): pass
+def f(*a, *b): pass
+def f(*, *b): pass
+def f(a=): pass
+def f(a.b): pass
+def f(1): pass
+def 1(): pass
+def f(a: b c): pass
+def f() -> : pass
+def f() -> a b: pass
+def f(a, b
+def f[T(a): pass
+def f[*T: int](): pass
+def f[**T: int](): pass
+def f[T: *a](): pass
+def f[](): pass
+def f[T=1, U](): pass
+type A = 
+type A B
+type A.b = 1
+type A[T] : 1
+x: int = 
+x: 
+x: int = yield
+x, y: int
+x, y: int = 1
+[x]: int
+(x): int = 1
+(x, y): int
+f(): int
+1: int
+x + 1: int
+x += 1 += 2
+x += 1 = 2
+x, y += 1
+[x] += 1
+None += 1
+x + 1 += 1
+(x) += 1
+x +
+x + = 1
+x ++
+x ** 
+not not
+a is is b
+a in in b
+a < > b
+a != != b
+a and not
+a + not b
+-not a
+a..b
+a.b.
+a[
+a[1:2:3:4]
+a[1 2]
+a[b = 1]
+a[*b, c:d, *]
+a[**b]
+a(
+a(*)
+a(**)
+a(,)
+a(b,,c)
+[a,,b]
+{a,,b}
+()()
+(**a)
+(*a, b
+*a = 1
+*a, = 1
+**a
+await
+x = yield = 1
+return = 1
+return return
+break 1
+continue 1
+pass pass
+pass 1
+pass if a else b
+break if a else b
+else: pass
+elif a: pass
+except: pass
+finally: pass
+case a: pass
+if
+if a
+if a pass
+if a: pass else: pass
+if: pass
+while a
+while a pass
+@
+@a
+@a b
+async
+async x = 1
+async with a: pass
+async def
+a = b c
+a = b = c d
+a, b c
+a;; b
+; a
+a; ; b
+`a`
+a = `b`
+a\\b
+!a
+a = !b
+0b1_
+1.a
+1.e
+1e+
+1_a
+08.5
+1.2.3
+1a
+0xfor x in y
+1.5j2
+'a' 'b
+'a' b'b'
+b'a' f'a'
+u'a' b'a'
+ub'a'
+bu'a'
+rb'\\x'
+b'\\x'
+b'\\x1'
+'\\x'
+'\\u123'
+'\\U12345678'
+'\\N'
+'\\N{}'
+'\\N{a'
+'a\\x1b\\xg'
+'\xe9\\xg'
+None = 1
+True = 1
+(None) = 1
+None.a = 1
+None[0] = 1
+x.None = 1
+x.None
+x.True = 1
+def None(): pass
+class None: pass
+def f(None): pass
+import None
+import a as None
+from None import a
+from a import None
+global None
+for None in a: pass
+with a as None: pass
+except None
+__debug__ = 1
+x.__debug__ = 1
+f(__debug__=1)
+def f(__debug__): pass
+del __debug__
+import __debug__
+import a as __debug__
+class __debug__: pass
+(__debug__ := 1)
+for __debug__ in a: pass
+__debug__: int
+[x for __debug__ in y]
+return 1
+yield 1
+await 1
+nonlocal x
+from __future__ import x
+x = 1; from __future__ import division
+class A: from a import *
+class A: return 1
+class A: yield 1
+class A: break
+while 1: def f(): break
+def f(x): global x
+def f(x): nonlocal x
+def f(): x = 1; global x
+def f(): x; global x
+def f(): global x; nonlocal x
+def f(): nonlocal x
+def f(): x: int; global x
+x: int; global x
+(x): int; global x
+x = 1; global x
+class A: nonlocal x
+class A: x; global x
+def f(): yield; return 1
+async def f(): yield; return 1
+async def f(): return [await a async for b in c]
+def f(): async for a in b: pass
+def f(): async with a: pass
+def f(): [a async for a in b]
+def f(): [await a for a in b]
+[a async for a in b]
+(a async for a in b)
+[(yield) for a in b]
+[a for a in (yield)]
+def f(): [(yield) for a in b]
+def f(): (yield) for a in b
+def f(): return [(yield a) for a in b]
+lambda: (yield)
+class A: [(yield) for a in b]
+[a := 1 for a in b]
+[(a := 1) for a in b]
+[a for a in (b := c)]
+[a for a in b if (a := 1)]
+class A: [(c := 1) for a in b]
+[[(b := 1) for a in c] for b in d]
+[a for *a, b in c]
+for *a in b: pass
+for *a, *b in c: pass
+*a, *b = c
+*(a, b) = c
+[*a, *b] = c
+del *a, b
+f(a=1, **b, a=2)
+class A(a=1, a=2): pass
+def f(a, *a): pass
+def f(a, **a): pass
+def f[T, T](): pass
+type A[T, T] = 1
+try: pass
+finally: return 1
+match a: pass
+match a b
+match a, b
+match(a, b
+match a:
+case 1:
+x=1; from __future__ import division
+from __future__ import x as y
+try: a\nexcept* b: c\nexcept d: e
+try: a\nexcept b: c\nexcept* d: e
+try: a\nexcept* b: c\nexcept: e
+try: a\nexcept*: c
+try: a\nexcept* : c\nexcept b: d
+try: a\nexcept b, c as d: e
+try: a\nexcept b as c.d: e
+try: a\nexcept* b as c.d: e
+try: a\nexcept* b, c as d: e
+try: a\nexcept b c: e
+try: a\nexcept b
+try: a\nexcept
+try: a\nexcept b:
+try: a\nexcept:
+try: a\nexcept* b:
+try: a\nfinally:
+try: a\nfinally
+try: a\nfinally a
+try: a\nexcept: b\nelse c
+try: a\nexcept: b\nelse:
+try: a\nexcept: b\nelse: c\nexcept: d
+try: a\nexcept: b\nfinally: c\nelse: d
+try a
+try:
+try
+elif a: b
+if a: b\nelif c
+if a: b\nelif c:\nd
+if a: b\nelse: c\nelif d: e
+if a: b\nelse c
+if a: b\nelse:\nc
+for a in b:
+for a in b:\nc
+for a in b
+for a in b: c\nelse:
+while a:
+while a:\nb
+with a:
+with a:\nb
+with (a, b):
+with (a as b, c):
+with a as b:
+async def f():
+def f():\na
+async def f():\n async with a:\n b
+async def f():\n async for a in b:
+class A:
+class A(b):
+class A(b)
+class A(b
+match a:\n  case 1:
+match a:\n  case 1
+match a:\n  case 1: b\n  c
+match a:\n  case 1 2: b
+match a:\n  b
+match a:\n  case b as _: c
+match a:\n  case b as c.d: e
+match a:\n  case b as 1: e
+match a:\n  case b as c d: e
+match a:\n  case A(b=c, d): e
+match a:\n  case A(b=c, d, e=f, g): e
+match a:\n  case A(b, c, d=e, f): e
+match a:\n  case {b: c}: d
+match a:\n  case {**b, 'c': d}: e
+match a:\n  case {**_}: e
+match a:\n  case {'a': b 'c': d}: e
+match a:\n  case (*b): c
+match a:\n  case *b: c
+match a:\n  case *b, *c: d
+match a:\n  case b.c \n : d
+match a:\n  case b \n c: d
+match a:\n  case b \n 1: d
+match a:\n  case _: d\n  case e: f
+match a:\n  case b: d\n  case e: f
+match a:\n  case (b, b): d
+match a:\n  case {'a': 1, 'a': 2}: d
+match a:\n  case A(b=1, b=2): d
+match a:\n  case -b: d
+match a:\n  case 1 + 2: d
+match a:\n  case 1j + 2: d
+match a:\n  case 1 + 2j + 3j: d
+match a:\n  case f'a': d
+match a:\n  case b if c d: e
+match a:\n  case b if c = d: e
+match a:\n  case b if c
+match a:\n  case: b
+match a:\n  case [a, b: c
+match a:\n  case b():\nc
+match a = 1:\n  case b: c
+@a = 1\ndef f(): pass
+@a\nb = 1
+@a\n@b
+@a\nasync with b: c
+def f(/, a): pass
+def f(a, /, b=1, /): pass
+def f(a, /, *, /): pass
+def f(a, /, b=1, c): pass
+def f(a=1, /, *, b, c=2, d): pass
+def f(*, a, *b): pass
+def f(a, *b, *, c): pass
+def f(a b c): pass
+def f(a, ): pass
+def f(a, , ): pass
+def f(a: int = ): pass
+def f(*a: *b): pass
+def f(*, a=): pass
+def f(**a, ): pass
+def f(*a, **b, **c): pass
+def f(a=1, (b)): pass
+def f(a, (b, c=1)): pass
+lambda /, a: 1
+lambda a, /, *, /: 1
+lambda a, *, **b: 1
+lambda a, (b): 1
+lambda a, /*b: 1
+lambda **a, *b: 1
+lambda *a, b=, c: 1
+f'{a!r:}' f'{a!r!s}'
+f'{a:{b!x}}'
+f'{a["b"]}'
+f'{a["b}'
+f'{a:{{}}}'
+f'{a:}}'
+f"{a:{'b"
+f'{a if b}'
+f'{a := 1}'
+f'{(a := 1)}'
+f'{a,}'
+f'{a!'
+f'{a!r'
+f'{a='
+f'{a=
+f'{a}{'
+f'{a}}'
+f'{{a}'
+f'{a;b}'
+f'{import a}'
+f'{pass}'
+f'{x = 1}'
+f'{x == 1 2}'
+f'{ }'
+f'{ !r}'
+f'{,}'
+f'{a,!r}'
+f'{a!r }'
+f'{a!r x}'
+f'{a!r = }'
+f'{a!3}'
+f'{a!rr}'
+f'{a!ra}'
+f'{a:{b:{c:{d}}}}'
+f'{lambda: 1}'
+f'{(lambda: 1)}'
+f'{(lambda x: x):y}'
+f'{lambda x:{1}}'
+f'{lambda}'
+f'{a b:c}'
+f'{a b!r}'
+f'{a.b.}'
+f'{a[}'
+f'{a(}'
+f'{a]}'
+f'{a}' b'c'
+t'{a}' 'b'
+t'{a}' f'b'
+'a' t'{b}'
+t'{a!x}'
+t'{}'
+t'{a b}'
+t'{lambda x:1}'
+t'}'
+f'''{a
+f'{a\n}'
+f'{a\nb}'
+f'{(a\nb)}'
+(a, b\nc = 1
+(a\nb
+a = [1, 2\nb = 3
+a = {1: 2\nb = 3\nc
+def f(\n  a = 1
+f(a, b\nc d
+x = (1 + \n2 3
+a = 1 +\nb
+a b\n'c
+a b\n(
+a b\n)
+a b\n$
+a b\n  c\n d
+a b\n  \\ c
+f(a b)\n'c
+f(\na b)\nc)
+x: int = 1 = 2
+x: (int = 1)
+x = y: int
+x: int; y: 
+a = *b, 
+a = *b, *c
+a = b if c
+print a if b else c
+print (a) b
+print -1
+print(a) b
+print.a b
+print = a b
+exec a in b
+exec
+print
+print a,
+print >>a, b
+print not a
+print lambda: a
+print *a
+print(a b)
+a print b
+(a, b) = c = 1
+(a, b()) = 1
+[a, b()] = 1
+[a, (b, 1)] = c
+{a} = 1
+{a: b} = 1
+{} = 1
+{*a} = 1
+{**a} = 1
+(a for a in b) = 1
+[a for a in b] = 1
+{a for a in b} = 1
+{a: b for a in b} = 1
+f'{a}' = 1
+t'{a}' = 1
+'a' = 1
+b'a' = 1
+1.5 = a
+1j = a
+... = 1
+Ellipsis = 1
+-a = 1
+not a = 1
+a and b = 1
+a == b = 1
+a < b = 1
+a in b = 1
+a if b else c = 1
+lambda: a = 1
+(lambda: a) = 1
+(a if b else c) = 1
+(yield) = 1
+(a := 1) = 1
+(await a) = 1
+await a = 1
+a() += 1
+a()()() = 1
+a().b = 1
+a.b() = 1
+(a) = 1
+((a)) = 1
+(a, ) = 1
+() = 1
+[] = 1
+(a.b) = 1
+(a + b) = 1
+a, b = 1 = c
+a = b, 1 = c
+*a, b() = c
+*a() = c
+*(a()), b = c
+for a() in b: c
+for (a, b()) in c: d
+for a in b in c: d
+for a not in b: c
+for a == b in c: d
+for a, b, in c: d
+for , in a: b
+for *a() in b: c
+for (a in b): c
+for a in b, c d: e
+for a, b c in d: e
+for (a b) in c: d
+for lambda in a: b
+del a, b, 1
+del (a), (b, c())
+del [a, b()]
+del a = 1
+del a b
+del a if b else c
+del (a b)
+del a.b, c[1], d()
+del (), []
+del a,
+del ,
+del 'a'
+del a; b c
+del *(a, b)
+del (*a, b)
+f'{a:\\x4}'
+'ab\\u12 \xe9'
+'\xe9\\N{zz}'
+'\\N{'
+'\\U99999999'
+b'ab\\xz'
+'a' '\\x4' 'b'
+a = '\\x4' b
+(a '\\x4')
+x = 1 \\
+x = \\
+\\
+x\\\n
+(\\
+\U0001d40done = 1
+f(\U0001d413rue=1)
+if a:\n  b\n c\n
+x = 1\n  y = \\ z
+a = 1; \\ b
+x = '''a\n\\ b''' c d
+class A(x for x in y): pass
+from . lazy import a b
+\xe9 = '\xe9' $
+(\xe9, \n \xe9 \xe9)
+x = (\xe9 \xe9\n+ \xe9)
+\xe9 = (\xe9\n \xe9 \xe9 b)
+(a\n  if b)
+f(a\n   =1\n   for a in b)
+1
+x = 1
+x = 1\n
+a\nb
+a\n\n
+a\n# c\n
+a\n\n\n# c
+a # c
+a;\n
+if 1: pass
+if 1: pass\n
+if 1:\n pass
+if 1:\n pass\n
+if 1:\n pass\n\n
+if 1:\n pass\nelse:
+if 1:\n pass\nelse:\n
+if 1:\n pass\nelse:\n 1
+if 1:\n  a\n b
+if 1:
+if 1:\n
+if 1:\n\n
+def f():\n  
+def f():\n  return 1
+def f():\n  return 1\n
+def f():\n  return 1\nf()
+def f():\n 'doc'\n return 1\n\n
+class A:\n x = 1
+class A:\n x = 1\n
+(
+(\n
+(1,
+(1,\n
+(1,\n2
+[1,\n2]
+{
+'''
+'''a\n
+"
+a = '''\nabc
+f'''
+f'''{
+f'{
+x = \\\n
+x = \\\n1
+x + \\\n
+for
+for x in y:
+while 1:\n  a
+try:\n a
+try:\n a\n
+try:\n a\nexcept:
+try:\n a\nexcept:\n b
+try:\n a\nexcept:\n b\n
+try:\n a\nfinally:\n b
+with a:\n b
+@a\n
+@a\ndef f(): pass
+@a\n@b\n
+from a import (
+from a import (b,\nc)
+lambda: 1
+lambda:
+await x
+async def f():\n await x
+async for x in y: pass
+[x async for x in y]
+[await x for x in y]
+x = await y
+a $
+?
+1 +* 2
+def f(:
+x: int
+x: int = 1
+print(1)\nprint(2)
+match x:
+match x:\n case 1: pass
+match x:\n case 1:\n  a\n
+match x:\n case 1:\n
+match
+match x
+type
+  a\n
+\n  a
+a\n b
+\n\na
+\\\na
+a\\
+a\\\n
+a\\\n\n
+assert 0, 'x'
+assert x
+'doc'\nx = 1
+'doc'
+def f(): 'doc'
+class A: 'doc'
+__debug__
+x = __debug__
+if __debug__: a\nelse: b
+from __future__ import annotations\nx: a = 1
+from __future__ import division, annotations
+from __future__ import barry_as_FLUFL
+from __future__ import barry_as_FLUFL\n1 <> 2
+1 <> 2
+from __future__ import nested_scopes
+x = 1\nfrom __future__ import annotations
+def f(a, /, b, *c, d, **e): x = 1; return lambda: (x, a)
+def g():\n yield 1
+async def g():\n yield 1
+async def g():\n return 1
+(x for x in y)
+[x for x in y]
+class A:\n def f(self): return super().f\n x: int
+global x\nx = 1
+def f():\n global x\n x = 1\n del x\n return x
+for x in y:\n  break\nelse:\n  pass\n
+a = b = c, *d = x
+x if y else z
+not a
+a and b or c
+a.b.c[d](e, f=g, *h, **i)
+del a, b.c, d[e]
+print(a := 1)
+f'{a!r:>{b}}'
+1; 2; 3
+a = 1; b
+'\\z'
+b'\\z'
+'\\407'
+b'\\407'
+x = '''a\n b\\zq'''
+f'\\z'
+f'\\{1}'
+f'\\{{'
+f'a\\}}b{1}'
+f'{1:\\z}'
+rf'\\{1}'
+'\\z' '\\q'
+'\\z\\y'
+*'\\z',
+with ('\\z') as x: pass
+match ('\\z'):\n  case 1: pass
+(lambda: '\\z')
+1if 1else 2
+0x1for x in (1,)
+[0x1for x in (1,)]
+1_0in [1]
+'\\z' +
+'\\z'\n$
+1or 2 $
+f'\\{1}' $
+f'''\n\\{1}'''
+f'''\n\\z'''
+def f():\n  return 1; '\\z'
+assert (1, 2)
+1 is 1
+x is ()
+x is not 'a'
+1()
+[1, 2][1, 2]
+[1][1.0]
+()[None]
+'a'['b']
+1[2]
+'a'(1)
+(1, 2)(3)
+[1](2)
+{1}(2)
+{1: 2}(3)
+f''(3)
+f'{1}'[1.0]
+None[1]
+None(1)
+...[1]
+{1}[1]
+{1:2}[1]
+(x for x in y)[1]
+(lambda: 1)[1]
+b'a'[1.0]
+t'a'[1.5]
+for i in x:\n try: pass\n finally: break
+for i in x:\n try: pass\n finally: continue
+def f():\n try: pass\n finally: return
+(1 is x) is 1
+'''\\\n\\z'''
+\xe9 = '\xe9\\z'
+'\xe9\\z'
+\t\t\n\n'\\\xe9'
+'\\
+a = '\\z'; b = '\\y'
+assert(x, 'msg')
+assert (x, 'msg'), 1
+if 1:\n  '\\z'
+def f(x='\\z', *, y: '\\q' = 1): '\\d'
+class A:\n '\\d'\n def f(self): '\\w'
+0b1and 1
+0o7in x
+1.5and 1
+1e3or 1
+1jif 1else 2
+1is 1
+1not in x
+{1:'\\z'}
+x: '\\z' = 1
+x: '\\z'
+@d('\\z')\ndef f(): pass
+print('\\z' for x in y)
+print('\\z', *x, **'\\y')
+from . lazy import a
+from ... lazy import *
+from .lazy import b
+from . lazy import a b\nfrom . lazy import b
+from . lazy.b import b
+x, b += 3
+func() += 1
+None += 2

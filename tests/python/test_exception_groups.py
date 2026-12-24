@@ -1,9 +1,8 @@
 """Exception groups and ``except*`` (PEP 654).
 
 pcc writes the two classes in Python and expands ``except*`` into ordinary
-statements. Here the port is loaded beside CPython's own, and pcc's exec,
-which reads the same syntax tree as the compiler, runs the expansion; the
-compiled program adds generators.
+statements. Here the port is loaded beside CPython's own, which runs the
+expansion; the compiled program adds generators.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python.py_lift import parse_and_lift
-from pcc.stdlib._pcc_eval import run_exec
+from tests.python import parser_tree_as_ast
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PROGRAM = _ROOT / "tests" / "fixtures" / "native" / "exception_groups.py"
@@ -33,6 +32,7 @@ def port(monkeypatch):
     extern.c_obj = extern.c_void = None
     extern.extern = lambda name, arguments, result: set_handled
     monkeypatch.setitem(sys.modules, "pcc.extern", extern)
+    monkeypatch.setitem(sys.modules, "_pcc_type_alias", types)  # for GenericAlias
     module = types.ModuleType("_pcc_exception_groups")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     path = _ROOT / "pcc" / "stdlib" / "_pcc_exception_groups.py"
@@ -51,7 +51,7 @@ def test_groups_and_except_star_match_cpython(port):
     source = _PROGRAM.read_text(encoding="utf-8").split("# Generators")[0]
     expected = _output(exec, source, {})
     names = {"ExceptionGroup": port.ExceptionGroup, "BaseExceptionGroup": port.BaseExceptionGroup}
-    assert _output(lambda text, scope: run_exec((text, scope), {}), source, names) == expected
+    assert _output(parser_tree_as_ast.run, source, names) == expected
 
 
 def test_split_keeps_metadata(port):

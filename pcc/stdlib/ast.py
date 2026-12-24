@@ -17,6 +17,11 @@ trees, and ``compile`` of a tree.
 """
 from __future__ import annotations
 
+PyCF_ONLY_AST = 0x400
+PyCF_TYPE_COMMENTS = 0x1000
+PyCF_ALLOW_TOP_LEVEL_AWAIT = 0x2000
+PyCF_OPTIMIZED_AST = 0x8400
+
 _POSITION = ("lineno", "col_offset", "end_lineno", "end_col_offset")
 
 
@@ -688,7 +693,7 @@ def parse(source, filename="<unknown>", mode="exec", *,
         )
     from _ast_parser import parse_source
 
-    return parse_source(source, filename, mode)
+    return parse_source(source, filename, mode, 0, module)
 
 
 def iter_fields(node):

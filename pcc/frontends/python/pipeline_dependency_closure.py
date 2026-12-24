@@ -2607,11 +2607,13 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
+    "_pcc_eval": ("types",),  # only the reference interpreter needs it
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     "_typing": ("_pcc_eval", "annotationlib", "builtins"),  # ForwardRef.evaluate
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
     "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
+    "ast": ("inspect",),  # get_docstring
     "base64": ("getopt", "io", "sys"),  # its command line
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
@@ -2663,6 +2665,7 @@ _NAMED_PROVIDER_EDGES = tuple([
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
 ]) + (
+    ("ast", "get_docstring", "inspect"),
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
     # The attribute's value is made by the module; the word itself holds "dataclass".
