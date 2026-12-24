@@ -103,12 +103,12 @@ def _file_digest(path: str) -> str:
         return "absent"
 
 
-def _compiler_identity(executable: str) -> str:
+def _compiler_identity(executable: str, directory: str) -> str:
     """Names the compiler the workers run, or "" when it cannot be named."""
     if sys.implementation.name == "cpython":
         from pcc.tools.runtime_archive_provenance import codegen_checksum
 
-        checksum = codegen_checksum()
+        checksum = codegen_checksum(directory)
         return "" if len(checksum) != 64 else "cpython\t" + sys.version + "\t" + checksum
     path = os.path.realpath(executable)
     state = os.stat(path)
@@ -345,7 +345,7 @@ def open_program(src_paths, module_names, exports_path: str, ast_dir: str, *,
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     try:
-        identity = _compiler_identity(executable)
+        identity = _compiler_identity(executable, directory)
         exports = indexed_export_rows(exports_path, _digest)
     except (OSError, ValueError):
         return None

@@ -35,7 +35,7 @@ def program(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv(cache.DIRECTORY_ENV, str(tmp_path / "objects"))
     monkeypatch.setenv("PCC_PACKAGE_SITE", str(tmp_path / "site"))
-    monkeypatch.setattr(cache, "_compiler_identity", lambda _path: Program.compiler)
+    monkeypatch.setattr(cache, "_compiler_identity", lambda _path, _directory: Program.compiler)
     monkeypatch.setattr(Program, "compiler", "one compiler")
     for part in ("site", "ast", "work"):
         (tmp_path / part).mkdir()
@@ -323,7 +323,7 @@ def test_a_cache_that_cannot_be_used_only_costs_a_compile(program, monkeypatch):
     program.compile()
     program.open().limit_size()
     assert program.kept() is None and blocked.read_text() == "a file"
-    monkeypatch.setattr(cache, "_compiler_identity", lambda _path: "")
+    monkeypatch.setattr(cache, "_compiler_identity", lambda _path, _directory: "")
     assert program.open() is None
 
 
