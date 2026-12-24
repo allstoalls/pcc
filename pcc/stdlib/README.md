@@ -1,37 +1,43 @@
 # pcc/stdlib — native-compilable stdlib replacements
 
-P6C.4 requirement: pcc's self-host binary must not depend on
-CPython's stdlib. Every stdlib module that pcc's own source imports
-gets either (a) a pure-Python replacement here, compilable by pcc,
-or (b) an extern-C binding declared under `pcc/extern/` + a small
-wrapper here.
+Programs that pcc compiles take the standard library from here, so neither
+they nor pcc's self-host binary depend on CPython's. A module is
 
-Scope is narrow — **only** the surface area pcc itself uses. We are
-not rebuilding all of CPython.
+- CPython's own file, unchanged where pcc compiles it as it is
+  ([the list](unchanged_modules.README.md)),
+- a Python port of what CPython writes in C, or
+- a small module over functions of the runtime.
+
+A program holds only the modules it can reach. Imports in code that few
+programs run are listed in `pipeline_dependency_closure.py`, with the names
+that bring them back.
 
 ## Modules
 
 | Module | Status | Notes |
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
-| `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
+| `sys` | partial | everything but import hooks (`meta_path`, `path_hooks`), the frames and exceptions of other threads and the allocator's statistics. `sys.monitoring`, lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`, linked by the programs that name them) |
 | `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
 | `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
-| `errno` | finite port | The names that Linux and macOS share, with each system's values |
+| `errno` | complete | CPython's names and numbers for macOS, Linux and Windows |
 | `posixpath`, `ntpath`, `genericpath` | port | CPython 3.15's files; `expandvars` scans the text without `re`, and `commonprefix` warns without `warnings` |
 | `stat` | port | CPython 3.15's file, unchanged; see `unchanged_modules.README.md` |
 | `pwd`, `grp` | port | macOS: the re-entrant functions of libSystem. Linux: `/etc/passwd` and `/etc/group`, without other name services. |
 | `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
 | `asyncio` | port | CPython 3.15's `Lib/asyncio` on kqueue (macOS arm64), epoll (Linux x86_64 and arm64) or WSAPoll (Windows x86_64); see `asyncio.README.md` for what is absent. [Programs for each part](../../tests/python/test_native_asyncio_package.py) are compared with CPython; [stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
-| `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
+| `argparse`, `_colorize` | CPython's file | see `unchanged_modules.README.md` |
 | `colorsys`, `getopt`, `graphlib`, `nturl2path`, `optparse`, `quopri`, `reprlib`, `sched` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `random`, `_random` | port | CPython 3.15 `Lib/random.py` without its test program and command line, over a port of the Mersenne Twister; see `random.README.md` |
 | `marshal` | finite port | Format version 6 for data. A CPython code object raises `NotImplementedError`. |
 | `ipaddress`, `queue` | port | CPython 3.15's files, unchanged; see `ipaddress.README.md` and `queue.README.md` |
 | `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
+| `zlib`, `_bz2`, `_lzma`, `_zstd` | port | CPython's C modules in Python over libz, libbz2, liblzma and libzstd, opened when the module is imported. `zlib` imports without its library; the others raise `ImportError`, as CPython built without them. |
+| `gzip`, `bz2`, `lzma`, `compression` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
+| `tarfile`, `zipfile`, `zipapp`, `shutil` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `zipfile.PyZipFile.writepy` writes no bytecode here and raises. |
 | `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
@@ -39,10 +45,10 @@ not rebuilding all of CPython.
 | `linecache` | port | CPython 3.15.3's `Lib/linecache.py` without `os` and `tokenize`; its header lists the differences |
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
-| `heapq` | port | The functions of CPython 3.15 `Lib/heapq.py`, `merge`, `nsmallest`, `nlargest` and the max-heap ones included |
+| `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
 | `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
 | `json` | port | CPython 3.15's `json` package without `json.tool`; see `json.README.md` |
-| `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
+| `math` | complete | Modules/mathmodule.c in Python over pcc's own libm; `fma` works on exact integers |
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
 | `contextlib` | port | CPython 3.15.3's `Lib/contextlib.py`; its header lists the differences. A `with` over a generator with a static `@contextmanager` is lowered by the compiler |
 | `_pcc_async` | provider | Async generator objects and the builtins `aiter` and `anext`; the compiler adds it to programs that need it |
@@ -71,7 +77,13 @@ not rebuilding all of CPython.
 | `fcntl`, `termios` | port | macOS and Linux |
 | `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
 | `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
-| `string` | finite port | constants, `capwords`, `Template` with the default syntax, `Formatter` |
+| `string`, `string.templatelib`, `_string`, `_templatelib` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_string`; `_templatelib` holds the `Template` and `Interpolation` that a t-string makes. Source text given to `exec` cannot hold a t-string yet |
+| `email` | CPython's files | see `unchanged_modules.README.md` |
+| `_uuid` | port | Modules/_uuidmodule.c in Python over macOS's libSystem |
+| `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
+| `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
+| `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
+| `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
 | `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |

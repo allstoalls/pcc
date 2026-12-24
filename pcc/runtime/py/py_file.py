@@ -31,6 +31,7 @@ from pcc.unsafe import (
     define_global_null_ptr_array,
     stack_alloc,
     free,
+    fstat_fields,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -1012,6 +1013,13 @@ def _file_opener_arguments(slots, path, mode) -> int:
     return 0
 
 
+def _file_is_directory(descriptor: int) -> int:
+    fields = stack_alloc(160)
+    if fstat_fields(descriptor, fields) != 0:
+        return 0
+    return 1 if (load_i64(fields, 0) & 61440) == 16384 else 0
+
+
 def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int:
     opener_check: int = 0
     if descriptor_mode == _FILE_OPENER_CHECK:
@@ -1138,11 +1146,19 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         store_i8(mode_data, mode_length, 101)
         store_i8(mode_data, mode_length + 1, 0)
         fp = fopen(path_data, mode_data)
+        if ptr_is_null(fp) == 0 and _file_is_directory(fileno(fp)) != 0:
+            # The system opens a directory for reading.
+            fclose(fp)
+            free(opened)
+            return _file_raise_errno(21, ptr_add(slots, path_slot * _FILE_BYTES))
         if ptr_is_null(fp) == 0 and pcc_stdio_set_buffering(fp, buffering) != 0:
             fclose(fp)
             free(opened)
             return _file_error(19, cstr("cannot allocate file buffer"))
     else:
+        if _file_is_directory(descriptor) != 0:
+            free(opened)
+            return _file_raise_errno(21, ptr_add(slots, path_slot * _FILE_BYTES))
         # An unsuccessful fdopen never consumes the caller's descriptor.
         # Finish managed allocation/rooting before native FILE adoption.
         out = pcc_gc_alloc(_FILE_SIZE, PY_TYPE_FILE, 0)

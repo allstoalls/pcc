@@ -40,9 +40,7 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     realloc,
-    readlink,
     stack_alloc,
-    stat_kind,
     store_i8,
     store_i32,
     store_i64,
@@ -1230,99 +1228,8 @@ def py_os_listdir(path):
     return _listdir_owned(path)
 
 
-def _has_path_separator(s) -> int:
-    if ptr_is_null(s):
-        return 0
-    windows: int = _is_windows()
-    i: int = 0
-    while load_i8(s, i) != 0:
-        if load_i8(s, i) == 47 or (windows and load_i8(s, i) == 92):
-            return 1
-        i = i + 1
-    return 0
-
-
 def _is_windows() -> int:
     return 1 if load_i8(target_sys_platform(), 0) == 119 else 0
-
-
-def _is_command(path) -> int:
-    return 1 if access(path, 1) == 0 and stat_kind(path) != 2 else 0
-
-
-def _upper(c: int) -> int:
-    return c - 32 if c >= 97 and c <= 122 else c
-
-
-def _which_file(directory, dir_len: int, cmd):
-    """``directory/cmd`` when it is a command, else NULL. The caller frees it.
-
-    On Windows a command is a file with a suffix in PATHEXT: one that ``cmd``
-    already has, or one appended to it.
-    """
-    windows: int = _is_windows()
-    suffixes = cstr("")
-    if windows:
-        suffixes = getenv(cstr("PATHEXT"))
-        if ptr_is_null(suffixes) or load_i8(suffixes, 0) == 0:
-            suffixes = cstr(".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC")
-    cmd_len: int = strlen(cmd)
-    candidate = malloc(dir_len + cmd_len + strlen(suffixes) + 2)
-    if ptr_is_null(candidate):
-        return candidate
-    memcpy(candidate, directory, dir_len)
-    pos: int = dir_len
-    if pos > 0:
-        last: int = load_i8(candidate, pos - 1)
-        if last != 47 and not (windows and (last == 92 or last == 58)):
-            store_i8(candidate, pos, 92 if windows else 47)
-            pos += 1
-    memcpy(ptr_add(candidate, pos), cmd, cmd_len)
-    pos += cmd_len
-    store_i8(candidate, pos, 0)
-    if not windows:
-        if _is_command(candidate):
-            return candidate
-        free(candidate)
-        return null()
-    # The name as written goes first, but only when it has a listed suffix.
-    appending: int = 0
-    while appending < 2:
-        start: int = 0
-        while load_i8(suffixes, start) != 0:
-            end: int = start
-            while load_i8(suffixes, end) != 0 and load_i8(suffixes, end) != 59:
-                end += 1
-            size: int = end - start
-            while size > 0 and load_i8(suffixes, start + size - 1) == 46:
-                size -= 1
-            matched: int = 1 if appending or (size > 0 and size <= cmd_len) else 0
-            i: int = 0
-            while matched and i < size:
-                c: int = load_i8(suffixes, start + i)
-                if appending:
-                    store_i8(candidate, pos + i, c)
-                elif _upper(load_i8(cmd, cmd_len - size + i)) != _upper(c):
-                    matched = 0
-                i += 1
-            if appending:
-                store_i8(candidate, pos + size, 0)
-            if matched and end > start and _is_command(candidate):
-                return candidate
-            start = end
-            if load_i8(suffixes, start) == 59:
-                start += 1
-        appending += 1
-    free(candidate)
-    return null()
-
-
-def _which_result(found):
-    if ptr_is_null(found):
-        return _none()
-    result = py_str_new(found, strlen(found))
-    free(found)
-    return result
 
 
 def _shell_is_space(c: int) -> int:
@@ -1425,66 +1332,6 @@ def py_shlex_split(text):
     return out
 
 
-@c_abi_export("py_shutil_which")
-def py_shutil_which(name):
-    return py_shutil_which_path(name, null())
-
-
-def _which_search(cmd, path_env):
-    # The first command among the PATH directories. An empty entry is the
-    # current directory, which Windows also searches before any entry.
-    if ptr_is_null(path_env) or load_i8(path_env, 0) == 0:
-        return null()
-    windows: int = _is_windows()
-    if windows:
-        found = _which_file(cstr("."), 1, cmd)
-        if not ptr_is_null(found):
-            return found
-    delimiter: int = 59 if windows else 58
-    path_len: int = strlen(path_env)
-    seg: int = 0
-    while seg <= path_len:
-        end: int = seg
-        while end < path_len and load_i8(path_env, end) != delimiter:
-            end = end + 1
-        found = _which_file(ptr_add(path_env, seg), end - seg, cmd)
-        if not ptr_is_null(found):
-            return found
-        seg = end + 1
-    return null()
-
-
-@c_abi_export("py_shutil_which_path")
-def py_shutil_which_path(name, path):
-    """``shutil.which(name, path=path)``; NULL or None searches ``$PATH``."""
-    name_str = py_obj_str(name)
-    if ptr_is_null(name_str):
-        return _none()
-    cmd = py_str_utf8(name_str)
-    if ptr_is_null(cmd) or load_i8(cmd, 0) == 0:
-        py_decref(name_str)
-        return _none()
-    if _has_path_separator(cmd) != 0:
-        direct = _which_result(_which_file(null(), 0, cmd))
-        py_decref(name_str)
-        return direct
-    path_str = null()
-    path_env = null()
-    if ptr_is_null(path) or ptr_eq(path, _none()):
-        path_env = getenv(cstr("PATH"))
-    else:
-        path_str = py_obj_str(path)
-        if ptr_is_null(path_str):
-            py_decref(name_str)
-            return null()
-        path_env = py_str_utf8(path_str)
-    found = _which_result(_which_search(cmd, path_env))
-    if ptr_is_null(path_str) == 0:
-        py_decref(path_str)
-    py_decref(name_str)
-    return found
-
-
 @c_abi_export("py_tempdir_new")
 def py_tempdir_new(prefix):
     prefix_str = py_obj_str(prefix)
@@ -1542,28 +1389,3 @@ def py_tempdir_cleanup(path) -> None:
         if status < 0 and status != -2:
             py_raise_owned(py_exc_new(14, cstr("could not remove temporary directory")))
     py_decref(path_str)
-
-
-@c_abi_export("py_shutil_rmtree")
-def py_shutil_rmtree(path, ignore_errors: int):
-    path_str = py_obj_str(path)
-    if ptr_is_null(path_str):
-        if ignore_errors:
-            return _none()
-        py_raise_owned(py_exc_new(3, cstr("path must be string-like")))
-        return null()
-    raw = py_str_utf8(path_str)
-    status: int = -22
-    if not ptr_is_null(raw) and load_i8(raw, 0) != 0:
-        # shutil.rmtree refuses a file or a directory symlink. The platform
-        # tree primitive deliberately unlinks those when reached as children.
-        probe = stack_alloc(1)
-        if readlink(raw, probe, 1) < 0 and stat_kind(raw) == 2:
-            status = remove_tree(raw)
-        else:
-            status = -20
-    py_decref(path_str)
-    if status < 0 and not ignore_errors:
-        py_raise_owned(py_exc_new(14, cstr("could not remove directory tree")))
-        return null()
-    return _none()

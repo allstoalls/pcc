@@ -4,6 +4,7 @@ import subprocess
 import sys as host_sys
 from pathlib import Path
 
+import tests.python.pcc_sys_port  # noqa: F401
 from pcc.stdlib import platform
 from pcc.stdlib import shlex
 from pcc.stdlib import shutil

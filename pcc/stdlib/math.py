@@ -746,6 +746,79 @@ def fsum(seq, /) -> float:
     return hi
 
 
+def fma(x, y, z, /) -> float:
+    """Fused multiply-add operation.
+
+    Compute (x * y) + z with a single round."""
+    a = _real(x)
+    b = _real(y)
+    c = _real(z)
+    if not (_finite(a) and _finite(b) and _finite(c)):
+        if _finite(a) and _finite(b):
+            return c  # a product that overflows a float is finite here
+        r = a * b + c
+        if r != r and a == a and b == b and c == c:
+            raise ValueError("invalid operation in fma")
+        return r
+    if a == 0.0 or b == 0.0:
+        return a * b + c
+    a_top, a_bottom = a.as_integer_ratio()
+    b_top, b_bottom = b.as_integer_ratio()
+    c_top, c_bottom = c.as_integer_ratio()
+    bottom = a_bottom * b_bottom
+    top = a_top * b_top * c_bottom + c_top * bottom
+    if top == 0:
+        # An exact cancellation, or two exact zeros of the same sign.
+        return 0.0
+    try:
+        return top / (bottom * c_bottom)
+    except OverflowError:
+        raise OverflowError("overflow in fma") from None
+
+
+def fmax(x, y, /) -> float:
+    """Return the larger of two floating-point arguments."""
+    a = _real(x)
+    b = _real(y)
+    if a != a:
+        return b
+    if b != b or a > b:
+        return a
+    if a == b and _sign(b) < 0.0:
+        return a
+    return b
+
+
+def fmin(x, y, /) -> float:
+    """Return the smaller of two floating-point arguments."""
+    a = _real(x)
+    b = _real(y)
+    if a != a:
+        return b
+    if b != b or a < b:
+        return a
+    if a == b and _sign(a) < 0.0:
+        return a
+    return b
+
+
+def isnormal(x, /) -> bool:
+    """Return True if x is normal, and False otherwise."""
+    magnitude = float(fabs_c(_real(x)))
+    return 2.2250738585072014e-308 <= magnitude < 1e309
+
+
+def issubnormal(x, /) -> bool:
+    """Return True if x is subnormal, and False otherwise."""
+    magnitude = float(fabs_c(_real(x)))
+    return 0.0 < magnitude < 2.2250738585072014e-308
+
+
+def signbit(x, /) -> bool:
+    """Return True if the sign of x is negative and False otherwise."""
+    return _sign(_real(x)) < 0.0
+
+
 def sumprod(p, q, /):
     """Sum of products, CPython's paths: exact ints, then a triple-length
     float accumulation, then generic arithmetic."""

@@ -25,8 +25,6 @@ from pcc.frontends.python.export_meta import encode_type, encode_type_memo
 class _InferCtx:
     def __init__(self, module: Module, external_exports):
         self.class_types: dict[str, ClassType] = external_exports
-        self._record_preload_dependencies: bool = False
-        self._preload_dependency_modules: set[str] = set()
 
 def _preload_unique_external_classes(ctx: _InferCtx) -> None:
     pass
@@ -53,7 +51,6 @@ def run(count: int) -> None:
     result = build_unique_external_class_preload(classes)
     assert len(result["types"]) == count
     assert len(result["keys"]) == count * 2
-    assert result["dependencies"] == ()
     index = 0
     while index < count:
         assert result["keys"][index * 2][1] == index
@@ -82,11 +79,9 @@ def test_native_preload_encoding_preserves_alias_ids_and_nested_types(tmp_path):
     source_root = Path(os.environ.get("PCC_PRELOAD_FUNCTION_SOURCE_ROOT", str(repo))).resolve()
     source_path = source_root / "pcc/frontends/python/type_infer.py"
     source = source_path.read_text(encoding="utf-8")
-    names = ("build_unique_external_class_preload", "_encode_preload_context")
-    functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
-                 and node.name in names]
-    assert tuple(node.name for node in functions) == names
-    body = "\n\n\n".join(ast.get_source_segment(source, node) for node in functions)
+    function, = (node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+                 and node.name == "build_unique_external_class_preload")
+    body = ast.get_source_segment(source, function)
     consumer = tmp_path / "preload_encoding.py"
     consumer.write_text(_PREFIX + body + "\n" + _SUFFIX, encoding="utf-8")
     modules = ("pcc.frontends.python.py_ast", "pcc.frontends.python.export_meta")

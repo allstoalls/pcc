@@ -12,6 +12,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
+from pcc.frontends.python.module_inputs import note_function_object, note_source_file
 from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
@@ -1654,11 +1655,11 @@ class NativeModuleAliasMixin:
             # definition carries ``<sym>_native_adapter`` as its entry.
             static_entries = self._cross_module_static_entries
             if (self.current_func_def is None
-                    and bool(info.get("needs_object", False))
                     and bool(info.get("single_definition", False))
                     and not bool(info.get("manual_pointer_abi", False))
                     and not bool(info.get("is_async", False))
-                    and not bool(info.get("may_park", False))):
+                    and not bool(info.get("may_park", False))
+                    and note_function_object(src_module, attr_name, info.get("needs_object", False))):
                 static_entries[local_name] = sym + "_native_adapter"
             elif self.current_func_def is None:
                 static_entries.pop(local_name, None)
@@ -2895,6 +2896,7 @@ class NativeModuleAliasMixin:
         src_path = fd.span.file or target.span.file
         if not src_path:
             return self._emit_str_literal("")
+        note_source_file(src_path)
         try:
             with open(src_path, "r", encoding="utf-8") as f:
                 return self._emit_str_literal(f.read())
@@ -3451,8 +3453,6 @@ class NativeModuleAliasMixin:
                 owned = self._emit_native_builtin_module_call(expr)
                 if owned is None and builtin_module == "weakref":
                     owned = self._emit_native_weakref_call(expr)
-                if owned is None and builtin_module == "shutil":
-                    owned = self._emit_native_shutil_call(expr)
                 if owned is None and builtin_module == "gc":
                     owned = self._emit_native_gc_call(expr)
                 if owned is not None:
@@ -3476,12 +3476,12 @@ class NativeModuleAliasMixin:
                         and self._native_module_attr_global_if_exists(module_name, attr.name) is None):
                     return self._emit_extern_call(info["declaration"], expr.args, expr)
                 if (info.get("kind") == "function"
-                        and bool(info.get("needs_object", False))
                         and bool(info.get("single_definition", False))
                         and not bool(info.get("semantic_decorator", False))
                         and not bool(info.get("manual_pointer_abi", False))
                         and not bool(info.get("is_async", False))
-                        and not bool(info.get("may_park", False))):
+                        and not bool(info.get("may_park", False))
+                        and note_function_object(module_name, attr.name, info.get("needs_object", False))):
                     fn = self._declare_extern_user_function(module_name, attr.name, info)
                     fd = self._extern_info_to_funcdef(attr.name, info)
                     direct = self._emit_slot_call_guarded_native(
@@ -3743,13 +3743,13 @@ class NativeModuleAliasMixin:
     def _maybe_emit_own_builtin_provider_call(self, expr: Call) -> Optional[ir.Value]:
         """``alias.f(...)`` in a builtin's own provider, as its own ``f``.
 
-        Inside pcc/stdlib/shutil.py ``import shutil as _native_shutil`` binds
+        Inside pcc/stdlib/copy.py ``import copy as _native_copy`` binds
         the native builtin, not the provider's module object
         (_imports_own_native_builtin), and builtin dispatch lowers only the
         calls it owns. Under pcc the module that alias names is this provider,
         so a call no native lowering takes runs the provider's own top-level
         definition. Its hosted-CPython fallbacks
-        (``if _hosted(): return _native_shutil.copyfile(...)``) then compile to
+        (``if _hosted(): return _native_copy.copy(...)``) then compile to
         that never-taken native call rather than to a libpython bridge, which
         would turn the whole function into a no-libpython stub.
         """

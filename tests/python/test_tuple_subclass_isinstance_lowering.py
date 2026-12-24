@@ -35,10 +35,10 @@ def test_tuple_subclass_identity_uses_runtime_predicate(source):
     assert not re.search(r'call[^\n]*@py_cpy_', body)
 
 
-def test_exact_tuple_keeps_constant_true():
+def test_a_tuple_display_is_asked_for_its_type():
     body = check_body(emit('def check() -> bool:\n    return isinstance((1, 2), tuple)\n'))
-    assert 'icmp ne i1 1, 0' in body
-    assert not re.search(r'call[^\n]*@py_tuple_check', body)
+    assert re.search(r'call[^\n]*@py_(?:tuple_check|obj_type_tag)', body)
+    assert '@py_tuple_' in body
 
 
 def test_string_subclass_keeps_runtime_predicate():

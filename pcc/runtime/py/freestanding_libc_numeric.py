@@ -3770,9 +3770,7 @@ def pcc_atan2(y_value: float, x_value: float) -> float:
             if x_negative != 0:
                 _td_minus(arc, 3.141592653589793, 1.2246467991473532e-16, -2.9947698097183397e-33)
             rounded = _td_round(arc)
-    if y_negative != 0:
-        return 0.0 - rounded
-    return rounded
+    return pcc_copysign(rounded, y_value)
 
 
 @c_abi_export("fmod")
@@ -3827,8 +3825,7 @@ def _pow_exact(base: float, exponent: float, negative: i64) -> float:
     # precision of exp(y log x) can round. With x = m * 2**e, m odd, and
     # y = Y / 2**k, Y odd, x**y is rational only if m is a perfect 2**k-th
     # power and 2**k divides e; it is then a dyadic rational, which a
-    # negative Y rules out unless m is one, and then x**y is a power of two
-    # that the general path rounds exactly.
+    # negative Y rules out unless m is one, and then x**y is a power of two.
     bits: i64 = f64_bits(base)
     biased: i64 = logical_shift_right_i64(bits, 52) & 2047
     mantissa: i64 = bits & 4503599627370495
@@ -3850,7 +3847,17 @@ def _pow_exact(base: float, exponent: float, negative: i64) -> float:
         mantissa = root
         binary = binary >> 1
         power = power * 2.0
-    if power < 0.0 or mantissa == 1:
+    if mantissa == 1:
+        # A power of two: x**y = 2**(binary * power).
+        doublings: float = i64_to_float(binary) * power
+        if doublings > 1100.0:
+            return _math_overflow(negative)
+        if doublings < -1100.0:
+            return _math_underflow(negative)
+        one = stack_alloc(24)
+        _td_store(one, 1.0, 0.0, 0.0)
+        return _td_scale(one, float_to_i64(doublings), True, negative)
+    if power < 0.0:
         return _not_a_number()
     count: i64 = float_to_i64(power)
     product: i64 = 1

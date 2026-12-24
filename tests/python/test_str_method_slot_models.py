@@ -39,7 +39,10 @@ def str_member_names():
     body = source.split("def py_str_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
     special = source.split("def _special_member_name(operation: int):", 1)[1].split("\ndef ", 1)[0]
     table = "".join(re.findall(r'"([^"]*)"', special.split("table = cstr(", 1)[1].split(")", 1)[0]))
-    return tuple(re.findall(r'cstr\("(\w+)"\)', body)) + tuple(name for name in table.split("\\x00") if name)
+    methods = re.findall(r'cstr\("(\w+)"\)', body)
+    last = int(re.search(r"^_STR_MEMBER_ISTITLE = (\d+)$", source, re.M)[1])
+    methods.insert(last - 5, methods.pop())  # The function's last return is no last operation.
+    return tuple(methods) + tuple(name for name in table.split("\\x00") if name)
 
 
 def _compile_once(body, path):
@@ -55,13 +58,17 @@ class StringMemory(Memory):
         self.frame_handles = {}
         self.globals = {}
         self.primitive_calls = []
+        self.vector_names = set()
         self.events = []
         self.ns.update(vars(abi))
         self.ns.update(c_ptr=object, c_int64=int, c_int32=int, c_void=object)
         self.ns.update({
             "c_abi_export":lambda _:lambda fn:fn, "strlen":len,
-            "load_i64":lambda ptr, offset:self.read(ptr,offset) or 0,
+            "load_i64":self.word,
+            "wrapping_mul_i64":lambda a,b:((a*b+(1<<63))&((1<<64)-1))-(1<<63),
             "load_i32":lambda ptr, offset:self.read(ptr,offset) or 0,
+            "atomic_load_i64":lambda ptr, offset, order:self.read(ptr,offset) or 0,
+            "atomic_cas_i64":self.exchange, "i64":int, "py_func_set_vector_entry":self.vector_entry,
             "load_i8":self.byte, "_strs_eq":lambda a,b:int(a==b),
             "_memcmp":self.memcmp, "_memchr":self.memchr, "ptr_to_int":self.pointer_address,
             "global_addr":self.global_addr, "global_load_ptr":self.global_value,
@@ -92,6 +99,7 @@ class StringMemory(Memory):
             "atomic_rmw_i32":self.atomic_or,
             "py_tuple_get":self.tuple_get,
             "py_func_new_bound":self.function_new,
+            "py_staticmethod_new":self.staticmethod_new,
             "pcc_gc_root_copy_lease_prepare_locked":lambda d,s,b,p:self.copy_impl(d,s),
             "pcc_gc_root_copy_lease_finish":lambda plan:None,
         })
@@ -113,7 +121,7 @@ class StringMemory(Memory):
             "_bound_signature","_func_signature","_func_signature_valid"}
         body=[]
         for node in _runtime_tree("py_class.py").body:
-            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_NUMBER_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
             elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_str_member_","_bound_signature_"))):
                 node.decorator_list=[];body.append(node)
         exec(_compile_once(body,PORT),self.ns)
@@ -123,13 +131,20 @@ class StringMemory(Memory):
         exec(_compile_once([fn],dispatch),self.ns)
         # Execute the actual byte-scanning bodies as well. Host str methods are
         # used only on the reference side of each assertion.
-        primitives={"_bytes_eq","_utf8_codepoint_count","_str_cp_len",
+        primitives={"_bytes_eq","_utf8_codepoint_count","_str_cp_len","_str_count_cp","_str_known_cp_len","_utf8_word_starts",
+            "py_str_member_takes_receiver",
             "_utf8_byte_offset_for_codepoint","_str_tailmatch_one",
             "py_str_tailmatch_range","py_str_count_range","py_str_len","_int_or_default","_type_of"}
         p=PORT.with_name("py_str_accessors.py")
-        body=[n for n in _runtime_tree("py_str_accessors.py").body if isinstance(n,ast.FunctionDef) and n.name in primitives]
-        for n in body:n.decorator_list=[]
+        body=[n for n in _runtime_tree("py_str_accessors.py").body if isinstance(n,ast.FunctionDef) and n.name in primitives
+            or isinstance(n,ast.Assign) and n.targets[0].id.startswith(("_OFFSETS_","_STR_MEMBER_"))]
+        for n in body:
+            if isinstance(n,ast.FunctionDef):n.decorator_list=[]
         exec(_compile_once(body,p),self.ns)
+
+    def vector_entry(self, function, descriptor):
+        assert self.read(descriptor,0) == "pcc_str_member_receiver_entry"
+        self.vector_names.add(str(function.fields[72]))
 
     def global_addr(self, name):
         if hasattr(self, 'maps') and name in self.maps:
@@ -266,6 +281,13 @@ class StringMemory(Memory):
         fn.fields.update({56:entry,64:captures,72:name,80:self_obj})
         return fn
 
+    def staticmethod_new(self, function):
+        descriptor=self.allocate(None,abi.PY_TYPE_STATICMETHOD,"staticmethod")
+        if descriptor is None:return None
+        self.retain(function)
+        descriptor.fields[abi.PYSTATICMETHODOBJECT_FUNC_OFFSET]=function
+        return descriptor
+
     def memcmp(self, left, right, count):
         for index in range(count):
             a, b = self.byte(left, index) & 255, self.byte(right, index) & 255
@@ -288,6 +310,20 @@ class StringMemory(Memory):
     def byte(self, ptr, offset):
         if isinstance(ptr,str):return ord(ptr[offset])
         return self.read(ptr,offset)
+
+    def exchange(self, ptr, offset, expected, value, *_orders):
+        old = self.read(ptr, offset)
+        if old == expected:
+            self.write(ptr, offset, value)
+        return old
+
+    def word(self, ptr, offset):
+        """A field, or the eight bytes at this place of a str's text."""
+        block, at = self.location(ptr, offset)
+        if (at < abi.PYSTROBJECT_DATA_OFFSET
+                or block.fields.get(abi.PYOBJECTHEADER_TYPE_TAG_OFFSET) != abi.PY_TYPE_STR):
+            return self.read(ptr, offset) or 0
+        return int.from_bytes(bytes(self.byte(ptr, offset + i) & 255 for i in range(8)), "little", signed=True)
 
     def wrap(self,value):
         if value is None:return self.none
@@ -554,8 +590,11 @@ def test_canonical_string_class_owns_supported_method_family(phase):
     assert result.alive and result is mem.global_value("pcc_type_cls_str")
     assert mem.installed == ["count","startswith","endswith","find","__len__"] + list(str_member_names())
     assert mem.initializations == 1
+    assert {"upper", "strip", "split", "splitlines", "istitle"} <= mem.vector_names
+    assert not {"count", "replace", "join", "__len__"} & mem.vector_names
     methods=result.fields[abi.PYCLASSOBJECT_METHODS_OFFSET]
-    for index in range(len(mem.installed)):
+    # A staticmethod is a namespace entry only.
+    for index in range(len(mem.installed)-1):
         fn=methods.fields[index*abi.PYCLASSMETHOD_SIZE+abi.PYCLASSMETHOD_FUNC_OFFSET]
         assert fn.alive and fn.refs==1 and fn.fields[64].refs==1
     assert not mem.locked and not mem.frame_handles

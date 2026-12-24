@@ -3,9 +3,7 @@
 ``try: from a import X`` / ``except ImportError: from b import X`` executes the
 handler only when the try import raised. With both modules compiled, a static
 binding to the textually last import made ``class Derived(X)`` read ``b``'s
-never-initialized class object: a NULL+0x28 load in ``py_class_new``. It hit
-tarfile -> gzip/bz2/lzma whenever ``pcc.stdlib._compression_stream`` resolved
-alongside ``_compression_stream`` (any program inside a pcc source tree).
+never-initialized class object: a NULL+0x28 load in ``py_class_new``.
 """
 from __future__ import annotations
 

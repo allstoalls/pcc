@@ -22,6 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_TRACKED,
     PY_FLAG_IMMORTAL,
     PY_FLAG_STR_INTERNED,
+    PY_FLAG_STR_OFFSETS,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -2510,10 +2511,10 @@ def _py_decref_finish_values(o, tag_dbg: int, flags: int, backend: int, new_rc: 
         py_weakref_invalidate(o)
     if (tag_dbg == PY_TYPE_STR or tag_dbg == PY_TYPE_FLOAT or tag_dbg == PY_TYPE_INT) and (
         load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
-        & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | 65536)
+        & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)
     ) == 0:
         # Most deaths of a text program. Interned strings leave their table
-        # first, on the path below.
+        # and others free their offsets first, on the path below.
         if pcc_gc_free_terminal_leaf(o) != 0:
             return
     if delay_zpage_freeing_note == 0 and delay_instance_metadata == 0:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import sys
 import textwrap
 
 from pcc.frontends.python.pipeline import compile_python
@@ -81,7 +82,7 @@ def test_time_sleep_matches_cpython_on_zero_and_negative(tmp_path):
     assert result.returncode == 0, result.stderr
     # CPython is the oracle here, message included.
     reference = subprocess.run(
-        ["python3", "-c", textwrap.dedent(source)],
+        [sys.executable, "-c", textwrap.dedent(source)],
         text=True,
         capture_output=True,
         timeout=60,

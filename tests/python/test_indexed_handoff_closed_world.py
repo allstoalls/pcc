@@ -141,7 +141,7 @@ def test_handoff_owned_import_census_source_policy():
         "posixpath": {"errno", "genericpath", "os", "posix", "pwd", "stat", "sys"},
         "genericpath": {"_pcc_warn", "os", "stat"},
         "stat": {"_stat"},
-        "errno": {"__future__", "sys"},
+        "errno": {"sys"},
         "warnings": {"_py_warnings", "_warnings", "sys"},
         "_py_warnings": {"_contextvars", "_thread", "builtins", "functools", "inspect", "linecache", "re",
                          "sys", "traceback", "tracemalloc", "types"},
@@ -151,7 +151,8 @@ def test_handoff_owned_import_census_source_policy():
         "linecache": {"pcc.extern", "sys"},
         "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
-        "sys": {"__future__", "_namespace", "pcc.driver.python_target", "pcc.extern", "sys"},
+        # sys.__getattr__ imports _sys_tools; no provider here reads one of its names.
+        "sys": {"__future__", "_namespace", "_sys_tools", "pcc.driver.python_target", "pcc.extern", "sys"},
         "_namespace": {"__future__", "pcc.extern"},
         "_sitebuiltins": {"sys"},
         "_pcc_audit": set(),

@@ -4,6 +4,7 @@ import hashlib
 import io
 import ntpath
 import os
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -406,3 +407,26 @@ def test_fresh_sources_and_installed_trees_leave_no_record(source, monkeypatch):
     # The sources were written just now: an equal timestamp could hide an edit.
     assert provenance.codegen_checksum() == _expected(source)
     assert not list(directory.iterdir())
+
+
+def test_an_installed_tree_keeps_its_record_in_the_users_cache(source, monkeypatch, tmp_path):
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
+    monkeypatch.setattr(bootstrap_identity, "_SETTLED_NS", -(10 ** 12))
+    cache = tmp_path / "user" / "module-objects"
+    scan = bootstrap_identity.runtime_compiler_files
+    scans = []
+    monkeypatch.setattr(bootstrap_identity, "runtime_compiler_files",
+                        lambda *args: scans.append(args) or scan(*args))
+    for expected_scans in (1, 1):
+        provenance._CODEGEN_CHECKSUM_CACHE.clear()
+        assert provenance.codegen_checksum(str(cache)) == _expected(source)
+        assert len(scans) == expected_scans
+    record, = cache.iterdir()
+    # Another installation has a record of its own.
+    other = tmp_path / "other"
+    shutil.copytree(source, other)
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(other))
+    (other / _MAKEFILE).write_text("other\n")
+    assert provenance.codegen_checksum(str(cache)) == _expected(other) != _expected(source)
+    assert record in cache.iterdir() and len(list(cache.iterdir())) == 2
+    assert not (source / "pcc/runtime/build_owned").exists()

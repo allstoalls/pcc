@@ -15,8 +15,13 @@ dynamic-source compilation boundary).
 """
 from __future__ import annotations
 
+import sys
+
+from pcc.extern import c_obj, extern
 
 __all__ = ["run_module", "run_path"]
+
+_first_path = extern("py_sys_path_new", (), c_obj)
 
 
 def _unsupported(operation):
@@ -49,3 +54,10 @@ def run_path(path_name, init_globals=None, run_name=None):
 def _run_module_as_main(mod_name, alter_argv=True):
     """Private CPython helper used by some launchers; keep the same boundary."""
     _unsupported("runpy._run_module_as_main")
+
+
+def _remove_sys_path0():
+    """Remove the folder of the program, which ``sys.path`` starts with. An
+    entry that spells the same folder differently stays, as in CPython."""
+    path0 = _first_path()[0]
+    sys.path[:] = [path for path in sys.path if path != path0]

@@ -201,7 +201,7 @@ class CollectionWindow:
         self.events.append(name)
         self.clock += duration
 
-    def callback(self, phase, length):
+    def callback(self, phase, length, reason, collected, candidates, elapsed_us):
         assert not self.world
         self.advance("callback_" + phase, 97)
 

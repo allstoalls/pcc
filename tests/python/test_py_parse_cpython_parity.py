@@ -19,7 +19,7 @@ import warnings
 import pytest
 
 from pcc.frontends.python import py_parse
-from pcc.frontends.python.py_lift import LiftError, lift_module
+from pcc.frontends.python.py_lift import lift_module
 from pcc.stdlib import _pcc_eval
 
 LIBRARY = os.path.dirname(os.__file__)
@@ -268,14 +268,10 @@ def test_template_string_fields_keep_their_source():
     assert [field.spec is None for field in fields] == [part.format_spec is None for part in expected]
 
 
-@pytest.mark.parametrize("source,code", [
-    ("x = t'a{b}'", "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED"),
-    ("x = f'{t\"{a}\"}'", "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED"),
-])
-def test_parsed_but_unimplemented_syntax_has_its_own_diagnostic(source, code):
+@pytest.mark.parametrize("source", ("x = t'a{b}'", "x = f'{t\"{a}\"}'"))
+def test_a_template_string_is_compiled_but_not_run_from_source_text(source):
     module = py_parse.parse(source, "case.py")
-    with pytest.raises(LiftError, match=code):
-        lift_module(module, "case.py", "case")
+    assert "_templatelib" in repr(lift_module(module, "case.py", "case").body)
     with pytest.raises(NotImplementedError, match="template strings"):
         _pcc_eval.run_exec((source, {}), {})
 

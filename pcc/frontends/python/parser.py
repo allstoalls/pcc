@@ -786,7 +786,7 @@ class _Lifter:
         )
 
     def _expr_JoinedStr(self, node: _py_ast.JoinedStr) -> pa.Expr:
-        """f-string — lower to repeated str concatenation.
+        """f-string — lower to one concatenation of its str parts.
 
         Each piece is either a Constant (part of the format string) or a
         FormattedValue which we lower through the native format protocol.
@@ -802,19 +802,18 @@ class _Lifter:
                 pieces.append(self.lift_expr(piece))
         if not pieces:
             return pa.StrLit(span=span, ty=_DYN, value="")
+        if len(pieces) == 1:
+            return pieces[0]
         # BUILD_STRING concatenates the str parts by value into an exact str
         # without consulting a str subclass's ``__add__``.
-        result = pieces[0]
-        for p in pieces[1:]:
-            result = pa.Call(
-                span=span,
-                ty=_DYN,
-                func=pa.Name(span=span, ty=_DYN, ident="__pcc_fstring_concat"),
-                args=(result, p),
-                kwargs=(),
-                builtin_callee=True,
-            )
-        return result
+        return pa.Call(
+            span=span,
+            ty=_DYN,
+            func=pa.Name(span=span, ty=_DYN, ident="__pcc_fstring_concat"),
+            args=tuple(pieces),
+            kwargs=(),
+            builtin_callee=True,
+        )
 
     def _expr_FormattedValue(self, node: _py_ast.FormattedValue) -> pa.Expr:
         """Bare FormattedValue (rare outside JoinedStr) → format protocol."""

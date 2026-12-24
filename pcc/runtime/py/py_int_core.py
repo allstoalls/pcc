@@ -14,6 +14,8 @@ from pcc.runtime.py.py_abi_constants import PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJ
 pcc_gc_pointer_register = extern(
     "pcc_gc_pointer_register", (c_ptr,), c_int64
 )
+pcc_allocator_alloc_object = extern("pcc_allocator_alloc_object", (c_int64,), c_ptr)
+pcc_allocator_object_publish_fresh = extern("pcc_allocator_object_publish_fresh", (c_ptr,), c_int64)
 pcc_gc_config_ensure = extern("pcc_gc_config_ensure", (), c_int64)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 from pcc.unsafe import (
@@ -23,10 +25,11 @@ from pcc.unsafe import (
     is_tagged_int,
     load_f64,
     load_i32,
-    malloc,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
+    stack_alloc,
     store_i32,
     store_i64,
     tag_int,
@@ -283,7 +286,10 @@ def _bigint_low_bits_nonzero(b, count: int) -> int:
 def py_bigint_alloc(ndigits: int):
     if ndigits < 0:
         ndigits = 0
-    b = malloc(PYINTOBJECT_DIGITS_OFFSET + ndigits * 4)
+    # An object cell, private until _publish_heap_bigint: free() takes it
+    # back, and publishing it needs no graph lock. A size past the cells is
+    # a raw mapping.
+    b = pcc_allocator_alloc_object(PYINTOBJECT_DIGITS_OFFSET + ndigits * 4)
     if ptr_is_null(b):
         return b
     store_i64(b, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
@@ -298,11 +304,8 @@ def py_bigint_alloc(ndigits: int):
     return b
 
 
-@c_abi_export("py_bigint_from_i64")
-def py_bigint_from_i64(v: int):
-    b = py_bigint_alloc(2)
-    if ptr_is_null(b):
-        return b
+def _bigint_write_i64(b, v: int):
+    """Store ``v`` in ``b``, which has room for two limbs, and return ``b``."""
     if v == 0:
         store_i32(b, PYINTOBJECT_SIGN_OFFSET, 0)
         store_i32(b, PYINTOBJECT_NDIGITS_OFFSET, 0)
@@ -334,6 +337,14 @@ def py_bigint_from_i64(v: int):
     return b
 
 
+@c_abi_export("py_bigint_from_i64")
+def py_bigint_from_i64(v: int):
+    b = py_bigint_alloc(2)
+    if ptr_is_null(b):
+        return b
+    return _bigint_write_i64(b, v)
+
+
 @c_abi_export("py_bigint_to_pyobject")
 def py_bigint_to_pyobject(b):
     if ptr_is_null(b):
@@ -350,12 +361,15 @@ def _publish_heap_bigint(b):
     # constructor has selected the collector.
     if load_i32(global_addr("pcc_gc_config_initialized"), 0) == 0:
         pcc_gc_config_ensure()
-    store_i32(
-        b,
-        PYOBJECTHEADER_FLAGS_OFFSET,
-        load_i32(b, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_GC_MALLOC_ALLOC,
-    )
-    if pcc_gc_pointer_register(b) < 0:
+    published: int = pcc_allocator_object_publish_fresh(b)
+    if published == 0:
+        store_i32(
+            b,
+            PYOBJECTHEADER_FLAGS_OFFSET,
+            load_i32(b, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_GC_MALLOC_ALLOC,
+        )
+        published = pcc_gc_pointer_register(b)
+    if published < 0:
         free(b)
         return null()
     return b
@@ -380,6 +394,32 @@ def py_bigint_from_any(o):
             return null()
         return py_bigint_from_any(value)
     return _bigint_copy(o)
+
+
+@c_abi_export("py_bigint_view")
+def py_bigint_view(o, scratch):
+    """``o`` read as a heap int, borrowed from ``o`` or from ``scratch``.
+
+    A heap int is its own view. A tagged int and a bool are written to the
+    PYINTOBJECT_DIGITS_OFFSET + 8 bytes at ``scratch``, of which only the
+    sign and the limbs are set. The arithmetic kernels read just those, so
+    an operand needs no copy. NULL when ``o`` holds no int.
+    """
+    if is_tagged_int(o):
+        return _bigint_write_i64(scratch, untag_int(o))
+    if ptr_is_null(o):
+        return null()
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_INT:
+        return o
+    if tag == PY_TYPE_BOOL:
+        if ptr_eq(o, global_load_ptr("py_True")) != 0:
+            return _bigint_write_i64(scratch, 1)
+        return _bigint_write_i64(scratch, 0)
+    value = _int_subclass_value(o)
+    if ptr_is_null(value) != 0:
+        return null()
+    return py_bigint_view(value, scratch)
 
 
 @c_abi_export("py_int_new_heap")
@@ -482,14 +522,12 @@ def py_int_cmp(a, b) -> int:
         if av > bv:
             return 1
         return 0
-    ba = py_bigint_from_any(a)
-    bb = py_bigint_from_any(b)
-    r: int = 0
-    if not ptr_is_null(ba) and not ptr_is_null(bb):
-        r = py_bigint_cmp(ba, bb)
-    free(ba)
-    free(bb)
-    return r
+    scratch = stack_alloc(64)
+    ba = py_bigint_view(a, scratch)
+    bb = py_bigint_view(b, ptr_add(scratch, 32))
+    if ptr_is_null(ba) or ptr_is_null(bb):
+        return 0
+    return py_bigint_cmp(ba, bb)
 
 
 def _f64_cmp(a: float, f: float) -> int:

@@ -85,7 +85,7 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.private_names import mangle_class_body
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
-from pcc.frontends.python.type_parameter_names import ALIAS, is_type_parameter
+from pcc.frontends.python.type_parameter_names import ALIAS, INTERPOLATION, TEMPLATE, is_type_parameter
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 
@@ -143,7 +143,8 @@ def _parse_float_literal_lift(text: str) -> float:
 
 
 def lower_annotation_scopes(mod: pp._Module) -> None:
-    """Rewrite type parameters and ``type`` statements (type_parameters.py).
+    """Rewrite type parameters and ``type`` statements (type_parameters.py)
+    and import what makes a template string's object.
 
     Both lifts of a parsed module, this one and the shallow one of
     closed-world export discovery, start with it."""
@@ -151,6 +152,15 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
         from pcc.frontends.python.type_parameters import lower_type_parameters
 
         lower_type_parameters(mod, _collect_marker_bindings, LiftError)
+    if mod.template_strings:
+        mod.template_strings = False
+        start = 0
+        while start < len(mod.body) and (
+                isinstance(mod.body[start], pp._Expr) and isinstance(mod.body[start].expr, pp._Str)
+                or isinstance(mod.body[start], pp._ImportFrom) and mod.body[start].module == "__future__"):
+            start += 1
+        mod.body.insert(start, pp._ImportFrom(
+            module="_templatelib", names=[("_template", TEMPLATE), ("Interpolation", INTERPOLATION)], level=0, line=1))
 
 
 def _is_raw(body) -> bool:
@@ -961,9 +971,7 @@ class _Lifter:
         if t is pp._FStringFormat:
             return self._e_FStringFormat(e)
         if t is pp._TString:
-            raise LiftError(
-                "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED: template strings are not implemented"
-            )
+            return self._e_TString(e)
         if t is pp._Bool:
             return self._e_Bool(e)
         if t is pp._None:
@@ -1137,22 +1145,51 @@ class _Lifter:
             )
         if not pieces:
             return pa.StrLit(span, pa.StrType("str"), "")
+        if len(pieces) == 1:
+            return pieces[0]
         # CPython joins the parts with BUILD_STRING: the formatted parts are
         # str (``format`` raises otherwise) and are concatenated by value,
         # never through a str subclass's ``__add__``, into an exact str.
-        out = pieces[0]
-        i = 1
-        while i < len(pieces):
-            out = pa.Call(
-                span,
-                pa.StrType("str"),
-                pa.Name(span, _DYN, "__pcc_fstring_concat"),
-                (out, pieces[i]),
-                (),
-                builtin_callee=True,
-            )
-            i += 1
-        return out
+        return pa.Call(
+            span,
+            pa.StrType("str"),
+            pa.Name(span, _DYN, "__pcc_fstring_concat"),
+            tuple(pieces),
+            (),
+            builtin_callee=True,
+        )
+
+    def _e_TString(self, e: pp._TString) -> pa.Expr:
+        """``_template(strings, interpolations)``, whose strings are one more
+        than the fields: empty ones stand between and around fields."""
+        span = self._espan(e)
+        strings: list[pa.Expr] = []
+        fields: list[pa.Expr] = []
+        text = ""
+        for part in e.parts:
+            if type(part) is pp._FStringText:
+                text += part.text if part.is_raw else _decode_escapes(part.text)
+                continue
+            strings.append(pa.StrLit(span, pa.StrType("str"), text))
+            text = ""
+            value = self.lift_expr(part.expr)
+            conversion: pa.Expr = pa.NoneLit(span, pa.NoneType("None"))
+            if part.conversion is not None:
+                conversion = pa.StrLit(span, pa.StrType("str"), part.conversion)
+            spec: pa.Expr = pa.StrLit(span, pa.StrType("str"), "")
+            if type(part.spec) is pp._FString:
+                spec = self._e_FString(part.spec)
+            elif part.spec is not None:
+                spec = pa.StrLit(span, pa.StrType("str"), part.spec)
+            fields.append(pa.Call(
+                span, _DYN, pa.Name(span, _DYN, INTERPOLATION),
+                (value, pa.StrLit(span, pa.StrType("str"), part.source), conversion, spec), (),
+            ))
+        strings.append(pa.StrLit(span, pa.StrType("str"), text))
+        return pa.Call(
+            span, _DYN, pa.Name(span, _DYN, TEMPLATE),
+            (pa.TupleExpr(span, _DYN, tuple(strings)), pa.TupleExpr(span, _DYN, tuple(fields))), (),
+        )
 
     def _e_FStringFormat(self, e: pp._FStringFormat) -> pa.Expr:
         span = self._span(e.line)

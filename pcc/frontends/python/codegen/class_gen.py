@@ -87,10 +87,8 @@ from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     DESCENDANT_METHODS,
     DESCENDANT_MOVED_FIELDS,
-    HAS_DESCENDANT,
     build_export_method_overrides,
     build_export_moved_fields,
-    build_export_subclassed_classes,
     class_attribute_names,
     value_binding_names,
 )
@@ -2395,7 +2393,6 @@ class ClassLowering:
         self._dataclass_mutable_defaults = {}
         self._dataclass_generated_init = {}
         self._external_method_overrides = None
-        self._external_subclassed = None
         self._external_moved_fields = None
         # (class identity, field) -> whether every subclass keeps the slot.
         self._field_slot_stability: dict[tuple[str, str], bool] = {}
@@ -3442,10 +3439,16 @@ class ClassLowering:
                     # own class statement has run; so is this one's.
                     runtime_bases = tuple(False for _ in cd.bases)
                     break
+        # ``type(name, (A, B), {})`` may lay this class out after another one
+        # (pipeline_exports.joins_classes_at_run_time).
+        own_facts = self.parent._own_class_descendant_facts.get(cd.name)
+        joined = own_facts is not None and bool(own_facts.get("joined_at_run_time", False))
+        if joined and not runtime_bases:
+            runtime_bases = tuple(False for _ in cd.bases)
         # Seed field_names with the parents' declared fields.
         # Use an order-preserving set-like approach via dict.fromkeys.
         fields_ordered = {}
-        for base_expr in (() if runtime_bases else cd.bases):
+        for base_expr in (() if runtime_bases or joined else cd.bases):
             if not _is_ast_node(base_expr, Name) or base_expr.ident == "object":
                 continue
             parent_info = self.classes.get(base_expr.ident)
@@ -3467,7 +3470,7 @@ class ClassLowering:
         info = ClassInfo(name=cd.name, global_var=gv, bases_ast=cd.bases)
         info.class_cell_var = cell_gv
         info.runtime_bases = runtime_bases
-        info.dynamic_layout = bool(runtime_bases)
+        info.dynamic_layout = joined or bool(runtime_bases)
         info.runtime_decorators = tuple(runtime_decorators)
         for statement in cd.body:
             if _is_ast_node(statement, Assign):
@@ -3494,7 +3497,7 @@ class ClassLowering:
                 from pcc.frontends.python.pipeline_exports import class_reassignment_fields
 
                 self._reassignment_fields = class_reassignment_fields(self.parent.ast_module.body)
-        if not runtime_bases:
+        if not runtime_bases and not joined:
             for shared_name in self._reassignment_fields.get(cd.name, ()):
                 fields_ordered[shared_name] = True
         info.field_names = list(fields_ordered.keys())
@@ -7659,8 +7662,8 @@ class ClassLowering:
 
         This private native representation is not dataclasses.Field metadata.
         dataclasses.fields() reads the names and options that the class
-        publishes as __pcc_dataclass_fields__. __dataclass_fields__ itself is
-        not implemented and raises AttributeError.
+        publishes as __pcc_dataclass_fields__, and so does a read of
+        __dataclass_fields__ (py_dataclass.py).
         """
         parent = self.parent
         previous = parent._current_try_err_block()
@@ -8758,53 +8761,6 @@ class ClassLowering:
             if self._derives_from(other, info.name):
                 return True
         return False
-
-    def has_subclass(self, class_name: str) -> bool:
-        """True if any class in the closed world derives from ``class_name``.
-
-        ``self.__class__`` is the receiver's *runtime* class, and a method
-        body is shared with every subclass that inherits it, so folding
-        ``self.__class__(...)`` to the lexically-resolved class builds the
-        wrong type whenever a subclass can reach the body.
-        """
-        info = self.classes.get(class_name)
-        if info is None:
-            return False
-        for other in self.classes.values():
-            if other is info:
-                continue
-            if self._derives_from(other, class_name):
-                return True
-        return False
-
-    def receiver_can_be_subclass(self, class_name: str) -> bool:
-        """True unless an instance hinted as ``class_name`` is exactly of it:
-        this module declares no subclass, and in a program of several modules
-        no other module does."""
-        if self.has_subclass(class_name):
-            return True
-        return self.parent._native_module_exports is not None and self.subclass_possible(class_name)
-
-    def subclass_possible(self, class_name: str) -> bool:
-        """False only if the closed world proves ``class_name`` has no subclass.
-
-        Then a classmethod's ``cls`` can only be the lexical class itself.
-        """
-        info = self.classes.get(class_name)
-        native_exports = self.parent._native_module_exports
-        if info is None or native_exports is None:
-            return True
-        if self._external_subclassed is None:
-            self._external_subclassed = build_export_subclassed_classes(native_exports)
-        known, subclassed = self._external_subclassed
-        owner = info.owning_module or self.parent.ast_module.name
-        key = owner + "." + (info.export_class_name or info.name)
-        if key not in known or key in subclassed:
-            return True
-        facts = self.own_class_facts(info)
-        if facts is not None and facts.get(HAS_DESCENDANT, False):
-            return True
-        return self.has_subclass(class_name)
 
     def method_overridden_by_subclass(
         self, info: ClassInfo, method_name: str

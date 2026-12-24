@@ -64,7 +64,6 @@ def test_raw_free_function_source_descriptors_are_exact_in_both_wire_forms(tmp_p
     from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.pipeline_closed_world import _closed_world_module_dependencies
     from pcc.frontends.python.pipeline_exports import _write_native_exports_wire, _read_native_exports_wire_for_module
-    from pcc.frontends.python.type_infer import build_unique_external_class_preload_index
 
     user, owner = _write(tmp_path)
     paths, names = [str(user), str(owner)], ["user", "owner"]
@@ -92,7 +91,6 @@ def test_raw_free_function_source_descriptors_are_exact_in_both_wire_forms(tmp_p
         if indexed:
             kwargs = {
                 "module_dependencies": dict(_closed_world_module_dependencies(parsed, names, paths, names)),
-                "unique_class_preload_index": build_unique_external_class_preload_index(exports),
             }
         _write_native_exports_wire(path, exports, derived, **kwargs)
         selected, _, _, is_indexed = _read_native_exports_wire_for_module(path, "user")

@@ -150,7 +150,11 @@ def test_runtime_saved_exception_stays_owned_across_callback(tmp_path, monkeypat
     cleared = body.index("@py_tls_exc_set", retained)
     call = body.index(callback, cleared)
     restored = body.index("@py_tls_exc_set", call)
-    assert body.index("@py_decref", call) > restored
+    # Other references may end before that; the saved exception's own may not.
+    slot = re.search(r"store ptr " + re.escape(saved[1]) + r", ptr (%[\w.]+)", body)[1]
+    loads = "|".join(re.escape(name) for name in re.findall(r"(%[\w.]+) = load ptr, ptr " + re.escape(slot) + r"\n", body))
+    releases = [match.start() for match in re.finditer(r"@py_decref\(ptr (?:" + loads + r")\)", body)]
+    assert releases and min(releases) > restored
     assert "@pcc_gc_pin" not in body
 
 

@@ -28,9 +28,9 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     define_global_ptr_null,
-    define_thread_local_i32,
-    define_thread_local_ptr_null,
+    define_thread_local_i64_block,
     global_addr,
+    int_to_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -40,7 +40,7 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
-    store_i32,
+    ptr_to_int,
     store_i64,
     store_ptr,
 )
@@ -54,16 +54,18 @@ define_global_i32("pcc_py_recursion_limit", 1000)
 # What a function entry compares its depth with: the limit, or 0 while a
 # signal waits for its Python handler (freestanding_signal_flags).
 define_global_i32("pcc_py_recursion_entry_limit", 1000)
-define_thread_local_i32("pcc_py_recursion_depth", 0)
-define_thread_local_ptr_null("pcc_py_frame_top")
+# This thread's innermost frame record and its count of active entries.
+define_thread_local_i64_block("pcc_py_frame_state", 2)
+_STATE_TOP = 0
+_STATE_DEPTH = 8
 
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 
 # Frame record words and descriptor fields. The codegen emits descriptors as
 # constant {module, name, qualname, filename, firstlineno, flags} structs.
-PCC_FRAME_RECORD_LINE = 0
-PCC_FRAME_RECORD_BACK = 8
-PCC_FRAME_RECORD_DESC = 16
+_FRAME_RECORD_LINE = 0
+_FRAME_RECORD_BACK = 8
+_FRAME_RECORD_DESC = 16
 PCC_FRAME_DESC_MODULE = 0
 PCC_FRAME_DESC_NAME = 8
 PCC_FRAME_DESC_QUALNAME = 16
@@ -74,16 +76,11 @@ PCC_FRAME_DESC_FLAGS = 40
 PCC_FRAME_FLAG_MODULE = 1
 
 
-def _frame_link(record, descriptor) -> None:
-    top_address = global_addr("pcc_py_frame_top")
-    store_i64(record, PCC_FRAME_RECORD_LINE, 0)
-    store_ptr(record, PCC_FRAME_RECORD_BACK, load_ptr(top_address, 0))
-    store_ptr(record, PCC_FRAME_RECORD_DESC, descriptor)
-    store_ptr(top_address, 0, record)
-
-
-def _frame_unlink(record) -> None:
-    store_ptr(global_addr("pcc_py_frame_top"), 0, load_ptr(record, PCC_FRAME_RECORD_BACK))
+def _frame_link(state, record, descriptor) -> None:
+    store_i64(record, _FRAME_RECORD_LINE, 0)
+    store_ptr(record, _FRAME_RECORD_BACK, load_ptr(state, _STATE_TOP))
+    store_ptr(record, _FRAME_RECORD_DESC, descriptor)
+    store_ptr(state, _STATE_TOP, record)
 
 
 # Registered per-module tables {module __name__, count, descriptors[count]},
@@ -138,17 +135,17 @@ def py_frame_code_find(module_name, qualname):
 @c_abi_export("py_frame_top")
 def py_frame_top():
     """The innermost active frame record of this thread, or NULL."""
-    return load_ptr(global_addr("pcc_py_frame_top"), 0)
+    return load_ptr(global_addr("pcc_py_frame_state"), _STATE_TOP)
 
 
 @c_abi_export("py_frame_push")
 def py_frame_push(record, descriptor) -> None:
-    _frame_link(record, descriptor)
+    _frame_link(global_addr("pcc_py_frame_state"), record, descriptor)
 
 
 @c_abi_export("py_frame_pop")
 def py_frame_pop(record) -> None:
-    _frame_unlink(record)
+    store_ptr(global_addr("pcc_py_frame_state"), _STATE_TOP, load_ptr(record, _FRAME_RECORD_BACK))
 
 
 @c_abi_export("py_sys_getrecursionlimit")
@@ -166,7 +163,7 @@ def py_sys_getrefcount(value) -> int:
 
 @c_abi_export("py_recursion_depth")
 def py_recursion_depth() -> int:
-    return load_i32(global_addr("pcc_py_recursion_depth"), 0)
+    return load_i64(global_addr("pcc_py_frame_state"), _STATE_DEPTH)
 
 
 @c_abi_export("py_recursion_entry_limit_publish")
@@ -193,31 +190,36 @@ def _entry_refused(depth: int) -> int:
 
 @c_abi_export("py_recursion_enter")
 def py_recursion_enter(record, descriptor) -> int:
-    """Enter one Python activation; a NULL record only counts depth."""
-    depth_address = global_addr("pcc_py_recursion_depth")
-    depth: int = load_i32(depth_address, 0)
+    """Enter one Python activation; a NULL record only counts depth.
+
+    0 with an exception when the entry is refused. Otherwise the address of
+    this thread's frame state, which py_recursion_leave takes back: an
+    activation enters and leaves on one thread, so only its entry has to
+    find the thread-local words."""
+    state = global_addr("pcc_py_frame_state")
+    depth: int = load_i64(state, _STATE_DEPTH)
     limit: int = atomic_load_i32(global_addr("pcc_py_recursion_entry_limit"), 0, "acquire")
     if depth >= limit:
         if _entry_refused(depth) != 0:
             return 0
-    store_i32(depth_address, 0, depth + 1)
+    store_i64(state, _STATE_DEPTH, depth + 1)
     if not ptr_is_null(record):
-        _frame_link(record, descriptor)
-    return 1
+        _frame_link(state, record, descriptor)
+    return ptr_to_int(state)
 
 
 @c_abi_export("py_recursion_leave")
 def py_recursion_leave(record, entered: int) -> None:
-    if entered != 1:
+    if entered == 0:
         return
+    state = int_to_ptr(entered)
     if not ptr_is_null(record):
-        _frame_unlink(record)
-    depth_address = global_addr("pcc_py_recursion_depth")
-    depth: int = load_i32(depth_address, 0)
+        store_ptr(state, _STATE_TOP, load_ptr(record, _FRAME_RECORD_BACK))
+    depth: int = load_i64(state, _STATE_DEPTH)
     if depth <= 0:
         py_raise_owned(py_exc_new(7, cstr("pcc recursion: leave without an active entry")))
         return
-    store_i32(depth_address, 0, depth - 1)
+    store_i64(state, _STATE_DEPTH, depth - 1)
 
 
 @c_abi_export("py_sys_setrecursionlimit")
@@ -229,7 +231,7 @@ def py_sys_setrecursionlimit(limit: int) -> int:
     if limit <= 0:
         py_raise_owned(py_exc_new(2, cstr("recursion limit must be greater or equal than 1")))
         return 0
-    depth: int = load_i32(global_addr("pcc_py_recursion_depth"), 0)
+    depth: int = load_i64(global_addr("pcc_py_frame_state"), _STATE_DEPTH)
     if limit <= depth:
         py_raise_owned(py_exc_new(56, cstr("cannot set the recursion limit below the current recursion depth")))
         return 0

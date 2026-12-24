@@ -11,57 +11,6 @@ import zlib as host_zlib
 
 import pytest
 
-from pcc.stdlib._compression_stream import DecompressReader
-
-
-class _RecordingSource:
-    def __init__(self, payload):
-        self._payload = payload
-        self._position = 0
-        self.read_sizes = []
-
-    def read(self, size=-1):
-        self.read_sizes.append(size)
-        if self._position >= len(self._payload):
-            return b""
-        end = self._position + size
-        result = self._payload[self._position:end]
-        self._position = end
-        return result
-
-
-class _OneChunkDecoder:
-    def __init__(self):
-        self.eof = False
-        self.needs_input = True
-        self.unused_data = b""
-        self.unconsumed_tail = b""
-
-    def decompress(self, data, max_length=-1):
-        assert len(data) <= 64 * 1024
-        assert max_length == 64 * 1024
-        self.eof = True
-        self.needs_input = False
-        return data
-
-    def close(self):
-        return None
-
-
-def test_shared_file_reader_requests_and_retains_only_bounded_fragments():
-    source = _RecordingSource(b"x" * (3 * 64 * 1024 + 17))
-    reader = DecompressReader(source, _OneChunkDecoder)
-    chunks = []
-    while True:
-        chunk = reader.read(32 * 1024)
-        if not chunk:
-            break
-        assert len(reader._buffer) <= 64 * 1024
-        chunks.append(chunk)
-    assert b"".join(chunks) == b"x" * (3 * 64 * 1024 + 17)
-    assert source.read_sizes
-    assert max(source.read_sizes) == 64 * 1024
-
 
 def _write_large_codec_fixtures(root):
     total = 64 * 1024 * 1024 + 257

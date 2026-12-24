@@ -13,6 +13,7 @@ CPython's ``re`` is the oracle.
 from __future__ import annotations
 
 import subprocess
+import sys
 
 
 _SOURCE = r'''
@@ -60,7 +61,7 @@ def test_lookahead_matches_cpython_without_libpython(tmp_path):
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout
     assert run.stdout.splitlines() == [

@@ -1200,6 +1200,37 @@ Not proved about the source here: the pass that visits the references, the
 writing of the pieces and the handover. A node is a block of its own in the
 model, while in the runtime many nodes share a block.
 
+#### Shorter ways to count, track and free
+
+Some hot paths of the runtime leave out a count, a lookup or a call. Each needs
+a proof that nothing depended on it:
+
+| Theorem | What it says |
+| --- | --- |
+| [`take_moves_the_reference`](../../pcc/proof/transfers.py) | The source of `_set_take_entry_locked` ends with the key, writes the count of no object, and leaves a `Sound` heap in which the caller owns the reference that the table had |
+| [`give_moves_the_reference`](../../pcc/proof/transfers.py) | The source of `_sorted_key_moved` puts the key behind the last item, empties the root slot, writes the count of no object, and leaves a `Sound` heap |
+| [`take_good`, `give_good`](../../pcc/proof/heap_safety.py) | Both steps keep the heap `Sound` between any steps of other threads and of the collector, so `reachable_is_live` covers them |
+| [`sole_reference`](../../pcc/proof/transfers.py) | A count of one that a variable itself gives means that no object, no other owner and no collection has the object. A `str` with such a count grows in place |
+| [`setdefault_finds`, `setdefault_inserts`, `setdefault_keeps`](../../pcc/proof/transfers.py) | The counts that `dict.setdefault` makes in one table transaction are allowed steps |
+| [`borrowed_is_live`](../../pcc/proof/transfers.py) | A callback may use an argument without a count while a root slot of its caller keeps it |
+| [`dealloc_ends_as_before`](../../pcc/proof/dead_instance.py) | When `pcc_gc_free_dead_instance` answers yes, it leaves the state that noting, untracking and freeing leave. Otherwise those three steps run |
+| [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
+
+`dealloc_ends_as_before` holds for any answers and any steps. It found that the
+one step read its questions before it untracked the object, which can wait, and
+used the answers after it. It asks again now, as the three steps do.
+
+The tests of [the moves](../../tests/proof/test_transfers.py), of
+[the free](../../tests/proof/test_dead_instance.py) and of
+[the admission](../../tests/proof/test_admission.py) repeat the translations and
+refuse 28 wrong edits.
+
+Assumed here: a set's table lock excludes other threads from its table, a sort's
+key list is its own, and a key's slot is one place of one owner. `setdefault` is
+proved about the model alone, and so are the sole reference and the borrowed
+argument. The admission follows calls by name through the runtime, where a
+function whose address is taken counts as called.
+
 Not proved yet about the source: that the state after the selection, the holds,
 the finalizers and the weak references meets the premises of the disposal, and
 steps 4 and 6 above. The world resumes after the freeing loop, but the theorem

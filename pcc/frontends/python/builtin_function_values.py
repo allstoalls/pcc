@@ -151,11 +151,15 @@ _HELPERS = {
 }
 
 
-def _exactly_one(name):
-    return (("exactly_one",),
-            "def " + BUILTIN_VALUE_PREFIX + name + "(*args, **kwargs):\n"
-            "    __pcc_builtin_exactly_one(\"" + name + "\", args, kwargs)\n"
-            "    return " + name + "(args[0])\n")
+def _fixed(name, parameters, statement="return "):
+    """A builtin of a fixed argument count.
+
+    Its positional-only formals are CPython's, so a call of the value needs
+    no argument tuple or keyword dict; the runtime words the TypeError of a
+    call that does not bind (py_func.py, _builtin_signature_error).
+    """
+    return ((), "def " + BUILTIN_VALUE_PREFIX + name + "(" + parameters + ", /):\n"
+                "    " + statement + name + "(" + parameters + ")\n")
 
 
 def _positional(name, low, high, bodies):
@@ -202,27 +206,27 @@ _SOURCES = {
                "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
                "    " + _no_frame("locals") + "\n"),
     "vars": _positional("vars", 0, 1, {0: _no_frame("vars"), 1: "return vars(args[0])"}),
-    "abs": _exactly_one("abs"),
-    "all": _exactly_one("all"),
-    "any": _exactly_one("any"),
-    "ascii": _exactly_one("ascii"),
-    "bin": _exactly_one("bin"),
-    "callable": _exactly_one("callable"),
-    "chr": _exactly_one("chr"),
-    "hash": _exactly_one("hash"),
-    "hex": _exactly_one("hex"),
-    "id": _exactly_one("id"),
-    "len": _exactly_one("len"),
-    "oct": _exactly_one("oct"),
-    "ord": _exactly_one("ord"),
-    "repr": _exactly_one("repr"),
-    "delattr": _positional("delattr", 2, 2, {2: "delattr(args[0], args[1])"}),
-    "divmod": _positional("divmod", 2, 2, {2: "return divmod(args[0], args[1])"}),
+    "abs": _fixed("abs", "number"),
+    "all": _fixed("all", "iterable"),
+    "any": _fixed("any", "iterable"),
+    "ascii": _fixed("ascii", "obj"),
+    "bin": _fixed("bin", "integer"),
+    "callable": _fixed("callable", "obj"),
+    "chr": _fixed("chr", "i"),
+    "hash": _fixed("hash", "obj"),
+    "hex": _fixed("hex", "integer"),
+    "id": _fixed("id", "obj"),
+    "len": _fixed("len", "obj"),
+    "oct": _fixed("oct", "integer"),
+    "ord": _fixed("ord", "character"),
+    "repr": _fixed("repr", "obj"),
+    "delattr": _fixed("delattr", "obj, name", ""),
+    "divmod": _fixed("divmod", "x, y"),
     "format": _positional("format", 1, 2, {1: "return format(args[0])",
                                             2: "return format(args[0], args[1])"}),
     "getattr": _positional("getattr", 2, 3, {2: "return getattr(args[0], args[1])",
                                               3: "return getattr(args[0], args[1], args[2])"}),
-    "hasattr": _positional("hasattr", 2, 2, {2: "return hasattr(args[0], args[1])"}),
+    "hasattr": _fixed("hasattr", "obj, name"),
     # The text streams do all the work, as in CPython when they are not a
     # terminal; on a terminal CPython may edit the line with readline.
     "input": (("positional",),
@@ -246,11 +250,11 @@ _SOURCES = {
               "    if line[-1] == \"\\n\":\n"
               "        return line[:-1]\n"
               "    return line\n"),
-    "isinstance": _positional("isinstance", 2, 2, {2: "return isinstance(args[0], args[1])"}),
-    "issubclass": _positional("issubclass", 2, 2, {2: "return issubclass(args[0], args[1])"}),
+    "isinstance": _fixed("isinstance", "obj, class_or_tuple"),
+    "issubclass": _fixed("issubclass", "cls, class_or_tuple"),
     "iter": _positional("iter", 1, 2, {1: "return iter(args[0])", 2: "return iter(args[0], args[1])"}),
     "next": _positional("next", 1, 2, {1: "return next(args[0])", 2: "return next(args[0], args[1])"}),
-    "setattr": _positional("setattr", 3, 3, {3: "setattr(args[0], args[1], args[2])"}),
+    "setattr": _fixed("setattr", "obj, name, value", ""),
     "max": (("min_max",),
             "def " + BUILTIN_VALUE_PREFIX + "max(*args, **kwargs):\n"
             "    return __pcc_builtin_min_max(\"max\", args, kwargs, True)\n"),

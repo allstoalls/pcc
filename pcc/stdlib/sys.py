@@ -4,9 +4,10 @@ codegen/attr_load_lowering.py answers the common names (``argv``, ``path``,
 ``platform``, ...) itself; a program that uses another one, or the module as
 a value, has this module (pipeline_import_scan.sys_import_needs_module).
 
-Names of the bytecode interpreter's machinery are missing, so that a program
-cannot rely on them: import hooks (``meta_path``, ``path_hooks``), remote
-execution and the memory allocator's statistics.
+_sys_tools has the names that few programs use. Those of the bytecode
+interpreter's machinery are missing, so that a program cannot rely on them:
+import hooks (``meta_path``, ``path_hooks``), the frames and exceptions of
+other threads, and the memory allocator's statistics.
 """
 
 from __future__ import annotations
@@ -453,3 +454,15 @@ def setrecursionlimit(limit, /) -> None:
     _recursion_set_c(value)
     if _error_pending():
         raise
+
+
+def __getattr__(name):
+    """A name of _sys_tools, which only a program that writes the name links
+    (pipeline_dependency_closure.py)."""
+    try:
+        import _sys_tools
+        if name in _sys_tools._SYS_NAMES:
+            return getattr(_sys_tools, name)
+    except ImportError:
+        pass
+    raise AttributeError("module 'sys' has no attribute " + repr(name))

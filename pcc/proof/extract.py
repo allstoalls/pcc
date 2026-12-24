@@ -3,8 +3,9 @@
 ``python -m pcc.proof.extract`` reads the collector's source and prints
 ``pcc/proof/collector_source.py``, and with the argument ``disposal`` it prints
 ``pcc/proof/collector_disposal_source.py``, with ``groups``
-``pcc/proof/collector_groups_source.py``. A test repeats this, so the source
-cannot change without its proofs being checked against the new text.
+``pcc/proof/collector_groups_source.py`` and with ``transfers``
+``pcc/proof/transfer_source.py``. A test repeats this, so the source cannot
+change without its proofs being checked against the new text.
 
 This translator is trusted, so it is small and refuses what it does not know.
 Each function becomes one expression over ``pcc.proof.memory``:
@@ -105,10 +106,18 @@ PENDING = {"py_user_del_pending": 0, "pcc_capi_cext_finalize_pending": 1}
 #: How the full collection joins the garbage that references connect.
 GROUPS = ("freestanding_gc_backend0_incremental.py", ("_group_root", "_group_join"))
 
+#: How a program's own operations move a reference without counting it.
+TRANSFERS = (
+    ("py_set.py", ("_set_call_bump_version", "_set_take_entry_locked")),
+    ("py_obj_ops_compare.py", ("_sorted_key_moved",)),
+)
+#: Where the runtime's sources take the offsets of object fields from.
+OFFSETS = "py_abi_constants"
+
 PAIR = "And[Int, Int]"
 LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
 CELLS = {"store_i64": ("Count", "Int"), "store_i32": ("State", "Flags"), "store_ptr": ("Link", "Ptr")}
-ANNOTATIONS = {"i64": "Int", "c_ptr": "Ptr", "pair": PAIR}
+ANNOTATIONS = {"i64": "Int", "int": "Int", "c_ptr": "Ptr", "pair": PAIR}
 COMPARE = {ast.Eq: "==", ast.Lt: "<", ast.LtE: "<="}
 RESERVED = re.compile(r"m|w|fuel|slot|_|t\d+")  # names that the translation binds itself
 TAKEN = {"item"}  # a name that the generated module imports
@@ -180,6 +189,22 @@ def live(body):
     return needed
 
 
+def numbers(tree):
+    """The names that a module sets to a whole number."""
+    return {
+        target.id: item.value.value
+        for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign))
+        for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
+        if isinstance(target, ast.Name) and isinstance(item.value, ast.Constant) and type(item.value.value) is int
+    }
+
+
+def offsets(names):
+    with open(os.path.join(RUNTIME, f"{OFFSETS}.py"), encoding="utf-8") as handle:
+        known = numbers(ast.parse(handle.read(), OFFSETS))
+    return [(one.asname or one.name, known[one.name]) for one in names if one.name in known]
+
+
 class Module:
     """The constants of one source file and the functions written so far."""
 
@@ -194,11 +219,11 @@ class Module:
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read(), path)
         self.constants = {
-            target.id: item.value.value
-            for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign))
-            for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
-            if isinstance(target, ast.Name) and isinstance(item.value, ast.Constant) and type(item.value.value) is int
+            name: value for item in tree.body
+            if isinstance(item, ast.ImportFrom) and item.module == f"pcc.runtime.py.{OFFSETS}"
+            for name, value in offsets(item.names)
         }
+        self.constants.update(numbers(tree))
         return {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
 
     def read(self, path, names):
@@ -624,6 +649,9 @@ class Function:
             t = self.temporary()
             return self.place(args[0], args[1], env, lambda p, o: (
                 f"bind({name}(m, {p}, {o}), lambda m: lambda {t}: {then(t)})"))
+        if name in ("atomic_store_i64", "atomic_store_ptr") and ast.literal_eval(args[3]) == "release":
+            # Another thread reads it later. The words are those of a plain store.
+            name, args = name.removeprefix("atomic_"), args[:3]
         if name in CELLS:
             cell, kind = CELLS[name]
             if name == "store_i32" and self.kind(args[2], env) == "Int":
@@ -811,5 +839,33 @@ def translate_groups(root=RUNTIME):
     return GROUPS_HEADER.format(file=name) + "\n\n".join(module.lines)
 
 
+TRANSFER_HEADER = '''"""The runtime's moves of a reference between a container and its user, translated from the source.
+
+Written by ``python -m pcc.proof.extract transfers``. Do not edit: change
+{files} and write it again.
+{symbols}"""
+from __future__ import annotations
+
+from pcc.proof.integer import int_add, int_eq, int_le, int_mul, int_sub
+from pcc.proof.memory import Count, Done, Global, Link, Memory, Null, Out, Ptr, World, bind, is_null, item, load_i64, load_ptr, store
+from pcc.proof.prelude import Tt, Unit
+from pcc.proof.runtime import Int, nonneg
+
+
+'''
+
+
+def translate_transfers(root=RUNTIME):
+    module = Module()
+    for name, functions in TRANSFERS:
+        module.read(os.path.join(root, name), functions)
+    symbols = "".join(f"\n``Global({number})`` is ``{name}``." for name, number in module.globals.items())
+    files = " or\n".join(f"``{name}``" for name, _ in TRANSFERS)
+    return TRANSFER_HEADER.format(files=files, symbols=symbols + "\n") + "\n\n".join(module.lines)
+
+
+TRANSLATIONS = {"": translate, "disposal": translate_disposal, "groups": translate_groups, "transfers": translate_transfers}
+
+
 if __name__ == "__main__":
-    sys.stdout.write({"disposal": translate_disposal, "groups": translate_groups}.get("".join(sys.argv[1:]), translate)())
+    sys.stdout.write(TRANSLATIONS["".join(sys.argv[1:])]())

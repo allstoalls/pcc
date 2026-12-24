@@ -5,12 +5,14 @@ import importlib.util
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import sysconfig
 from types import SimpleNamespace
 
 import pytest
 
+from pcc.frontends.python import host_interpreter
 from pcc.frontends.python import pipeline_dependency_closure as closure
 
 
@@ -90,6 +92,59 @@ def test_probe_cache_reuses_same_interpreter_and_separates_override(monkeypatch,
     monkeypatch.setenv("PCC_HOST_PYTHON", str(first))
     assert _probe("origin") == _expected("origin")
     assert first_marker.read_text().splitlines() == ["probe"]
+
+
+@pytest.fixture
+def one_interpreter(monkeypatch, tmp_path):
+    marker = tmp_path / "started.log"
+    monkeypatch.setenv("PCC_HOST_PYTHON", str(_shim(tmp_path / "counted", marker, delegate=True)))
+    monkeypatch.setattr(closure, "_HOST_FIND_SPEC_ORIGIN_CACHE", {})
+    host_interpreter.close()
+    yield marker
+    host_interpreter.close()
+
+
+def test_one_interpreter_answers_like_a_new_one(one_interpreter):
+    probe = ("import importlib.util, sys\ntry:\n    spec = importlib.util.find_spec(sys.argv[1])\n"
+             "except ModuleNotFoundError:\n    spec = None\nprint(spec and spec.origin or '')")
+    names = ("json", "json.decoder", "os.path", "collections.abc", "_typing.TypeVar",
+             "gettext.gettext", "sys", "no_such_module", "no_such.module")
+    expected = [subprocess.run([sys.executable, "-c", probe, name], capture_output=True, text=True, check=True)
+                .stdout.strip() for name in names]
+    assert [closure._host_find_spec_origin(name) for name in names] == expected
+    assert closure._host_sysconfig_roots(["stdlib", "platstdlib"]) == _expected("roots")
+    assert one_interpreter.read_text().splitlines() == ["probe"]
+
+
+def test_an_imported_package_cannot_change_other_answers(one_interpreter, monkeypatch, tmp_path):
+    packages = tmp_path / "packages"
+    for name, body in (
+        ("noisy", "print('noise')\nimport sys\nsys.path.clear()\n"),
+        ("broken", "raise ImportError('not here')\n"),
+        ("leaving", "import os\nos._exit(0 or 3)\n"),
+    ):
+        (packages / name).mkdir(parents=True)
+        (packages / name / "__init__.py").write_text(body)
+        (packages / name / "part.py").write_text("")
+    monkeypatch.setenv("PYTHONPATH", str(packages))
+    part = str(packages / "noisy" / "part.py")
+    assert closure._host_find_spec_origin("noisy.part") == part
+    assert closure._host_find_spec_origin("broken.part") == ""
+    assert closure._host_find_spec_origin("leaving.part") == ""
+    assert closure._host_find_spec_origin("noisy") == str(packages / "noisy" / "__init__.py")
+    assert closure._host_find_spec_origin("json") == importlib.util.find_spec("json").origin
+    assert one_interpreter.read_text().splitlines() == ["probe"]
+
+
+def test_an_interpreter_that_ended_is_started_again(one_interpreter):
+    origin = importlib.util.find_spec("json").origin
+    assert closure._host_find_spec_origin("json") == origin
+    process = host_interpreter._running[0].process
+    process.kill()
+    process.wait()
+    closure._HOST_FIND_SPEC_ORIGIN_CACHE.clear()
+    assert closure._host_find_spec_origin("json") == origin
+    assert one_interpreter.read_text().splitlines() == ["probe", "probe"]
 
 
 @pytest.mark.parametrize("explicit_override", [False, True])
