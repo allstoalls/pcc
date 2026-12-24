@@ -22,6 +22,7 @@ from .source_object_types import (
     CapturedType, Invocation, MemberTable, OBJECT, PendingType, STRING, WildcardType, capture, erased,
     is_array, is_class, is_reference, substitute,
 )
+from .source_patterns import match_variables, require_distinct
 from .source_sema import Binding, SourceAnalyzer
 from .source_string_model import MAX_STRING_UNITS
 from .source_syntax import Node, SourceClass, SourceField, SourceMethod
@@ -253,10 +254,7 @@ class ObjectAnalyzer(SourceAnalyzer):
             assigned |= initializers.assigned
             statements = [*initializers.steps, Node("block", constructor.body.token, children=children)]
         self.scopes.append({})
-        for child in children:
-            if assigned is None:
-                child.token.error("unreachable statement")
-            assigned = self.statement(child, assigned)
+        assigned = self.statements(children, assigned)
         self.scopes.pop()
         constructor.body.completes = assigned is not None
         if assigned is not None:
@@ -428,6 +426,11 @@ class ObjectAnalyzer(SourceAnalyzer):
         if node.dtype != "boolean":
             node.token.error("Java condition requires boolean, not integer truth conversion")
         return outcomes
+
+    def expression_outcomes(self, node, assigned):
+        if node.kind == "instanceof" and node.pattern is not None:
+            return set(assigned) | {node.pattern.symbol}, set(assigned)
+        return super().expression_outcomes(node, assigned)
 
     def reference_expression(self, node, assigned):
         self.expression(node, assigned)
@@ -731,13 +734,17 @@ class ObjectAnalyzer(SourceAnalyzer):
     def type_instanceof(self, node, assigned):
         operand, = node.children
         self.reference_expression(operand, assigned)
-        target = self.resolve(node.value, raw=True)
+        pattern = node.pattern
+        # `instanceof List` tests an erased type; a pattern variable needs a declarable one.
+        target = self.resolve(node.value, raw=pattern is None)
         if not is_reference(target):
             node.token.error("instanceof requires a reference type")
         self.check_reifiable(target, node.token)
         if not is_reference(operand.dtype) or not self.project.castable(operand.dtype, target):
             node.token.error("incompatible instanceof types " + str(operand.dtype) + " and " + str(target))
         node.value, node.dtype = target, "boolean"
+        if pattern is not None:
+            pattern.symbol = self.new_local(pattern.token, target, pattern.is_final)
 
     def type_cast(self, node, assigned):
         operand, = node.children
@@ -775,8 +782,15 @@ class ObjectAnalyzer(SourceAnalyzer):
     def type_conditional(self, node, assigned):
         condition, yes, no = node.children
         when_true, when_false = self.condition(condition, assigned)
-        self.flow_expression(yes, when_true)
-        self.flow_expression(no, when_false)
+        proved, refuted = match_variables(condition)
+        self.within(proved, self.flow_expression, yes, when_true)
+        self.within(refuted, self.flow_expression, no, when_false)
+        # JLS 6.3.1.4: the operands may not introduce one name twice.
+        for left in (proved, *match_variables(yes)):
+            for right in match_variables(no):
+                require_distinct(node.token, left, right)
+        for left in match_variables(yes):
+            require_distinct(node.token, refuted, left)
         if "void" in (yes.dtype, no.dtype):
             node.token.error("conditional operands cannot have void type")
         if isinstance(yes.dtype, PendingType) or isinstance(no.dtype, PendingType):

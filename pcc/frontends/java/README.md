@@ -77,10 +77,15 @@ that of `java`: no assertion runs. The status holds for the whole program and is
 fixed at compile time. JLS 14.10 also enables an assertion that runs before its
 class has been initialized; pcc applies the chosen status there too.
 
+`instanceof` declares the variable of a type pattern (JLS 14.30.1). The variable
+is in scope where the match has succeeded: in the right operand of `&&`, in the
+taken branch, and after an `if` or a loop that ends only with a match
+(`source_patterns.py`). A match stores an owning handle in the variable's slot.
+
 These valid constructs still have a stable diagnostic instead of code:
 `try`/`synchronized`, generic methods, bounded type parameters, unchecked
 casts, inner, local and anonymous classes, enums, method references, class
-literals, `instanceof` patterns, `switch` expressions and `switch` on strings,
+literals, record declarations and record patterns, `switch` expressions and `switch` on strings,
 `volatile`, array `clone`, `float` and `double` arrays, run-time conversion of a
 floating value to text, and on-demand imports.
 `tests/java/test_source_object_diagnostics.py` keeps one program for each.
@@ -97,6 +102,8 @@ Tests of this domain:
 - `test_source_object_projects.py` does the same for the unchanged production
   sources of Commons Numbers Primes and ZXing Reed-Solomon, called by a small
   driver.
+- `test_source_instanceof_patterns.py` compares type patterns with OpenJDK 26 and
+  covers the scope rules.
 - `test_source_assert_statements.py` compares `assert` with OpenJDK 26 under
   `-ea` and `-da`.
 - `test_source_object_library.py` checks and compiles every library body.

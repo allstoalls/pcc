@@ -28,7 +28,7 @@ GAPS = {
     "method-reference": (program("Runnable r=P::zero;"), "object-expressions", "method references"),
     "class-literal": (program("Object c=P.class;"), "object-expressions", "class literals"),
     "get-class": (program("Object c=o.getClass();"), "implicit-type-metadata", "getClass"),
-    "instanceof-pattern": (program("if(o instanceof String s){}"), "object-expressions", "pattern-variable"),
+    "record-pattern": (program("if(o instanceof Point(int x)){}"), "object-expressions", "record patterns"),
     "switch-expression": (program("int k=switch(zero()){default->1;};"), "switch-expressions", "value-producing"),
     "string-switch": (program('switch("a"){case "a":}'), "runtime-statements", "hashed label"),
     "volatile": (program(members="static volatile int v;"), "special-method-modifiers", "memory model"),

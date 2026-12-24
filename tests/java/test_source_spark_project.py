@@ -19,9 +19,9 @@ SKETCH = "common/sketch/src/main/java/org/apache/spark/util/sketch/"
 
 # The object domain's parser on each production unit of common/sketch.
 FRONTIER = {
-    "BitArray": ("118:28", "object-expressions"),  # instanceof pattern
+    "BitArray": None,
     "BloomFilter": ("47:10", "member-types"),  # enum Version
-    "BloomFilterBase": ("52:28", "object-expressions"),  # item instanceof String str
+    "BloomFilterBase": ("197:10", "member-types"),  # record HiLoHash
     "BloomFilterImpl": ("20:16", "on-demand-imports"),  # import java.io.*
     "BloomFilterImplV2": ("20:16", "on-demand-imports"),
     "CountMinSketch": ("56:10", "member-types"),  # enum Version
@@ -29,7 +29,7 @@ FRONTIER = {
     "IncompatibleMergeException": None,
     "Murmur3_x86_32": None,
     "Platform": ("151:5", "runtime-statements"),  # try
-    "Utils": ("30:22", "object-expressions"),  # instanceof pattern
+    "Utils": None,
 }
 
 

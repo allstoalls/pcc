@@ -86,6 +86,8 @@ class Node:
     arithmetic_plan: object = None  # Nonlowering checked arithmetic, never exception code.
     inference_token: Token | None = None  # Original local 'var', never a native type.
     current_receiver: object = None  # Original grouped this primary; not an argument or RHS.
+    pattern: object = None  # The `pattern` node of an instanceof with a type pattern (JLS 14.30.1).
+    introduced: object = None  # JLS 6.3: pattern variables that this expression or statement introduces.
 
 
 @dataclass
@@ -1415,6 +1417,8 @@ class SourceParser:
             operator = self.take()
             node = Node("binary", operator, operator.text,
                         [node, self.expression(PRECEDENCE[operator.text] + 1)])
+        if self.peek().text == "instanceof":
+            self.peek().error("instanceof requires the managed object domain", code="java.unsupported.object-expressions")
         if minimum <= 1 and self.peek().text == "?":
             operator = self.take()
             yes = self.expression()

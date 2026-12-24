@@ -1,0 +1,62 @@
+[
+ {
+  "status": 0,
+  "output": "long string abc\nstring ab\nint 42\nints 2 7\nshape 25\nother true\nother false\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "309\n-1\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "146\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "next 1\ntrue\nnext 2\ntrue\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "int 3\nint 4\nlong string done\ndone4\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "pp0\npp2\nnext 1\nnext 2\nnext 3\nr3\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "true\nfalse\nfalse\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "108\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "abab5\nnone\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "boxed\nknown\n",
+  "errors": ""
+ },
+ {
+  "status": 0,
+  "output": "f8i8r8s8t\n",
+  "errors": ""
+ },
+ {
+  "status": 1,
+  "output": "",
+  "errors": "Exception in thread \"main\" java.lang.IllegalStateException: no match\n"
+ }
+]

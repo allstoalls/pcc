@@ -405,6 +405,20 @@ class ObjectParser(SourceParser):
             return self.array_initializer(dtype)
         return self.expression()
 
+    def instance_test(self, operator, operand):
+        """JLS 15.20.2: `instanceof Type` or `instanceof [final] Type name`."""
+        final = self.peek().text == "final"
+        if final:
+            self.take()
+        node = Node("instanceof", operator, self.array_suffix(self.declaration_type(self.take())), [operand])
+        if is_name(self.peek()):
+            node.pattern = Node("pattern", self.take(), is_final=final)
+        elif self.peek().text == "(":
+            self.peek().error("record patterns require the record domain", code="java.unsupported.object-expressions")
+        elif final:
+            self.peek().error("a type pattern requires a variable name")
+        return node
+
     def expression(self, minimum=0, *, statement_target=False):
         if self.lambda_start():
             return self.lambda_expression()
@@ -413,10 +427,7 @@ class ObjectParser(SourceParser):
             operator = self.peek()
             if operator.text == "instanceof" and max(minimum, 1) <= 7:
                 self.take()
-                if self.peek().text == "final" or self.type_end(0) > 0 and is_name(self.peek(self.type_end(0))):
-                    self.peek().error("instanceof patterns require the pattern-variable domain",
-                                      code="java.unsupported.object-expressions")
-                node = Node("instanceof", operator, self.array_suffix(self.declaration_type(self.take())), [node])
+                node = self.instance_test(operator, node)
                 continue
             if PRECEDENCE.get(operator.text, 0) < max(minimum, 1):
                 break

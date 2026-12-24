@@ -1045,12 +1045,20 @@ class ObjectLowerer(SourceLowerer):
         self.builder.cbranch(self.builder.icmp_unsigned("==", value, NULL), done, check)
         self.builder.position_at_end(check)
         conforms = self.runtime.conforms(self.builder, value, node.value)
-        checked = self.builder.block
+        checked = matched = self.builder.block
+        if node.pattern is not None:
+            store = self.function.append_basic_block("pattern_match")
+            self.builder.cbranch(conforms, store, done)
+            self.builder.position_at_end(store)
+            self.replace(self.slots[node.pattern.symbol], self.runtime.clone(self.builder, value))
+            matched = self.builder.block
         self.builder.branch(done)
         self.builder.position_at_end(done)
         result = self.builder.phi(I1)
         result.add_incoming(ir.Constant(I1, 0), origin)
-        result.add_incoming(conforms, checked)
+        result.add_incoming(conforms, matched)
+        if matched is not checked:
+            result.add_incoming(ir.Constant(I1, 0), checked)
         self.release(value, owned)
         return result
 

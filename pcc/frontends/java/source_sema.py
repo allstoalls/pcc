@@ -20,6 +20,7 @@ from .source_native_statics import (
 )
 from .source_native_references import reference, resolve_named
 from .source_blank_final import check_blank_final_locals
+from .source_patterns import introduced_by_if, match_variables, require_distinct
 from .source_static_constructors import check_static_constructor_declarations, native_constructor_plan, check_constructor_array_arguments
 
 
@@ -294,13 +295,18 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
         return self.program
 
     def declare(self, token, dtype="int", is_final=False, *, is_blank_final=False):
+        binding = self.new_local(token, dtype, is_final, is_blank_final=is_blank_final)
+        self.scopes[-1][token.text] = binding
+        return binding
+
+    def new_local(self, token, dtype, is_final, *, is_blank_final=False):
+        """A local variable that is not in scope yet."""
         if any(token.text in scope for scope in self.scopes):
             token.error("local or parameter name is already in scope")
         binding = Binding(token.text, len(self.method.locals), dtype, is_final, is_blank_final)
         self.method.locals.append(binding)
         if len(self.method.locals) > 4096:
             token.error("source method exceeds the local-variable budget", code="java.unsupported.local-variable-limit")
-        self.scopes[-1][token.text] = binding
         return binding
 
     def lookup(self, token):
@@ -689,8 +695,11 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
                 node.dtype, node.constant = child.dtype, -child.constant
                 return
         if kind == "binary" and op in ("&&", "||"):
-            states = self.flow_expression(node.children[0], assigned)
-            self.flow_expression(node.children[1], states[0 if op == "&&" else 1])
+            left, right = node.children
+            outcome = 0 if op == "&&" else 1
+            states = self.flow_expression(left, assigned)
+            self.within(match_variables(left)[outcome], self.flow_expression, right, states[outcome])
+            require_distinct(node.token, match_variables(left)[1 - outcome], match_variables(right)[1 - outcome])
         else:
             for child in node.children:
                 self.expression(child, assigned)
@@ -770,6 +779,23 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
                           "&&": lambda: a and b, "||": lambda: a or b}
             node.constant = operations[op]()
 
+    def within(self, variables, analyze, node, assigned):
+        """Analyze one node with these pattern variables in scope."""
+        self.scopes.append(dict(variables))
+        try:
+            return analyze(node, assigned)
+        finally:
+            self.scopes.pop()
+
+    def statements(self, children, assigned):
+        """A statement list; what one statement introduces is in scope for the rest."""
+        for child in children:
+            if assigned is None:
+                child.token.error("unreachable statement")
+            assigned = self.statement(child, assigned)
+            self.scopes[-1].update(child.introduced or {})
+        return assigned
+
     def statement(self, node, assigned):
         kind = node.kind
         assigned = set(assigned)
@@ -786,13 +812,11 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
                 self.controls.pop()
             paths = context["break"] + ([outgoing] if outgoing is not None else [])
             assigned = set.intersection(*paths) if paths else None
+            node.introduced = {} if context["break"] else node.children[0].introduced
         elif kind in ("block", "sequence"):
             if kind == "block":
                 self.scopes.append({})
-            for child in node.children:
-                if assigned is None:
-                    child.token.error("unreachable statement")
-                assigned = self.statement(child, assigned)
+            assigned = self.statements(node.children, assigned)
             if kind == "block":
                 self.scopes.pop()
         elif self.native_array_domain and kind == "var" and isinstance(node.value, NamedType):
@@ -846,8 +870,9 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
         elif kind == "if":
             condition, yes, no = node.children
             when_true, when_false = self.condition(condition, assigned)
-            y = self.statement(yes, when_true)
-            n = self.statement(no, when_false)
+            y = self.within(match_variables(condition)[0], self.statement, yes, when_true)
+            n = self.within(match_variables(condition)[1], self.statement, no, when_false)
+            node.introduced = introduced_by_if(condition, y is not None, n is not None)
             # Syntactic reachability intentionally does not fold if(constant):
             # JLS 14.22 allows conditional compilation inside either branch.
             if y is None and n is None:
@@ -888,10 +913,11 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
                         values.add(label.constant)
                 state = (assigned & outgoing if node.value == "colon" and outgoing is not None
                          else set(assigned))
+                state = self.statements(group.children, state)
                 for child in group.children:
-                    if state is None:
-                        child.token.error("unreachable statement")
-                    state = self.statement(child, state)
+                    # A declared local reaches the later groups, a pattern variable does not.
+                    for name in child.introduced or ():
+                        del self.scopes[-1][name]
                 outgoing = state
                 group.completes = state is not None
                 if node.value == "arrow" and state is not None:
@@ -915,6 +941,7 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
             _, when_false = self.condition(condition, test_state)
             paths = loop["break"] + ([when_false] if test_paths and condition.constant is not True else [])
             assigned = set.intersection(*paths) if paths else None
+            node.introduced = {} if loop["break"] else match_variables(condition)[1]
         elif kind in ("while", "for"):
             self.scopes.append({})
             if kind == "for":
@@ -924,6 +951,7 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
                 condition, body = node.children
                 update = None
             when_true, when_false = self.condition(condition, assigned)
+            self.scopes[-1].update(match_variables(condition)[0])
             if condition.constant is False:
                 body.token.error("unreachable loop body")
             loop = {"node": node, "break": [], "continue": []}
@@ -936,6 +964,7 @@ class SourceAnalyzer(NativeArrayAnalyzer, LocalInferenceAnalyzer):
             self.controls.pop()
             paths = loop["break"] + ([] if condition.constant is True else [when_false])
             assigned = set.intersection(*paths) if paths else None
+            node.introduced = {} if loop["break"] else match_variables(condition)[1]
             self.scopes.pop()
         elif kind in ("break", "continue"):
             if node.value is None:
