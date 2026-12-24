@@ -2657,6 +2657,14 @@ _UNLINKED_PROVIDER_EDGES = {
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
     "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
     "ast": ("inspect",),  # get_docstring
+    # TLS, which brings ssl. These modules spell the names of the edges below.
+    "asyncio": ("asyncio.sslproto",),
+    "asyncio.base_events": ("asyncio.sslproto",),
+    "asyncio.constants": ("asyncio.sslproto",),
+    "asyncio.events": ("asyncio.sslproto",),
+    "asyncio.selector_events": ("asyncio.sslproto",),
+    "asyncio.streams": ("asyncio.sslproto",),
+    "asyncio.unix_events": ("asyncio.sslproto",),
     "base64": ("getopt", "io", "sys"),  # its command line
     "builtins": ("_pcc_breakpoint",),
     "calendar": ("_colorize", "argparse"),  # its command line
@@ -2664,14 +2672,18 @@ _UNLINKED_PROVIDER_EDGES = {
     "collections": ("copy",),
     "concurrent.futures": (  # each kind of executor
         "concurrent.futures.interpreter", "concurrent.futures.process", "concurrent.futures.thread"),
+    "concurrent.futures._base": ("concurrent.futures.process", "concurrent.futures.thread"),  # its texts
     "contextlib": ("os",),
     "datetime": ("_strptime",),
     # A member whose value is a dataclass has the module; __signature__, which inspect reads.
     "enum": ("dataclasses", "inspect"),
-    "functools": ("collections",),
+    "functools": ("collections", "threading"),  # RLock() and get_ident(), which the compiler lowers
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name
+    # HTTPHandler, SMTPHandler
+    "logging.handlers": (
+        "email", "email.message", "email.utils", "http", "http.client", "smtplib", "ssl"),
     "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
@@ -2685,7 +2697,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_pcc_breakpoint", "_sys_tools", "_sys_windows"),
+    "sys": ("_pcc_breakpoint", "_sys_tools", "_sys_windows", "asyncio.sslproto"),  # it lists all modules
     "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
@@ -2719,6 +2731,9 @@ _NAMED_PROVIDER_EDGES = tuple([
     for target in ("annotationlib", "_pcc_eval", "builtins")
 ]) + (
     ("ast", "get_docstring", "inspect"),
+    ("asyncio", "ssl", "asyncio.sslproto"),
+    ("asyncio", "sslproto", "asyncio.sslproto"),
+    ("asyncio", "start_tls", "asyncio.sslproto"),
     ("collections", "UserDict", "copy"),
     ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
     ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
@@ -2739,6 +2754,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("inspect", "getblock", "tokenize"),
     ("inspect", "getsource", "tokenize"),
     ("inspect", "getsourcelines", "tokenize"),
+    ("logging", "HTTPHandler", "http.client"),
+    ("logging", "SMTPHandler", "email.message"),
+    ("logging", "SMTPHandler", "email.utils"),
+    ("logging", "SMTPHandler", "smtplib"),
     ("operator", "methodcaller", "functools"),
     ("pathlib", "as_uri", "urllib.parse"),
     ("pathlib", "as_uri", "urllib.request"),
@@ -2919,7 +2938,8 @@ def _expand_recursive_stdlib(
                 include_relative=True,
                 include_same_package_absolute=True,
             ):
-                if _native_stdlib_root_for_path(relative_src) is None:
+                if (_native_stdlib_root_for_path(relative_src) is None
+                        or relative_mod in _UNLINKED_PROVIDER_EDGES.get(cur_mod, ())):
                     continue
                 for parent_mod, parent_src in _native_stdlib_parent_package_sources(
                     relative_mod
@@ -3042,7 +3062,8 @@ def _expand_required_native_builtin_providers(
         if _native_stdlib_root_for_path(src_path) is not None:
             source = without_other_platforms_imports(source, src_path != ordered_srcs[0])
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
-                if _native_stdlib_root_for_path(local_src) is not None:
+                if (_native_stdlib_root_for_path(local_src) is not None
+                        and local_mod not in _UNLINKED_PROVIDER_EDGES.get(mod_name, ())):
                     admit(local_mod, local_src)
         os_links.add(mod_name, source, _native_stdlib_root_for_path(src_path) is not None)
         projected = {}

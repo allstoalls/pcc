@@ -38,6 +38,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "definitions_in_module_blocks",
     "descriptor_accessors",
     "dataclass_parameters",
+    "deprecated_definitions",
     "dict_subclass_attributes",
     "dict_subclass_order",
     "dir_of_objects",

@@ -44,6 +44,7 @@ from pcc.unsafe import (
     unsigned_div_i64,
     unsigned_greater_i64,
     unsigned_rem_i64,
+    volatile_store_i64,
     wrapping_mul_i64,
 )
 
@@ -1676,8 +1677,9 @@ def _td_scale(a, exponent: i64, subnormal_errno: bool, negative: i64) -> float:
     result: float = pcc_copysign(_scale_binary64(grid - sign, -1022, False), sign)
     if (load_f64(shifted, 0) - grid) + load_f64(shifted, 8) + load_f64(shifted, 16) != 0.0:
         # The scaling back is exact, so the inexact subnormal needs its
-        # underflow raised.
-        _math_underflow_value(negative)
+        # underflow raised. Make the arithmetic result observable: otherwise
+        # ordinary dead-code elimination can discard the floating exception.
+        volatile_store_i64(stack_alloc(8), 0, f64_bits(_math_underflow_value(negative)))
     if result == 0.0 or (subnormal_errno and _absolute(result) < 2.2250738585072014e-308):
         pcc_errno_set(34)
     return result
@@ -2962,16 +2964,21 @@ def pcc_expm1(value: float) -> float:
         # 2**n * y - 1 with the subtraction exact; near -1 the low part's
         # own rounding, below 2**-100, joins the bound.
         k: i64 = _exp_fast(result, value, 0.0)
-        factor: float = _power_of_two(k >> 6)
-        scaled: float = factor * load_f64(result, 0)
-        z_high: float = scaled - 1.0
-        rounded: float = _round_test(
-            z_high,
-            _two_sum_error(scaled, -1.0) + factor * load_f64(result, 8),
-            scaled * 1.0842021724855044e-19 + _absolute(z_high) * 7.888609052210118e-31,
-        )
-        if rounded == rounded:
-            return rounded
+        n: i64 = k >> 6
+        # The fast scaling constant must be representable as a finite normal.
+        # At n == 1024, _power_of_two would fabricate infinity and TwoSum
+        # would raise FE_INVALID before the accurate finite result is computed.
+        if n >= -1022 and n <= 1023:
+            factor: float = _power_of_two(n)
+            scaled: float = factor * load_f64(result, 0)
+            z_high: float = scaled - 1.0
+            rounded: float = _round_test(
+                z_high,
+                _two_sum_error(scaled, -1.0) + factor * load_f64(result, 8),
+                scaled * 1.0842021724855044e-19 + _absolute(z_high) * 7.888609052210118e-31,
+            )
+            if rounded == rounded:
+                return rounded
 
     _td_store(result, value, 0.0, 0.0)
     if magnitude < 0.36:

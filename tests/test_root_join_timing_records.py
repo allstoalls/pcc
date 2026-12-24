@@ -105,11 +105,15 @@ def simulation(tmp_path, monkeypatch):
     monkeypatch.setattr(process_timeout, "run_process_group_timeout", native_compile)
 
     def execute(command, *, env, timeout):
-        assert timeout == 10 and "LC_ALL" not in env
+        assert "LC_ALL" not in env
         assert "PCC_GC_BACKEND" not in env
         label = "gc0" if "PCC_LOG_FILE" in env else "reference"
         state.execution_calls.append((label, command, env))
         if label == "gc0":
+            # A traced execution may emit hundreds of thousands of records.
+            # Its existing watchdog is 120s, unlike the untraced 10s run.
+            assert timeout == 120, "traced GC execution must retain its 120s watchdog"
+            assert env["PCC_LOG"] == "gc" and env["PCC_LOG_FORMAT"] == "json"
             assert command == [str(directory / "program.out")]
             assert env["PATH"] == ""
             assert env["PCC_HOST_PYTHON"] == "/nonexistent/host-python"
@@ -119,6 +123,8 @@ def simulation(tmp_path, monkeypatch):
                 "category": "gc", "event": "collect_start", "value1": observed,
             }) + "\n")
         else:
+            assert timeout == 10, "untraced reference must retain its 10s watchdog"
+            assert "PCC_LOG" not in env
             assert command == [sys.executable, str(directory / "program.py")]
         if state.error_label == label:
             raise state.process_error
@@ -270,7 +276,8 @@ def test_timeout_returncode_is_preserved_as_failure(simulation, label):
 
 @pytest.mark.parametrize("label", ("reference", "gc0"))
 def test_execution_exception_retains_the_existing_failure_path(simulation, label):
-    error = subprocess.TimeoutExpired(["program"], 10, output=b"partial\n", stderr=b"timeout\n")
+    error = subprocess.TimeoutExpired(["program"], 120 if label == "gc0" else 10,
+                                      output=b"partial\n", stderr=b"timeout\n")
     simulation.error_label = label
     simulation.process_error = error
     expected_error = subprocess.TimeoutExpired if label == "reference" else AssertionError
@@ -287,6 +294,26 @@ def test_execution_exception_retains_the_existing_failure_path(simulation, label
         assert row["status"] == "FAIL" and row["returncode"] is None
         assert row["stdout"] == "partial\n" and row["stderr"] == "timeout\n"
         assert "start_ns" not in row  # No completed execution result was returned.
+
+
+@pytest.mark.parametrize("label", ("reference", "gc0"))
+def test_execution_budget_policy_rejects_wrong_watchdog(simulation, monkeypatch, label):
+    execute = support.run_process_group_timeout
+
+    def wrong_watchdog(command, *, env, timeout):
+        current = "gc0" if "PCC_LOG_FILE" in env else "reference"
+        if current == label:
+            timeout = 10 if label == "gc0" else 120
+        return execute(command, env=env, timeout=timeout)
+
+    monkeypatch.setattr(support, "run_process_group_timeout", wrong_watchdog)
+    with pytest.raises(AssertionError):
+        simulation.invoke()
+    record = simulation.receipt()
+    assert record["status"] == ("REFERENCE_FAILED" if label == "reference" else "FAIL")
+    if label == "gc0":
+        row, = record["executions"]
+        assert any("120s watchdog" in error for error in row["errors"])
 
 
 def test_actual_collector_witness_is_still_required(simulation):

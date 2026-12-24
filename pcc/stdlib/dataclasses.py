@@ -206,42 +206,40 @@ def _declared_of(cls):
             and getattr(cls, "__dataclass_fields__", None) is None):
         return None
     for owner in cls.__mro__:
-        namespace = owner.__dict__
-        found = namespace.get("__dataclass_fields__")
-        if found is not None:
+        if _owns(owner, "__dataclass_fields__"):
+            found = owner.__dataclass_fields__
             break
-        # The class __dict__ does not show the compiler's own entries.
-        if _HAS_RUNTIME and _own_member(owner, "__pcc_dataclass_fields__"):
+        if _owns(owner, "__pcc_dataclass_fields__"):
             spec = owner.__pcc_dataclass_fields__
-            found = _DECLARED.get(owner)
-            if found is None:
-                found = {}
-                for item in spec.split(",") if spec else ():
-                    name, _colon, flags = item.partition(":")
-                    found[name] = _compiled_field(owner, name, flags)
-                _DECLARED[owner] = found
-                _mark_generated_repr(owner)
+            found = {}
+            for item in spec.split(",") if spec else ():
+                name, _colon, flags = item.partition(":")
+                found[name] = _compiled_field(owner, name, flags)
+            _DECLARED[owner] = found
+            type.__setattr__(owner, "__dataclass_fields__", found)
+            _mark_generated_repr(owner)
             break
     if found is not None:
         _DECLARED[cls] = found
     return found
 
 
-# The _DataclassParams of the dataclasses that the compiler made.
-_PARAMS = {}
+def _owns(cls, name):
+    """Whether the namespace of the class has the name. The compiler's own
+    entries count, which the class's __dict__ does not show."""
+    return bool(_own_member(cls, name)) if _HAS_RUNTIME else name in cls.__dict__
 
 
 def _params_of(cls):
     """The parameters of ``@dataclass`` for the class; None for another class."""
     for owner in cls.__mro__:
-        found = owner.__dict__.get("__dataclass_params__")
-        if found is None and _HAS_RUNTIME and _own_member(owner, "__pcc_dataclass_fields__"):
-            found = _PARAMS.get(owner)
-            if found is None:
-                found = _DataclassParams(*[name in _chosen_params(owner) for name in _DataclassParams.__slots__])
-                _PARAMS[owner] = found
-        if found is not None:
-            return found
+        if _owns(owner, "__dataclass_params__"):
+            return owner.__dataclass_params__
+        if _owns(owner, "__pcc_dataclass_fields__"):
+            chosen = _chosen_params(owner)
+            made = _DataclassParams(*[name in chosen for name in _DataclassParams.__slots__])
+            type.__setattr__(owner, "__dataclass_params__", made)
+            return made
     return None
 
 

@@ -40,6 +40,7 @@ py_set_len = extern("py_set_len", (c_ptr,), c_int64)
 _REVERSED = 4
 _DICT_REVERSE = 6
 _RANGE_ITER = 7
+_LONGRANGE_ITER = 9
 
 
 def _sequence_left(iterator) -> int:
@@ -63,7 +64,7 @@ def _sequence_left(iterator) -> int:
 
 def _reverse_left(iterator, kind: int):
     """NEW int for reversed(), a reversed list or dict, or a range iterator."""
-    if kind == _RANGE_ITER:
+    if kind == _RANGE_ITER or kind == _LONGRANGE_ITER:
         return py_obj_getattr(iterator, cstr("__pcc_left__"))
     sequence = py_obj_getattr(iterator, cstr("__pcc_source__"))
     if ptr_is_null(sequence) != 0:

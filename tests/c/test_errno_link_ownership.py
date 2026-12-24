@@ -42,13 +42,37 @@ FIXTURE = Path(__file__).parent / "fixtures/owned_linux_c_exports/errno_ownershi
 LINUX_TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 _STDLIB_POPEN = subprocess.Popen
 _STDLIB_SPAWN_CODE = getattr(getattr(_STDLIB_POPEN, "_posix_spawn", None), "__code__", None)
-# The real-Popen mutations drive CPython's own posix_spawn child setup with
-# /usr/bin/true; the direct mutations call os.posix_spawn themselves.
+_STDLIB_EXECUTE_CODE = getattr(getattr(_STDLIB_POPEN, "_execute_child", None), "__code__", None)
+# The isolated real compiler route uses CPython's fork_exec path.
+# Direct os.posix_spawn remains a separately forbidden operation.
 _REAL_SPAWN_UNAVAILABLE = (
-    None if Path("/usr/bin/true").is_file() and getattr(subprocess, "_USE_POSIX_SPAWN", False)
-    else "CPython's posix_spawn Popen path or /usr/bin/true is unavailable"
+    None if Path("/usr/bin/true").is_file() and getattr(subprocess, "_fork_exec", None)
+    and _STDLIB_EXECUTE_CODE is not None
+    else "CPython's isolated Popen child path or /usr/bin/true is unavailable"
 )
 _POSIX_SPAWN_UNAVAILABLE = None if hasattr(os, "posix_spawn") else "os.posix_spawn is unavailable"
+
+
+
+def _admitted_fork_exec(caller, popen, launch, args):
+    """Bind the actual Python 3.15 fork_exec argv, executable and env bytes.
+
+    Popen's start_new_session excludes its posix_spawn branch, so checking
+    only posix_spawn leaves the child launch boundary unverified.
+    """
+    if (launch is None or popen is not _STDLIB_POPEN
+            or _STDLIB_EXECUTE_CODE is None or caller.f_code is not _STDLIB_EXECUTE_CODE
+            or not isinstance(caller.f_locals.get("self"), _STDLIB_POPEN)
+            or len(args) != 22):
+        return False
+    executable, argv, env = launch
+    env_bytes = [os.fsencode(key) + b"=" + os.fsencode(value) for key, value in env.items()]
+    # CPython _execute_child supplies argv, executable_list, close_fds,
+    # keep_fds, cwd, env_list, pipe FDs, restore_signals, setsid, pgid,
+    # credential options, and the preexec function in this order.
+    return (tuple(args[0]) == argv and args[1] == (os.fsencode(executable),)
+            and args[4] is None and args[5] == env_bytes
+            and args[15] is True and args[16] == -1 and args[21] is None)
 
 
 def _launch_mutations(*names):
@@ -59,6 +83,8 @@ def _launch_mutations(*names):
             unavailable = _REAL_SPAWN_UNAVAILABLE
         elif name in ("direct-spawn", "nested-spawn"):
             unavailable = _POSIX_SPAWN_UNAVAILABLE
+        elif name == "direct-fork-exec":
+            unavailable = _REAL_SPAWN_UNAVAILABLE
         else:
             unavailable = None
         params.append(pytest.param(name, id=name, marks=pytest.mark.pcc_gate(unavailable=unavailable)))
@@ -71,6 +97,8 @@ def no_external_processes(monkeypatch):
         raise AssertionError("host errno control attempted an external process")
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     monkeypatch.setattr(subprocess, "run", forbidden)
+    if hasattr(subprocess, "_fork_exec"):
+        monkeypatch.setattr(subprocess, "_fork_exec", forbidden)
     for name in ("system", "fork", "posix_spawn", "posix_spawnp"):
         if hasattr(os, name):
             monkeypatch.setattr(os, name, forbidden)
@@ -115,6 +143,7 @@ def errno_translation_unit_api_owner(request, monkeypatch):
         assert (isinstance(argv, (list, tuple)) and len(argv) == 4
                 and tuple(argv[:2]) == (compiler, "--pcc-c-unit-artifact-worker"))
         assert not args and not kwargs.get("shell") and kwargs.get("executable") is None
+        assert kwargs.get("start_new_session", False) == (os.name == "posix")
         env = kwargs["env"]
         assert env["PCC_RUNTIME_ARCHIVE"] == runtime
         assert env["PCC_HOST_PYTHON"] == env["PCC_RUNTIME_CC"] == "/usr/bin/false"
@@ -280,6 +309,7 @@ def _compile_errno_runtime_ir(request, source, output, target):
                 "--python-library", "--emit-llvm", str(output), str(source)]
     popen = subprocess.Popen
     posix_spawn = getattr(os, "posix_spawn", None)
+    fork_exec = getattr(subprocess, "_fork_exec", None)
     launches = 0
     active_launch = None
     spawned = False
@@ -312,15 +342,25 @@ def _compile_errno_runtime_ir(request, source, output, target):
         if (active_launch is None or spawned or popen is not _STDLIB_POPEN
                 or _STDLIB_SPAWN_CODE is None or caller.f_code is not _STDLIB_SPAWN_CODE
                 or not isinstance(caller.f_locals.get("self"), _STDLIB_POPEN)
-                or (path, tuple(argv), env) != active_launch):
+                or (path, tuple(argv), env) != active_launch
+                or kwargs.get("setsid") is not True):
             return forbidden()
         spawned = True
         return posix_spawn(path, argv, env, **kwargs)
+
+    def internal_fork_exec(*args):
+        nonlocal spawned
+        if spawned or not _admitted_fork_exec(sys._getframe(1), popen, active_launch, args):
+            return forbidden()
+        spawned = True
+        return fork_exec(*args)
 
     monkeypatch = request.getfixturevalue("monkeypatch")
     with monkeypatch.context() as native:
         native.setattr(subprocess, "Popen", native_only)
         native.setattr(pcc1_route, "_popen", native_only)
+        if fork_exec is not None:
+            native.setattr(subprocess, "_fork_exec", internal_fork_exec)
         for name in ("system", "fork", "posix_spawn", "posix_spawnp"):
             if hasattr(os, name):
                 native.setattr(os, name, internal_spawn if name == "posix_spawn" else forbidden)
@@ -329,8 +369,8 @@ def _compile_errno_runtime_ir(request, source, output, target):
 
 
 @pytest.mark.parametrize("mutation", _launch_mutations(
-    "none", "none-arm", "real-popen", "direct-spawn", "nested-spawn",
-    "spawn-wrong-path", "spawn-wrong-argv", "spawn-wrong-env", "wrong-target", "wrong-output", "wrong-source", "wrong-compiler",
+    "none", "none-arm", "real-popen", "direct-spawn", "nested-spawn", "direct-fork-exec",
+    "spawn-wrong-path", "spawn-wrong-argv", "spawn-wrong-env", "spawn-wrong-session", "wrong-target", "wrong-output", "wrong-source", "wrong-compiler",
     "wrong-compiler-env", "wrong-runtime", "host-python", "host-cc", "unrouted", "no-auto",
     "nonstrict", "shell", "executable", "os-system", "two-launches", "no-launch",
     "missing-python-route",
@@ -404,6 +444,11 @@ def test_errno_runtime_ir_strict_route_launch_boundary_model(tmp_path, request, 
                 bound.arguments["executable"] = "/usr/bin/false"
             elif mutation == "spawn-wrong-argv":
                 bound.arguments["args"] = list(bound.arguments["args"]) + ["unexpected"]
+            elif mutation == "spawn-wrong-session":
+                # Losing the session may switch Popen to posix_spawn. The
+                # admission boundary must reject either actual branch.
+                bound.arguments["start_new_session"] = False
+                bound.arguments["close_fds"] = False
             else:
                 bound.arguments["env"] = dict(bound.arguments["env"], PCC_RUNTIME_CC="/wrong")
             return execute_child(*bound.args, **bound.kwargs)
@@ -437,10 +482,8 @@ def test_errno_runtime_ir_strict_route_launch_boundary_model(tmp_path, request, 
             return subprocess.CompletedProcess(args, 0, "", "")
         elif mutation == "direct-spawn":
             return os.posix_spawn(compiler, args, kwargs["env"])
-        if real_popen:
-            # Select the real CPython posix_spawn branch even on libc without
-            # POSIX_SPAWN_CLOSEFROM; do not change the actual compiler route.
-            kwargs["close_fds"] = False
+        elif mutation == "direct-fork-exec":
+            return subprocess._fork_exec()
         result = run(args, **kwargs)
         if mutation == "real-popen":
             # /usr/bin/true only exercises actual CPython process mechanics;
@@ -465,7 +508,7 @@ def test_errno_runtime_ir_strict_route_launch_boundary_model(tmp_path, request, 
     else:
         message = ("exactly one native compiler" if mutation in ("two-launches", "no-launch") else
                    "strict native Python route is not installed" if mutation == "missing-python-route" else
-                   "unadmitted external process" if mutation in ("os-system", "direct-spawn", "nested-spawn") or mutation.startswith("spawn-wrong-") else None)
+                   "unadmitted external process" if mutation in ("os-system", "direct-spawn", "nested-spawn", "direct-fork-exec") or mutation.startswith("spawn-wrong-") else None)
         with pytest.raises(AssertionError, match=message):
             _compile_errno_runtime_ir(request, SOURCE, output, target)
         assert launches == ([tuple(expected)] if mutation == "two-launches" else [])
@@ -551,6 +594,8 @@ def _forbid_owned_errno_external_processes(monkeypatch):
         raise AssertionError("owned errno control attempted an external build")
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     monkeypatch.setattr(subprocess, "run", forbidden)
+    if hasattr(subprocess, "_fork_exec"):
+        monkeypatch.setattr(subprocess, "_fork_exec", forbidden)
     for name in ("system", "fork", "posix_spawn", "posix_spawnp"):
         if hasattr(os, name):
             monkeypatch.setattr(os, name, forbidden)
@@ -569,6 +614,7 @@ def _compile_owned_errno_units(monkeypatch):
         compiler, runtime = owner
         popen = subprocess.Popen
         posix_spawn = getattr(os, "posix_spawn", None)
+        fork_exec = getattr(subprocess, "_fork_exec", None)
         launches = 0
         active_launch = None
         spawned = False
@@ -581,6 +627,7 @@ def _compile_owned_errno_units(monkeypatch):
             assert isinstance(argv, (list, tuple)) and len(argv) == 4
             assert tuple(argv[:2]) == (compiler, "--pcc-c-unit-artifact-worker")
             assert not args and not kwargs.get("shell") and kwargs.get("executable") is None
+            assert kwargs.get("start_new_session", False) == (os.name == "posix")
             request_path, output_path = map(Path, argv[2:])
             assert request_path.is_absolute() and request_path.name == "request.json"
             assert output_path == request_path.with_name("artifact.json")
@@ -617,13 +664,23 @@ def _compile_owned_errno_units(monkeypatch):
             if (active_launch is None or spawned or popen is not _STDLIB_POPEN
                     or _STDLIB_SPAWN_CODE is None or caller.f_code is not _STDLIB_SPAWN_CODE
                     or not isinstance(caller.f_locals.get("self"), _STDLIB_POPEN)
-                    or (path, tuple(argv), env) != active_launch):
+                    or (path, tuple(argv), env) != active_launch
+                    or kwargs.get("setsid") is not True):
                 return forbidden()
             spawned = True
             return posix_spawn(path, argv, env, **kwargs)
 
+        def internal_fork_exec(*args):
+            nonlocal spawned
+            if spawned or not _admitted_fork_exec(sys._getframe(1), popen, active_launch, args):
+                return forbidden()
+            spawned = True
+            return fork_exec(*args)
+
         scope.setattr(subprocess, "Popen", native_only)
         scope.setattr(pcc1_route, "_popen", native_only)
+        if fork_exec is not None:
+            scope.setattr(subprocess, "_fork_exec", internal_fork_exec)
         for name in ("system", "fork", "posix_spawn", "posix_spawnp"):
             if hasattr(os, name):
                 scope.setattr(os, name, internal_spawn if name == "posix_spawn" else forbidden)
@@ -649,9 +706,9 @@ def test_errno_reads_owned_failure_and_shares_runtime_tls(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("mutation", _launch_mutations(
     "none", "wrong-compiler", "wrong-source", "wrong-target", "wrong-macro",
-    "wrong-runtime", "wrong-output", "host-cc", "direct-spawn", "os-system",
+    "wrong-runtime", "wrong-output", "host-cc", "direct-spawn", "direct-fork-exec", "os-system",
     "two-launches", "no-launch", "external-emit",
-    "real-popen", "spawn-wrong-path", "spawn-wrong-argv", "spawn-wrong-env",
+    "real-popen", "spawn-wrong-path", "spawn-wrong-argv", "spawn-wrong-env", "spawn-wrong-session",
 ))
 def test_owned_errno_exact_native_worker_route_model(tmp_path, monkeypatch, mutation):
     """Exercise the real installed route; an intercepted launch is not native proof."""
@@ -713,6 +770,11 @@ def test_owned_errno_exact_native_worker_route_model(tmp_path, monkeypatch, muta
                 bound.arguments["executable"] = "/usr/bin/false"
             elif mutation == "spawn-wrong-argv":
                 bound.arguments["args"] = list(bound.arguments["args"]) + ["unexpected"]
+            elif mutation == "spawn-wrong-session":
+                # Losing the session may switch Popen to posix_spawn. The
+                # admission boundary must reject either actual branch.
+                bound.arguments["start_new_session"] = False
+                bound.arguments["close_fds"] = False
             else:
                 bound.arguments["env"] = dict(bound.arguments["env"], PCC_RUNTIME_CC="/wrong")
             return execute_child(*bound.args, **bound.kwargs)
@@ -741,10 +803,10 @@ def test_owned_errno_exact_native_worker_route_model(tmp_path, monkeypatch, muta
             kwargs["env"] = dict(kwargs["env"], **{key: "different"})
         elif mutation == "direct-spawn":
             return os.posix_spawn(compiler, args, kwargs["env"])
+        elif mutation == "direct-fork-exec":
+            return subprocess._fork_exec()
         elif mutation == "os-system":
             return os.system("exit 0")
-        if real_popen:
-            kwargs["close_fds"] = False  # Exercise actual CPython spawn mechanics only.
         result = run(args, **kwargs)
         if mutation == "real-popen":
             assert result.returncode == 0

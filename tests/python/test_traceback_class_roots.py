@@ -477,15 +477,18 @@ static int check(int64_t frame) {
     pcc_gc_store_root(&roots[1], 0);
     pcc_gc_store_root(&roots[0], 0);
     py_gc_collect();
+    /* The first collection may register roots of its own. */
+    int64_t settled = pcc_gc_scheduler_root_count();
     roots[0] = py_traceback_object_type(frame);
-    if ((uintptr_t)roots[0] != cls || !valid_class(roots[0]) ||
-        pcc_gc_scheduler_root_count() != before + 1) return 4;
+    if ((uintptr_t)roots[0] != cls) return 4;
+    if (!valid_class(roots[0])) return 5;
+    if (pcc_gc_scheduler_root_count() != settled) return 6;
     for (int i = 0; i < 2; i++) {
         pcc_gc_store_root(&roots[i], 0);
         pcc_gc_scheduler_root_unregister_handle(handles[i]);
     }
     /* Remove two local handles; the cache retains exactly its own. */
-    return pcc_gc_scheduler_root_count() == before + 1 - 2 ? 0 : 5;
+    return pcc_gc_scheduler_root_count() == settled - 2 ? 0 : 7;
 }
 
 int main(void) {

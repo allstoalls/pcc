@@ -37,9 +37,14 @@ that bring them back.
 | `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
 | `zlib`, `_bz2`, `_lzma`, `_zstd` | port | CPython's C modules in Python over libz, libbz2, liblzma and libzstd, opened when the module is imported. `zlib` imports without its library; the others raise `ImportError`, as CPython built without them. |
+| `socketserver`, `http`, `urllib`, `wsgiref`, `ftplib`, `poplib`, `imaplib`, `smtplib` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `_scproxy`, the proxies of the system's settings on macOS, is a Python port. |
+| `_pcc_url_client` | provider | The download client of pcc's own package tools over libcurl, which links neither `http` nor `ssl` |
+| `socket`, `selectors`, `ssl` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
+| `_socket`, `select` | port | CPython's C modules in Python over the system's calls, with the names and values of macOS, Linux or Windows. A program that looks up host names outside ASCII has to name the `idna` codec |
+| `_ssl` | port | CPython's `_ssl.c` in Python over the system's OpenSSL 3 (on macOS that of Homebrew or MacPorts), opened when the module is imported. Without the library, and always on Windows, `import ssl` raises `ImportError`, as CPython built without it does |
 | `gzip`, `bz2`, `lzma`, `compression` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `tarfile`, `zipfile`, `zipapp`, `shutil` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `zipfile.PyZipFile.writepy` writes no bytecode here and raises. |
-| `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
+| `logging`, `logging.handlers`, `logging.config` | port | CPython 3.15's files, unchanged; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings`, `_py_warnings`, `_warnings` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_warnings`. `sys.warnoptions` is always empty. A program that only calls `warn` links no `re`: `filterwarnings` does |
@@ -59,7 +64,7 @@ that bring them back.
 | `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
 | `_pcc_frozendict` | provider | The builtin `frozendict` of CPython 3.15; the compiler adds it to programs that name it |
 | `_pcc_sentinel` | provider | The builtin `sentinel` of CPython 3.15; the compiler adds it to programs that name it |
-| `itertools` | skeleton | chain, repeat, islice |
+| `itertools` | port | The iterator classes of CPython 3.15.3's `Modules/itertoolsmodule.c` in Python. A call with wrong arguments names `itertools.count.__new__()` where CPython names `count()` |
 | `collections` | port | `Counter`, `ChainMap`, `UserDict`, `UserList` and `UserString` of CPython 3.15.3; `OrderedDict`, `defaultdict` and `deque`, C classes in CPython, are Python classes. `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.3's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.3/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |
@@ -104,8 +109,6 @@ that bring them back.
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
-| `urllib.parse` | CPython's file | see `unchanged_modules.README.md` |
-| `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
 | `typing` | compiled forms | Every name of `typing.__all__` in 3.15.3. The compiler links the `_typing*` modules that define the names a program evaluates (`typing_values`). `get_type_hints` and `evaluate_forward_ref` are CPython's over `annotationlib`. Overloads are recorded in a module that names `get_overloads` or `clear_overloads`; `@final` marks a function in one that names `__final__` |
 | `types`, `_types`, `_namespace` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`; `_namespace` has `SimpleNamespace`, which `sys.implementation` is. A code object made by `CodeType(...)` cannot be executed. `FunctionType` makes a function from the code of a compiled one, and only with the globals of that code's module. Code objects have no `co_names`, `co_consts` or bytecode, and `co_varnames` lists the parameters alone |
 | `annotationlib` | CPython's file, changed | `Lib/annotationlib.py` of 3.15.3; its header lists the changes. Expressions are kept as text, not as `ast` nodes. The evaluator is linked for a program that names `evaluate`, `get_annotations(eval_str=...)` or `Format.FORWARDREF` |

@@ -1,14 +1,10 @@
-"""The transport of a child process and its pipes.
-
-Adapted from CPython 3.15's Lib/asyncio/base_subprocess.py; see ../asyncio.README.md.
-"""
-
 import collections
+import subprocess
 import warnings
 import os
 import signal
+import sys
 
-from . import _process
 from . import protocols
 from . import transports
 from ._reports import logger
@@ -31,11 +27,11 @@ class BaseSubprocessTransport(transports.SubprocessTransport):
         self._pipes = {}
         self._finished = False
 
-        if stdin == _process.PIPE:
+        if stdin == subprocess.PIPE:
             self._pipes[0] = None
-        if stdout == _process.PIPE:
+        if stdout == subprocess.PIPE:
             self._pipes[1] = None
-        if stderr == _process.PIPE:
+        if stderr == subprocess.PIPE:
             self._pipes[2] = None
 
         # Create the child process: set the _proc attribute
@@ -154,21 +150,34 @@ class BaseSubprocessTransport(transports.SubprocessTransport):
         if self._proc is None:
             raise ProcessLookupError()
 
-    def send_signal(self, signal):
-        self._check_proc()
-        if self._returncode is not None:
-            # The process already exited
-            return
-        try:
-            os.kill(self._proc.pid, signal)
-        except ProcessLookupError:
-            pass
+    if sys.platform == 'win32':
+        def send_signal(self, signal):
+            self._check_proc()
+            self._proc.send_signal(signal)
 
-    def terminate(self):
-        self.send_signal(signal.SIGTERM)
+        def terminate(self):
+            self._check_proc()
+            self._proc.terminate()
 
-    def kill(self):
-        self.send_signal(signal.SIGKILL)
+        def kill(self):
+            self._check_proc()
+            self._proc.kill()
+    else:
+        def send_signal(self, signal):
+            self._check_proc()
+            if self._returncode is not None:
+                # The process already exited
+                return
+            try:
+                os.kill(self._proc.pid, signal)
+            except ProcessLookupError:
+                pass
+
+        def terminate(self):
+            self.send_signal(signal.SIGTERM)
+
+        def kill(self):
+            self.send_signal(signal.SIGKILL)
 
     async def _connect_pipes(self, waiter):
         try:

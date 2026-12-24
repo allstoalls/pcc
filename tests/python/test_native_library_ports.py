@@ -19,19 +19,23 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support", "_apple_support",
-    "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info", "_opcode_metadata", "_osx_support",
-    "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio", "_pylong", "_sitebuiltins", "_strptime",
-    "_threading_local", "_weakrefset", "antigravity", "argparse", "base64", "bz2", "calendar", "cmd", "code",
-    "codecs", "codeop", "colorsys", "configparser", "difflib", "dis", "filecmp", "fileinput", "fnmatch",
-    "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__",
-    "html/entities", "html/parser", "io", "json/__main__", "json/tool", "keyword", "locale", "lzma", "mailbox",
-    "mimetypes", "netrc", "nturl2path", "numbers", "opcode", "optparse", "pickletools", "platform", "pprint",
-    "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets", "selectors", "shelve", "shlex",
-    "shutil", "signal", "socket", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
-    "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
-    "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/response", "uuid",
-    "warnings", "wave", "weakref", "webbrowser", "zipapp",
+    "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support",
+    "_apple_support", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
+    "_opcode_metadata", "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio",
+    "_pylong", "_sitebuiltins", "_strptime", "_threading_local", "_weakrefset", "antigravity", "argparse",
+    "base64", "bz2", "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser", "difflib",
+    "dis", "filecmp", "fileinput", "fnmatch", "ftplib", "getopt", "getpass", "gettext", "glob", "graphlib",
+    "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__",
+    "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__",
+    "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
+    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "platform", "poplib", "pprint", "pstats",
+    "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets", "selectors", "shelve", "shlex", "shutil",
+    "signal", "smtplib", "socket", "socketserver", "ssl", "stat", "statistics", "string/__init__",
+    "string/templatelib", "stringprep", "subprocess", "symtable", "tabnanny", "tarfile", "tempfile",
+    "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc", "tty", "types", "urllib/error",
+    "urllib/parse", "urllib/request", "urllib/response", "urllib/robotparser", "uuid", "warnings", "wave",
+    "weakref", "webbrowser", "wsgiref/__init__", "wsgiref/handlers", "wsgiref/headers",
+    "wsgiref/simple_server", "wsgiref/types", "wsgiref/util", "wsgiref/validate", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ("compression", "concurrent", "ctypes", "curses", "dbm", "email", "encodings", "pathlib", "sqlite3", "unittest", "zipfile", "zoneinfo")
@@ -220,10 +224,10 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
-              "warnings_module", "bytes_io_views"):
+              "library_itertools", "warnings_module", "range_iterator_kinds", "bytes_io_views"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "threading_fork"):
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform == "darwin":
     _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")

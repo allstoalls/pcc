@@ -11,6 +11,7 @@ import os
 import sys
 from typing import Optional
 
+from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     annotate_descendant_class_facts,
@@ -1633,6 +1634,7 @@ def compile_contextual_per_module_fallback_counts(
     if entry_module is None and module_names:
         entry_module = module_names[0]
     sibling_inits = _order_module_inits(src_paths, module_names, entry_module) if module_names else []
+    set_program_modules(module_names or ())
     wanted = []
     for mod_name in contextual_modules:
         wanted.append(mod_name)
