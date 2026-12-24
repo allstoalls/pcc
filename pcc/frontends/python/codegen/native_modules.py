@@ -937,6 +937,8 @@ class NativeModuleAliasMixin:
             return None
         if kind == "traceback.print_exc":
             self.builder.call(self.runtime["py_exc_traceback_print_current"], [])
+            # A stream that the program put in sys.stderr can raise.
+            self._emit_post_call_err_check()
             return self._emit_none_literal()
         result = self.builder.call(
             self.runtime["py_exc_traceback_format_current"],

@@ -106,6 +106,8 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_sys_stream_state = extern("py_sys_stream_state", (c_int64,), c_int64)
+py_print_to_assigned_stderr = extern("py_print_to_assigned_stderr", (c_ptr,), c_void)
 
 define_global_ptr_null("py_traceback_class_cache")
 define_global_ptr_null("py_frame_class_cache")
@@ -946,8 +948,14 @@ def py_exc_traceback_format_current():
 
 @c_abi_export("py_exc_traceback_print_current")
 def py_exc_traceback_print_current() -> None:
-    # The shared result is the immortal None singleton on this branch.
-    _tb_current_call(1)
+    if py_sys_stream_state(2) == 0:
+        # The shared result is the immortal None singleton on this branch.
+        _tb_current_call(1)
+        return
+    text = _tb_current_call(0)
+    if ptr_is_null(text) == 0:
+        py_print_to_assigned_stderr(text)
+        py_decref(text)
 
 
 @c_abi_export("py_exc_handled_current")
