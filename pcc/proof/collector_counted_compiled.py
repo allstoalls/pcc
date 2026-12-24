@@ -7,28 +7,25 @@ leaves memory that shows the heap after it.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 
-from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
-from pcc.proof.collection import Edge, First, Later, Member, Ref, clash, look
+from pcc.proof.arithmetic import nat_eq_true
+from pcc.proof.collection import Edge, First, Later, Member, Ref, look
 from pcc.proof.collector_counted_heap import (
-    Bare, Empties, InLine, Kid, Kids, Line, Nobody, NoMore, Single, all_dropped, all_waiting, drop, drop_edges, drop_run, dropped, empties, kids_of,
-    line_stays, not_named, queue, turned, waits,
+    Bare, Kid, Kids, Line, Single, all_dropped, all_waiting, drop_edges, drop_run, dropped, kids_of, line_stays, not_named,
+    queue, turned, waits,
 )
 from pcc.proof.collector_counted_kept import by_value
-from pcc.proof.collector_counted_letting import on_shelf, placed
+from pcc.proof.collector_counted_letting import placed
 from pcc.proof.collector_counted_memory import Word
 from pcc.proof.collector_counted_shown import (
-    Closed, Formed, Keeps, OnePool, Pool, SameBlock, Shelf, Showing, Shown, Stays, StaysHere, all_dropped_named, form_moves, named, shelf_moves,
+    Keeps, OnePool, Pool, SameBlock, Shelf, Showing, Shown, Stays, StaysHere, all_dropped_named, form_moves, shelf_moves,
 )
 from pcc.proof.collector_counted_slot_loop import Counts, Quiet, drop_lives
-from pcc.proof.collector_refinement import differ, otherwise
-from pcc.proof.heap_safety import (
-    Good, Heap, Sound, and_false_left, and_false_right, remove, run_good, with_one,
-)
+from pcc.proof.collector_refinement import otherwise
+from pcc.proof.heap_safety import Heap, Sound, and_false_left, and_false_right, remove, run_good, with_one
 from pcc.proof.memory import Memory
-from pcc.proof.prelude import Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible
+from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, sym, trans
+from pcc.proof.runtime import Bool, Fn, Nat, Pi, Type, impossible
 
 
 # -- the heap after the slots of one object ----------------------------------

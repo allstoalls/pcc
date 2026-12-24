@@ -11,22 +11,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_of_eq, nat_eq_refl, nat_eq_true
-from pcc.proof.collection import First, Later, Member, clash, look
+from pcc.proof.collection import First, Later, clash, look
 from pcc.proof.collector_counted_code import fixed, obtain
-from pcc.proof.collector_counted_discard import put_at, put_off, put_other, reads, reads_back, stores_word, takes_any
+from pcc.proof.collector_counted_discard import put_at, put_off, put_other, reads, reads_back, stores_word
 from pcc.proof.collector_counted_heap import InLine, Line, Single, turned
 from pcc.proof.collector_counted_kept import by_value, other_space, other_top, space_is_no_top, top_is_no_space
-from pcc.proof.collector_counted_letting import on_shelf, placed
+from pcc.proof.collector_counted_letting import placed
 from pcc.proof.collector_counted_memory import Address, Host, Number, Word
 from pcc.proof.collector_counted_shown import (
-    Closed, Keeps, NoneKept, OnePool, Pool, Room, Shelf, Showing, Shown, Stays, StaysHere, far_word, form_moves, named, room_moves, shelf_moves,
+    Closed, Keeps, NoneKept, OnePool, Pool, Room, Shelf, Showing, Shown, Stays, StaysHere, form_moves, named, shelf_moves,
 )
-from pcc.proof.collector_counted_words import is_number, load_at, plus, store_at, takes_word, word_cell
+from pcc.proof.collector_counted_words import plus, takes_word, word_cell
 from pcc.proof.collector_refinement import branch, differ, otherwise, step
 from pcc.proof.heap_safety import Heap
 from pcc.proof.memory import At, Count, Done, Link, Memory, Out, World, bind, put
-from pcc.proof.prelude import Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, Tt, absurd, cong, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, linear, nonneg, suc
+from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, sym, trans
+from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, linear, nonneg, suc
 
 
 # -- memory after it ---------------------------------------------------------

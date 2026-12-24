@@ -12,25 +12,26 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
 from pcc.proof.candidate_revalidation import counted
-from pcc.proof.collection import First, Later, Member, clash, into, look, tally
-from pcc.proof.collector_counted_code import fixed, obtain, release, retain
-from pcc.proof.collector_counted_compiled import on_open_shelf, quiet_block, same_heap
-from pcc.proof.collector_counted_discard import reads, stores_word
-from pcc.proof.collector_counted_ends import Ending, ItEnded, it_ends, line_apart, owner_lives
-from pcc.proof.collector_counted_heap import Bare, InLine, IsSingle, Line, Nobody, in_nobody, many, turned
+from pcc.proof.collection import First, Later, Member, into, look, tally
+from pcc.proof.collector_counted_code import release, retain
+from pcc.proof.collector_counted_compiled import on_open_shelf, quiet_block
+from pcc.proof.collector_counted_discard import stores_word
+from pcc.proof.collector_counted_ends import ItEnded, it_ends
+from pcc.proof.collector_counted_heap import InLine, IsSingle, Line, Nobody, many, turned
 from pcc.proof.collector_counted_kept import by_value
 from pcc.proof.collector_counted_memory import Address, Host, Number, Word, word_plain
 from pcc.proof.collector_counted_programs import Doing, EndsOne, GivesUp, Rests, Retains
 from pcc.proof.collector_counted_shown import OnePool, Pool, Showing, Shown, StaysHere, form_moves, shelf_moves
 from pcc.proof.collector_counted_slot_loop import Counts, NobodyWaits, Quiet, loads, one_less, put_elsewhere, put_here, quiet_put
-from pcc.proof.collector_counted_words import is_number, load_at, minus, plus, store_at
+from pcc.proof.collector_counted_words import is_number, minus, plus
 from pcc.proof.collector_refinement import branch, otherwise, step
 from pcc.proof.heap_safety import (
-    Acquire, Good, Heap, Reach, Release, Sound, State, and_false_right, lower, lowered, move_good, named_is_live, perform, raised, run_good,
+    Acquire, Good, Heap, Reach, Release, Sound, State, and_false_right, lower, lowered, move_good, named_is_live, perform,
+    raised,
 )
-from pcc.proof.memory import At, Count, Done, Memory, Out, World, bind, put
+from pcc.proof.memory import At, Count, Done, Memory, Out, World, put
 from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, cong, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, nonneg, suc
+from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, impossible, linear, nonneg, suc
 
 
 class Operation[a: Heap, m: Memory, open: Fn[Nat, Bool], empty: Nat, pools: Nat, out: Fn[Nat, Out[Unit]]](Data):

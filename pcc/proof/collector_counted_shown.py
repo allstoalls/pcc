@@ -16,15 +16,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import band_left, both, nat_eq_refl, nat_eq_true
-from pcc.proof.collection import Edge, First, Later, Member, Ref, clash, look
-from pcc.proof.collector_counted_heap import Bare, Kid, Kids, Line, NoMore, all_dropped, drop, drop_edges, dropped, kids_of, turned
+from pcc.proof.collection import Edge, First, Later, Member, Ref, look
+from pcc.proof.collector_counted_heap import Bare, Kid, Kids, Line, NoMore, all_dropped, drop, drop_edges, dropped
 from pcc.proof.collector_counted_memory import Address, Number, Word
 from pcc.proof.collector_counted_slot_loop import Counts, Holding, Marked, NoSlots, Row, eight_more
 from pcc.proof.collector_counted_words import takes_word, word_cell
 from pcc.proof.heap_safety import Heap, Sound, and_false_left, and_false_right, only, remove, surviving
 from pcc.proof.memory import At, Cell, Count, Link, Memory, State, Zero
-from pcc.proof.prelude import Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, nonneg, suc
+from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, cong, sym, trans
+from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, nonneg
 
 
 # -- the references of one object --------------------------------------------

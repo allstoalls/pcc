@@ -9,13 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import band_left, nat_eq_refl, nat_eq_true
-from pcc.proof.collection import Edge, First, Later, Member, Ref, clash, inside, look
+from pcc.proof.collection import Edge, First, Later, Member, Ref, inside, look
 from pcc.proof.collector_counted_code import discard
 from pcc.proof.collector_counted_discard import (
-    Bodied, Body, GivesBack, chooses, gives_back, goes_back, is_small, keeps, keeps_it, kept, looks, put_other, reads, starts, untyped,
+    Bodied, Body, GivesBack, gives_back, goes_back, is_small, keeps, keeps_it, kept, looks, put_other, reads, starts, untyped,
 )
 from pcc.proof.collector_counted_heap import (
-    Bare, Discards, InLine, IsSingle, Line, NoMore, Single, discarded, discards, give_line, names_none, turned, untouched,
+    Discards, InLine, Line, Single, discarded, discards, give_line, names_none, turned, untouched,
 )
 from pcc.proof.collector_counted_kept import (
     by_place, by_value, kept_block, kept_link, kept_own, kept_type, other_space, other_top, space_is_no_top, table_space, table_top, table_word,
@@ -23,16 +23,16 @@ from pcc.proof.collector_counted_kept import (
 )
 from pcc.proof.collector_counted_memory import Address, Host, Number, Word
 from pcc.proof.collector_counted_shown import (
-    Closed, Formed, Keeps, NoneKept, OnePool, Pool, Room, SameBlock, Shelf, Showing, Shown, Stays, StaysHere, flagged, form_moves, has_edge, is_named,
-    member_of, named, named_left, room_moves, shelf_moves,
+    Closed, Keeps, OnePool, Pool, Room, SameBlock, Shelf, Showing, Shown, Stays, StaysHere, flagged, form_moves, is_named,
+    member_of, named, named_left, shelf_moves,
 )
-from pcc.proof.collector_counted_slot_loop import Counts, one_less
+from pcc.proof.collector_counted_slot_loop import one_less
 from pcc.proof.collector_counted_words import is_number, takes_word, word_cell
 from pcc.proof.collector_refinement import branch, differ, otherwise, step
-from pcc.proof.heap_safety import Good, Heap, Sound, only, surviving, surviving_member
-from pcc.proof.memory import At, Cell, Count, Done, Link, Memory, Out, World
-from pcc.proof.prelude import Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, absurd, cong, monus, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, nonneg, suc
+from pcc.proof.heap_safety import Heap, Sound, only, surviving, surviving_member
+from pcc.proof.memory import At, Count, Done, Link, Memory, Out, World
+from pcc.proof.prelude import Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, cong, monus, sym, trans
+from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, nonneg
 
 
 def placed(home: Fn[Nat, Nat], v: Nat, k: Nat) -> Fn[Nat, Nat]:

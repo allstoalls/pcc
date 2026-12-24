@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
+from pcc.proof.arithmetic import nat_eq_refl
 from pcc.proof.collector_counted_code import discard
 from pcc.proof.collector_counted_free import Frees, Head, Heads, frees
 from pcc.proof.collector_counted_heap import turned
 from pcc.proof.collector_counted_memory import Address, Host, Number, Word, after_four, as_word, rest_of_four
-from pcc.proof.collector_counted_shown import Room, flagged
+from pcc.proof.collector_counted_shown import flagged
 from pcc.proof.collector_counted_source import pcc_rt_object_free
 from pcc.proof.collector_counted_words import (
     carry, fourth, frees_word, is_number, load_at, low_and_none, minus, plus, quarter, store_at, takes_word, times_number, word_cell,
@@ -22,8 +22,8 @@ from pcc.proof.collector_counted_words import (
 from pcc.proof.collector_refinement import branch, differ, missed, otherwise, step
 from pcc.proof.integer import monus_add, pick
 from pcc.proof.memory import At, Bits, Cell, Count, Done, Flags, Link, Memory, Out, State, World, Zero, as_flags, bind, put, same_kind
-from pcc.proof.prelude import Eq, Refl, Tt, Unit, cong, monus, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, linear, nonneg, suc
+from pcc.proof.prelude import Eq, Refl, Tt, Unit, cong, monus, trans
+from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, impossible, linear, nonneg, suc
 
 
 # -- the place of a pool -----------------------------------------------------

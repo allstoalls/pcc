@@ -17,7 +17,6 @@ elements of an object that the program keeps.
 from __future__ import annotations
 
 from pcc.proof.collector_counted_memory import Address, Number, Word, load_word, rest_of_four
-from pcc.proof.integer import int_add, int_eq, int_sub
 from pcc.proof.memory import At, Cell, Count, Done, Fault, Link, Memory, Null, Out, Ptr, Raw, Zero, bind, cell, put
 from pcc.proof.prelude import Tt, Unit
 from pcc.proof.runtime import Bool, Fn, Int, Nat, nonneg, suc

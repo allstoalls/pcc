@@ -12,29 +12,28 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true, zero_add
-from pcc.proof.collection import Edge, First, Later, Member, Ref, clash, look
+from pcc.proof.collection import Edge, First, Later, Member, Ref, look
 from pcc.proof.collector_counted_code import discard, end_object, end_slot
 from pcc.proof.collector_counted_compiled import Filled, filled_all, neither_one, quiet_block, same_heap, slots_shown
 from pcc.proof.collector_counted_discard import Bodied, Body, reads, reads_back, stores_word, takes_any
 from pcc.proof.collector_counted_heap import (
-    Bare, Empties, Ends, InLine, IsSingle, Kids, Last, Line, Next, NoMore, Nobody, Single, all_dropped, all_waiting, discard_size, discarded, empties,
-    itself, less_left, many, no_steps, slots_size, turned,
+    Empties, Ends, InLine, IsSingle, Kids, Last, Line, Next, Single, all_dropped, all_waiting, discard_size, discarded,
+    empties, less_left, many, no_steps, slots_size, turned,
 )
-from pcc.proof.collector_counted_kept import by_value
-from pcc.proof.collector_counted_letting import Firsts, LetGo, LetsGo, lets_go_of, line_rest, line_single, placed
+from pcc.proof.collector_counted_letting import Firsts, LetsGo, lets_go_of, line_rest, line_single, placed
 from pcc.proof.collector_counted_memory import Address, Host, Number, Word
 from pcc.proof.collector_counted_shown import (
-    Form, Formed, Room, Showing, Shown, flagged, has_edge, member_of, named, once, room_moves, slot_count,
+    Form, Showing, Shown, flagged, has_edge, member_of, named, once, room_moves, slot_count,
 )
 from pcc.proof.collector_counted_slot_loop import (
-    Apart, Chain, Counts, Gives, NobodyWaits, Quiet, Row, Waits, chain_same, put_elsewhere, put_here, quiet_put, slots_give,
+    Apart, Chain, Counts, Gives, NobodyWaits, Quiet, Waits, chain_same, put_elsewhere, put_here, quiet_put, slots_give,
 )
 from pcc.proof.collector_counted_words import is_number, load_at, plus, store_at, takes_word, times_number, word_cell
-from pcc.proof.collector_refinement import branch, otherwise, step
+from pcc.proof.collector_refinement import branch, step
 from pcc.proof.heap_safety import Good, Heap, Sound, with_one
-from pcc.proof.memory import At, Count, Done, Link, Memory, Out, Unfinished, World, bind, put
+from pcc.proof.memory import At, Count, Done, Link, Memory, Out, World, bind, put
 from pcc.proof.prelude import Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, absurd, cong, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, nonneg, suc
+from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, linear, nonneg, suc
 
 
 # -- the code around the loop over the slots ---------------------------------
