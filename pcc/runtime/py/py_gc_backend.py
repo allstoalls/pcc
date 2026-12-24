@@ -1098,6 +1098,7 @@ def pcc_gc_scheduler_queue_pop_into(queue, out_slot) -> int:
 pcc_gc_gray_worklist_unregister = extern(
     "pcc_gc_gray_worklist_unregister", (), c_void
 )
+py_class_thread_exit = extern("py_class_thread_exit", (), c_void)
 pcc_gc_alloc_stage_thread_exit = extern(
     "pcc_gc_alloc_stage_thread_exit", (), c_void
 )
@@ -1115,6 +1116,7 @@ def pcc_gc_thread_unregister_buffers() -> None:
     # Publish the batch of allocation debt the thread had not yet published.
     _live_bytes_flush()
     pcc_gc_young_log_thread_exit()
+    py_class_thread_exit()
     # Called on thread exit. The removed C runtime flushed and freed a
     # PER-THREAD backend-4 medium store-buffer state here. This runtime keeps the
     # backend-4 store buffer as GLOBAL state (see _store_buffer_medium_head;
