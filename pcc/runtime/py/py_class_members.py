@@ -4440,6 +4440,40 @@ def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+@c_abi_export("pcc_class_bind_member")
+def pcc_class_bind_member(cls, obj, name):
+    """NEW member ``name`` of ``cls`` bound to ``obj``, a runtime object whose
+    class it is; NULL when no class of the MRO has it."""
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return null()
+    found = null()
+    index: int = 0
+    while index < n_mro and ptr_is_null(found) != 0:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(owner) == 0:
+            attrs = py_class_attrs_dict(owner, 0)
+            if ptr_is_null(attrs) == 0:
+                found = py_dict_get(attrs, key)
+        index = index + 1
+    py_decref(key)
+    if ptr_is_null(found) != 0:
+        return null()
+    if is_tagged_int(found) == 0 and load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
+        if _function_binds_instance(found) == 0:
+            return found
+        bound = py_instance_bind_method(found, obj, name)
+        py_decref(found)
+        return bound
+    bound = _descriptor_call_get(found, obj, cls)
+    if ptr_is_null(bound) == 0 or py_err_occurred() != 0:
+        py_decref(found)
+        return bound
+    return found
+
+
 def _super_object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # A call of the class through a variable: super.__new__(cls, type, obj).
     count: int = py_tuple_len(args)

@@ -47,7 +47,7 @@ that bring them back.
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
 | `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
-| `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
+| `concurrent.futures` | CPython's files | see `unchanged_modules.README.md`. Its executors link only when a program names them; `ProcessPoolExecutor` needs `multiprocessing`, which pcc does not have yet |
 | `json` | port | CPython 3.15's `json` package; see `json.README.md`. `json.tool` is CPython's file |
 | `math` | complete | Modules/mathmodule.c in Python over pcc's own libm; `fma` works on exact integers |
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
@@ -75,7 +75,7 @@ that bring them back.
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
 | `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
-| `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. No trace or profile hooks. |
+| `threading` | port | CPython 3.15's file over native threads; its header lists the differences. Direct calls such as `threading.Event()` make the runtime's own objects, whose types are `threading`'s and `_thread`'s classes. No trace or profile hooks |
 | `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
 | `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
 | `resource` | port | macOS and Linux, with `prlimit` on Linux |

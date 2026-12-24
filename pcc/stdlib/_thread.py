@@ -6,12 +6,18 @@ no GIL. Locks are the runtime's own objects.
 
 import sys as _sys
 
-from pcc.extern import c_int64, c_obj, c_ptr, extern
+from pcc.extern import c_int64, c_obj, c_ptr, c_str, extern
 
 _get_ident = extern("py_threading_get_ident", (), c_int64)
 _box_int = extern("py_int_from_i64", (c_int64,), c_obj)
 _lock_new = extern("py_threading_lock_new", (), c_obj)
 _rlock_new = extern("py_threading_rlock_new", (), c_obj)
+_register_class = extern("py_threading_register_class", (c_int64, c_obj), c_int64)
+_lock_acquire = extern("py_threading_lock_acquire_args", (c_obj, c_obj, c_obj), c_int64)
+_lock_release = extern("py_threading_lock_release", (c_obj,), c_int64)
+_rlock_release = extern("py_threading_rlock_release", (c_obj,), c_int64)
+_lock_locked = extern("py_threading_lock_locked", (c_obj,), c_int64)
+_state_key = extern("py_threading_state_key", (), c_int64)
 _event_new = extern("py_threading_event_new", (), c_obj)
 _event_wait = extern("py_threading_event_wait", (c_ptr,), c_int64)
 # The target is an object: a function named in a c_ptr place is passed as
@@ -33,6 +39,31 @@ def get_ident():
     return _box_int(_get_ident())
 
 
+_system_number = extern("pcc_system_thread_number", (), c_int64)
+
+
+def get_native_id():
+    """Return a non-negative integer identifying the thread as reported
+    by the OS (kernel). This may be used to uniquely identify a
+    particular thread within a system."""
+    return _box_int(_system_number())
+
+
+_system_set_name = extern("pcc_system_thread_set_name", (c_str,), c_int64)
+
+
+def set_name(name):
+    """Set the name of the current thread."""
+    if type(name) is not str:
+        raise TypeError(f"set_name() argument 'name' must be str, not {type(name).__name__}")
+    # The longest names that the systems take, without the end byte.
+    data = name.encode(errors="replace")[:63 if _sys.platform == "darwin" else 15]
+    data = data.split(b"\0")[0]
+    error = _system_set_name(data.decode(errors="ignore"))
+    if error < 0:
+        raise OSError(-error, "cannot set the name of the thread")
+
+
 _main_ident = get_ident()
 
 
@@ -49,17 +80,191 @@ def daemon_threads_allowed():
     return True
 
 
+class lock:
+    """A lock object is a synchronization primitive.  To create a lock,
+    call threading.Lock().  Methods are:
+
+    acquire() -- lock the lock, possibly blocking until it can be obtained
+    release() -- unlock of the lock
+    locked() -- test whether the lock is currently locked
+
+    A lock is not owned by the thread that locked it; another thread may
+    unlock it.  A thread attempting to lock a lock that it has already locked
+    will block until another thread unlocks it.  Deadlocks may ensue."""
+
+    __slots__ = ()
+
+    def __new__(cls):
+        return _lock_new()
+
+    def __init_subclass__(cls):
+        raise TypeError("type '_thread.lock' is not an acceptable base type")
+
+    def acquire(self, /, blocking=True, timeout=-1):
+        """Lock the lock.
+
+        Without argument, this blocks if the lock is already locked
+        (even by the same thread), waiting for another thread to release
+        the lock, and return True once the lock is acquired.
+        With an argument, this will only block if the argument is true,
+        and the return value reflects whether the lock is acquired.
+        The blocking operation is interruptible."""
+        return _acquired(_lock_acquire(self, blocking, timeout))
+
+    def release(self, /):
+        """Release the lock.
+
+        Allows another thread that is blocked waiting for
+        the lock to acquire the lock.  The lock must be in the locked state,
+        but it needn't be locked by the same thread that unlocks it."""
+        if _lock_release(self) != 0:
+            raise
+
+    def locked(self, /):
+        """Return whether the lock is in the locked state."""
+        return _lock_locked(self) != 0
+
+    def acquire_lock(self, /, blocking=True, timeout=-1):
+        """An obsolete synonym of acquire()."""
+        return self.acquire(blocking, timeout)
+
+    def release_lock(self, /):
+        """An obsolete synonym of release()."""
+        self.release()
+
+    def locked_lock(self, /):
+        """An obsolete synonym of locked()."""
+        return self.locked()
+
+    def __enter__(self, /):
+        """Lock the lock."""
+        return self.acquire()
+
+    def __exit__(self, exc_type, exc_value, exc_tb, /):
+        """Release the lock."""
+        self.release()
+
+    def __repr__(self, /):
+        return f"<{'locked' if self.locked() else 'unlocked'} _thread.lock object at {hex(id(self))}>"
+
+    def _at_fork_reinit(self, /):
+        # fork() runs while there is one thread.
+        if self.locked():
+            self.release()
+
+
+class RLock:
+    def __new__(cls):
+        if cls is RLock:
+            return _rlock_new()
+        made = object.__new__(cls)
+        made._native = _rlock_new()
+        return made
+
+    # An instance of a subclass holds the runtime's lock; an instance of this
+    # class is one.
+
+    def acquire(self, /, blocking=True, timeout=-1):
+        """Lock the lock.
+
+        `blocking` indicates whether we should wait
+        for the lock to be available or not.  If `blocking` is False
+        and another thread holds the lock, the method will return False
+        immediately.  If `blocking` is True and another thread holds
+        the lock, the method will wait for the lock to be released,
+        take it and then return True.
+        (note: the blocking operation is interruptible.)
+
+        In all other cases, the method will return True immediately.
+        Precisely, if the current thread already holds the lock, its
+        internal counter is simply incremented. If nobody holds the lock,
+        the lock is taken and its internal counter initialized to 1."""
+        return _acquired(_lock_acquire(_native_rlock(self), blocking, timeout))
+
+    def release(self, /):
+        """Release the lock.
+
+        Allows another thread that is blocked waiting for the lock
+        to acquire the lock.  The lock must be in the locked state,
+        and must be locked by the same thread that unlocks it; otherwise a
+        `RuntimeError` is raised.
+
+        Do note that if the lock was acquire()d several times in a row by
+        the current thread, release() needs to be called as many times for
+        the lock to be available for other threads."""
+        if _rlock_release(_native_rlock(self)) != 0:
+            raise
+
+    def locked(self, /):
+        """Return a boolean indicating whether this object is locked right now."""
+        return _lock_locked(_native_rlock(self)) != 0
+
+    def __enter__(self, /):
+        """Lock the lock."""
+        return self.acquire()
+
+    def __exit__(self, exc_type, exc_value, exc_tb, /):
+        """Release the lock."""
+        self.release()
+
+    def __repr__(self, /):
+        native = _native_rlock(self)
+        kind = type(self)
+        return (f"<{'locked' if self.locked() else 'unlocked'} {kind.__module__}.{kind.__qualname__} object "
+                f"owner={native._owner} count={native._count} at {hex(id(self))}>")
+
+    def _is_owned(self, /):
+        """For internal use by `threading.Condition`."""
+        native = _native_rlock(self)
+        return native._count > 0 and native._owner == _state_key()
+
+    def _recursion_count(self, /):
+        """For internal use by reentrancy checks."""
+        return _native_rlock(self)._count if self._is_owned() else 0
+
+    def _release_save(self, /):
+        """For internal use by `threading.Condition`."""
+        native = _native_rlock(self)
+        state = native._count, native._owner
+        if state[0] == 0:
+            raise RuntimeError("cannot release un-acquired lock")
+        for _ in range(state[0]):
+            self.release()
+        return state
+
+    def _acquire_restore(self, state, /):
+        """For internal use by `threading.Condition`."""
+        for _ in range(state[0]):
+            self.acquire()
+
+    def _at_fork_reinit(self, /):
+        # fork() runs while there is one thread.
+        for _ in range(self._recursion_count()):
+            self.release()
+
+
+def _native_rlock(lock):
+    return lock if type(lock) is RLock else lock._native
+
+
+def _acquired(status):
+    if status < 0:
+        raise
+    return status == 0
+
+
+LockType = lock
+_register_class(0, lock)
+_register_class(1, RLock)
+
+
 def allocate_lock():
-    """Create a new lock object."""
+    """Create a new lock object. See help(type(threading.Lock())) for
+information about locks."""
     return _lock_new()
 
 
 allocate = allocate_lock
-
-
-def RLock():
-    """Create a reentrant lock."""
-    return _rlock_new()
 
 
 class _LocalState:

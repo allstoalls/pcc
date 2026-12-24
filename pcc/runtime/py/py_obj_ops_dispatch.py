@@ -260,6 +260,9 @@ py_threading_rlock_acquire = extern(
 py_threading_rlock_release = extern(
     "py_threading_rlock_release", (c_ptr,), c_int64
 )
+py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
+py_threading_member = extern("py_threading_member", (c_ptr, c_ptr), c_ptr)
+pcc_class_bind_member = extern("pcc_class_bind_member", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_threading_lock_locked = extern(
     "py_threading_lock_locked", (c_ptr,), c_int64
 )
@@ -3704,6 +3707,10 @@ def _file_class_derives(kind: int, cls) -> int:
     own = _file_class(kind)
     if ptr_is_null(own) != 0:
         return 0
+    return _class_derives(own, cls)
+
+
+def _class_derives(own, cls) -> int:
     if ptr_eq(own, cls) != 0:
         return 1
     count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -3764,7 +3771,18 @@ def py_type_builtin(o):
         return _builtin_type_class_for_tag(PY_TYPE_CLASS)
     if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
         return _builtin_type_class_for_tag(-6)
+    if _is_sync_tag(tag) != 0:
+        cls = py_threading_class_of(o)
+        if ptr_is_null(cls) == 0:
+            return cls
     return _builtin_type_class_for_tag(tag)
+
+
+def _is_sync_tag(tag: int) -> int:
+    if (tag == PY_TYPE_THREAD_LOCK or tag == PY_TYPE_THREAD_RLOCK or tag == PY_TYPE_THREAD_EVENT
+            or tag == PY_TYPE_THREAD_CONDITION or tag == PY_TYPE_THREAD_SEMAPHORE):
+        return 1
+    return 0
 
 
 @c_abi_export("py_builtin_type_for_tag")
@@ -6456,6 +6474,17 @@ def _py_obj_getattr_impl(o, name, fallback):
         sync_method = _py_sync_method_bound(o, tag, name)
         if ptr_is_null(sync_method) == 0:
             return sync_method
+    if _is_sync_tag(tag) != 0:
+        # What the object does not do itself comes from its class.
+        result = py_threading_member(o, name)
+        if ptr_is_null(result) == 0:
+            return result
+        cls = py_threading_class_of(o)
+        if ptr_is_null(cls) == 0:
+            result = pcc_class_bind_member(cls, o, name)
+            py_decref(cls)
+            if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+                return result
     if tag == PY_TYPE_LIST and strcmp(name, cstr("append")) == 0:
         return _py_list_append_bound(o)
     if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
@@ -9368,6 +9397,12 @@ def _instance_of_class(o, cls) -> int:
         # The file classes share one tag too.
         if _file_class_derives(py_file_type_kind(o), cls) != 0:
             return 1
+    if _is_sync_tag(tag) != 0:
+        own = py_threading_class_of(o)
+        if ptr_is_null(own) == 0:
+            derives: int = _class_derives(own, cls)
+            py_decref(own)
+            return derives
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_ellipsis")) != 0:
         return 1 if tag == PY_TYPE_ELLIPSIS else 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_notimplemented")) != 0:

@@ -11,6 +11,14 @@ def show(call, *arguments):
         print(type(error).__name__, str(error).replace(root, "ROOT"))
 
 
+def remove_again(box, key):
+    # A Maildir's keys hold the time and the process.
+    try:
+        box.remove(key)
+    except KeyError as error:
+        return error.args == (f"No message with key: {key!r}",) or error.args[0].replace(str(key), "KEY")
+
+
 def letter(subject, body="line one\nFrom the start\n"):
     m = email.message.Message(); m["Subject"] = subject; m["From"] = "a@example.com"; m.set_payload(body); return m
 
@@ -22,7 +30,7 @@ for kind, name in ((mailbox.mbox, "mbox"), (mailbox.MMDF, "mmdf"), (mailbox.Baby
     first = box[keys[0]]; print(type(first).__name__, first["from"], repr(first.get_payload()), keys[0] in box, box.get("nothing"), box.get_string(keys[1]).splitlines(), box.get_bytes(keys[2])[:14])
     with box.get_file(keys[3]) as file:
         print(file.readline(), file.read())
-    box[keys[1]] = letter("changed"); box.remove(keys[2]); box.discard(keys[2]); show(box.remove, keys[2]); show(box.__getitem__, "none")
+    box[keys[1]] = letter("changed"); box.remove(keys[2]); box.discard(keys[2]); show(remove_again, box, keys[2]); show(box.__getitem__, "none")
     print(sorted(m["subject"] for m in box.values()), len(box.keys()), box.pop(keys[3])["subject"], len(box)); box.flush()
     box.unlock() if name != "maildir" else None
     box.close()

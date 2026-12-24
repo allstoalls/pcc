@@ -485,6 +485,18 @@ class MethodCallExpressionLoweringMixin:
             )
         return None if name is None else self._emit_may_park_value_call(expr, name)
 
+    def _maybe_emit_unproven_may_park_call(self, expr: Call) -> Optional[ir.Value]:
+        """Call a method of an object of unknown class so that a parking
+        method parks this resumable function, not its carrier."""
+        from pcc.frontends.python.codegen.generator_lowering import (
+            _spill_function, looked_up_parking_method_key,
+        )
+        context = _spill_function(self)
+        if context is None or self._expr_looks_cpython(expr.func.obj):
+            return None
+        name = looked_up_parking_method_key(self, expr, context[0], context[1])
+        return None if name is None else self._emit_may_park_value_call(expr, name)
+
     def _emit_closure_method_call(self, obj_expr, attr_name, args, kwargs, span, call_expr):
         """Call a function-local class closure method through its function object.
 
@@ -1482,6 +1494,10 @@ class MethodCallExpressionLoweringMixin:
         # keep their Python behavior on the shared signature-binding path.
         class_object = self._class_object_hint_for_expr(attr.obj)
         receiver_class = class_object or self._class_hint_for_expr(attr.obj)
+        if receiver_class is None and attr.name in self._vthread_may_park_method_names:
+            parked = self._maybe_emit_unproven_may_park_call(expr)
+            if parked is not None:
+                return parked
         if receiver_class is not None:
             binding_owner = self._resolve_method_mro(receiver_class, attr.name)
             binding_fd = self._native_class_method_def(binding_owner, attr.name)

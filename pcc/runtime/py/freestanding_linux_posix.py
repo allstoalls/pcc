@@ -126,6 +126,19 @@ def pcc_system_thread_identity() -> i64:
     return _kernel_call(186, 0, 0, 0, 0, 0, 0)
 
 
+@c_abi_export("pcc_system_thread_number")
+def pcc_system_thread_number() -> i64:
+    """The number by which the system's tools show the calling thread."""
+    return pcc_system_thread_identity()
+
+
+@c_abi_export("pcc_system_thread_set_name")
+def pcc_system_thread_set_name(name: c_ptr) -> i64:
+    """Give the calling thread the name that the system's tools show. 0 or a
+    negative errno."""
+    return _kernel_call(157, 15, ptr_to_int(name), 0, 0, 0, 0)  # prctl(PR_SET_NAME)
+
+
 @c_abi_export("pcc_system_thread_signal")
 def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
     """0 or a negative errno."""

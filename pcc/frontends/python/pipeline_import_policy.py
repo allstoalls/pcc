@@ -462,11 +462,10 @@ def owned_base_module(module_name: str) -> bool:
 
 
 def owned_base(module_name: str, name: str) -> bool:
-    """owned_base_module for one name: threading has a compiled provider, but
-    its locks, events, conditions and semaphores are runtime objects without
-    a class."""
+    """owned_base_module for one name: threading has a compiled provider with
+    the classes of its events, conditions and semaphores."""
     if module_name == "threading":
-        return name in THREADING_DISPATCH_OWNED
+        return name == "get_ident"
     return owned_base_module(module_name)
 
 

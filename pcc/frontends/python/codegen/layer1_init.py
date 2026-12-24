@@ -213,6 +213,7 @@ class Layer1InitMixin:
         self._vthread_may_park_func_names: set[str] = set()
         self._vthread_may_park_method_ids: set[int] = set()
         self._vthread_may_park_method_keys: set[str] = set()
+        self._vthread_may_park_method_names: set[str] = set()
         self._vthread_rejected_park_boundaries: dict[str, str] = {}
         self.builder: Optional[ir.IRBuilder] = None
         self.current_function: Optional[ir.Function] = None

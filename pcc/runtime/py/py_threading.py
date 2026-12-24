@@ -119,6 +119,11 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
 py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
@@ -836,6 +841,124 @@ def py_threading_current_thread():
     return py_int_from_i64(pcc_current_thread_id())
 
 
+# The classes that type() gives for these objects. _thread and threading define
+# them in Python and register them; the objects themselves have no class word.
+_SYNC_LOCK = 0
+_SYNC_RLOCK = 1
+_SYNC_EVENT = 2
+_SYNC_CONDITION = 3
+_SYNC_SEMAPHORE = 4
+_SYNC_BOUNDED = 5
+define_global_ptr_null("pcc_sync_class_lock")
+define_global_ptr_null("pcc_sync_class_rlock")
+define_global_ptr_null("pcc_sync_class_event")
+define_global_ptr_null("pcc_sync_class_condition")
+define_global_ptr_null("pcc_sync_class_semaphore")
+define_global_ptr_null("pcc_sync_class_bounded")
+
+
+def _sync_class_slot(kind: int):
+    if kind == _SYNC_LOCK:
+        return global_addr("pcc_sync_class_lock")
+    if kind == _SYNC_RLOCK:
+        return global_addr("pcc_sync_class_rlock")
+    if kind == _SYNC_EVENT:
+        return global_addr("pcc_sync_class_event")
+    if kind == _SYNC_CONDITION:
+        return global_addr("pcc_sync_class_condition")
+    if kind == _SYNC_SEMAPHORE:
+        return global_addr("pcc_sync_class_semaphore")
+    return global_addr("pcc_sync_class_bounded")
+
+
+@c_abi_export("py_threading_register_class")
+def py_threading_register_class(kind: int, cls) -> int:
+    """Make ``cls`` the class of the objects of ``kind`` (_SYNC_*): 0, or -1.
+    A module registers its classes once, before a second thread exists."""
+    slot = _sync_class_slot(kind)
+    if ptr_is_null(load_ptr(slot, 0)) and ptr_is_null(pcc_gc_scheduler_root_register_handle(slot)):
+        return -1
+    pcc_gc_store_root(slot, cls)
+    return 0
+
+
+def _sync_class(kind: int):
+    """NEW class of the kind, or NULL when its module is not in the program."""
+    cls = pcc_gc_load_ptr(null(), _sync_class_slot(kind))
+    if not ptr_is_null(cls):
+        py_incref_extern(cls)
+    return cls
+
+
+def _sync_kind(o) -> int:
+    if ptr_is_null(o) or is_tagged_int(o):
+        return -1
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_THREAD_LOCK:
+        return _SYNC_LOCK
+    if tag == PY_TYPE_THREAD_RLOCK:
+        return _SYNC_RLOCK
+    if tag == PY_TYPE_THREAD_EVENT:
+        return _SYNC_EVENT
+    if tag == PY_TYPE_THREAD_CONDITION:
+        return _SYNC_CONDITION
+    if tag == PY_TYPE_THREAD_SEMAPHORE:
+        return _SYNC_BOUNDED if load_i64(o, 56) >= 0 else _SYNC_SEMAPHORE
+    return -1
+
+
+@c_abi_export("py_threading_class_of")
+def py_threading_class_of(o):
+    """NEW class of a lock, event, condition or semaphore; NULL for another
+    object, or when the program does not have the module of the class."""
+    kind: int = _sync_kind(o)
+    return null() if kind < 0 else _sync_class(kind)
+
+
+@c_abi_export("py_threading_member")
+def py_threading_member(o, name):
+    """NEW value of a data attribute that the class's Python code keeps, or
+    NULL. The representations of the classes read them."""
+    kind: int = _sync_kind(o)
+    if kind == _SYNC_RLOCK:
+        if strcmp(name, cstr("_owner")) == 0:
+            return py_int_from_i64(load_i64(o, 24))
+        if strcmp(name, cstr("_count")) == 0:
+            return py_int_from_i64(load_i64(o, 32))
+    if kind == _SYNC_EVENT and strcmp(name, cstr("_flag")) == 0:
+        return py_bool_from_bit(py_threading_event_is_set(o))
+    if kind == _SYNC_CONDITION:
+        if strcmp(name, cstr("_lock")) == 0:
+            lock = load_ptr(o, 48)
+            py_incref_extern(lock)
+            return lock
+        if strcmp(name, cstr("_waiters")) == 0:
+            return _condition_waiter_list(o)
+    if kind == _SYNC_SEMAPHORE or kind == _SYNC_BOUNDED:
+        if strcmp(name, cstr("_value")) == 0:
+            return py_int_from_i64(load_i64(o, 32))
+        if kind == _SYNC_BOUNDED and strcmp(name, cstr("_initial_value")) == 0:
+            return py_int_from_i64(load_i64(o, 56))
+    return null()
+
+
+def _condition_waiter_list(cond):
+    """NEW list with one None for each waiter."""
+    mutex = load_ptr(cond, 16)
+    count: int = 0
+    if pcc_mutex_lock(mutex) == 0:
+        node = load_ptr(cond, 32)
+        while not ptr_is_null(node):
+            count = count + 1
+            node = load_ptr(node, _WAITER_NEXT_OFFSET)
+        pcc_mutex_unlock(mutex)
+    result = py_list_new(0)
+    while count > 0 and not ptr_is_null(result):
+        py_list_append(result, global_load_ptr("py_None"))
+        count = count - 1
+    return result
+
+
 @c_abi_export("py_threading_lock_new")
 def py_threading_lock_new():
     # header, mutex, cond, held, waiter-head, waiter-tail
@@ -1348,6 +1471,21 @@ def py_dealloc_thread_event(event) -> None:
 # lock first; a waiter enqueues under the guard before it releases the lock.
 
 
+def _condition_of_other_lock(lock):
+    cls = _sync_class(_SYNC_CONDITION)
+    if ptr_is_null(cls):
+        py_raise_owned(py_exc_new(11, cstr("threading.Condition supports only the locks of threading.Lock and threading.RLock")))
+        return null()
+    result = null()
+    args = py_tuple_new(1)
+    if not ptr_is_null(args):
+        py_tuple_set_item(args, 0, lock)
+        result = py_obj_call(cls, args, null())
+        py_decref_extern(args)
+    py_decref_extern(cls)
+    return result
+
+
 @c_abi_export("py_threading_condition_new")
 def py_threading_condition_new(lock):
     if _is_none_or_omitted(lock) != 0:
@@ -1357,8 +1495,9 @@ def py_threading_condition_new(lock):
     elif _is_lock_object(lock) != 0:
         py_incref_extern(lock)
     else:
-        py_raise_owned(py_exc_new(11, cstr("threading.Condition supports only the locks of threading.Lock and threading.RLock")))
-        return null()
+        # The threading module's class works over any object with acquire()
+        # and release().
+        return _condition_of_other_lock(lock)
     o = _alloc_obj(PY_TYPE_THREAD_CONDITION, 56)
     m = pcc_mutex_new()
     c = pcc_cond_new()

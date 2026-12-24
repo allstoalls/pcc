@@ -413,6 +413,7 @@ class GenerationLoweringMixin:
         setattr(self, "_vthread_may_park_func_names", set())
         setattr(self, "_vthread_may_park_method_ids", set())
         setattr(self, "_vthread_may_park_method_keys", set())
+        setattr(self, "_vthread_may_park_method_names", set())
         setattr(self, "_vthread_rejected_park_boundaries", {})
         setattr(self, "current_class", None)
         setattr(self, "current_method_kind", None)
@@ -580,6 +581,9 @@ class GenerationLoweringMixin:
         setattr(self, "_vthread_may_park_func_names", may_park_names)
         setattr(self, "_vthread_may_park_method_ids", may_park_method_ids)
         setattr(self, "_vthread_may_park_method_keys", may_park_method_keys)
+        setattr(self, "_vthread_may_park_method_names", _generation_effects.collect_all_method_effect_names(
+            self.ast_module, self._native_module_exports, may_park_method_keys,
+        ))
         if not share_effect_rows:
             rejected_park_boundaries = classify_vthread_park_boundaries(
                 self.ast_module,
