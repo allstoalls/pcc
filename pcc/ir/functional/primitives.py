@@ -336,7 +336,7 @@ def _exit(runtime, builder, status):
     """Never returns. Its result only gives the term a value."""
     def emit(function, b):
         status, = function.args
-        runtime.output._exit(b, b.trunc(status, I32))
+        runtime.output.exit(b, b.trunc(status, I32))
     builder.call(runtime.helper("exit_with", ir.VoidType(), [I64], emit), [runtime.native(builder, status)])
     return word(1)
 

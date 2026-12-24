@@ -287,14 +287,13 @@ def test_frontend_pco_selects_packed_path_after_releasing_ir(tmp_path, monkeypat
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
     assert observed and observed[0][0] > 0
     assert observed[0][1:] == ((".pcc_stackmaps", ".note.GNU-stack"), 0, ())
-    packed = (tmp_path / "module_0.direct.pco").read_bytes()
-    # The production worker deliberately does not serialize canonical IR.
-    # Rerun the same source/path with explicit text-control publication instead
-    # of treating its intentionally empty .ll artifact as an oracle input.
+    # The production worker does not serialize canonical IR, and registers no
+    # frame where IR text keeps the call (_gc_frames_unregistered). Rerun the
+    # same source with text-control publication and compare its two objects.
     with monkeypatch.context() as context:
         manifest, result = _validation_worker(tmp_path, context, TARGET, True, False)
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
-    assert packed == encode_assembly_object(
+    assert (tmp_path / "module_0.direct.pco").read_bytes() == encode_assembly_object(
         (tmp_path / "module_0.text.s").read_text(), TARGET,
     )
 
