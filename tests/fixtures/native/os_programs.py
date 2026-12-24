@@ -1,6 +1,8 @@
 # os.popen, spawn and exec, and pty.
 import os, sys
 
+os.environ["PATH"] = "/usr/bin:/bin"  # the test runs this without a PATH
+
 with os.popen("echo hello; exit 3") as stream:
     print(stream.read(), end="")
 stream = os.popen("cat > /dev/null", "w"); print(stream.write("text"), stream.close())
