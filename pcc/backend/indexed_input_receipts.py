@@ -24,6 +24,17 @@ _receipt_entry_name = extern("py_str_new", (c_rawptr, c_int64), c_obj)
 
 
 LIMIT = 2 * 1024 * 1024
+# Versioned, explicitly requested raw-spool receipts retain the entire original
+# indexed input and emitted object as separate files. These are disk budgets,
+# never decoded-work or metadata budgets. Legacy compact capture is unchanged.
+RAW_SPOOL_MODE = "raw-spool-v1"
+RAW_SPOOL_ENV = "PCC_DEBUG_SELF_IR_RECEIPT_MODE"
+RAW_MODULE_LIMIT = 32 * 1024 * 1024
+RAW_INPUT_LIMIT = 128 * 1024 * 1024
+RAW_OUTPUT_MODULE_LIMIT = 16 * 1024 * 1024
+RAW_OUTPUT_LIMIT = 32 * 1024 * 1024
+RAW_HEADER_LIMIT = 8 * 1024 * 1024
+RAW_FUNCTION_LIMIT = 16 * 1024 * 1024
 INVENTORY_LIMIT = 128
 _DIRECTORY_PATH_SCALAR_LIMIT = 8191
 _DIRECTORY_PATH_SCRATCH_BYTES = 32765
@@ -329,9 +340,27 @@ def _directory():
     return os.path.abspath(directory), invocation
 
 
+def _raw_spool():
+    mode = os.environ.get(RAW_SPOOL_ENV, "")
+    if mode not in ("", RAW_SPOOL_MODE):
+        raise ValueError("unknown indexed receipt mode")
+    return mode == RAW_SPOOL_MODE
+
+
+def _input_module_limit():
+    return RAW_MODULE_LIMIT if _raw_spool() else LIMIT
+
+
+def _output_module_limit():
+    return RAW_OUTPUT_MODULE_LIMIT if _raw_spool() else LIMIT
+
+
 def _invocation(directory, token):
     value = _read_json(os.path.join(directory, "invocation.json"))
-    if value.get("schema") != "pcc.indexed-input-invocation.v1" or value.get("invocation") != token:
+    schema = "pcc.indexed-input-invocation.v2" if _raw_spool() else "pcc.indexed-input-invocation.v1"
+    mode = RAW_SPOOL_MODE if _raw_spool() else None
+    if (value.get("schema") != schema or value.get("invocation") != token
+            or value.get("mode") != mode):
         raise ValueError("indexed receipt invocation differs")
     return value
 
@@ -355,6 +384,9 @@ def begin_invocation(src_paths, module_names):
             rows.append({"index": index, "module": name, "source_sha256": digest})
         value = {"schema": "pcc.indexed-input-invocation.v1", "invocation": token,
                  "modules": rows, "count": len(rows)}
+        if _raw_spool():
+            value["schema"] = "pcc.indexed-input-invocation.v2"
+            value["mode"] = RAW_SPOOL_MODE
         _write_json(os.path.join(directory, "invocation.json"), value)
         return value
     except Exception as error:
@@ -424,9 +456,9 @@ def publish_sidecar_request(sidecar_path, context, passes):
         state = _failure_state("sidecar-publish")
         if _token(context.get("invocation")):
             state["invocation"] = context["invocation"]
-        if os.path.getsize(sidecar_path) > LIMIT:
+        if os.path.getsize(sidecar_path) > _input_module_limit():
             raise ValueError("indexed receipt sidecar exceeds limit")
-        digest, size = _hash(sidecar_path, LIMIT)
+        digest, size = _hash(sidecar_path, _input_module_limit())
         _write_json(sidecar_path + ".receipt.json", {
             "schema": "pcc.indexed-input-sidecar.v1", "context": context,
             "sidecar_sha256": digest, "sidecar_bytes": size, "passes": list(passes),
@@ -454,9 +486,10 @@ def sidecar_context(sidecar_path):
                 or owner.get("companion_sha256") != companion_digest):
             raise ValueError("indexed receipt sidecar owner differs")
         context = request["context"]
-        if request["sidecar_bytes"] > LIMIT or os.path.getsize(sidecar_path) != request["sidecar_bytes"]:
+        if (request["sidecar_bytes"] > _input_module_limit()
+                or os.path.getsize(sidecar_path) != request["sidecar_bytes"]):
             raise ValueError("indexed receipt sidecar size differs")
-        digest, size = _hash(sidecar_path, LIMIT)
+        digest, size = _hash(sidecar_path, _input_module_limit())
         if (request["schema"] != "pcc.indexed-input-sidecar.v1"
                 or context["invocation"] != token or context["directory"] != directory
                 or request["sidecar_sha256"] != digest or request["sidecar_bytes"] != size):
@@ -483,14 +516,16 @@ def _lock(directory):
     raise ValueError("indexed receipt diagnostic lock is busy")
 
 
-def _remaining(directory, prefix, suffix):
+def _remaining(directory, prefix, suffix, limit=0):
+    if not limit:
+        limit = LIMIT
     used = 0
     for name in _entries(directory):
         if name.startswith(prefix) and (name.endswith(suffix) or name.endswith(suffix + ".partial")):
             used += os.path.getsize(os.path.join(directory, name))
-    if used >= LIMIT:
+    if used >= limit:
         raise ValueError("indexed receipt aggregate bytes exceed limit")
-    return LIMIT - used
+    return limit - used
 
 
 def begin_capture(module, context, passes):
@@ -520,7 +555,13 @@ def begin_capture(module, context, passes):
         # Consumers bind any known index back to that exclusive claim.
         _failure_index(state, index)
         state["stage"] = "remaining-input-budget"
-        remaining = _remaining(directory, "self_backend_input_", ".pidx")
+        raw_spool = _raw_spool()
+        if raw_spool:
+            # The worker's mode must identify the same coordinator request.
+            _invocation(directory, token)
+        remaining = _remaining(directory, "self_backend_input_", ".pidx",
+                               RAW_INPUT_LIMIT if raw_spool else 0)
+        remaining = min(remaining, _input_module_limit())
         state["remaining_bytes"] = remaining
         from .self_backend_indexed_codec import encode_indexed_module_file
 
@@ -536,7 +577,7 @@ def begin_capture(module, context, passes):
         # Every worker draws from one invocation-wide budget. A fitting v5
         # header can strand later modules even when all v6 inputs would fit.
         encode_indexed_module_file(temporary, module, max_bytes=remaining, diagnostic=state,
-                                   compact=True, prefer_packed_header=True)
+                                   compact=not raw_spool, prefer_packed_header=not raw_spool)
         state["stage"] = "snapshot-hash"
         digest, size = _hash(temporary, remaining)
         state["observed_bytes"] = size
@@ -548,9 +589,11 @@ def begin_capture(module, context, passes):
         with open(path, "rb") as stream:
             stream.readline(32)
             header_size = int(stream.readline(32))
-            if header_size > size:
+            if header_size > size or (raw_spool and header_size > RAW_HEADER_LIMIT):
                 raise ValueError("indexed receipt header size differs")
             representation = json.loads(stream.read(header_size).decode("utf-8"))["schema"]
+        if raw_spool and representation != "pcc.self-backend.indexed-module.v1":
+            raise ValueError("unsupported raw-spool indexed representation")
         return {"schema": "pcc.indexed-executable-input.v1", "invocation": token,
                 "index": index, "module": context["module"], "attempt": context["attempt"],
                 "target": module.triple, "passes": list(passes), "representation": representation,
@@ -578,11 +621,13 @@ def finish_capture(capture, output_path, kind):
         state["stage"] = "output-lock"
         lock = _lock(directory)
         state["stage"] = "remaining-output-budget"
-        remaining = _remaining(directory, "self_backend_output_", ".pco")
+        remaining = _remaining(directory, "self_backend_output_", ".pco",
+                               RAW_OUTPUT_LIMIT if _raw_spool() else 0)
         remaining -= sum(os.path.getsize(os.path.join(directory, name))
                          for name in _entries(directory)
                          if name.startswith("self_backend_output_")
                          and (name.endswith(".s") or name.endswith(".s.partial")))
+        remaining = min(remaining, _output_module_limit())
         # Negative capacity is not an unsigned byte count. Keep it explicitly
         # unknown in the optional record; the original size check still fails.
         state["remaining_bytes"] = remaining if remaining >= 0 else -1
@@ -615,7 +660,7 @@ def finish_capture(capture, output_path, kind):
                 if writer.write(chunk) != len(chunk):
                     raise ValueError("short indexed receipt output write")
         state["stage"] = "output-rehash"
-        if copied != size or _hash(output_path, LIMIT) != (digest.hexdigest(), size):
+        if copied != size or _hash(output_path, _output_module_limit()) != (digest.hexdigest(), size):
             raise ValueError("indexed receipt output changed")
         state["stage"] = "output-publish"
         # The capture lock serializes every retained-output publisher.
@@ -645,6 +690,9 @@ def prepare_link(artifacts):
         if len(artifacts) != invocation["count"]:
             raise ValueError("indexed receipt link module count differs")
         rows = []
+        raw_spool = _raw_spool()
+        input_total = 0
+        output_total = 0
         for index, (module, kind, path) in enumerate(artifacts):
             state["index"] = -1
             state["observed_bytes"] = -1
@@ -662,18 +710,34 @@ def prepare_link(artifacts):
                 raise ValueError("indexed receipt link input identity differs")
             state["stage"] = "input-size"
             retained_path = os.path.join(directory, receipt["output"]["name"])
-            if (receipt["output"]["bytes"] > LIMIT
+            if (receipt["output"]["bytes"] > _output_module_limit()
                     or os.path.getsize(path) != receipt["output"]["bytes"]
                     or os.path.getsize(retained_path) != receipt["output"]["bytes"]):
                 raise ValueError("indexed receipt linker input size changed")
             state["stage"] = "input-hash"
-            digest, size = _hash(path, LIMIT)
+            digest, size = _hash(path, _output_module_limit())
             state["observed_bytes"] = size
             if (digest, size) != (receipt["output"]["sha256"], receipt["output"]["bytes"]):
                 raise ValueError("indexed receipt linker input changed")
             state["stage"] = "retained-hash"
-            if _hash(os.path.join(directory, receipt["output"]["name"]), LIMIT) != (digest, size):
+            if _hash(os.path.join(directory, receipt["output"]["name"]), _output_module_limit()) != (digest, size):
                 raise ValueError("indexed receipt retained output differs")
+            if raw_spool:
+                # Rehash the complete independent raw snapshot both before
+                # and after link, in addition to the real emitter's output.
+                input_name = "self_backend_input_" + str(index) + ".pidx"
+                input_path = os.path.join(directory, input_name)
+                input_size = receipt["input"]["bytes"]
+                if (receipt["representation"] != "pcc.self-backend.indexed-module.v1"
+                        or receipt["input"]["name"] != input_name
+                        or input_size <= 0 or input_size > RAW_MODULE_LIMIT
+                        or os.path.islink(input_path)
+                        or _hash(input_path, RAW_MODULE_LIMIT) != (receipt["input"]["sha256"], input_size)):
+                    raise ValueError("indexed receipt retained input differs")
+                input_total += input_size
+                output_total += size
+                if input_total > RAW_INPUT_LIMIT or output_total > RAW_OUTPUT_LIMIT:
+                    raise ValueError("indexed receipt aggregate bytes exceed limit")
             rows.append({"index": index, "module": module, "attempt": receipt["attempt"],
                          "input_sha256": receipt["input"]["sha256"], "output_sha256": digest,
                          "output_name": receipt["output"]["name"], "kind": kind})
@@ -684,6 +748,9 @@ def prepare_link(artifacts):
         state["inventory_count"] = inventory_count
         if inventory_count != 4 * len(rows) + 1:
             raise ValueError("indexed receipt link inventory is partial or mixed")
+        if raw_spool:
+            return {"schema": "pcc.indexed-input-link.v2", "mode": RAW_SPOOL_MODE,
+                    "invocation": token, "modules": rows}
         return {"schema": "pcc.indexed-input-link.v1", "invocation": token, "modules": rows}
     except Exception as error:
         _poison(state, error)

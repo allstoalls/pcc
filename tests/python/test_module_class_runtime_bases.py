@@ -260,10 +260,95 @@ SLOTS_OUTPUT = (
 )
 
 
-def _runtime_layout_calls(source, constructor="py_class_new_runtime_layout"):
+def _class_ir(source, target=None):
     module = type_infer.infer_module(parse_and_lift(source, "bases.py", "bases"))
-    text = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
-    return len(re.findall(r"call [^\n]*@" + constructor + r"\(", text))
+    codegen = L1CodeGen(module, ir_scaffold_mode="on")
+    if target is not None:
+        codegen.module.triple = target
+    return str(codegen.generate(module))
+
+
+# A run-time base may supply a metaclass with __prepare__ or __new__. The
+# current lowering resolves the bases, prepares and fills its namespace, then
+# calls that metaclass (type.__new__ chooses the layout, including __slots__).
+# Merely counting the final call would no longer catch a dropped base or
+# namespace. Tie its loaded operands to the roots produced by the earlier
+# calls, and check the namespace bindings precede the consuming call.
+_RUNTIME_CLASS_CALLS = (
+    "py_class_resolve_bases", "py_metaclass_for_bases",
+    "py_metaclass_prepare", "py_metaclass_call",
+)
+_SSA = r"%[\w.$-]+"
+
+
+def _assert_runtime_class_protocol(text, count, *, namespace_keys=()):
+    for symbol in _RUNTIME_CLASS_CALLS:
+        assert len(re.findall(r"call [^\n]*@" + symbol + r"\(", text)) == count, symbol
+    assert not re.search(r"call [^\n]*@py_class_new_runtime_(?:slots_)?layout\(", text)
+    literals = {
+        name: bytes.fromhex(encoded.replace("\\", "")).rstrip(b"\0").decode("utf-8", errors="replace")
+        for name, encoded in re.findall(
+            r'^(@[\w.$-]+) = [^\n]* c"((?:\\[0-9a-fA-F]{2})+)"', text, re.M)
+    }
+    checked = 0
+    for body in re.findall(r"^define[^\n]*\{\n(.*?)^}", text, re.M | re.S):
+        loads = dict(re.findall(r"^\s*(" + _SSA + r") = load ptr, ptr (" + _SSA + r")$", body, re.M))
+        lines = body.splitlines()
+        calls = {symbol: [] for symbol in _RUNTIME_CLASS_CALLS}
+        namespace_stores = []
+        orig_bases = []
+        for index, line in enumerate(lines):
+            match = re.fullmatch(r"\s*(" + _SSA + r") = call ptr \([^)]*\) @(" + "|".join(_RUNTIME_CLASS_CALLS) + r")\((.*?)\)", line)
+            if match:
+                result, symbol, arguments = match.groups()
+                roots = tuple(loads[value] if value != "null" else None
+                              for value in re.findall(r"ptr (" + _SSA + r"|null)", arguments))
+                store = re.fullmatch(r"\s*store ptr " + re.escape(result) + r", ptr (" + _SSA + r")", lines[index + 1])
+                assert store, "constructor result must immediately enter its root"
+                output = store.group(1)
+                assert re.search(r"call [^\n]*@pcc_gc_frame_enter_lifo_local\([^\n]*ptr " + re.escape(output) + r"\)", "\n".join(lines[:index]))
+                calls[symbol].append((index, roots, output))
+            status = re.search(r"call i64 \([^)]*\) @(py_obj_setitem|py_class_record_orig_bases)\((.*?)\)", line)
+            if status:
+                symbol, arguments = status.groups()
+                values = re.findall(r"ptr (" + _SSA + r")", arguments)
+                if len(values) != 3 or not all(value in loads for value in values):
+                    continue
+                roots = tuple(loads[value] for value in values)
+                if symbol == "py_class_record_orig_bases":
+                    orig_bases.append((index, roots))
+                else:
+                    # Key is the immutable string bound in the namespace's
+                    # key root. Match the current value, not a name hint.
+                    key = re.findall(r"store ptr (@[\w.$-]+), ptr " + re.escape(roots[1]) + r"$", "\n".join(lines[:index]), re.M)
+                    if key and key[-1] in literals:
+                        namespace_stores.append((index, roots[0], literals[key[-1]], roots[2]))
+        for final_at, args, _output in calls["py_metaclass_call"]:
+            checked += 1
+            assert len(args) == 6
+            metaclass, name, bases, namespace, keywords, _cell = args
+            def producing(symbol, root):
+                matches = [row for row in calls[symbol] if row[2] == root]
+                assert len(matches) == 1, (symbol, root)
+                return matches[0]
+
+            resolved = producing("py_class_resolve_bases", bases)
+            selected = producing("py_metaclass_for_bases", metaclass)
+            prepared = producing("py_metaclass_prepare", namespace)
+            assert selected[1] == (bases, keywords)
+            assert prepared[1] == (metaclass, name, bases, keywords)
+            assert resolved[0] < selected[0] < prepared[0] < final_at
+            assert len(resolved[1]) == 1 and resolved[1][0] != bases
+            assert any(prepared[0] < index < final_at and roots == (namespace, bases, resolved[1][0])
+                       for index, roots in orig_bases)
+            bindings = {key: value for index, target, key, value in namespace_stores
+                        if prepared[0] < index < final_at and target == namespace}
+            assert {"__module__", "__qualname__", *namespace_keys} <= bindings.keys()
+            if "__slots__" in namespace_keys:
+                # The declared tuple, not just the key, is provided as an
+                # owned namespace value that type.__new__ will inspect.
+                assert re.search(r"call i64 [^\n]*@py_tuple_from_owned_roots\([^\n]*i64 1, ptr " + re.escape(bindings["__slots__"]) + r"\)", "\n".join(lines[prepared[0]:final_at]))
+    assert checked == count
 
 
 _PUBLISHED = """class Parent:
@@ -320,7 +405,7 @@ def _published_base_codegen(tmp_path):
 def test_compiled_module_can_publish_a_base_through_globals(tmp_path):
     codegen, typed = _published_base_codegen(tmp_path)
     text = str(codegen.generate(typed))
-    assert len(re.findall(r"call [^\n]*@py_class_new_runtime_layout\(", text)) == 2
+    _assert_runtime_class_protocol(text, 2)
 
 
 def test_context_only_export_cannot_supply_a_runtime_base(tmp_path):
@@ -350,7 +435,7 @@ def test_published_base_preserves_identity_and_missing_lookup(tmp_path, pcc_runt
     ("def make():\n    return list\n", "make()[int]"),
 ])
 def test_run_time_base_builds_the_class_from_the_base_value(header, base):
-    assert _runtime_layout_calls(header + "\n\nclass X(" + base + "):\n    pass\n") == 1
+    _assert_runtime_class_protocol(_class_ir(header + "\n\nclass X(" + base + "):\n    pass\n"), 1)
 
 
 @pytest.mark.parametrize("body", [
@@ -360,7 +445,7 @@ def test_run_time_base_builds_the_class_from_the_base_value(header, base):
 ])
 def test_an_attribute_of_a_local_is_a_run_time_base(body):
     """``class X(module.Base)`` in a function lost its base."""
-    assert _runtime_layout_calls(body) == 1
+    _assert_runtime_class_protocol(_class_ir(body), 1)
 
 
 LOCAL_PROGRAM = """
@@ -442,13 +527,40 @@ def test_native_local_class_on_an_attribute_base_matches_cpython(tmp_path, pcc_r
 def test_run_time_base_lays_out_the_declared_slots():
     """The class statement adds the slots to its bases' run-time layout."""
     source = "class A:\n    pass\n\n\nAlias = A\n\n\nclass X(Alias):\n    __slots__ = ('x',)\n"
-    assert _runtime_layout_calls(source, "py_class_new_runtime_slots_layout") == 1
-    assert _runtime_layout_calls(source) == 0
+    _assert_runtime_class_protocol(_class_ir(source), 1, namespace_keys=("__slots__",))
 
 
 def test_static_class_and_builtin_bases_keep_the_compiled_layout():
     source = "class A:\n    pass\n\n\nclass X(A):\n    pass\n\n\nclass E(ValueError):\n    pass\n"
-    assert _runtime_layout_calls(source) == 0
+    text = _class_ir(source)
+    _assert_runtime_class_protocol(text, 0)
+    assert len(re.findall(r"call [^\n]*@py_class_new\(", text)) == 3
+
+
+@pytest.mark.parametrize("missing", [*_RUNTIME_CLASS_CALLS, "py_obj_setitem", "py_class_record_orig_bases"])
+def test_runtime_class_protocol_rejects_missing_step(missing):
+    source = "class A:\n    pass\nAlias = A\nclass X(Alias):\n    __slots__ = ('x',)\n"
+    text = _class_ir(source)
+    changed, replaced = re.subn(r"^.* call [^\n]*@" + missing + r"\([^\n]*\n", "", text, count=1, flags=re.M)
+    assert replaced == 1
+    with pytest.raises(AssertionError):
+        _assert_runtime_class_protocol(changed, 1, namespace_keys=("__slots__",))
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"])
+def test_runtime_class_protocol_rejects_unresolved_constructor_base(target):
+    source = "class A:\n    pass\nAlias = A\nclass X(Alias):\n    __slots__ = ('x',)\n"
+    text = _class_ir(source, target)
+    _assert_runtime_class_protocol(text, 1, namespace_keys=("__slots__",))
+    written = re.search(r"call ptr \([^)]*\) @py_class_resolve_bases\(ptr (" + _SSA + r")\)", text).group(1)
+    root = re.search(re.escape(written) + r" = load ptr, ptr (" + _SSA + r")", text).group(1)
+    arguments = re.search(r"call ptr \([^)]*\) @py_metaclass_call\(([^)]+)\)", text).group(1)
+    resolved = re.findall(r"ptr (" + _SSA + r")", arguments)[2]
+    changed, replaced = re.subn(re.escape(resolved) + r" = load ptr, ptr " + _SSA,
+                              resolved + " = load ptr, ptr " + root, text, count=1)
+    assert replaced == 1 and changed != text
+    with pytest.raises(AssertionError):
+        _assert_runtime_class_protocol(changed, 1, namespace_keys=("__slots__",))
 
 
 def _write_package(tmp_path):

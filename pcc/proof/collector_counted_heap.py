@@ -23,13 +23,12 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import both, nat_eq_refl, nat_eq_true
 from pcc.proof.candidate_revalidation import counted
-from pcc.proof.collection import Action, Edge, First, Later, Member, Passed, Ref, clash, inside, into, look, tally
+from pcc.proof.collection import Edge, First, Later, Member, Ref, clash, inside, into, look, tally
 from pcc.proof.heap_safety import (
-    Acquire, Allocate, Allowed, Collect, Dispose, Good, Heap, Link, Move, Owned, Reach, Release, Run, Sound, State, Stop, Then, Unlink,
-    edge_counts, empty_good, empty_heap, in_nothing, lower, move_good, named_is_live, only, perform, released, remove, run_good,
-    surviving,
+    Acquire, Allowed, Dispose, Good, Heap, Move, Release, Run, Sound, Stop, Then, Unlink, edge_counts, in_nothing, lower,
+    only, perform, released, remove, run_good, surviving,
 )
-from pcc.proof.prelude import And, Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, monus, sym, trans
+from pcc.proof.prelude import Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, monus, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, suc
 
 

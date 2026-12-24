@@ -5,7 +5,8 @@ The sole call-boundary observer delegates unchanged to the production pool and r
 evidence. It does not replace exports, workers, admission, or compilation.
 """
 
-from dataclasses import asdict
+from collections import Counter
+from dataclasses import asdict, replace
 import hashlib
 import json
 import os
@@ -34,7 +35,76 @@ def _supported_host():
             or (sys.platform == "linux" and platform.machine() == "x86_64"))
 
 
-def _elf_structure(data):
+def _counted_root_witness(obj, module):
+    """Actual external CALL relocations in the fixture's managed-data owner."""
+    from pcc.backend.elf_x86_64 import R_X86_64_PLT32, SHN_UNDEF, STT_FUNC
+
+    owners = {
+        "indexed_split_leaf": (
+            "user_indexed_split_leaf_bump",
+            ("pcc_gc_store_root", "pcc_gc_root_move", "py_cleanup_one_root_preserving_exception"),
+        ),
+        "indexed_split_entry": (
+            "user_indexed_split_entry_choose",
+            ("py_list_from_owned_roots", "pcc_gc_store_root", "pcc_gc_retain", "pcc_gc_release",
+             "py_cleanup_two_roots_preserving_exception"),
+        ),
+    }
+    name, expected = owners[module]
+    owner, = [symbol for symbol in obj.symbols
+              if symbol.name == name and symbol.type == STT_FUNC and symbol.section_index != SHN_UNDEF]
+    section = obj.sections[owner.section_index - 1]
+    assert owner.size and section.name == ".text"
+    calls = Counter()
+    for relocation in section.relocations:
+        if (relocation.type == R_X86_64_PLT32
+                and owner.value < relocation.offset
+                and relocation.offset + 4 <= owner.value + owner.size
+                and section.data[relocation.offset - 1] == 0xE8):
+            target = obj.symbols[relocation.symbol_index]
+            if target.section_index == SHN_UNDEF:
+                calls[target.name] += 1
+    assert set(expected) <= calls.keys(), ("missing counted root CALL", name, expected, calls)
+    assert not any(key.startswith(("pcc_gc_frame_enter", "pcc_gc_frame_leave")) for key in calls)
+    return dict(owner=name, calls={key: calls[key] for key in expected})
+
+
+def _negative_counted_root_witness(obj, module):
+    """Keep all symbols but remove a required real call from its owner."""
+    from pcc.backend.elf_x86_64 import R_X86_64_PLT32, SHN_UNDEF
+
+    witness = _counted_root_witness(obj, module)
+    missing = "pcc_gc_root_move" if module == "indexed_split_leaf" else "py_list_from_owned_roots"
+    owner, = [symbol for symbol in obj.symbols
+              if symbol.name == witness["owner"] and symbol.section_index != SHN_UNDEF]
+    index = owner.section_index - 1
+    section = obj.sections[index]
+    offsets = {relocation.offset for relocation in section.relocations
+               if relocation.type == R_X86_64_PLT32
+               and owner.value < relocation.offset
+               and relocation.offset + 4 <= owner.value + owner.size
+               and obj.symbols[relocation.symbol_index].name == missing
+               and section.data[relocation.offset - 1] == 0xE8}
+    assert offsets
+    omitted = replace(section, relocations=tuple(relocation for relocation in section.relocations
+                                                 if relocation.offset not in offsets))
+    without = replace(obj, sections=obj.sections[:index] + (omitted,) + obj.sections[index + 1:])
+    assert without.symbols == obj.symbols
+    with pytest.raises(AssertionError, match="missing counted root CALL"):
+        _counted_root_witness(without, module)
+    # A symbol/relocation listing alone cannot certify an instruction. The
+    # control changes the actual CALL opcode and never runs the mutant.
+    changed = bytearray(section.data)
+    for offset in offsets:
+        changed[offset - 1] = 0x90
+    sections = obj.sections[:index] + (replace(section, data=bytes(changed)),) + obj.sections[index + 1:]
+    mutant = replace(obj, sections=sections)
+    assert mutant.symbols == obj.symbols and mutant.sections[index].relocations == section.relocations
+    with pytest.raises(AssertionError, match="missing counted root CALL"):
+        _counted_root_witness(mutant, module)
+
+
+def _elf_structure(data, module, *, negative_control=False):
     from pcc.backend.elf_x86_64 import EM_X86_64, parse_relocatable
     from pcc.backend.precise_stackmap import LOCATION_MANAGED, decode_stack_map
 
@@ -44,9 +114,18 @@ def _elf_structure(data):
     assert len(maps) == 1 and maps[0].relocations
     stack_maps = decode_stack_map(maps[0].data)
     records = [record for function in stack_maps.functions for record in function.records]
-    assert records and any(location.flags & LOCATION_MANAGED
-                           for record in records for location in record.locations)
+    # Direct indexed no-text emission does not register frames with the one
+    # reference-counting collector (ownership_lowering._gc_frames_unregistered).
+    # Opting into stack-map serialization still gives real safepoint records
+    # and relocations, not roots from an unregistered tracing frame. Explicit
+    # registered-root/text-IR stack-map producers have separate strict tests.
+    assert records and not any(location.flags & LOCATION_MANAGED
+                               for record in records for location in record.locations)
+    witness = _counted_root_witness(obj, module)
+    if negative_control:
+        _negative_counted_root_witness(obj, module)
     return dict(
+        counted_ownership=witness,
         machine=obj.machine,
         symbols=[asdict(symbol) for symbol in obj.symbols],
         sections=[dict(name=section.name, type=section.type, flags=section.flags,
@@ -129,7 +208,7 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     object_bytes, object_receipts = {}, {}
     receipt = dict(
         schema="pcc.host-indexed-process-split.real.v1", status="RUNNING",
-        scope="host pcc0/self/off PCO parity, managed roots and process retirement; passes off; no runtime execution",
+        scope="host pcc0/self/off PCO parity, counted root ownership and process retirement; passes off; no runtime execution",
         target=target, compiler_prefix=prefix, host_python_sha256=_sha256(sys.executable),
         compiler_sources=compiler_sources, options=options, environment=environment,
         tree_budget_bytes=budget,
@@ -246,7 +325,8 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
             object_bytes[mode].append(data)
             object_receipts[mode].append(dict(index=index, module=name, size=len(data),
                                                sha256=hashlib.sha256(data).hexdigest(),
-                                               elf=_elf_structure(data) if sys.platform == "linux" else None))
+                                               elf=_elf_structure(data, name, negative_control=(mode == "unsplit"))
+                                               if sys.platform == "linux" else None))
         assert [_sha256(path) for path in sources] == source_hashes
         assert os.environ[policy.TREE_STATE_ENV] == state_path
         assert int(os.environ["PCC_WORKER_TREE_BUDGET_BYTES"]) == budget
@@ -256,7 +336,8 @@ def test_real_split_and_unsplit_match_complete_objects(tmp_path, monkeypatch):
     assert contexts["unsplit"] == contexts["split"] == contexts["split-repeat"]
     assert set(contexts["split"]) == {0, 1}
     assert object_bytes["unsplit"] == object_bytes["split"] == object_bytes["split-repeat"]
-    # Complete ordered bytes plus independently decoded ELF symbols, relocations and roots.
+    # Complete ordered bytes plus independently decoded ELF symbols, relocations,
+    # optional safepoint metadata and actual counted-root owner calls.
     assert object_receipts["unsplit"] == object_receipts["split"] == object_receipts["split-repeat"]
     for mode in evidence:
         assert any(worker["phase"] == "export" for batch in evidence[mode] for worker in batch["workers"])

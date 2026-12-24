@@ -139,7 +139,23 @@ def test_local_module_function_write_real_ir(tmp_path, statement):
                          + r"\(.*?^}", text, re.M | re.S)
         assert body is not None, name
         assert "@py_compiled_module_import_by_name(" in body.group(0), name
-        assert "@py_obj_setattr(" in body.group(0), name
+        # Known compiled module storage has two representations: its global
+        # owner and its live module namespace. The incidental setattr of
+        # profiled._profiled is not evidence of writing provider.operation.
+        assignment = re.search(
+            r"@pcc_gc_store_root\(ptr @\.modvar\.localmod_pkg_provider\.operation, "
+            r"ptr (%[-\w.]+)\).*?"
+            r"@py_module_attr_set\(ptr (@[-\w.]+), "
+            r"ptr getelementptr inbounds \(\[10 x i8\], ptr @\.pyattr\.operation, i32 0, i32 0\), "
+            r"ptr \1\)",
+            body.group(0), re.S,
+        )
+        assert assignment is not None, name
+        module_name = "".join("\\" + format(byte, "02X")
+                              for byte in b"localmod_pkg.provider\0")
+        assert re.search(r"^" + re.escape(assignment.group(2))
+                         + r' = internal constant \[22 x i8\] c"'
+                         + re.escape(module_name) + r'"$', text, re.M), name
         assert ".modvar.localmod_entry.pipeline" not in body.group(0), name
     assert "strict.nolib.stub" not in text
 

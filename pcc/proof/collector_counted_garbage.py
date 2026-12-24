@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pcc.proof.arithmetic import both, nat_eq_true
 from pcc.proof.candidate_revalidation import exact_residue, positive, residual
 from pcc.proof.collection import (
-    Action, Edge, Exact, First, Later, Member, Passed, Ref, Scan, Seed, Work, Working, act, clash, follow, inside, kept, look, mark,
+    Action, Edge, Exact, First, Later, Member, Ref, Scan, Seed, Work, Working, act, clash, follow, inside, kept, look, mark,
     marks_after, nothing, outside, push, push_new, reclaimed, regroup, tally, visit,
 )
 from pcc.proof.prelude import Cons, Empty, Eq, Inl, Inr, List, Nil, Refl, absurd, cong, sym, trans

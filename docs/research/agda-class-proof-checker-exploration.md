@@ -1235,8 +1235,8 @@ function whose address is taken counts as called.
 
 Programs of the [functional layer](../design/functional-layer.md) count the owners
 of their objects in generated code. The runtime allocates such an object, reads
-its slots and collects cycles. Two things are proved: the model, and that the
-runtime's source fits it.
+its slots and collects cycles. Three things are proved: the model, that the
+runtime's source fits it, and that the generated code does what the model says.
 
 **The model.** A program retains, releases, ends, makes and stores objects, and
 takes over what a slot owned. At a gate the collector and the rest of the process
@@ -1272,10 +1272,31 @@ refuse eleven wrong edits of the source and compare the model of an end with a
 count from scratch. [Others](../../tests/proof/test_collector_counted_source.py)
 run the source beside its translation on random memories.
 
-Not proved yet: that the code which [`objects.py`](../../pcc/ir/objects.py)
-generates to retain, release, end and keep objects makes these moves, and that a
-language's compiler places them rightly. Tests with an observer check both. The
-start of the collector's thread is not translated. The protocol covers it by
+**The generated code.** `python -m pcc.proof.extract_compiled` lets
+[`objects.py`](../../pcc/ir/objects.py) generate its functions and translates
+their PCC IR. A relation, [`Shown`](../../pcc/proof/collector_counted_shown.py),
+says how memory shows a heap of the model: counts, slots, descriptors and the
+pools of dead objects that the code keeps. For memory that shows a heap of any
+shape:
+
+| Generated function | Theorem | What it covers |
+| --- | --- | --- |
+| `retain`, `release` | [`retains`, `releases`](../../pcc/proof/collector_counted_operations.py) | One count more or less. The last count ends the object. Constants are left alone |
+| `end` | [`it_ends`](../../pcc/proof/collector_counted_ends.py) | The loop comes to an end and has ended what the model ends, cycles included |
+| `discard` | [`lets_go_of`](../../pcc/proof/collector_counted_letting.py) | An object without slots goes to the pool of its size or back to the runtime |
+| `fixed_0` to `fixed_16` | [`reuses`](../../pcc/proof/collector_counted_reuse.py) | A pool gives out a live object with one owner, and never gives it out twice |
+
+After each of them memory shows the heap of the model again, so they can follow
+one another in any order. [The tests](../../tests/proof/test_collector_counted_code.py)
+state the claims again and refuse fourteen wrong edits of the generator.
+[Another](../../tests/proof/test_collector_counted_code_runs.py) runs the IR
+beside its translation on random heaps.
+
+Not proved yet: the generated `take`, `discard` for a size that the compiler
+knows, and the opening and closing of the pools; that a gate of the allocator
+leaves memory that shows a heap; and that a language's compiler places these
+operations rightly and fills each new object. Tests with an observer check them.
+The start of the collector's thread is not translated. The protocol covers it by
 letting a start happen at any time.
 
 Not proved yet about the source: that the state after the selection, the holds,

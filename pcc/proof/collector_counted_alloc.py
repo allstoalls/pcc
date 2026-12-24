@@ -18,12 +18,12 @@ from pcc.proof.collector_counted_memory import Host, gate, track, tracked_bit, z
 from pcc.proof.collector_counted_slots import AnObject, Counted, Shape, Slots, has_elements, total
 from pcc.proof.collector_counted_source import pcc_rt_object_alloc, prepare
 from pcc.proof.collector_counted_walk import holds, in_front, one_further, reported, word_at
-from pcc.proof.collector_refinement import both_false, branch, differ, missed, otherwise, poked_other, reads_count, step
+from pcc.proof.collector_refinement import both_false, branch, differ, otherwise, poked_other, reads_count, step
 from pcc.proof.memory import (
     At, Cell, Count, Done, Global, Gone, Link, Mem, Memory, Null, Out, Ptr, State, World, Zero, as_flags, bind, carved, cell, cleared, free,
     is_gone, is_null, load_i64, malloc, put, same_kind, store,
 )
-from pcc.proof.prelude import Empty, Eq, Nil, Refl, Tt, Unit, cong, monus, sym, trans
+from pcc.proof.prelude import Empty, Eq, Nil, Refl, Tt, cong, monus, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, linear, nonneg, suc
 
 

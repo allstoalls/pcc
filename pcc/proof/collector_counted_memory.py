@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.integer import int_eq, int_mul
 from pcc.proof.memory import (
     At, Bits, Cell, Count, Done, Fault, Flags, Global, Link, Mem, Memory, Null, Out, Ptr, State, Tagged, Zero, as_count, bind, cell, flags_and,
     flags_not, flags_or, is_gone, is_null, load_i32, load_number, store,

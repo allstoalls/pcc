@@ -116,6 +116,7 @@ def test_maximal_reference_backing_has_bounded_count_and_last_offset(geometry):
 def test_abi_layout_header_and_runtime_module_are_explicit():
     text = HEADER.read_text()
     assert 'PCC_DESCRIBED_DESCRIPTOR_VERSION 1' in text
+    assert 'PCC_DESCRIBED_COUNTED_VERSION 2' in text
     assert 'PCC_DESCRIBED_DESCRIPTOR_HEADER_BYTES 40' in text
     assert 'PCC_DESCRIBED_OBJECT_DESCRIPTOR_OFFSET 16' in text
     assert 'PCC_DESCRIBED_OBJECT_REPEAT_COUNT_OFFSET 24' in text
@@ -223,7 +224,8 @@ def test_descriptor_geometry_executes_owned_native_code(tmp_path, monkeypatch):
         assert {s.name for s in symbols if s.name and s.section_index == 0} == set()
         assert {s.name for s in symbols if s.binding == 1 and s.section_index != 0} == {
             'pcc_gc_described_extent', 'pcc_gc_described_slot_count', 'pcc_gc_described_slot_offset',
-            'pcc_gc_described_initialize_private','pcc_gc_described_visit_slots_slice'}
+            'pcc_gc_described_initialize_private','pcc_gc_described_visit_slots_slice',
+            'pcc_gc_counted_visit_slots_slice'}
         code = r'''#include "pcc_described_layout.h"
 typedef struct Trace { int64_t *base; int64_t *offsets; int64_t count; int64_t bad; int64_t value; } Trace;
 static void record(void *slot,int64_t role,void *context) {

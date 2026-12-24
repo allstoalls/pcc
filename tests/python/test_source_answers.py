@@ -144,3 +144,133 @@ def test_a_failed_compile_keeps_nothing_open(settings, tmp_path, compile_program
     with pytest.raises(Exception):
         compile_program(path)
     assert module_lookup._found is None and source_answers._open is None
+
+
+@pytest.mark.parametrize("setting,value", (
+    ("PCC_MODULE_OBJECT_CACHE_DIR", "off"),
+    ("PCC_SELF_BACKEND_OBJECT_CACHE", "0"),
+    ("PCC_PY_FRONTEND_WORKER_TIMING", "1"),
+    ("PCC_WORKER_TREE_STATE_PATH", "guarded"),
+))
+def test_cold_discovery_reuses_answers_only_within_the_compile(settings, tmp_path, setting, value):
+    settings.setenv(setting, value)
+    assert module_object_cache.cache_directory() == ""
+
+    def forbidden(*_args):
+        pytest.fail("cold source discovery accessed the persistent answer file")
+
+    settings.setattr(source_answers, "_read", forbidden)
+    settings.setattr(source_answers, "_write", forbidden)
+    for invocation in (1, 2):
+        calls = []
+        source_answers.open_answers("on", "pcc")
+        try:
+            assert source_answers.answer("imports", "import a\n", lambda: calls.append(1) or invocation) == invocation
+            # The same question may be reached by another closure pass.
+            assert source_answers.answer("imports", "import a\n", lambda: calls.append(2) or -1) == invocation
+            assert source_answers.answer("other", "import a\n", lambda: None) is None
+            assert source_answers.answer("other", "import a\n", lambda: -1) is None
+            assert source_answers.answer("imports", "import b\n", lambda: 3) == 3
+            assert calls == [1]
+        finally:
+            source_answers.close_answers()
+        assert source_answers._open is None
+    assert not (tmp_path / "kept").exists()
+
+
+def test_cold_source_answers_survive_scan_table_turnover(settings, tmp_path):
+    settings.setenv("PCC_SELF_BACKEND_OBJECT_CACHE", "0")
+    calls = {"imports": 0, "names": 0}
+    original_imports = scan._scan_import_specs
+    original_names = scan._scan_import_from_specs
+
+    def imports(text, top_level_only):
+        calls["imports"] += 1
+        return original_imports(text, top_level_only)
+
+    def names(text, top_level_only):
+        calls["names"] += 1
+        return original_names(text, top_level_only)
+
+    settings.setattr(scan, "_scan_import_specs", imports)
+    settings.setattr(scan, "_scan_import_from_specs", names)
+    scan._IMPORT_SPECS.clear()
+    scan._IMPORT_FROM_SPECS.clear()
+    count = max(1100, scan._SCANS_KEPT + 2)
+    texts = [f"import witness_{i}\nfrom dependency_{i} import name\n" for i in range(count)]
+    source_answers.open_answers("on", "pcc")
+    try:
+        for _pass in range(2):
+            for i, text in enumerate(texts):
+                found = scan._iter_source_import_specs(text, top_level_only=False)
+                expected = [f"witness_{i}"]
+                assert found == expected
+                found.append("must_not_leak")
+                from_found = scan._iter_source_import_from_specs(text, top_level_only=False)
+                assert from_found == [(f"dependency_{i}", ["name"])]
+                from_found[0][1].append("must_not_leak")
+        assert calls == {"imports": count, "names": count}
+    finally:
+        source_answers.close_answers()
+        scan._IMPORT_SPECS.clear()
+        scan._IMPORT_FROM_SPECS.clear()
+    assert not (tmp_path / "kept").exists()
+
+
+def test_cold_hash_memo_eviction_does_not_evict_discovered_answers(settings):
+    settings.setenv("PCC_SELF_BACKEND_OBJECT_CACHE", "0")
+    settings.setattr(source_answers, "_COLD_DIGEST_LIMIT", 1)
+    hashed = []
+    original_digest = module_object_cache._digest
+    def digest(text):
+        hashed.append(text)
+        return original_digest(text)
+    settings.setattr(module_object_cache, "_digest", digest)
+    source_answers.open_answers("on", "pcc")
+    try:
+        assert source_answers.answer("kind", "first", lambda: 1) == 1
+        assert source_answers.answer("kind", "second", lambda: 2) == 2
+        assert list(source_answers._open.digests) == ["second"]
+        # The text was forgotten, not the already computed exact answer.
+        assert source_answers.answer("kind", "first", lambda: 3) == 1
+        assert len(source_answers._open.digests) == 1
+        assert len(source_answers._open.known) == 2
+        assert hashed == ["first", "second", "first"]
+    finally:
+        source_answers.close_answers()
+
+
+def test_cold_retention_limits_only_cost_another_scan(settings, tmp_path):
+    settings.setenv("PCC_SELF_BACKEND_OBJECT_CACHE", "0")
+    settings.setattr(source_answers, "_COLD_ANSWER_LIMIT", 2)
+    settings.setattr(source_answers, "_COLD_ANSWER_BYTES", 4096)
+    settings.setattr(source_answers, "_COLD_DIGEST_BYTES", 1024)
+    source_answers.open_answers("on", "pcc")
+    try:
+        assert source_answers.answer("small", "first", lambda: 1) == 1
+        # A large return value and a recursive list remain valid return
+        # values; neither is retained or traversed without a limit.
+        big = ["x" * 4096]
+        recursive = []
+        recursive.append(recursive)
+        assert source_answers.answer("large", "small text", lambda: big) is big
+        assert source_answers.answer("cycle", "cycle", lambda: recursive) is recursive
+        assert source_answers.answer("cycle", "cycle", lambda: recursive) is recursive
+        assert source_answers.answer("large", "small text", lambda: 4) == 4
+        # Entry ceiling reached. A repeated discarded question recomputes.
+        assert source_answers.answer("new", "short", lambda: 5) == 5
+        assert source_answers.answer("new", "short", lambda: 6) == 6
+        assert source_answers.answer("small", "first", lambda: 7) == 1
+        large_text = "字" * 4096
+        assert source_answers.answer("oversized text", large_text, lambda: 8) == 8
+        assert source_answers.answer("oversized text", large_text, lambda: 9) == 9
+        answers = source_answers._open
+        assert len(answers.known) == 2
+        assert answers.cold_answer_bytes <= source_answers._COLD_ANSWER_BYTES
+        assert answers.cold_digest_bytes <= source_answers._COLD_DIGEST_BYTES
+        assert large_text not in answers.digests
+        assert answers.cold_skips >= 5
+    finally:
+        source_answers.close_answers()
+    assert source_answers._open is None
+    assert not (tmp_path / "kept").exists()

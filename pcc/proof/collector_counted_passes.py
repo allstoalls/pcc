@@ -18,7 +18,7 @@ from pcc.proof.collector_progress import room
 from pcc.proof.collector_refinement import Clear, Layout, look
 from pcc.proof.collector_worklist import Paint, Painted, Queued, Setting
 from pcc.proof.memory import At, Done, Flags, Memory, visit_slots
-from pcc.proof.prelude import Empty, Eq, Inl, Inr, List, Refl, Tt, absurd, cong, sym, trans
+from pcc.proof.prelude import Empty, Eq, Inl, Inr, List, Tt, absurd, cong, sym, trans
 from pcc.proof.runtime import Fn, Nat, impossible, linear
 
 

@@ -1,9 +1,7 @@
 """share-tls-address keeps one lookup of a thread-local address wherever an
 equal lookup dominates the others, on Darwin only."""
 
-import platform
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -139,8 +137,7 @@ def _returns(text, tmp_path, name):
     return subprocess.run([str(output)], timeout=10).returncode
 
 
-@pytest.mark.skipif(sys.platform != "darwin" or platform.machine() != "arm64",
-                    reason="runs an arm64 macOS image")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))  # It runs an arm64 macOS image.
 def test_a_shared_address_reaches_this_threads_variable(tmp_path):
     """Two variables, a loop, a call that writes one of them and a branch
     compute the same with and without sharing."""

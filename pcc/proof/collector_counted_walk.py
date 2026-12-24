@@ -15,10 +15,12 @@ from pcc.proof.arithmetic import suc_add, zero_add
 from pcc.proof.collector_counted_memory import Address, Number, as_word
 from pcc.proof.collector_counted_slots import bind_bind, look_at, names, slot_at, walk
 from pcc.proof.collector_refinement import (
-    Frame, Indexed, Layout, NoSlots, Ok, Reads, Scratched, Strong, and_left_false, look, otherwise, scratch_word, step, subtracts,
+    Frame, Indexed, Layout, NoSlots, Ok, Reads, Scratched, Strong, and_left_false, look, scratch_word, step, subtracts,
     true_is_false, visits,
 )
-from pcc.proof.memory import At, Cell, Count, Done, Fault, Field, Flags, Link, Memory, Null, Out, Ptr, Slot, State, Unfinished, World, Zero, bind, visit_slots
+from pcc.proof.memory import (
+    At, Cell, Count, Done, Fault, Field, Flags, Link, Memory, Out, Ptr, Slot, Unfinished, World, Zero, bind, visit_slots,
+)
 from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, absurd, cong, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, linear, nonneg, suc
 
