@@ -215,3 +215,20 @@ def test_one_test_batches_compile_on_three_host_workers():
         assert select(environment, batch(node), "shared", "integration") is environment
     explicit = {"PCC_PY_FRONTEND_JOBS": "1"}
     assert select(explicit, batch(parser), "shared", "ordinary") is explicit
+
+
+def test_weakset_compile_width_follows_its_last_collected_parameter():
+    environment = {"PATH": "/usr/bin"}
+    def select(node, env=environment):
+        return run.singleton_compile_environment(env, [_row(node)], "ci-contracts", "integration")
+    test = WEAKSET + "::test_ci_weakset_explicit_owners"
+    for program in ("weakset_order", "dynamic_set"):
+        host = f"{test}[{program}-pcc0]"
+        native = f"{test}[{program}-pcc1]"
+        assert select(host) == {**environment, "PCC_PY_FRONTEND_JOBS": "3"}
+        assert select(native) is environment
+        explicit = {"PCC_PY_FRONTEND_JOBS": "1"}
+        assert select(host, explicit) is explicit
+    # A familiar owner suffix alone must not admit an unreviewed node.
+    for params in ("unlisted-pcc0", "weakset_order-pcc01", "pcc0-weakset_order"):
+        assert select(f"{test}[{params}]") is environment

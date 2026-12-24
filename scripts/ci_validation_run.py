@@ -691,7 +691,12 @@ def singleton_compile_environment(environment, batch, domain, lane):
         owners = CI_CONTRACT_INTEGRATION_SINGLETON_NODES
     else:
         owners = ()
-    if node not in owners or node.endswith("[pcc1]") or node in RECEIPT_COMPILER_NODES.values():
+    if node not in owners or node in RECEIPT_COMPILER_NODES.values():
+        return environment
+    # Parameterized owners put the compiler last: [pcc0] or [program-pcc0].
+    # Widen only an explicit host owner, not the native compiler.
+    _, bracket, params = node.rpartition("[")
+    if bracket and params.rsplit("-", 1)[-1] != "pcc0]":
         return environment
     return dict(environment, PCC_PY_FRONTEND_JOBS="3")
 
