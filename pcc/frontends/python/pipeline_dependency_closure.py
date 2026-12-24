@@ -1056,6 +1056,16 @@ def _host_find_spec_origin(mod_name: str) -> str:
         if parent_origin.endswith(".py") and os.path.basename(parent_origin) != "__init__.py":
             _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = ""
             return ""
+    if sys.implementation.name == "cpython" and os.name == "posix":
+        from pcc.frontends.python import host_interpreter
+
+        try:
+            origin = host_interpreter.module_origin(py_cmd, mod_name).strip()
+        except (OSError, ValueError):
+            # Not cached: a transient spawn failure is retried as before.
+            return ""
+        _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = origin
+        return origin
     probe = (
         "import importlib.util,sys\n"
         "try:\n"
@@ -1068,7 +1078,6 @@ def _host_find_spec_origin(mod_name: str) -> str:
     try:
         out = subprocess.check_output([py_cmd, "-c", probe, mod_name], text=True)
     except Exception:
-        # Not cached: a transient spawn failure is retried as before.
         return ""
     origin = out.strip()
     _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = origin
@@ -1083,6 +1092,16 @@ def _host_sysconfig_roots(keys: list[str]) -> list[str]:
     if _owned_stdlib_discovery_only():
         return []
     py_cmd = str(os.environ.get("PCC_HOST_PYTHON", "") or sys.executable).strip()
+    if sys.implementation.name == "cpython" and os.name == "posix":
+        from pcc.frontends.python import host_interpreter
+
+        found: list[str] = []
+        try:
+            for path in host_interpreter.library_roots(py_cmd, keys):
+                _append_unique_path(found, path)
+        except (OSError, ValueError):
+            return []
+        return found
     probe = (
         "import os,sys,sysconfig\n"
         "paths=sysconfig.get_paths()\n"
