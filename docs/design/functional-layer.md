@@ -146,7 +146,7 @@ is not a tail call needs a stack that grows, which is separate work.
   type class. An object that ends just before a new one of its size could also
   be written in place.
 - **Large integers** exist only in Haskell's library, written in Haskell.
-  [One kernel](shared-integers.md) for all languages is designed.
+  [One kernel](shared-integers.md) for all languages exists, but the layer does not use it yet.
 - **Cycles** wait for the collector's scan.
 - **Threads.** A raised value is kept in one global.
 - **A recursion that is too deep** ends the process without a message.

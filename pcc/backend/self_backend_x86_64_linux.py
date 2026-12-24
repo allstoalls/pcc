@@ -2436,6 +2436,12 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             else:
                 lines.append("  mov cl, r11b")
                 lines.append(f"  {instr} {lhs_reg}, cl")
+        elif op == "umulh" and value_type.width == 64:
+            lines = _materialize_value(func, lhs, value_type, "rax")
+            lines.extend(_materialize_value(func, rhs, value_type, "r10"))
+            lines.append("  mul r10")
+            lines.extend(_store_reg_to_slot("rdx", func.value_slots[dest].offset, value_type))
+            return lines
         elif op in {"sdiv", "srem", "udiv", "urem"}:
             dividend_reg = _reg_name(value_type, 0)
             divisor_reg = _reg_name(value_type, 10)
