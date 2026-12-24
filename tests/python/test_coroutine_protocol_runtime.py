@@ -60,7 +60,7 @@ class Runtime:
             elif isinstance(node, ast.Assign) and any(isinstance(x, ast.Name) and x.id.startswith(('_CORO_', '_GEN_')) for x in node.targets):
                 selected.append(node)
         self.ns = dict(
-            PYOBJECTHEADER_FLAGS_OFFSET=12, PYOBJECTHEADER_TYPE_TAG_OFFSET=8,
+            PYOBJECTHEADER_FLAGS_OFFSET=12, PYOBJECTHEADER_TYPE_TAG_OFFSET=8, PYGENOBJECT_CODE_OFFSET=56,
             PY_TYPE_INT=1, PY_TYPE_COROUTINE=2, PY_TYPE_GEN=3, PY_TYPE_CLASS=4, PY_TYPE_TUPLE=5, PY_TYPE_EXC=6,
             null=lambda: None, ptr_is_null=lambda x: x is None, ptr_eq=lambda a,b: a is b,
             is_tagged_int=lambda x: type(x) is int, cstr=lambda x: x,

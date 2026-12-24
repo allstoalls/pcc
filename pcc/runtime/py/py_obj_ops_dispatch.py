@@ -18,7 +18,6 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
     PYFLOATOBJECT_VALUE_OFFSET,
-    PYGENOBJECT_CODE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL,
@@ -481,11 +480,14 @@ py_runtime_error_if_unset = extern(
 )
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_line = extern("py_gen_line", (c_ptr,), c_int64)
+py_gen_code = extern("py_gen_code", (c_ptr,), c_ptr)
+py_gen_delegate = extern("py_gen_delegate", (c_ptr,), c_ptr)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_gen_state = extern("py_gen_state", (c_ptr,), c_int64)
 py_code_of = extern("py_code_of", (c_ptr,), c_ptr)
-py_coroutine_line = extern("py_coroutine_line", (c_ptr,), c_int64)
-py_frame_suspended = extern("py_frame_suspended", (c_ptr, c_int64), c_ptr)
+py_coroutine_body = extern("py_coroutine_body", (c_ptr,), c_ptr)
+py_frame_suspended = extern("py_frame_suspended", (c_ptr, c_int64, c_ptr), c_ptr)
+py_frame_running = extern("py_frame_running", (c_ptr,), c_ptr)
 py_func_set_code = extern("py_func_set_code", (c_ptr, c_ptr), c_int64)
 py_func_closure = extern("py_func_closure", (c_ptr,), c_ptr)
 py_func_globals = extern("py_func_globals", (c_ptr,), c_ptr)
@@ -6311,11 +6313,12 @@ def _native_function_attribute(o, tag: int, name):
     return result
 
 
-def _execution_attribute(name, created, running, suspended, closed, state: int, descriptor, line: int):
-    """A NEW state attribute of a generator or coroutine, or NULL. ``name`` is
-    without its ``gi_`` or ``cr_``: running, suspended, state, code and frame.
-    ``state`` is 0 created, 1 running, 2 suspended or 3 closed; ``descriptor``
-    describes the function (py_code_object), and ``line`` is where it waits."""
+def _execution_attribute(o, name, created, running, suspended, closed, state: int, descriptor, body):
+    """A NEW state attribute of ``o``, a generator or coroutine, or NULL.
+    ``name`` is without its ``gi_`` or ``cr_``: running, suspended, state,
+    code, frame, and yieldfrom or await. ``state`` is 0 created, 1 running, 2
+    suspended or 3 closed; ``descriptor`` describes the function
+    (py_code_object), and ``body`` is the generator that runs it, or NULL."""
     truth: int = -1
     if strcmp(name, cstr("running")) == 0:
         truth = 1 if state == 1 else 0
@@ -6336,16 +6339,26 @@ def _execution_attribute(name, created, running, suspended, closed, state: int, 
         elif state == 3:
             text = closed
         return py_str_new(text, strlen(text))
-    if state == 3 and strcmp(name, cstr("frame")) == 0:
-        none = global_load_ptr("py_None")
-        py_incref(none)
-        return none
-    if ptr_is_null(descriptor) == 0:
-        if strcmp(name, cstr("code")) == 0:
-            return py_code_of(descriptor)
-        # The frame of one that runs is on the stack of its thread.
-        if state != 1 and strcmp(name, cstr("frame")) == 0:
-            return py_frame_suspended(descriptor, line)
+    none = global_load_ptr("py_None")
+    if strcmp(name, cstr("frame")) == 0:
+        if state == 3:
+            py_incref(none)
+            return none
+        if ptr_is_null(descriptor) != 0:
+            return null()
+        if state == 1:
+            # On the stack of the thread that runs it: nothing for another one.
+            return py_frame_running(body)
+        return py_frame_suspended(descriptor, 0 if state == 0 else py_gen_line(body), o)
+    waits_for = cstr("yieldfrom") if ptr_eq(body, o) != 0 else cstr("await")
+    if strcmp(name, waits_for) == 0:
+        found = py_gen_delegate(body) if state == 2 else null()
+        if ptr_is_null(found) != 0 and py_err_occurred() == 0:
+            py_incref(none)
+            return none
+        return found
+    if ptr_is_null(descriptor) == 0 and strcmp(name, cstr("code")) == 0:
+        return py_code_of(descriptor)
     return null()
 
 
@@ -6740,8 +6753,8 @@ def _py_obj_getattr_impl(o, name, fallback):
             elif py_gen_state(o) != 0:
                 gen_state = 2
             found = _execution_attribute(
-                ptr_add(name, 3), cstr("GEN_CREATED"), cstr("GEN_RUNNING"), cstr("GEN_SUSPENDED"),
-                cstr("GEN_CLOSED"), gen_state, load_ptr(o, PYGENOBJECT_CODE_OFFSET), py_gen_line(o))
+                o, ptr_add(name, 3), cstr("GEN_CREATED"), cstr("GEN_RUNNING"), cstr("GEN_SUSPENDED"),
+                cstr("GEN_CLOSED"), gen_state, py_gen_code(o), o)
             if ptr_is_null(found) == 0 or py_err_occurred() != 0:
                 return found
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
@@ -6772,8 +6785,8 @@ def _py_obj_getattr_impl(o, name, fallback):
             elif word == -2:
                 coro_state = 2
             found = _execution_attribute(
-                ptr_add(name, 3), cstr("CORO_CREATED"), cstr("CORO_RUNNING"), cstr("CORO_SUSPENDED"),
-                cstr("CORO_CLOSED"), coro_state, load_ptr(o, 64), py_coroutine_line(o))
+                o, ptr_add(name, 3), cstr("CORO_CREATED"), cstr("CORO_RUNNING"), cstr("CORO_SUSPENDED"),
+                cstr("CORO_CLOSED"), coro_state, load_ptr(o, 64), py_coroutine_body(o))
             if ptr_is_null(found) == 0 or py_err_occurred() != 0:
                 return found
             if strcmp(name, cstr("cr_origin")) == 0:

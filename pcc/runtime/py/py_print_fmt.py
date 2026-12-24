@@ -383,6 +383,7 @@ def _format(o) -> None:
         or tag == PY_TYPE_TUPLE
         or tag == PY_TYPE_DICT
         or tag == PY_TYPE_SET
+        or tag == PY_TYPE_COROUTINE
     ):
         # str(container) builds the whole repr first, as CPython does, so a
         # print run by an element's __repr__ lands before this line's text.
@@ -392,8 +393,6 @@ def _format(o) -> None:
         if ptr_is_null(text) == 0:
             _format_str(text)
             py_decref(text)
-    elif tag == PY_TYPE_COROUTINE:                 # PY_TYPE_COROUTINE
-        _write_lit(cstr("<coroutine object>"), 18)
     elif tag == PY_TYPE_CONTINUATION:
         _write_lit(cstr("<continuation object>"), 21)
     elif tag == PY_TYPE_VIRTUAL_THREAD:
