@@ -4807,6 +4807,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_local_static_objects.py::test_units_share_the_objects_of_inline_functions",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_max_alignment.py::test_alignment_with_independent_platform_headers",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": ["clang++"]}
