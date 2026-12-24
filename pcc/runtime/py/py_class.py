@@ -277,7 +277,7 @@ py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_dataclass_doc = extern("py_dataclass_doc", (c_ptr,), c_ptr)
-pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_new_checked = extern("pcc_capi_new_checked", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_cleanup_one_root_preserving_exception = extern(
     "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void,
@@ -2841,6 +2841,22 @@ def _class_vars_proxy(cls):
     return view
 
 
+def _dataclass_objects_made(cls) -> int:
+    """Have the objects that the dataclasses module keeps in a compiled
+    dataclass made. 0 with the exception."""
+    fields = cstr("__dataclass_fields__")
+    if _class_own_member(cls, fields) == 0:
+        made = pcc_dataclass_fields(cls, null(), fields, cstr("_declared_of"))
+        if ptr_is_null(made) == 0:
+            py_decref(made)
+    params = cstr("__dataclass_params__")
+    if _class_own_member(cls, params) == 0 and py_err_occurred() == 0:
+        made = pcc_dataclass_fields(cls, null(), params, cstr("_params_of"))
+        if ptr_is_null(made) == 0:
+            py_decref(made)
+    return 1 if py_err_occurred() == 0 else 0
+
+
 def _class_vars(cls):
     """The class's own namespace, the descriptors of its slots included, as a
     dict that nothing may write. NEW reference."""
@@ -2852,6 +2868,8 @@ def _class_vars(cls):
     if ptr_is_null(attrs) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
         if ptr_is_null(attrs) == 0:
             if _class_own_member(cls, cstr("__pcc_dataclass_fields__")) != 0:
+                if _dataclass_objects_made(cls) == 0:
+                    return null()
                 return _public_members(attrs)
             py_incref(attrs)
         return attrs
@@ -3009,9 +3027,9 @@ def _class_attr_lookup_in_mro(cls, name):
     if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
         return _generated_doc(pcc_gc_load_ptr(cls, ptr_add(mro, (i - 1) * 8)), found)
     if _strs_eq(name, cstr("__dataclass_fields__")) != 0:
-        return pcc_dataclass_fields(cls, found, cstr("_declared_of"))
+        return pcc_dataclass_fields(cls, found, name, cstr("_declared_of"))
     if _strs_eq(name, cstr("__dataclass_params__")) != 0:
-        return pcc_dataclass_fields(cls, found, cstr("_params_of"))
+        return pcc_dataclass_fields(cls, found, name, cstr("_params_of"))
     return found
 
 
