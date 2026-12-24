@@ -35,6 +35,20 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('constexpr-constructors-at-run-time', 2040074907, r'''
+''' + RECORDER + r'''
+class Kind { using value_type = const int *; public: constexpr Kind() = default; explicit constexpr Kind(value_type v) : value(v) { if (v == nullptr) missing(); } int read() const { return value == nullptr ? -1 : *value; } static void missing() { printf("missing "); } private: value_type value = nullptr; };
+struct Pair { int n; constexpr Pair(int a, int b) : n(a * b) {} constexpr Pair(int a) : Pair(a, 3) {} };
+struct Named : Pair { double d; const char *s; constexpr Named(int a, const char *t) : Pair(a), d(a / 2.0), s(t) {} };
+struct Event { int total = 0; template<class S> int block(const S &s) { return total += s.id; } };
+struct Stream { int id; template<class T> int wait(T &event) const { return event.block(*this); } template<class T> int twice(T &event) { return event.block(*this) + event.block(*this); } };
+int cpp_test_entry() {
+    int n = 8; Kind a, b(&n), c(nullptr); printf("%d %d %d\n", a.read(), b.read(), c.read());
+    Pair p(2), q(4, 5); Named m(7, "seven"); printf("%d %d %d %.1f %s\n", p.n, q.n, m.n, m.d, m.s);
+    Stream s{4}; Event e; printf("%d ", s.wait(e)); printf("%d %d\n", s.twice(e), e.total);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'struct S { int n; S() : S(1), n(2) {} S(int) {} };',
@@ -50,7 +64,7 @@ INVALID = (
     'struct S { S() : S(1) {} S(int) : S() {} };',
 )
 GAPS = (
-    ('struct S { int n; constexpr S(int a, int) : n(a) {} constexpr S(int a) : S(a, 0) {} };', 'cpp.unsupported.classes'),
+    ('struct S { int n; constexpr S(int a, int) : n(a) {} constexpr S(int a) : S(a, 0) {} }; constexpr S s(1);', 'cpp.unsupported.inline-variables'),
 )
 
 

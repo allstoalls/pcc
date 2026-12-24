@@ -85,7 +85,7 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
 
     `constant_fact` is the value of a call that constant_calls.py evaluates.
     """
-    from pcc.frontends.cpp.constants import not_constant, unmodeled
+    from pcc.frontends.cpp.constants import NOT_CONSTEXPR_CALL, not_constant, unmodeled
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.parser import Expression
     if isinstance(dtype, ReferenceType):
@@ -105,7 +105,7 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
     if getattr(declared, 'constexpr_function', False):
         fact = unmodeled(dtype, 'constexpr function evaluation is not implemented', coord)
     else:
-        fact = not_constant(dtype, 'call to a non-constexpr function', coord)
+        fact = not_constant(dtype, NOT_CONSTEXPR_CALL, coord)
     result = Expression(node, dtype, constant_fact=fact)
     result.constant_object = constant_object
     return result

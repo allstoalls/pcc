@@ -27,6 +27,7 @@ from pcc.frontends.cpp.types import ConstType, is_enum_type, pointer_type, unqua
 KNOWN = "KNOWN"
 NOT_CONSTANT = "NOT_CONSTANT"
 UNMODELED = "UNMODELED"
+NOT_CONSTEXPR_CALL = "call to a non-constexpr function"
 
 
 class ConstantFact:

@@ -376,26 +376,45 @@ def literal_type(dtype):
 
 
 def _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body, initializers):
-    """[dcl.constexpr], [class.base.init] for integral member construction.
+    """[dcl.constexpr], [class.base.init]: the member values of a constant object.
 
     /4.1 requires literal parameter types; any of them can stay unused.
     Check the bound initializers, including defaults, after class completion.
-    Every member gets a literal or a by-value parameter. All-zero arguments
-    therefore witness a valid constant initialization. Nonconstant callers
-    still invoke the ordinary C1 body. Keep the bound parameter positions
-    and constant facts separately for required static initialization.
+    A constructor is modeled when its body is empty and every member is
+    integral and gets a literal or a by-value parameter. Keep the bound
+    parameter positions and constant facts for required static initialization.
+    Any other constructor has no such facts: an object that needs its value in
+    a constant expression reports the gap, and an ordinary object calls it.
     """
     from pcc.frontends.cpp.anonymous_unions import initialized_member, unnamed_path
     from pcc.frontends.cpp.empty_values import passed_parameters
     passed = passed_parameters(parser, symbol.parameters, symbol.coord)
     members = [initialized_member(member, initializers) for member in definition.members]
-    message = "constexpr constructor requires complete integral initialization and an empty body"
-    if (definition.bases or definition.dynamic
-            or definition.destructor is not None or definition.dtype.is_union or definition.dtype in initializers
+    if any(not literal_type(symbol.parameters[index]) for index in passed):
+        raise CppDiagnostic("cpp.unsupported.classes",
+                            "a parameter of a constexpr constructor requires a literal type", symbol.coord)
+    delegating = definition.dtype in initializers
+    if not delegating and not definition.dtype.is_union and any(
+            member is not None and member not in initializers and not is_class_type(unqualified(member.dtype))
+            and getattr(member, "default_initializer_tokens", None) is None for member in members):
+        raise CppDiagnostic("cpp.unsupported.classes",
+                            "a constexpr constructor that leaves a member uninitialized is not implemented", symbol.coord)
+    from pcc.frontends.cpp.constants import NOT_CONSTEXPR_CALL, converted_fact, known
+    for expression in initializers.values():
+        node = getattr(expression, "node", None)
+        while isinstance(node, c_ast.Cast):
+            node = node.expr
+        if isinstance(node, c_ast.FuncCall):
+            fact = parser._constant_fact(expression)
+            if fact is not None and fact.reason == NOT_CONSTEXPR_CALL:
+                # [dcl.constexpr]/5: no argument gives a constant expression.
+                raise CppDiagnostic("cpp.unsupported.classes", "a constexpr constructor calls a function "
+                                    "that is not constexpr", node.coord or symbol.coord)
+    if (definition.bases or definition.dynamic or delegating
+            or definition.destructor is not None or definition.dtype.is_union
             or body.block_items or len(stores) != len(definition.members)
-            or any(not literal_type(symbol.parameters[index]) for index in passed)
             or any(not parser.types.integral(m.dtype) for m in members if m is not None)):
-        raise CppDiagnostic("cpp.unsupported.classes", message, symbol.coord)
+        return
     parameters = {p.name for p in declaration.type.args.params[1:]}
     for store in stores:
         value = store.rvalue
@@ -405,8 +424,7 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
             continue
         if isinstance(value, c_ast.ID) and value.name in parameters:
             continue
-        raise CppDiagnostic("cpp.unsupported.classes", message, store.coord)
-    from pcc.frontends.cpp.constants import converted_fact, known
+        return
     if any(unnamed_path(member) for member in members):
         # objects.py initializes constant objects member by member.
         return
