@@ -166,6 +166,7 @@ def test_other_commands_and_guarded_builds_start_an_interpreter(package, tmp_pat
                     [sys.executable, "-c", "pass", MODE, "x"]):
         assert fork_server.fork_worker(refused, env) is None
     assert fork_server.fork_worker(argv, dict(env, PCC_WORKER_TREE_STATE_PATH="/guard")) is None
+    assert fork_server.fork_worker(argv, dict(env, PCC_HOST_FORK_WORKERS="off")) is None
     assert fork_server._server is None
     process = host_pool.start_worker(argv, dict(env, PCC_WORKER_TREE_STATE_PATH="/guard"),
                                      subprocess=subprocess, sys=sys)

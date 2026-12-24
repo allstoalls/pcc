@@ -10,7 +10,8 @@ working directory and standard files. The server ends with its coordinator.
 
 Only the unguarded POSIX CPython host comes here. The guard of a Stage1 build
 identifies a worker as a direct child of its coordinator and by its command
-line, so that build keeps starting interpreters.
+line, so that build keeps starting interpreters. ``PCC_HOST_FORK_WORKERS=0``
+starts an interpreter for every worker.
 """
 
 import atexit
@@ -40,6 +41,7 @@ _WORKER_ENV = frozenset((
     "PCC_WORKER_POOL_ADMISSION_STATE", "PCC_INDEXED_HANDOFF_SEAL_SHA256",
 ))
 _GUARD_ENV = "PCC_WORKER_TREE_STATE_PATH"
+_OFF_ENV = "PCC_HOST_FORK_WORKERS"
 _server = None
 
 
@@ -160,6 +162,7 @@ def fork_worker(argv, env):
     global _server
     if (sys.implementation.name != "cpython" or not hasattr(os, "fork")
             or not hasattr(socket, "send_fds") or env.get(_GUARD_ENV)
+            or env.get(_OFF_ENV, "").strip().lower() in ("0", "false", "no", "off")
             or len(argv) < 5 or argv[0] != sys.executable
             or list(argv[1:3]) != ["-m", "pcc"] or argv[3] not in _WORKER_MODES):
         return None
