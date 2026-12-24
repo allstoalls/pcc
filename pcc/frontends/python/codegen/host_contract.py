@@ -782,7 +782,6 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_slot_call_namespace_attribute",
     "_emit_slot_call_namespace_value",
     "_emit_native_sys_import_from",
-    "_emit_slot_call_program_argv",
     "_emit_owned_native_join_call",
     "_emit_owned_format_call",
     "_slot_call_binary_runtime",

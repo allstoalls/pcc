@@ -53,6 +53,7 @@ _SYS_STREAM_FDS = {
     "stdin": 0, "stdout": 1, "stderr": 2, "__stdin__": 3, "__stdout__": 4, "__stderr__": 5,
 }
 SYS_ASSIGNABLE_STREAMS = ("stdin", "stdout", "stderr")
+SYS_ASSIGNABLE_LISTS = ("path", "argv")
 _MATH_INF = 1e308 * 10.0
 _MATH_NAN = abs((1e308 * 10.0) * 0.0)
 
@@ -171,8 +172,6 @@ class AttrLoadLoweringMixin:
     def _native_sys_attribute_projection(self, name):
         """How the native value of ``sys.<name>`` is produced (the
         projections _emit_slot_call_namespace_value takes), or None."""
-        if name == "argv":
-            return ("argv",)
         if name == "version_info":
             if "sys" in getattr(self, "_sibling_module_inits", ()) and self.ast_module.name != "sys":
                 return ("module", "sys", name)
@@ -182,7 +181,7 @@ class AttrLoadLoweringMixin:
         if name in ("prefix", "base_prefix"):
             return ("runtime", "py_sys_prefix_str", (ir.Constant(_I64, name == "base_prefix"),))
         calls = {"executable": "py_sys_executable_str", "platform": "py_sys_platform_str",
-                 "path": "py_sys_path_list", "modules": "py_sys_modules"}
+                 "argv": "py_sys_argv_list", "path": "py_sys_path_list", "modules": "py_sys_modules"}
         if name in calls:
             return ("runtime", calls[name], ())
         if name == "version":
@@ -228,8 +227,6 @@ class AttrLoadLoweringMixin:
         kind = projection[0]
         if kind == "module":
             return self._emit_slot_call_module_value(projection[1], projection[2], span, label)
-        if kind == "argv":
-            return self._emit_slot_call_program_argv(span, label)
         if kind == "version_info":
             values = [IntLit(span=span, ty=IntType(name="int"), value=value)
                       for value in PYTHON_TARGET_VERSION_INFO + (0,)]
@@ -1361,8 +1358,6 @@ class AttrLoadLoweringMixin:
                             "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
                             "\t\n\r\x0b\x0c"
                         )
-                if builtin_module == "sys" and expr.name == "argv":
-                    return self._emit_program_argv_list()
                 if builtin_module == "sys" and expr.name == "executable":
                     return self.builder.call(
                         self.runtime["py_sys_executable_str"],
@@ -1397,14 +1392,15 @@ class AttrLoadLoweringMixin:
                         [],
                         name=self._fresh("sys.platform"),
                     )
-                if builtin_module == "sys" and expr.name == "path":
-                    # The program's one ``sys.path`` list. It starts with
-                    # the folder of the script; the modules of a program
-                    # are linked into it and not searched for there.
+                if builtin_module == "sys" and expr.name in SYS_ASSIGNABLE_LISTS:
+                    # The program's one ``sys.path`` or ``sys.argv`` list.
+                    # The path starts with the folder of the script; the
+                    # modules of a program are linked into it and not
+                    # searched for there.
                     return self.builder.call(
-                        self.runtime["py_sys_path_list"],
+                        self.runtime["py_sys_" + expr.name + "_list"],
                         [],
-                        name=self._fresh("sys.path"),
+                        name=self._fresh("sys." + expr.name),
                     )
                 if builtin_module == "sys" and expr.name == "version_info":
                     return self._emit_sys_version_info_tuple()

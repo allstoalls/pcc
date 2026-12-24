@@ -1267,6 +1267,8 @@ def _runtime_signatures_part_29():
     "py_http_download_to_file": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_sha256_file_hex": (_PYOBJ, [_PYOBJ], False),
     "py_sha256_file_hex_bounded": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_sys_argv_list": (_PYOBJ, [], False),
+    "py_sys_argv_set": (_VOID, [_PYOBJ], False),
     "py_os_cpu_count": (_PYOBJ, [], False),
     "py_os_uname": (_PYOBJ, [], False),
     "py_sys_platform_str": (_PYOBJ, [], False),

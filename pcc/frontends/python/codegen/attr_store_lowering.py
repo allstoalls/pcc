@@ -7,7 +7,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, DictExpr, DynType, Expr, FloatType, IntType, Lambda, ListExpr, Name, Type
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_STREAMS, _is_literal_class_value
+from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_LISTS, SYS_ASSIGNABLE_STREAMS, _is_literal_class_value
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 
@@ -278,9 +278,9 @@ class AttrStoreLoweringMixin:
                     )
                     self._emit_post_call_err_check(target.span, release_on_error=release_on_error)
                     return
-                if builtin_module == "sys" and target.name == "path":
+                if builtin_module == "sys" and target.name in SYS_ASSIGNABLE_LISTS:
                     # One list for the whole program, as the streams are.
-                    self.builder.call(self.runtime["py_sys_path_set"], [value_obj])
+                    self.builder.call(self.runtime["py_sys_" + target.name + "_set"], [value_obj])
                     self._emit_post_call_err_check(target.span, release_on_error=release_on_error)
                     return
                 gv = self._native_module_attr_global(builtin_module, target.name)
