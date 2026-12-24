@@ -148,6 +148,11 @@ def sha256_compress_block(state: Any, block: Any, constants: Any) -> int:
     _trap("sha256_compress_block")
 
 
+def unsigned_mul_high_i64(lhs: int, rhs: int) -> int:
+    """Return the high 64 bits of the product of two unsigned 64-bit words."""
+    _trap("unsigned_mul_high_i64")
+
+
 def unsigned_div_i64(value: int, divisor: int) -> int:
     """Return raw i64 unsigned division; caller proves divisor is nonzero."""
     _trap("unsigned_div_i64")
@@ -161,6 +166,11 @@ def unsigned_rem_i64(value: int, divisor: int) -> int:
 def unsigned_greater_i64(lhs: int, rhs: int) -> bool:
     """Compare two raw i64 bit patterns as unsigned integers."""
     _trap("unsigned_greater_i64")
+
+
+def unsigned_less_i64(lhs: int, rhs: int) -> int:
+    """Return 1 when lhs is below rhs as unsigned words, else 0. It never branches: carries are not predictable."""
+    _trap("unsigned_less_i64")
 
 
 def mul_overflow_i64(lhs: int, rhs: int) -> bool:
@@ -1691,9 +1701,11 @@ __all__ = [
     "logical_shift_right_i64",
     "logical_shift_left_i64",
     "sha256_compress_block",
+    "unsigned_mul_high_i64",
     "unsigned_div_i64",
     "unsigned_rem_i64",
     "unsigned_greater_i64",
+    "unsigned_less_i64",
     "mul_overflow_i64",
     "float_to_i64",
     "i64_to_float",

@@ -2099,20 +2099,21 @@ def _branch_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int
 
 
 def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str]:
-    """Compares the select right after them can take from the flags.
+    """Compares that the select or widening right after them can take from the flags.
 
     An integer or pointer icmp immediately followed, in its block, by a
     select of an integer (8 to 64 bits) or pointer whose condition is that
     icmp, and with no other use in the function, needs no i1: the compare
     sets NZCV and the csel reads it. Only the select's operand moves and
-    loads are emitted between the two. Returns ``{icmp value id: predicate}``.
+    loads are emitted between the two. In the same way a ``zext`` of the icmp to
+    32 or 64 bits becomes one cset. Returns ``{icmp value id: predicate}``.
     """
 
     candidates: dict[int, str] = {}
     block_id = 0
     while block_id < len(kernel.block_names):
         block_fact: CompilerInt4 = kernel.block_fact(block_id)
-        # Only an adjacent SELECT can consume these flags. Prove the
+        # Only an adjacent SELECT or CAST can consume these flags. Prove the
         # metadata range once per block before reading just its opcode.
         scalar_kinds = (type(kernel) is IndexedFunctionKernel and block_fact.first >= 0
                         and _scalar_window_is_complete(
@@ -2122,10 +2123,11 @@ def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str
         index = 0
         while index + 1 < block_fact.second:
             icmp_id = block_fact.first + index
-            if (scalar_kinds and kernel.instruction_metadata.get_unchecked(
-                    (icmp_id + 1) * 4) != PARSED_INSTRUCTION_KIND_SELECT):
-                index += 1
-                continue
+            if scalar_kinds:
+                next_kind = kernel.instruction_metadata.get_unchecked((icmp_id + 1) * 4)
+                if next_kind != PARSED_INSTRUCTION_KIND_SELECT and next_kind != PARSED_INSTRUCTION_KIND_CAST:
+                    index += 1
+                    continue
             metadata: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id)
             following: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id + 1)
             if (
@@ -2152,6 +2154,26 @@ def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str
                         or (selected.first == TYPE_KIND_INT
                             and selected.second in (8, 16, 32, 64))
                     )
+                ):
+                    candidates[fact.first] = kernel.call_texts[icmp.first]
+                    reads[fact.first] = 0
+            elif (
+                metadata.first == PARSED_INSTRUCTION_KIND_ICMP
+                and following.first == PARSED_INSTRUCTION_KIND_CAST
+            ):
+                fact: CompilerInt4 = kernel.instruction_fact_by_id(icmp_id)
+                icmp: CompilerInt4 = kernel.instruction_record(metadata.second)
+                cast: CompilerInt4 = kernel.instruction_record(following.second)
+                compared: CompilerInt4 = kernel.type_header(icmp.second)
+                widened: CompilerInt4 = kernel.type_header(cast.fourth)
+                if (
+                    fact.first >= 0
+                    and cast.third == fact.first
+                    and kernel.call_texts[cast.first] == "zext"
+                    and (compared.first == TYPE_KIND_PTR
+                         or (compared.first == TYPE_KIND_INT and compared.second in (1, 8, 16, 32, 64)))
+                    and widened.first == TYPE_KIND_INT
+                    and widened.second in (32, 64)
                 ):
                     candidates[fact.first] = kernel.call_texts[icmp.first]
                     reads[fact.first] = 0
