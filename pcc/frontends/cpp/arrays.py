@@ -113,7 +113,7 @@ def deduce_list_bound(dtype, initializer, types):
     element = dtype.element
     if _braced_string(dtype, initializer):
         return ArrayType(element, initializer.clauses[0].dtype.bound)
-    if (array_type(element) or is_class_type(element)) and any(
+    if (array_type(element) or is_class_type(element) and unqualified(element).definition.aggregate) and any(
             not isinstance(clause, ListInitializer) and not is_class_type(clause.dtype)
             for clause in initializer.clauses):
         raise CppDiagnostic("cpp.unsupported.array-brace-elision",
@@ -192,14 +192,15 @@ def const_array_elements(dtype):
     return isinstance(dtype, ConstType)
 
 
-def require_trivial_member_array(dtype, coord, allow_trivial_class=False):
-    """Admit complete scalar/pointer elements, never a class-element lifetime.
+def require_trivial_member_array(dtype, coord, allow_trivial_class=False, allow_class=False):
+    """Admit complete scalar/pointer elements.
 
     Declaration, construction and destruction share this predicate. Completeness
     and the existing typed bound owner remain prerequisites to C projection.
     A member declaration may hold elements of a class whose special members
     are all trivial (no element lifetime actions); element-wise value and
-    list initialization still require scalar elements.
+    list initialization still require scalar elements. `allow_class` is for the
+    owners that leave other elements to class_arrays.py.
     """
     if dtype.bound is None:
         raise CppDiagnostic('cpp.invalid-array-bound', 'an array data member requires a bound', coord)
@@ -209,7 +210,7 @@ def require_trivial_member_array(dtype, coord, allow_trivial_class=False):
         leaf = leaf.element
     if is_class_type(leaf):
         from pcc.frontends.cpp.classes import trivial_special_members
-        if allow_trivial_class and trivial_special_members(leaf):
+        if allow_class or allow_trivial_class and trivial_special_members(leaf):
             return leaf
         raise CppDiagnostic('cpp.unsupported.class-array-members',
                             'class array members require element special-member and lifetime semantics', coord)
@@ -279,7 +280,14 @@ def array_elements(dtype, clauses, types, convert, scope):
     return c_ast.InitList(values, clauses.coord)
 
 
-def require_trivial_record_array(dtype, coord, initialized=False):
+def element_type(dtype):
+    """The type of the elements of an array of arrays, with its qualifiers."""
+    while array_type(dtype):
+        dtype = unqualified(dtype).element
+    return dtype
+
+
+def require_trivial_record_array(dtype, coord, initialized=False, allow_constructed=False):
     """No code is needed for a trivially default-initialized/destroyed array.
 
     This is a generic local storage capability, not a va_list type exception.
@@ -287,6 +295,8 @@ def require_trivial_record_array(dtype, coord, initialized=False):
     """
     from pcc.frontends.cpp.classes import default_initialize, trivial_special_members
     require_complete_array(dtype, coord)
+    if allow_constructed and not trivial_special_members(element_type(dtype)):
+        return
     element = dtype
     while array_type(element):
         element = element.element

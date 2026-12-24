@@ -153,7 +153,6 @@ INVALID = (
 DEFERRED = (
     ('transitive-member-destruction', 'struct Leaf{~Leaf(){}};struct M{Leaf leaf;};'
      'struct O{M m;O(){}};', 'cpp.unsupported.constructor-subobjects'),
-    ('class-member-array', 'struct M{M(){}};struct O{M m[2];O(){}};', 'cpp.unsupported.class-array-members'),
 )
 
 

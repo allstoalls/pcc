@@ -254,8 +254,10 @@ def validate_type_default(dtype, index, coord):
             raise CppDiagnostic('cpp.invalid-template-default',
                                 'class template default refers to itself or a later parameter', coord)
         return
-    if isinstance(dtype, (ValueParameter, IntegralArgument, Pattern, ArrayType, InjectedClassPattern)):
+    if isinstance(dtype, (ValueParameter, IntegralArgument, Pattern, InjectedClassPattern)):
         unsupported(coord, 'unsupported class template type default')
+    if isinstance(dtype, ArrayType):
+        return validate_type_default(dtype.element, index, coord)
     if isinstance(dtype, (ConstType, VolatileType)):
         validate_type_default(dtype.base, index, coord)
     elif isinstance(dtype, PointerType):

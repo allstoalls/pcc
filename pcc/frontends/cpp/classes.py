@@ -127,6 +127,14 @@ def c_class_type(name, dtype, coord):
     return c_ast.TypeDecl(name, qualifiers, c_record(dtype, None, coord), coord)
 
 
+def element_class(dtype):
+    """The class of an object of this type, or of the elements of an array, or None."""
+    dtype = unqualified(dtype)
+    while array_type(dtype):
+        dtype = unqualified(dtype.element)
+    return dtype if is_class_type(dtype) else None
+
+
 def trivial_special_members(dtype, derived=False):
     """Whether every special member of this object type is implicit and trivial.
 
@@ -232,7 +240,7 @@ class ClassDefinition:
                                 "only pointers to functions are implemented as function data members", symbol.coord)
         if array_type(dtype):
             from pcc.frontends.cpp.arrays import require_trivial_member_array
-            require_trivial_member_array(dtype, symbol.coord, allow_trivial_class=True)
+            require_trivial_member_array(dtype, symbol.coord, allow_class=True)
         if dtype == "void":
             raise CppDiagnostic(
                 "cpp.invalid-object-type", "a data member cannot have type void", symbol.coord
@@ -273,7 +281,7 @@ class ClassDefinition:
             member_destructors(self)
         if self.constructors.overloads:
             for member in self.members:
-                if is_class_type(member.dtype):
+                if element_class(member.dtype) is not None:
                     require_declared_constructor(member)
                 if member.name == self.dtype.name and not all(
                         getattr(item, "constructor_implicit", False) for item in self.constructors.overloads):
@@ -350,8 +358,8 @@ class ClassDefinition:
             return False
         return all(
             getattr(member, "default_initializer_tokens", None) is not None
-            or (is_class_type(member.dtype)
-                and unqualified(member.dtype).definition.const_default_constructible)
+            or (element_class(member.dtype) is not None
+                and element_class(member.dtype).definition.const_default_constructible)
             for member in self.members
         )
 
@@ -369,12 +377,12 @@ class ClassDefinition:
         for member in self.members:
             if getattr(member, "default_initializer_tokens", None) is not None:
                 continue
-            dtype = unqualified(member.dtype)
-            if isinstance(dtype, ClassType):
-                definition = dtype.definition
+            owner = element_class(member.dtype)
+            if owner is not None:
+                definition = owner.definition
                 if definition.default_constructor_deleted:
                     return True
-                if (isinstance(member.dtype, ConstType)
+                if ((isinstance(member.dtype, ConstType) or const_array_elements(member.dtype))
                         and not definition.const_default_constructible):
                     return True
             elif const_array_elements(member.dtype) or reference(member.dtype):
@@ -389,8 +397,8 @@ class ClassDefinition:
             return True
         return any(
             const_array_elements(member.dtype) or reference(member.dtype)
-            or is_class_type(member.dtype)
-            and unqualified(member.dtype).definition.copy_assignment_deleted
+            or element_class(member.dtype) is not None
+            and element_class(member.dtype).definition.copy_assignment_deleted
             for member in self.members
         )
 
@@ -1360,9 +1368,9 @@ def _check_implicit_default_destructor_access(definition):
             # A user-declared constructor owns its subobject initialization.
             continue
         for member in current.members:
-            if not is_class_type(member.dtype):
+            if element_class(member.dtype) is None:
                 continue
-            child = unqualified(member.dtype).definition
+            child = element_class(member.dtype).definition
             # [class.ctor]/5.8,7: a declared enclosing D1 does not supply
             # this constructor check. No destructor body proof is needed.
             if child.destructor is not None:
@@ -1383,8 +1391,8 @@ def default_initialize(dtype, coord):
         if current.constructors.overloads:
             raise CppDiagnostic("cpp.unsupported.constructor-subobjects",
                                 "implicit subobject construction requires lifetime integration", coord)
-        children = [unqualified(member.dtype).definition for member in current.members
-                    if is_class_type(member.dtype)]
+        children = [element_class(member.dtype).definition for member in current.members
+                    if element_class(member.dtype) is not None]
         if current.base is not None:
             # The base subobject is default-initialized like a member subobject.
             children.append(current.base.dtype.definition)
@@ -1413,9 +1421,9 @@ def check_aggregate_destructor_access(definition, scope):
         if not current.aggregate:
             continue
         for member in current.members:
-            if not is_class_type(member.dtype):
+            if element_class(member.dtype) is None:
                 continue
-            child = unqualified(member.dtype).definition
+            child = element_class(member.dtype).definition
             if child.destructor is not None:
                 from pcc.frontends.cpp.destructors import check_usable
                 check_usable(scope, child.destructor, member.coord)

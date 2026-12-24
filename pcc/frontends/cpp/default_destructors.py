@@ -6,10 +6,9 @@ the generated member cleanup, and never emit unused member references.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import element_class
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
-from pcc.frontends.cpp.types import unqualified
 
 
 class DefaultedDestructorDefinition(DeferredMethod):
@@ -78,9 +77,9 @@ def _member_deletion(definition):
                     raise
                 deleted = True
     for member in definition.members:
-        if not is_class_type(member.dtype):
+        if element_class(member.dtype) is None:
             continue
-        child_definition = unqualified(member.dtype).definition
+        child_definition = element_class(member.dtype).definition
         child = child_definition.destructor
         if child is None:
             deleted = _member_deletion(child_definition) or deleted

@@ -12,7 +12,7 @@ No code is made. A form that the rules do not decide keeps their diagnostic; it
 never counts as false.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import element_class, is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.types import (
@@ -127,12 +127,12 @@ def destroyed(parser, dtype, coord):
 def _default_class(parser, definition):
     """The implicit default constructor of a class without declared constructors."""
     from pcc.frontends.cpp.default_member_initializers import nonthrowing
-    from pcc.frontends.cpp.implicit_members import _element_class, _parts
+    from pcc.frontends.cpp.implicit_members import _parts
     if definition.default_constructor_deleted:
         return None
     result = Operation(True, not definition.polymorphic)
     for part in _parts(definition):
-        owner = _element_class(part.dtype)
+        owner = element_class(part.dtype)
         if getattr(part, "default_initializer_tokens", None) is not None:
             result = result.then(Operation(nonthrowing(parser, part), False))
         elif owner is not None and not owner.definition.constructors.overloads:
@@ -297,7 +297,7 @@ def returned(parser, source, dtype, coord):
 def trivially_copyable(parser, dtype, coord):
     """[class]/6: each copy and move operation is trivial or deleted, one is not deleted, and so is the destructor."""
     from pcc.frontends.cpp.constructors import is_copy_constructor
-    from pcc.frontends.cpp.implicit_members import _element_class, _parts
+    from pcc.frontends.cpp.implicit_members import _parts
     from pcc.frontends.cpp.member_initialization import requires_destruction
     definition = _complete(dtype, coord)
     owner = unqualified(dtype)
@@ -311,7 +311,7 @@ def trivially_copyable(parser, dtype, coord):
     if any(not getattr(item, "deleted", False) and not getattr(item, "constructor_deleted", False) for item in declared):
         return False
     for part in _parts(definition):
-        member = _element_class(part.dtype)
+        member = element_class(part.dtype)
         if member is not None and not trivially_copyable(parser, member, coord):
             return False
     if not declared and not definition.defaulted_copies:

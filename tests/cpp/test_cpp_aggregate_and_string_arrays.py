@@ -123,14 +123,7 @@ GAPS = (
     ('struct P{int a,b;};int f(){P p[]={1,2,3,4};return p[1].a;}', 'cpp.unsupported.array-brace-elision'),
     ('int f(){char a[]=("xy");return 0;}', 'cpp.unsupported.array-bound-deduction'),
     ('int f(){char a[][3]={"xy","z"};return sizeof a;}', 'cpp.unsupported.array-brace-elision'),
-    ('struct P{int a;P(int n):a(n){}};int f(){P p[]={1,2};return p[1].a;}', 'cpp.unsupported.class-array-initialization'),
-    ('struct P{int a;~P(){}};int f(){P p[1]={{1}};return p[0].a;}', 'cpp.unsupported.class-array-lifetime'),
     ('struct P{int a;};int f(){P p[]={1,2};return p[1].a;}', 'cpp.unsupported.array-brace-elision'),
-    ('struct P{int a=3;};int f(){P p[2]={{}};return p[1].a;}', 'cpp.unsupported.class-array-lifetime'),
-    ('struct P{int a;P(){}};struct Q{P p;};int f(){Q q[2];return 0;}', 'cpp.unsupported.class-array-lifetime'),
-    ('struct P{virtual int f();};int f(){P q[2];return 0;}', 'cpp.unsupported.class-array-lifetime'),
-    ('struct P{virtual int f();};int f(){P q[2]={};return 0;}', 'cpp.unsupported.class-array-lifetime'),
-    ('struct P{int a=1;};struct Q{P p;};int f(){Q q[2];return q[0].p.a;}', 'cpp.unsupported.class-array-lifetime'),
 )
 
 

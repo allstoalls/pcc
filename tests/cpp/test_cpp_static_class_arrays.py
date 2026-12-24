@@ -121,7 +121,6 @@ GAPS = (
     ('struct S{int k=3;}; S a[2]; int main(){ return a[1].k; }', 'cpp.unsupported.class-array-lifetime'),
     ('struct S{int k=3;}; S a[2]={{1},{2}}; int main(){ return a[1].k; }', 'cpp.unsupported.class-array-lifetime'),
     ('struct S{int k;}; S a[]={1,2}; int main(){ return a[1].k-2; }', 'cpp.unsupported.array-brace-elision'),
-    ('int main(){ int x=0; static void *p=(void*)&x; return p==nullptr; }', 'cpp.unsupported.static-initialization-analysis'),
     ('union U{char a; int b;}; U u[2]={{1},{2}}; int main(){ return u[1].a-2; }', 'cpp.unsupported.unions'),
     ('class C{int k; public: C()=default; int g()const{return k;}}; static C a[2]; int main(){ return a[1].g(); }', 'cpp.unsupported.class-array-lifetime'),
     ('struct S{int k;}; struct H{ static S t[2]; }; S H::t[2]={{1},{2}}; int main(){ return H::t[1].k-2; }', 'cpp.unsupported.class-array-lifetime'),

@@ -297,7 +297,6 @@ INVALID = [
 GAPS = [
     ('struct A{int v;A(int x):v(x){}A(A&)=default;};int main(){A a(1);A b(a);return b.v-1;}', 'cpp.unsupported.class-initialization'),
     ('struct A{A(const A&)=default;int v;};int main(){return 0;}', 'cpp.unsupported.class-initialization'),
-    ('struct A{int v;A():v(1){}A(const A&o):v(o.v){}};struct B{A a[2];};int main(){B b;return b.a[0].v-1;}', 'cpp.unsupported.class-array-members'),
 ]
 
 

@@ -10,7 +10,7 @@ without a declared destructor gets one from implicit_members.py if it needs it.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import element_class, is_class_type, require_complete
 from pcc.frontends.cpp.declarators import QualifiedName, _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
@@ -281,13 +281,13 @@ def member_destructors(definition, scope=None, *, parser=None):
                 request_body(parser, destructor, slot.coord)
             selected.append((slot, destructor))
     for member in definition.members:
-        owner = unqualified(member.dtype)
-        destructor = owner.definition.destructor if is_class_type(owner) else None
+        owner = element_class(member.dtype)
+        destructor = owner.definition.destructor if owner is not None else None
         # Even a trivial declared D1 is potentially invoked, so its access
         # and deletion constraints cannot disappear with an omitted call.
         if destructor is not None and scope is not None:
             check_usable(scope, destructor, member.coord)
-        elif is_class_type(owner) and scope is not None:
+        elif owner is not None and scope is not None:
             from pcc.frontends.cpp.default_destructors import require_implicit_usable
             require_implicit_usable(owner.definition, member.coord)
         if not requires_destruction(member.dtype):

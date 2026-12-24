@@ -16,7 +16,8 @@ members that evaluated code uses.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import defaulted_copies as names
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.arrays import element_type
+from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.retained_class_templates import DeferredMember, enter, leave
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
@@ -36,14 +37,6 @@ def _parts(definition):
     from pcc.frontends.cpp.inheritance import base_slot
     slot = base_slot(definition)
     return ([] if slot is None else [slot]) + list(definition.members)
-
-
-def _element_class(dtype):
-    """The class of this member, or of the elements of this array member, or None."""
-    dtype = unqualified(dtype)
-    while array_type(dtype):
-        dtype = unqualified(dtype.element)
-    return dtype if is_class_type(dtype) else None
 
 
 def _declared(definition):
@@ -83,7 +76,7 @@ def _copies_memory(definition, assignment):
             else any(name.endswith("constructor") for name in _declared(definition) - set(definition.defaulted_copies))):
         return False
     for part in _parts(definition):
-        owner = _element_class(part.dtype)
+        owner = element_class(part.dtype)
         if owner is not None and not copies_memory(owner.definition, assignment):
             return False
         if assignment and _const_part(part.dtype):
@@ -175,9 +168,10 @@ def _selected(parser, definition, part, owner, group, move, const, *, receiver=F
     from pcc.frontends.cpp.member_template_calls import selected_member
     from pcc.frontends.cpp.parser import Expression
     coord = definition.dtype.coord
-    source = part.dtype if not const or getattr(part, "mutable", False) else qualify_const(part.dtype)
+    element = element_type(part.dtype)
+    source = element if not const or getattr(part, "mutable", False) else qualify_const(element)
     if receiver:
-        selected = selected_member(parser, group, Expression(None, PointerType(part.dtype)),
+        selected = selected_member(parser, group, Expression(None, PointerType(element)),
                                    [Expression(None, source, not move)], coord)
     else:
         selected = resolve_overload(group, [source], parser.types, coord, [False], [not move])
@@ -197,7 +191,7 @@ def _plan(parser, definition, move, const, assignment):
     if not assignment:
         require_implicit_usable(definition, definition.dtype.coord)
     for part in _parts(definition):
-        owner = _element_class(part.dtype)
+        owner = element_class(part.dtype)
         if assignment and _const_part(part.dtype):
             raise CppDiagnostic("cpp.const-assignment", "a const or reference member cannot be assigned", definition.dtype.coord)
         if owner is None:
@@ -339,7 +333,8 @@ class CopyMember(DeferredMember):
         for part in _parts(self.definition):
             source = self._source(parser, part)
             if array_type(part.dtype) or getattr(part, "unnamed_object", False) or reference(part.dtype):
-                initializers[part] = CopiedStorage(source.node)
+                initializers[part] = CopiedStorage(source.node, isinstance(self.other.dtype.referent, ConstType)
+                                                   and not getattr(part, "mutable", False), self.move)
             elif is_class_type(part.dtype):
                 key = self.definition.base if isinstance(part, BaseSlot) else part
                 initializers[key] = MemberArguments([source])
@@ -362,7 +357,8 @@ class CopyMember(DeferredMember):
             else:
                 target = field(c_ast.ID(self.this.c_name, coord), "->", part, coord)
             if array_type(part.dtype):
-                statements.append(copy_array(parser, unqualified(part.dtype), target, source.node, coord))
+                statements.append(copy_array(parser, unqualified(part.dtype), target, source.node, coord,
+                                             lambda to, of: self._assign_element(parser, part, source, to, of)))
             elif is_class_type(part.dtype) and assignment_candidates(parser, part.dtype) is not None:
                 statements.append(_assigned(parser, Expression(target, part.dtype, True, discarded_known=True),
                                          source, coord))
@@ -374,20 +370,36 @@ class CopyMember(DeferredMember):
         return c_ast.Compound(statements, coord)
 
 
+    def _assign_element(self, parser, part, source, target, value):
+        """[class.copy.assign]/12: one element of an array member."""
+        from pcc.frontends.cpp.parser import Expression
+        from pcc.frontends.cpp.references import xvalue
+        owner = element_class(part.dtype)
+        if owner is None or assignment_candidates(parser, owner) is None:
+            return c_ast.Assignment("=", target, value, self.coord)
+        const = isinstance(self.other.dtype.referent, ConstType) and not part.mutable
+        operand = Expression(value, qualify_const(owner) if const else owner, True, discarded_known=True)
+        return _assigned(parser, Expression(target, owner, True, discarded_known=True),
+                         xvalue(operand, self.coord) if self.move else operand, self.coord)
+
+
 class CopiedStorage:
     """The initializer of an array, an anonymous union or a reference: the storage of another one."""
 
-    def __init__(self, node):
-        self.node = node
+    def __init__(self, node, const=False, move=False):
+        self.node, self.const, self.move = node, const, move
 
-    def store(self, parser, dtype, field, coord):
+    def stores(self, parser, dtype, field, coord):
+        from pcc.frontends.cpp.class_arrays import constructed, copy
+        if constructed(dtype):
+            return copy(parser, dtype, field, self.node, coord, const=self.const, move=self.move)
         if array_type(dtype):
-            return copy_array(parser, dtype, field, self.node, coord)
-        return c_ast.Assignment("=", field, self.node, coord)
+            return [copy_array(parser, dtype, field, self.node, coord)]
+        return [c_ast.Assignment("=", field, self.node, coord)]
 
 
-def copy_array(parser, dtype, target, source, coord):
-    """Copy the elements, which have no copy functions of their own, in order."""
+def copy_array(parser, dtype, target, source, coord, assign=None):
+    """Copy the elements in order, each with `assign` or as in C."""
     from pcc.frontends.c.c_abi_layout import c_size_type_name
     name = parser._fresh_projection_name("__pcc_cpp_array_copy_")
     declaration = parser._decl(name, c_size_type_name(parser.types.target_triple), coord,
@@ -395,9 +407,9 @@ def copy_array(parser, dtype, target, source, coord):
     to = c_ast.ArrayRef(target, c_ast.ID(name, coord), coord)
     of = c_ast.ArrayRef(source, c_ast.ID(name, coord), coord)
     if array_type(dtype.element):
-        body = copy_array(parser, unqualified(dtype.element), to, of, coord)
+        body = copy_array(parser, unqualified(dtype.element), to, of, coord, assign)
     else:
-        body = c_ast.Assignment("=", to, of, coord)
+        body = c_ast.Assignment("=", to, of, coord) if assign is None else assign(to, of)
     condition = c_ast.BinaryOp("<", c_ast.ID(name, coord), parser._sizeof_result(dtype.bound, coord).node, coord)
     step = c_ast.UnaryOp("p++", c_ast.ID(name, coord), coord)
     return c_ast.Compound([declaration, c_ast.For(None, condition, step, body, coord)], coord)
@@ -515,7 +527,7 @@ def _needs_default_constructor(definition):
         return False
     if any(getattr(member, "default_initializer_tokens", None) is not None for member in definition.members):
         return True
-    owners = [_element_class(part.dtype) for part in _parts(definition)]
+    owners = [element_class(part.dtype) for part in _parts(definition)]
     return any(owner is not None and owner.definition.constructors.overloads for owner in owners)
 
 
@@ -545,7 +557,7 @@ def plan_default(parser, definition, symbol):
                 symbol.constructor_trivial = False
                 symbol.nonthrowing = symbol.nonthrowing and initializer_nonthrowing(parser, part)
                 continue
-            owner = _element_class(part.dtype)
+            owner = element_class(part.dtype)
             if owner is None or not owner.definition.constructors.overloads:
                 continue
             selected = (getattr(symbol, "constructor_inherited", None) if isinstance(part, BaseSlot) else None)

@@ -4,8 +4,6 @@ N4659 [dcl.init.aggr]/3, [class.copy.elision]. The members are constructed in
 order at their addresses, so the value is a class prvalue like that of a
 constructor call. An exception destroys the members that are complete. The
 temporaries of the clauses belong to the enclosing full-expression.
-
-Explicit gap: arrays of such elements.
 """
 from dataclasses import dataclass
 
@@ -53,6 +51,9 @@ def _constructed_member(member):
     if bound_anew(member) or getattr(member, "default_initializer_receivers", ()):
         return True
     dtype = unqualified(member.dtype)
+    if array_type(dtype):
+        from pcc.frontends.cpp.class_arrays import constructed as constructed_array
+        return constructed_array(dtype)
     if not is_class_type(dtype):
         return False
     if dtype.definition.aggregate:
@@ -110,7 +111,11 @@ def _member(parser, member, this, clauses, coord):
     if without and getattr(member, "default_initializer_tokens", None) is not None:
         return _default(parser, member, this, field, coord)
     if is_class_type(dtype):
-        return _class_member(parser, dtype, field, clauses, without, coord)
+        return class_member(parser, dtype, field, clauses, without, coord)
+    if array_type(dtype):
+        from pcc.frontends.cpp.class_arrays import constructed as constructed_array, initialize_member
+        if constructed_array(dtype):
+            return initialize_member(parser, dtype, field, clauses, without, coord)
     if without and isinstance(dtype, ReferenceType):
         raise CppDiagnostic("cpp.reference-initializer-required", "a reference member needs an object to refer to", coord)
     if without:
@@ -128,8 +133,8 @@ def _default(parser, member, this, field, coord):
     from pcc.frontends.cpp.default_member_initializers import arguments, value
     from pcc.frontends.cpp.member_initialization import initialize
     if array_type(member.dtype):
-        from pcc.frontends.cpp.arrays import zero_array_member
-        return [zero_array_member(parser, member.dtype, field, coord)]
+        from pcc.frontends.cpp.default_member_initializers import array_stores
+        return array_stores(parser, member, this)
     if is_class_type(member.dtype):
         store = initialize(parser, member, this, arguments(parser, member, this))
     else:
@@ -137,7 +142,7 @@ def _default(parser, member, this, field, coord):
     return [] if store is None else [end_statement(parser, store, coord)]
 
 
-def _class_member(parser, dtype, field, clauses, without, coord):
+def class_member(parser, dtype, field, clauses, without, coord):
     from pcc.frontends.cpp.class_result_lifetimes import construct
     from pcc.frontends.cpp.class_result_prvalues import converted
     from pcc.frontends.cpp.class_values import converted_value, listed, same_class_value, trivially_copied

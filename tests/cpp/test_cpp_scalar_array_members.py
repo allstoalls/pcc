@@ -152,10 +152,7 @@ INVALID = (
     ('overflowing-template-construction', 'template<class T,unsigned long N>struct Huge{T data[N];};using H=Huge<int,4611686018427387904ULL>;int first(){H a;return 0;}int second(){H b;return 0;}', 'cpp.sizeof-overflow'),
 )
 GAPS = (
-    ('class-array-lifetime', 'struct E{E();~E();};struct S{E data[2];};', 'cpp.unsupported.class-array-members'),
-    ('class-array-alias-lifetime', 'struct E{E();~E();};using A=E[2];struct S{A data;};', 'cpp.unsupported.class-array-members'),
     ('string-constructor-array', 'struct S{char data[2];S():data("x"){}};', 'cpp.unsupported.string-array-initialization'),
-    ('array-dmi', 'struct S{int data[2]={17,25};};', 'cpp.unsupported.default-member-initializer-path'),
     ('function-template-array-decay', 'template<class T>T id(T x){return x;}int f(){int a[2]{};id(a);return 0;}', 'cpp.unsupported.array-templates'),
 )
 

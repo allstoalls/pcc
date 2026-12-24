@@ -385,27 +385,29 @@ using sys_days = sys_time<days>;
 inline namespace literals {
 inline namespace chrono_literals {
 constexpr chrono::hours operator""h(unsigned long long __n) { return chrono::hours(__n); }
+constexpr chrono::minutes operator""min(unsigned long long __n) { return chrono::minutes(__n); }
+constexpr chrono::seconds operator""s(unsigned long long __n) { return chrono::seconds(__n); }
+constexpr chrono::milliseconds operator""ms(unsigned long long __n) { return chrono::milliseconds(__n); }
+constexpr chrono::microseconds operator""us(unsigned long long __n) { return chrono::microseconds(__n); }
+constexpr chrono::nanoseconds operator""ns(unsigned long long __n) { return chrono::nanoseconds(__n); }
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64  // Binary128 has no lowering yet.
 constexpr chrono::duration<long double, ratio<3600>> operator""h(long double __n) {
     return chrono::duration<long double, ratio<3600>>(__n);
 }
-constexpr chrono::minutes operator""min(unsigned long long __n) { return chrono::minutes(__n); }
 constexpr chrono::duration<long double, ratio<60>> operator""min(long double __n) {
     return chrono::duration<long double, ratio<60>>(__n);
 }
-constexpr chrono::seconds operator""s(unsigned long long __n) { return chrono::seconds(__n); }
 constexpr chrono::duration<long double> operator""s(long double __n) { return chrono::duration<long double>(__n); }
-constexpr chrono::milliseconds operator""ms(unsigned long long __n) { return chrono::milliseconds(__n); }
 constexpr chrono::duration<long double, milli> operator""ms(long double __n) {
     return chrono::duration<long double, milli>(__n);
 }
-constexpr chrono::microseconds operator""us(unsigned long long __n) { return chrono::microseconds(__n); }
 constexpr chrono::duration<long double, micro> operator""us(long double __n) {
     return chrono::duration<long double, micro>(__n);
 }
-constexpr chrono::nanoseconds operator""ns(unsigned long long __n) { return chrono::nanoseconds(__n); }
 constexpr chrono::duration<long double, nano> operator""ns(long double __n) {
     return chrono::duration<long double, nano>(__n);
 }
+#endif
 }
 }
 

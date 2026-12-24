@@ -4,14 +4,14 @@ Original tokens are parsed after class completion, before leaving its declaratio
 point. Lowered receiver nodes retain identity; substitution is never by spelling.
 No implicit constructor symbol, inline ownership or exception machinery is added.
 
-A scalar member takes `= value` or a braced list, and an array of scalars an
-empty one. The tree of a scalar is copied into each constructor. One that makes
+A scalar member takes `= value` or a braced list, and an array a braced list.
+The tree of a scalar is copied into each constructor. One that makes
 class temporaries, and that of a class member, is bound for each constructor.
 """
 from copy import deepcopy
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import PointerType, array_type, unqualified
@@ -24,7 +24,7 @@ def unsupported(coord):
 
 def has_initializers(definition):
     return any(getattr(member, 'default_initializer_tokens', None) is not None
-               or (is_class_type(member.dtype) and has_initializers(unqualified(member.dtype).definition))
+               or (element_class(member.dtype) is not None and has_initializers(element_class(member.dtype).definition))
                for member in definition.members)
 
 
@@ -59,6 +59,7 @@ def _next_declarator(parser, tokens):
 
 def bind(parser, definition):
     """Bind in completed class scope, not the scope of any consuming constructor."""
+    from pcc.frontends.cpp.class_arrays import constructed as constructed_array
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     owner = definition.dtype
     if not any(getattr(member, 'default_initializer_tokens', None) is not None for member in definition.members):
@@ -78,7 +79,8 @@ def bind(parser, definition):
                 continue
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', member.coord),))
             parser.default_initializer_receivers = []
-            if is_class_type(member.dtype):
+            if is_class_type(member.dtype) or constructed_array(member.dtype) or (
+                    array_type(member.dtype) and [token.value for token in tokens if token.value != '='] != ['{', '}']):
                 _check_anew(parser, member)
                 continue
             try:
@@ -97,7 +99,9 @@ def _bind_shared(parser, member):
     parser._accept('=')
     expression = None
     if array_type(member.dtype):
-        _bind_array(parser, member)
+        from pcc.frontends.cpp.arrays import require_trivial_member_array
+        require_trivial_member_array(member.dtype, member.coord)
+        _array_list(parser)
     elif parser._peek().value == '{':
         from pcc.frontends.cpp.initializers import _lower_scalar, parse_initializer_list
         clauses = parse_initializer_list(parser)
@@ -122,13 +126,30 @@ def _bind_shared(parser, member):
     member.default_initializer_receivers = tuple(parser.default_initializer_receivers)
 
 
-def _bind_array(parser, member):
-    from pcc.frontends.cpp.arrays import require_trivial_member_array
-    if parser._peek().value != '{' or parser.cursor.tokens[parser.cursor.position + 1].value != '}':
-        unsupported(member.coord)
-    require_trivial_member_array(member.dtype, member.coord)
-    parser.cursor.take()
-    parser.cursor.take()
+def array_list(parser, member, this):
+    """The list of an array member, bound for one constructor."""
+    return _bound_anew(parser, member, this)
+
+
+def array_stores(parser, member, this):
+    """The statements that initialize an array member from its default member initializer."""
+    from pcc.frontends.cpp.arrays import zero_array_member
+    from pcc.frontends.cpp.class_arrays import constructed, member as array_member
+    from pcc.frontends.cpp.class_temporaries import end_statement
+    from pcc.frontends.cpp.mem_initializers import ArrayList
+    if constructed(member.dtype):
+        return array_member(parser, member, this, {})
+    if not bound_anew(member):
+        field = c_ast.StructRef(c_ast.ID(this.c_name, member.coord), '->', c_ast.ID(member.c_name, member.coord), member.coord)
+        return [zero_array_member(parser, member.dtype, field, member.coord)]
+    stores = ArrayList(array_list(parser, member, this)).stores(parser, member, this)
+    return [end_statement(parser, c_ast.Compound(stores, member.coord), member.coord)]
+
+
+def _array_list(parser):
+    from pcc.frontends.cpp.initializers import parse_initializer_list
+    parser._accept('=')
+    return parse_initializer_list(parser)
 
 
 def _check_anew(parser, member):
@@ -138,7 +159,10 @@ def _check_anew(parser, member):
     parser.full_expression, parser.temporary_storage, parser.open_temporaries = FullExpression(), [], {}
     member.default_initializer_anew, parser.default_initializer_receivers = True, None
     try:
-        given = _bound_anew(parser, member, parser.this_symbol)
+        if array_type(member.dtype):
+            given = c_ast.Compound(array_stores(parser, member, parser.this_symbol), member.coord)
+        else:
+            given = _bound_anew(parser, member, parser.this_symbol)
         if is_class_type(member.dtype):
             from pcc.frontends.cpp.member_initialization import initialize
             given = initialize(parser, member, parser.this_symbol, given)
@@ -163,7 +187,10 @@ def _bound_anew(parser, member, this):
         parser.cursor = TokenCursor(member.default_initializer_tokens + (CppToken('EOF', '', member.coord),))
         parser.scope, parser.member_function, parser.this_symbol = owner.definition.scope, context, this
         parser.default_initializer_receivers = None
-        value = _class_arguments(parser, member) if is_class_type(member.dtype) else _scalar_value(parser, member)
+        if array_type(member.dtype):
+            value = _array_list(parser)
+        else:
+            value = _class_arguments(parser, member) if is_class_type(member.dtype) else _scalar_value(parser, member)
         if parser._peek().kind != 'EOF':
             unsupported(parser._peek().coord)
         return value
@@ -210,7 +237,7 @@ def _scalar_value(parser, member):
 def nonthrowing(parser, member):
     """[except.spec]/7: whether no call of this initializer can throw."""
     from pcc.frontends.cpp.exceptions import calls_nonthrowing
-    node = None if array_type(member.dtype) else member.default_initializer_node
+    node = getattr(member, 'default_initializer_node', None)
     return node is None or calls_nonthrowing(parser, node)
 
 
@@ -251,7 +278,7 @@ def arguments(parser, member, this):
 def initialize_local(parser, symbol):
     """Default-initialize an automatic complete object; omit unspecified stores."""
     from pcc.frontends.cpp.classes import default_initialize
-    if any(is_class_type(member.dtype) for member in unqualified(symbol.dtype).definition.members):
+    if any(element_class(member.dtype) is not None for member in unqualified(symbol.dtype).definition.members):
         unsupported(symbol.coord)
     default_initialize(symbol.dtype, symbol.coord)
     parser._end_init_declarator()
@@ -263,11 +290,10 @@ def initialize_local(parser, symbol):
     for member in unqualified(symbol.dtype).definition.members:
         if getattr(member, 'default_initializer_tokens', None) is None:
             continue
-        field = c_ast.StructRef(deepcopy(receiver), '->', c_ast.ID(member.c_name, member.coord), member.coord)
         if array_type(member.dtype):
-            from pcc.frontends.cpp.arrays import zero_array_member
-            statements.append(zero_array_member(parser, member.dtype, field, member.coord))
+            statements.extend(array_stores(parser, member, this))
             continue
+        field = c_ast.StructRef(deepcopy(receiver), '->', c_ast.ID(member.c_name, member.coord), member.coord)
         from pcc.frontends.cpp.class_temporaries import end_statement
         store = c_ast.Assignment('=', field, value(parser, member, this), member.coord)
         statements.append(end_statement(parser, store, member.coord))

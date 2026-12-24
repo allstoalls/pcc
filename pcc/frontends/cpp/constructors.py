@@ -249,19 +249,25 @@ def lower_member_initializers(parser, definition, this, initializers):
         from pcc.frontends.cpp.virtual_functions import vptr_store
         stores.append(vptr_store(definition, this, this.coord))
     from pcc.frontends.cpp.anonymous_unions import field as member_field, initialized_member
+    from pcc.frontends.cpp.class_arrays import constructed as constructed_array, member as array_member
     from pcc.frontends.cpp.class_temporaries import end_statement
     from pcc.frontends.cpp.implicit_members import CopiedStorage
     for member in definition.members:
         given = initializers.get(member)
         if isinstance(given, CopiedStorage):
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
-            stores.append(given.store(parser, member.dtype, field, member.coord))
+            stores.extend(given.stores(parser, member.dtype, field, member.coord))
+            stores.extend(subobject_region(parser, member, this))
             continue
         member = initialized_member(member, initializers)
         if member is None:
             continue
         if array_type(member.dtype):
             from pcc.frontends.cpp.arrays import const_array_elements, zero_array_member
+            if constructed_array(member.dtype):
+                stores.extend(array_member(parser, member, this, initializers))
+                stores.extend(subobject_region(parser, member, this))
+                continue
             if member not in initializers and getattr(member, 'default_initializer_tokens', None) is None:
                 if const_array_elements(member.dtype):
                     raise CppDiagnostic('cpp.const-initializer',
@@ -271,9 +277,10 @@ def lower_member_initializers(parser, definition, this, initializers):
             if isinstance(initializers.get(member), ArrayList):
                 stores.extend(initializers[member].stores(parser, member, this))
                 continue
-            if initializers.get(member) is not None:
-                raise CppDiagnostic('cpp.invalid-array-initializer',
-                                    'C++17 parenthesized array member initialization requires an empty list', member.coord)
+            if member not in initializers:
+                from pcc.frontends.cpp.default_member_initializers import array_stores
+                stores.extend(array_stores(parser, member, this))
+                continue
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
             stores.append(zero_array_member(parser, member.dtype, field, member.coord))
             continue

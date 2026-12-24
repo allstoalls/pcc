@@ -69,12 +69,12 @@ template<> struct hash<double> {
         return static_cast<size_t>(__bits);
     }
 };
-#ifndef __x86_64__
+#if __LDBL_MANT_DIG__ == 53  // Other formats have padding or no lowering yet.
 template<> struct hash<long double> {
     size_t operator()(long double __value) const noexcept {
-        size_t __bits[2] = {0, 0};
-        if (__value != 0) __builtin_memcpy(__bits, &__value, sizeof(__value));
-        return __bits[0] ^ __bits[1];
+        unsigned long long __bits = 0;
+        if (__value != 0) __builtin_memcpy(&__bits, &__value, sizeof(__value));
+        return static_cast<size_t>(__bits);
     }
 };
 #endif

@@ -100,7 +100,6 @@ INVALID = (
 DEFERRED = (
     ('struct S{int x;};int f(){return sizeof(&S::x);}', 'cpp.unsupported.member-pointers'),
     ('int f(){return sizeof(int(*)());}', 'cpp.unsupported.function-pointers'),
-    ('struct S{};int f(){return sizeof(S[2]);}', 'cpp.unsupported.class-array-lifetime'),
 )
 
 

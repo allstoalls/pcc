@@ -154,8 +154,6 @@ OBJECTS = (
 )
 
 RETAINED_BOUNDARIES = (
-    ('member-array-keeps-element-lifetime-boundary', CLOSED_MEMBER +
-     'struct O{M members[2];O(){}~O(){}};', 'cpp.unsupported.class-array-members'),
 )
 
 

@@ -628,6 +628,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[elements-are-constructed-in-order]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_casts_and_queries.py::test_owned_program[casts-to-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6208,6 +6215,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[variable-templates-of-two-unnamed-namespaces]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_smart_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[shared-and-weak-owners]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_smart_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[unique-owners]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

@@ -8,7 +8,7 @@ calls `operator new(sizeof(T))` (or `operator new[](n * sizeof(E))`) and then
 initializes the object; a delete-expression of a non-null pointer destroys the
 object and calls the sized `operator delete` ([expr.delete]/10 selects the
 sized usual function for a complete type) or the unsized `operator delete[]`
-for an array without a cookie. The allocation functions come from the program
+for an array, whose elements class_arrays.py constructs and destroys. The allocation functions come from the program
 (replacements) or from the owned default definitions linked by the driver.
 
 The default allocation function throws std::bad_alloc if it fails, and an array
@@ -17,14 +17,14 @@ allocation fails, as the Itanium ABI permits. `new (std::nothrow) T` calls the
 allocation function that returns null instead, and then initializes nothing
 ([expr.new]/16). An exception from the initialization calls the matching
 deallocation function ([expr.new]/22). Class-specific allocation functions,
-placement forms other than the reserved one, aligned (over-aligned) forms,
-braced initializers, multidimensional and class-element arrays with
-lifetimes, and deleting a polymorphic object remain explicit gaps.
+placement forms other than the reserved one, over-aligned types and
+multidimensional arrays remain explicit gaps.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.constants import KNOWN, not_constant
+from pcc.frontends.cpp.class_arrays import cookie
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, PointerType, array_type, function_type, unqualified, ReferenceType
 
@@ -74,7 +74,7 @@ def _no_class_allocation_functions(dtype, global_only, coord):
                                 'class-specific allocation lookup is not implemented', coord)
 
 
-def check_new_type(parser, dtype, coord, array):
+def check_new_type(parser, dtype, coord):
     plain = unqualified(dtype)
     if isinstance(plain, ReferenceType) or plain == 'void' or function_type(plain):
         raise CppDiagnostic('cpp.invalid-new-type', 'new requires a complete object type', coord)
@@ -86,11 +86,6 @@ def check_new_type(parser, dtype, coord, array):
     from pcc.frontends.cpp.size_queries import object_layout
     if object_layout(plain, parser.types, coord).alignment > 16:
         unsupported(coord, 'over-aligned allocation requires the align_val_t allocation functions')
-    if array and is_class_type(plain):
-        from pcc.frontends.cpp.classes import trivial_special_members
-        if not trivial_special_members(plain):
-            raise CppDiagnostic('cpp.unsupported.class-array-lifetime',
-                                'array-new class elements require constructor, destructor and cookie semantics', coord)
 
 
 def _allocate(parser, array, size_type, size, nothrow, coord):
@@ -116,13 +111,13 @@ def _deallocate(parser, name, size_type, element_size, nothrow, coord):
 def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow=None):
     """`new T`, `new T()`, `new T(args)`, `new E[count]` after Sema of the operands.
 
-    ``kind`` is 'default', 'value' or 'direct'; ``count`` is None for a
+    ``kind`` is 'default', 'value', 'direct' or 'list'; ``count`` is None for a
     non-array new, and ``nothrow`` is the placement argument std::nothrow or
     None. Returns the typed Expression of the new pointer.
     """
     from pcc.frontends.cpp.parser import Expression
     _require_lp64(parser, coord)
-    check_new_type(parser, dtype, coord, count is not None)
+    check_new_type(parser, dtype, coord)
     _no_class_allocation_functions(dtype, global_only, coord)
     from pcc.frontends.cpp.size_queries import sizeof_type
     size_type = c_size_type_name(parser.types.target_triple)
@@ -134,15 +129,15 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
         size = parser._sizeof_result(element_size, coord).node
         raw = _allocate(parser, False, size_type, size, nothrow, coord)
     else:
-        if kind != 'default':
-            unsupported(coord, 'initialized array-new is not implemented')
+        if arguments and kind != 'list':
+            raise CppDiagnostic('cpp.invalid-initializer', 'the elements of an array-new take no parenthesized values', coord)
         if not parser.types.integral_operand(count.dtype):
             raise CppDiagnostic('cpp.invalid-new-array-bound', 'an array-new bound must have integral or unscoped enum type',
                                 coord)
         fact = count.constant_fact
         if fact is not None and fact.status == KNOWN and fact.value < 0:
             raise CppDiagnostic('cpp.invalid-new-array-bound', 'a constant array-new bound cannot be negative', coord)
-        if isinstance(dtype, ConstType) and not (
+        if kind == 'default' and isinstance(dtype, ConstType) and not (
                 is_class_type(unqualified(dtype)) and unqualified(dtype).definition.const_default_constructible):
             raise CppDiagnostic('cpp.const-initializer', 'const objects require an initializer', coord)
         from pcc.frontends.cpp.types import is_enum_type
@@ -152,31 +147,95 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
         items.append(parser._decl(count_name, count.dtype, coord, count.node))
         count_id = c_ast.ID(count_name, coord)
         limit = (1 << parser.types.width(size_type)) - 1
-        maximum = parser._sizeof_result(limit // element_size, coord).node
+        reserved, sized = cookie(parser, dtype, coord)
+        maximum = parser._sizeof_result((limit - reserved) // element_size, coord).node
         all_ones = parser._sizeof_result(limit, coord).node
         as_size = _cast(parser, count_id, size_type, coord)
         too_large = c_ast.BinaryOp('>', as_size, maximum, coord)
         if not parser.types.unsigned(count_base):
             too_large = c_ast.BinaryOp('||', c_ast.BinaryOp('<', c_ast.ID(count_name, coord),
                                                              c_ast.Constant('int', '0', coord), coord), too_large, coord)
+        clauses = arguments[0].clauses if kind == 'list' else ()
+        if clauses:
+            if fact is not None and fact.status == KNOWN and fact.value < len(clauses):
+                raise CppDiagnostic('cpp.too-many-initializers', 'too many array initializer clauses', coord)
+            too_large = c_ast.BinaryOp('||', too_large, c_ast.BinaryOp(
+                '<', _cast(parser, c_ast.ID(count_name, coord), size_type, coord),
+                parser._sizeof_result(len(clauses), coord).node, coord), coord)
         # [expr.new]/7: an invalid size makes allocation fail (Itanium: pass SIZE_MAX).
-        size = c_ast.TernaryOp(too_large, all_ones,
-                               c_ast.BinaryOp('*', _cast(parser, c_ast.ID(count_name, coord), size_type, coord),
-                                              parser._sizeof_result(element_size, coord).node, coord), coord)
-        raw = _allocate(parser, True, size_type, size, nothrow, coord)
+        size = c_ast.BinaryOp('*', _cast(parser, c_ast.ID(count_name, coord), size_type, coord),
+                              parser._sizeof_result(element_size, coord).node, coord)
+        if reserved:
+            size = c_ast.BinaryOp('+', size, parser._sizeof_result(reserved, coord).node, coord)
+        raw = _allocate(parser, True, size_type, c_ast.TernaryOp(too_large, all_ones, size, coord), nothrow, coord)
+        items.extend(_new_elements(parser, dtype, count_name, kind, clauses, name, raw, reserved, sized, size_type,
+                                   element_size, nothrow, coord))
+        items.append(c_ast.ID(name, coord))
+        return Expression(c_ast.StmtExpr(c_ast.Compound(items, coord), coord), pointer_type,
+                          constant_fact=not_constant(pointer_type, 'C++17 new-expression', coord))
     items.append(parser._decl(name, pointer_type, coord, _cast(parser, raw, pointer_type, coord)))
     pointer = c_ast.ID(name, coord)
-    if count is None:
-        initialization = initialize(parser, dtype, kind, arguments, pointer, coord)
-        if arguments or is_class_type(dtype) and initialization:
-            region = c_ast.UnwindRegion(_deallocate(parser, name, size_type, element_size, nothrow, coord), True, coord)
-            initialization = [region, *initialization, c_ast.UnwindLeave(region, None, coord)]
-        if nothrow is not None and initialization:
-            initialization = [c_ast.If(c_ast.ID(name, coord), c_ast.Compound(initialization, coord), None, coord)]
-        items.extend(initialization)
+    initialization = initialize(parser, dtype, kind, arguments, pointer, coord)
+    if arguments or is_class_type(dtype) and initialization:
+        region = c_ast.UnwindRegion(_deallocate(parser, name, size_type, element_size, nothrow, coord), True, coord)
+        initialization = [region, *initialization, c_ast.UnwindLeave(region, None, coord)]
+    if nothrow is not None and initialization:
+        initialization = [c_ast.If(c_ast.ID(name, coord), c_ast.Compound(initialization, coord), None, coord)]
+    items.extend(initialization)
     items.append(c_ast.ID(name, coord))
     node = c_ast.StmtExpr(c_ast.Compound(items, coord), coord)
     return Expression(node, pointer_type, constant_fact=not_constant(pointer_type, 'C++17 new-expression', coord))
+
+
+def _bytes_before(parser, name, count, coord):
+    """The address `count` bytes before the elements, as a `size_t *`."""
+    size_type = c_size_type_name(parser.types.target_triple)
+    start = _cast(parser, c_ast.ID(name, coord), PointerType('char'), coord)
+    return _cast(parser, c_ast.BinaryOp('-', start, c_ast.Constant('int', str(count), coord), coord),
+                 PointerType(size_type), coord)
+
+
+def _new_elements(parser, dtype, count_name, kind, clauses, name, raw, reserved, sized, size_type, element_size, nothrow, coord):
+    """Declare the pointer `name` to the first element, and construct the elements."""
+    from pcc.frontends.cpp.class_arrays import Construction, constructed_elements, zero_elements
+    pointer_type, storage = PointerType(dtype), parser._fresh_projection_name('__pcc_cpp_storage_')
+    items = [parser._decl(storage, PointerType('char'), coord, _cast(parser, raw, PointerType('char'), coord))]
+    first = c_ast.BinaryOp('+', c_ast.ID(storage, coord), c_ast.Constant('int', str(reserved), coord), coord)
+    if reserved and nothrow is not None:
+        first = c_ast.TernaryOp(c_ast.ID(storage, coord), first, c_ast.ID(storage, coord), coord)
+    items.append(parser._decl(name, pointer_type, coord, _cast(parser, first, pointer_type, coord)))
+    steps = []
+    if reserved:
+        steps.append(c_ast.Assignment('=', c_ast.UnaryOp('*', _bytes_before(parser, name, 8, coord), coord),
+                                      _cast(parser, c_ast.ID(count_name, coord), size_type, coord), coord))
+    if sized:
+        steps.append(c_ast.Assignment('=', c_ast.UnaryOp('*', _bytes_before(parser, name, 16, coord), coord),
+                                      parser._sizeof_result(element_size, coord).node, coord))
+    end = _cast(parser, c_ast.ID(count_name, coord), size_type, coord)
+    if constructed_elements(dtype) or clauses:
+        elements = parser._fresh_projection_name('__pcc_cpp_first_')
+        plain = PointerType(unqualified(dtype))
+        construction = Construction(parser, dtype, elements, coord)
+        construction.begin()
+        construction.clauses(clauses)
+        construction.rest(end, kind)
+        region = c_ast.UnwindRegion(_deallocate_array(parser, c_ast.ID(storage, coord), nothrow, coord), True, coord)
+        steps += [region, parser._decl(elements, plain, coord, _cast(parser, c_ast.ID(name, coord), plain, coord)),
+                  *construction.end(), c_ast.UnwindLeave(region, None, coord)]
+    elif kind != 'default':
+        steps.append(zero_elements(c_ast.ID(name, coord), end, parser._sizeof_result(element_size, coord).node, coord))
+    if nothrow is not None and steps:
+        steps = [c_ast.If(c_ast.ID(storage, coord), c_ast.Compound(steps, coord), None, coord)]
+    return items + steps
+
+
+def _deallocate_array(parser, address, nothrow, coord):
+    void_pointer = _cast(parser, address, PointerType('void'), coord)
+    if nothrow is None:
+        return _call(parser, ALLOCATION_NAMES[('delete', True)], 'void', (PointerType('void'),), [void_pointer], coord)
+    argument = parser._unary_expression('&', nothrow, coord).node
+    return c_ast.FuncCall(c_ast.ID(ALLOCATION_NAMES[('delete', True)] + 'RKSt9nothrow_t', coord),
+                          c_ast.ExprList([void_pointer, argument], coord), coord)
 
 
 def initialize(parser, dtype, kind, arguments, pointer, coord):
@@ -270,10 +329,19 @@ def lower_delete(parser, expression, global_only, array, coord):
     if is_class_type(element):
         definition = element.definition
         if array:
-            from pcc.frontends.cpp.classes import trivial_special_members
-            if not trivial_special_members(element):
-                raise CppDiagnostic('cpp.unsupported.class-array-lifetime',
-                                    'array-delete class elements require destructor and cookie semantics', coord)
+            from pcc.frontends.cpp.class_arrays import destroy_elements
+            reserved, _sized = cookie(parser, element, coord)
+            if reserved:
+                from pcc.frontends.cpp.destructors import check_usable
+                check_usable(parser.scope, definition.destructor, coord)
+                elements = parser._fresh_projection_name('__pcc_cpp_first_')
+                plain = PointerType(element)
+                count = c_ast.UnaryOp('*', _bytes_before(parser, name, 8, coord), coord)
+                region = c_ast.UnwindRegion(_deallocate_array(
+                    parser, _bytes_before(parser, name, reserved, coord), None, coord), True, coord)
+                body = [region, parser._decl(elements, plain, coord, _cast(parser, c_ast.ID(name, coord), plain, coord)),
+                        destroy_elements(parser, element, elements, count, coord), c_ast.UnwindLeave(region, None, coord),
+                        _deallocate_array(parser, _bytes_before(parser, name, reserved, coord), None, coord)]
         else:
             destructor = definition.destructor
             from pcc.frontends.cpp.member_initialization import requires_destruction
@@ -300,9 +368,7 @@ def lower_delete(parser, expression, global_only, array, coord):
     elif body:
         pass
     elif array:
-        void_pointer = _cast(parser, c_ast.ID(name, coord), PointerType('void'), coord)
-        body.append(_call(parser, ALLOCATION_NAMES[('delete', True)], 'void', (PointerType('void'),),
-                          [void_pointer], coord))
+        body.append(_deallocate_array(parser, c_ast.ID(name, coord), None, coord))
     else:
         body.append(_deallocate(parser, name, size_type, sizeof_type(element, parser.types, coord), None, coord))
     items.append(c_ast.If(c_ast.BinaryOp('!=', c_ast.ID(name, coord), c_ast.Constant('int', '0', coord), coord),

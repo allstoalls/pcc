@@ -77,7 +77,6 @@ def test_invalid_default_member_initializers(source, code):
 
 
 UNSUPPORTED_DMI = (
-    'struct S{int n=42;};int f(){S s[2];return 0;}',
     'struct S{int n=42;};int f(){S s();return 0;}',
 )
 

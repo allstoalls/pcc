@@ -816,6 +816,14 @@ local to the unit. Generic lambdas, conversion to a function pointer, `*this`
 captures, copies of arrays, and lambdas outside functions are diagnosed
 ([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
 
+Local arrays, member arrays and `new T[n]` can have elements with constructors
+and a destructor (`class_arrays.py`). The elements are constructed in order, an
+exception destroys the complete ones in reverse, and the implicit copies and
+moves of a class copy its arrays element by element. `new T[n]` stores the number
+of elements where the platform's C++ ABI has it. Arrays of such elements with
+static storage duration and `new T[n][m]` are diagnosed
+([array tests](../tests/cpp/test_cpp_class_arrays.py)).
+
 An assignment to a class object evaluates its right operand first, also when
 it calls an operator function
 ([order tests](../tests/cpp/test_cpp_assignment_order.py)).
@@ -962,12 +970,16 @@ constant forms, `size`, `ssize`, `empty` and `data` for arrays and containers.
 `iterator_traits` of a type that is no iterator is empty. Stream iterators are not provided
 ([iterator tests](../tests/cpp/test_cpp_iterator_header.py)).
 
-`std::unique_ptr` owns single objects with the default deleter and moves.
-`std::shared_ptr` counts its owners with atomic operations. Its layout is not
-that of another standard library, so it lives in an inline namespace and cannot
-be passed to a unit that uses one. `make_unique` and `make_shared` take at most
-three arguments. `weak_ptr`, deleters, arrays and conversions between owners of
-different types are diagnosed.
+`<memory>` has `std::unique_ptr` for objects and arrays with any deleter, which
+takes no space if its class is empty, and `std::shared_ptr`, `std::weak_ptr`,
+`std::enable_shared_from_this`, `std::owner_less` and the pointer casts. Owners
+convert as the standard says, `make_shared` puts the object into the record that
+counts the owners, and the counts are atomic. The layout of `std::shared_ptr` is
+not that of another standard library, so it lives in an inline namespace and
+cannot be passed to a unit that uses one. `std::allocator_traits`,
+`std::pointer_traits`, an allocator for the record of `std::shared_ptr` and the
+atomic access functions are not provided
+([smart pointer tests](../tests/cpp/test_cpp_smart_pointers.py)).
 
 `std::complex` has its three specializations with the parts, assignment,
 addition, subtraction, comparison, `norm`, `conj` and products with real
@@ -1263,13 +1275,6 @@ respect the input and output bits of the initial open mode. The
 initially empty narrow streams return their contents from `str()` and still
 lack replacement of the contents, seeking, putback and moves. File streams, wide stream operations and
 position types also remain open.
-
-The owned [memory header](../pcc/frontends/cpp/include/memory) implements
-single-object `unique_ptr` with the default deleter. The
-[lifetime tests](../tests/cpp/test_cpp_unique_ptr.py) cover dereference,
-member access, boolean conversion, release, reset, member swap and destruction.
-Arrays, moves, custom deleters and shared ownership remain open.
-The shared and weak pointer templates currently support declarations only.
 
 The owned [optional header](../pcc/frontends/cpp/include/optional) holds
 scalars, aggregates and classes, also move-only and const ones, with `nullopt`,

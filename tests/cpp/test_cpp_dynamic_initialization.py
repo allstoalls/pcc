@@ -145,7 +145,6 @@ INVALID = (
     ('struct S{int a;};extern S s;S s;S s;', 'cpp.redefinition'),
     ('struct S{int a;};static S s;static S s;', 'cpp.redefinition'),
     ('struct S{char a[4];};S s={"abc"};S t={"abcd"};', 'cpp.too-many-initializers'),
-    ('struct S{int a,b;};S s={.b=1};', 'cpp.unsupported.syntax'),
     ('extern double v;double v=1.5;double v=2;', 'cpp.redefinition'),
     ('struct S{const int a;};S s[2];', 'cpp.deleted-default-constructor'),
     ('struct S{int a;};const S s[2];', 'cpp.const-initializer'),

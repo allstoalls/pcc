@@ -536,7 +536,9 @@ def _assign_prvalue(parser, lhs, rhs, coord):
     if group is None:
         if unqualified(rhs.dtype) is not owner:
             rhs = converted(parser, owner, [parser._decay_array(rhs)], coord, copy_initialization=True)
-        return through_object(parser, rhs, coord, assigned) if _assigned_as_memory(owner) else None
+        from pcc.frontends.cpp.empty_values import empty_value
+        plain = _assigned_as_memory(owner) or empty_value(owner) and assigned_trivially(owner)
+        return through_object(parser, rhs, coord, assigned) if plain else None
     return assigned_in_order(parser, lhs, rhs, coord, lambda held: call_member(
         parser, group, parser._unary_expression("&", lhs, coord), [held], coord))
 

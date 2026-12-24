@@ -914,8 +914,7 @@ class CppParser:
                 from pcc.frontends.cpp.member_pointers import apply
                 dtype = apply(self, chunk, dtype, bool(index and chunks[index - 1].qualifiers))
             elif chunk.kind == "array":
-                dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord,
-                                        allow_class_element=getattr(self, "class_array_alias", False))
+                dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord, allow_class_element=True)
             elif chunk.kind in ("lvalue-reference", "rvalue-reference"):
                 dtype = self._reference(dtype, chunk.token)
             else:
@@ -925,13 +924,6 @@ class CppParser:
     def _pointer(self, dtype, token, qualifiers=(), *, allow_template_type_id=False):
         if isinstance(dtype, ReferenceType):
             raise CppDiagnostic("cpp.invalid-reference-type", "a pointer cannot point to a reference", token.coord)
-        leaf = dtype
-        while array_type(leaf):
-            leaf = leaf.element
-        if array_type(dtype) and pointer_type(leaf):
-            raise CppDiagnostic("cpp.unsupported.multilevel-pointers", "array-of-pointer pointee qualification requires deeper pointer rules", token.coord)
-        if array_type(dtype) and dtype.bound is None:
-            raise CppDiagnostic("cpp.unsupported.unknown-bound-array-pointers", "pointer to an unknown-bound array requires separate completeness rules", token.coord)
         if (self.parsing_template and not getattr(self, 'class_template_signature', False)
                 and getattr(self, 'class_template_method', None) is None
                 and not getattr(self, 'class_template_member_declaration', False)
@@ -2800,6 +2792,11 @@ class CppParser:
         init = None
         initializer = None
         direct_initializer = False
+        from pcc.frontends.cpp.class_arrays import constructed as constructed_array, initialize_local as initialize_array
+        if constructed_array(dtype) and self.template_function is None:
+            statements = initialize_array(self, symbol, deducing_array)
+            self.lifetimes.register(self, symbol)
+            return statements
         if array_type(dtype):
             leaf = dtype
             while array_type(leaf):
@@ -3153,7 +3150,7 @@ class CppParser:
             from pcc.frontends.cpp.arrays import require_trivial_record_array
             require_complete(element, coord)
             require_concrete(element, coord)
-            require_trivial_record_array(dtype, coord, initialized)
+            require_trivial_record_array(dtype, coord, initialized, allow_constructed=self.template_function is None)
         require_complete_array(dtype, coord)
         require_complete(dtype, coord)
         require_concrete(element, coord)
@@ -3745,7 +3742,7 @@ class CppParser:
         check_reference_chunks(chunks)
         for chunk in reversed(chunks):
             if chunk.kind == "array":
-                dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord)
+                dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord, allow_class_element=True)
             elif chunk.kind == "pointer":
                 dtype = self._pointer(dtype, chunk.token, chunk.qualifiers, allow_template_type_id=True)
             elif chunk.kind in ("lvalue-reference", "rvalue-reference"):
@@ -4361,7 +4358,7 @@ class CppParser:
         if function_type_allowed and self._grouped_type_ahead():
             return self._alias_declarator_type(self._type_declarator().parse_abstract(), dtype)
         dtype = self._abstract_pointer_type(dtype, partial_pattern=partial_pattern, class_argument=class_argument)
-        if class_argument and self._peek().value == "[":
+        if (class_argument or function_type_allowed) and self._peek().value == "[":
             from pcc.frontends.cpp.arrays import array_type_argument
             return array_type_argument(self, dtype, partial_pattern)
         if not function_type_allowed or self._peek().value != "(":
