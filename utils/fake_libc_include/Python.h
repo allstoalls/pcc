@@ -304,7 +304,7 @@ typedef struct {
     PyMethodDef *m_ml;
     PyObject *m_self;
     PyObject *m_module;
-    PyObject *m_weakreflist;
+    PyObject *m_weakreflist; /* no reference in a function compiled by pcc */
     vectorcallfunc vectorcall;
 } PyCFunctionObject;
 

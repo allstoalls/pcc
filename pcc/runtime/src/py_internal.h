@@ -927,7 +927,9 @@ typedef struct {
     void *capi_method;
     PyObject *capi_self;
     PyObject *capi_module;
-    PyObject *capi_weakreflist;
+    /* Static descriptor of the definition (py_code_object.CODE_*), or NULL;
+     * not an object: neither counted nor visited by the collector. */
+    const void *definition;
     void *capi_vectorcall;
     /* pcc-private native-function payload follows the public C-API prefix. */
     PyNativeFuncEntry entry;

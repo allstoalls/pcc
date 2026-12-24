@@ -937,8 +937,9 @@ def test_pcc_python_backend0_cycle_collector_reuses_slot_helpers_source():
 
 
 def test_pcc_python_function_slot_walkers_match_current_layout_source():
-    """Backend #0 and the tracing backends must see every owned function slot."""
-    expected_offsets = (24, 32, 40, 64, 80, 88)
+    """Backend #0 and the tracing backends must see every owned function slot,
+    and not the static descriptor of the definition at 40."""
+    expected_offsets = (24, 32, 64, 80, 88)
     source = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
     body = source.split(
         "def _visit_fixed_owner_slots(o, visitor, context)", 1
@@ -946,6 +947,7 @@ def test_pcc_python_function_slot_walkers_match_current_layout_source():
     func_case = body.split('if tag == abi_constant("object.type.func"):', 1)[1]
     for offset in expected_offsets:
         assert f"_visit_slot(o, {offset}, 1, visitor, context)" in func_case
+    assert "_visit_slot(o, 40, 1, visitor, context)" not in func_case.split("return 1", 1)[0]
 
 
 def test_pcc_python_backend0_runtime_roots_reuse_root_slot_helpers_source():
