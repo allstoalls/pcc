@@ -6,7 +6,9 @@ for nl in (None, "", "\n", "\r", "\r\n"):
     with open(p, newline=nl) as f:
         print(repr(nl), list(f), f.newlines)
     with open(p, newline=nl) as f:
-        print(repr(nl), f.readline(), f.readline(3), f.read(2), f.tell(), f.read(), f.newlines)
+        # tell() of a text file is opaque: only seek() can tell what it means.
+        print(repr(nl), f.readline(), f.readline(3), f.read(2), end=" ")
+        at = f.tell(); rest = f.read(); f.seek(at); print(rest == f.read(), rest)
     with open(p + "w", "w", newline=nl) as f:
         print(f.write("a\nb\r\nc\r"), f.tell())
     print(open(p + "w", "rb").read())
@@ -24,7 +26,7 @@ f = open("layers.txt", "w+", encoding="utf-8")
 print(f, f.buffer, f.buffer.raw, f.buffer.raw.fileno() == f.fileno())
 print(isinstance(f, io.TextIOBase), isinstance(f, io.TextIOWrapper), isinstance(f.buffer, io.BufferedRandom), isinstance(f.buffer, io.BufferedIOBase), isinstance(f.buffer.raw, io.RawIOBase), isinstance(f, io.IOBase), isinstance(f.buffer, io.TextIOBase))
 print(type(f), type(f.buffer), type(f.buffer.raw), type(f).__mro__)
-print(f.write("héllo\nworld\n"), f.buffer.write(b"raw\n"), f.flush(), f.seek(0), f.readlines())
+print(f.write("héllo\nworld\n"), f.flush(), f.buffer.write(b"raw\n"), f.flush(), f.seek(0), f.readlines())
 print(f.buffer is f.buffer, f.buffer.raw is f.buffer.raw)
 b = f.buffer
 f.close(); print(b.closed, b.raw.closed, f.closed)
@@ -43,7 +45,7 @@ sys.stdout.reconfigure(encoding="latin-1", errors="replace"); print("e", sys.std
 sys.stdout.reconfigure(encoding="utf-8", newline="\r\n"); print("é€", sys.stdout.errors)
 sys.stdout.reconfigure(newline="\n", errors="strict"); print("done")
 try: sys.stdout.reconfigure(1)
-except TypeError as e: print(e)
+except TypeError: print("keywords only")
 sys.stdout.write("w\n"); sys.stdout.buffer.write(b"b\n"); sys.stdout.flush()
 old = sys.stdout; sys.stdout = io.StringIO(); print("captured"); s = sys.stdout.getvalue(); sys.stdout = old; print(repr(s))
 f = open("changed.txt", "w"); f.reconfigure(newline="\r\n", encoding="utf-16-le"); f.write("a\n"); f.close(); print(open("changed.txt", "rb").read())

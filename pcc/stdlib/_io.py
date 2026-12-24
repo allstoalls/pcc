@@ -920,20 +920,8 @@ class BufferedReader(_Reading):
         raise UnsupportedOperation("truncate")
 
 
-class BufferedWriter(_Buffered):
-    """A buffer for a writeable sequential RawIO object.
-
-The constructor creates a BufferedWriter for the given writeable raw
-stream. If the buffer_size is not given, it defaults to
-DEFAULT_BUFFER_SIZE."""
-
-    def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
-        self._ready = False
-        self._raw = None
-        if raw.writable() is not True:
-            raise UnsupportedOperation("File or stream is not writable.")
-        self._start(raw, buffer_size)
-        self._output = bytearray()
+class _Writing(_Buffered):
+    """What a writer and a random-access file share."""
 
     def writable(self):
         self._check()
@@ -1051,7 +1039,23 @@ underlying raw stream cannot accept more data at the moment."""
             self._gate.leave()
 
 
-class BufferedRandom(_Reading, BufferedWriter):
+class BufferedWriter(_Writing):
+    """A buffer for a writeable sequential RawIO object.
+
+The constructor creates a BufferedWriter for the given writeable raw
+stream. If the buffer_size is not given, it defaults to
+DEFAULT_BUFFER_SIZE."""
+
+    def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        self._ready = False
+        self._raw = None
+        if raw.writable() is not True:
+            raise UnsupportedOperation("File or stream is not writable.")
+        self._start(raw, buffer_size)
+        self._output = bytearray()
+
+
+class BufferedRandom(_Reading, _Writing):
     """A buffered interface to random access streams.
 
 The constructor creates a reader and writer for a seekable stream,

@@ -14,6 +14,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
+
 
 _REPO_ROOT = Path(__file__).absolute().parents[2]
 _BUILD = _REPO_ROOT / "build"
@@ -392,24 +394,25 @@ def test_file_affine_map_fallback_cr_encoding_and_decode_error():
 
 
 def test_file_affine_read_all_result_allocation_failure_cursor():
-    data = b"a" * 127 + b"\xe2\x82\xac" + b"b" * 200
+    """A read that cannot allocate its result has consumed nothing."""
+    data = b"a" * 127 + b"\xe2\x82\xac" + b"b" * 600
     rt, ns, file, state, raw, calls, rc = _affine_read_model(data)
     assert rc == len(data)
     assert rt.read(state, ns["_FILE_MAP"]) is None
     old = ns["realloc"]
     requested = []
 
-    def fail_second(buffer, size):
+    def fail(buffer, size):
         requested.append(size)
-        return None if len(requested) == 2 else old(buffer, size)
+        return None
 
-    ns["realloc"] = fail_second
+    ns["realloc"] = fail
     assert ns["_file_read_body"](file, -1, 0) is None
-    assert requested == [128, 256]
-    assert rt.read(state, ns["_FILE_POSITION"]) == 127
-    assert rt.read(state, ns["_FILE_LOGICAL_OFFSET"]) == 19 + 127
+    assert requested == [len(data)]
+    assert rt.read(state, ns["_FILE_POSITION"]) == 0
+    assert rt.read(state, ns["_FILE_LOGICAL_OFFSET"]) == 19
     ns["realloc"] = old
-    assert ns["_file_read_body"](file, -1, 0) == data[127:]
+    assert ns["_file_read_body"](file, -1, 0) == data
     assert rt.read(state, ns["_FILE_LOGICAL_OFFSET"]) == 19 + len(data)
 
 
@@ -440,8 +443,9 @@ def test_file_affine_word_scan_exact_masks_and_bounds():
             rt.free(raw)
 
 
-def test_file_affine_string_allocation_failure_leaves_consumed_cursor():
-    data = b"abc\n" * 100
+@pytest.mark.parametrize("repeat", [100, 200])
+def test_file_affine_string_allocation_failure_leaves_consumed_cursor(repeat):
+    data = b"abc\n" * repeat
     rt, ns, file, state, raw, calls, rc = _affine_read_model(data)
     assert rc == len(data) and not calls
     actual = ns["py_str_new"]
@@ -495,25 +499,33 @@ def test_native_file_affine_mixed_read_boundaries(tmp_path):
     _run_native_vs_python3(tmp_path, source, "affine_mixed")
 
 
-def test_file_bulk_unbounded_consumes_complete_utf8_at_old_capacity_boundaries():
-    # Each UTF-8 width intersects at least one old growth boundary. Mapped
-    # CRLF state and affine raw offsets must have the same partial progress.
-    for text in ("a" * 127 + "€" + "b" * 124 + "😀" + "c" * 255 + "é" + "d" * 20,
-                 "a" * 126 + "😀" + "b" * 123 + "€" + "c" * 254 + "😀" + "d" * 20):
+@pytest.mark.parametrize("count", [0, 9, 512, 513])
+def test_buffered_bytes_come_from_a_copy(count):
+    """A finalizer that runs while the bytes are allocated may free the buffer."""
+    rt, ns, file, state, raw, calls, rc = _affine_read_model(b"x" * 600)
+    copies = []
+
+    def new(buffer, size):
+        assert buffer.memory is not raw.memory
+        copies.append(buffer)
+        return rt.raw_count(buffer, size)
+
+    ns["py_bytes_new"] = new
+    assert ns["_file_buffered_bytes"](raw, count) == b"x" * count
+    assert len(copies) == 1 and copies[0].memory.freed == (count > 512)
+
+
+def test_file_bulk_read_copies_each_chunk_once():
+    """The whole of a decoded chunk is one copy, through the stack when it
+    is short and through one exact allocation when it is not. A failed
+    allocation leaves the cursor of mapped and of affine text alone."""
+    long_text = "a" * 126 + "😀" + "b" * 123 + "€" + "c" * 254 + "é" + "d" * 20
+    for text in ("a" * 127 + "€" + "b" * 124 + "😀", long_text):
         for mapped in (False, True):
             source = ("\r\n" + text if mapped else text).encode()
-            normalized = source.decode().replace("\r\n", "\n")
-            decoded = normalized.encode()
-            # Reference growth and cursor at each allocation boundary.
-            capacity = used = 0
-            checkpoints = []
-            for char in normalized:
-                width = len(char.encode())
-                if used + width > capacity:
-                    capacity = max(128 if capacity == 0 else capacity * 2, used + width)
-                    checkpoints.append((capacity, used))
-                used += width
-            for fail_at in range(len(checkpoints) + 1):
+            decoded = source.replace(b"\r\n", b"\n")
+            allocations = [len(decoded)] if len(decoded) > 512 else []
+            for fails in (False, True) if allocations else (False,):
                 rt, ns, file, state, raw, calls, rc = _affine_read_model(source)
                 assert rc == len(decoded)
                 old_realloc = ns["realloc"]
@@ -523,9 +535,7 @@ def test_file_bulk_unbounded_consumes_complete_utf8_at_old_capacity_boundaries()
 
                 def realloc(buffer, count):
                     requests.append(count)
-                    if fail_at and len(requests) == fail_at:
-                        return None
-                    return old_realloc(buffer, count)
+                    return None if fails else old_realloc(buffer, count)
 
                 def copy(dst, src, count):
                     copies.append(count)
@@ -534,16 +544,12 @@ def test_file_bulk_unbounded_consumes_complete_utf8_at_old_capacity_boundaries()
                 ns["realloc"] = realloc
                 ns["memcpy"] = copy
                 output = ns["_file_read_body"](file, -1, 0)
-                expected = checkpoints[:fail_at] if fail_at else checkpoints
-                assert requests == [size for size, _ in expected]
-                position = checkpoints[fail_at - 1][1] if fail_at else len(decoded)
+                assert requests == allocations
+                assert output == (None if fails else decoded)
+                assert copies == ([] if fails else [len(decoded)])
+                position = 0 if fails else len(decoded)
                 assert ns["load_i64"](state, ns["_FILE_POSITION"]) == position
-                raw_position = position + (1 if mapped and position else 0)
-                assert rt.read(state, ns["_FILE_LOGICAL_OFFSET"]) == 19 + raw_position
-                assert sum(copies) == position
-                # One maximal copy per capacity interval, not per code point.
-                assert len(copies) == (fail_at - 1 if fail_at else len(checkpoints))
-                assert output == (None if fail_at else decoded)
+                assert rt.read(state, ns["_FILE_LOGICAL_OFFSET"]) == 19 + (0 if fails else len(source))
                 ns["realloc"] = old_realloc
                 ns["memcpy"] = old_copy
                 assert ns["_file_read_body"](file, -1, 0) == decoded[position:]
