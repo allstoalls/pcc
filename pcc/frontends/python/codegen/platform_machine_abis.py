@@ -191,7 +191,7 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_mutex_new": ("()", "c_ptr"),
     "pthread_cond_signal": ("(c_ptr,)", "c_int64"),
     "pthread_cond_timedwait": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
-    "pthread_create": ("(c_ptr,c_ptr,c_ptr,c_ptr)", "c_int64"),
+    "pcc_os_thread_create": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
     "pthread_join": ("(c_ptr,c_ptr)", "c_int64"),
     "pthread_mutex_lock": ("(c_ptr,)", "c_int64"),
     "pthread_mutex_unlock": ("(c_ptr,)", "c_int64"),
