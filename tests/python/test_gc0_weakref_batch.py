@@ -62,6 +62,8 @@ class WeakBatch:
             atomic_load_i32=lambda base, offset, _: self.load(base, offset),
             atomic_store_i32=lambda base, offset, value, _: self.store(base, offset, value),
             atomic_rmw_i32=self.atomic_rmw,
+            atomic_load_i64=lambda base, offset, _: self.load(base, offset),
+            atomic_cas_i64=self.atomic_cas,
             pcc_py_gc_minor_graph_lock=self.graph_lock,
             pcc_py_gc_minor_graph_unlock=self.graph_unlock,
             store_i32=self.store, store_i64=self.store, store_ptr=self.store,
@@ -99,9 +101,8 @@ class WeakBatch:
                  "_weakref_run_callback", "py_weakref_invalidate_gc0_candidates",
                  "py_weakref_clear_gc0_candidates",
                  "py_weakref_invalidate", "py_weakref_call"}
-        ns["_weakref_target_is_base_object"] = lambda target: 0
         # Model targets are bare addresses without a type header.
-        ns["_weakref_tag_refused"] = lambda tag: 0
+        ns["_weakref_target_refused"] = lambda target: 0
         load_functions(SOURCE, names, ns)
         self.ns = ns
 
@@ -211,6 +212,12 @@ class WeakBatch:
         assert address not in self.freed
         self.managed_freed.append(address)
         self.freed.append(address)
+
+    def atomic_cas(self, base, offset, expected, value, success, failure):
+        old = self.load(base, offset)
+        if old == expected:
+            self.refcounts[base] = value
+        return old
 
     def incref(self, obj):
         if obj == 0 or obj == self.none or obj & 1:
@@ -586,7 +593,7 @@ def test_target_directory_oom_retires_only_raw_records_and_keeps_legacy_links():
     model.ns["pcc_py_gc_minor_graph_unlock"] = lambda: locks.pop()
     model.fail_at = model.malloc_calls + 1
 
-    new = model.ns["py_weakref_new"](target, 0)
+    new = model.ns["py_weakref_new"](target, 0x8000)
 
     assert model.words[0xE028] == 1
     assert set(model.raw_freed) == {old_entry, targets, reverse}
@@ -712,7 +719,8 @@ def test_constructor_indexes_the_ref_and_sets_the_target_bit():
     first = model.ns["py_weakref_new"](target, 0)
     second = model.ns["py_weakref_new"](target, 0x8000)
     assert model.words[target + 12] & abi.PY_FLAG_WEAK_REFERENCED
-    assert chain(model, target) == [second, first]  # the list's order
+    assert chain(model, target) == [first, second]  # the shared ref without a callback leads
+    assert model.ns["py_weakref_new"](target, 0) == first
     assert model.lock_depth == 0
     assert_directory_exact(model)
 

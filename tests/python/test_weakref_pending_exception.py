@@ -14,7 +14,7 @@ from tests.python.runtime_body_model import load_functions
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
 OUTER, CALLBACK_ERROR, MIDDLE, INNER_ERROR = 1000, 2000, 3000, 4000
-WEAKREF, NESTED_WEAKREF, RESULT = 5000, 6000, 7000
+WEAKREF, NESTED_WEAKREF, RESULT, CALLBACK = 5000, 6000, 7000, 8000
 TERMINAL = 524288
 
 
@@ -36,7 +36,8 @@ class CallbackBoundaryModel:
         self.on_drop = None
         self.fail_tuple = False
         self.aborted = 0
-        self.store(WEAKREF, 24, 8000)
+        self.reported = []
+        self.store(WEAKREF, 24, CALLBACK)
         self.store(NESTED_WEAKREF, 24, 9000)
         self.ns = dict(
             stack_alloc=self.stack_alloc,
@@ -59,6 +60,10 @@ class CallbackBoundaryModel:
             py_obj_call=self.call, _py_none=lambda: 0,
             pcc_diagnostics_runtime_log_event_code=lambda *args: None,
             pcc_platform_abort=self.abort,
+            pcc_gc_store_ptr=lambda owner, slot, value: self.store(slot, 0, value),
+            py_incref=lambda obj: self.ref(obj, 1),
+            cstr=lambda text: text,
+            py_err_report_unraisable=self.report,
         )
         load_functions(RUNTIME / "py_weakref.py", {"_weakref_run_callback"}, self.ns)
         load_functions(RUNTIME / "py_exc_tls.py", {"py_clear_exception"}, self.ns)
@@ -165,17 +170,23 @@ class CallbackBoundaryModel:
 
     def call(self, callback, args, kwargs):
         ref = self.tuples[args]
-        assert callback == self.load(ref, 24)
+        assert callback == (CALLBACK if ref == WEAKREF else 9000) and self.refcounts[callback] > 0
         assert self.no_park == 0 and self.pending == self.pending_threads == 0
         self.calls.append(ref)
         return self.on_callback(ref)
+
+    def report(self, text, callback):
+        """What the runtime's own one does: report and clear the error."""
+        assert self.no_park == 0
+        self.reported.append((text, callback, self.pending))
+        self.ns["py_clear_exception"]()
 
     def abort(self):
         assert self.no_park == 0
         self.aborted += 1  # Returning double tests explicit production returns.
 
-    def run(self, ref=WEAKREF):
-        self.ns["_weakref_run_callback"](ref)
+    def run(self, ref=WEAKREF, forget=0):
+        self.ns["_weakref_run_callback"](ref, forget)
 
     def assert_finished(self, pending=True):
         assert self.pending == (OUTER if pending else 0)
@@ -195,14 +206,26 @@ def test_callback_success_or_error_preserves_original_exception(raises, pending)
             assert model.rooted(OUTER) and model.refcounts[OUTER] == 1
         if raises:
             model.raise_owned(CALLBACK_ERROR)
+            return 0
         model.ref(RESULT, 1)
         return RESULT
 
     model.on_callback = callback
     model.run()
     model.assert_finished(pending)
-    assert model.calls == [WEAKREF] and model.refcounts[RESULT] == 0
-    assert model.refcounts.get(CALLBACK_ERROR, 0) == 0
+    assert model.calls == [WEAKREF] and model.refcounts.get(RESULT, 0) == 0
+    assert model.refcounts.get(CALLBACK_ERROR, 0) == model.refcounts[CALLBACK] == 0
+    assert [(function, error) for _, function, error in model.reported] == [(CALLBACK, CALLBACK_ERROR)] * raises
+
+
+@pytest.mark.parametrize("forget", (0, 1))
+def test_callback_attribute_goes_away_only_when_the_count_reached_zero(forget):
+    model = CallbackBoundaryModel()
+    model.on_callback = lambda ref: model.attribute.append(model.load(ref, 24)) or 0
+    model.attribute = []
+    model.run(forget=forget)
+    model.assert_finished()
+    assert model.attribute == [0 if forget else CALLBACK] and model.load(WEAKREF, 24) == model.attribute[0]
 
 
 def test_tuple_allocation_failure_restores_outer_error():
@@ -289,12 +312,13 @@ def test_checked_registration_failure_keeps_tls_owner(operation, status):
         model.ns["py_clear_exception"]()
     assert model.aborted == 1 and model.no_park == 0
     assert model.pending == OUTER and model.pending_threads == 1
-    assert model.refcounts == {OUTER: 1}
+    # The abort does not return in a program, so the callback stays held.
+    assert model.refcounts == ({OUTER: 1, CALLBACK: 1} if operation == "callback" else {OUTER: 1})
     assert not model.frames and not model.swaps and not model.calls and not model.released
     assert len(model.registrations) == 1
 
 
-def test_callback_is_reloaded_after_tuple_allocation():
+def test_callback_is_held_across_tuple_allocation():
     model = CallbackBoundaryModel()
     model.on_tuple = lambda: model.store(WEAKREF, 24, 8800)
     model.run()
