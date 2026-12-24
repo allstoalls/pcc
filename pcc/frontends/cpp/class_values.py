@@ -40,6 +40,7 @@ def trivially_copied(dtype):
             and getattr(owner, "instantiation", None) is None):
         return False
     from pcc.frontends.cpp.constructors import is_copy_constructor
+    from pcc.frontends.cpp.empty_values import empty_value
     if any(is_copy_constructor(constructor, owner) for constructor in definition.constructors.overloads):
         return False
     from pcc.frontends.cpp.defaulted_copies import COPY_CONSTRUCTOR, copy_constructor_deleted
@@ -50,7 +51,7 @@ def trivially_copied(dtype):
         dtype = unqualified(member.dtype)
         while array_type(dtype):
             dtype = unqualified(dtype.element)
-        if is_class_type(dtype) and not trivially_copied(dtype):
+        if is_class_type(dtype) and not (trivially_copied(dtype) or empty_value(dtype)):
             return False
     return True
 
@@ -255,7 +256,9 @@ def constructed_from_list(parser, owner, clauses, coord, *, copy_initialization=
     from pcc.frontends.cpp.implicit_members import value_initializes
     if owner.definition.aggregate and not (not clauses.clauses and value_initializes(owner.definition)):
         from pcc.frontends.cpp.initializers import lower_aggregate_initializer
-        initializer = lower_aggregate_initializer(owner, clauses, parser.types, parser._convert, scope=parser.scope)
+        from pcc.frontends.cpp.empty_values import element_conversion
+        initializer = lower_aggregate_initializer(owner, clauses, parser.types, element_conversion(parser),
+                                                  scope=parser.scope)
     else:
         arguments = list_arguments(parser, clauses)
         copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None

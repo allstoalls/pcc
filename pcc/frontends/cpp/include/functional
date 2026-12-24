@@ -12,6 +12,9 @@
 #include <cstdint>
 #include <utility>
 #include "__pcc_function.h"
+#if __cplusplus >= 202002L
+#include <__pcc_projection.h>
+#endif
 
 namespace std {
 

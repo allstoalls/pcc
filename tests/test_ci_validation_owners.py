@@ -21,7 +21,7 @@ MAC = "macos-arm64"
 ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
-    "aggregate_and_string_arrays": 6, "algorithm_header": 3, "alias_templates": 2, "array_references": 4, "assignment_functions": 4,
+    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "algorithm_header": 3, "alias_substitution_failures": 1, "alias_templates": 2, "array_references": 4, "assignment_functions": 4,
     "assignment_lvalues": 5, "assignment_operands": 3, "assignment_order": 6, "atomic_header": 3,
     "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
@@ -44,7 +44,7 @@ CPP_DARWIN_FEATURES = {
     "nested_casts_and_array_parameters": 1, "new_initializers": 1, "noexcept_operator": 3,
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "parameter_member_types": 3,
     "partial_template_ids": 4, "pointer_templates": 1, "qualified_template_types": 3, "range_loops": 12,
-    "record_alignment": 1, "ref_qualifiers": 2, "reference_members": 17, "restricted_pointers": 1,
+    "ranges_header": 3, "record_alignment": 1, "ref_qualifiers": 2, "reference_members": 17, "restricted_pointers": 1,
     "retained_class_templates": 10, "returned_lists_and_function_names": 2, "rvalue_references": 34,
     "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 9, "specialization_bodies": 7,
     "specialization_bound_templates": 6, "static_cast_objects": 13, "static_class_arrays": 2,
@@ -396,9 +396,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 711 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 764 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 241
+    assert len(grouped_native) == 716 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 769 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 247
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

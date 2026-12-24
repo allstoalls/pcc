@@ -86,6 +86,18 @@ def initializer(parser, expression, dtype):
     return expression.node
 
 
+def element_conversion(parser):
+    """How a clause becomes the C value of an array element or a member of an aggregate."""
+    def convert(expression, dtype, coord):
+        from pcc.frontends.cpp.class_result_guards import reject_pending
+        node = None if isinstance(dtype, ReferenceType) else initializer(parser, expression, dtype)
+        if node is None:
+            return parser._convert(expression, dtype, coord)
+        reject_pending("conversion", coord, expression)
+        return node
+    return convert
+
+
 def split_parameters(parser, declarations, symbols, dtypes):
     """The C parameters, and the objects that named empty parameters denote."""
     from pcc.frontends.cpp.class_parameters import declaration as address_declaration, indirect

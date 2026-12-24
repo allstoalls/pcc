@@ -60,9 +60,12 @@ def instantiate_body(parser, instance, request_coord):
     from pcc.frontends.cpp.members import object_pointer_type
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
     origin, arguments = instance.template_origin, instance.template_arguments
-    if not instance.internal_linkage and has_tu_local_type(
-            arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
-            + (instance.dtype,) + instance.parameters):
+    types = (arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
+             + (instance.dtype,) + instance.parameters)
+    if not instance.internal_linkage and has_tu_local_type(types):
+        # No other unit can name this specialization. A local class has no unique name even here.
+        instance.internal_linkage = True
+    if has_tu_local_type(types, unnamed_namespaces=False):
         raise CppDiagnostic("cpp.unsupported.class-linkage",
                             "template arguments with internal or no linkage are not implemented", request_coord)
     scope = parameter_scope(origin.class_definition.scope, origin.template_parameters, arguments)

@@ -628,7 +628,8 @@ destructor, are diagnosed as unsupported.
 
 A complete nonempty class without a base, virtual function, destructor or copy
 constructor of its own is passed, returned, copied and assigned as the C
-aggregate of the same layout (`class_values.py`). Its other constructors do not
+aggregate of the same layout (`class_values.py`), also when a member is an empty
+class ([tests](../tests/cpp/test_cpp_aggregate_class_members.py)). Its other constructors do not
 change that, except on Windows, where the result of a function with such a class
 type is diagnosed. Unqualified calls with class arguments use argument-dependent
 lookup. A prvalue that needs an object gets a temporary. If the result could
@@ -715,6 +716,17 @@ slower form without it. The overloads with an execution policy are missing.
 Those that C++20 makes `constexpr` are declared so, but a constant expression
 cannot run their loops yet. `<numeric>` has the C++17 operations and
 `std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
+
+In C++20, `<ranges>`, `<iterator>` and `<algorithm>` have the parts of
+`std::ranges` that need no concepts (`__pcc_ranges.h`, `__pcc_ranges_algorithm.h`,
+[tests](../tests/cpp/test_cpp_ranges_header.py)): `begin`, `end`, `size`, `data`,
+`empty` and their variants, `iterator_t` and the related types,
+`enable_borrowed_range`, `dangling`, `borrowed_iterator_t`, `subrange`, `advance`,
+`distance`, `next`, `prev`, and the algorithms as function objects, with sentinels
+and projections. `<functional>` has `std::identity` and the comparisons of
+`std::ranges`. An overload takes part if the expressions that it evaluates are
+valid, so a type that only lacks an axiom of a concept is accepted. Views,
+adaptors, `sample`, `shuffle` and pointers to members as projections are missing.
 
 Aggregates may contain arrays of classes whose special members are trivial,
 with brace elision and string initialization, and so may local variables. An
@@ -897,9 +909,9 @@ from a `std::initializer_list` or from two iterators, moves, `swap` and
 comparisons. Insertion, erasure and allocators are diagnosed.
 
 `<iterator>` has the tags, `iterator_traits`, `advance`, `distance`, `next`, `prev`,
-the reverse, move and back-insert iterators, and `begin`, `end`, `size`, `empty` and
-`data` for arrays and containers. `iterator_traits` of a type that is no iterator is
-empty. Stream iterators are not provided
+the reverse, move and insert iterators, and `begin`, `end`, their reverse and
+constant forms, `size`, `ssize`, `empty` and `data` for arrays and containers.
+`iterator_traits` of a type that is no iterator is empty. Stream iterators are not provided
 ([iterator tests](../tests/cpp/test_cpp_iterator_header.py)).
 
 `std::unique_ptr` owns single objects with the default deleter and moves.

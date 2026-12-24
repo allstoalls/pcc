@@ -10,7 +10,7 @@
 #include <__pcc_constexpr20.h>
 #include <cstddef>
 #include <initializer_list>
-#include <iterator>
+#include <__pcc_iterator.h>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -591,12 +591,12 @@ template<class It> constexpr It shift_right(It __first, It __last, __pcc_differe
         It __result = __first;
         for (; __n > 0; --__n, (void)++__result)
             if (__result == __last) return __last;
-        It __block = __first;
+        It __run = __first;
         It __next = __result;
         for (; __next != __last; ++__next) {
-            if (__block == __result) __block = __first;
-            std::iter_swap(__block, __next);
-            ++__block;
+            if (__run == __result) __run = __first;
+            std::iter_swap(__run, __next);
+            ++__run;
         }
         return __result;
     }
@@ -1358,4 +1358,7 @@ template<class It> _PCC_CONSTEXPR20 bool prev_permutation(It __first, It __last)
     return std::prev_permutation(__first, __last, __pcc_less());
 }
 }
+#if __cplusplus >= 202002L
+#include <__pcc_ranges_algorithm.h>
+#endif
 #endif

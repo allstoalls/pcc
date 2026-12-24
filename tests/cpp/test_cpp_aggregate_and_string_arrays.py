@@ -121,7 +121,6 @@ INVALID = (
 )
 GAPS = (
     ('struct P{int a,b;};int f(){P p[]={1,2,3,4};return p[1].a;}', 'cpp.unsupported.array-brace-elision'),
-    ('struct C{C(int);};struct S{C c;int x;};int f(){S s{42,1};return s.x;}', 'cpp.unsupported.class-initialization'),
     ('int f(){char a[]=("xy");return 0;}', 'cpp.unsupported.array-bound-deduction'),
     ('int f(){wchar_t a[]=L"xy";return 0;}', 'cpp.unsupported.array-bound-deduction'),
     ('int f(){char a[][3]={"xy","z"};return sizeof a;}', 'cpp.unsupported.array-brace-elision'),

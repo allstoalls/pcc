@@ -2774,7 +2774,8 @@ class CppParser:
                     dtype = deduce_list_bound(dtype, initializer_list, self.types)
                     self._check_object_type(dtype, name.coord, initialized=True)
                     symbol.dtype = dtype
-                init = lower_array_initializer(dtype, initializer_list, self.types, self._convert, self.scope)
+                from pcc.frontends.cpp.empty_values import element_conversion
+                init = lower_array_initializer(dtype, initializer_list, self.types, element_conversion(self), self.scope)
             elif equals is not None or self._peek().value == "(":
                 if self._peek().kind == "STRING_LITERAL":
                     raise CppDiagnostic("cpp.unsupported.string-array-initialization", "string encoding and terminator rules are not implemented", self._peek().coord)
@@ -2875,8 +2876,9 @@ class CppParser:
         aggregate_initialization = False
         if self._peek().value == "{":
             initializer_list = parse_initializer_list(self)
+            from pcc.frontends.cpp.empty_values import element_conversion
             init = lower_aggregate_initializer(
-                dtype, initializer_list, self.types, self._convert, scope=self.scope,
+                dtype, initializer_list, self.types, element_conversion(self), scope=self.scope,
             )
             aggregate_initialization = unqualified(dtype).definition.aggregate
         elif equals is not None or self._peek().value == "(":
@@ -4009,6 +4011,9 @@ class CppParser:
                     expression = converted(self, expression, "bool", coord, direct=True)
                 elif operator in ("+", "-", "~", "*"):
                     expression = operand(self, expression, coord)
+                if is_class_type(expression.dtype):
+                    from pcc.frontends.cpp.operators import reject_without_candidate
+                    reject_without_candidate(self, operator, (expression,), coord)
                 reject_pending('unary operator', coord, expression)
         self._require_value(expression, allow_class=operator == "&", object_address=operator == "&")
         if operator in ("&", "*"):

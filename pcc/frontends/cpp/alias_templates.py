@@ -30,6 +30,7 @@ class AliasTemplatePattern:
         self.type_id, self.definition_serial = (), None
         # Whether an expression over the parameters forms the type.
         self.names_expression = False
+        self.types = {}  # The type for each list of arguments without a template parameter.
         # An unnamed pack still requires binding and checking each argument.
         self.variadic = pack is not None
         if self.variadic:
@@ -148,8 +149,14 @@ def named_type(parser, template, coord):
                             "alias template '" + pattern.name + "' requires its template arguments", coord)
     signature = getattr(parser, "function_template_type_patterns", False) or bool(parser.partial_template_patterns)
     arguments = bind_arguments(parser, pattern, allow_function_patterns=signature)
-    return Symbol(pattern.name, "type", coord, dtype=_type_id(
-        parser, pattern, arguments, signature and any(_dependent(argument) for argument in arguments)))
+    dependent = signature and any(_dependent(argument) for argument in arguments)
+    if dependent or parser.encoding_signature:
+        dtype = _type_id(parser, pattern, arguments, dependent)
+    else:
+        dtype = pattern.types.get(arguments)
+        if dtype is None:
+            dtype = pattern.types[arguments] = _type_id(parser, pattern, arguments, False)
+    return Symbol(pattern.name, "type", coord, dtype=dtype)
 
 
 def _dependent(argument):

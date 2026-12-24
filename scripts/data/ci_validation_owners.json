@@ -75,6 +75,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_aggregate_class_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[empty-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_algorithm_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[iterator-categories-and-results]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -90,6 +97,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_algorithm_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[values-in-many-sizes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_alias_substitution_failures.py::test_programs_run_natively_with_owned_compile_assemble_and_link[candidates-without-a-type]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -5403,6 +5417,27 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_range_loops.py::test_programs_run_natively_with_owned_compile_assemble_and_link[vector]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ranges_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[access-and-projections]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ranges_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[algorithms-and-subranges]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_ranges_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[iterators-and-function-objects]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

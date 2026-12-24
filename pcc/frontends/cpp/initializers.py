@@ -372,8 +372,8 @@ def initialize_element(dtype, clauses, types, convert, scope):
         raise CppDiagnostic("cpp.unsupported.aggregate-brace-elision",
                             "an empty class requires its own braces here", clause.node.coord)
     if not definition.aggregate:
-        raise CppDiagnostic("cpp.unsupported.class-initialization",
-                            "class-copy and user-defined list conversions are not implemented", clause.node.coord)
+        clauses.take()
+        return convert(clause, dtype, clause.node.coord)
     check_aggregate_destructor_access(definition, scope)
     from pcc.frontends.cpp.default_member_initializers import has_initializers, unsupported
     if has_initializers(definition):
