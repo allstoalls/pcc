@@ -1,6 +1,8 @@
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 from pcc.driver.project import TranslationUnit
@@ -142,6 +144,8 @@ def test_freestanding_mem_str_compiles_to_closed_c_abi_object(tmp_path):
     assert undefined.stdout.strip() == ""
 
 
+# The Windows C runtime defines these names itself, so the harness cannot link.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_mem_str_matches_host_libc_for_portable_c_surface(tmp_path):
     source = r"""
 #include <stddef.h>
@@ -205,6 +209,8 @@ int main(void) {
     assert routed == host
 
 
+# The Windows C runtime defines these names itself, so the harness cannot link.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_mem_str_extended_surface_and_zero_length_edges(tmp_path):
     source = r"""
 #include <stddef.h>
@@ -266,6 +272,8 @@ int main(void) {
     )
 
 
+# The Windows C runtime defines these names itself, so the harness cannot link.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_backend_mem_str_object_is_closed_and_c_callable(tmp_path):
     obj = _build_mem_str_self_object(tmp_path)
     undefined = subprocess.run(
@@ -297,6 +305,8 @@ int main(void) {
     assert output == "aabcdef:7:0:0\n"
 
 
+# The Windows C runtime defines these names itself, so the harness cannot link.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pcc_c_frontend_object_resolves_mem_str_to_pcc_python_object(tmp_path):
     source = (
         "typedef unsigned long size_t;\n"
@@ -372,6 +382,8 @@ def test_pcc_c_frontend_object_resolves_mem_str_to_pcc_python_object(tmp_path):
         assert " T " + C_SYMBOL_PREFIX + symbol in linked_symbols.stdout
 
 
+# The Windows C runtime defines these names itself, so the harness cannot link.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_mem_str_matches_host_across_size_alignment_overlap_matrix(
     tmp_path,
 ):
