@@ -78,6 +78,12 @@ CASES = (
     ('default-argument-evaluates-at-call',
      'char value=42;char*p=&value;int read(const unsigned char*q=reinterpret_cast<const unsigned char*>(p))'
      '{return *q;}int cpp_test_entry(){return read();}'),
+    ('array-pointer',
+     'int cpp_test_entry(){int values[2][2]={{1,2},{42,4}};int(*rows)[2]=values;'
+     'char(*bytes)[8]=reinterpret_cast<char(*)[8]>(rows);return bytes[1][0];}'),
+    ('reference-result',
+     'int cpp_test_entry(){int n=42;char&low=reinterpret_cast<char&>(n);'
+     'if(reinterpret_cast<int*>(&low)!=&n)return 1;return low;}'),
 )
 PROGRAMS = tuple((name, ((name + '.cpp', source),)) for name, source in CASES)
 

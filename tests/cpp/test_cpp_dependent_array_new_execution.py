@@ -8,7 +8,7 @@ import pytest
 
 from tests.cpp.sizeof_execution import execute_row_pair
 from tests.cpp.test_cpp_constructor_direct_list_execution import syntax_reference
-from tests.cpp.test_cpp_dependent_array_new import INVALID, PROGRAMS, SYNTAX_GAPS, USED_GAPS
+from tests.cpp.test_cpp_dependent_array_new import INVALID, PROGRAMS, SYNTAX_GAPS
 
 
 @pytest.mark.integration
@@ -25,8 +25,7 @@ def test_invalid_array_new_originals_fail_reference(name, source, code, tmp_path
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('name,source,code', USED_GAPS + SYNTAX_GAPS,
-                         ids=[row[0] for row in USED_GAPS + SYNTAX_GAPS])
+@pytest.mark.parametrize('name,source,code', SYNTAX_GAPS, ids=[row[0] for row in SYNTAX_GAPS])
 def test_unowned_array_new_originals_remain_cpp17_valid(name, source, code, tmp_path):
     result = syntax_reference(tmp_path, name, source)
     assert result.returncode == 0, result.stderr

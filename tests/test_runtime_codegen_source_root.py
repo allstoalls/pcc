@@ -262,12 +262,13 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
     This host check covers discovery, inventory and bytes. It is not native
     execution. The old dirname body failed before hashing with parents=['.'].
     """
-    from tests.python.test_owned_path_basename import load_provider, modeled_os
+    from tests.host_stdlib_ports import load_path_module
+    from tests.python.test_owned_path_basename import load_provider
 
     windows_root = r"D:\a\pcc\pcc"
-    windows_os = modeled_os(ntpath)
-    windows_os.sep = "\\"
-    windows_os.environ = {}
+    # pcc's own ntpath, whose questions to the file system are answered below.
+    windows_path = load_path_module("ntpath")
+    windows_os = SimpleNamespace(path=windows_path, sep="\\", environ={}, fspath=os.fspath)
 
     def mapped(value):
         relative = ntpath.relpath(str(value), windows_root)
@@ -283,15 +284,12 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
     # normalized, so a CRLF checkout is another tree.
     expected = _expected(source, source_bytes)
 
-    windows_os._path_abspath = ntpath.normpath
-    windows_os._path_realpath = ntpath.normpath
-    windows_os._path_dirname = ntpath.dirname
-    windows_os._path_splitdrive = ntpath.splitdrive
-    windows_os._path_normcase = ntpath.normcase
-    windows_os._path_isfile = lambda value: mapped(value).is_file()
-    windows_os._path_isdir = lambda value: mapped(value).is_dir()
-    windows_os._os_listdir = lambda value: [path.name for path in mapped(value).iterdir()]
-    windows_os.listdir = windows_os._os_listdir
+    windows_path.abspath = ntpath.normpath
+    windows_path.realpath = ntpath.normpath
+    windows_path.exists = lambda value: mapped(value).exists()
+    windows_path.isfile = lambda value: mapped(value).is_file()
+    windows_path.isdir = lambda value: mapped(value).is_dir()
+    windows_os.listdir = lambda value: [path.name for path in mapped(value).iterdir()]
     windows_os.stat = lambda value: mapped(value).stat()
     paths = load_provider("pcc/stdlib/pathlib.py", "checksum_windows_pathlib")
     paths.os = windows_os
