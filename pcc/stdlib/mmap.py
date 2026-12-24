@@ -5,12 +5,13 @@ import _posixcall as _k
 from _posixcall import error_pending as _error_pending
 from _thread import allocate_lock as _allocate_lock
 from os import fstat as _fstat
-from pcc.extern import c_int64, c_obj, c_rawptr, extern
+from pcc.extern import c_int, c_int64, c_obj, c_rawptr, extern
 from pcc.unsafe import int_to_ptr, load_i8, memcpy, memmove, store_i8
 
 if _sys.platform == "win32":
     raise ImportError("mmap is not implemented for Windows")
 
+_page_size = extern("getpagesize", (), c_int)
 _memory_view = extern("py_memoryview_over_memory", (c_obj, c_rawptr, c_int64, c_int64), c_obj)
 
 PROT_EXEC = 4
@@ -70,7 +71,7 @@ else:
     MADV_FREE = 8
     _DUPLICATE = 1030  # F_DUPFD_CLOEXEC
 
-PAGESIZE = _k.page_size()
+PAGESIZE = _page_size()
 ALLOCATIONGRANULARITY = PAGESIZE
 
 ACCESS_DEFAULT = 0
