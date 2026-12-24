@@ -173,7 +173,7 @@ def git(source, *args):
 def source_record(source_root, commit, path):
     path = Path(path).resolve(strict=True)
     try:
-        relative = str(path.relative_to(source_root))
+        relative = path.relative_to(source_root).as_posix()
     except ValueError as exc:
         raise ResumeError(f"source is outside original checkout: {path}") from exc
     raw = git(source_root, "show", commit + ":" + relative)

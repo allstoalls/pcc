@@ -95,7 +95,7 @@ def join_chain(root, output, coordinator, lines, admission, modules, hashes):
     hashes["codegen_plan"] = hashlib.sha256(plan).hexdigest()
     header = plan.decode().splitlines()
     _check(len(header) >= 8 and header[:3] == [
-        "pcc.frontend-codegen-plan.v2", str(Path(output).with_name("pcc1")), output,
+        "pcc.frontend-codegen-plan.v2", output.rpartition("/")[0] + "/pcc1", output,
     ] and header[5:8] == [
         output + ".pcc-codegen-plan.internal-inputs", f"{output}.pcc-pco.{coordinator}", str(count),
     ], "codegen plan and stage disagree")

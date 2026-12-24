@@ -438,7 +438,7 @@ def seal(name: str, with_paths: tuple[str, ...] = (), root: Path | None = None,
     files = {}
     for target in sorted(source.rglob("*")):
         if target.is_file():
-            files[str(target.relative_to(source))] = hashlib.sha256(
+            files[target.relative_to(source).as_posix()] = hashlib.sha256(
                 target.read_bytes()).hexdigest()
     (arm / "source.json").write_text(json.dumps({
         "revision": head, "arm": name, "with": list(with_paths),
