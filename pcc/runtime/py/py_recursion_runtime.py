@@ -42,6 +42,8 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    malloc,
+    null,
     ptr_is_null,
     store_i32,
     store_i64,
