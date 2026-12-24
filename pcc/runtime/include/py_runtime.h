@@ -2224,6 +2224,15 @@ PyObject   *py_md5_state_update(PyObject *state, PyObject *data);
 PyObject   *py_md5_state_digest(PyObject *state);
 PyObject   *py_md5_bytes_digest(PyObject *data);
 
+/* Block compression for the hash modules (py_hash_blocks.py): a state after
+ * the whole blocks of data, PBKDF2's chain, and scrypt's mixing. */
+void        pcc_sha256_transform(void *context, const void *block);
+void        pcc_md5_transform(void *context, const void *block);
+PyObject   *py_hash_blocks(int64_t kind, PyObject *state, PyObject *data, int64_t detail);
+PyObject   *py_hash_hmac_iterations(int64_t kind, PyObject *inner, PyObject *outer,
+                                    PyObject *value, int64_t count);
+PyObject   *py_hash_scrypt_mix(PyObject *block, int64_t n, int64_t r);
+
 /* ---- Exceptions (Phase 3) --------------------------------------------- */
 
 /* Install `exc` as the thread-local current exception. Return-code

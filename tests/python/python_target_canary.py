@@ -18,10 +18,10 @@ describe()
 """
 
 PYTHON_TARGET_STDOUT = """current-target
-(3, 15, 3)
-3 15 0
+sys.version_info(major=3, minor=15, micro=3, releaselevel='final', serial=0)
+3 15 3
 3.15.3 (pcc self-host)
 3.15
 3.15.3
-('3', '15', '0')
+('3', '15', '3')
 """

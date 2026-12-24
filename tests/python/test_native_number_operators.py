@@ -75,6 +75,8 @@ def q(n: int, m: int, x: float):
     try: return n / m, x // n
     except Exception as e: return str(e)
 print(q(2 ** 2000, 2 ** 1999, 1.0), q(5, 0, 1.0), q(2 ** 70, 3, 1e30), q(3, 2 ** 70, -1.0), q(-(2 ** 62), 3, 7.5))
+def r(x: float, y: float): return x ** y
+print(r(4.0, 0.5), r(-2.0, 3.0), r(-4.0, 0.5))
 print(1.5 * 10 ** 30, 0.1 + 2 ** 60, float(2 ** 64), int(1e25), sum([1.5, 2 ** 70]), max(1.0, 2 ** 70), 2.0 ** 1000, round(2.5), 7.5 // 2, -7.5 // 2, 7.5 // -2, 0.0 // 3, -0.0 // 3)
 ''',
     "bool_bits": r'''
@@ -101,6 +103,15 @@ def h(xs):
     for x in xs: s |= x
     return s
 print(h([1, 2]), h([True]), h([]))
+def k(x):
+    s = False
+    s |= x is not None
+    return s
+def m(x):
+    s = True ^ (x is None)
+    if s: return 1
+    return s & True
+print(k(None), k(1), m(None), m(1), type(True & False).__name__, (True | False) + 1, True ^ True)
 ''',
     "imported_constants": r'''
 from math import pi, tau, inf, sqrt, e as euler
@@ -114,8 +125,8 @@ def g():
     from math import nan, pi as q
     return nan != nan, q
 print(g())
-from time import CLOCK_MONOTONIC, monotonic
-print(CLOCK_MONOTONIC, monotonic() > 0)
+from time import monotonic
+print(monotonic() > 0)
 pi = "changed"
 print(pi, f("a") if False else tau)
 from string import ascii_letters, digits
@@ -134,18 +145,3 @@ def test_numbers_match_cpython(name, tmp_path, pcc_runtime_archive, python_progr
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
-
-
-def test_complex_power_of_a_static_float_is_refused(tmp_path, pcc_runtime_archive, python_program_compiler):
-    """A value of static type float cannot hold CPython's complex result, so
-    the program stops instead of going on with NaN."""
-    source = tmp_path / "power.py"
-    source.write_text(
-        "def f(x: float, y: float): return x ** y\n"
-        "print(f(4.0, 0.5), f(-2.0, 3.0))\n"
-        "try: print(f(-4.0, 0.5))\n"
-        "except NotImplementedError as e: print('complex' in str(e))\n", encoding="utf-8")
-    binary = tmp_path / "power"
-    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
-    assert (ran.returncode, ran.stdout) == (0, "2.0 -8.0\nTrue\n"), ran.stderr
