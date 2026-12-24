@@ -6168,6 +6168,13 @@ def _native_function_attribute(o, tag: int, name):
         return null()
     owner = null()
     text = load_ptr(o, 72)
+    if part != 0 and (tag == -7 or tag == -9) and ptr_is_null(text) == 0:
+        # The owner's name is enough: asking for the class would build int,
+        # float, complex or memoryview, whose properties read this docstring
+        # while the class is being built.
+        owner = py_native_member_owner(o)
+        if ptr_is_null(owner) == 0:
+            return _builtin_text(owner, text, part)
     if tag == -7 or tag == -9:
         owner = _member_owner(o)
     elif ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
