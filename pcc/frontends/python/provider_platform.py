@@ -14,6 +14,7 @@ from typing import Optional
 _POSIX = ("darwin", "linux")
 
 _PROVIDER_PLATFORMS = {
+    "_dbm": ("darwin",),
     "_locale_darwin": ("darwin",),
     "_locale_linux": ("linux",),
     "_locale_windows": ("win32",),

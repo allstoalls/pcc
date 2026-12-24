@@ -2704,7 +2704,7 @@ _NAMED_PROVIDER_EDGES = tuple([
 
 # Modules that a provider imports by a name it computes.
 _COMPUTED_PROVIDER_EDGES = {
-    "dbm": ("dbm.dumb",),
+    "dbm": ("dbm.dumb", "dbm.ndbm"),
 }
 
 
