@@ -26,6 +26,7 @@ RUNTIME = ROOT / "pcc/runtime/py"
 MODULES = (
     "py_int_core", "py_int", "py_int_mul", "py_int_addsub", "py_int_bitwise",
     "py_int_shift", "py_int_bigint_pow", "py_int_decimal", "py_int_parse",
+    "py_int_bigint_convert",
 )
 WORD = (1 << 64) - 1
 
@@ -276,6 +277,27 @@ def test_floor_division(runtime):
     assert _divide(runtime, x, y, want_r=False) == (0, x // y)
     assert _divide(runtime, x, y, want_q=False) == (0, x % y)
 
+
+
+def test_true_division_scaled_quotient(runtime):
+    # Exact float bits, including a carry out of the rounding bits, very large
+    # scaled quotients, and subnormal/zero boundaries. The real conversion
+    # function also checks that its optional overflow pointer was supplied.
+    cases = [(2**100, 2**50), (2**50, 2**100),
+             (2**53 - 1, 1), (2**53 + 1, 1), (2**54 - 1, 1),
+             (2**100 + 7, 2**90 + 1), (2**200 + 1, 3),
+             (2**1023, 1), (1, 2**1074), (1, 2**1075), (3, 2**1075),
+             (0, 2**100)]
+    for positive_a, positive_b in cases:
+        for sign_a, sign_b in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            left, right = positive_a * sign_a, positive_b * sign_b
+            a, b = _put(runtime, left), _put(runtime, right)
+            actual = runtime.call.py_bigint_true_divide(a, b)
+            assert actual.hex() == (left / right).hex(), (left, right)
+            assert (_read(a), _read(b)) == (left, right), "an operand changed"
+            runtime.memory.free(a)
+            runtime.memory.free(b)
+            runtime.memory.finish()
 
 def test_an_estimate_that_is_one_too_large_is_added_back(runtime):
     # Knuth's add-back step, which random limbs reach once in 2**31 times.
