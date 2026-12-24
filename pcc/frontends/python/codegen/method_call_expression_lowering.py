@@ -1488,6 +1488,13 @@ class MethodCallExpressionLoweringMixin:
             if scaffold_value is not None:
                 return scaffold_value
 
+        # Before the class of the compiled provider: its methods wrap the
+        # runtime's calls, which find an instance of a subclass themselves
+        # and which can park a virtual thread here.
+        native_threading_method = self._maybe_emit_threading_instance_method(expr)
+        if native_threading_method is not None:
+            return native_threading_method
+
         # Decide from signature/receiver metadata before loading a receiver
         # or evaluating any call operand. Descriptor binding remains a runtime
         # getattr of the original receiver, so static/class/unbound methods
@@ -1687,9 +1694,6 @@ class MethodCallExpressionLoweringMixin:
             # Keep the receiver owned through close and publish its actual
             # return value before checking errors or retiring that owner.
             return self._emit_owned_unary_runtime_call(expr, "py_coroutine_close")
-        native_threading_method = self._maybe_emit_threading_instance_method(expr)
-        if native_threading_method is not None:
-            return native_threading_method
         builtin_type_call = self._maybe_emit_builtin_type_method(expr)
         if builtin_type_call is not None:
             return builtin_type_call

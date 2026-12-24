@@ -88,12 +88,10 @@ class NativeThreadingLoweringMixin:
         if ty.name not in self._THREADING_CONSTRUCTOR_NAMES:
             return None
         # Avoid stealing a user-defined class that happens to be named
-        # Lock/Thread/etc. Native threading aliases are not registered in
-        # class_lowering.classes; local user classes are.
-        if (
-            hasattr(self, "class_lowering")
-            and ty.name in self.class_lowering.classes
-        ):
+        # Lock/Event/etc. Such a class, and threading's own where the module
+        # imports it from the compiled provider, is in class_lowering.classes.
+        info = self.class_lowering.classes.get(ty.name) if hasattr(self, "class_lowering") else None
+        if info is not None and info.owning_module != "threading":
             return None
         return ty.name
 
