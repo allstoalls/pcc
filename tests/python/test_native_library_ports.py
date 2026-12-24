@@ -37,6 +37,9 @@ try: r.setstate((3, (1,), None))
 except ValueError as e: print(e)
 print(random.randrange(0, 10 ** 30), random.getrandbits(0))
 print(random.SystemRandom().random() < 1)
+r = random.Random(5)
+for bits in (33, 64, 65, 96, 97): print(r.getrandbits(bits))
+data = r.randbytes(5 << 20); print(len(data), data[:8], data[-8:], sum(data))
 ''',
     "marshal": r'''
 import marshal, io
