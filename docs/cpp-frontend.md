@@ -1021,11 +1021,10 @@ member function template can take classes by value
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
 arm64. Other targets are an `#error`. A lock that fails ends the program; it
-does not throw `std::system_error`. A `std::mutex` at namespace scope is diagnosed, as are
-smart pointers and a `std::atomic` with a value there: the standard gives
-them their value before any code runs, which needs constant evaluation of their
-constructors. pcc's own Linux C library has no reader-writer locks, so a program that uses
-`std::shared_mutex` must link with the system's.
+does not throw `std::system_error`. A mutex and a `std::atomic` at namespace scope have their
+value before any code runs. Smart pointers there are diagnosed, because that needs constant
+evaluation of their constructors. pcc's own Linux C library has no reader-writer locks, so a
+program that uses `std::shared_mutex` must link with the system's.
 
 `std::vector<T>` and `std::vector<bool>` have the members of C++17, and
 `std::erase` and `std::erase_if` of C++20. An iterator of a vector is a pointer,

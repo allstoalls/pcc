@@ -20,6 +20,7 @@ from tests.cpp.test_cpp_class_execution import execute_and_record, record_execut
 
 CASES = (
     ('global-zero-is-a-definition', 'int value;int cpp_test_entry(){return value+42;}'),
+    ('braced-initializers', 'int value{42};int other{};int cpp_test_entry(){return value+other;}'),
     ('namespace-store', 'namespace n{int value=17;}int cpp_test_entry(){n::value=n::value+25;return n::value;}'),
     ('const-static-initializer-proof', 'const unsigned int x=4294967295U;const unsigned int y=x+1U;'
      'int cpp_test_entry(){return int(y)+42;}'),
@@ -77,7 +78,6 @@ INVALID = (
 )
 
 UNIMPLEMENTED = (
-    'int value{42};',
     'inline int value=42;',
     'thread_local int value=42;',
     'int value=42;template<class T>T get(T x){return value;}',

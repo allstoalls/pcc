@@ -138,6 +138,8 @@ ADMITTED = (
     '#include <vector>\nint f(){std::vector<const char*> v(3);return v[0]==nullptr;}',
     '#include <vector>\nstruct P{int a;double b;};int f(){std::vector<P> v;P p={1,2};v.push_back(p);return v.back().a;}',
     '#include <vector>\nint f(const std::vector<int> &v){return v[0]+v.front()+v.back()+*v.data()+*v.begin();}',
+    '#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}',
+    '#include <mutex>\nint f(){std::mutex m;std::lock_guard g(m);return 0;}',
 )
 INVALID = (
     ('#include <mutex>\nint f(){std::mutex m;std::mutex n(m);return 0;}', 'cpp.use-of-deleted-function'),
@@ -152,9 +154,7 @@ INVALID = (
     ('#include <vector>\nint f(std::vector<int*> *v){v->push_back(3);return 0;}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}', 'cpp.unsupported.dynamic-initialization'),
     ('#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g(m);return 0;}', 'cpp.undeclared'),
-    ('#include <mutex>\nint f(){std::mutex m;std::lock_guard g(m);return 0;}', 'cpp.unsupported.class-templates'),
     ('#include <mutex>\nint f(){std::mutex m;m.lock();std::lock_guard<std::mutex> g(m,std::adopt_lock);return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::recursive_mutex m;m.lock();return 0;}', 'cpp.undeclared'),
     ('#include <mutex>\nint f(){std::once_flag o;return 0;}', 'cpp.undeclared'),
