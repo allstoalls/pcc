@@ -142,7 +142,7 @@ py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int32)
 py_subs_alloc_user_tag = extern("py_subs_alloc_user_tag", (), c_int32)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
-pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 pcc_gc_scheduler_root_register_handle = extern(
@@ -1001,7 +1001,7 @@ def py_class_finish_native_bases(cls):
     # py_dict_get handed over an owned reference.
     py_dict_del(attrs, key)
     py_decref(key)
-    result = pcc_capi_type_from_namespace(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), every, attrs)
+    result = pcc_capi_type_from_namespace(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), every, attrs, null())
     py_decref(every)
     return result
 
@@ -1873,11 +1873,61 @@ def _bases_hooked_metaclass(bases):
     return null()
 
 
+def _has_c_type_base(bases) -> int:
+    """Whether the tuple ``bases`` has a type of a C extension."""
+    if not _ptr_can_have_header(bases) or load_i32(bases, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return 0
+    count: int = py_tuple_len(bases)
+    index: int = 0
+    while index < count:
+        base = py_tuple_get(bases, index)
+        found: int = 0
+        if _ptr_can_have_header(base) and not _ptr_is_class(base):
+            found = pcc_capi_is_type_object_value(base)
+        py_decref(base)
+        if found != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+def _c_type_from_objects(name_obj, bases, namespace, keywords):
+    """``type(name, bases, namespace, **keywords)`` with a C extension's type
+    among ``bases``: NEW heap type of the C API, or what the metaclass of a
+    base returns. The class body's ``__class__`` cell gets it."""
+    if ptr_is_null(keywords) == 0 and ptr_eq(keywords, global_load_ptr("py_None")) != 0:
+        keywords = null()
+    own = py_dict_new()
+    key = py_str_new(cstr("__classcell__"), 13)
+    if ptr_is_null(own) != 0 or ptr_is_null(key) != 0:
+        return null()
+    py_dict_update(own, namespace)
+    if py_err_occurred() != 0:
+        py_decref(key)
+        py_decref(own)
+        return null()
+    cell = py_dict_get(own, key)
+    if ptr_is_null(cell) == 0:
+        py_dict_del(own, key)
+    py_decref(key)
+    made = pcc_capi_type_from_namespace(py_str_utf8(name_obj), bases, own, keywords)
+    py_decref(own)
+    if ptr_is_null(cell) == 0:
+        if (ptr_is_null(made) == 0 and is_tagged_int(cell) == 0
+                and load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST and py_list_len(cell) == 1):
+            py_list_setitem(cell, 0, made)
+        py_decref(cell)
+    return made
+
+
 @c_abi_export("py_class_new_from_objects")
 def py_class_new_from_objects(name_obj, bases_obj, namespace, keywords):
     """``type(name, bases, namespace, **keywords)``. The metaclass the bases
     supply makes the class, as its own ``__new__`` and ``__init__`` may have
     work to do. ``keywords`` is a dict, None or NULL."""
+    if (_has_c_type_base(bases_obj) != 0 and _ptr_can_have_header(name_obj)
+            and load_i32(name_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR):
+        return _c_type_from_objects(name_obj, bases_obj, namespace, keywords)
     metaclass = _bases_hooked_metaclass(bases_obj)
     if ptr_is_null(metaclass) != 0:
         return _class_new_from_objects(null(), name_obj, bases_obj, namespace, keywords)

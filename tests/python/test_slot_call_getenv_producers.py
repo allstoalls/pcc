@@ -8,6 +8,8 @@ import textwrap
 
 import pytest
 
+from pcc.runtime.py import py_abi_constants as abi
+
 from tests.python.owned_regression_support import (
     assert_owned_program,
     assert_reference_program,
@@ -58,7 +60,7 @@ def test_environment_lookup_evaluates_key_before_default(lookup):
 
 
 class _Object:
-    def __init__(self, value, tag=4):
+    def __init__(self, value, tag=abi.PY_TYPE_STR):
         self.value = value
         self.tag = tag
         self.refs = 1
@@ -72,24 +74,64 @@ class _EnvironmentModel:
         self.utf8_fails = utf8_fails
         self.pending = None
         self.events = []
+        self.stack_buffers = []
+        self.type_names = []
+        self.released_names = []
         self.ns = {
-            "PY_TYPE_INT": 1,
-            "PY_TYPE_STR": 4,
+            "PY_TYPE_INT": abi.PY_TYPE_INT,
+            "PY_TYPE_STR": abi.PY_TYPE_STR,
             "null": lambda: None,
             "ptr_is_null": lambda value: value is None,
             "is_tagged_int": lambda value: False,
             "load_i32": lambda value, offset: value.tag,
+            "stack_alloc": self.stack_alloc,
+            "load_i8": self.load_i8,
+            "store_i8": self.store_i8,
             "cstr": lambda value: value,
+            "py_obj_type_name": self.type_name,
             "py_str_utf8": self.utf8,
             "getenv": self.getenv,
             "strlen": len,
             "py_str_new": self.new_string,
             "py_incref": self.retain,
-            "py_exc_new": lambda kind, message: (kind, message),
+            "py_decref": self.release_type_name,
+            "py_exc_new": self.new_exception,
             "py_raise_owned": self.raise_owned,
         }
         runtime = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_os_env.py"
         _functions(runtime, {"_type_of", "py_os_getenv"}, self.ns)
+
+    def stack_alloc(self, size):
+        # Start with nonzero bytes so a missing C terminator is not hidden.
+        storage = bytearray([0xA5]) * size
+        self.stack_buffers.append(storage)
+        return storage
+
+    @staticmethod
+    def load_i8(storage, offset):
+        if isinstance(storage, str):
+            storage = storage.encode("utf-8") + b"\0"
+        return storage[offset]
+
+    @staticmethod
+    def store_i8(storage, offset, value):
+        storage[offset] = value
+
+    def type_name(self, value):
+        # The cross-module py_obj_type_name returns a new, owned string.
+        name = _Object(type(None if value is None else value.value).__name__)
+        self.type_names.append(name)
+        return name
+
+    def release_type_name(self, value):
+        assert value in self.type_names and value.refs == 1
+        value.refs -= 1
+        self.released_names.append(value)
+
+    def new_exception(self, kind, message):
+        assert any(message is storage for storage in self.stack_buffers)
+        terminator = message.index(0)
+        return kind, bytes(message[:terminator]).decode("utf-8")
 
     def utf8(self, key):
         if self.utf8_fails:
@@ -155,14 +197,42 @@ def test_getenv_error_has_no_result_owner_and_preserves_default(kind):
         {"present": "answer"}, allocation_fails=kind == "allocation",
         utf8_fails=kind == "utf8",
     )
-    key = None if kind == "null-key" else _Object("present", 99 if kind == "key-type" else 4)
+    key = None if kind == "null-key" else (
+        _Object(7, tag=abi.PY_TYPE_INT) if kind == "key-type" else _Object("present")
+    )
     default = _Object("default", tag=99)
     assert model.call(key, default) is None
     assert model.pending is not None
     assert default.refs == 1
     if kind in ("key-type", "null-key"):
         assert model.events == []
-        assert model.pending[0] == 3
+        name = "int" if kind == "key-type" else "NoneType"
+        assert model.pending == (3, "str expected, not " + name)
+        assert len(model.stack_buffers) == 1 and len(model.stack_buffers[0]) == 256
+        assert len(model.type_names) == 1
+        assert model.released_names == model.type_names
+        assert model.type_names[0].refs == 0
+    else:
+        assert model.pending == ("allocation-error" if kind == "allocation" else "utf8-error")
+        assert model.events == ([("lookup", "present")] if kind == "allocation" else [])
+        assert model.stack_buffers == model.type_names == model.released_names == []
+    if key is not None:
+        assert key.refs == 1
+
+
+def test_getenv_error_bounds_the_type_name_and_releases_its_owner():
+    model = _EnvironmentModel({})
+    name = "Key" * 100
+    key = _Object(type(name, (), {})(), tag=abi.PY_TYPE_INSTANCE)
+    default = _Object("default", tag=99)
+    assert model.call(key, default) is None
+    assert model.pending == (3, "str expected, not " + name[:200])
+    assert model.events == []
+    assert len(model.stack_buffers) == 1 and len(model.stack_buffers[0]) == 256
+    assert len(model.type_names) == 1
+    assert model.released_names == model.type_names
+    assert model.type_names[0].refs == 0
+    assert key.refs == default.refs == 1
 
 
 def test_getenv_borrowed_default_receipt_is_rejected(tmp_path):

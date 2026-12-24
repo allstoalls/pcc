@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Small Metal toolchain hooks for future pcc GPU kernels."""
 
-import ctypes
+lazy import ctypes
 from pathlib import Path
 import subprocess
 import tempfile

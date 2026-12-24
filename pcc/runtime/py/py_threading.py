@@ -119,6 +119,11 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+strlen = extern("strlen", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -959,6 +964,57 @@ def _condition_waiter_list(cond):
     return result
 
 
+def _has_tag(o, tag: int) -> int:
+    if ptr_is_null(o) or is_tagged_int(o):
+        return 0
+    return 1 if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == tag else 0
+
+
+def _call_method(o, name, first, second, second_name, falsy: int) -> int:
+    """What an entry point of a runtime object does with another object: the
+    parameter ``event: Event`` can hold an instance of a subclass, whose own
+    method runs. NULL arguments are omitted ones. 0, or ``falsy`` for a false
+    result, or -1 with the exception."""
+    if ptr_is_null(o):
+        return -1
+    method = py_obj_getattr(o, name)
+    if ptr_is_null(method):
+        return -1
+    given: int = 0 if ptr_is_null(first) else 1
+    arguments = py_tuple_new(given)
+    keywords = null()
+    if given != 0 and not ptr_is_null(arguments):
+        py_tuple_set_item(arguments, 0, first)
+    if not ptr_is_null(second):
+        keywords = py_dict_new()
+        key = py_str_new(second_name, strlen(second_name))
+        if not ptr_is_null(keywords) and not ptr_is_null(key):
+            py_dict_set(keywords, key, second)
+        if not ptr_is_null(key):
+            py_decref_extern(key)
+    result = null()
+    if py_err_occurred() == 0:
+        result = py_obj_call_sync(method, arguments, keywords)
+    if not ptr_is_null(keywords):
+        py_decref_extern(keywords)
+    if not ptr_is_null(arguments):
+        py_decref_extern(arguments)
+    py_decref_extern(method)
+    if ptr_is_null(result):
+        return -1
+    code: int = 0
+    if falsy != 0:
+        code = 0 if py_obj_truthy(result) != 0 else falsy
+    py_decref_extern(result)
+    return code if py_err_occurred() == 0 else -1
+
+
+def _call_flag(o, name) -> int:
+    """1 or 0 for a method that answers a bool; -1 with the exception."""
+    answer: int = _call_method(o, name, null(), null(), cstr(""), 1)
+    return answer if answer < 0 else 1 - answer
+
+
 @c_abi_export("py_threading_lock_new")
 def py_threading_lock_new():
     # header, mutex, cond, held, waiter-head, waiter-tail
@@ -1026,6 +1082,8 @@ def _lock_acquire_until(lock, deadline: int) -> int:
 
 @c_abi_export("py_threading_lock_acquire")
 def py_threading_lock_acquire(lock) -> int:
+    if _has_tag(lock, PY_TYPE_THREAD_LOCK) == 0:
+        return _call_method(lock, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(lock) or is_tagged_int(lock):
         return -1
     return _lock_acquire_until(lock, -1)
@@ -1045,8 +1103,7 @@ def py_threading_lock_acquire_args(lock, blocking, timeout) -> int:
     """Lock.acquire / RLock.acquire(blocking=True, timeout=-1): 0 acquired,
     1 not acquired, -1 with the exception raised."""
     if _is_lock_object(lock) == 0:
-        py_raise_owned(py_exc_new(3, cstr("acquire() requires a threading lock")))
-        return -1
+        return _call_method(lock, cstr("acquire"), blocking, timeout, cstr("timeout"), 1)
     # Argument conversion may run __bool__/__float__ and collect; the one
     # collector never moves these raw operands.
     deadline = stack_alloc(8)
@@ -1067,6 +1124,8 @@ def py_threading_lock_locked(lock) -> int:
     Offset 32 is a Lock's held flag and an RLock's recursion count; both are
     written under the mutex at offset 16.
     """
+    if _is_lock_object(lock) == 0:
+        return _call_flag(lock, cstr("locked"))
     if ptr_is_null(lock) or is_tagged_int(lock):
         return -1
     m = load_ptr(lock, 16)
@@ -1080,6 +1139,8 @@ def py_threading_lock_locked(lock) -> int:
 
 @c_abi_export("py_threading_lock_acquire_vthread")
 def py_threading_lock_acquire_vthread(lock) -> int:
+    if _has_tag(lock, PY_TYPE_THREAD_LOCK) == 0:
+        return _call_method(lock, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(lock):
         return -1
     vthread = _current_vthread()
@@ -1151,6 +1212,8 @@ def py_threading_acquire_wait_cancel(resource) -> int:
 
 @c_abi_export("py_threading_lock_release")
 def py_threading_lock_release(lock) -> int:
+    if _has_tag(lock, PY_TYPE_THREAD_LOCK) == 0:
+        return _call_method(lock, cstr("release"), null(), null(), cstr(""), 0)
     if ptr_is_null(lock):
         return -1
     m = load_ptr(lock, 16)
@@ -1261,6 +1324,8 @@ def _rlock_acquire_until(lock, deadline: int) -> int:
 
 @c_abi_export("py_threading_rlock_acquire")
 def py_threading_rlock_acquire(lock) -> int:
+    if _has_tag(lock, PY_TYPE_THREAD_RLOCK) == 0:
+        return _call_method(lock, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(lock) or is_tagged_int(lock):
         return -1
     return _rlock_acquire_until(lock, -1)
@@ -1270,6 +1335,8 @@ def py_threading_rlock_acquire(lock) -> int:
 def py_threading_rlock_release(lock) -> int:
     """RLock.release(): 0, or -1 with RuntimeError raised unless the calling
     thread owns the lock."""
+    if _has_tag(lock, PY_TYPE_THREAD_RLOCK) == 0:
+        return _call_method(lock, cstr("release"), null(), null(), cstr(""), 0)
     if ptr_is_null(lock) or is_tagged_int(lock):
         return -1
     owner: int = _owner_identity()
@@ -1297,6 +1364,8 @@ def py_threading_rlock_acquire_vthread(lock) -> int:
 
     Outside a virtual thread it is the blocking acquire.
     """
+    if _has_tag(lock, PY_TYPE_THREAD_RLOCK) == 0:
+        return _call_method(lock, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(lock) or is_tagged_int(lock):
         return -1
     vthread = _current_vthread()
@@ -1360,6 +1429,8 @@ def py_threading_event_new():
 
 @c_abi_export("py_threading_event_set")
 def py_threading_event_set(event) -> int:
+    if _has_tag(event, PY_TYPE_THREAD_EVENT) == 0:
+        return _call_method(event, cstr("set"), null(), null(), cstr(""), 0)
     if ptr_is_null(event):
         return -1
     m = load_ptr(event, 16)
@@ -1374,6 +1445,8 @@ def py_threading_event_set(event) -> int:
 
 @c_abi_export("py_threading_event_clear")
 def py_threading_event_clear(event) -> int:
+    if _has_tag(event, PY_TYPE_THREAD_EVENT) == 0:
+        return _call_method(event, cstr("clear"), null(), null(), cstr(""), 0)
     if ptr_is_null(event):
         return -1
     m = load_ptr(event, 16)
@@ -1385,6 +1458,8 @@ def py_threading_event_clear(event) -> int:
 
 @c_abi_export("py_threading_event_is_set")
 def py_threading_event_is_set(event) -> int:
+    if _has_tag(event, PY_TYPE_THREAD_EVENT) == 0:
+        return _call_flag(event, cstr("is_set"))
     if ptr_is_null(event):
         return 0
     return 1 if load_i64(event, 32) != 0 else 0
@@ -1409,6 +1484,8 @@ def _event_wait_until(event, deadline: int) -> int:
 
 @c_abi_export("py_threading_event_wait")
 def py_threading_event_wait(event) -> int:
+    if _has_tag(event, PY_TYPE_THREAD_EVENT) == 0:
+        return _call_method(event, cstr("wait"), null(), null(), cstr(""), 0)
     if ptr_is_null(event) or is_tagged_int(event):
         return -1
     return _event_wait_until(event, -1)
@@ -1418,6 +1495,8 @@ def py_threading_event_wait(event) -> int:
 def py_threading_event_wait_args(event, timeout) -> int:
     """Event.wait(timeout=None): 0 when the flag is set, 1 when the timeout
     passed first, -1 with the exception raised."""
+    if _has_tag(event, PY_TYPE_THREAD_EVENT) == 0:
+        return _call_method(event, cstr("wait"), timeout, null(), cstr(""), 1)
     if ptr_is_null(event) or is_tagged_int(event):
         return -1
     # CPython returns a set flag before it looks at the timeout.
@@ -1432,6 +1511,8 @@ def py_threading_event_wait_args(event, timeout) -> int:
 
 @c_abi_export("py_threading_event_wait_vthread")
 def py_threading_event_wait_vthread(event) -> int:
+    if _has_tag(event, PY_TYPE_THREAD_EVENT) == 0:
+        return _call_method(event, cstr("wait"), null(), null(), cstr(""), 0)
     if ptr_is_null(event):
         return -1
     vthread = _current_vthread()
@@ -1518,6 +1599,8 @@ def py_threading_condition_new(lock):
 
 @c_abi_export("py_threading_condition_acquire")
 def py_threading_condition_acquire(cond) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(cond) or is_tagged_int(cond):
         return -1
     return _condition_lock_acquire(load_ptr(cond, 48))
@@ -1526,6 +1609,8 @@ def py_threading_condition_acquire(cond) -> int:
 @c_abi_export("py_threading_condition_acquire_args")
 def py_threading_condition_acquire_args(cond, blocking, timeout) -> int:
     """acquire(blocking=True, timeout=-1) of the condition's lock."""
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("acquire"), blocking, timeout, cstr("timeout"), 1)
     if ptr_is_null(cond) or is_tagged_int(cond):
         return -1
     return py_threading_lock_acquire_args(load_ptr(cond, 48), blocking, timeout)
@@ -1533,6 +1618,8 @@ def py_threading_condition_acquire_args(cond, blocking, timeout) -> int:
 
 @c_abi_export("py_threading_condition_release")
 def py_threading_condition_release(cond) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("release"), null(), null(), cstr(""), 0)
     if ptr_is_null(cond) or is_tagged_int(cond):
         return -1
     lock = load_ptr(cond, 48)
@@ -1551,21 +1638,29 @@ def py_threading_condition_locked(cond) -> int:
 
 @c_abi_export("py_threading_condition_wait")
 def py_threading_condition_wait(cond) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("wait"), null(), null(), cstr(""), 0)
     return _condition_wait(cond, global_load_ptr("py_None"), 0)
 
 
 @c_abi_export("py_threading_condition_wait_timeout")
 def py_threading_condition_wait_timeout(cond, timeout) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("wait"), timeout, null(), cstr(""), 2)
     return _condition_wait(cond, timeout, 0)
 
 
 @c_abi_export("py_threading_condition_wait_vthread")
 def py_threading_condition_wait_vthread(cond) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("wait"), null(), null(), cstr(""), 0)
     return _condition_wait(cond, global_load_ptr("py_None"), 1)
 
 
 @c_abi_export("py_threading_condition_wait_vthread_timeout")
 def py_threading_condition_wait_vthread_timeout(cond, timeout) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("wait"), timeout, null(), cstr(""), 2)
     return _condition_wait(cond, timeout, 1)
 
 
@@ -1692,12 +1787,16 @@ def _condition_notify(cond, count: int) -> int:
 
 @c_abi_export("py_threading_condition_notify")
 def py_threading_condition_notify(cond) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("notify"), null(), null(), cstr(""), 0)
     return _condition_notify(cond, 1)
 
 
 @c_abi_export("py_threading_condition_notify_args")
 def py_threading_condition_notify_args(cond, n) -> int:
     """Condition.notify(n=1): 0, or -1 with the exception raised."""
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("notify"), n, null(), cstr(""), 0)
     count: int = 1
     if ptr_is_null(n) == 0:
         positive: int = py_obj_gt(n, py_int_from_i64(0))
@@ -1719,6 +1818,8 @@ def py_threading_condition_notify_args(cond, n) -> int:
 
 @c_abi_export("py_threading_condition_notify_all")
 def py_threading_condition_notify_all(cond) -> int:
+    if _has_tag(cond, PY_TYPE_THREAD_CONDITION) == 0:
+        return _call_method(cond, cstr("notify_all"), null(), null(), cstr(""), 0)
     return _condition_notify(cond, -1)
 
 
@@ -1823,6 +1924,8 @@ def _semaphore_acquire_until(sem, deadline: int) -> int:
 
 @c_abi_export("py_threading_semaphore_acquire")
 def py_threading_semaphore_acquire(sem) -> int:
+    if _has_tag(sem, PY_TYPE_THREAD_SEMAPHORE) == 0:
+        return _call_method(sem, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(sem) or is_tagged_int(sem):
         return -1
     return _semaphore_acquire_until(sem, -1)
@@ -1871,6 +1974,8 @@ def _semaphore_deadline(timeout) -> int:
 def py_threading_semaphore_acquire_args(sem, blocking, timeout) -> int:
     """Semaphore.acquire(blocking=True, timeout=None): 0 acquired, 1 not
     acquired, -1 with the exception raised."""
+    if _has_tag(sem, PY_TYPE_THREAD_SEMAPHORE) == 0:
+        return _call_method(sem, cstr("acquire"), blocking, timeout, cstr("timeout"), 1)
     if ptr_is_null(sem) or is_tagged_int(sem):
         return -1
     result: int = -1
@@ -1895,6 +2000,8 @@ def py_threading_semaphore_acquire_args(sem, blocking, timeout) -> int:
 
 @c_abi_export("py_threading_semaphore_acquire_vthread")
 def py_threading_semaphore_acquire_vthread(sem) -> int:
+    if _has_tag(sem, PY_TYPE_THREAD_SEMAPHORE) == 0:
+        return _call_method(sem, cstr("acquire"), null(), null(), cstr(""), 0)
     if ptr_is_null(sem):
         return -1
     vthread = _current_vthread()
@@ -1952,6 +2059,8 @@ def _semaphore_release_count(sem, n: int) -> int:
 
 @c_abi_export("py_threading_semaphore_release")
 def py_threading_semaphore_release(sem) -> int:
+    if _has_tag(sem, PY_TYPE_THREAD_SEMAPHORE) == 0:
+        return _call_method(sem, cstr("release"), null(), null(), cstr(""), 0)
     if ptr_is_null(sem):
         return -1
     return _semaphore_release_count(sem, 1)
@@ -1960,6 +2069,8 @@ def py_threading_semaphore_release(sem) -> int:
 @c_abi_export("py_threading_semaphore_release_args")
 def py_threading_semaphore_release_args(sem, n) -> int:
     """Semaphore.release(n=1): 0, or -1 with ValueError raised for n < 1."""
+    if _has_tag(sem, PY_TYPE_THREAD_SEMAPHORE) == 0:
+        return _call_method(sem, cstr("release"), n, null(), cstr(""), 0)
     if ptr_is_null(sem) or is_tagged_int(sem):
         return -1
     count: int = 1

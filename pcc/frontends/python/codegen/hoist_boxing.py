@@ -20,6 +20,7 @@ from pcc.frontends.python.py_ast import (
     Global,
     Nonlocal,
     DynType,
+    Expr,
     ExprStmt,
     For,
     FuncDef,
@@ -373,6 +374,27 @@ def function_import_conflict_names(fd):
         if len(keys) > 1 or name_in(others, name):
             append_name_once(conflicts, name)
     return tuple(conflicts)
+
+
+def module_import_conflict_names(statements):
+    """Names that imports of the module, in any function, take from different
+    providers. The static alias of such a name is the module's, so that the
+    functions would share one of the providers."""
+    providers = {}
+    pending = list(statements)
+    while pending:
+        node = pending.pop()
+        if node is None or _is_scalar(node) or isinstance(node, Expr):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+        elif _is_import_from_stmt(node) or isinstance(node, Import):
+            _collect_import_providers(node, providers, [])
+        else:
+            for field in _dataclass_field_names(node):
+                if field not in _CELL_SKIP_FIELDS:
+                    pending.append(_dataclass_field_value(node, field, None))
+    return frozenset(name for name, keys in providers.items() if len(keys) > 1)
 
 
 def stable_capture_parameters(body, param_names):

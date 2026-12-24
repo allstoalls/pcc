@@ -39,6 +39,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
+from pcc.frontends.python.codegen.code_descriptors import main_module_runs_by_name
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.cpy_import_state import live_import_name_slot
@@ -965,7 +966,16 @@ class NameLoweringMixin:
             # own module name so ``if __name__ == "__main__":`` blocks
             # stay dead in them (they are only entry-skipped via
             # _skip_program_main, not omitted from codegen).
+            if (expr.ident in ("__name__", "__file__", "__package__", "__path__")
+                    and expr.ident in self._module_globals):
+                # The module binds the name again (``__name__ = "datetime"``).
+                return self._emit_owned_module_name_lookup(expr, builtin_fallback=False)
             if expr.ident == "__name__":
+                if main_module_runs_by_name(self):
+                    value = self.builder.call(self.runtime["py_main_module_name"], [], name=self._fresh("module.name"))
+                    self._note_owned_object_value(value)
+                    self._emit_post_call_err_check(expr.span)
+                    return value
                 if self._skip_program_main and self.ast_module.name:
                     return self._emit_str_literal(self.ast_module.name)
                 return self._emit_str_literal("__main__")
@@ -988,9 +998,16 @@ class NameLoweringMixin:
                         (self.ast_module.name or "pcc_py_module") + ".py"
                     )
                 return self._emit_str_literal(source_filename)
+            if expr.ident in ("__package__", "__spec__") and not self._skip_program_main:
+                return self._emit_none_literal()
+            if expr.ident in ("__spec__", "__loader__"):
+                return self._emit_owned_namespace_runtime_value(
+                    "py_module_import_attribute",
+                    (self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".import.importer"),
+                     self._attr_name_ptr(expr.ident)),
+                    expr,
+                )
             if expr.ident == "__package__":
-                if not self._skip_program_main:
-                    return self._emit_str_literal("")
                 module_name = self.ast_module.name or ""
                 source_filename = getattr(self, "_module_source_path", "") or ""
                 if source_filename == "":

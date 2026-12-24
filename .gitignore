@@ -212,3 +212,8 @@ pcc-cpu-flamegraph.svg
 /pcc/runtime/build_owned/
 /pcc/runtime/.pcc-runtime-build.lock/
 pcc/runtime/libpy_runtime_pcc_py.a.provenance.json
+
+# Output of a program compiled beside its source
+tests/fixtures/native/*.bin
+tests/fixtures/native/*.diff
+tests/fixtures/native/*.out

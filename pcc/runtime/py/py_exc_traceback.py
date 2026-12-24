@@ -63,6 +63,12 @@ from pcc.unsafe import (
 # PyFrameRecord: {func 0, file 8, source 16, line i32 24, flags i32 28,
 # carets i64 32}.
 _FRAME_RECORD_SIZE = 40
+_RECORD_OWNS_TEXTS = 1
+_RECORD_IN_CHAIN = 2
+# A frame of the evaluator whose texts and line have not been read. The head
+# of the chain is then no traceback object but a tuple (frame, place, tb_next)
+# that _tb_resolve_links replaces.
+_RECORD_IS_LINK = 4
 
 fflush = extern("fflush", (c_ptr,), c_int32)
 getpid = extern("pcc_platform_getpid", (), c_int64)
@@ -110,6 +116,9 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_sys_stream_state = extern("py_sys_stream_state", (c_int64,), c_int64)
 py_print_to_assigned_stderr = extern("py_print_to_assigned_stderr", (c_ptr,), c_void)
+
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 
 define_global_ptr_null("py_traceback_class_cache")
 define_global_ptr_null("py_frame_class_cache")
@@ -389,6 +398,7 @@ def py_exc_take_frames(destination, source) -> None:
         return
     if ptr_eq(destination, source) != 0:
         return
+    _tb_read_links(source)
     pcc_py_gc_minor_graph_lock()
     records = load_ptr(source, 48)
     count: int = load_i32(source, 56)
@@ -520,6 +530,7 @@ def py_exc_print_unhandled(exc) -> None:
 
     write(2, cstr("Traceback (most recent call last):\n"), 35)
     state = py_exc_state(exc)
+    _tb_read_links(state)
     traceback = load_ptr(state, 48)
     n_frames: int = load_i32(state, 56)
     i: int = n_frames - 1
@@ -775,6 +786,7 @@ def _tb_format_into(b, exc, depth: int) -> None:
 
     _tb_append(b, cstr("Traceback (most recent call last):\n"))
     state = py_exc_state(exc)
+    _tb_read_links(state)
     traceback = load_ptr(state, 48)
     n_frames: int = load_i32(state, 56)
     i: int = n_frames - 1
@@ -1252,7 +1264,10 @@ def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, caret
         store_ptr(value, 0, py_dict_new())
     if _tb_set_value(slots, _TB_FRAME, cstr("f_globals")) != 0:
         return -1
-    if ptr_is_null(namespace) == 0 and strcmp(_tb_cstr_or(func_name, cstr("<module>")), cstr("<module>")) == 0:
+    of_module: int = ptr_is_null(func_name)
+    if of_module == 0 and strcmp(func_name, cstr("<module>")) == 0:
+        of_module = 1
+    if of_module != 0 and ptr_is_null(namespace) == 0:
         py_incref(namespace)
         store_ptr(value, 0, namespace)
     else:
@@ -1314,6 +1329,150 @@ def _tb_finish(slots, borrowed, success: int):
     return pcc_gc_take_slot(result)
 
 
+def _tb_read_links(state) -> None:
+    """Give the frames of the evaluator in the records of ``state`` their
+    texts and lines."""
+    if _is_link(pcc_gc_load_ptr(state, ptr_add(state, 80))) == 0:
+        return
+    saved_exc = py_current_exception()
+    if ptr_is_null(saved_exc) == 0:
+        py_incref(saved_exc)
+        py_tls_exc_set(null())
+    chain = py_exc_traceback_object(state)
+    if ptr_is_null(chain) != 0:
+        py_clear_exception()
+    else:
+        py_decref(chain)
+    if ptr_is_null(saved_exc) == 0:
+        py_tls_exc_set(saved_exc)
+        py_decref(saved_exc)
+
+
+def _is_link(head) -> int:
+    if ptr_is_null(head) != 0:
+        return 0
+    return _type_of(head) == PY_TYPE_TUPLE
+
+
+def _tb_link_text(slots, index: int):
+    """A malloc'd copy of item ``index``, a str, of the tuple in _TB_CODE."""
+    value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    store_ptr(value, 0, py_tuple_get(load_ptr(slots, _TB_CODE * C_POINTER_SIZE), index))
+    text = _tb_strdup(py_str_utf8(load_ptr(value, 0)))
+    py_cleanup_one_root_preserving_exception(value)
+    return text
+
+
+def _tb_resolve_link(slots, place: int, record_index: int) -> int:
+    """Put a traceback object for the link at ``place`` of the list in
+    _TB_FRAME_CLASS on top of _TB_CHAIN, and give its record what it shows."""
+    code = ptr_add(slots, _TB_CODE * C_POINTER_SIZE)
+    frame = ptr_add(slots, _TB_FRAME * C_POINTER_SIZE)
+    entry = ptr_add(slots, _TB_ENTRY * C_POINTER_SIZE)
+    value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    chain = ptr_add(slots, _TB_CHAIN * C_POINTER_SIZE)
+    store_ptr(code, 0, py_list_get(load_ptr(slots, _TB_FRAME_CLASS * C_POINTER_SIZE), place))
+    store_ptr(frame, 0, py_tuple_get(load_ptr(code, 0), 0))
+    at = py_tuple_get(load_ptr(code, 0), 1)  # an immediate int
+    py_cleanup_one_root_preserving_exception(code)
+    store_ptr(entry, 0, py_obj_getattr(load_ptr(frame, 0), cstr("traced")))
+    if ptr_is_null(load_ptr(entry, 0)) != 0:
+        return -1
+    store_ptr(value, 0, py_tuple_new(1))
+    if ptr_is_null(load_ptr(value, 0)) != 0:
+        return -1
+    py_tuple_set_item(load_ptr(value, 0), 0, at)
+    store_ptr(code, 0, py_obj_call(load_ptr(entry, 0), load_ptr(value, 0), null()))
+    py_cleanup_one_root_preserving_exception(entry)
+    py_cleanup_one_root_preserving_exception(value)
+    py_cleanup_one_root_preserving_exception(frame)
+    if ptr_is_null(load_ptr(code, 0)) != 0:
+        return -1
+    # It gave (frame object, line, name, file name).
+    store_ptr(frame, 0, py_tuple_get(load_ptr(code, 0), 0))
+    line: int = py_int_value_i64(py_tuple_get(load_ptr(code, 0), 1))
+    if _tb_new_frame_entry(slots, line, 2 * py_int_value_i64(at)) != 0:
+        return -1
+    py_cleanup_one_root_preserving_exception(frame)
+    name = _tb_link_text(slots, 2)
+    filename = _tb_link_text(slots, 3)
+    py_cleanup_one_root_preserving_exception(code)
+    pcc_py_gc_minor_graph_lock()
+    state = py_exc_state(pcc_gc_load_ptr(null(), slots))
+    kept: int = 0
+    if record_index < load_i32(state, 56):
+        record = ptr_add(load_ptr(state, 48), record_index * _FRAME_RECORD_SIZE)
+        if (load_i32(record, 28) & _RECORD_IS_LINK) != 0:
+            store_ptr(record, 0, name)
+            store_ptr(record, 8, filename)
+            store_i32(record, 24, line)
+            store_i32(record, 28, _RECORD_OWNS_TEXTS | _RECORD_IN_CHAIN)
+            kept = 1
+    pcc_py_gc_minor_graph_unlock()
+    if kept == 0:
+        free(name)
+        free(filename)
+    py_cleanup_one_root_preserving_exception(chain)
+    if pcc_gc_root_move(chain, entry) != 0:
+        return _tb_error(cstr("traceback chain owner transfer failed"))
+    return 0
+
+
+def _tb_resolve_links(slots) -> int:
+    """Replace the links at the head of the exception's chain by traceback
+    objects. -1 with an error set."""
+    links = ptr_add(slots, _TB_FRAME_CLASS * C_POINTER_SIZE)
+    chain = ptr_add(slots, _TB_CHAIN * C_POINTER_SIZE)
+    in_chain: int = 0
+    pcc_py_gc_minor_graph_lock()
+    state = py_exc_state(pcc_gc_load_ptr(null(), slots))
+    pending: int = 0
+    if ptr_is_null(state) == 0:
+        head = pcc_gc_load_ptr(state, ptr_add(state, 80))
+        pending = _is_link(head)
+        if pending != 0:
+            pcc_gc_store_root(chain, head)
+            records = load_ptr(state, 48)
+            while in_chain < load_i32(state, 56) and (
+                    load_i32(ptr_add(records, in_chain * _FRAME_RECORD_SIZE), 28) & _RECORD_IN_CHAIN) != 0:
+                in_chain = in_chain + 1
+    pcc_py_gc_minor_graph_unlock()
+    if pending == 0:
+        return 0
+    if _tb_cache_class(global_addr("py_traceback_class_cache"), global_addr("pcc_traceback_cache_registered"),
+                       cstr("traceback"), ptr_add(slots, _TB_CLASS * C_POINTER_SIZE),
+                       ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)) != 0:
+        return -1
+    store_ptr(links, 0, py_list_new(8))
+    count: int = 0
+    while _is_link(load_ptr(chain, 0)) != 0:
+        py_list_append(load_ptr(links, 0), load_ptr(chain, 0))
+        count = count + 1
+        if py_list_len(load_ptr(links, 0)) != count:
+            return _tb_error(cstr("traceback out of memory"))
+        rest = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+        store_ptr(rest, 0, py_tuple_get(load_ptr(chain, 0), 2))
+        py_cleanup_one_root_preserving_exception(chain)
+        if pcc_gc_root_move(chain, rest) != 0:
+            return _tb_error(cstr("traceback chain owner transfer failed"))
+    index: int = count - 1
+    while index >= 0:
+        if _tb_resolve_link(slots, index, in_chain - 1 - index) != 0:
+            return -1
+        index = index - 1
+    head = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    store_ptr(head, 0, py_list_get(load_ptr(links, 0), 0))
+    state = py_exc_state(pcc_gc_load_ptr(null(), slots))
+    # A finalizer may have changed the traceback meanwhile.
+    if ptr_eq(pcc_gc_load_ptr(state, ptr_add(state, 80)), load_ptr(head, 0)) != 0:
+        pcc_gc_store_ptr(state, ptr_add(state, 80), load_ptr(chain, 0))
+    py_cleanup_one_root_preserving_exception(head)
+    py_cleanup_one_root_preserving_exception(links)
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, _TB_CLASS * C_POINTER_SIZE))
+    py_cleanup_one_root_preserving_exception(chain)
+    return 0
+
+
 @c_abi_export("py_exc_traceback_object")
 def py_exc_traceback_object(exc):
     """NEW reference to the traceback chain, starting at the outermost
@@ -1336,6 +1495,8 @@ def py_exc_traceback_object(exc):
     pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
     if pcc_gc_root_copy_borrowed(slots, borrowed) < 0:
         _tb_error(cstr("exception owner acquisition failed"))
+        return _tb_finish(slots, borrowed, 0)
+    if _tb_resolve_links(slots) != 0:
         return _tb_finish(slots, borrowed, 0)
     chain = ptr_add(slots, _TB_CHAIN * C_POINTER_SIZE)
     pcc_py_gc_minor_graph_lock()
@@ -1681,10 +1842,6 @@ def _tb_prepend_frame_body(slots, borrowed) -> int:
     store_ptr(chain, 0, py_exc_traceback_object(pcc_gc_load_ptr(null(), slots)))
     if ptr_is_null(load_ptr(chain, 0)) != 0 or py_err_occurred() != 0:
         return -1
-    if _tb_new_instance(slots, _TB_CLASS, _TB_ENTRY) != 0:
-        return -1
-    if _tb_set_slot(slots, _TB_ENTRY, cstr("tb_frame"), _TB_FRAME) != 0:
-        return -1
     store_ptr(value, 0, py_obj_getattr(load_ptr(frame, 0), cstr("f_lineno")))
     if ptr_is_null(load_ptr(value, 0)) != 0:
         py_clear_exception()
@@ -1698,12 +1855,31 @@ def _tb_prepend_frame_body(slots, borrowed) -> int:
     line: int = 0
     if is_tagged_int(load_ptr(value, 0)) != 0:
         line = py_int_value_i64(load_ptr(value, 0))
-    if _tb_set_value(slots, _TB_ENTRY, cstr("tb_lineno")) != 0:
-        return -1
+    py_cleanup_one_root_preserving_exception(value)
     store_ptr(value, 0, py_obj_getattr(load_ptr(frame, 0), cstr("f_lasti")))
+    lasti: int = -1
     if ptr_is_null(load_ptr(value, 0)) != 0:
         py_clear_exception()
-        store_ptr(value, 0, py_int_from_i64(-1))
+    elif is_tagged_int(load_ptr(value, 0)) != 0:
+        lasti = py_int_value_i64(load_ptr(value, 0))
+    py_cleanup_one_root_preserving_exception(value)
+    if _tb_new_frame_entry(slots, line, lasti) != 0:
+        return -1
+    return _tb_publish_entry(slots, line)
+
+
+def _tb_new_frame_entry(slots, line: int, lasti: int) -> int:
+    """A traceback object in _TB_ENTRY for the frame in _TB_FRAME whose
+    tb_next is _TB_CHAIN."""
+    value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    if _tb_new_instance(slots, _TB_CLASS, _TB_ENTRY) != 0:
+        return -1
+    if _tb_set_slot(slots, _TB_ENTRY, cstr("tb_frame"), _TB_FRAME) != 0:
+        return -1
+    store_ptr(value, 0, py_int_from_i64(line))
+    if _tb_set_value(slots, _TB_ENTRY, cstr("tb_lineno")) != 0:
+        return -1
+    store_ptr(value, 0, py_int_from_i64(lasti))
     if _tb_set_value(slots, _TB_ENTRY, cstr("tb_lasti")) != 0:
         return -1
     pcc_gc_store_root(value, global_load_ptr("py_None"))
@@ -1712,29 +1888,73 @@ def _tb_prepend_frame_body(slots, borrowed) -> int:
     pcc_gc_store_root(value, global_load_ptr("py_None"))
     if _tb_set_value(slots, _TB_ENTRY, cstr("_pcc_carets")) != 0:
         return -1
-    if _tb_set_slot(slots, _TB_ENTRY, cstr("tb_next"), _TB_CHAIN) != 0:
+    return _tb_set_slot(slots, _TB_ENTRY, cstr("tb_next"), _TB_CHAIN)
+
+
+def _tb_add_link(slots, place: int) -> int:
+    """Put a link for the evaluator's frame in _TB_FRAME at the head of the
+    exception's traceback."""
+    if py_exc_state_ensure_slot(slots) != 0:
+        return _tb_error(cstr("a traceback requires a raised exception"))
+    chain = ptr_add(slots, _TB_CHAIN * C_POINTER_SIZE)
+    whole: int = 0
+    pcc_py_gc_minor_graph_lock()
+    state = py_exc_state(pcc_gc_load_ptr(null(), slots))
+    n_frames: int = load_i32(state, 56)
+    head = pcc_gc_load_ptr(state, ptr_add(state, 80))
+    if n_frames == 0:
+        whole = 1
+        head = global_load_ptr("py_None")
+    elif ptr_is_null(head) == 0:
+        last = ptr_add(load_ptr(state, 48), (n_frames - 1) * _FRAME_RECORD_SIZE)
+        whole = load_i32(last, 28) & _RECORD_IN_CHAIN
+    if whole != 0:
+        pcc_gc_store_root(chain, head)
+    pcc_py_gc_minor_graph_unlock()
+    if whole == 0:
+        # Frames of compiled code came since: they get their objects first.
+        store_ptr(chain, 0, py_exc_traceback_object(state))
+        if ptr_is_null(load_ptr(chain, 0)) != 0:
+            return -1
+    link = ptr_add(slots, _TB_ENTRY * C_POINTER_SIZE)
+    store_ptr(link, 0, py_tuple_new(3))
+    if ptr_is_null(load_ptr(link, 0)) != 0:
         return -1
-    return _tb_publish_entry(slots, line)
+    py_tuple_set_item(load_ptr(link, 0), 0, load_ptr(slots, _TB_FRAME * C_POINTER_SIZE))
+    py_tuple_set_item(load_ptr(link, 0), 1, py_int_from_i64(place))
+    py_tuple_set_item(load_ptr(link, 0), 2, load_ptr(chain, 0))
+    pcc_py_gc_minor_graph_lock()
+    state = py_exc_state(pcc_gc_load_ptr(null(), slots))
+    kept: int = _tb_reserve_record(state)
+    if kept != 0:
+        n_frames = load_i32(state, 56)
+        record = ptr_add(load_ptr(state, 48), n_frames * _FRAME_RECORD_SIZE)
+        memset(record, 0, _FRAME_RECORD_SIZE)
+        store_i32(record, 28, _RECORD_IN_CHAIN | _RECORD_IS_LINK)
+        store_i32(state, 56, n_frames + 1)
+    pcc_py_gc_minor_graph_unlock()
+    if kept != 0:
+        pcc_gc_store_ptr(state, ptr_add(state, 80), load_ptr(link, 0))
+    return 0
 
 
-@c_abi_export("py_exc_trace_here")
-def py_exc_trace_here(exc, frame) -> int:
-    """Put ``frame`` at the head of the traceback of ``exc``, which was raised
-    in it or arrives there: what an interpreter does. -1 with an error set."""
-    borrowed = stack_alloc(C_POINTER_SIZE)
-    store_ptr(borrowed, 0, frame)
-    pcc_gc_frame_enter(global_addr("pcc_traceback_borrowed_map"), borrowed)
+@c_abi_export("py_exc_trace_source")
+def py_exc_trace_source(exc, frame, place: int) -> int:
+    """Put the evaluator's ``frame`` at the head of the traceback of ``exc``,
+    which was raised at instruction ``place`` or arrives there. The objects
+    that show it are made when somebody reads the traceback: most errors are
+    caught without that. -1 with an error set."""
     slots = stack_alloc(_TB_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _TB_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
     pcc_gc_store_root(slots, exc)
-    rc: int = _tb_prepend_frame_body(slots, borrowed)
+    pcc_gc_store_root(ptr_add(slots, _TB_FRAME * C_POINTER_SIZE), frame)
+    rc: int = _tb_add_link(slots, place)
     index: int = 0
     while index < _TB_SLOT_COUNT:
         py_cleanup_one_root_preserving_exception(ptr_add(slots, index * C_POINTER_SIZE))
         index = index + 1
     pcc_gc_frame_leave(slots)
-    pcc_gc_frame_leave(borrowed)
     return rc
 
 
@@ -1843,6 +2063,10 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
+        # A generator of source that exec() runs. Only the evaluator knows
+        # its variables.
+        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
     namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
     if ptr_is_null(namespace):
         return _tb_error(cstr("frame module namespace unavailable"))
@@ -1900,7 +2124,10 @@ def py_sys_getframe(depth: int):
 @c_abi_export("py_frame_suspended")
 def py_frame_suspended(descriptor, line: int, generator):
     """NEW frame object of ``generator``, or a coroutine, that is not running,
-    at ``line`` or, for 0, at its first line. It has no f_back."""
+    at ``line`` or, for 0, at its first line. It has no f_back. For source
+    that exec() runs, ``line`` is one of the evaluator."""
+    if load_i64(descriptor, _FRAME_DESC_IS_MODULE) == 2:
+        line = 0
     record = stack_alloc(4 * C_POINTER_SIZE)
     store_i64(record, _FRAME_RECORD_LINE, line)
     store_ptr(record, _FRAME_RECORD_BACK, null())
@@ -1924,15 +2151,41 @@ def py_frame_running(generator):
 
 
 @c_abi_export("py_source_frame_back")
-def py_source_frame_back(record, with_compiled: int):
-    """NEW frame that called the evaluator's frame of ``record``; None if
-    there is none, or if it is compiled and only others are wanted."""
+def py_source_frame_back(record):
+    """NEW frame object of what called the evaluator's frame of ``record``,
+    or None."""
     below = load_ptr(record, _FRAME_RECORD_BACK)
-    if ptr_is_null(below) == 0 and (with_compiled != 0 or _is_source_record(below) != 0):
+    if ptr_is_null(below) == 0:
         return _frame_chain(below, 0)
     none = global_load_ptr("py_None")
     py_incref(none)
     return none
+
+
+@c_abi_export("py_source_frame_below")
+def py_source_frame_below(record):
+    """NEW evaluator's own frame that called the one of ``record``; None if
+    there is none or it is compiled."""
+    below = load_ptr(record, _FRAME_RECORD_BACK)
+    state = global_load_ptr("py_None")
+    if ptr_is_null(below) == 0 and _is_source_record(below) != 0:
+        state = load_ptr(below, _FRAME_RECORD_STATE)
+    py_incref(state)
+    return state
+
+
+@c_abi_export("py_source_frame_outer")
+def py_source_frame_outer(record):
+    """NEW evaluator's own frame that is next below ``record``, or below the
+    top of this thread for NULL, with any compiled ones between; or None."""
+    walk = py_frame_top() if ptr_is_null(record) != 0 else load_ptr(record, _FRAME_RECORD_BACK)
+    while ptr_is_null(walk) == 0 and _is_source_record(walk) == 0:
+        walk = load_ptr(walk, _FRAME_RECORD_BACK)
+    state = global_load_ptr("py_None")
+    if ptr_is_null(walk) == 0:
+        state = load_ptr(walk, _FRAME_RECORD_STATE)
+    py_incref(state)
+    return state
 
 
 @c_abi_export("py_source_frame_active")

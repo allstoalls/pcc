@@ -782,6 +782,7 @@ def test_two_root_cleanup_error_path_native_five_gc(
         python_program_compiler, mode, explicit_owned_runtime, capfd,
         provenance_probe="2",
         emitted_ir_check=assert_compiler_two_root_error_edge,
+        raw_spool_marker="TWO_ROOT_CLEANUP_EXCEPTION_OK",
     )
     # This native ABI witness checks NULL slots and the original TLS error
     # before any observing/producer thread can exit and hide a leaked root.
@@ -793,6 +794,7 @@ def test_two_root_cleanup_error_path_native_five_gc(
         python_program_compiler, mode, explicit_owned_runtime, capfd,
         provenance_probe="2",
         emitted_ir_check=assert_compiler_two_root_error_edge,
+        raw_spool_marker="TWO_ROOT_TRACING_CLEANUP_OK",
     )
 
 

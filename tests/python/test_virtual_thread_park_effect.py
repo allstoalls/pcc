@@ -1752,9 +1752,9 @@ def handler(holder: Holder) -> None:
     results.append(holder.forward())
 
 
-threads = [vt.spawn(handler, Holder([Worker(base), Plain()])) for base in (1, 2)]
-for thread in threads:
-    thread.join()
+for base in (1, 2):
+    vt.spawn(handler, Holder([Worker(base), Plain()]))
+vt.run(1, 64)
 print(sorted(map(repr, results)))
 '''
 

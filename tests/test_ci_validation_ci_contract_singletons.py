@@ -1,5 +1,9 @@
 """The exact CI integration resource witnesses run in independent guards."""
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -85,6 +89,10 @@ def test_ci_contract_singletons_keep_unmet_prerequisite_visible_and_other_nodes_
 SHARED = {
     "ordinary": [
         "tests/python/test_native_c_parse_driver.py::test_compiled_driver_builds_and_calls_native_action_table",
+        "tests/python/test_elf_x86_packed_classification_lowering.py::test_exact_packed_generator_and_consumer_lower_with_owned_struct[default-inline]",
+        "tests/python/test_elf_x86_packed_classification_lowering.py::test_exact_packed_generator_and_consumer_lower_with_owned_struct[legacy-frame]",
+        "tests/python/test_freestanding_stdio_abi.py::test_a_long_argument_has_the_width_of_the_platform[False]",
+        "tests/python/test_freestanding_stdio_abi.py::test_a_long_argument_has_the_width_of_the_platform[True]",
     ],
     "integration": [
         "tests/python/test_generator_inline_frame.py::test_inline_factory_preserves_python_lifetimes",
@@ -100,8 +108,19 @@ SHARED = {
         "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        "tests/python/test_macho_native_symbol_rows.py::test_native_rows_match_the_generic_reader[pcc0]",
+        "tests/python/test_macho_native_symbol_rows.py::test_native_rows_match_the_generic_reader[pcc1]",
+        "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_macho_row_kernels_match_cpython[pcc0]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_macho_row_kernels_match_cpython[pcc1]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_text_patches_match_the_host_pass[pcc0]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_text_patches_match_the_host_pass[pcc1]",
         "tests/python/test_native_text_buffer_compiled.py::test_receipt_pcc1_executes_current_native_text_buffer",
         "tests/python/test_pcc1_value_argument_field_abi.py::test_pcc1_value_arguments_and_nested_fields_execute",
+    ],
+    "reference": [
+        "tests/python/test_pcc_json_whole_string_paths.py::test_native_json_whole_string_paths_match_cpython[pcc0]",
+        "tests/python/test_pcc_json_whole_string_paths.py::test_native_json_whole_string_paths_match_cpython[pcc1]",
     ],
 }
 LINK_DRIVER = "tests/python/test_owned_link_driver.py::test_owned_link_driver_large_relocations_execute_natively"
@@ -115,13 +134,20 @@ SHARED_MACOS_INTEGRATION = [
 ]
 
 
-@pytest.mark.parametrize("lane", ["ordinary", "integration"])
+SHARED_STDIO_RESIDUAL = [
+    "tests/python/test_freestanding_stdio_abi.py::test_stdio_abi_outputs_are_generated_from_one_spec",
+    "tests/python/test_freestanding_stdio_abi.py::test_freestanding_stdio_consumes_generated_abi_constants",
+]
+
+
+@pytest.mark.parametrize("lane", ["ordinary", "integration", "reference"])
 def test_shared_linux_singletons_keep_exact_guards_and_other_components(lane, tmp_path):
     assert list(run.SHARED_SINGLETON_NODES[lane]) == SHARED[lane]
     witnesses = [_row(nodeid, lane=lane, groups=()) for nodeid in SHARED[lane]]
     unrelated = [_row("tests/a.py::test_a", lane=lane, groups=("other",)),
                  _row("tests/z.py::test_b", lane=lane, groups=("other",))]
-    rows = witnesses + unrelated
+    residual = [_row(nodeid, lane=lane, groups=()) for nodeid in SHARED_STDIO_RESIDUAL] if lane == "ordinary" else []
+    rows = witnesses + unrelated + residual
     prior = run.batches(rows, lane)
     actual = run.campaign_batches(rows, "shared", lane, platform="linux-x86_64")
     assert [row for batch in actual for row in batch] == [row for batch in prior for row in batch]
@@ -129,14 +155,14 @@ def test_shared_linux_singletons_keep_exact_guards_and_other_components(lane, tm
     for row in witnesses:
         assert [row] in actual
         workers = run.campaign_batch_workers([row], "shared", lane, (), 2, platform="linux-x86_64")
-        assert workers == 2
+        assert workers == 1
         cmd = run.guarded_command(tmp_path, run.pytest_command(tmp_path, [row["file"]], workers=workers))
         assert cmd[cmd.index("--timeout") + 1] == "90"
         assert cmd[cmd.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
         assert cmd[cmd.index("--min-tree-rss-bytes") + 1] == "1073741824"
-        assert cmd[cmd.index("-n") + 1] == "2"
+        assert cmd[cmd.index("-n") + 1] == "1"
         assert "--performance-lock" in cmd
-    assert run.campaign_batch_workers(unrelated, "shared", lane, (), 2, platform="linux-x86_64") == 6
+    assert run.campaign_batch_workers(unrelated, "shared", lane, (), 2, platform="linux-x86_64") == 1
     assert run.campaign_batches(rows, "shared", lane, platform=None) == prior
     if lane == "integration":
         assert list(run.SHARED_MACOS_INTEGRATION_NODES) == SHARED_MACOS_INTEGRATION
@@ -152,13 +178,16 @@ def test_shared_linux_singletons_keep_exact_guards_and_other_components(lane, tm
             assert cmd[cmd.index("--timeout") + 1] == "90"
             assert cmd[cmd.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
             assert cmd[cmd.index("--min-tree-rss-bytes") + 1] == "1073741824"
-    else:
+    elif lane == "ordinary":
         assert run.campaign_batches(rows, "shared", lane, platform="macos-arm64") == prior
         # Every macOS batch of this lane compiles and links, so all of them
         # have the compile-worker width; the batches themselves stay the same.
         for batch in prior:
             assert run.campaign_batch_workers(batch, "shared", lane, (), 2, platform="macos-arm64") == 2
-    assert run.campaign_batches(rows, "cpp", lane, platform="linux-x86_64") == prior
+    else:
+        assert run.campaign_batches(rows, "shared", lane, platform="macos-arm64") == prior
+    if lane != "reference":
+        assert run.campaign_batches(rows, "cpp", lane, platform="linux-x86_64") == prior
     with pytest.raises(ValueError, match="compile-worker policy"):
         run.campaign_batch_workers([witnesses[0]], "shared", lane, (), 6, platform="linux-x86_64")
 
@@ -183,7 +212,8 @@ def test_shared_linux_singleton_prerequisites_remain_unrun():
     rows = [_row(nodeid, groups=()) for nodeid in SHARED["integration"]]
     rows[0]["selected_by_repository"] = False
     result = run.campaign_batches(rows, "shared", "integration", platform="linux-x86_64")
-    assert result == [[row] for row in rows[1:]]
+    assert result == [[row] for batch in run.batches(rows, "integration") for row in batch]
+    assert {batch[0]["canonical_nodeid"] for batch in result} == set(SHARED["integration"][1:])
     assert not rows[0]["selected_by_repository"]
 
 
@@ -215,3 +245,138 @@ def test_one_test_batches_compile_on_three_host_workers():
         assert select(environment, batch(node), "shared", "integration") is environment
     explicit = {"PCC_PY_FRONTEND_JOBS": "1"}
     assert select(explicit, batch(parser), "shared", "ordinary") is explicit
+
+
+def test_weakset_compile_width_follows_its_last_collected_parameter():
+    environment = {"PATH": "/usr/bin"}
+    def select(node, env=environment):
+        return run.singleton_compile_environment(env, [_row(node)], "ci-contracts", "integration")
+    test = WEAKSET + "::test_ci_weakset_explicit_owners"
+    for program in ("weakset_order", "dynamic_set"):
+        host = f"{test}[{program}-pcc0]"
+        native = f"{test}[{program}-pcc1]"
+        assert select(host) == {**environment, "PCC_PY_FRONTEND_JOBS": "3"}
+        assert select(native) is environment
+        explicit = {"PCC_PY_FRONTEND_JOBS": "1"}
+        assert select(host, explicit) is explicit
+    # A familiar owner suffix alone must not admit an unreviewed node.
+    for params in ("unlisted-pcc0", "weakset_order-pcc01", "pcc0-weakset_order"):
+        assert select(f"{test}[{params}]") is environment
+
+
+def test_pressure_singletons_preserve_existing_inner_compiler_admission():
+    environment = {"PATH": "/usr/bin"}
+    for lane, nodes in run.SHARED_PRESSURE_SINGLETON_NODES.items():
+        for node in nodes:
+            assert run.singleton_compile_environment(environment, [_row(node, lane=lane, groups=())],
+                                                     "shared", lane) is environment
+
+
+@pytest.mark.parametrize("lane", ["ordinary", "reference"])
+@pytest.mark.parametrize("fault", ["missing", "new", "grouped"])
+def test_new_pressure_owner_inventory_stays_fail_closed(lane, fault):
+    rows = [_row(node, lane=lane, groups=()) for node in SHARED[lane]]
+    if lane == "ordinary":
+        rows += [_row(node, lane=lane, groups=()) for node in SHARED_STDIO_RESIDUAL]
+    if fault == "missing":
+        rows.pop()
+    elif fault == "new":
+        rows.append(_row(rows[-1]["file"] + "::test_unreviewed", lane=lane, groups=()))
+    else:
+        rows[-1]["groups"] = ["unreviewed_shared_state"]
+    with pytest.raises(ValueError, match="shared singleton owner inventory changed"):
+        run.campaign_batches(rows, "shared", lane, platform="linux-x86_64")
+
+
+def test_linux_shared_worker_count_matches_loadgroup_units():
+    nodes = [_row("tests/example.py::test_a", groups=("a", "b")),
+             _row("tests/example.py::test_b", groups=("b", "a")),
+             _row("tests/example.py::test_c", groups=("a_b",)),
+             _row("tests/example.py::test_d[x@y]", groups=())]
+    assert run.campaign_batch_workers(nodes, "shared", "integration", (), 2,
+                                     platform="linux-x86_64") == 2
+    assert run.campaign_batch_workers(nodes, "shared", "integration", ("tests/example.py",), 1,
+                                     platform="linux-x86_64") == 1
+    assert run.campaign_batch_workers(nodes, "shared", "integration", (), 2,
+                                     platform="macos-arm64") == 6
+
+
+@pytest.mark.parametrize("with_independent", [False, True])
+def test_shared_reduced_workers_keep_real_controller_inventory_and_loadgroup(tmp_path, with_independent):
+    # Exercise stock xdist, both production reporting plugins and their exact
+    # collection/run evidence contract, not a mocked worker counter.
+    root = tmp_path / "corpus"
+    root.mkdir()
+    source = root / "test_model.py"
+    source.write_text("""import pytest
+from pathlib import Path
+
+def record(name, worker_id):
+    assert worker_id.startswith("gw")
+    Path(__file__).with_name(name + ".worker").write_text(worker_id)
+
+@pytest.mark.xdist_group("a")
+@pytest.mark.xdist_group(name="b")
+def test_one(worker_id):
+    record("one", worker_id)
+
+@pytest.mark.xdist_group(name="a_b")
+def test_two(worker_id):
+    record("two", worker_id)
+
+@pytest.mark.parametrize("value", ["x@y"])
+def test_independent(worker_id, value):
+    assert value == "x@y"
+    record("independent", worker_id)
+
+def test_not_owned():
+    raise AssertionError("not selected")
+""")
+    (root / "pytest.ini").write_text("""[pytest]
+addopts = -n 6 --dist=loadgroup
+""")
+    references = tmp_path / "references.json"
+    references.write_text('{"functions":{}}')
+    modules = tmp_path / "modules.json"
+    modules.write_text(json.dumps([source.name]))
+    env = dict(os.environ, PYTHONPATH=str(run.ROOT), PYTHONDONTWRITEBYTECODE="1",
+               PYTEST_ADDOPTS="", PCC_VALIDATION_REFERENCES=str(references),
+               PCC_VALIDATION_COLLECTION=str(modules))
+    env.pop("PCC_VALIDATION_SELECTION", None)
+    collect = tmp_path / "collect"
+    collect.mkdir()
+    child_env = dict(env, PCC_VALIDATION_INVENTORY=str(collect / "inventory"))
+    collected = subprocess.run(run.pytest_command(collect, [source.name], collect=True),
+                               cwd=root, env=child_env, capture_output=True, text=True, timeout=25)
+    assert collected.returncode == 0, collected.stdout + collected.stderr
+    rows = json.loads((collect / "inventory/controller.json").read_text())["rows"]
+    wanted = {"test_one", "test_two"}
+    if with_independent:
+        wanted.add("test_independent")
+    batch = [row for row in rows if row["function"] in wanted]
+    expected = [row["canonical_nodeid"] for row in batch]
+    workers = run.campaign_batch_workers(batch, "shared", "ordinary", (), 2, platform="linux-x86_64")
+    assert workers == (2 if with_independent else 1)
+    output = tmp_path / "execute"
+    output.mkdir()
+    selection = output / "selection.json"
+    selection.write_text(json.dumps(expected))
+    child_env = dict(env, PCC_VALIDATION_INVENTORY=str(output / "inventory"),
+                     PCC_VALIDATION_SELECTION=str(selection), PCC_VALIDATION_WORKERS=str(workers))
+    result = subprocess.run(run.pytest_command(output, [source.name], workers=workers),
+                            cwd=root, env=child_env, capture_output=True, text=True, timeout=25)
+    assert result.returncode == 0, result.stdout + result.stderr
+    summary = run.summarize_batch(output, expected, rows, workers=workers)
+    assert summary["evidence_errors"] == [], summary
+    assert [row["nodeid"] for row in summary["outcomes"]] == sorted(expected)
+    assert all(row["status"] == "PASS" and row["terminal_node"] for row in summary["outcomes"])
+    inventory_names = sorted(p.name for p in (output / "inventory").glob("*.json"))
+    assert inventory_names == [f"gw{i}.json" for i in range(workers)]
+    # The suffix-marked tests really executed together; the test body's worker
+    # assertion also rules out a silent -n0 fallback.
+    events = [json.loads(line) for line in (output / "live.jsonl").read_text().splitlines()]
+    grouped = [event for event in events if event.get("event") == "report"
+               and event.get("when") == "call" and event["nodeid"].endswith("@a_b")]
+    assert len(grouped) == 2
+    assert (root / "one.worker").read_text() == (root / "two.worker").read_text()
+    assert (root / "independent.worker").exists() == with_independent

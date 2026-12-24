@@ -175,7 +175,8 @@ PROGRAMS = {
         int main(void) {
             struct A a = {3}; struct B b = {9, 5}; any whole; int (*fp)(int, any) = kind;
             whole.a = &a;
-            return kind(0, &a) + kind(1, &b) + kind(2, "A!") + kind(3, 7L) + fp(0, whole) + fp(1, &b)
+            /* The number member is long long, not long, even at equal width. */
+            return kind(0, &a) + kind(1, &b) + kind(2, "A!") + kind(3, 7LL) + fp(0, whole) + fp(1, &b)
                  + empty(0) + empty((void *)0) - empty(&a) - 16;
         }
     ''', 42),

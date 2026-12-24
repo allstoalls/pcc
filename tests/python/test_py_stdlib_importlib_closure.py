@@ -1,16 +1,10 @@
-"""Focused importlib closure for STDLIB-P1-BUILD-TOOL-CLOSURE.
+"""Which modules a program that uses importlib links.
 
-Host-side checks exercise the provider as ordinary Python.  The integration
-case proves the same source-package resource and linked dynamic-import surface
-in strict pcc-native/no-libpython mode; it intentionally does not claim runtime
-source execution, CPython bytecode loading, or CPython extension ABI support.
+The library files are CPython's own (test_native_library_ports.py compares
+them with their digests, and compiled programs that use them with CPython).
 """
 from __future__ import annotations
 
-import importlib as host_importlib
-import importlib.machinery as host_machinery
-import importlib.resources as host_resources
-import importlib.util as host_util
 import os
 from pathlib import Path
 import subprocess
@@ -18,205 +12,10 @@ import sys
 
 import pytest
 
-from pcc.stdlib import importlib as port_importlib
-from pcc.stdlib.importlib import machinery as port_machinery
-from pcc.stdlib.importlib import resources as port_resources
-from pcc.stdlib.importlib import util as port_util
-
-
-@pytest.fixture
-def resource_package(tmp_path, monkeypatch):
-    package_name = "pcc_importlib_resource_fixture"
-    package = tmp_path / package_name
-    (package / "nested").mkdir(parents=True)
-    (package / "__init__.py").write_text("VALUE = 17\n", encoding="utf-8")
-    (package / "child.py").write_text("VALUE = 23\n", encoding="utf-8")
-    (package / "payload.txt").write_text("resource payload\n", encoding="utf-8")
-    (package / "newlines.txt").write_bytes(b"first\r\nsecond\rthird\n")
-    (package / "nested" / "payload.bin").write_bytes(b"\x00pcc-resource\xff")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    host_importlib.invalidate_caches()
-    yield package_name, package
-    for loaded_name in list(sys.modules):
-        if loaded_name == package_name or loaded_name.startswith(package_name + "."):
-            sys.modules.pop(loaded_name, None)
-
-
-def test_import_module_returns_leaf_and_resolves_relative_name(resource_package):
-    package_name, _package = resource_package
-    port_leaf = port_importlib.import_module(package_name + ".child")
-    host_leaf = host_importlib.import_module(package_name + ".child")
-    assert port_leaf is host_leaf
-    assert port_leaf.VALUE == 23
-    assert port_importlib.import_module(".child", package_name) is host_leaf
-    assert port_importlib._resolve_name("..peer", "top.pkg.child") == (
-        host_util.resolve_name("..peer", "top.pkg.child")
-    )
-
-
-def test_importlib_unowned_reexecution_and_bad_relative_names_fail_closed():
-    with pytest.raises(NotImplementedError, match="repeat module execution"):
-        port_importlib.reload(host_importlib)
-    with pytest.raises(TypeError, match="package.*required"):
-        port_importlib.import_module(".child")
-    with pytest.raises(ValueError, match="Empty module name"):
-        port_importlib.import_module("")
-    with pytest.raises(ImportError, match="beyond top-level"):
-        port_importlib.import_module("...child", "one.two")
-    with pytest.raises(ValueError, match="null character"):
-        port_importlib.import_module("known\x00truncated")
-    assert port_importlib.invalidate_caches() is None
-
-
-def test_filesystem_resources_match_cpython(resource_package):
-    package_name, package = resource_package
-    port_root = port_resources.files(package_name)
-    host_root = host_resources.files(package_name)
-    package_module = host_importlib.import_module(package_name)
-
-    assert port_root.is_dir() == host_root.is_dir()
-    assert os.fspath(port_resources.files(package_module)) == os.fspath(port_root)
-    assert port_root.name == host_root.name
-    assert port_root.joinpath("payload.txt").read_text(encoding="utf-8") == (
-        host_root.joinpath("payload.txt").read_text(encoding="utf-8")
-    )
-    assert port_root.joinpath("nested", "payload.bin").read_bytes() == (
-        host_root.joinpath("nested", "payload.bin").read_bytes()
-    )
-    assert port_root.joinpath("newlines.txt").read_text() == (
-        host_root.joinpath("newlines.txt").read_text()
-    )
-    assert sorted(entry.name for entry in port_root.iterdir()) == sorted(
-        entry.name for entry in host_root.iterdir()
-    )
-    assert os.fspath(port_root) == str(package.resolve())
-
-
-def test_legacy_resource_helpers_and_as_file(resource_package):
-    package_name, _package = resource_package
-    assert port_resources.read_text(
-        package_name, "payload.txt", encoding="utf-8"
-    ) == host_resources.read_text(
-        package_name, "payload.txt", encoding="utf-8"
-    )
-    assert port_resources.read_binary(package_name, "payload.txt") == (
-        host_resources.read_binary(package_name, "payload.txt")
-    )
-    assert port_resources.is_resource(package_name, "payload.txt")
-    assert "payload.txt" in port_resources.contents(package_name)
-
-    traversable = port_resources.files(package_name).joinpath("payload.txt")
-    with port_resources.as_file(traversable) as materialized:
-        assert Path(os.fspath(materialized)).read_text(encoding="utf-8") == (
-            "resource payload\n"
-        )
-    with port_resources.path(package_name, "payload.txt") as materialized:
-        assert Path(os.fspath(materialized)).is_file()
-
-
-def test_resources_reject_escape_and_non_filesystem_boundaries(
-    resource_package, tmp_path
-):
-    package_name, package = resource_package
-    with pytest.raises(ValueError, match="parent traversal"):
-        port_resources.files(package_name).joinpath("../outside.txt")
-    with pytest.raises(ValueError, match="single relative name"):
-        port_resources.read_text(package_name, "nested/payload.bin")
-    with pytest.raises(NotImplementedError, match="non-filesystem"):
-        port_resources.as_file(Path(package / "payload.txt"))
-    with pytest.raises(NotImplementedError, match="UTF-8"):
-        port_resources.read_text(package_name, "payload.txt", encoding="latin-1")
-    with pytest.raises(NotImplementedError, match="strict"):
-        port_resources.read_text(package_name, "payload.txt", errors="ignore")
-    with pytest.raises(NotImplementedError, match="native file provenance"):
-        port_resources.files(package_name).joinpath("payload.txt").open("rb")
-    with pytest.raises(NotImplementedError, match="cross-module native stream"):
-        port_resources.open_binary(package_name, "payload.txt")
-    with pytest.raises(NotImplementedError, match="cross-module native stream"):
-        port_resources.open_text(package_name, "payload.txt")
-
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "secret.txt").write_text("outside", encoding="utf-8")
-    os.symlink(outside, package / "redirect")
-    with pytest.raises(ValueError, match="outside its package"):
-        port_resources.files(package_name).joinpath("redirect/secret.txt")
-
-
-def test_machinery_metadata_and_source_inspection_are_finite(tmp_path):
-    source = tmp_path / "sample.py"
-    source.write_bytes(b"VALUE = 5\r\n")
-    loader = port_machinery.SourceFileLoader("sample", source)
-    host_loader = host_machinery.SourceFileLoader("sample", str(source))
-
-    assert port_machinery.SOURCE_SUFFIXES == [".py"]
-    assert port_machinery.BYTECODE_SUFFIXES == []
-    assert all("cpython-" not in suffix for suffix in port_machinery.EXTENSION_SUFFIXES)
-    assert all("abi3" not in suffix for suffix in port_machinery.EXTENSION_SUFFIXES)
-    assert len(port_machinery.EXTENSION_SUFFIXES) == 1
-    assert loader.get_filename("sample") == str(source)
-    assert loader.get_data(source) == source.read_bytes()
-    assert loader.get_source("sample") == host_loader.get_source("sample")
-    assert not loader.is_package("sample")
-    # exec_module runs the file with _pcc_eval, which only a program that
-    # calls exec_module links; the host test has none.
-    with pytest.raises(NotImplementedError, match="source interpreter"):
-        loader.exec_module(object())
-    with pytest.raises(NotImplementedError, match="bytecode"):
-        port_machinery.SourcelessFileLoader("sample", "sample.pyc").get_code(
-            "sample"
-        )
-    assert port_machinery.SourcelessFileLoader(
-        "pkg", "pkg/__init__.pyc"
-    ).is_package("pkg")
-    extension_suffix = port_machinery.EXTENSION_SUFFIXES[0]
-    assert port_machinery.ExtensionFileLoader(
-        "pkg", "pkg/__init__" + extension_suffix
-    ).is_package("pkg")
-
-
-def test_module_spec_and_util_metadata_match_owned_cpython_subset(tmp_path):
-    source = tmp_path / "pkg" / "__init__.py"
-    source.parent.mkdir()
-    source.write_text("", encoding="utf-8")
-    loader = port_machinery.SourceFileLoader("pkg", source)
-    spec = port_util.spec_from_file_location("pkg", source)
-    host_spec = host_util.spec_from_file_location("pkg", source)
-
-    assert spec.name == host_spec.name
-    assert spec.origin == host_spec.origin
-    assert spec.parent == host_spec.parent
-    assert spec.has_location == host_spec.has_location
-    assert spec.submodule_search_locations == host_spec.submodule_search_locations
-    assert loader.is_package("pkg")
-    assert port_util.resolve_name(".child", "pkg") == host_util.resolve_name(
-        ".child", "pkg"
-    )
-
-    cache = port_util.cache_from_source(source, optimization="2")
-    assert cache == host_util.cache_from_source(source, optimization="2")
-    assert port_util.source_from_cache(cache) == host_util.source_from_cache(cache)
-    with pytest.raises(NotImplementedError, match="only .py"):
-        port_util.cache_from_source(source.with_suffix(".pyw"))
-    encoded_source = b"\xef\xbb\xbfVALUE = 1\r\n"
-    assert port_util.decode_source(encoded_source) == host_util.decode_source(
-        encoded_source
-    )
-    with pytest.raises(ValueError, match="optimization tag"):
-        port_util.source_from_cache(cache.replace(".opt-2.pyc", ".opt-.pyc"))
-    with pytest.raises(NotImplementedError, match="selected and linked"):
-        port_util.find_spec("runtime_selected_module")
-    module = port_util.module_from_spec(spec)
-    host_module = host_util.module_from_spec(host_spec)
-    for name in ("__name__", "__package__", "__file__", "__path__"):
-        assert getattr(module, name) == getattr(host_module, name), name
-    assert module.__spec__ is spec
-    assert module.__loader__ is spec.loader
-
 
 @pytest.mark.parametrize(
     "module_name",
-    ["importlib", "importlib.resources", "importlib.machinery", "importlib.util"],
+    ["importlib", "importlib.metadata", "importlib.resources", "importlib.machinery", "importlib.util"],
 )
 def test_importlib_family_is_selected_by_recursive_stdlib_registry(module_name):
     from pcc.frontends.python import pipeline
@@ -224,10 +23,9 @@ def test_importlib_family_is_selected_by_recursive_stdlib_registry(module_name):
     source = pipeline._locate_native_stdlib_module_source(module_name)
     assert source is not None
     expected = module_name.replace(".", "/")
-    if module_name == "importlib":
-        assert Path(source).as_posix().endswith("/pcc/stdlib/importlib/__init__.py")
-    else:
-        assert Path(source).as_posix().endswith("/pcc/stdlib/" + expected + ".py")
+    if module_name in ("importlib", "importlib.metadata", "importlib.resources"):
+        expected += "/__init__"
+    assert Path(source).as_posix().endswith("/pcc/stdlib/" + expected + ".py")
     assert pipeline._classify_python_import(module_name) == "native_stdlib"
     assert "importlib" not in pipeline._NATIVE_BUILTIN_IMPORTS
 

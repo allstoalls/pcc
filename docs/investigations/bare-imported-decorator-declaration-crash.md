@@ -1,7 +1,12 @@
 # Investigation: bare imported decorators crashed function declaration (`@finalize_array_function_like`)
 
 ## Status
-resolved
+resolved; the rule that this document records was withdrawn on 2026-12-25
+
+pcc no longer treats an imported decorator as metadata. Every decorator runs
+when the definition does, as in CPython, except one that is proved to do nothing
+but return its argument. `tests/python/test_py_function_decorators.py` checks
+this. The text below describes the state in June 2026.
 
 ## Problem Description
 

@@ -13,7 +13,9 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.module_inputs import note_function_object
-from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
+from pcc.frontends.python.pipeline_import_policy import (
+    THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns, native_import_binds_value,
+)
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -33,6 +35,7 @@ from pcc.frontends.python.codegen.hoist_analysis import (
 from pcc.frontends.python.codegen.hoist_boxing import (
     function_binds_one_import,
     function_import_conflict_names,
+    module_import_conflict_names,
 )
 from pcc.frontends.python.codegen.self_module_contracts import (
     IR_PROVIDER_BINDING_CONTRACT,
@@ -1501,7 +1504,9 @@ class NativeModuleAliasMixin:
                     "typing." + attr_name,
                 )
                 continue
-        return True
+        # A name with a value of its own is still an import for the caller.
+        return not (native_import_binds_value(import_module)
+                    and import_module in getattr(self, "_sibling_module_inits", ()))
 
     def _note_function_import_alias(self, local_name: str) -> None:
         """Record a function-local import that overwrites a module alias.
@@ -1884,6 +1889,9 @@ class NativeModuleAliasMixin:
         conflict_names = ()
         if self.current_func_def is not None:
             conflict_names = function_import_conflict_names(self.current_func_def)
+            if self._module_import_conflicts is None:
+                self._module_import_conflicts = module_import_conflict_names(self.ast_module.body)
+            conflict_names += tuple(self._module_import_conflicts)
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":

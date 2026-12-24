@@ -2141,7 +2141,8 @@ def _native_export_from_owned_wire(value):
 # called ``copy`` does not refer to the module ``copy``.
 _NAME_ONLY_EXPORT_FIELDS = frozenset((
     "attribute_names", "base_names", "class_name", "class_none_defaults", "dataclass_spec",
-    "descendant_methods", "docstring", "export_name", "export_names", "field_names", "ident", "name",
+    "assigned_methods", "descendant_methods", "descendant_moved_fields", "docstring", "export_name",
+    "export_names", "field_names", "ident", "inner_moved_fields", "inner_subclass_names", "name",
 ))
 
 

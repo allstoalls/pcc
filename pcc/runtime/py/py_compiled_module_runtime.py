@@ -4,8 +4,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
-    PYOBJECTHEADER_FLAGS_OFFSET,
-    PY_FLAG_GC_PINNED,
+    PYINSTANCEOBJECT_FIELDS_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
@@ -17,6 +16,7 @@ from pcc.unsafe import (
     cstr,
     define_global_ptr_null,
     define_global_i32,
+    define_global_i64,
     global_addr,
     stack_alloc,
     memset,
@@ -49,8 +49,8 @@ py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
-py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
 py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
+py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
 py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
 py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
@@ -64,6 +64,12 @@ py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_weakref_new = extern("py_weakref_new", (c_ptr, c_ptr), c_ptr)
+py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_update_object = extern("py_dict_update_object", (c_ptr, c_ptr), c_int64)
+py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
+pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -74,6 +80,15 @@ py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_take_frames = extern("py_exc_take_frames", (c_ptr, c_ptr), c_void)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+strncmp = extern("strncmp", (c_ptr, c_ptr, c_int64), c_int32)
+py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -101,11 +116,11 @@ _MI_CACHE = 5
 _MI_COUNT = 6
 define_global_i32("pcc_compiled_module_frame_map", _MI_COUNT)
 define_global_ptr_null("pcc_runtime_module_class_cache")
-define_global_ptr_null("pcc_compiled_modules")
 define_global_ptr_null("pcc_compiled_module_inits")
 define_global_ptr_null("pcc_compiled_import_mutex")
 define_global_ptr_null("pcc_compiled_import_changed")
 define_global_ptr_null("pcc_compiled_import_waiters")
+define_global_i64("pcc_import_system_started", 0)
 
 # The registry is built before the application starts. Initializers, in
 # contrast, execute lazily and may overlap on unrelated threads. The two
@@ -114,18 +129,31 @@ define_global_ptr_null("pcc_compiled_import_waiters")
 _INIT_COMPONENT = 20
 _INIT_OWNER = 40
 _INIT_COMPLETE = 48
+# How a second run starts: with the globals as they are (importlib.reload), or
+# with none of them (an import after the module left sys.modules). A call that
+# only asks for the file runs nothing.
+_INIT_AGAIN = 56
+_AGAIN_RELOAD = 1
+_AGAIN_FRESH = 2
+_AGAIN_FILE = 3
+_INIT_FILE = 64
 _WAITER_ID = 0
 _WAITER_MODULE = 8
 _WAITER_NEXT = 16
 
-# Both registries used to be plain singly-linked lists walked with a string
+# The registry used to be a plain singly-linked list walked with a string
 # compare per node.  With the pcc closure's 500+ modules that made every
 # import and every init lookup O(modules) strcmps, and it was the single
-# hottest leaf in a `pcc1 -> pcc2` build.  These bucket arrays turn the same
+# hottest leaf in a `pcc1 -> pcc2` build.  This bucket array turns the same
 # lookups into one hash plus (typically) one compare.  The linear `next`
-# chains are kept exactly as they were so registration order and any external
-# expectations are unchanged; the buckets are a pure index over them.
-define_global_ptr_null("pcc_compiled_modules_index")
+# chain is kept exactly as it was so registration order and any external
+# expectations are unchanged; the buckets are a pure index over it.
+# The program's module, for a program whose code can start it by itself:
+# the name of its namespace, its file, its code and what ``__name__`` is.
+define_global_ptr_null("pcc_main_module_storage")
+define_global_ptr_null("pcc_main_module_file")
+define_global_ptr_null("pcc_main_module_code")
+define_global_ptr_null("pcc_main_module_name")
 define_global_ptr_null("pcc_compiled_module_inits_index")
 
 
@@ -222,7 +250,7 @@ def py_compiled_module_register_init(name, init_fn) -> int:
         global_store_ptr("pcc_compiled_import_changed", changed)
         global_store_ptr("pcc_compiled_module_inits_index", index)
 
-    node = malloc(56)
+    node = malloc(72)
     if ptr_is_null(node):
         return -1
     name_copy = _duplicate_cstr(name)
@@ -235,6 +263,8 @@ def py_compiled_module_register_init(name, init_fn) -> int:
     store_i32(node, _INIT_COMPONENT, 0)
     store_i64(node, _INIT_OWNER, 0)
     store_i64(node, _INIT_COMPLETE, 0)
+    store_i64(node, _INIT_AGAIN, 0)
+    store_ptr(node, _INIT_FILE, null())
     store_ptr(node, 24, global_load_ptr("pcc_compiled_module_inits"))
     global_store_ptr("pcc_compiled_module_inits", node)
     bucket_slot = ptr_add(index, _cstr_hash_bucket(name_copy) * 8)
@@ -331,22 +361,55 @@ def _finish_import_claim(node) -> None:
     pcc_mutex_unlock(mutex)
 
 
-def _run_compiled_module_init(name) -> int:
-    node = _lookup_init_node(name)
-    if ptr_is_null(node):
-        return 0
-    if load_i32(node, 16) != 0:
-        return 0
+def _run_compiled_module_init(node, again: int) -> int:
+    """Run the module's code: 0, or -1 with its exception. ``again`` is 0
+    unless the code ran before."""
+    store_i64(node, _INIT_AGAIN, again)
     store_i32(node, 16, 1)
     call_void_ptr0(load_ptr(node, 8))
     if py_err_occurred() != 0:
-        # Generated globals and their initializer guards are per compiled
-        # module, not per instance. Retrying partial execution would reuse
-        # stale state. Preserve a tombstone until per-instance globals exist.
         store_i32(node, 16, -1)
         return -1
     store_i32(node, 16, 2)
     return 0
+
+
+@c_abi_export("py_compiled_module_runs_again")
+def py_compiled_module_runs_again(name) -> int:
+    """What an initializer asks first: 0 when this call is not a second run,
+    1 when the globals stay, 2 when they start empty, 3 when the call only
+    asks for the module's file."""
+    node = _lookup_init_node(name)
+    if ptr_is_null(node):
+        return 0
+    again: int = load_i64(node, _INIT_AGAIN)
+    store_i64(node, _INIT_AGAIN, 0)
+    return again
+
+
+@c_abi_export("py_compiled_module_note_file")
+def py_compiled_module_note_file(name, file) -> None:
+    """An initializer's answer: the module's source file, a C string that
+    stays, or NULL for a module without one."""
+    store_ptr(_lookup_init_node(name), _INIT_FILE, file)
+
+
+@c_abi_export("py_linked_module_file")
+def py_linked_module_file(name):
+    """NEW str, the source file of the linked module ``name``, whose code need
+    not have run; None for a module that has none."""
+    node = _lookup_init_node(name)
+    file = null()
+    if not ptr_is_null(node) and not ptr_eq(load_ptr(node, 8), global_addr("py_abc_module_init")):
+        if ptr_is_null(load_ptr(node, _INIT_FILE)):
+            store_i64(node, _INIT_AGAIN, _AGAIN_FILE)
+            call_void_ptr0(load_ptr(node, 8))
+        file = load_ptr(node, _INIT_FILE)
+    if ptr_is_null(file):
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    return py_str_new(file, strlen(file))
 
 
 def _compiled_module_has_init(name) -> bool:
@@ -357,6 +420,14 @@ def _compiled_module_has_init(name) -> bool:
 
 def _compiled_module_ensure_parents_into(module_name, slots) -> None:
     if ptr_is_null(module_name):
+        return
+    if (_cstr_equal(module_name, cstr("_frozen_importlib"))
+            or _cstr_equal(module_name, cstr("_frozen_importlib_external"))):
+        # The interpreter runs these two in the order that they need: _imp
+        # starts them, whichever of the three a program imports first.
+        store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_linked_module_import(cstr("_imp")))
+        if not py_err_occurred():
+            py_sys_modules_owner_drop(slots, _MI_OUTPUT)
         return
     index: int = 0
     while load_i8(module_name, index) != 0:
@@ -387,49 +458,57 @@ def py_compiled_module_ensure_parent_packages(module_name) -> int:
     return 0
 
 
-def _lookup_module_node(name):
-    index = global_load_ptr("pcc_compiled_modules_index")
-    if ptr_is_null(index):
-        return null()
-    node = load_ptr(ptr_add(index, _cstr_hash_bucket(name) * 8), 0)
-    while not ptr_is_null(node):
-        if _cstr_equal(load_ptr(node, 0), name):
-            return node
-        node = load_ptr(node, 24)
-    return null()
+def _linked_modules():
+    """The namespace that maps each linked module's name to a weak reference
+    to the module object whose dictionary is the one its code uses. No module
+    has this name."""
+    return cstr("<linked modules>")
 
 
-def _discard_module_node(name, node) -> None:
-    # Only the initializing import owns removal. Circular imports have returned
-    # their own references, which remain valid after this cache owner is gone.
-    mutex = global_load_ptr("pcc_compiled_import_mutex")
-    pcc_mutex_lock(mutex)
-    index = global_load_ptr("pcc_compiled_modules_index")
-    slot = ptr_add(index, _cstr_hash_bucket(name) * 8)
-    current = load_ptr(slot, 0)
-    while not ptr_is_null(current):
-        if _cstr_equal(load_ptr(current, 0), name):
-            store_ptr(slot, 0, load_ptr(current, 24))
-            break
-        slot = ptr_add(current, 24)
-        current = load_ptr(slot, 0)
-    current = global_load_ptr("pcc_compiled_modules")
-    previous = null()
-    while not ptr_is_null(current):
-        if _cstr_equal(load_ptr(current, 0), name):
-            if ptr_is_null(previous):
-                global_store_ptr("pcc_compiled_modules", load_ptr(current, 16))
-            else:
-                store_ptr(previous, 16, load_ptr(current, 16))
-            break
-        previous = current
-        current = load_ptr(current, 16)
-    pcc_mutex_unlock(mutex)
-    free(load_ptr(node, 0))
-    free(node)
-    # The caller's registered creator owns cleanup. Raw registry nodes never
-    # own a managed reference, and rollback preserves the initializer error.
-    py_sys_modules_rollback(name)
+def _remember_module(name, slots) -> int:
+    """Note the module object in the creator slot as the one that has the
+    globals of ``name``. 0, or -1 with an exception."""
+    aux = ptr_add(slots, _MI_AUX * C_POINTER_SIZE)
+    py_sys_modules_owner_drop(slots, _MI_AUX)
+    store_ptr(aux, 0, py_weakref_new(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), null()))
+    if ptr_is_null(load_ptr(aux, 0)) or py_err_occurred():
+        return -1
+    if py_module_attr_store(_linked_modules(), name, load_ptr(aux, 0)) != 0 or py_err_occurred():
+        return -1
+    py_sys_modules_owner_drop(slots, _MI_AUX)
+    return 0
+
+
+def _leave_globals(name, slots) -> int:
+    """Empty the globals of ``name`` for a module object that will have them
+    next. The one that had them, when a program still holds it, goes on with a
+    copy; compiled functions find one dictionary by the module's name, so that
+    its functions read the new module's globals. 0, or -1 with an exception."""
+    storage = py_module_attrs_dict(name, 1)
+    aux = ptr_add(slots, _MI_AUX * C_POINTER_SIZE)
+    temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
+    py_sys_modules_owner_drop(slots, _MI_AUX)
+    store_ptr(aux, 0, py_module_attr_get(_linked_modules(), name))
+    if not ptr_is_null(load_ptr(aux, 0)):
+        store_ptr(temp, 0, py_weakref_call(load_ptr(aux, 0)))
+        former = load_ptr(temp, 0)
+        if ptr_is_null(former):
+            return -1
+        if not ptr_eq(former, global_load_ptr("py_None")):
+            fields = ptr_add(former, PYINSTANCEOBJECT_FIELDS_OFFSET)
+            if ptr_eq(pcc_gc_load_ptr(former, fields), storage):
+                py_sys_modules_owner_drop(slots, _MI_AUX)
+                store_ptr(aux, 0, py_dict_new())
+                if ptr_is_null(load_ptr(aux, 0)) or py_dict_update_object(load_ptr(aux, 0), storage) != 0:
+                    return -1
+                pcc_gc_store_ptr(load_ptr(temp, 0), ptr_add(load_ptr(temp, 0), PYINSTANCEOBJECT_FIELDS_OFFSET),
+                                 load_ptr(aux, 0))
+        py_sys_modules_owner_drop(slots, _MI_TEMP)
+        py_sys_modules_owner_drop(slots, _MI_AUX)
+    py_dict_clear(storage)
+    if py_err_occurred():
+        return -1
+    return 0
 
 
 def _publish_compiled_module_parent(name, module) -> int:
@@ -483,19 +562,83 @@ def _create_module_object(storage, name, slots) -> int:
     return 0
 
 
-@c_abi_export("py_main_module_publish")
-def py_main_module_publish(storage) -> int:
-    """Make the running program's module ``sys.modules["__main__"]``. Its
-    namespace has the name ``storage``. 0, or -1 with an exception."""
+def _publish_main_module(storage, name) -> int:
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
-    if _create_module_object(storage, cstr("__main__"), slots) == 0:
-        py_sys_modules_publish(cstr("__main__"), load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
+    if _create_module_object(storage, name, slots) == 0:
+        py_sys_modules_publish(name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
     py_sys_modules_owner_finish(slots)
     if py_err_occurred():
         return -1
     return 0
+
+
+@c_abi_export("py_main_module_publish")
+def py_main_module_publish(storage) -> int:
+    """Make the running program's module ``sys.modules["__main__"]``. Its
+    namespace has the name ``storage``. 0, or -1 with an exception."""
+    return _publish_main_module(storage, cstr("__main__"))
+
+
+@c_abi_export("py_main_module_register")
+def py_main_module_register(storage, file, code) -> None:
+    """Keep the function with the code of the program's module, which
+    ``main`` runs unless ``runpy.run_path`` has run it."""
+    global_store_ptr("pcc_main_module_storage", storage)
+    global_store_ptr("pcc_main_module_file", file)
+    global_store_ptr("pcc_main_module_code", code)
+    global_store_ptr("pcc_main_module_name", cstr("__main__"))
+
+
+@c_abi_export("py_main_module_start")
+def py_main_module_start() -> int:
+    """Run the program's module. 0, or -1 with an exception."""
+    code = global_load_ptr("pcc_main_module_code")
+    if ptr_is_null(code):
+        return 0
+    global_store_ptr("pcc_main_module_code", null())
+    if _publish_main_module(global_load_ptr("pcc_main_module_storage"), global_load_ptr("pcc_main_module_name")) != 0:
+        return -1
+    call_void_ptr0(code)
+    if py_err_occurred():
+        return -1
+    return 0
+
+
+@c_abi_export("py_main_module_name")
+def py_main_module_name():
+    """NEW str: the ``__name__`` that the program's module runs with."""
+    name = global_load_ptr("pcc_main_module_name")
+    return py_str_new(name, strlen(name))
+
+
+@c_abi_export("py_main_module_file")
+def py_main_module_file():
+    """NEW str: the program's source file while its module has not run, or
+    None."""
+    if ptr_is_null(global_load_ptr("pcc_main_module_code")):
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    file = global_load_ptr("pcc_main_module_file")
+    return py_str_new(file, strlen(file))
+
+
+@c_abi_export("py_main_module_run")
+def py_main_module_run(name):
+    """Run the program's module under the name ``name``, a str. A NEW
+    reference to its namespace, or NULL with an exception."""
+    text = _duplicate_cstr(py_str_utf8(name))
+    if ptr_is_null(text):
+        _raise_no_memory()
+        return null()
+    global_store_ptr("pcc_main_module_name", text)  # as long as the program
+    if py_main_module_start() != 0:
+        return null()
+    namespace = py_module_attrs_dict(global_load_ptr("pcc_main_module_storage"), 1)
+    py_incref(namespace)
+    return namespace
 
 
 @c_abi_export("py_main_module")
@@ -507,80 +650,14 @@ def py_main_module():
     return module
 
 
-def _create_compiled_module_node(name, slots):
-    if _create_module_object(name, name, slots) != 0:
-        return null()
-    node = malloc(32)
-    if ptr_is_null(node):
-        return null()
-    name_copy = _duplicate_cstr(name)
-    if ptr_is_null(name_copy):
-        free(node)
-        return null()
-    store_ptr(node, 0, name_copy)
-    store_ptr(node, 8, null())
-    mutex = global_load_ptr("pcc_compiled_import_mutex")
-    pcc_mutex_lock(mutex)
-    index = global_load_ptr("pcc_compiled_modules_index")
-    if ptr_is_null(index):
-        index = calloc(512, 8)
-        if ptr_is_null(index):
-            pcc_mutex_unlock(mutex)
-            free(name_copy)
-            free(node)
-            return null()
-        global_store_ptr("pcc_compiled_modules_index", index)
-    store_ptr(node, 16, global_load_ptr("pcc_compiled_modules"))
-    global_store_ptr("pcc_compiled_modules", node)
-    bucket_slot = ptr_add(index, _cstr_hash_bucket(name_copy) * 8)
-    store_ptr(node, 24, load_ptr(bucket_slot, 0))
-    store_ptr(bucket_slot, 0, node)
-    pcc_mutex_unlock(mutex)
+def _create_compiled_module(name, slots) -> int:
+    """Put a NEW module over the globals of ``name`` into the creator slot and
+    into sys.modules. 0, or -1 with an exception."""
+    if _create_module_object(name, name, slots) != 0 or _remember_module(name, slots) != 0:
+        return -1
     if py_sys_modules_publish(name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) != 0:
-        _discard_module_node(name, node)
-        return null()
-    return node
-
-
-def _failed_imports():
-    """The namespace that maps each module whose initializer failed to the
-    exception. No module has this name."""
-    return cstr("<failed imports>")
-
-
-def _keep_import_failure(name, slots) -> None:
-    """Remember the pending exception of module ``name``, which stays
-    pending."""
-    error = ptr_add(slots, _MI_ERROR * C_POINTER_SIZE)
-    py_tls_exc_swap_slot(error)
-    py_module_attr_store(_failed_imports(), name, load_ptr(error, 0))
-    if py_err_occurred() != 0:
-        # Without memory for it a later import reports the other error.
-        py_clear_exception()
-    py_tls_exc_swap_slot(error)
-    py_sys_modules_owner_drop(slots, _MI_ERROR)
-
-
-def _raise_already_run(name, state: int, slots) -> None:
-    """Import again a module that sys.modules no longer has, whose
-    initializer ran. CPython runs its code again; here the globals exist once,
-    so that a failed initializer (state -1) can only fail as it did, without
-    the traceback and context of the first time."""
-    if state < 0:
-        error = ptr_add(slots, _MI_ERROR * C_POINTER_SIZE)
-        store_ptr(error, 0, py_module_attr_get(_failed_imports(), name))
-        if not ptr_is_null(load_ptr(error, 0)):
-            none = global_load_ptr("py_None")
-            py_obj_setattr(load_ptr(error, 0), cstr("__traceback__"), none)
-            py_obj_setattr(load_ptr(error, 0), cstr("__context__"), none)
-            if py_err_occurred() == 0:
-                py_raise(load_ptr(error, 0))
-        py_sys_modules_owner_drop(slots, _MI_ERROR)
-        if py_err_occurred() != 0:
-            return
-    py_raise_owned(py_exc_new(7, cstr(
-        "compiled module reinitialization requires per-instance globals after sys.modules deletion"
-    )))
+        return -1
+    return 0
 
 
 def _compiled_module_import_into(name, slots) -> None:
@@ -594,11 +671,8 @@ def _compiled_module_import_into(name, slots) -> None:
     # successful empty modules merely because an attribute table can be made.
     if not _compiled_module_has_init(name):
         return
-    init_node = _lookup_init_node(name)
-    if load_i32(init_node, 16) != 0:
-        _raise_already_run(name, load_i32(init_node, 16), slots)
-        return
-    if load_i32(init_node, _INIT_COMPONENT) == 0 and py_compiled_module_ensure_parent_packages(name) != 0:
+    node = _lookup_init_node(name)
+    if load_i32(node, _INIT_COMPONENT) == 0 and py_compiled_module_ensure_parent_packages(name) != 0:
         return
 
     # A package initializer can import this child itself. Reuse that exact
@@ -607,18 +681,17 @@ def _compiled_module_import_into(name, slots) -> None:
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(name))
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
-    # Parent initialization can import and then delete this child. Recheck
-    # the execution owner after that callback before creating any new object.
-    init_node = _lookup_init_node(name)
-    if load_i32(init_node, 16) != 0:
-        _raise_already_run(name, load_i32(init_node, 16), slots)
+    # The code runs again for a module that sys.modules no longer has, and for
+    # one whose code raised, as in CPython.
+    again: int = 0
+    if load_i32(node, 16) != 0:
+        again = _AGAIN_FRESH
+        if _leave_globals(name, slots) != 0:
+            return
+    if _create_compiled_module(name, slots) != 0:
         return
-    node = _create_compiled_module_node(name, slots)
-    if ptr_is_null(node):
-        return
-    if _run_compiled_module_init(name) != 0:
-        _keep_import_failure(name, slots)
-        _discard_module_node(name, node)
+    if _run_compiled_module_init(node, again) != 0:
+        py_sys_modules_rollback(name)
         return
     # Completion consumes its own reference. This frame keeps the creator
     # root until live-entry publication and every callback have completed.
@@ -626,18 +699,40 @@ def _compiled_module_import_into(name, slots) -> None:
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_finish_import(name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)))
 
 
-@c_abi_export("py_compiled_module_import_by_name")
-def py_compiled_module_import_by_name(name):
+def _linked_module_node(name):
+    """The initializer node of ``name``, or NULL."""
+    node = _lookup_init_node(name)
+    if ptr_is_null(node) and _cstr_equal(name, cstr("abc")):
+        # The runtime's own module; only Python import statements name it
+        # ahead of time.
+        if py_compiled_module_register_init(name, global_addr("py_abc_module_init")) == 0:
+            node = _lookup_init_node(name)
+    return node
+
+
+def _reopen_import(node) -> None:
+    """Let one import at a time run the code of a finished module again."""
+    mutex = global_load_ptr("pcc_compiled_import_mutex")
+    pcc_mutex_lock(mutex)
+    atomic_store_i64(node, _INIT_COMPLETE, 0, "release")
+    pcc_mutex_unlock(mutex)
+
+
+@c_abi_export("py_linked_module_import")
+def py_linked_module_import(name):
+    """NEW module object of the module ``name`` of this program, which the
+    first import runs. NULL without an exception when it has no such module.
+    The runtime's own imports use it: no finder sees them."""
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
     if not ptr_is_null(name) and load_i8(name, 0) != 0:
-        node = _lookup_init_node(name)
-        if ptr_is_null(node) and _cstr_equal(name, cstr("abc")):
-            # The runtime's own module; only Python import statements name it
-            # ahead of time.
-            if py_compiled_module_register_init(name, global_addr("py_abc_module_init")) == 0:
-                node = _lookup_init_node(name)
+        node = _linked_module_node(name)
+        if not ptr_is_null(node) and atomic_load_i64(node, _INIT_COMPLETE, "acquire") != 0:
+            store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(name))
+            if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
+                return py_sys_modules_owner_finish(slots)
+            _reopen_import(node)
         claim: int = _claim_import(node)
         if claim < 0:
             py_raise_owned(py_exc_new(7, cstr("compiled module import lock failed")))
@@ -649,6 +744,259 @@ def py_compiled_module_import_by_name(name):
             _compiled_module_import_into(name, slots)
             if claim == 1:
                 _finish_import_claim(node)
+    return py_sys_modules_owner_finish(slots)
+
+
+# --- the import system, when the program has one -------------------------------
+#
+# A program that uses importlib links CPython's import system (_imp.py), which
+# starts with the first import of _imp. From then on an import of a module that
+# sys.modules does not have asks its finders.
+
+def _import_system():
+    """The namespace that keeps the import system's function. No module has
+    this name."""
+    return cstr("<import system>")
+
+
+@c_abi_export("py_import_system_start")
+def py_import_system_start(find_and_load) -> int:
+    """Give later imports to ``find_and_load(name)``. 0, or -1."""
+    if py_module_attr_store(_import_system(), cstr("find_and_load"), find_and_load) != 0:
+        return -1
+    if py_err_occurred() != 0:
+        return -1
+    atomic_store_i64(global_addr("pcc_import_system_started"), 0, 1, "release")
+    return 0
+
+
+@c_abi_export("py_import_system_started")
+def py_import_system_started() -> int:
+    return atomic_load_i64(global_addr("pcc_import_system_started"), 0, "acquire")
+
+
+def _is_initializing(module, slots) -> bool:
+    """Whether importlib is still running the module, in this thread or in
+    another: its spec says so."""
+    aux = ptr_add(slots, _MI_AUX * C_POINTER_SIZE)
+    temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
+    running: int = 0
+    store_ptr(aux, 0, py_obj_getattr_maybe(module, cstr("__spec__")))
+    if not ptr_is_null(load_ptr(aux, 0)) and not ptr_eq(load_ptr(aux, 0), global_load_ptr("py_None")):
+        store_ptr(temp, 0, py_obj_getattr_maybe(load_ptr(aux, 0), cstr("_initializing")))
+        if not ptr_is_null(load_ptr(temp, 0)):
+            running = py_obj_truthy(load_ptr(temp, 0))
+            py_sys_modules_owner_drop(slots, _MI_TEMP)
+    py_sys_modules_owner_drop(slots, _MI_AUX)
+    py_clear_exception()
+    return running > 0
+
+
+def _is_support_module(name) -> bool:
+    """Whether the module is part of how pcc compiles a language feature (its
+    name starts with ``_pcc_``). CPython has no such import for a finder to see."""
+    if ptr_is_null(name):
+        return False
+    return strncmp(name, cstr("_pcc_"), 5) == 0
+
+
+@c_abi_export("py_compiled_module_import_by_name")
+def py_compiled_module_import_by_name(name):
+    """What the statement ``import name`` gives: NEW, or NULL, without an
+    exception when nothing finds the module."""
+    if _is_support_module(name):
+        return py_linked_module_import(name)
+    if py_import_system_started() == 0:
+        if _compiled_module_has_init(name):
+            node = _lookup_init_node(name)
+            if load_i32(node, _INIT_COMPONENT) == 0 and atomic_load_i64(node, _INIT_COMPLETE, "acquire") == 0:
+                # A parent, as importlib, may start the import system, which
+                # then imports the module.
+                if py_compiled_module_ensure_parent_packages(name) != 0:
+                    return null()
+    if py_import_system_started() == 0:
+        module = py_linked_module_import(name)
+        if (not ptr_is_null(module) or py_err_occurred() != 0 or ptr_is_null(name)
+                or load_i8(name, 0) == 0 or py_linked_module_state(cstr("_imp")) == 0):
+            return module
+        # A finder may have the module: this program has them.
+        module = py_linked_module_import(cstr("_imp"))
+        if ptr_is_null(module):
+            return module
+        py_decref(module)
+        if py_import_system_started() == 0:
+            return null()
+    node = _lookup_init_node(name)
+    if (not ptr_is_null(node) and atomic_load_i64(node, _INIT_COMPLETE, "acquire") == 0
+            and load_i64(node, _INIT_OWNER) != 0):
+        # An import from before the import system started still runs.
+        return py_linked_module_import(name)
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    output = ptr_add(slots, _MI_OUTPUT * C_POINTER_SIZE)
+    store_ptr(output, 0, py_sys_modules_import_cached(name))
+    if py_err_occurred() == 0 and (ptr_is_null(load_ptr(output, 0)) or _is_initializing(load_ptr(output, 0), slots)):
+        py_sys_modules_owner_drop(slots, _MI_OUTPUT)
+        store_ptr(slots, _MI_AUX * C_POINTER_SIZE, py_str_new(name, strlen(name)))
+        store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_module_attr_get(_import_system(), cstr("find_and_load")))
+        store_ptr(slots, _MI_TEMP * C_POINTER_SIZE, py_tuple_new(1))
+        if (not ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE))
+                and not ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
+                and not ptr_is_null(load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))):
+            py_tuple_set_item(load_ptr(slots, _MI_TEMP * C_POINTER_SIZE), 0, load_ptr(slots, _MI_AUX * C_POINTER_SIZE))
+            store_ptr(output, 0, py_obj_call(
+                load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), load_ptr(slots, _MI_TEMP * C_POINTER_SIZE), null()))
+    return py_sys_modules_owner_finish(slots)
+
+
+@c_abi_export("py_linked_module_state")
+def py_linked_module_state(name) -> int:
+    """Whether the program has the module ``name``: 0 when not, 1 before its
+    code ran, 2 after."""
+    node = _linked_module_node(name)
+    if ptr_is_null(node):
+        return 0
+    if load_i32(node, 16) == 0:
+        return 1
+    return 2
+
+
+@c_abi_export("py_linked_module_names")
+def py_linked_module_names():
+    """NEW list with the names of the program's modules."""
+    names = py_list_new(0)
+    node = global_load_ptr("pcc_compiled_module_inits")
+    while not ptr_is_null(names) and not ptr_is_null(node):
+        name = py_str_new(load_ptr(node, 0), strlen(load_ptr(node, 0)))
+        if ptr_is_null(name):
+            py_decref(names)
+            return null()
+        py_list_append(names, name)
+        py_decref(name)
+        node = load_ptr(node, 24)
+    return names
+
+
+@c_abi_export("py_import_attributes_missing")
+def py_import_attributes_missing(name) -> int:
+    """A module has no attribute ``name``. 1 when the import system, which
+    had not started, now gave the modules theirs; 0 otherwise, or with an
+    exception."""
+    if strcmp(name, cstr("__spec__")) != 0 and strcmp(name, cstr("__loader__")) != 0:
+        return 0
+    if py_linked_module_state(cstr("_imp")) != 1:
+        return 0
+    module = py_linked_module_import(cstr("_imp"))
+    if ptr_is_null(module):
+        return 0
+    py_decref(module)
+    return 1
+
+
+@c_abi_export("py_module_import_attribute")
+def py_module_import_attribute(module_name, name):
+    """The global ``name`` of a module, ``__spec__`` or ``__loader__``: NEW."""
+    value = py_module_attr_get(module_name, name)
+    if ptr_is_null(value) and py_err_occurred() == 0 and py_import_attributes_missing(name) != 0:
+        value = py_module_attr_get(module_name, name)
+    if ptr_is_null(value) and py_err_occurred() == 0:
+        parts = stack_alloc(3 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("name '"))
+        store_ptr(parts, C_POINTER_SIZE, name)
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' is not defined"))
+        message = _joined_text(parts, 3)
+        py_raise_owned(py_exc_new(10, message))  # PY_EXC_NAMEERROR
+        free(message)
+    return value
+
+
+@c_abi_export("py_linked_module_exec")
+def py_linked_module_exec(name, module, reload: int) -> int:
+    """Run the code of the linked module ``name`` with the dictionary of
+    ``module`` for its globals: 0, or -1 with an exception. Without ``reload``
+    nothing runs for a module object that has the globals of a first run."""
+    node = _linked_module_node(name)
+    if ptr_is_null(node):
+        py_raise_module_not_found(name, null())
+        return -1
+    if py_isinstance(module, pcc_runtime_module_class()) == 0:
+        py_raise_owned(py_exc_new(3, cstr("a linked module's code needs a module object")))
+        return -1
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    creator = ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE)
+    py_incref(module)
+    store_ptr(creator, 0, module)
+    status: int = 0
+    again: int = 0
+    storage = py_module_attrs_dict(name, 1)
+    fields = pcc_gc_load_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET))
+    if ptr_eq(fields, storage):
+        if load_i32(node, 16) != 0:
+            again = _AGAIN_RELOAD
+            if reload == 0:
+                status = 1
+    else:
+        if load_i32(node, 16) != 0:
+            again = _AGAIN_FRESH
+        status = _leave_globals(name, slots)
+        if status == 0:
+            status = _take_globals(name, slots)
+    if status == 0:
+        status = _run_compiled_module_init(node, again)
+    if status == 0:
+        atomic_store_i64(node, _INIT_COMPLETE, 1, "release")
+    py_sys_modules_owner_finish(slots)
+    if status > 0:
+        return 0
+    return status
+
+
+def _take_globals(name, slots) -> int:
+    """Give the module object in the creator slot the globals of ``name``,
+    with what its own dictionary has. 0, or -1 with an exception."""
+    creator = ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE)
+    temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
+    storage = py_module_attrs_dict(name, 1)
+    own = pcc_gc_load_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET))
+    if not ptr_is_null(own):
+        py_incref(own)
+        store_ptr(temp, 0, own)
+        if py_dict_update_object(storage, load_ptr(temp, 0)) != 0:
+            return -1
+    pcc_gc_store_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET), storage)
+    py_sys_modules_owner_drop(slots, _MI_TEMP)
+    return _remember_module(name, slots)
+
+
+@c_abi_export("py_linked_module_new")
+def py_linked_module_new(name):
+    """A NEW module object that has the globals of the linked module ``name``
+    before its code runs. None when another object has them."""
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    node = _linked_module_node(name)
+    free_globals: int = 0
+    if not ptr_is_null(node) and load_i32(node, 16) == 0:
+        aux = ptr_add(slots, _MI_AUX * C_POINTER_SIZE)
+        temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
+        store_ptr(aux, 0, py_module_attr_get(_linked_modules(), name))
+        if not ptr_is_null(load_ptr(aux, 0)):
+            store_ptr(temp, 0, py_weakref_call(load_ptr(aux, 0)))
+        if ptr_is_null(load_ptr(temp, 0)) or ptr_eq(load_ptr(temp, 0), global_load_ptr("py_None")):
+            free_globals = 1
+        py_sys_modules_owner_drop(slots, _MI_AUX)
+        py_sys_modules_owner_drop(slots, _MI_TEMP)
+    output = ptr_add(slots, _MI_OUTPUT * C_POINTER_SIZE)
+    if free_globals != 0:
+        if _create_module_object(name, name, slots) == 0 and _remember_module(name, slots) == 0:
+            store_ptr(output, 0, pcc_gc_take_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE)))
+    elif py_err_occurred() == 0:
+        store_ptr(output, 0, global_load_ptr("py_None"))
+        py_incref(load_ptr(output, 0))
     return py_sys_modules_owner_finish(slots)
 
 

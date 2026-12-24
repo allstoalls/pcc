@@ -13,6 +13,7 @@ from pcc.proof.memory import At, Field
 from pcc.proof.prelude import Cons, Nil
 from pcc.proof.session import CheckError, Session
 from tests.proof.support import confirm_natively
+from tests.proof.test_described_fixed_slots import mutate_source_function
 
 PROOF = Path(extract.__file__).parent
 
@@ -22,7 +23,7 @@ def test_repeated_extraction_is_current():
 
 
 @pytest.mark.parametrize("old,new", [
-    ("total: i64 = fixed_refs + element_refs * repeats",
+    ("total: i64 = fixed_refs + element_refs * load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)",
      "total: i64 = fixed_refs + element_refs"),
     ("element: i64 = remaining // element_refs", "element: i64 = remaining % element_refs"),
     ("ref: i64 = remaining % element_refs", "ref: i64 = remaining // element_refs"),
@@ -42,11 +43,14 @@ def test_repeated_extraction_is_current():
 def test_repeated_extractor_rejects_unreviewed_source(tmp_path, old, new):
     text = extract.SOURCE.read_text()
     assert old in text
-    # For expressions shared with slot_offset, mutate the actual visitor
-    # occurrence, rather than only its independently checked helper.
-    left, right = text.rsplit(old, 1)
+    validator_fragments = (
+        "elif repeat_count > (_MAX_I64 - prefix) // stride:",
+        "element_refs > stride // 8", "previous = -8", "offset > stride - 8",
+        "if offset < 0 or offset > stride - 8",
+    )
+    function = "pcc_gc_described_extent" if old in validator_fragments else "pcc_gc_described_visit_slots_slice"
     mutant = tmp_path / extract.SOURCE.name
-    mutant.write_text(left + new + right)
+    mutant.write_text(mutate_source_function(text, function, old, new))
     with pytest.raises(ValueError, match="unsupported described-layout source"):
         extract.translate_repeated(mutant)
 

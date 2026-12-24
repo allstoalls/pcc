@@ -33,13 +33,27 @@ class NumericMemory:
         self.false = {'tag': self.abi['PY_TYPE_BOOL'], 'size': 16}
         self.pending = None
         self.reads = []
+        self.bigint_views = []
+        # Model only the raw stack bytes borrowed by the real bigint view,
+        # retaining distinct operand addresses and rejecting unset reads.
+        int_ops = ast.parse((RUNTIME / 'py_int_ops.py').read_text())
+        scratch_sizes = {
+            node.targets[0].id: ast.literal_eval(node.value)
+            for node in int_ops.body if isinstance(node, ast.Assign)
+            and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in ('_VIEW_BYTES', '_VIEW_PAIR_BYTES')
+        }
+        assert scratch_sizes == {
+            '_VIEW_BYTES': self.abi['PYINTOBJECT_DIGITS_OFFSET'] + 8,
+            '_VIEW_PAIR_BYTES': 2 * (self.abi['PYINTOBJECT_DIGITS_OFFSET'] + 8),
+        }
         self.environment = dict(self.abi,
             ptr_is_null=lambda value: int(value is None),
             is_tagged_int=lambda value: int(type(value) is int),
             untag_int=lambda value: value,
             load_i32=self.load_i32,
             load_f64=lambda value, offset: value['number'],
-            py_bigint_to_double=lambda value: float(value['number']),
+            py_bigint_to_double=self.bigint_to_double,
             ptr_eq=lambda left, right: int(left is right),
             global_load_ptr=lambda name: {'py_True': self.true, 'py_False': self.false}[name],
             py_float_from_f64=lambda number: number,
@@ -53,10 +67,14 @@ class NumericMemory:
             py_complex_new=lambda real, imag: complex(real, imag),
             _float_new=lambda value: value,
             pow_c=pow,
-            py_bigint_from_any=self.integer,
-            py_bigint_pow=pow,
+            stack_alloc=self.stack_alloc,
+            ptr_add=self.ptr_add,
+            store_i32=self.store_scratch_i32,
+            py_bigint_pow=lambda left, right: self.bigint_operation(pow, left, right),
+            py_bigint_true_divide=lambda left, right: self.bigint_operation(
+                lambda a, b: a / b, left, right),
             _wrap_bigint=lambda value: value,
-            free=lambda value: None,
+            **scratch_sizes,
             # py_int_pow hands a negative exponent to the real float_pow port;
             # only its overflow and complex-result branches stay stubbed.
             py_err_occurred=lambda: int(self.pending is not None),
@@ -67,13 +85,57 @@ class NumericMemory:
         functions(RUNTIME / 'py_obj_stubs.py', {
             'py_float_to_f64', '_complex_real_part', '_complex_imag_part',
             'py_float_add', 'py_float_sub', 'py_float_mul', 'py_complex_add',
+            '_float_result',
             'py_float_pow', '_f64_is_nan', '_f64_is_inf', '_f64_abs', '_f64_integer_kind',
         }, self.environment)
         functions(RUNTIME / 'py_obj_ops_dispatch.py', {'_type_of', 'py_obj_truediv'}, self.environment)
         functions(RUNTIME / 'py_int_ops.py', {
             '_int_to_double', '_int_shift_sign', 'py_int_truediv', 'py_int_pow',
-            '_exact_int', '_exact_pair', '_zero_division',
+            '_exact_int', '_exact_pair', '_zero_division', '_exact_double',
+            'py_int_ratio',
         }, self.environment)
+        functions(RUNTIME / 'py_int_core.py', {
+            'py_bigint_view', '_bigint_write_i64', '_store_u32',
+        }, self.environment)
+
+    def stack_alloc(self, size):
+        assert size == self.environment['_VIEW_PAIR_BYTES']
+        return ({}, 0)
+
+    def ptr_add(self, pointer, offset):
+        assert pointer[1] == 0 and offset == self.environment['_VIEW_BYTES']
+        return (pointer[0], offset)
+
+    def store_scratch_i32(self, pointer, offset, value):
+        assert isinstance(pointer, tuple), 'raw scratch write into a managed operand'
+        assert self.abi['PYINTOBJECT_SIGN_OFFSET'] <= offset
+        assert offset + 4 <= self.environment['_VIEW_BYTES'] and offset % 4 == 0
+        assert -(1 << 31) <= value < (1 << 31)
+        pointer[0][pointer[1] + offset] = value
+
+    def bigint_operation(self, operation, left, right):
+        # Kernels are the oracle boundary. Decode the actual bytes written by
+        # py_bigint_view instead of replacing its bool handling with a mock.
+        assert left[0] is right[0] and left[1] == 0
+        assert right[1] == self.environment['_VIEW_BYTES']
+        def decode(pointer):
+            cells, base = pointer
+            sign = cells[base + self.abi['PYINTOBJECT_SIGN_OFFSET']]
+            count = cells[base + self.abi['PYINTOBJECT_NDIGITS_OFFSET']]
+            assert sign in (-1, 0, 1) and 0 <= count <= 2
+            assert (sign == 0) == (count == 0)
+            digits = self.abi['PYINTOBJECT_DIGITS_OFFSET']
+            return sign * sum((cells[base + digits + 4 * i] & 0xFFFFFFFF) << (32 * i)
+                              for i in range(count))
+        a, b = decode(left), decode(right)
+        self.bigint_views.append((a, b))
+        return operation(a, b)
+
+    def bigint_to_double(self, value):
+        try:
+            return float(value['number'])
+        except OverflowError:
+            return float('-inf') if value['number'] < 0 else float('inf')
 
     def integer(self, value):
         if value is self.true:
@@ -170,3 +232,29 @@ def test_integer_power_bool_inputs_never_use_bigint_payload(base, exponent, expe
     left = (memory.true if base else memory.false) if isinstance(base, bool) else base
     right = (memory.true if exponent else memory.false) if isinstance(exponent, bool) else exponent
     assert memory.environment['py_int_pow'](left, right) == expected
+    assert memory.pending is None
+    assert memory.bigint_views == ([] if exponent < 0 else [(int(base), int(exponent))])
+
+
+@pytest.mark.parametrize('numerator', (True, False))
+@pytest.mark.parametrize('denominator', (2**53, 2**53 + 1, -(2**53 + 1)))
+def test_integer_division_bool_uses_exact_ratio_when_double_rounds(numerator, denominator):
+    memory = NumericMemory()
+    singleton = memory.true if numerator else memory.false
+    assert memory.environment['py_int_truediv'](singleton, denominator) == numerator / denominator
+    assert memory.pending is None
+    assert memory.bigint_views == [(int(numerator), denominator)]
+
+
+@pytest.mark.parametrize('helper', ('py_float_add', 'py_float_sub', 'py_float_mul'))
+def test_float_result_propagates_overflow_instead_of_boxing_infinity(helper):
+    memory = NumericMemory()
+    huge = {'tag': memory.abi['PY_TYPE_INT'], 'size': 280, 'number': 1 << 2000}
+    # The ordinary operation uses the real float-conversion and result helper.
+    # A bigint conversion overflow leaves its error pending, unlike ordinary
+    # arithmetic on an already-infinite float.
+    assert memory.environment[helper](huge, memory.true) is None
+    assert memory.pending == (15, 'int too large to convert to float')
+    memory.pending = None
+    assert memory.environment[helper](memory.float(float('inf')), memory.true) == float('inf')
+    assert memory.pending is None

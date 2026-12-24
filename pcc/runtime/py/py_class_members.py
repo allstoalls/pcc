@@ -188,6 +188,8 @@ py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 py_obj_assign_subscript = extern("py_obj_assign_subscript", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delete_subscript = extern("py_obj_delete_subscript", (c_ptr, c_ptr), c_int64)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_obj_identity_hash = extern("py_obj_identity_hash", (c_ptr,), c_int64)
 py_obj_getattr_default = extern("py_obj_getattr_default", (c_ptr, c_ptr), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
@@ -198,7 +200,7 @@ pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 pcc_class_abort_definition_slots = extern("pcc_class_abort_definition_slots", (c_ptr,), c_void)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
@@ -1378,7 +1380,14 @@ def _object_hash_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     _object_call_args(args, slots)
     result = null()
     if _object_call_check(slots, cstr("__hash__"), 0, 0) == 0:
-        result = py_int_from_i64(py_obj_identity_hash(load_ptr(slots, 0)))
+        receiver = load_ptr(slots, 0)
+        tag: int = _member_tag(receiver)
+        # None, slices and the method types have their own tp_hash, and no
+        # namespace of their own to keep it.
+        if tag == PY_TYPE_NONE or tag == PY_TYPE_FUNC or py_obj_is_slice(receiver) != 0:
+            result = py_int_from_i64(py_obj_hash(receiver))
+        else:
+            result = py_int_from_i64(py_obj_identity_hash(receiver))
     _object_call_release(slots)
     return result
 
@@ -1595,7 +1604,7 @@ def _reduction_call(name, slots, count: int) -> c_ptr:
     """NEW result of ``name`` in the _pcc_reduce module with the first
     ``count`` objects of ``slots``. NULL without an exception when the program
     does not hold the module."""
-    module = py_compiled_module_import_by_name(cstr("_pcc_reduce"))
+    module = py_linked_module_import(cstr("_pcc_reduce"))
     if ptr_is_null(module) != 0:
         return null()
     function = py_obj_getattr(module, name)

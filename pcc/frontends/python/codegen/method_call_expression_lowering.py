@@ -1074,8 +1074,9 @@ class MethodCallExpressionLoweringMixin:
             )
         return True
 
-    def _maybe_emit_checked_method_call(self, expr: Call, owner, allow_direct=True):
-        """Call a method whose receiver class is a hint, not a proof.
+    def _maybe_emit_checked_method_call(self, expr: Call, owner, allow_direct=True, open_class=False):
+        """Call a method whose receiver class is a hint, not a proof, or an
+        ``open_class`` that a class made at run time can derive from.
 
         Compare the live method with the hinted class's published native
         entry. A match calls that body directly. Any other receiver (an
@@ -1092,7 +1093,7 @@ class MethodCallExpressionLoweringMixin:
         operands = expr.args + tuple(value for _, value in expr.kwargs)
         kind = owner.method_kinds.get(attr.name, "instance")
         if (fn is None or fd is None or owner.valueclass
-                or self._receiver_class_is_proven(attr.obj)
+                or not open_class and self._receiver_class_is_proven(attr.obj)
                 or self._resumable_may_park_method(owner, attr.name)
                 or self._expr_looks_cpython(attr.obj)
                 or self._expr_returns_unsafe_raw_pointer(attr.obj)
@@ -1488,6 +1489,13 @@ class MethodCallExpressionLoweringMixin:
             if scaffold_value is not None:
                 return scaffold_value
 
+        # Before the class of the compiled provider: its methods wrap the
+        # runtime's calls, which find an instance of a subclass themselves
+        # and which can park a virtual thread here.
+        native_threading_method = self._maybe_emit_threading_instance_method(expr)
+        if native_threading_method is not None:
+            return native_threading_method
+
         # Decide from signature/receiver metadata before loading a receiver
         # or evaluating any call operand. Descriptor binding remains a runtime
         # getattr of the original receiver, so static/class/unbound methods
@@ -1516,7 +1524,7 @@ class MethodCallExpressionLoweringMixin:
                 attribute_hook = class_object is None and (
                     self._resolve_method_mro(receiver_class, "__getattribute__") is not None
                     or (receiver_info is not None
-                        and self.class_lowering.method_overridden_by_subclass(
+                        and self.class_lowering.method_overridden_in_program(
                             receiver_info, "__getattribute__"
                         ))
                 )
@@ -1570,14 +1578,15 @@ class MethodCallExpressionLoweringMixin:
                         )
                 # A class hint is not a proof about the live receiver.
                 overridden = receiver_info is not None and (
-                    self.class_lowering.method_overridden_by_subclass(receiver_info, attr.name))
+                    self.class_lowering.method_overridden_in_program(receiver_info, attr.name))
                 if (class_object is None and receiver_info is not None
                         and not (isinstance(attr.obj, Name)
                                  and self._name_holds_class_object(attr.obj.ident))
                         and (not overridden or binding_owner.owning_module
                              and binding_owner.owning_module != self.ast_module.name)):
                     checked = self._maybe_emit_checked_method_call(
-                        expr, binding_owner, allow_direct=not overridden)
+                        expr, binding_owner, allow_direct=not overridden,
+                        open_class=self.class_lowering.class_open_at_run_time(receiver_info))
                     if checked is not None:
                         return checked
                 if self._ordinary_call_needs_runtime_binding(
@@ -1687,9 +1696,6 @@ class MethodCallExpressionLoweringMixin:
             # Keep the receiver owned through close and publish its actual
             # return value before checking errors or retiring that owner.
             return self._emit_owned_unary_runtime_call(expr, "py_coroutine_close")
-        native_threading_method = self._maybe_emit_threading_instance_method(expr)
-        if native_threading_method is not None:
-            return native_threading_method
         builtin_type_call = self._maybe_emit_builtin_type_method(expr)
         if builtin_type_call is not None:
             return builtin_type_call

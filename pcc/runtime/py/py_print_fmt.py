@@ -11,15 +11,11 @@ from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PY_TYPE_CONTINUATION, PY_TYPE_VIRTUAL_THREAD, PY_TYPE_VTHREAD_CHANNEL
 from pcc.runtime.py.py_abi_constants import (
-    PY_FLAG_EXC_UNICODE_PAYLOAD,
-    PY_FLAG_EXC_OS_PAYLOAD,
-    PY_FLAG_EXC_ARGS_TUPLE,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_COROUTINE,
     PY_TYPE_DICT,
-    PY_TYPE_EXC,
     PY_TYPE_FLOAT,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -60,12 +56,9 @@ py_float_format_fixed = extern("py_float_format_fixed", (c_ptr, c_int64), c_ptr)
 py_float_repr_shortest = extern("py_float_repr_shortest", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
-py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
-py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
-py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 fflush = extern("fflush", (c_ptr,), c_int32)
 py_os_raise_errno = extern("py_os_raise_errno", (c_int64,), c_void)
 py_write_failure_errno = extern("py_write_failure_errno", (c_int64,), c_int64)
@@ -406,33 +399,10 @@ def _format(o) -> None:
         _write_lit(cstr("<virtual thread object>"), 23)
     elif tag == PY_TYPE_VTHREAD_CHANNEL:
         _write_lit(cstr("<vthread channel object>"), 24)
-    elif tag == PY_TYPE_EXC:
-        if (load_i32(o, 12) & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD
-                               | PY_FLAG_EXC_ARGS_TUPLE)) != 0:
-            held = _print_buffer_release()
-            rendered = py_obj_str(o)
-            _print_buffer_reacquire(held)
-            if ptr_is_null(rendered) == 0:
-                _format_str(rendered)
-                py_decref(rendered)
-        else:
-            # Preserve ordinary exception printing's existing single-message
-            # path; explicitly marked private payloads need shared rendering.
-            msg = py_exc_get_message(o)
-            if ptr_is_null(msg) == 0:
-                if py_exc_matches(o, py_exc_builtin_class(4)) != 0:
-                    held = _print_buffer_release()
-                    r = py_obj_repr(msg)
-                    _print_buffer_reacquire(held)
-                    if ptr_is_null(r) == 0:
-                        _format_str(r)
-                        py_decref(r)
-                else:
-                    _format(msg)
     else:
-        # User-class instances and other objects: str(x) routes through
-        # py_obj_str, which dispatches __str__ (then __repr__). This is what
-        # print() uses in CPython; without it print(<instance>) rendered the
+        # Exceptions, user-class instances and other objects: str(x) routes
+        # through py_obj_str, which dispatches __str__ (then __repr__). This is
+        # what print() uses in CPython; without it print(<instance>) rendered the
         # opaque "<object tag=N>" even when the class defines __str__. A NULL
         # result (no __str__/__repr__) falls back to the libpython hook then
         # "<object tag=N>".

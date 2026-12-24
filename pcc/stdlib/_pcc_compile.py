@@ -21,10 +21,43 @@ from _pcc_symbols import (
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
     "expression", "statement", "with_statement", "pattern", "target", "remove", "jump_if", "generate",
-    "check_subscript", "_number", "_constant_key",
+    "check_subscript", "_number", "_constant_key", "_folded", "_count_items",
 )
 
 UNBOUND = object()
+
+
+class _Nowhere:
+    lineno = -1
+
+
+class _Spot:
+    """A place that no node has."""
+
+    def __init__(self, line, last, column, end):
+        self.lineno = line
+        self.end_lineno = last
+        self.col_offset = column
+        self.end_col_offset = end
+
+
+def _name_place(node, attribute):
+    """The place of ``node``, an attribute or a call of it: if they are on
+    several lines, it begins with the name of the attribute."""
+    line = attribute.end_lineno
+    if node.lineno == line:
+        return node
+    end = attribute.end_col_offset
+    size = len(attribute.attr)
+    if size > end:
+        return _Spot(line, max(line, node.end_lineno), -1, -1)
+    return _Spot(line, max(line, node.end_lineno), end - size, end)
+
+
+# The place of an instruction that belongs to no line, such as the jump back
+# at the end of a loop: that of the instruction before, if there is only one.
+NOWHERE = _Nowhere()
+_NO_PLACE = (-1, -1, -1, -1)
 
 # The operations. The machine has these numbers in its text. It tests the
 # first ones in this order, so the frequent ones come first.
@@ -72,6 +105,7 @@ CALL_FRAME = 41
 JUMP_IF_NONE = 42
 END_ASYNC_FOR = 43
 SETUP_WITH = 44
+NOP = 45                # stands for a statement that does nothing
 # The rest is done by another function.
 MATCH_ERROR = 50
 BUILD_DICT = 51
@@ -133,6 +167,9 @@ GENERIC_BASE = 106
 FAKE_GLOBALS = 107
 BIND_READER = 108
 LAZY_IMPORT = 109
+CONVERT = 110
+
+_LEAVE = (JUMP, RETURN, RAISE, RERAISE)
 
 _BINARY = {
     ast.Add: 0, ast.Sub: 1, ast.Mult: 2, ast.Div: 3, ast.FloorDiv: 4, ast.Mod: 5, ast.Pow: 6,
@@ -171,6 +208,7 @@ _ASYNC_WITH = 8
 _VALUE = 9          # the value of a return is on the stack
 _GROUP = 10
 _MOST_BLOCKS = 21
+_MOST_ITEMS = 30    # of a list, set or dictionary that is made at once
 
 
 # A program's code objects are instances of types.CodeType, those here too.
@@ -204,12 +242,19 @@ class code(_CodeType):
         self._ops = []
         self._args = []             # numbers, for some operations a place in:
         self._data = []
-        self._places = []           # (line, last line, column, last column)
+        self._places = []           # (line, last line, column, last column), -1 if in no line
         self._size = 0              # the number of slots
         self._cells = ()            # the slots of the block's own cells
         self._shown = ()            # (name, slot, is a cell) of locals()
         self._slot_names = []
         self._guarded = False       # whether it has handlers
+        # (first instruction, end, (name, slot, is a cell)...) of those inside
+        self._comprehensions = ()
+        self._loops = ()            # calls of a builtin function with a generator expression
+        self._repeats = ()          # the jumps back of comprehensions
+        self._version = 0           # -1 if _pcc_watch marks some of _ops
+        self._watch = None
+        self._definition = 0        # for _pcc_frames.described
 
     @property
     def co_name(self):
@@ -268,20 +313,59 @@ class code(_CodeType):
         return self._freevars
 
     def co_positions(self):
-        """The place in the source of each instruction."""
+        """The place in the source of each instruction, after that of the
+        start of the block."""
         shift = self._shift
+        line = 0 if self._qualname == "<module>" else self._first + shift
+        yield line, line + (not line), 0, 0
         for line, last, column, end in self._places:
-            yield line + shift, last + shift, column, end
+            yield (None, None, None, None) if line < 0 else (line + shift, last + shift, column, end)
 
     def co_lines(self):
         """(start, end, line) of the instructions, two units each as f_lasti
-        counts them."""
-        places = self._places
+        counts them: the first two are the start of the block."""
+        lines = self._lines()
+        current = 0 if self._qualname == "<module>" else self._first
         first = 0
-        for index in range(1, len(places) + 1):
-            if index == len(places) or places[index][0] != places[first][0]:
-                yield 2 * first, 2 * index, places[first][0] + self._shift
-                first = index
+        for index in range(len(lines) + 1):
+            if index == len(lines) or lines[index] != current:
+                yield first, 2 * index + 2, None if current < 0 else current + (self._shift if current else 0)
+                first = 2 * index + 2
+                current = lines[index] if index < len(lines) else -1
+
+    def _lines(self):
+        """The line of each instruction. The jump at the condition of a
+        comprehension is in the line of the jump back, as CPython joins them."""
+        lines = [place[0] for place in self._places]
+        if self._repeats:
+            for pc in range(len(lines)):
+                op = abs(self._ops[pc])
+                if (op == JUMP_IF_FALSE or op == JUMP_IF_TRUE) and self._args[pc] in self._repeats:
+                    lines[pc] = lines[self._args[pc]]
+        return lines
+
+    def _landing(self, pc):
+        """Where a jump to ``pc`` leads in CPython, which has no instruction
+        for the end of a try statement's body or a statement that does nothing."""
+        ops = self._ops
+        while (abs(ops[pc]) == POP_BLOCK and abs(ops[pc - 2]) != GET_ANEXT) or abs(ops[pc]) == NOP:
+            pc += 1
+        return pc
+
+    def co_branches(self):
+        """(instruction, the next one, the one it may lead to) of the branches."""
+        for pc in range(len(self._ops)):
+            op = abs(self._ops[pc])
+            if op == JUMP_IF_FALSE or op == JUMP_IF_TRUE or op == FALSE_OR_POP or op == TRUE_OR_POP or (
+                    op == JUMP_IF_NONE or op == FOR_ITER):
+                next = 2 * self._landing(pc + 1) + 2
+                target = 2 * self._landing(self._args[pc]) + 2
+                if self._args[pc] in self._repeats:
+                    yield 2 * pc + 2, target, next
+                else:
+                    yield 2 * pc + 2, next, target
+            elif op == POP_BLOCK and pc > 1 and abs(self._ops[pc - 2]) == GET_ANEXT:
+                yield 2 * pc + 2, 2 * pc + 4, 2 * self._args[pc - 3] + 4
 
     def __repr__(self):
         return ("<code object " + self._name + " at " + hex(id(self)) + ', file "'
@@ -295,7 +379,7 @@ class code(_CodeType):
             self._name == other._name and self._first == other._first
             and self._flags == other._flags and self._argcount == other._argcount
             and self._posonly == other._posonly and self._kwonly == other._kwonly
-            and self._ops == other._ops and self._args == other._args
+            and _unmarked(self) == _unmarked(other) and self._args == other._args
             and self._names == other._names and self._slot_names == other._slot_names
             and self._shown == other._shown and self._data == other._data
             and self._places == other._places and _same_constants(self._consts, other._consts))
@@ -340,7 +424,7 @@ class code(_CodeType):
         code._varnames = self._varnames
         code._cellvars = self._cellvars
         code._freevars = self._freevars
-        code._ops = self._ops
+        code._ops = _unmarked(self)
         code._args = self._args
         code._data = self._data
         code._places = self._places
@@ -349,10 +433,18 @@ class code(_CodeType):
         code._shown = self._shown
         code._slot_names = self._slot_names
         code._guarded = self._guarded
+        code._comprehensions = self._comprehensions
+        code._loops = self._loops
+        code._repeats = self._repeats
         return code
 
     def __replace__(self, /, **changes):
         return self.replace(**changes)
+
+
+def _unmarked(code):
+    """The operations; those at which an event is wanted are negative."""
+    return code._ops if code._watch is None else [abs(op) for op in code._ops]
 
 
 def _replaced(name, expected, value):
@@ -421,6 +513,8 @@ class _Unit:
         self.ops = []
         self.args = []
         self.nodes = []
+        self.pending = None         # a statement without an instruction yet
+        self.targets = {}           # position -> the instructions that go there
         self.consts = []
         self.const_places = {}
         self.names = []
@@ -434,6 +528,9 @@ class _Unit:
         self.guarded = False
         self.left = []              # blocks that a return leaves
         self.inlined = []           # comprehensions whose code goes in here
+        self.comprehensions = []    # the instructions of each
+        self.loops = []             # see _loops
+        self.repeats = []           # see _repeats
         self.annotations = []       # (statement, number or -1)
         self.numbered = 0
         self.conditions = 0
@@ -452,6 +549,7 @@ class _Compiler:
         self.quiet = 0
         self.interactive = False
         self.unit = None
+        self.module = None          # its block
 
     def warn(self, text, node):
         if not self.quiet:
@@ -503,8 +601,12 @@ class _Compiler:
         size = len(unit.slot_names)
         data = []
         places = []
+        if unit.pending is not None:
+            self.settle(None)
+        targets = unit.targets
         last = None
         place = (unit.first, unit.first, 0, 0)
+        start = (0, 1, 0, 0) if block.kind == "module" else place
         for index in range(len(ops)):
             op = ops[index]
             if type(args[index]) is not int:
@@ -515,7 +617,13 @@ class _Compiler:
                 # A free variable, see cell_slot.
                 args[index] = size - 1 - args[index]
             node = nodes[index]
-            if node is not last and node is not None:
+            if node is NOWHERE:
+                last = node
+                if index in targets:
+                    place = _source_place(ops, places, targets[index], index)
+                elif not index:
+                    place = start
+            elif node is not last and node is not None:
                 last = node
                 place = (node.lineno, node.end_lineno, node.col_offset, node.end_col_offset)
             places.append(place)
@@ -534,7 +642,8 @@ class _Compiler:
         code._filename = self.filename
         code._first = unit.first
         code._argcount, code._posonly, code._kwonly = unit.argument_counts
-        code._parameters = len(block.parameters)
+        # A function of type parameters has names for defaults it may not get.
+        code._parameters = unit.argument_counts[0] if block.kind == "parameters" else len(block.parameters)
         code._consts = unit.consts
         code._names = unit.names
         code._varnames = tuple(unit.varnames)
@@ -549,6 +658,9 @@ class _Compiler:
         code._shown = tuple(shown)
         code._slot_names = unit.slot_names
         code._guarded = unit.guarded
+        code._comprehensions = tuple(unit.comprehensions)
+        code._loops = tuple(unit.loops)
+        code._repeats = tuple(unit.repeats)
         flags = self.flags & _COMPILER_FLAGS
         if block.is_function():
             flags |= _OPTIMIZED | _NEW_LOCALS
@@ -582,9 +694,34 @@ class _Compiler:
 
     def emit(self, op, arg, node):
         unit = self.unit
+        if unit.pending is not None:
+            node = self.settle(node)
         unit.ops.append(op)
         unit.args.append(arg)
         unit.nodes.append(node)
+
+    def nothing(self, node):
+        """A statement that needs no instruction, but has a line to show."""
+        unit = self.unit
+        if unit.pending is not None:
+            self.settle(node)
+        nodes = unit.nodes
+        if not nodes or len(nodes) in unit.targets or nodes[-1] is None or nodes[-1].lineno != node.lineno:
+            unit.pending = node
+
+    def settle(self, node):
+        """Give the place of the pending statement to the next instruction, or
+        an instruction to the statement if that has another line."""
+        unit = self.unit
+        pending = unit.pending
+        unit.pending = None
+        if node is NOWHERE:
+            return pending
+        if node is None or node.lineno != pending.lineno:
+            unit.ops.append(NOP)
+            unit.args.append(0)
+            unit.nodes.append(pending)
+        return node
 
     def constant(self, value, node):
         self.emit(LOAD_CONST, self.constant_place(value), node)
@@ -613,15 +750,26 @@ class _Compiler:
 
     def jump(self, op, label, node):
         unit = self.unit
+        if unit.pending is not None:
+            node = self.settle(node)
         if label.position < 0:
             label.uses.append(len(unit.ops))
+        else:
+            unit.targets[label.position].append(len(unit.ops))
         self.emit(op, label.position, node)
 
     def mark(self, label):
         unit = self.unit
+        if unit.pending is not None:
+            self.settle(None)
         label.position = len(unit.ops)
         for index in label.uses:
             unit.args[index] = label.position
+        known = unit.targets.get(label.position)
+        if known is None:
+            unit.targets[label.position] = label.uses
+        else:
+            known.extend(label.uses)
 
     def setup(self, label, node, op=SETUP):
         self.unit.guarded = True
@@ -722,8 +870,7 @@ class _Compiler:
     def defaults(self, arguments, node):
         flags = 0
         if arguments.defaults:
-            self.expressions(arguments.defaults)
-            self.emit(BUILD_TUPLE, len(arguments.defaults), node)
+            self.tuple(arguments.defaults, node)
             flags = 1
         count = 0
         for index in range(len(arguments.kwonlyargs)):
@@ -765,8 +912,8 @@ class _Compiler:
             self.constant_place(clean_docstring(docstring(body)))
             body = body[1:]
         self.statements(body)
-        self.constant(None, node)
-        self.emit(RETURN, 0, node)
+        self.constant(None, NOWHERE)
+        self.emit(RETURN, 0, NOWHERE)
         self.function(self.leave(), node, flags)
         if node.type_params:
             self.emit(SET_TYPE_PARAMETERS, 0, node)
@@ -842,7 +989,7 @@ class _Compiler:
         """Make the function of the annotations of a module or class."""
         unit = self.unit
         is_class = unit.block.kind == "class"
-        inner = self.enter(("annotations", id(unit.block)), "__annotate__", node.lineno if is_class else 1)
+        inner = self.enter(("annotations", id(unit.block)), "__annotate__", node.lineno)
         if is_class and unit.numbered and "__conditional_annotations__" not in inner.freevars:
             inner.freevars.append("__conditional_annotations__")
             inner.freevars.sort()
@@ -860,7 +1007,7 @@ class _Compiler:
                 self.jump(JUMP_IF_FALSE, skip, statement)
             self.constant(unit.block.mangle(statement.target.id), statement)
             self.expression(statement.annotation)
-            self.emit(MAP_ADD, 0, statement)
+            self.emit(MAP_ADD, 0, node)
             self.mark(skip)
         self.end_annotations(node, 0)
 
@@ -878,7 +1025,6 @@ class _Compiler:
         self.end_annotations(node, 1)
 
     def type_parameters(self, nodes):
-        unsupported("type parameters")
         seen_default = False
         for node in nodes:
             kind = type(node)
@@ -901,7 +1047,6 @@ class _Compiler:
         self.emit(BUILD_TUPLE, len(nodes), nodes[0])
 
     def type_alias(self, node):
-        unsupported("type statements")
         name = node.name.id
         if node.type_params:
             self.enter(("parameters", id(node)), "<generic parameters of " + name + ">", node.lineno)
@@ -945,16 +1090,17 @@ class _Compiler:
             self.emit(CALL, 0, node)
         self.decorate(node)
 
-    def class_body(self, node, first):
-        unit = self.enter(id(node), node.name, first)
+    def class_body(self, definition, first):
+        unit = self.enter(id(definition), definition.name, first)
         block = unit.block
+        node = _Spot(first, first, 0, 0)
         self.load("__name__", node)
         self.store("__module__", node)
         self.constant(unit.qualname, node)
         self.store("__qualname__", node)
         self.constant(first, node)
         self.store("__firstlineno__", node)
-        if node.type_params:
+        if definition.type_params:
             self.load(".type_params", node)
             self.store("__type_params__", node)
         if block.needs_class_dict:
@@ -963,17 +1109,17 @@ class _Compiler:
         if block.conditional_annotations:
             self.emit(BUILD_SET, 0, node)
             self.emit(STORE_DEREF, unit.slots["__conditional_annotations__"], node)
-        self.body(node.body, node)
-        self.constant(tuple(sorted(unit.static)), node)
-        self.store("__static_attributes__", node)
+        self.body(definition.body, node)
+        self.constant(tuple(sorted(unit.static)), NOWHERE)
+        self.store("__static_attributes__", NOWHERE)
         # The result is the cells that the new class fills.
         for name in ("__class__", "__classdict__"):
             if name in unit.cellvars:
-                self.emit(LOAD_CELL, unit.slots[name], node)
+                self.emit(LOAD_CELL, unit.slots[name], NOWHERE)
             else:
-                self.constant(None, node)
-        self.emit(BUILD_TUPLE, 2, node)
-        self.emit(RETURN, 0, node)
+                self.constant(None, NOWHERE)
+        self.emit(BUILD_TUPLE, 2, NOWHERE)
+        self.emit(RETURN, 1, NOWHERE)
         return self.leave()
 
     # -- statements --------------------------------------------------------------
@@ -993,7 +1139,7 @@ class _Compiler:
             self.named(STORE_NAME, "__annotate__", node)
         if unit.block.has_docstring:
             self.constant(clean_docstring(body[0].value.value), body[0].value)
-            self.store("__doc__", body[0].value)
+            self.store("__doc__", NOWHERE)
             body = body[1:]
         self.statements(body)
         if unit.annotations:
@@ -1023,10 +1169,14 @@ class _Compiler:
                 self.emit(PRINT, 0, node)
             elif type(value) is not ast.Constant:
                 self.expression(value)
-                self.emit(POP, 0, node)
+                self.emit(POP, 0, NOWHERE)
+            else:
+                self.nothing(node)
         elif kind is ast.Assign:
-            self.expression(node.value)
             last = len(node.targets) - 1
+            if not last and self.exchange(node.value, node.targets[0]):
+                return
+            self.expression(node.value)
             for index in range(last + 1):
                 if index < last:
                     self.emit(DUP, 0, node)
@@ -1045,7 +1195,9 @@ class _Compiler:
             self.definition(node)
         elif kind is ast.ClassDef:
             self.class_definition(node)
-        elif kind is ast.Pass or kind is ast.Global or kind is ast.Nonlocal:
+        elif kind is ast.Pass:
+            self.nothing(node)
+        elif kind is ast.Global or kind is ast.Nonlocal:
             pass
         elif kind is ast.Try or kind is ast.TryStar:
             self.unit.conditions += 1
@@ -1100,7 +1252,7 @@ class _Compiler:
             self.jump_if(node.test, orelse, False)
             self.conditional(node.body)
             if node.orelse:
-                self.jump(JUMP, end, node)
+                self.jump(JUMP, end, NOWHERE)
             self.mark(orelse)
             if len(node.orelse) != 1 or type(node.orelse[0]) is not ast.If:
                 break
@@ -1115,13 +1267,13 @@ class _Compiler:
         done = _Label()
         end = _Label()
         self.push(_LOOP, start, end, node)
-        self.expression(node.iter)
+        self.unchanged(node.iter)
         self.emit(GET_ITER, 0, node.iter)
         self.mark(start)
         self.jump(FOR_ITER, done, node.iter)
         self.target(node.target)
         self.conditional(node.body)
-        self.jump(JUMP, start, node)
+        self.jump(JUMP, start, NOWHERE)
         self.unit.left.pop()
         self.mark(done)
         self.conditional(node.orelse)
@@ -1135,13 +1287,13 @@ class _Compiler:
         self.expression(node.iter)
         self.emit(GET_AITER, 0, node.iter)
         self.mark(start)
-        self.setup(failed, node.iter)
-        self.emit(GET_ANEXT, 0, node.iter)
-        self.emit(AWAIT, 0, node.iter)
-        self.emit(POP_BLOCK, 0, node.iter)
+        self.setup(failed, node)
+        self.emit(GET_ANEXT, 0, node)
+        self.emit(AWAIT, 0, node)
+        self.emit(POP_BLOCK, 0, node)
         self.target(node.target)
         self.conditional(node.body)
-        self.jump(JUMP, start, node)
+        self.jump(JUMP, start, NOWHERE)
         self.unit.left.pop()
         self.mark(failed)
         self.emit(END_ASYNC_FOR, 0, node.iter)
@@ -1156,14 +1308,15 @@ class _Compiler:
         self.push(_WHILE, start, end, node)
         self.jump_if(node.test, done, False)
         self.conditional(node.body)
-        self.jump(JUMP, start, node)
+        self.jump(JUMP, start, NOWHERE)
         self.unit.left.pop()
         self.mark(done)
         self.conditional(node.orelse)
         self.mark(end)
 
     def unwind(self, node, has_value, to_loop):
-        """Leave the blocks around a statement, up to a loop that is returned."""
+        """Leave the blocks around a statement, up to a loop that is returned
+        with the place of what follows."""
         left = self.unit.left
         saved = []
         found = None
@@ -1187,6 +1340,7 @@ class _Compiler:
                 self.statements(block[1])
                 if has_value:
                     left.pop()
+                node = NOWHERE
             elif kind == _HANDLER:
                 self.drop_below(has_value, node)
                 self.emit(END_HANDLER, 0, node)
@@ -1201,8 +1355,9 @@ class _Compiler:
                 if has_value:
                     self.emit(SWAP, 0, context)
                 self.exit_context(context, kind == _ASYNC_WITH)
+                node = NOWHERE
         left.extend(reversed(saved))
-        return found
+        return found, node
 
     def drop_below(self, has_value, node):
         if has_value:
@@ -1225,22 +1380,32 @@ class _Compiler:
             self.fail("'return' with value in async generator", node)
         if value is not None and type(value) is not ast.Constant:
             self.expression(value)
-            self.unwind(node, True, False)
+            if value.lineno != node.lineno:
+                self.nothing(node)
+            _, place = self.unwind(node, True, False)
         else:
-            self.unwind(node, False, False)
-            self.constant(None if value is None else value.value, node)
-        self.emit(RETURN, 0, node)
+            place = node
+            if value is not None:
+                self.nothing(value)
+                if value.lineno == node.lineno:
+                    place = value
+            if place is node:
+                self.nothing(node)
+            _, place = self.unwind(place, False, False)
+            self.constant(None if value is None else value.value, place)
+        self.emit(RETURN, 0, place)
 
     def leave_loop(self, node, is_break):
-        loop = self.unwind(node, False, True)
+        self.nothing(node)
+        loop, place = self.unwind(node, False, True)
         if loop is None:
             self.fail("'break' outside loop" if is_break else "'continue' not properly in loop", node)
         if not is_break:
-            self.jump(JUMP, loop[1], node)
+            self.jump(JUMP, loop[1], place)
             return
         if loop[0] == _LOOP:
-            self.emit(POP, 0, node)
-        self.jump(JUMP, loop[2], node)
+            self.emit(POP, 0, place)
+        self.jump(JUMP, loop[2], place)
 
     def try_statement(self, node):
         failed = _Label()
@@ -1249,9 +1414,9 @@ class _Compiler:
         self.push(_TRY, None, None, node)
         self.statements(node.body)
         self.unit.left.pop()
-        self.emit(POP_BLOCK, 0, node)
+        self.emit(POP_BLOCK, 0, NOWHERE)
         self.statements(node.orelse)
-        self.jump(JUMP, end, node)
+        self.jump(JUMP, end, NOWHERE)
         self.mark(failed)
         if type(node) is ast.TryStar:
             self.group_handlers(node)
@@ -1276,7 +1441,8 @@ class _Compiler:
                 self.push(_CLEANUP, None, None, handler)
                 self.statements(handler.body)
                 self.unit.left.pop()
-                self.emit(END_HANDLER, 0, handler)
+                self.emit(END_HANDLER, 0, NOWHERE)
+                self.jump(JUMP, end, NOWHERE)
             else:
                 cleanup = _Label()
                 self.store(name, handler)
@@ -1284,16 +1450,15 @@ class _Compiler:
                 self.push(_CLEANUP, name, None, handler)
                 self.statements(handler.body)
                 self.unit.left.pop()
-                self.emit(POP_BLOCK, 0, handler)
-                self.emit(END_HANDLER, 0, handler)
-                self.forget(name, handler)
-                self.jump(JUMP, end, handler)
+                self.emit(POP_BLOCK, 0, NOWHERE)
+                self.emit(END_HANDLER, 0, NOWHERE)
+                self.forget(name, NOWHERE)
+                self.jump(JUMP, end, NOWHERE)
                 self.mark(cleanup)
-                self.forget(name, handler)
-                self.emit(RERAISE, 0, handler)
-            self.jump(JUMP, end, handler)
+                self.forget(name, NOWHERE)
+                self.emit(RERAISE, 1, NOWHERE)
             self.mark(following)
-        self.emit(RERAISE, 0, node)
+        self.emit(RERAISE, 0, NOWHERE)
 
     def finally_statement(self, node):
         failed = _Label()
@@ -1305,16 +1470,16 @@ class _Compiler:
         else:
             self.statements(node.body)
         self.unit.left.pop()
-        self.emit(POP_BLOCK, 0, node)
+        self.emit(POP_BLOCK, 0, NOWHERE)
         self.statements(node.finalbody)
-        self.jump(JUMP, end, node)
+        self.jump(JUMP, end, NOWHERE)
         self.mark(failed)
         self.push(_HANDLER, None, None, node)
         self.quiet += 1
         self.statements(node.finalbody)
         self.quiet -= 1
         self.unit.left.pop()
-        self.emit(RERAISE, 0, node)
+        self.emit(RERAISE, 0, NOWHERE)
         self.mark(end)
 
     def group_handlers(self, node):
@@ -1322,11 +1487,12 @@ class _Compiler:
         original = self.slot()
         raised = self.slot()            # the list of what the clauses raise
         rest = self.slot()              # what is not handled yet
-        self.emit(DUP, 0, node)
-        self.emit(STORE_FAST, original, node)
-        self.emit(STORE_FAST, rest, node)
-        self.emit(BUILD_LIST, 0, node)
-        self.emit(STORE_FAST, raised, node)
+        first = node.handlers[0]
+        self.emit(DUP, 0, first)
+        self.emit(STORE_FAST, original, first)
+        self.emit(STORE_FAST, rest, first)
+        self.emit(BUILD_LIST, 0, first)
+        self.emit(STORE_FAST, raised, first)
         self.push(_GROUP, None, None, node)
         for handler in node.handlers:
             following = _Label()
@@ -1347,33 +1513,33 @@ class _Compiler:
             self.push(_CLEANUP, handler.name, None, handler)
             self.statements(handler.body)
             self.unit.left.pop()
-            self.emit(POP_BLOCK, 0, handler)
-            self.forget(handler.name, handler)
-            self.jump(JUMP, following, handler)
+            self.emit(POP_BLOCK, 0, NOWHERE)
+            self.forget(handler.name, NOWHERE)
+            self.jump(JUMP, following, NOWHERE)
             self.mark(cleanup)
-            self.forget(handler.name, handler)
-            self.emit(LOAD_FAST, raised, handler)
-            self.emit(SWAP, 0, handler)
-            self.emit(LIST_APPEND, 0, handler)
-            self.emit(POP, 0, handler)
-            self.emit(END_HANDLER, 0, handler)
-            self.jump(JUMP, following, handler)
+            self.forget(handler.name, NOWHERE)
+            self.emit(LOAD_FAST, raised, NOWHERE)
+            self.emit(SWAP, 0, NOWHERE)
+            self.emit(LIST_APPEND, 0, NOWHERE)
+            self.emit(POP, 0, NOWHERE)
+            self.emit(END_HANDLER, 0, NOWHERE)
+            self.jump(JUMP, following, NOWHERE)
             self.mark(unmatched)
             self.emit(POP, 0, handler)
             self.mark(following)
         self.unit.left.pop()
         for slot in (original, raised, rest):
-            self.emit(LOAD_FAST, slot, node)
-        self.emit(COLLECT_GROUP, 0, node)
-        self.emit(CLEAR_FAST, (original, raised, rest), node)
+            self.emit(LOAD_FAST, slot, NOWHERE)
+        self.emit(COLLECT_GROUP, 0, NOWHERE)
+        self.emit(CLEAR_FAST, (original, raised, rest), NOWHERE)
         finished = _Label()
-        self.emit(DUP, 0, node)
-        self.jump(JUMP_IF_NONE, finished, node)
-        self.emit(END_HANDLER, 0, node)
-        self.emit(RAISE, 3, node)
+        self.emit(DUP, 0, NOWHERE)
+        self.jump(JUMP_IF_NONE, finished, NOWHERE)
+        self.emit(END_HANDLER, 0, NOWHERE)
+        self.emit(RAISE, 3, NOWHERE)
         self.mark(finished)
-        self.emit(POP, 0, node)
-        self.emit(END_HANDLER, 0, node)
+        self.emit(POP, 0, NOWHERE)
+        self.emit(END_HANDLER, 0, NOWHERE)
 
     def with_statement(self, node, index, is_async):
         item = node.items[index]
@@ -1397,19 +1563,19 @@ class _Compiler:
         else:
             self.statements(node.body)
         self.unit.left.pop()
-        self.emit(POP_BLOCK, 0, context)
+        self.emit(POP_BLOCK, 0, context if is_async else NOWHERE)
         self.exit_context(context, is_async)
-        self.jump(JUMP, end, node)
+        self.jump(JUMP, end, context)
         self.mark(failed)
         self.emit(EXIT_ASYNC_ERROR if is_async else EXIT_ERROR, 0, context)
         if is_async:
             self.emit(AWAIT, 0, context)
-        self.jump(JUMP_IF_TRUE, suppressed, context)
-        self.emit(RERAISE, 0, context)
+        self.jump(JUMP_IF_TRUE, suppressed, NOWHERE)
+        self.emit(RERAISE, 2, NOWHERE)
         self.mark(suppressed)
-        self.emit(POP, 0, context)
-        self.emit(END_HANDLER, 0, context)
-        self.emit(POP, 0, context)
+        self.emit(POP, 0, NOWHERE)
+        self.emit(END_HANDLER, 0, NOWHERE)
+        self.emit(POP, 0, NOWHERE)
         self.mark(end)
 
     def exit_context(self, context, is_async):
@@ -1427,10 +1593,10 @@ class _Compiler:
             return
         end = _Label()
         self.jump_if(test, end, True)
-        self.emit(ASSERTION_ERROR, 0, test)
+        self.emit(ASSERTION_ERROR, 0, node)
         if node.msg is not None:
             self.expression(node.msg)
-            self.emit(CALL, 1, test)
+            self.emit(CALL, 1, node)
         self.emit(RAISE, 1, test)
         self.mark(end)
 
@@ -1534,11 +1700,12 @@ class _Compiler:
             name = self.unit.block.mangle(target.attr)
             self.expression(target.value)
             self.emit(DUP, 0, target)
-            self.named(LOAD_ATTR, name, target)
+            place = _name_place(target, target)
+            self.named(LOAD_ATTR, name, place)
             self.expression(node.value)
             self.emit(IN_PLACE, op, node)
-            self.emit(SWAP, 0, target)
-            self.named(STORE_ATTR, name, target)
+            self.emit(SWAP, 0, place)
+            self.named(STORE_ATTR, name, place)
         elif kind is ast.Subscript:
             self.expression(target.value)
             self.expression(target.slice)
@@ -1565,7 +1732,7 @@ class _Compiler:
                         break
                     unit = unit.parent
             self.expression(node.value)
-            self.named(STORE_ATTR, self.unit.block.mangle(node.attr), node)
+            self.named(STORE_ATTR, self.unit.block.mangle(node.attr), _name_place(node, node))
         elif kind is ast.Subscript:
             self.expression(node.value)
             self.expression(node.slice)
@@ -1591,13 +1758,33 @@ class _Compiler:
         else:
             raise SystemError("unknown target " + kind.__name__)
 
+    def exchange(self, value, target):
+        """``a, b = b, a`` without a tuple; false if the assignment is not
+        like that."""
+        if type(value) is not ast.Tuple or type(target) is not ast.Tuple and type(target) is not ast.List:
+            return False
+        count = len(value.elts)
+        if count != len(target.elts) or not 0 < count < 4:
+            return False
+        for item in value.elts + target.elts:
+            if type(item) is ast.Starred:
+                return False
+        self.expressions(value.elts)
+        if count == 3:
+            self.emit(ROT_THREE, 0, target)
+        if count > 1:
+            self.emit(SWAP, 0, target)
+        for item in target.elts:
+            self.target(item)
+        return True
+
     def remove(self, node):
         kind = type(node)
         if kind is ast.Name:
             self.delete(node.id, node)
         elif kind is ast.Attribute:
             self.expression(node.value)
-            self.named(DELETE_ATTR, self.unit.block.mangle(node.attr), node)
+            self.named(DELETE_ATTR, self.unit.block.mangle(node.attr), _name_place(node, node))
         elif kind is ast.Subscript:
             self.expression(node.value)
             self.expression(node.slice)
@@ -1620,24 +1807,36 @@ class _Compiler:
             else:
                 self.variable(node.id, node, 0)
                 if node.id in _READERS:
-                    self.emit(BIND_READER, self.shown_names(), node)
+                    self.emit(BIND_READER, 0, node)
         elif kind is ast.Constant:
             self.emit(LOAD_CONST, self.constant_place(node.value), node)
         elif kind is ast.Call:
             self.call(node)
         elif kind is ast.Attribute:
             self.expression(node.value)
-            self.named(LOAD_ATTR, self.unit.block.mangle(node.attr), node)
+            self.named(LOAD_ATTR, self.unit.block.mangle(node.attr), _name_place(node, node))
         elif kind is ast.BinOp:
             nodes = []
             while type(node) is ast.BinOp:
                 nodes.append(node)
                 node = node.left
-            self.expression(node)
+            known = _folded(node)
+            if known is None:
+                self.expression(node)
             while nodes:
+                left = node
                 node = nodes.pop()
+                if known is not None:
+                    value = _combined(type(node.op), known[0], _folded(node.right))
+                    if value is not None:
+                        known = value
+                        continue
+                    self.constant(known[0], left)
+                    known = None
                 self.expression(node.right)
                 self.emit(BINARY, _BINARY[type(node.op)], node)
+            if known is not None:
+                self.constant(known[0], node)
         elif kind is ast.Compare:
             self.comparison(node)
         elif kind is ast.Subscript:
@@ -1650,8 +1849,16 @@ class _Compiler:
             op = FALSE_OR_POP if type(node.op) is ast.And else TRUE_OR_POP
             last = len(node.values) - 1
             for index in range(last):
-                self.expression(node.values[index])
-                self.jump(op, end, node)
+                value = node.values[index]
+                known = _folded(value)
+                if known is None:
+                    self.expression(value)
+                    self.jump(op, end, node)
+                elif (not known[0]) == (op == FALSE_OR_POP):
+                    self.constant(known[0], value)
+                    self.jump(JUMP, end, node)
+                else:
+                    self.nothing(value)
             self.expression(node.values[last])
             self.mark(end)
         elif kind is ast.Tuple or kind is ast.List or kind is ast.Set:
@@ -1661,9 +1868,15 @@ class _Compiler:
             while type(node) is ast.UnaryOp:
                 nodes.append(node)
                 node = node.operand
-            if type(nodes[-1].op) is ast.USub and type(node) is ast.Constant and (
-                    type(node.value) in (int, float, complex)):
-                self.constant(-node.value, nodes.pop())
+            known = _folded(node)
+            while known is not None and nodes:
+                value = _changed(type(nodes[-1].op), known[0])
+                if value is None:
+                    break
+                known = value
+                node = nodes.pop()
+            if known is not None:
+                self.constant(known[0], node)
             else:
                 self.expression(node)
             while nodes:
@@ -1675,7 +1888,7 @@ class _Compiler:
                 orelse = _Label()
                 self.jump_if(node.test, orelse, False)
                 self.expression(node.body)
-                self.jump(JUMP, end, node)
+                self.jump(JUMP, end, NOWHERE)
                 self.mark(orelse)
                 node = node.orelse
             self.expression(node)
@@ -1685,9 +1898,11 @@ class _Compiler:
             self.emit(JOIN, len(node.values), node)
         elif kind is ast.FormattedValue:
             self.expression(node.value)
+            if node.conversion != -1:
+                self.emit(CONVERT, node.conversion, node)
             if node.format_spec is not None:
                 self.expression(node.format_spec)
-            self.emit(FORMAT, (node.conversion, node.format_spec is not None), node)
+            self.emit(FORMAT, 0 if node.format_spec is None else 1, node)
         elif kind is ast.Dict:
             self.dictionary(node)
         elif kind is ast.Lambda:
@@ -1754,21 +1969,31 @@ class _Compiler:
             end = _Label()
             self.jump_if(node.test, orelse, False)
             self.jump_if(node.body, label, wanted)
-            self.jump(JUMP, end, node)
+            self.jump(JUMP, end, NOWHERE)
             self.mark(orelse)
             self.jump_if(node.orelse, label, wanted)
             self.mark(end)
         else:
-            self.expression(node)
-            self.jump(JUMP_IF_TRUE if wanted else JUMP_IF_FALSE, label, node)
+            known = _folded(node)
+            if known is None:
+                self.expression(node)
+                self.jump(JUMP_IF_TRUE if wanted else JUMP_IF_FALSE, label, node)
+            elif (not known[0]) == (not wanted):
+                self.jump(JUMP, label, node)
+            else:
+                self.nothing(node)
 
     def comparison(self, node):
         self.check_comparison(node)
         self.expression(node.left)
         last = len(node.ops) - 1
         if not last:
-            self.expression(node.comparators[0])
-            self.emit(COMPARE, _COMPARE[type(node.ops[0])], node)
+            op = _COMPARE[type(node.ops[0])]
+            if op == 6 or op == 7:
+                self.unchanged(node.comparators[0])
+            else:
+                self.expression(node.comparators[0])
+            self.emit(COMPARE, op, node)
             return
         failed = _Label()
         end = _Label()
@@ -1780,27 +2005,58 @@ class _Compiler:
             self.jump(FALSE_OR_POP, failed, node)
         self.expression(node.comparators[last])
         self.emit(COMPARE, _COMPARE[type(node.ops[last])], node)
-        self.jump(JUMP, end, node)
+        self.jump(JUMP, end, NOWHERE)
         self.mark(failed)
         self.emit(SWAP, 0, node)
         self.emit(POP, 0, node)
         self.mark(end)
 
+    def tuple(self, items, node):
+        values = _constants(items)
+        if values is not None:
+            self.constant(values, node)
+        elif len(items) > _MOST_ITEMS:
+            self.unpacked(items, node)
+            self.emit(BUILD_TUPLE, -1, node)
+        else:
+            self.expressions(items)
+            self.emit(BUILD_TUPLE, len(items), node)
+
+    def unchanged(self, node):
+        """An operand that is only read, so a tuple does for a list."""
+        kind = type(node)
+        if (kind is ast.List or kind is ast.Set) and len(node.elts) <= _MOST_ITEMS:
+            values = _constants(node.elts)
+            if values is not None:
+                self.constant(values if kind is ast.List else frozenset(values), node)
+                return
+            if kind is ast.List and not any([type(item) is ast.Starred for item in node.elts]):
+                self.expressions(node.elts)
+                self.emit(BUILD_TUPLE, len(node.elts), node)
+                return
+        self.expression(node)
+
     def display(self, node, kind):
         items = node.elts
         starred = False
-        constants = kind is ast.Tuple
         for item in items:
             if type(item) is ast.Starred:
                 starred = True
-            if type(item) is not ast.Constant:
-                constants = False
-        if constants:
-            self.constant(tuple([item.value for item in items]), node)
-        elif not starred:
-            self.expressions(items)
-            self.emit(BUILD_TUPLE if kind is ast.Tuple else BUILD_LIST if kind is ast.List else BUILD_SET,
-                      len(items), node)
+        if not starred and kind is ast.Tuple:
+            self.tuple(items, node)
+        elif not starred and len(items) <= _MOST_ITEMS:
+            values = _constants(items) if len(items) > 2 else None
+            if values is None:
+                self.expressions(items)
+                self.emit(BUILD_LIST if kind is ast.List else BUILD_SET, len(items), node)
+            elif kind is ast.List:
+                self.emit(BUILD_LIST, 0, node)
+                self.constant(values, node)
+                self.emit(LIST_EXTEND, 0, node)
+            else:
+                self.emit(BUILD_SET, 0, node)
+                self.constant(frozenset(values), node)
+                self.emit(SET_UPDATE, 0, node)
         elif kind is ast.Set:
             self.emit(BUILD_SET, 0, node)
             for item in items:
@@ -1841,7 +2097,7 @@ class _Compiler:
 
     def dictionary(self, node):
         keys = node.keys
-        unpacks = False
+        unpacks = 2 * len(keys) > _MOST_ITEMS
         for key in keys:
             if key is None:
                 unpacks = True
@@ -1869,14 +2125,6 @@ class _Compiler:
                     self.fail("keyword argument repeated: " + keyword.arg, keyword)
                 seen.add(keyword.arg)
 
-    def shown_names(self):
-        """The variables of comprehensions around, for locals()."""
-        shown = []
-        for _, slots in self.unit.inlined:
-            for name in slots:
-                shown.append((name,) + slots[name])
-        return tuple(shown)
-
     def call(self, node):
         function = node.func
         args = node.args
@@ -1884,8 +2132,8 @@ class _Compiler:
         reads = False
         if type(function) is ast.Name and function.id != "__debug__":
             # Compiled extensions run "getframe()" with sys._getframe by any name.
-            reads = (function.id in _READERS or (function.id == "type" and len(args) > 1)
-                     or (not args and self.unit.block.kind == "module"))
+            reads = (function.id in _READERS or (not args and self.unit.block.kind == "module")
+                     or (function.id == "type" and args and (len(args) > 1 or type(args[0]) is ast.Starred)))
             self.variable(function.id, function, 0)
         else:
             kind = _literal_type(function)
@@ -1901,20 +2149,28 @@ class _Compiler:
             if keyword.arg is None:
                 starred = True
         if reads and (starred or keywords):
-            self.emit(BIND_READER, self.shown_names(), node)
+            self.emit(BIND_READER, 0, node)
         if starred:
             self.unpacked(args, node)
             self.unpacked_keywords(keywords, node)
             self.emit(CALL_UNPACKED, 0, node)
             return
         self.expressions(args)
+        if type(function) is ast.Attribute:
+            if len(args) + len(keywords) + (1 if keywords else 0) < _MOST_ITEMS and (
+                    type(function.value) is not ast.Name
+                    or not self.module.symbols.get(function.value.id, 0) & _pcc_symbols.IMPORT):
+                node = _name_place(node, function)
+        elif len(args) == 1 and not keywords and type(args[0]) is ast.GeneratorExp and (
+                type(function) is ast.Name and function.id in ("all", "any", "tuple", "list", "set")):
+            self.unit.loops.append(len(self.unit.ops))
         if keywords:
             self.check_keywords(keywords)
             for keyword in keywords:
                 self.expression(keyword.value)
             self.emit(CALL_KEYWORDS, (len(args), tuple([keyword.arg for keyword in keywords])), node)
         elif reads or (self.unit.parent is None and len(args) < 2):
-            self.emit(CALL_FRAME, (len(args), self.shown_names()), node)
+            self.emit(CALL_FRAME, len(args), node)
         else:
             self.emit(CALL, len(args), node)
 
@@ -1940,9 +2196,12 @@ class _Compiler:
             unit.inlined.append((block, slots))
             self.begin_comprehension(node)
             self.emit(SWAP, 0, node)
-            self.generate(node, 0, True, 0)
+            first_place = len(unit.ops)
+            self.generate(node, 0, 1, 0)
             unit.inlined.pop()
             if slots:
+                shown = tuple([(name,) + slots[name] for name in slots])
+                unit.comprehensions.append((first_place, len(unit.ops), shown))
                 self.emit(CLEAR_FAST, tuple([slot for slot, _ in slots.values()]), node)
             return
         self.enter(id(node), block.name, node.lineno)
@@ -1950,10 +2209,10 @@ class _Compiler:
         if not is_generator:
             self.begin_comprehension(node)
         self.emit(LOAD_FAST, 0, first.iter)
-        self.generate(node, 0, not is_generator, 0)
+        self.generate(node, 0, 0 if is_generator else 1, 0)
         if is_generator:
-            self.constant(None, node)
-        self.emit(RETURN, 0, node)
+            self.constant(None, NOWHERE)
+        self.emit(RETURN, 0, NOWHERE if is_generator else node)
         self.function(self.leave(), node)
         self.expression(first.iter)
         if is_generator:
@@ -1968,16 +2227,20 @@ class _Compiler:
         self.emit(BUILD_LIST if kind is ast.ListComp else BUILD_SET if kind is ast.SetComp
                   else BUILD_DICT, 0, node)
 
-    def generate(self, node, index, makes_iterator, depth):
+    def generate(self, node, index, given, depth):
         """The loops of a comprehension from ``generators[index]`` on. The
-        iterable is on the stack, and ``depth`` iterators below it."""
+        stack has ``depth`` iterators and above them this one's iterator if
+        ``given`` is 0, its iterable if it is 1."""
         generators = node.generators
         generator = generators[index]
         start = _Label()
         done = _Label()
         skip = _Label()
+        loops = True
         if generator.is_async:
-            if makes_iterator:
+            if given == 2:
+                self.expression(generator.iter)
+            if given:
                 self.emit(GET_AITER, 0, generator.iter)
             self.mark(start)
             self.setup(done, node)
@@ -1985,24 +2248,35 @@ class _Compiler:
             self.emit(AWAIT, 0, node)
             self.emit(POP_BLOCK, 0, node)
         else:
-            if makes_iterator:
-                self.emit(GET_ITER, 0, generator.iter)
-            self.mark(start)
-            self.jump(FOR_ITER, done, generator.iter)
-        depth += 1
+            if given == 2:
+                items = generator.iter.elts if type(generator.iter) in (ast.List, ast.Tuple) else ()
+                loops = len(items) != 1 or type(items[0]) is ast.Starred
+                if loops:
+                    self.unchanged(generator.iter)
+                else:
+                    self.expression(items[0])       # for y in [f(x)]
+            if loops:
+                if given:
+                    self.emit(GET_ITER, 0, generator.iter)
+                self.mark(start)
+                self.jump(FOR_ITER, done, generator.iter)
+        if loops:
+            depth += 1
         self.target(generator.target)
         for condition in generator.ifs:
             self.jump_if(condition, skip, False)
         if index + 1 < len(generators):
-            self.expression(generators[index + 1].iter)
-            self.generate(node, index + 1, True, depth)
+            self.generate(node, index + 1, 2, depth)
         else:
             self.element(node, depth)
         self.mark(skip)
-        self.jump(JUMP, start, node)
+        if not loops:
+            return
+        self.jump(JUMP, start, node.key if type(node) is ast.DictComp else node.elt)
+        self.unit.repeats.append(len(self.unit.ops) - 1)
         self.mark(done)
         if generator.is_async:
-            self.emit(END_ASYNC_FOR, 0, generator.iter)
+            self.emit(END_ASYNC_FOR, 0, node)
 
     def element(self, node, depth):
         kind = type(node)
@@ -2031,7 +2305,7 @@ class _Compiler:
             self.emit(YIELD, 0, element)
             self.emit(POP, 0, element)
             if starred:
-                self.jump(JUMP, start, element)
+                self.jump(JUMP, start, NOWHERE)
                 self.mark(done)
 
     # -- match -------------------------------------------------------------------
@@ -2043,7 +2317,7 @@ class _Compiler:
         names = self.unit.slot_names
         subject = self.slot()
         self.expression(node.subject)
-        self.emit(STORE_FAST, subject, node.subject)
+        self.emit(STORE_FAST, subject, NOWHERE)
         end = _Label()
         last = len(node.cases) - 1
         for index in range(last + 1):
@@ -2051,18 +2325,25 @@ class _Compiler:
             pattern = case.pattern
             following = _Label()
             stores = []
+            self.nothing(pattern)
             self.pattern(pattern, subject, following, stores, case.guard is not None or index == last)
             for name, slot in stores:
                 self.emit(LOAD_FAST, slot, pattern)
                 self.store(name, pattern)
             if case.guard is not None:
                 self.jump_if(case.guard, following, False)
-            self.emit(CLEAR_FAST, tuple(self.hidden(subject, len(names))), pattern)
+            self.emit(CLEAR_FAST, tuple(self.hidden(subject, len(names))), NOWHERE)
             self.statements(case.body)
-            self.jump(JUMP, end, pattern)
+            self.jump(JUMP, end, NOWHERE)
             self.mark(following)
-        self.emit(CLEAR_FAST, tuple(self.hidden(subject, len(names))), node)
-        self.mark(end)
+        hidden = tuple(self.hidden(subject, len(names)))
+        if type(pattern) is ast.MatchValue or type(pattern) is ast.MatchSingleton or type(pattern) is ast.MatchOr:
+            # CPython has nothing to clean up here.
+            self.mark(end)
+            self.emit(CLEAR_FAST, hidden, NOWHERE)
+        else:
+            self.emit(CLEAR_FAST, hidden, pattern)
+            self.mark(end)
 
     def hidden(self, first, end):
         """The slots from ``first`` on that no variable has."""
@@ -2249,8 +2530,9 @@ class _Compiler:
         end = _Label()
         slots = {}
         last = len(node.patterns) - 1
+        is_long = node.lineno != node.end_lineno
         for index in range(last + 1):
-            following = fail if index == last else _Label()
+            following = fail if index == last and not is_long else _Label()
             found = []
             self.pattern(node.patterns[index], subject, following, found, index == last and irrefutable)
             if not index:
@@ -2265,10 +2547,14 @@ class _Compiler:
                     same = False
             if not same:
                 self.fail("alternative patterns bind different names", node)
-            if index < last:
-                self.jump(JUMP, end, node)
+            if index < last or is_long:
+                self.jump(JUMP, end, node.patterns[index])
                 self.mark(following)
+        if is_long:
+            self.jump(JUMP, fail, node)
         self.mark(end)
+        if is_long:
+            self.nothing(node)
         for name in slots:
             self.capture(name, slots[name], stores, node)
 
@@ -2301,6 +2587,20 @@ class _Compiler:
                           + "; perhaps you missed a comma?", value)
 
 
+def _source_place(ops, places, sources, index):
+    """The place of the instruction ``index`` in no line that others jump to:
+    of the only one that leads there, if so."""
+    found = -1
+    if index and ops[index - 1] not in _LEAVE:
+        found = index - 1
+    for source in sources:
+        if ops[source] != SETUP and ops[source] != SETUP_WITH:
+            if found >= 0 or source >= index:
+                return _NO_PLACE
+            found = source
+    return places[found] if found >= 0 else _NO_PLACE
+
+
 def _qualified(parent, block, name):
     """The qualified name of the block ``name`` in the unit ``parent``."""
     outer = ""
@@ -2322,6 +2622,125 @@ def _qualified(parent, block, name):
     if block.where and block.kind == "annotation":
         outer = outer + "." + block.where if outer else block.where
     return outer + "." + name if outer else name
+
+
+def _constants(items):
+    """The values of expressions that are all constant as a tuple, or None."""
+    values = []
+    for item in items:
+        value = _folded(item)
+        if value is None:
+            return None
+        values.append(value[0])
+    return tuple(values)
+
+
+def _folded(node):
+    """The value of a constant expression as the only item of a tuple, or
+    None for any other expression."""
+    kind = type(node)
+    if kind is ast.Constant:
+        return (node.value,)
+    if kind is ast.BinOp:
+        nodes = []
+        while type(node) is ast.BinOp:
+            nodes.append(node)
+            node = node.left
+        found = _folded(node)
+        while nodes and found is not None:
+            node = nodes.pop()
+            found = _combined(type(node.op), found[0], _folded(node.right))
+        return found
+    if kind is ast.UnaryOp:
+        nodes = []
+        while type(node) is ast.UnaryOp:
+            nodes.append(node)
+            node = node.operand
+        found = _folded(node)
+        while nodes and found is not None:
+            found = _changed(type(nodes.pop().op), found[0])
+        return found
+    if kind is ast.Tuple:
+        values = _constants(node.elts)
+        return None if values is None else (values,)
+    if kind is ast.Subscript:
+        found = _folded(node.value)
+        index = None if found is None else _folded(node.slice)
+        if index is not None:
+            try:
+                return (found[0][index[0]],)
+            except Exception:
+                return None
+    return None
+
+
+def _changed(op, value):
+    try:
+        if op is ast.Not:
+            return (not value,)
+        if op is ast.USub:
+            return (-value,)
+        if op is ast.UAdd:
+            return (+value,)
+        return None if type(value) is bool else (~value,)
+    except Exception:
+        return None
+
+
+def _combined(op, left, right):
+    """The folded value of an operation, unless it fails or gets large."""
+    if right is None:
+        return None
+    right = right[0]
+    try:
+        if op is ast.Add:
+            return (left + right,)
+        if op is ast.Sub:
+            return (left - right,)
+        if op is ast.Mult:
+            return (left * right,) if _is_small_product(left, right) else None
+        if op is ast.Div:
+            return (left / right,)
+        if op is ast.FloorDiv:
+            return (left // right,)
+        if op is ast.Mod:
+            return None if isinstance(left, (str, bytes)) else (left % right,)
+        if op is ast.BitAnd:
+            return (left & right,)
+        if op is ast.BitOr:
+            return (left | right,)
+        if op is ast.BitXor:
+            return (left ^ right,)
+        if op is ast.RShift:
+            return (left >> right,)
+        if op is ast.LShift:
+            if left and right and left.bit_length() + right > 128:
+                return None
+            return (left << right,)
+        if op is ast.Pow:
+            if isinstance(left, int) and isinstance(right, int) and left and right > 0 and (
+                    left.bit_length() > 128 // right):
+                return None
+            return (left ** right,)
+    except Exception:
+        pass
+    return None
+
+
+def _is_small_product(left, right):
+    if isinstance(left, int) and isinstance(right, int):
+        return not left or not right or left.bit_length() + right.bit_length() <= 128
+    if isinstance(right, int):
+        left, right = right, left
+    if not isinstance(left, int) or not isinstance(right, (str, bytes, tuple)) or not right:
+        return True
+    if type(right) is not tuple:
+        return 0 <= left <= 4096 // len(right)
+    return 0 <= left <= 256 // len(right) and (not left or _count_items(right) <= 1024 // left)
+
+
+def _count_items(value):
+    return len(value) + sum([_count_items(item) for item in value if type(item) is tuple])
 
 
 def _is_plain(node):
@@ -2390,13 +2809,14 @@ def compile_tree(tree, filename, flags, optimize, warn):
     compiler = _Compiler(blocks, filename, flags, optimize, fail, warn)
     compiler.interactive = type(tree) is ast.Interactive
     unit = compiler.enter(id(tree), "<module>", 1)
+    compiler.module = unit.block
     if type(tree) is ast.Expression:
         compiler.expression(tree.body)
     else:
         if unit.block.conditional_annotations and not flags & FUTURE_ANNOTATIONS:
             compiler.emit(BUILD_SET, 0, None)
             compiler.named(STORE_NAME, "__conditional_annotations__", None)
-        compiler.body(tree.body, None)
-        compiler.constant(None, None)
-    compiler.emit(RETURN, 0, None)
+        compiler.body(tree.body, _Spot(1, 1, 0, 0))
+        compiler.constant(None, NOWHERE)
+    compiler.emit(RETURN, 0, NOWHERE)
     return compiler.leave()

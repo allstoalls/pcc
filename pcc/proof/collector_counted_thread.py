@@ -22,11 +22,11 @@ from dataclasses import dataclass
 from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
 from pcc.proof.collector_counted_memory import Host, swap
 from pcc.proof.collector_counted_source import (
-    pcc_gc_backend0_full_end_concurrent, pcc_gc_backend0_full_end_concurrent_loop1, pcc_gc_backend0_full_set_concurrent,
-    pcc_gc_backend0_full_set_concurrent_loop1, pcc_gc_backend0_full_worker_main, pcc_gc_backend0_full_worker_main_loop1, prepare,
+    pcc_gc_backend0_full_end_concurrent_loop1, pcc_gc_backend0_full_set_concurrent, pcc_gc_backend0_full_set_concurrent_loop1,
+    pcc_gc_backend0_full_worker_main, pcc_gc_backend0_full_worker_main_loop1, prepare,
 )
 from pcc.proof.collector_refinement import and_left_false, branch, look, otherwise, reads_count, step, stores_count
-from pcc.proof.memory import Count, Done, Global, Memory, Null, Out, Ptr, Unfinished, World, bind, load_number, put, store
+from pcc.proof.memory import Count, Done, Global, Memory, Null, Out, Ptr, Unfinished, World, bind, load_number, put
 from pcc.proof.prelude import Cons, Eq, Inl, Inr, List, Nil, Refl, Tt, Unit, cong, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, negsuc, nonneg, suc
 

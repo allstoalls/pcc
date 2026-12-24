@@ -6,9 +6,11 @@ thread that serves the response waits for it. That wait must park the virtual
 thread, so the carrier keeps serving other virtual threads, and the waiting
 code is naturally a generator over the items.
 
-The compiled program runs each case on one carrier beside a ticker that
-sleeps 40 ms per tick. A wait of 300 ms that parks lets the ticker run; a wait
-that holds the carrier sees no tick at all.
+The compiled program runs each case on one carrier beside a ticker.
+For the first three Event cases, a wait of 300 ms that parks lets the
+40 ms ticker run. The imported-name case instead observes scheduler state
+3 with an unset Event before spawning its ticker, which releases the OS
+setter. A pre-set control must not count as a parked wait.
 
 - A local ``threading.Event`` set by an OS thread parks and is woken.
 - An Event read through an attribute (``feed.ready.wait()``), or through
@@ -40,6 +42,7 @@ import pytest
 from tests.python.pcc1_gate import repo_root
 
 PROGRAM = '''\
+import sys
 import threading
 import time
 from threading import Event as Signal
@@ -73,8 +76,14 @@ def set_feed_later(feed: Feed) -> None:
     feed.ready.set()
 
 
-def set_gate_later(gate: Gate) -> None:
-    time.sleep(0.3)
+def set_gate_after_tick(gate: Gate, release, acknowledged) -> None:
+    # A timeout only releases a broken blocking waiter so that the probe can
+    # report failure instead of hanging. It never acknowledges the handoff.
+    deadline = time.monotonic() + 8.0
+    while not release.is_set() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    if release.is_set():
+        acknowledged.set()
     gate.open.set()
 
 
@@ -117,13 +126,46 @@ def method_event():
     return ticks[0] > before
 
 
-def imported_event():
-    gate = Gate()
-    worker = threading.Thread(target=set_gate_later, args=(gate,))
-    worker.start()
-    before = ticks[0]
+def imported_event(gate: Gate):
     gate.wait_open()
-    return ticks[0] > before
+    return True
+
+
+def imported_tick(worker, gate: Gate, release):
+    # Run on the same single carrier, after the driver observed a park.
+    # Merely having a ticker ready before the wait would not prove this.
+    parked = vt.state(worker) == 3 and vt.outcome(worker) == vt.OUTCOME_PENDING
+    if parked and not gate.open.is_set():
+        release.set()
+        return True
+    return False
+
+
+def check_imported_event(preset: bool):
+    gate = Gate()
+    if preset:
+        gate.open.set()
+    release = threading.Event()
+    acknowledged = threading.Event()
+    setter = threading.Thread(target=set_gate_after_tick,
+                              args=(gate, release, acknowledged))
+    setter.start()
+    worker = vt.spawn(imported_event, gate)
+    vt.run(1, 1000000)
+    parked = vt.state(worker) == 3 and vt.outcome(worker) == vt.OUTCOME_PENDING
+    parked = parked and not gate.open.is_set()
+    tick = vt.spawn(imported_tick, worker, gate, release)
+    vt.run(1, 1000000)
+    ticked = vt.outcome(tick) == vt.OUTCOME_RETURNED and vt.result(tick) is True
+    # Clean up even when the park/tick check failed.
+    release.set()
+    setter.join(timeout=10)
+    started = time.time()
+    while vt.outcome(worker) == vt.OUTCOME_PENDING and time.time() - started < 10.0:
+        vt.run(1, 1000000)
+    returned = vt.outcome(worker) == vt.OUTCOME_RETURNED and vt.result(worker) is True
+    return (parked and ticked and acknowledged.is_set() and not setter.is_alive()
+            and gate.open.is_set() and returned)
 
 
 def parking_values():
@@ -152,16 +194,18 @@ def report(name, worker) -> None:
 
 # ``run`` returns when only timers remain, so each case drives it until its
 # worker has an outcome.
-for _name in ("local_event", "attribute_event", "method_event", "imported_event",
-              "parking_generator"):
+PROGRAM += '\npreset_imported = len(sys.argv) > 1 and sys.argv[1] == "--preset-imported-event"\n'
+for _name in ("local_event", "attribute_event", "method_event", "parking_generator"):
     PROGRAM += f'''
-started = time.time()
-worker = vt.spawn({_name})
-vt.spawn(ticker)
-while vt.outcome(worker) == 0 and time.time() - started < 10.0:
-    vt.run(1, 1000000)
-report("{_name}", worker)
+if not preset_imported:
+    started = time.time()
+    worker = vt.spawn({_name})
+    vt.spawn(ticker)
+    while vt.outcome(worker) == 0 and time.time() - started < 10.0:
+        vt.run(1, 1000000)
+    report("{_name}", worker)
 '''
+PROGRAM += '\nprint("imported_event returned", check_imported_event(preset_imported))\n'
 
 
 # The resumable bodies that wait on an Event. Each must call only the parking
@@ -205,6 +249,13 @@ def outcomes(tmp_path_factory) -> dict:
     assert build.returncode == 0, build.stdout[-2000:] + build.stderr[-2000:]
     run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=120)
     assert run.returncode == 0, run.stderr[-2000:]
+    # An event set before the first wait is legal, but cannot certify parking.
+    # Use the same emitted executable to verify the witness rejects that race.
+    preset = subprocess.run([str(binary), "--preset-imported-event"],
+                            text=True, capture_output=True, timeout=120)
+    assert (preset.returncode, preset.stdout, preset.stderr) == (
+        0, "imported_event returned False\n", "",
+    )
     lines = {}
     for line in run.stdout.splitlines():
         name, _, rest = line.partition(" ")

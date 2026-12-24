@@ -1273,7 +1273,7 @@ def py_tuple_iter_new(wrapper):
 #   reversed, list_reverseiterator, dict_reversekeyiterator
 #                the sequence (None once exhausted), the next index, and for
 #                a dict the dict and its size at the start
-#   range_iterator
+#   range_iterator, longrange_iterator
 #                -, the next value, the step, how many are left
 #
 _STATE_SOURCE = 0
@@ -1297,7 +1297,8 @@ _ADAPTER_LIST_REVERSE = 5
 _ADAPTER_DICT_REVERSE = 6
 _ADAPTER_RANGE_ITER = 7
 _RANGE_CLASS = 8
-_ADAPTER_KINDS = 9
+_ADAPTER_LONGRANGE_ITER = 9
+_ADAPTER_KINDS = 10
 
 define_global_null_ptr_array("pcc_iter_adapter_classes", 16)
 
@@ -1319,6 +1320,8 @@ def _adapter_name(kind: int):
         return cstr("dict_reversekeyiterator")
     if kind == _ADAPTER_RANGE_ITER:
         return cstr("range_iterator")
+    if kind == _ADAPTER_LONGRANGE_ITER:
+        return cstr("longrange_iterator")
     return cstr("range")
 
 
@@ -1733,7 +1736,7 @@ def _adapter_next(o, kind: int, quiet: i64):
         return _zip_next(o, quiet)
     if kind == _ADAPTER_ENUMERATE:
         return _enumerate_next(o, quiet)
-    if kind == _ADAPTER_RANGE_ITER:
+    if kind == _ADAPTER_RANGE_ITER or kind == _ADAPTER_LONGRANGE_ITER:
         return _range_next(o, quiet)
     return _reversed_next(o, kind, quiet)
 
@@ -2202,6 +2205,8 @@ def py_iter_adapter_call(kind: int, args, kwargs):
 # any size work; small ints take an i64 fast path.
 # range_iterator is lazy iterator kind _ADAPTER_RANGE_ITER: __pcc_at__ the
 # next value, __pcc_step__ and __pcc_left__ the items still to come.
+# longrange_iterator is the same, for the ranges that CPython counts with
+# Python ints because a C long does not hold them.
 
 
 def _int_add(a, b):
@@ -2477,9 +2482,46 @@ def py_range_bool(r) -> int:
     return result
 
 
-def _range_iterator(start, step, count):
-    """A NEW range_iterator from the ints start, step and count (borrowed)."""
-    made = _adapter_new(_ADAPTER_RANGE_ITER)
+def _range_iterator_kind(fields, backward: int) -> int:
+    """_ADAPTER_LONGRANGE_ITER for a range that CPython's iterator, or with
+    ``backward`` its reverse, does not count in C longs."""
+    start = _range_field(fields, _RANGE_FIELD_START)
+    stop = _range_field(fields, _RANGE_FIELD_STOP)
+    step = _range_field(fields, _RANGE_FIELD_STEP)
+    if is_tagged_int(start) != 0 and is_tagged_int(stop) != 0 and is_tagged_int(step) != 0:
+        return _ADAPTER_RANGE_ITER
+    overflow = stack_alloc(8)
+    numbers = stack_alloc(4 * 8)
+    index: int = 0
+    while index < 4:
+        store_i64(numbers, index * 8, py_int_to_i64(_range_field(fields, index), overflow))
+        if load_i32(overflow, 0) != 0:
+            return _ADAPTER_LONGRANGE_ITER
+        index = index + 1
+    first: int = load_i64(numbers, _RANGE_FIELD_START * 8)
+    last: int = load_i64(numbers, _RANGE_FIELD_STOP * 8)
+    stride: int = load_i64(numbers, _RANGE_FIELD_STEP * 8)
+    most: int = 9223372036854775807
+    least: int = -most - 1
+    beyond: int = 0  # Whether the step after the last item leaves a C long.
+    if backward != 0:
+        if stride == least:
+            beyond = 1
+        elif stride > 0:
+            beyond = 1 if first < least + stride else 0
+        else:
+            beyond = 1 if first > most + stride else 0
+    elif load_i64(numbers, _RANGE_FIELD_LEN * 8) != 0:
+        if stride > 0:
+            beyond = 1 if last > most - (stride - 1) else 0
+        else:
+            beyond = 1 if last < least + (-1 - stride) else 0
+    return _ADAPTER_LONGRANGE_ITER if beyond != 0 else _ADAPTER_RANGE_ITER
+
+
+def _range_iterator(kind: int, start, step, count):
+    """A NEW iterator of ``kind`` from the ints start, step and count (borrowed)."""
+    made = _adapter_new(kind)
     if ptr_is_null(made) != 0:
         return null()
     if _adapter_store(made, _STATE_AT, start) != 0:
@@ -2498,6 +2540,7 @@ def py_range_iter(r):
     if _range_fields(r, fields) != 0:
         return null()
     made = _range_iterator(
+        _range_iterator_kind(fields, 0),
         _range_field(fields, _RANGE_FIELD_START),
         _range_field(fields, _RANGE_FIELD_STEP),
         _range_field(fields, _RANGE_FIELD_LEN),
@@ -2525,7 +2568,7 @@ def py_range_reversed(r):
             if ptr_is_null(last) == 0:
                 backward = py_obj_neg(step)
                 if ptr_is_null(backward) == 0:
-                    made = _range_iterator(last, backward, length)
+                    made = _range_iterator(_range_iterator_kind(fields, 1), last, backward, length)
                     py_decref(backward)
                 py_decref(last)
             py_decref(offset)

@@ -19,6 +19,7 @@ class _Payload(_Slots):
 class _C3Memory(_Memory):
     def __init__(self, force=False, fail=None, publish_move=False):
         self.raw, self.spans, self.handles = [], [], {}
+        self.stack_sizes = {}
         self.reads, self.force, self.fail_kind = 0, force, fail
         self.doc_writes = []
         self.tracked = []
@@ -57,11 +58,11 @@ class _C3Memory(_Memory):
             # The model has no range or iterator classes.
             "py_iter_adapter_class_kind":lambda _cls:0,
             "py_weakref_is_proxy_class":lambda _cls:0,
-            # A message is a list of the parts that the runtime would copy.
-            "stack_alloc":lambda _size:[],
-            "_type_new_message_append":lambda message,length,text:message.append(text) or length + len(text),
-            "store_i8":lambda _message,_length,_value:None,
-            "py_exc_new":lambda kind,message:(kind, "".join(message)),
+            # All stack allocations keep the existing slot-frame model.
+            # A diagnostic also uses a bounded byte buffer in those slots;
+            # execute the runtime append body instead of a list-only mock.
+            "stack_alloc":self.stack_alloc, "load_i8":self.load_byte,
+            "store_i8":self.store_byte, "py_exc_new":self.exception,
             "py_raise_owned":self.raised.append,
             # A program's class is a collectable container (py_class_new).
             "py_gc_track":self.tracked.append,
@@ -73,8 +74,8 @@ class _C3Memory(_Memory):
                    and (node.name in {"py_class_new", "py_class_is_str_subclass", "py_class_is_tuple_subclass",
                                       "_class_payload_bases", "_class_has_exception_base", "_class_mro_holds",
                                       "_ptr_is_class", "_ptr_can_have_header",
-                                      "_class_is_structseq", "_refuse_final_base", "_refuse_repeated_base",
-                                      "_raise_mro_conflict"}
+                                      "_class_is_structseq", "_is_final", "_refuse_final_base", "_refuse_repeated_base",
+                                      "_raise_mro_conflict", "_type_new_message_append"}
                         or node.name.startswith("_class_construct_"))]
         functions[:0] = [node for node in parsed.body if isinstance(node, ast.Assign)
                          and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG",
@@ -88,6 +89,34 @@ class _C3Memory(_Memory):
         functions = [node for node in parsed.body if isinstance(node, ast.FunctionDef)
                      and node.name == "py_builtin_type_class_tag"]
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(dispatch), "exec"), self.namespace)
+
+    def stack_alloc(self, size):
+        value = _Slots(size)
+        self.stack_sizes[id(value)] = size
+        return value
+
+    def load_byte(self, value, offset):
+        if isinstance(value, str):
+            return (value.encode("utf-8") + b"\0")[offset]
+        assert isinstance(value, _Slots) and 0 <= offset < self.stack_sizes[id(value)]
+        byte = value.fields[offset]
+        assert isinstance(byte, int) and 0 <= byte <= 255
+        return byte
+
+    def store_byte(self, value, offset, byte):
+        assert isinstance(value, _Slots) and 0 <= offset < self.stack_sizes[id(value)]
+        value.fields[offset] = byte & 255
+
+    def exception(self, kind, message):
+        if isinstance(message, str):
+            return kind, message
+        raw = bytearray()
+        for offset in range(self.stack_sizes[id(message)]):
+            byte = self.load_byte(message, offset)
+            if byte == 0:
+                return kind, raw.decode("utf-8")
+            raw.append(byte)
+        raise AssertionError("runtime diagnostic did not terminate within its stack buffer")
 
     def malloc(self,size):
         if self.fail_kind=="raw": return None
@@ -216,6 +245,22 @@ class _C3Memory(_Memory):
         result=self.namespace["py_class_new"]("child",source,len(parents),None,0)
         self.free(source)
         return result
+
+
+def test_constructor_message_append_uses_bounded_stack_bytes():
+    memory = _C3Memory()
+    message = memory.stack_alloc(200)
+    append = memory.namespace["_type_new_message_append"]
+    first = append(message, 0, "x" * 188)
+    assert first == 188
+    last = append(message, first, "é-tail beyond the boundary")
+    assert last == 190
+    memory.store_byte(message, last, 0)
+    assert memory.exception(3, message) == (3, "x" * 188 + "é")
+    # The actual append must not overwrite the tail of the allocated frame.
+    assert message.fields[192] is None
+    with pytest.raises(AssertionError):
+        memory.store_byte(message, 200, 0)
 
 
 def test_class_constructor_reloads_mro_after_payload_relocation():

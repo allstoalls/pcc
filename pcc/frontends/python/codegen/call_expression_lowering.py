@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     Arg,
     Assign,
     ExprStmt,
+    FuncDef,
     If,
     Pass,
     Attr,
@@ -49,7 +50,7 @@ from pcc.frontends.python.py_ast import (
     ValueArrayType,
 )
 from pcc.frontends.python.codegen.bootstrap_trace import bootstrap_trace_enabled
-from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_argument_returned_by_callee
+from pcc.frontends.python.codegen.raw_pointer_provenance import is_typing_cast, reject_raw_argument_returned_by_callee
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_is_gate_free,
@@ -818,6 +819,10 @@ class CallExpressionLoweringMixin:
                 # module only uses it, as in ``value = module.Class()``.
                 if bound_names is None:
                     bound_names = module_bound_names(self.ast_module.body)
+                    for statement in self.ast_module.body:
+                        if isinstance(statement, FuncDef):
+                            # ``def RLock()`` next to ``_CRLock = _thread.RLock``.
+                            bound_names.discard(statement.name)
                 if class_name not in bound_names and not self._star_import_may_bind(class_name):
                     continue
             if class_name.startswith("__pcc_"):
@@ -1347,12 +1352,7 @@ class CallExpressionLoweringMixin:
             return emit_guarded_i64_dot(self, expr)
         if pcc_intrinsic == "pcc.guarded_loop_counter":
             return emit_guarded_loop_counter(self, expr)
-        if (
-            (func_name == "cast")
-            or (
-                func_attr_name == "cast" and _call_name_ident(func_attr_obj) == "typing"
-            )
-        ) and len(expr.args) == 2:
+        if is_typing_cast(self, expr):
             source = expr.args[1]
             value = self._emit_expr(source)
             if not getattr(self, "_freestanding_module", False):
@@ -1564,11 +1564,14 @@ class CallExpressionLoweringMixin:
         if name == "__import__" and expr.kwargs:
             expr = self._positional_dunder_import(expr)
         if name == "__import__" and len(expr.args) == 1 and not expr.kwargs:
+            asks_program = (isinstance(expr.args[0], StrLit)
+                            and self._import_resolves_at_run_time(expr.args[0].value.split("\x00", 1)[0]))
             imported = self._native_literal_dunder_import_module(expr)
-            if imported is not None:
+            if imported is not None and not (
+                    asks_program and imported in getattr(self, "_sibling_module_inits", ())):
                 return self._emit_native_module_placeholder(imported)
             # A compiled module imports at run time (the general form below).
-            if isinstance(expr.args[0], StrLit) and not self._dunder_import_runs_compiled_module(
+            if isinstance(expr.args[0], StrLit) and not asks_program and not self._dunder_import_runs_compiled_module(
                 expr.args[0].value
             ):
                 if expr.args[0].value == "":
@@ -1589,12 +1592,11 @@ class CallExpressionLoweringMixin:
                                       self._expr_span_or_none(expr))
                 return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:
-            if len(expr.args) == 5:
-                level = expr.args[4]
-                if not isinstance(level, IntLit) or level.value != 0:
-                    raise NotImplementedError(
-                        "Layer 1 builtin __import__() supports only absolute level 0"
-                    )
+            # Its globals tell a relative import its package, and a program with
+            # the module builtins may have replaced the function.
+            level = expr.args[4] if len(expr.args) == 5 else None
+            whole = ("builtins" in getattr(self, "_sibling_module_inits", ())
+                     or level is not None and not (isinstance(level, IntLit) and level.value == 0))
             sink = self._slot_call_result_sink(written)
             output = sink if sink is not None else self._new_slot_call_root("builtin.import.result")
             previous = self._current_try_err_block()
@@ -1611,18 +1613,25 @@ class CallExpressionLoweringMixin:
                     roots.append(slot)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
+                fromlist = None
                 if len(arguments) >= 4:
                     fromlist = arguments[3]
-                else:
+                elif not whole:
                     fromlist = self._emit_slot_call_operand(
                         NoneLit(span=expr.span, ty=NoneType(name="None")), "builtin.import.fromlist",
                     )
                     roots.append(fromlist)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_builtin_import", (arguments[0], fromlist), result_slot=output, span=expr.span,
-                )
+                if whole:
+                    self._slot_call_runtime_call(
+                        "py_builtin_import_call", tuple(arguments), result_slot=output, span=expr.span,
+                        suffix_args=(ir.Constant(_CSTR, None),) * (5 - len(arguments)),
+                    )
+                else:
+                    self._slot_call_runtime_call(
+                        "py_builtin_import", (arguments[0], fromlist), result_slot=output, span=expr.span,
+                    )
                 self._release_slot_call_roots(tuple(roots[1:] if sink is None else roots))
             finally:
                 self._try_err_block = previous

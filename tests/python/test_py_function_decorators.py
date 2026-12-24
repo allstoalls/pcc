@@ -7,13 +7,42 @@ from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.pipeline import compile_python_multi
 
 
-def test_imported_decorator_factory_call_is_metadata_noop(tmp_path):
+def test_imported_decorators_are_applied(tmp_path):
     decos = tmp_path / "decos.py"
     decos.write_text(
         textwrap.dedent(
             """
-            def metadata_decorator(dispatcher, module=None):
-                return dispatcher
+            def times(count, module=None):
+                def decorate(function):
+                    def run(*args):
+                        return function(*args) * count
+                    run.module = module
+                    return run
+                return decorate
+
+
+            def marked(function):
+                function.mark = "seen"
+                return function
+
+
+            def same(function):
+                "Return the function."
+                return function
+
+
+            class Table:
+                def __init__(self):
+                    self.names = []
+
+                def add(self, name):
+                    def keep(function):
+                        self.names.append(name)
+                        return function
+                    return keep
+
+
+            table = Table()
             """
         ).lstrip(),
         encoding="utf-8",
@@ -22,16 +51,43 @@ def test_imported_decorator_factory_call_is_metadata_noop(tmp_path):
     entry.write_text(
         textwrap.dedent(
             """
-            from decos import metadata_decorator
+            import decos
+            from decos import marked, same, table, times
 
-            def dispatch(value):
-                return value
 
-            @metadata_decorator(dispatch, module="entry")
-            def value() -> int:
-                return 42
+            @times(2, module="entry")
+            def named() -> int:
+                return 21
 
-            print(value())
+
+            @decos.times(3)
+            def dotted(x):
+                return x + 1
+
+
+            @table.add("third")
+            @marked
+            def third():
+                return "third"
+
+
+            @same
+            def unchanged():
+                return "same"
+
+
+            class Box:
+                @decos.times(4)
+                def value(self):
+                    return 1
+
+                @table.add("method")
+                def method(self):
+                    return 2
+
+
+            print(named(), named.module, dotted(1), third(), third.mark, unchanged())
+            print(Box().value(), Box().method(), table.names)
             """
         ).lstrip(),
         encoding="utf-8",
@@ -46,10 +102,10 @@ def test_imported_decorator_factory_call_is_metadata_noop(tmp_path):
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "42\n"
+    assert run.stdout == "42 entry 6 third seen same\n4 2 ['third', 'method']\n"
 
 
-def test_module_global_decorator_factory_call_is_metadata_noop(tmp_path):
+def test_a_decorator_that_cannot_be_called_raises(tmp_path):
     entry = tmp_path / "entry.py"
     entry.write_text(
         textwrap.dedent(
@@ -77,25 +133,35 @@ def test_module_global_decorator_factory_call_is_metadata_noop(tmp_path):
         ir_scaffold_mode="on",
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
-    assert run.returncode == 0, run.stderr
-    assert run.stdout == "43\n"
+    assert (run.returncode, run.stdout) == (1, "")
+    assert run.stderr.endswith("TypeError: 'int' object is not callable\n")
 
 
-def test_noop_decorated_function_with_kwargs_uses_direct_call(tmp_path):
+def test_function_decorated_by_an_object_takes_keywords(tmp_path):
     entry = tmp_path / "entry_kwargs.py"
     entry.write_text(
         textwrap.dedent(
             """
-            decorator_factory = 0
+            class Registry:
+                def __init__(self):
+                    self.found = {}
+
+                def __call__(self, dispatcher, module=None):
+                    def decorate(function):
+                        self.found[function.__name__] = (dispatcher(module), function)
+                        return function
+                    return decorate
+
+            decorator_factory = Registry()
 
             def dispatch(value):
-                return value
+                return value + "!"
 
             @decorator_factory(dispatch, module="entry")
             def value(x: int, y: int = 0) -> int:
                 return x + y
 
-            print(value(40, y=4))
+            print(value(40, y=4), decorator_factory.found["value"][0], decorator_factory.found["value"][1] is value)
             """
         ).lstrip(),
         encoding="utf-8",
@@ -110,7 +176,7 @@ def test_noop_decorated_function_with_kwargs_uses_direct_call(tmp_path):
     )
     run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "44\n"
+    assert run.stdout == "44 entry! True\n"
 
 
 def test_native_decorated_function_call_accepts_kwargs_for_codegen(tmp_path):

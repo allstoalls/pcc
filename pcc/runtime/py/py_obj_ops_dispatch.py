@@ -305,7 +305,7 @@ py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_metaclass_call = extern("py_class_metaclass_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_setattr = extern("py_class_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -515,6 +515,7 @@ py_user_ternary_dispatch = extern(
 py_user_binop_dispatch = extern(
     "py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_sub = extern("py_int_sub", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
@@ -1108,6 +1109,14 @@ def py_obj_type_tag(o) -> int:
     return _type_of(o)
 
 
+def _has_class_operators(tag: int) -> int:
+    """Whether a class may define the operators of an object with this tag: an
+    instance, or a class, for which its metaclass defines them."""
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_add")
 def py_obj_add(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
@@ -1155,12 +1164,7 @@ def py_obj_add(a, b):
             right_bytes = py_bytes_payload(b)
             if ptr_is_null(right_bytes) == 0:
                 return py_bytes_concat(a, right_bytes)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1230,12 +1234,7 @@ def py_obj_sub(a, b):
         or pcc_capi_is_cext_type_tag(bt) != 0
     ):
         return pcc_capi_cext_binary_number(a, b, 1)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1375,12 +1374,7 @@ def py_obj_pow(a, b):
         return py_complex_pow(a, b)
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 5)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a, b, cstr("__pow__"), cstr("__rpow__"),
             cstr("unsupported operand type(s) for ** or pow()"),
@@ -1400,7 +1394,7 @@ def _pow_slot_kind(tag: int) -> int:
         return 2
     if tag == PY_TYPE_COMPLEX:
         return 3
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         return 4
     return 0
 
@@ -1623,12 +1617,7 @@ def py_obj_mul(a, b):
         # bytes, a count that is no int) takes the sequence repetition
         # protocol, which reaches py_obj_mul again only for no sequence.
         return py_obj_mul_values(a, b)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1729,6 +1718,16 @@ def _bitwise_union_join(slots: c_ptr, tokens: c_ptr, a_len: int, b_len: int, at:
     return 0
 
 
+def _metaclass_joins(a, b, at: int, bt: int) -> int:
+    """Whether a metaclass defines ``a | b``. Its method goes before the one
+    of type, which makes a union."""
+    if at == PY_TYPE_CLASS and py_obj_special_present(a, cstr("__or__")) != 0:
+        return 1
+    if bt == PY_TYPE_CLASS and py_obj_special_present(b, cstr("__ror__")) != 0:
+        return 1
+    return 0
+
+
 def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
     left = ptr_add(slots, _BITWISE_LEFT * C_POINTER_SIZE)
     right = ptr_add(slots, _BITWISE_RIGHT * C_POINTER_SIZE)
@@ -1768,6 +1767,9 @@ def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
         else:
             store_ptr(result, 0, py_int_xor(a, b))
         return _bitwise_adopt(slots, tokens, _BITWISE_RESULT)
+    if op == 1 and _metaclass_joins(a, b, at, bt) != 0:
+        store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__or__"), cstr("__ror__"), cstr("unsupported operand type(s) for |")))
+        return _bitwise_adopt(slots, tokens, _BITWISE_RESULT)
     if op == 1:
         a_union: int = _union_operand_len(a, at)
         b_union: int = _union_operand_len(b, bt)
@@ -1788,7 +1790,7 @@ def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
         if py_dict_update_slots(result, left) != 0:
             return -1
         return py_dict_update_slots(result, right)
-    if at == PY_TYPE_INSTANCE or at >= PY_TYPE_USER_CLASS_START or bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START:
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         if op == 0:
             store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__and__"), cstr("__rand__"), cstr("unsupported operand type(s) for &")))
         elif op == 1:
@@ -1867,7 +1869,8 @@ def py_obj_and(a, b):
 
 @c_abi_export("py_obj_or")
 def py_obj_or(a, b):
-    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) == PY_TYPE_CLASS or _type_of(b) == PY_TYPE_CLASS):
+    if (ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) == PY_TYPE_CLASS or _type_of(b) == PY_TYPE_CLASS)
+            and _metaclass_joins(a, b, _type_of(a), _type_of(b)) == 0):
         # type.__or__ / __ror__: a union of types (types.UnionType); the
         # types module answers NotImplemented for an operand it rejects.
         union = py_type_union_or(a, b)
@@ -1903,7 +1906,7 @@ def _type_ctor(union: int):
     ctor = _registered_type_ctor(union)
     if ptr_is_null(ctor) == 0:
         return ctor
-    module = py_compiled_module_import_by_name(cstr("_pcc_type_alias"))
+    module = py_linked_module_import(cstr("_pcc_type_alias"))
     if ptr_is_null(module) != 0:
         py_clear_exception()
         return null()
@@ -1917,7 +1920,7 @@ def py_typing_attr(name):
     reference. pcc resolves typing imports at compile time; the values live
     in the owned _typing module, which a program whose source uses them
     contains. NULL with the import's exception when it is missing."""
-    module = py_compiled_module_import_by_name(cstr("_typing"))
+    module = py_linked_module_import(cstr("_typing"))
     if ptr_is_null(module) != 0:
         return null()
     value = py_obj_getattr(module, name)
@@ -2124,12 +2127,7 @@ def _py_obj_shift_dispatch(a, b, op: int):
         if op == 0:
             return py_int_shl(a, b)
         return py_int_shr(a, b)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         if op == 0:
             return py_user_binop_dispatch(
                 a,
@@ -2402,6 +2400,16 @@ def _obj_type_name_cstr(o):
         return _type_name_cstr_for_tag(_func_type_tag(o))
     if tag == PY_TYPE_SET and py_set_is_frozen(o) != 0:
         return cstr("frozenset")
+    if tag == PY_TYPE_THREAD_LOCK:
+        return cstr("_thread.lock")
+    if tag == PY_TYPE_THREAD_RLOCK:
+        return cstr("_thread.RLock")
+    if tag == PY_TYPE_THREAD_EVENT:
+        return cstr("Event")
+    if tag == PY_TYPE_THREAD_CONDITION:
+        return cstr("Condition")
+    if tag == PY_TYPE_THREAD_SEMAPHORE:
+        return cstr("Semaphore") if load_i64(o, 56) < 0 else cstr("BoundedSemaphore")
     if tag == PY_TYPE_CLASS:
         metaclass = py_class_metaclass(o)
         if ptr_is_null(metaclass) == 0:
@@ -2897,7 +2905,7 @@ def py_obj_setitem(o, k, v) -> int:
         return py_bytearray_setitem(o, k, v)
     if tag == PY_TYPE_MEMORYVIEW:
         return py_memoryview_setitem(o, k, v)
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         return py_user_setitem_dispatch(o, k, v, null())
     return -1
 
@@ -2931,7 +2939,7 @@ def py_obj_setitem_i64(o, idx: int, v) -> int:
         rc: int = py_memoryview_setitem(o, key, v)
         py_decref(key)
         return rc
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         rc: int = py_user_setitem_dispatch(o, key, v, null())
         py_decref(key)
         return rc
@@ -2991,7 +2999,7 @@ def py_obj_delitem(o, k) -> int:
         return py_memoryview_setitem(o, k, null())
     if pcc_capi_is_cext_type_tag(tag) != 0:
         return pcc_capi_cext_object_setitem(o, k, null())
-    if _is_instance_tag(tag) != 0:
+    if _has_class_operators(tag) != 0:
         return py_user_delitem_dispatch(o, k, null())
     return -1
 
@@ -4247,10 +4255,8 @@ def _py_lock_enter_entry(captures, args):
         rc = py_threading_rlock_acquire(lock)
     else:
         rc = py_threading_lock_acquire(lock)
-    if rc != 0:
-        py_decref(lock)
-        return _py_sync_rc_bool(-1)
-    return lock
+    py_decref(lock)
+    return _py_sync_rc_bool(-1 if rc != 0 else 0)
 
 
 def _py_lock_exit_entry(captures, args):
@@ -4313,9 +4319,7 @@ def _py_sync_invoke(o, op: int):
         if op == _SYNC_ACQUIRE:
             return _py_sync_rc_bool(py_threading_semaphore_acquire(o))
         if op == _SYNC_ENTER:
-            if ptr_is_null(_py_sync_rc_bool(py_threading_semaphore_acquire(o))):
-                return null()
-            return o
+            return _py_sync_rc_bool(py_threading_semaphore_acquire(o))
         if py_threading_semaphore_release(o) != 0:
             return _py_sync_rc_bool(-1)
         return none
@@ -4332,9 +4336,7 @@ def _py_sync_invoke(o, op: int):
             return global_load_ptr("py_False")
         return _py_sync_rc_bool(py_threading_event_wait(o))
     if op == _SYNC_ENTER:
-        if ptr_is_null(_py_sync_rc_bool(py_threading_condition_acquire(o))):
-            return null()
-        return o
+        return _py_sync_rc_bool(py_threading_condition_acquire(o))
     if op == _SYNC_WAIT:
         return _py_sync_rc_bool(py_threading_condition_wait(o))
     if op == _SYNC_LOCKED:
@@ -4360,10 +4362,7 @@ def _py_sync_call_captured(captures, op: int):
     if ptr_is_null(o):
         return null()
     result = _py_sync_invoke(o, op)
-    # tuple_get owns its result; __enter__ transfers that reference, other
-    # methods consume it. Do not leak a receiver for every dynamic call.
-    if ptr_eq(result, o) == 0:
-        py_decref(o)
+    py_decref(o)
     return result
 
 
@@ -6081,6 +6080,11 @@ def _builtin_getattr_for_call(o, name, out_self):
 pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr, c_ptr), c_ptr)
 
 
+def _object_member_names():
+    """What an object of any type has from object, for _names_contain."""
+    return cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __init_subclass__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ __subclasshook__ ")
+
+
 def _type_special_kind(name) -> int:
     """How an object answers a special method its type defines: 1 bound to the
     object, 2 as the type has it, 0 for any other name."""
@@ -6116,14 +6120,17 @@ def _builtin_type_special(o, name):
     tag: int = PY_TYPE_INT if is_tagged_int(o) != 0 else load_i32(o, 8)
     if _cstr_is_dunder_doc(name) != 0:
         return _type_doc(o)
+    if tag == PY_TYPE_CLASS or _is_instance_tag(tag) != 0:
+        return null()
+    kind: int = _type_special_kind(name)
+    if kind == 0:
+        return null()
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
             and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
             and tag != PY_TYPE_COMPLEX and tag != PY_TYPE_NONE and tag != PY_TYPE_FUNC
-            and tag != PY_TYPE_WEAKREF):
-        return null()
-    kind: int = _type_special_kind(name)
-    if kind == 0:
+            and tag != PY_TYPE_WEAKREF and _names_contain(_object_member_names(), name) == 0):
+        # The class would answer with a member of its metaclass.
         return null()
     cls = py_type_builtin(o)
     if ptr_is_null(cls) != 0:
@@ -6649,7 +6656,7 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return _getattr_missing(o, name, fallback)
             return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
         if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2 and _names_contain(
-            cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ "),
+            _object_member_names(),
             name,
         ) == 0:
             # A bound method answers __self__, __func__ and what every object
@@ -6803,6 +6810,9 @@ def _py_obj_getattr_impl(o, name, fallback):
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FILE:
         result = py_file_getattr(o, name)
+        if ptr_is_null(result) != 0 and py_err_occurred() == 0 and load_i8(name, 0) == 95 and load_i8(name, 1) != 95:
+            # _checkClosed and its like are functions of the _io module's class.
+            result = pcc_class_bind_member(_file_class(py_file_type_kind(o)), o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
         return _getattr_missing(o, name, fallback)

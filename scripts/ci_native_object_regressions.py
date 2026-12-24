@@ -60,6 +60,8 @@ TEST_INPUTS = (
     *WIN64_DIRECT_SCALAR_INPUTS,
     "tests/python/owned_regression_support.py",
     "tests/python/indexed_receipt_support.py",
+    "tests/python/indexed_raw_spool_support.py",
+    "tests/python/test_indexed_raw_spool.py",
     "tests/python/two_root_indexed_lifecycle_support.py",
     "tests/python/test_two_root_indexed_lifecycle_support.py",
     "tests/test_indexed_executable_receipts.py",
@@ -207,7 +209,47 @@ def verify_indexed_ir(directory, record, label, target=None):
     return evidence
 
 
+def verify_raw_two_root_ir(directory, record, label, target=None):
+    from tests.python.indexed_raw_spool_support import raw_spool_evidence
+    from tests.python.indexed_receipt_support import LIMIT, unique_json
+    from tests.python.owned_regression_support import _read_bounded_dump
+    from tests.python.two_root_lifecycle_support import assert_compiler_two_root_error_edge
+
+    markers = {"two-root-cleanup": "TWO_ROOT_CLEANUP_EXCEPTION_OK",
+               "two-root-tracing": "TWO_ROOT_TRACING_CLEANUP_OK"}
+    assert label in markers, "raw spool is restricted to the two-root semantic regression"
+    assert record.get("executable_input_representation") == "indexed-raw-spool-v1", (
+        "missing raw spool representation receipt"
+    )
+    binary = directory / "program.out"
+    source = directory / "program.py"
+    archive = Path(record["runtime_archive"])
+    assert record["binary_sha256"] == sha(binary)
+    recomputed = raw_spool_evidence(
+        directory / "executable-ir", record, source, binary, archive,
+        _read_bounded_dump, assert_compiler_two_root_error_edge,
+        expected_target=target, expected_marker=markers[label],
+    )
+    inventory = recomputed["observed_dump_sha256"]
+    assert inventory == record["executable_input_ir"] == record["observed_ir_dump_sha256"]
+    metadata = record["executable_ir_dump_evidence"]
+    assert metadata["path"] == "executable-ir-dump.json"
+    path = directory / metadata["path"]
+    assert path.is_file() and not path.is_symlink()
+    size = path.stat().st_size
+    assert size <= LIMIT, "OVERSIZE: raw spool metadata"
+    raw, digest = _read_bounded_dump(path, size)
+    assert digest == metadata["sha256"], "raw spool evidence identity differs"
+    evidence = unique_json(raw)
+    assert metadata["status"] == evidence["status"] == "INDEXED_INPUTS_RETAINED"
+    assert evidence == recomputed, "raw spool independently replayed evidence differs"
+    return evidence
+
+
 def verify_two_root_ir(directory, record, label, target=None):
+    if record.get("executable_input_representation") == "indexed-raw-spool-v1":
+        verify_raw_two_root_ir(directory, record, label, target)
+        return
     if record.get("executable_input_representation") == "indexed-codec-v1":
         verify_indexed_ir(directory, record, label, target)
         return

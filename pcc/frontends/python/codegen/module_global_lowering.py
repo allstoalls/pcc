@@ -11,7 +11,9 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import (
     _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
 )
-from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_import_from_owns
+from pcc.frontends.python.pipeline_import_policy import (
+    compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
+)
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -433,7 +435,8 @@ class ModuleGlobalLoweringMixin:
                                 continue
                             if module_name == "pcc" and imported in ("valueclass", "i64", "u64"):
                                 continue
-                            if native_builtin_import_from_owns(module_name, imported):
+                            if (native_builtin_import_from_owns(module_name, imported)
+                                    and not native_import_binds_value(module_name)):
                                 # A compile-time alias of builtin dispatch.
                                 continue
                             name = alias or imported
