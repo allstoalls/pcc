@@ -95,6 +95,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
@@ -113,6 +114,7 @@ py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_obj_special_call_slots = extern("py_obj_special_call_slots",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -211,7 +213,9 @@ def _file_bytes_like(value) -> int:
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return 0
     tag: int = _type_of(value)
-    return 1 if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW else 0
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+        return 1
+    return 1 if py_obj_special_state(value, cstr("__buffer__")) == 1 else 0
 
 
 # File body: header + FILE* + closed/binary + access/codec/error bits + native
@@ -1446,7 +1450,8 @@ def _file_write_body(slots) -> int:
             return -1
     else:
         if _file_bytes_like(text) == 0:
-            return _file_error(3, cstr("a bytes-like object is required for binary write"))
+            py_raise_type_named_error(cstr("a bytes-like object is required, not '"), text, cstr("'"))
+            return -1
         store_ptr(slots, _FILE_TEMP * _FILE_BYTES, py_bytes_from_obj(text))
     if _file_adopt(slots, _FILE_TEMP) != 0:
         return -1

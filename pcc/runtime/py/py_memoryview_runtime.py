@@ -142,6 +142,10 @@ py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
 py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
@@ -184,6 +188,9 @@ _F_INT = 105         # i
 _F_LONG = 108        # l
 _F_SSIZE = 110       # n
 _F_LONGLONG = 113    # q
+# The characters of an array, which a view shows but does not convert.
+_F_WCHAR = 117       # u
+_F_UCS4 = 119        # w
 
 
 def _tag(value) -> int:
@@ -340,6 +347,35 @@ def _clone(view):
     return copy
 
 
+@c_abi_export("py_buffer_method_view")
+def py_buffer_method_view(source):
+    """The view a Python class's ``__buffer__`` returns for a read (PEP 688),
+    NEW; NULL, without an exception when the class has no such method.
+
+    The class's ``__release_buffer__`` is not called."""
+    if py_obj_special_state(source, cstr("__buffer__")) != 1:
+        return null()
+    method = py_obj_getattr(source, cstr("__buffer__"))
+    if ptr_is_null(method) != 0:
+        return null()
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        py_decref(method)
+        return null()
+    py_tuple_set_item(args, 0, tag_int(284))  # PyBUF_FULL_RO
+    view = py_obj_call(method, args, global_load_ptr("py_None"))
+    py_decref(args)
+    py_decref(method)
+    if ptr_is_null(view) != 0:
+        return null()
+    if _tag(view) != PY_TYPE_MEMORYVIEW:
+        py_raise_conversion_result_error(
+            source, cstr(".__buffer__() must return a memoryview, not "), view)
+        py_decref(view)
+        return null()
+    return view
+
+
 @c_abi_export("py_memoryview_new")
 def py_memoryview_new(source):
     """memoryview(source), NEW."""
@@ -354,6 +390,18 @@ def py_memoryview_new(source):
         # bytes, not the instance CPython gives.
         held = _bytes_payload(source)
         if ptr_is_null(held) != 0:
+            exported = py_buffer_method_view(source)
+            if ptr_is_null(exported) == 0:
+                # Another view of the same base, so that releasing it leaves
+                # a view that the object keeps. Its .obj is that base, not
+                # the object CPython gives.
+                view = null()
+                if _live(exported) == 0:
+                    view = _clone(exported)
+                py_decref(exported)
+                return view
+            if py_err_occurred() != 0:
+                return null()
             return py_raise_type_named_error(
                 cstr("memoryview: a bytes-like object is required, not '"), source, cstr("'"))
         source = held
@@ -793,6 +841,14 @@ def _load_real(data, code: int) -> float:
     return _widen(_load_word(data, 2), 5, 10)
 
 
+def _unsupported(text):
+    message = stack_alloc(80)
+    at: int = _append(message, 0, cstr("memoryview: format "))
+    at = _append(message, at, text)
+    _append(message, at, cstr(" not supported"))
+    return _raise(_EXC_NOT_IMPLEMENTED, message)
+
+
 def _unpack(text, itemsize: int, data):
     """memoryobject.c unpack_single: the element at ``data``, NEW."""
     code: int = _code(text)
@@ -807,6 +863,8 @@ def _unpack(text, itemsize: int, data):
     if code == _F_COMPLEX:
         part: int = _F_DOUBLE if itemsize == 16 else _F_FLOAT
         return py_complex_new(_load_real(data, part), _load_real(ptr_add(data, itemsize // 2), part))
+    if code == _F_UCS4 or code == _F_WCHAR:
+        return _unsupported(text)
     bits: int = _load_word(data, itemsize)
     if _is_signed(code) == 0:
         return _unsigned_int(bits)
@@ -968,6 +1026,9 @@ def _pack(text, itemsize: int, value, out) -> int:
         _pack_real(load_f64(number, 24), part, text, ptr_add(out, itemsize // 2))
         py_decref(number)
         return 0
+    if code == _F_UCS4 or code == _F_WCHAR:
+        _unsupported(text)
+        return -1
     if _pack_integer(value, code, itemsize, text, out) != 0:
         return -1
     _store_word(out, itemsize, load_i64(out, 0))
@@ -1418,6 +1479,10 @@ def py_memoryview_equal(left, right) -> int:
     if _describe(left, first) != 1 or _describe(right, second) != 1:
         return 2
     if _same_shape(first, second) == 0:
+        return 0
+    code: int = _code(load_ptr(first, _REC_FORMAT))
+    other: int = _code(load_ptr(second, _REC_FORMAT))
+    if code == _F_UCS4 or code == _F_WCHAR or other == _F_UCS4 or other == _F_WCHAR:
         return 0
     if load_i64(first, _REC_NBYTES) == 0:
         return 1

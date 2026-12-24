@@ -91,6 +91,8 @@ py_memoryview_is_contiguous = extern("py_memoryview_is_contiguous", (c_ptr,), c_
 py_memoryview_is_fortran_contiguous = extern("py_memoryview_is_fortran_contiguous", (c_ptr,), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_buffer_method_view = extern("py_buffer_method_view", (c_ptr,), c_ptr)
+py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -431,13 +433,19 @@ def _copy_in_c_order(target, view) -> None:
 
 @c_abi_typed_export("pcc_capi_exporter_bytes", "ptr", ("ptr",))
 def pcc_capi_exporter_bytes(obj) -> c_ptr:
-    """The memory a C object exports, in C order, as a NEW bytes; NULL --
-    without an exception when its type exports none."""
+    """The memory a C object exports, or a view its class's ``__buffer__``
+    returns, in C order, as a NEW bytes; NULL -- without an exception when
+    the type exports none."""
     if ptr_is_null(obj) or is_tagged_int(obj):
         return null()
     actual = pcc_capi_cext_type_for_object(obj)
     if ptr_is_null(actual) or ptr_is_null(PyType_GetSlot(actual, 1)):  # bf_getbuffer
-        return null()
+        exported = py_buffer_method_view(obj)
+        if ptr_is_null(exported):
+            return null()
+        copied = py_memoryview_tobytes(exported)
+        py_decref(exported)
+        return copied
     view = stack_alloc(80)
     memset(view, 0, 80)
     if PyObject_GetBuffer(obj, view, 0x011C) != 0:  # PyBUF_FULL_RO
