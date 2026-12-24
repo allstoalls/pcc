@@ -57,14 +57,15 @@ sys.stdout.flush()
 pid, controller = pty.fork()
 if pid == 0:
     print("child", os.isatty(0), flush=True)
+    os.read(0, 10)  # macOS may drop what is unread when the child exits
     os._exit(3)
 data = b""
-while True:
-    try:
-        part = os.read(controller, 100)
-    except OSError:
-        break
-    if not part:
-        break
-    data += part
+while b"\n" not in data:
+    data += os.read(controller, 100)
+os.write(controller, b"\n")
+try:
+    while os.read(controller, 100):
+        pass
+except OSError:
+    pass
 print(data, os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))

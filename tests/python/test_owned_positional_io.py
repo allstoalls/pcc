@@ -18,13 +18,14 @@ class PositionalRuntime(FileRuntime):
     def __init__(self):
         super().__init__()
         self.calls = []
-        self.snapshots = []
+        self.views = []
         self.interrupts = 0
         self.short = None
         self.safepoints = 0
         self.ns.update(pcc_platform_pwrite=self.pwrite,
                        pcc_platform_ftruncate=self.ftruncate,
-                       py_bytes_from_obj=self.snapshot,
+                       PyObject_GetBuffer=self.export,
+                       PyBuffer_Release=self.release,
                        pcc_thread_safepoint=self.safepoint)
 
     def read(self, value, offset):
@@ -33,24 +34,29 @@ class PositionalRuntime(FileRuntime):
             if value.kind == 'memoryview': return abi.PY_TYPE_MEMORYVIEW
         return super().read(value, offset)
 
-    def snapshot(self, value):
-        assert self.frames and value.pins == 0
-        assert value.kind == 'bytes'
-        out = value
-        self.snapshots.append(out)
-        return out
+    def export(self, value, view, flags):
+        assert self.frames and flags == 0
+        if value.kind not in ('bytes', 'bytearray', 'memoryview'):
+            self.error = Obj('exception', (3, 'a bytes-like object is required'))
+            return -1
+        data = value.value.value if value.kind == 'memoryview' else value.value
+        memory = self.alloc(len(data))
+        memory.memory.data[:] = data
+        self.write(view, 0, memory)
+        self.write(view, 16, len(data))
+        self.views.append(value)
+        return 0
+
+    def release(self, view):
+        self.views.pop()
+        self.free(self.read(view, 0))
 
     def safepoint(self):
         self.safepoints += 1
         assert self.frames
-        snapshot = self.read(self.frames[-1], self.ns["_OS_POSITIONAL_SNAPSHOT"] * 8)
-        if snapshot is not None:
-            assert snapshot is self.snapshots[-1]
 
     def pwrite(self, fd, payload, length, offset):
-        assert self.frames
-        rooted = self.read(self.frames[-1], self.ns["_OS_POSITIONAL_SNAPSHOT"] * 8)
-        assert rooted is self.snapshots[-1]
+        assert self.frames and self.views
         data = self.raw_count(payload, length)
         self.calls.append(('pwrite', fd, data, offset))
         if self.interrupts:
@@ -84,7 +90,7 @@ class PositionalRuntime(FileRuntime):
 
     def clean(self):
         assert not self.frames and not self.leases
-        assert all(snapshot.pins == 0 for snapshot in self.snapshots)
+        assert not self.views
 
 
 def test_positional_provider_exact_bytes_cursor_and_snapshot_lifetime(tmp_path):
@@ -253,16 +259,16 @@ def test_fcntl_repeats_an_interrupted_call_and_raises_its_errno():
 
 
 @pytest.mark.parametrize('kind', ['bytearray', 'memoryview'])
-def test_mutable_buffer_export_gap_is_explicit_before_offset_callback(kind):
+def test_a_mutable_buffer_stays_exported_during_the_offset_callback(kind, tmp_path):
     runtime = PositionalRuntime()
     value = Obj('bytearray', bytearray(b'abc'))
     if kind == 'memoryview': value = Obj('memoryview', value)
+    offset = runtime.index_object(1, callback=lambda: events.append(list(runtime.views)))
     events = []
-    offset = runtime.index_object(0, callback=lambda: events.append('offset'))
-    assert runtime.invoke('pwrite', -1, value, offset) is None
-    assert runtime.error.value[0] == 11
-    assert 'buffer' in runtime.error.value[1]
-    assert events == [] and runtime.calls == []
+    with (tmp_path / 'mutable').open('w+b', buffering=0) as stream:
+        assert runtime.invoke('pwrite', stream.fileno(), value, offset) == 3
+        assert stream.read() == b'\0abc'
+    assert events == [[value]]
     runtime.clean()
 
 
