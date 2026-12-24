@@ -332,7 +332,7 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
         "program", "weakref", "_weakref", "_weakrefset", "itertools",
         "_collections_abc", "collections", "collections.abc", "keyword", "_pcc_frozendict",
         "types", "_types", "_pcc_async", "_pcc_type_alias", "_thread",
-        "sys", "_namespace", "_pcc_site", "_sitebuiltins", "_pcc_audit", "pcc.driver.python_target",
+        "sys", "_namespace", "_pcc_audit", "pcc.driver.python_target",
     }
     # The CI build directory sees the enclosing checkout. A package site
     # exposes the same sources without depending on host symlink privileges.
