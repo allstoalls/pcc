@@ -1602,6 +1602,13 @@ class ImportLoweringMixin:
                 projection = ("source", override)
             elif attr_name != "*":
                 projection = self._native_sys_attribute_projection(attr_name)
+            if projection is None and attr_name != "*" and "sys" in getattr(self, "_sibling_module_inits", ()):
+                # sys.__getattr__ has the names of _sys_tools.
+                _emit_owned_import_roots(
+                    self, "py_compiled_module_import_by_name", (self._pooled_cstr_ptr("sys", ".import.sys"),),
+                    names=((attr_name, as_name),), span=stmt.span, from_module="sys",
+                )
+                continue
             if projection is None:
                 previous = self._current_try_err_block()
                 target = previous if previous is not None else self._ensure_fn_err_exit()

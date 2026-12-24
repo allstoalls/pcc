@@ -51,3 +51,11 @@ try:
     sys.no_such_name
 except AttributeError as error:
     print(error)
+
+from sys import get_lazy_imports as lazy_mode, monitoring as tool_events
+
+print(lazy_mode(), tool_events is sys.monitoring)
+try:
+    from sys import no_such_name
+except ImportError as error:
+    print(error)

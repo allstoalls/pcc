@@ -15,7 +15,7 @@ _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
 _thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
 
 # Thread key -> (firstiter, finalizer), which the thread's running event loop
-# sets, as CPython's does with sys.set_asyncgen_hooks().
+# sets, as CPython's does with the hooks of asynchronous generators.
 _hooks = {}
 
 

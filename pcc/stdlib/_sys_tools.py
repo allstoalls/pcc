@@ -9,6 +9,7 @@ CPython; what would switch one on raises NotImplementedError.
 from __future__ import annotations
 
 import sys as _sys
+from operator import index as _index
 from types import ModuleType as _ModuleType, SimpleNamespace as _SimpleNamespace
 
 from pcc.extern import c_obj, c_str, extern
@@ -41,6 +42,9 @@ generators hooks.  The attributes are read only."""
 
     __slots__ = ()
     _names = ("firstiter", "finalizer")
+
+    def __repr__(self):
+        return f"asyncgen_hooks(firstiter={self[0]!r}, finalizer={self[1]!r})"
 
 
 _AsyncGenHooks.__name__ = _AsyncGenHooks.__qualname__ = "asyncgen_hooks"
@@ -255,7 +259,7 @@ _callbacks = {}
 
 
 def _tool(tool_id, used=True):
-    if not 0 <= tool_id <= 5:
+    if not 0 <= _index(tool_id) <= 5:
         raise ValueError(f"invalid tool {tool_id} (must be between 0 and 5)")
     if used and tool_id not in _tools:
         raise ValueError(f"tool {tool_id} is not in use")
