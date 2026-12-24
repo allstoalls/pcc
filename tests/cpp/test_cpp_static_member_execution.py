@@ -106,6 +106,8 @@ def test_static_methods_link_across_independent_translation_units(tmp_path, monk
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_static_mangled_exports_match_independent_reference(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
 

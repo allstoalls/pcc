@@ -373,7 +373,7 @@ resource = importlib.resources.files("compiled_resource_pkg").joinpath("payload.
 print("dynamic", child.VALUE, child.__name__)
 print("identity", child.PACKAGE, child.__package__, child.FILE == child.__file__)
 print("resource", resource.read_text(encoding="utf-8").strip())
-print("binary", resource.read_bytes() == b"compiled resource\n")
+print("binary", resource.read_bytes() == b"compiled resource\\n")
 with importlib.resources.as_file(resource) as materialized:
     print("materialized", str(materialized).endswith("/compiled_resource_pkg/payload.txt"))
 with importlib.resources.path("compiled_resource_pkg", "payload.txt") as legacy:

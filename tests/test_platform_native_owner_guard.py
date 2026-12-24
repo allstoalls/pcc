@@ -371,6 +371,7 @@ def test_linux_windows_native_guard_rejects_and_reaps_real_host_python(
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_linux_x86_64_native_guard_runs_actual_owned_elf(tmp_path, monkeypatch):
     assert sys.platform == "linux" and platform.machine() in (
         "x86_64",

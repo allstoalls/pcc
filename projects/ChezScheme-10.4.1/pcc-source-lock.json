@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "ChezScheme-10.4.1",
+  "languages": [
+    "Scheme"
+  ],
+  "repository": "https://github.com/cisco/ChezScheme",
+  "tag": "v10.4.1",
+  "revision": "e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4",
+  "license": "Apache-2.0",
+  "prebuilt": [
+    "boot/pb/petite.boot",
+    "boot/pb/scheme.boot"
+  ],
+  "archives": [
+    {
+      "url": "https://github.com/cisco/ChezScheme/releases/download/v10.4.1/csv10.4.1.tar.gz",
+      "sha256": "2e74952db7bc177f0c3602e2217a341ba677d733eec4cd7726418c3a4e1ef308"
+    }
+  ],
+  "omitted": [
+    ".gitattributes",
+    "c/.gitattributes",
+    "lz4/.gitattributes"
+  ],
+  "files": 1164,
+  "total_bytes": 36166709,
+  "digest": "ad3e448d5a00d1619ca43c71cb0fcbccdd17b6c50ab60c4e5ad438c880af3520"
+}

@@ -2,7 +2,9 @@
 
 Reference: CPython v3.15.3 Python/gc.c:1601-1621 and docs/project-intent.md.
 Still-dead targets lose both late weakrefs without callbacks. Resurrection
-preserves them until a later true death, when the callback sees both cleared.
+preserves them until a later true death. Its callback sees its own reference
+cleared and the callback-free one still live: the collector clears references
+without callbacks only after the callbacks and finalizers have run.
 Producer/consumer thread exit removes conservative target aliases.
 
 The reference lane is separately selected with PCC_RUN_CPYTHON_REFERENCE=1

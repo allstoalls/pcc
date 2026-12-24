@@ -346,6 +346,8 @@ def test_structural_pattern_key_is_ordinal_and_nominal():
 @pytest.mark.integration
 @pytest.mark.parametrize('const_pool,repeat', [(False, False), (True, False), (False, True)])
 @pytest.mark.parametrize('namespace', ['', 'A'])
+# The compared symbol names are those of the Itanium C++ ABI.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_template_pattern_abi_matches_gcc_without_running_code(tmp_path, const_pool, repeat, namespace):
     import subprocess
     from pcc.frontends.cpp.templates import mangle_instance
@@ -388,6 +390,8 @@ def test_substitution_refuses_unknown_value_expression_without_callback():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('const_member', [False, True])
+# The compared symbol names are those of the Itanium C++ ABI.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_member_owner_can_compose_template_abi_with_gcc(tmp_path, const_member):
     import subprocess
     from pcc.frontends.cpp.template_abi import mangle_template_type

@@ -196,7 +196,7 @@ def test_retirement_keeps_error_identity_borrowed_values_and_arena_cleanup(
 
 @pytest.mark.integration
 def test_retirement_native_wire_merger_matches_same_source_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     """Real native wire ingestion, not a native liveness or memory assertion."""
     exports, summaries = _fixture(4)
@@ -243,7 +243,7 @@ def test_retirement_native_wire_merger_matches_same_source_cpython(
     assert reference.stderr == ""
     assert reference.stdout == "4 5 4\nTrue\n"
     expected_wires = [(tmp_path / f"reference_{index}.wire").read_bytes() for index in range(4)]
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )

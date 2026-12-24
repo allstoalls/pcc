@@ -310,14 +310,14 @@ class StaticTestRunnerLoweringMixin:
             self.builder.position_at_end(with_skips)
             fmt = self._ptr_to_cstr(
                 self._cstr_global(
-                    "%ld passed, %ld failed, %ld skipped\n", ".fmt_pcc_pytest_skips",
+                    "%lld passed, %lld failed, %lld skipped\n", ".fmt_pcc_pytest_skips",
                 )
             )
             self.builder.call(self._printf, [fmt, passed, failed, skipped])
             self.builder.branch(summarized)
             self.builder.position_at_end(without_skips)
         fmt = self._ptr_to_cstr(
-            self._cstr_global("%ld passed, %ld failed\n", ".fmt_pcc_pytest")
+            self._cstr_global("%lld passed, %lld failed\n", ".fmt_pcc_pytest")
         )
         self.builder.call(self._printf, [fmt, passed, failed])
         if summarized is not None:

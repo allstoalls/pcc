@@ -36,6 +36,8 @@ def test_template_d1_originals_match_cpp17(name, units, tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_invalid_template_d1_original_is_rejected_by_reference(name, source, code, tmp_path,
                                                               record_property):
     ifndr = name in IFNDR

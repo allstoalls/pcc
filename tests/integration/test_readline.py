@@ -26,7 +26,6 @@ READLINE_HISTORY_TEST_MAIN = os.path.join(
 READLINE_MAKEFILE = os.path.join(READLINE_DIR, "Makefile")
 READLINE_MAKE_GOAL = "libreadline.a"
 READLINE_HISTORY_MAKE_GOAL = "libhistory.a"
-READLINE_HISTORY_LINK_ARGS = ["-ltermcap"]
 READLINE_CONFIG_LOCK = os.path.join(
     tempfile.gettempdir(),
     f"pcc-readline-build-{hashlib.sha256(READLINE_DIR.encode('utf-8')).hexdigest()[:16]}.lock",
@@ -116,7 +115,6 @@ def test_readline_runtime_with_mcjit_depends_on():
         jobs=translation_unit_jobs(),
         include_dirs=translation_unit_include_dirs(units),
         cpp_args=_readline_history_cpp_args(),
-        link_args=READLINE_HISTORY_LINK_ARGS,
     )
 
     assert result == 0

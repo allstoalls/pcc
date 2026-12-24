@@ -144,6 +144,8 @@ def test_continuation_unregister_frees_only_after_graph_unlock():
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
+# The test reads the object with nm and expects a Mach-O or ELF TLS helper.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_root_registry_object_has_exact_raw_closure(tmp_path: Path, emitter: str):
     obj, ir_text = _compile_object(tmp_path, emitter)
     assert RAW_GLOBAL_IMPORTS <= FREESTANDING_GC_RUNTIME_GLOBALS

@@ -28,13 +28,20 @@ static void end_mutator(void) {
 }
 
 static void before_shutdown(void) {
-    if (!pcc_gc_backend0_full_counter(3) || !pcc_gc_backend0_full_counter(5)
-        || !pcc_gc_backend0_full_counter(4)) abort();
+    long long phase = pcc_gc_backend0_full_counter(3), alive = pcc_gc_backend0_full_counter(5);
+    if (!phase || !alive || !pcc_gc_backend0_full_counter(4)) {
+        fprintf(stderr, "the scan ended before the exit: phase %lld, worker %lld\n", phase, alive);
+        abort();
+    }
     observed_scan = 1;
 }
 
 static void after_shutdown(void) {
-    if (!observed_scan || pcc_gc_backend0_full_counter(5) || pcc_gc_full_worker_handle) abort();
+    if (!observed_scan || pcc_gc_backend0_full_counter(5) || pcc_gc_full_worker_handle) {
+        fprintf(stderr, "the worker was not joined: worker %lld, handle %p\n",
+                (long long)pcc_gc_backend0_full_counter(5), pcc_gc_full_worker_handle);
+        abort();
+    }
     end_mutator();
     puts("exited during scan; worker joined");
 }
@@ -44,7 +51,8 @@ int main(int argc, char **argv) {
     py_gc_init();
     py_gc_disable();
     PyObject *old = py_list_new(0);
-    for (int i = 0; i < 30000; i++) {
+    /* Enough objects that a descheduled mutator still exits during the scan. */
+    for (int i = 0; i < 300000; i++) {
         PyObject *item = py_list_new(0);
         py_list_append(old, item);
         py_decref(item);

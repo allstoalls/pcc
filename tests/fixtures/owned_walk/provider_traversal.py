@@ -14,7 +14,9 @@ def files(root):
 
 
 def main(root):
-    assert sorted(str(path.relative_to(Path(root))) for path in files(Path(root))) == ['a/a.txt', 'a/deep/deep.txt', 'b/b.txt', 'root.txt']
+    a, b, link = os.path.join(root, 'a'), os.path.join(root, 'b'), os.path.join(root, 'link')
+    missing = os.path.join(root, 'missing')
+    assert sorted(path.relative_to(Path(root)).as_posix() for path in files(Path(root))) == ['a/a.txt', 'a/deep/deep.txt', 'b/b.txt', 'root.txt']
     for count in range(3):
         walker = os.walk(root)
         first = next(walker)
@@ -23,19 +25,19 @@ def main(root):
         gc.collect()
         directories[:] = ['b', 'a']
         rows = [path for path, dirs, names in walker]
-        assert rows == [root + '/b', root + '/a', root + '/a/deep']
+        assert rows == [b, a, os.path.join(a, 'deep')]
     bottom = [path for path, dirs, names in os.walk(root, topdown=False)]
     assert bottom[-1] == root
-    assert bottom.index(root + '/a/deep') < bottom.index(root + '/a')
-    assert root + '/link' not in bottom
+    assert bottom.index(os.path.join(a, 'deep')) < bottom.index(a)
+    assert link not in bottom
     followed = [path for path, dirs, names in os.walk(root, followlinks=True)]
-    assert root + '/link' in followed and root + '/link/deep' in followed
+    assert link in followed and os.path.join(link, 'deep') in followed
     errors = []
     def onerror(error):
         gc.collect()
         errors.append((error.errno, error.filename))
-    assert list(os.walk(root + '/missing', onerror=onerror)) == []
-    assert errors == [(2, root + '/missing')]
+    assert list(os.walk(missing, onerror=onerror)) == []
+    assert errors == [(2, missing)]
     iterator = os.walk(root)
     next(iterator)[1][:] = []
     gc.collect()

@@ -352,7 +352,7 @@ if __name__ == '__main__':
 
 @pytest.mark.integration
 def test_native_real_parser_and_both_mergers_match_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     program = (
         "from pcc.frontends.python.py_lift import parse_and_lift\n"
@@ -372,7 +372,7 @@ def test_native_real_parser_and_both_mergers_match_cpython(
     assert reference.returncode == 0, reference.stdout + reference.stderr
     assert reference.stderr == ""
     assert reference.stdout.endswith("REEXPORT_ROUND_CONVERGENCE_OK\n")
-    python_program_compiler(str(source), str(executable), backend="self",
+    compiler_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
     for collector in ("0",):
         result = subprocess.run([str(executable)], cwd=tmp_path,

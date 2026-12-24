@@ -4,6 +4,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.passes import PassContext
 from pcc.frontends.c.passes.llvm_explicit import (
+    _walk,
     AlignmentFromAssumptionsPass,
     AnnotationRemarksPass,
     CGProfilePass,
@@ -686,6 +687,34 @@ def test_constmerge_rewrites_duplicate_static_const_scalar_uses():
     assert isinstance(ret, c_ast.Return)
     assert isinstance(ret.expr, c_ast.ID)
     assert ret.expr.name == "alpha"
+
+
+@pytest.mark.parametrize("use", (
+    "({ int copy = beta; copy; })",
+    "sizeof(int[beta]) == 28 ? beta : 0",
+    "*(int[]){beta}",
+    "_Generic(1, int: beta, default: 0)",
+))
+def test_constmerge_rewrites_uses_in_every_expression(use):
+    ast = _transformed_ast(
+        "static const int alpha = 7; static const int beta = 7; int f(void) { return " + use + "; }",
+        ConstMergePass(),
+    )
+    names = {node.name for node in _walk(ast) if isinstance(node, c_ast.ID)}
+    assert "alpha" in names and "beta" not in names
+
+
+@pytest.mark.parametrize("other", (
+    "struct S { int beta; }; int g(struct S *s) { return s->beta; }",
+    "int g(void) { enum { beta = 5 }; return beta; }",
+    "int g(int beta) { return beta; }",
+))
+def test_constmerge_keeps_a_name_that_means_something_else(other):
+    ast = _transformed_ast(
+        "static const int alpha = 7; static const int beta = 7; int f(void) { return beta; } " + other,
+        ConstMergePass(),
+    )
+    assert {ext.name for ext in ast.ext if isinstance(ext, c_ast.Decl) and ext.init} == {"alpha", "beta"}
 
 
 def test_constmerge_keeps_duplicate_when_address_is_taken():

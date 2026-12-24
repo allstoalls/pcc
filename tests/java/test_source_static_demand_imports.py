@@ -272,7 +272,7 @@ def test_accessible_static_demand_types_are_not_silently_dropped(sources, monkey
 ])
 def test_static_demand_preserves_missing_and_noncanonical_dependencies(imports, code):
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(project(imports, "return 42;", FIELD), entry_class="app.Main")
+        static_sources(project(imports, "return 42;", FIELD), entry_class="app.Main")
     assert caught.value.code == "java.unsupported." + code
 
 

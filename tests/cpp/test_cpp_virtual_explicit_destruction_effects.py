@@ -56,6 +56,7 @@ def test_virtual_explicit_destructor_with_an_external_call_executes(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_potentially_throwing_virtual_destructor_with_an_unknown_call_executes(tmp_path):
     source = source_for("mark(total);", "noexcept(false)")
     assert_both(tmp_path, (("helper.cpp", source),))
@@ -110,6 +111,7 @@ def test_nonthrowing_explicit_destructor_allows_external_callees_and_open_overri
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("specifier", "effect", "extra"), INTERNAL_HELPERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_potentially_throwing_explicit_destructor_with_unknown_callees_executes(tmp_path, specifier, effect, extra):
     assert_both(tmp_path, (("unknown.cpp", source_for_internal_helper(specifier, effect, "noexcept(false)")),) + extra)
 
@@ -162,6 +164,7 @@ def test_nonthrowing_d1_member_effects_can_resolve_across_translation_units(tmp_
 
 @pytest.mark.integration
 @pytest.mark.parametrize("body,extra", LATE_MEMBERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_potentially_throwing_member_effects_can_resolve_across_translation_units(tmp_path, body, extra):
     extra = extra.replace(late_member_header(), late_member_header("noexcept(false)"))
     assert_both(tmp_path, (("destructor.cpp", late_member_source(body, "noexcept(false)")), ("extra.cpp", extra)))
@@ -221,6 +224,7 @@ def test_nonthrowing_recursive_member_component_can_resolve_outgoing_edges(tmp_p
 
 @pytest.mark.integration
 @pytest.mark.parametrize("members,extra", RECURSIVE_MEMBERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_potentially_throwing_recursive_members_can_resolve_outgoing_edges(tmp_path, members, extra):
     extra = extra.replace(recursive_member_header(), recursive_member_header("noexcept(false)"))
     assert_both(tmp_path, (("recursion.cpp", recursive_member_source(members, "noexcept(false)")), ("extra.cpp", extra)))

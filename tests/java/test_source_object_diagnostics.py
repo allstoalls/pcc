@@ -18,7 +18,6 @@ def program(body="", members="", imports=""):
 GAPS = {
     "try": (program("try{zero();}finally{}"), "runtime-statements", "try statements require shared exception unwinding"),
     "synchronized": (program("synchronized(o){}"), "runtime-statements", "synchronized statements require shared exception"),
-    "assert": (program("assert zero()==0;"), "assert-statements", "assertion status"),
     "generic-method": (program(members="static <T> T id(T t){return t;}"), "generic-declarations", "type-argument inference"),
     "bounded-parameter": (program(members="static class B<T extends Number>{}"), "generic-declarations", "bounded type parameters"),
     "unchecked-cast": (program("Box<String> b=(Box<String>)o;", "static class Box<T>{T t;}"), "generic-declarations", "heap-pollution"),
@@ -29,7 +28,7 @@ GAPS = {
     "method-reference": (program("Runnable r=P::zero;"), "object-expressions", "method references"),
     "class-literal": (program("Object c=P.class;"), "object-expressions", "class literals"),
     "get-class": (program("Object c=o.getClass();"), "implicit-type-metadata", "getClass"),
-    "instanceof-pattern": (program("if(o instanceof String s){}"), "object-expressions", "pattern-variable"),
+    "record-pattern": (program("if(o instanceof Point(int x)){}"), "object-expressions", "record patterns"),
     "switch-expression": (program("int k=switch(zero()){default->1;};"), "switch-expressions", "value-producing"),
     "string-switch": (program('switch("a"){case "a":}'), "runtime-statements", "hashed label"),
     "volatile": (program(members="static volatile int v;"), "special-method-modifiers", "memory model"),
@@ -41,7 +40,7 @@ GAPS = {
     "finalize": (program(members="static class F{protected void finalize(){}}"), "implicit-type-metadata", "finalize"),
     "unowned-type": (program(imports="import java.util.TreeMap;"), "source-dependency", "java.util.TreeMap"),
     "unowned-method": (program('int k="a".codePointAt(0);'), "implicit-type-metadata", "no method codePointAt"),
-    "on-demand-import": (program(imports="import java.util.*;"), "on-demand-imports", "on-demand imports"),
+    "on-demand-import": (program(imports="import java.awt.*;"), "source-dependency", "supplied source for package java.awt"),
 }
 
 INVALID = {

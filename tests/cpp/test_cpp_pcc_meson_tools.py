@@ -222,6 +222,7 @@ assert(meson.get_compiler('cython').get_id() == 'cython', 'expected Cython gener
     assert "Cython compiler for the host machine:" in selected.stdout
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64",))
 @pytest.mark.parametrize("lang, suffix", [("c", "c"), ("cpp", "cpp")])
 def test_depfile_records_only_used_physical_headers_and_preserves_on_failure(

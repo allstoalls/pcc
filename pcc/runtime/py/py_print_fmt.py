@@ -51,7 +51,6 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
-    write,
 )
 
 
@@ -68,6 +67,7 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 fflush = extern("fflush", (c_ptr,), c_int32)
+pcc_platform_write_text = extern("pcc_platform_write_text", (c_int64, c_ptr, c_int64), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -116,7 +116,7 @@ def _write_fd_all(data, n: int) -> None:
     done: int = 0
     failed: int = 0
     while done < n and failed == 0:
-        wrote: int = write(1, ptr_add(data, done), n - done)
+        wrote: int = pcc_platform_write_text(1, ptr_add(data, done), n - done)
         if wrote <= 0:
             failed = 1
         else:

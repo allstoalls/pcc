@@ -177,6 +177,8 @@ def test_strict_gc3_known_object_gate_rejects_deallocating_header_state():
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_root_operations_object_has_exact_raw_closure(tmp_path: Path, emitter: str):
     obj = _compile_object(tmp_path, emitter)
     # This control word belongs to the diagnostic runtime,
@@ -425,6 +427,8 @@ def test_gray_counter_survives_threaded_increment_decrement(
     assert result.stdout == "final:0\n"
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_strict_gc3_known_object_gate_executes_deallocating_rejection(
     tmp_path: Path,
     pcc_runtime_archive: Path,

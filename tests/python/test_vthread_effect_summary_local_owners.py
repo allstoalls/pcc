@@ -244,7 +244,7 @@ def test_summary_only_preserves_analysis_failure_and_partial_summary(
 
 @pytest.mark.integration
 def test_summary_owner_program_matches_same_source_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     """Owned parser/analyzer execution, not GC pressure or Stage2 qualification."""
     analyzed_source, exports = _chain_fixture(32)
@@ -293,7 +293,7 @@ def test_summary_owner_program_matches_same_source_cpython(
         parse_and_lift(analyzed_source, "unit.py", "unit"), "unit", exports,
     )
     assert analysis.read_closed_world_vthread_effect_summary(str(reference_path)) == expected
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )

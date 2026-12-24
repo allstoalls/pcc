@@ -1773,6 +1773,10 @@ def test_cpp_ordinary_binds_the_cwg96_reference_before_tool_capture():
     markers = workflow.split("\n  pytest-markers:\n", 1)[1].split("\n  cpp17:", 1)[0]
     assert "runner.os == 'Linux' && matrix.partition != 'pressure'" in markers
     assert markers.index("PCC_CPP_REFERENCE=/usr/bin/clang++-19") < markers.index("scripts/ci_pytest_markers.py")
+    # Tests that compare with a C++17 reference need one named on both systems.
+    for oracle in ("PCC_CPP_ORACLE=/usr/bin/clang++-19", "PCC_CPP_ORACLE=$(command -v clang++)",
+                   "PCC_CLANG_C_REFERENCE=/usr/bin/clang-19"):
+        assert markers.index(oracle) < markers.index("scripts/ci_pytest_markers.py")
 
 
 def test_cpp_reference_group_allows_serial_module_batches():

@@ -260,6 +260,7 @@ def test_complex_values_emit_objects(target, source):
     assert _object(source, target, 2)
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("use,reduced", (("", False), ("double g(void) { return creal(1.0); }", True)))
 def test_complex_values_select_the_reduced_passes(use, reduced, monkeypatch):
     """<Python.h> includes <complex.h>; its prototypes alone are not a use.

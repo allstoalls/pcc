@@ -81,6 +81,7 @@ def test_global_names_give_the_same_modules_as_the_ir_text():
 GHOST = '@.pcc.compiled.mod.ghost = internal constant [6 x i8] c"ghost\\00"\n'
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_a_program_of_one_module_checks_its_compiled_imports(tmp_path, monkeypatch):
     generate = layer1.L1CodeGen.generate
 

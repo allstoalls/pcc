@@ -39,6 +39,7 @@ LAYOUTS = [
 ]
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("platform,machine,triple,call,offsets", LAYOUTS,
                          ids=[row[2] for row in LAYOUTS])
 def test_fstat_record_reads_each_target_struct_stat(platform, machine, triple, call,

@@ -96,6 +96,7 @@ def test_on_mode_use_load_body_has_no_py_cpy():
     )
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_off_mode_still_uses_py_cpy_for_load():
     """Historical guard. OFF mode no longer falls through to
     ``py_cpy_*`` for ``builder.load(...)`` — pcc improved the OFF-side

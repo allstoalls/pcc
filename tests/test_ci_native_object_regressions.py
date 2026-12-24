@@ -914,7 +914,7 @@ def test_two_root_regression_reuses_the_explicit_owned_helper(tmp_path, monkeypa
         callspec=SimpleNamespace(params={"python_program_compiler": "pcc0"}),
     ))
     probe.test_two_root_cleanup_error_path_native_five_gc(
-        compiler, request, archive, tmp_path, capfd,
+        compiler, request, archive, tmp_path, capfd, None,
     )
     assert calls == [
         ((probe.TWO_ROOT_PROGRAM, "TWO_ROOT_CLEANUP_EXCEPTION_OK\n", tmp_path / "gc0",
@@ -934,7 +934,7 @@ def test_two_root_regression_reuses_the_explicit_owned_helper(tmp_path, monkeypa
     native = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                   and node.name == "test_two_root_cleanup_error_path_native_five_gc")
     assert [arg.arg for arg in native.args.args] == [
-        "python_program_compiler", "request", "explicit_owned_runtime", "tmp_path", "capfd",
+        "python_program_compiler", "request", "explicit_owned_runtime", "tmp_path", "capfd", "tuple_call",
     ]
     assert ast.unparse(native.decorator_list[0]) == "pytest.mark.integration"
     fixture_mark = native.decorator_list[1]

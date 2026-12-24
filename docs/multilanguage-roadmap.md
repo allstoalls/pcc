@@ -6,7 +6,7 @@ The project remains PCC; unrelated repositories are outside this work.
 
 ## Outcome and priority
 
-1. The C++, Rust, Java and Go frontends and their required shared infrastructure are the current highest implementation priority. C++17 remains general; NumPy is one consumer, not its specification.
+1. Python comes first, and the source languages are a [closed list](project-intent.md#the-source-languages-are-a-closed-list) (maintainer, 2026-12-24). Among the other languages, the C++, Rust, Java and Go frontends and their required shared infrastructure are the current highest implementation priority. C++17 remains general; NumPy is one consumer, not its specification.
 2. Second priority: build and import unmodified NumPy 2.4.4 with the owned PCC toolchain. Close the pure-C extension chain first on Linux; macOS arm64 remains required. User-reported Mac results are external evidence; separately authorized cloud macOS CI is a distinct source-labeled lane. Do not access or run on the user's Mac.
 3. Develop Go, Java and Rust frontends in parallel toward the same conformance and real-project standard as C. Initial subsets are milestones, not completion.
 4. Common infrastructure and correctness work must support these outcomes. Do not replace language implementation with unrelated cleanup or benchmark tuning.
@@ -22,7 +22,7 @@ Sharing an IR is necessary but insufficient. Agree and test these boundaries bef
 - **Memory:** one owned allocator and shared GC/root machinery. Rust-owned ordinary allocations are not tracing-GC objects. Language-specific object layouts remain valid; do not impose a universal object header that breaks Itanium layout or Java/Go dispatch semantics.
 - **GC metadata:** compiled frames need exact roots and aggregate pointer maps. State when roots become visible and when values are initialized/retired. Moving, concurrent and finalization behavior require actual collector-specific tests, not merely five launches.
 - **Scheduling:** use shared blocking/wakeup mechanisms. Define OS/platform threads separately from logical virtual threads. Carrier-local state is not automatically virtual-thread-local. Explicitly specify errno, TLS, exception state, callbacks, pinning and suspension boundaries.
-- **Exceptions:** one mechanism to walk frames and enter landings ([marks after a call](../pcc/backend/self_backend_unwind.py)), with language-specific handler and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
+- **Exceptions:** one mechanism to walk frames and enter landings ([marks after a call](../pcc/backend/self_backend_unwind.py)), with language-specific handler and cleanup rules. The [design](design/shared-exception-unwinding.md) makes the C++ walker common and gives Java `try`. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
 - **Generics:** reuse instantiation identity, memoization, work queues and cycle handling where correct. C++ overload/SFINAE, Rust traits and Go constraints retain their own rules.
 - **Tests:** reuse project materialization, source/manifest integrity, compile/link/run ownership and exact-output checks. Unsupported source is a capability failure, never a semantic pass just because a reference accepts it.
 
@@ -57,6 +57,55 @@ The existing class-file/JAR reader and static-bytecode AOT work is frozen histor
 Implement source classes, objects, strings and arrays, then the runtime contracts they require: class initialization, monitors, platform/virtual thread distinctions, configured reflection and native interfaces. Runtime-bound Object/Class/Thread/String internals and native operations are owned pcc-Python implementations over the shared allocator/GC/scheduler. Other class-library functionality must come from suitable original sources or independent implementations. OpenJDK behavior/specifications may be studied, but GPL implementation code is not translated into PCC.
 
 Accept with source-level conformance inputs, relevant licensed tests and unmodified real applications with their own tests. Bytecode-reader tests or one method selected from a library do not qualify Java source compilation or that library. No source availability gap may silently select an external-bytecode fallback.
+
+### Scala and Apache Spark
+
+The user chose Apache Spark on 2026-12-24 as the Java target, with NumPy's
+rule: pcc alone builds it from source and passes its own tests. Spark 4.3.0
+has 860 production files in Java and 3,307 in Scala 2.13, so it needs a Scala
+frontend. This covers the Scala 2.13 that Spark and its dependencies use. It
+covers neither Scala 3 nor the whole of Scala 2.13.
+
+Scala shares the object model, class library, collector and exceptions of the
+Java frontend. Scala and Java files of one module refer to each other, so both
+frontends must resolve names in one project. Neither goes through class files.
+
+1. Compile the Java module `common/sketch` whole and run it against a reference
+   JDK. The [frontier test](../tests/java/test_source_spark_project.py) names the
+   first blocker of each file.
+2. Compile the other Java modules: `common/utils-java`, `common/variant`,
+   `common/kvstore`, `common/unsafe`, `common/network-common` and `launcher`.
+   They need exceptions, threads, NIO and memory access through `Unsafe`.
+3. Parse Scala 2.13: `Partition.scala` first, then every Spark file.
+4. Check and lower Scala: classes, traits and their linearization, objects,
+   case classes, pattern matching, closures, by-name arguments, implicits,
+   higher-kinded types and type inference. Compile the Scala 2.13.18 standard
+   library from its own source.
+5. Compile Spark's dependencies from source, including Netty and Hadoop.
+6. Compile the Java code that Spark SQL generates inside the running program,
+   and give `ClosureCleaner` the closure information it reads from bytecode.
+7. Run a local Spark job, then Spark's own JUnit and ScalaTest suites, with
+   pcc0 and with pcc1.
+
+### Languages with only a parser
+
+Scala is described above. TypeScript, Scheme, OCaml, Prolog and Haskell have a
+scanner and a parser written in Python, and nothing else: no names, no types and
+no code. `scripts/source_frontier.py LANGUAGE` parses the whole target and
+compares the first blocker of each file with the record in `tests/LANGUAGE/`.
+
+Parsing more files does not make pcc more capable. Each language is here for
+what it demands of the shared compiler and runtime, so its next step builds one
+such ability. The order follows the [work order](status.md#work-order), and
+Python comes first.
+
+| Language | Abilities it demands | Next step |
+| --- | --- | --- |
+| Scheme | Proper tail calls, multiple values, first-class continuations, hygienic macros and code generation at run time | A tail call that every self backend guarantees. Today only some calls qualify, as an optimization. |
+| OCaml | Type inference with modules and functors, algebraic data types, effect handlers | Infer the types of `stdlib/list.mli` and `list.ml`, then compile their pattern matches. |
+| Prolog | Unification, backtracking, cut, attributed variables | Compile Scryer's Rust engine with the Rust frontend. It then reads `src/lib` itself. |
+| Haskell | Lazy evaluation, type classes, higher-rank types and GHC's extensions | A thunk of the shared managed runtime that is evaluated once and then replaced by its value. |
+| TypeScript | Structural types, closures over mutable variables, `async` and generators with JavaScript values | Check structural types, then compile a closure that shares a variable with its function. |
 
 ### Rust
 

@@ -2,7 +2,7 @@
 
 sys.stdout.write / sys.stderr.write helpers with TextIOWrapper.write
 semantics: a non-str argument raises TypeError, every UTF-8 byte is written
-through the platform write() intrinsic (a failure raises OSError) and the
+through pcc_platform_write_text (a failure raises OSError) and the
 result is the number of characters written. After the program assigned another
 object to sys.stdout or sys.stderr, its own method is called instead.
 
@@ -40,7 +40,7 @@ py_exc_new           = extern("py_exc_new",           (c_int64, c_ptr),         
 py_raise_owned       = extern("py_raise_owned",       (c_ptr,),                   c_void)
 py_os_raise_errno    = extern("py_os_raise_errno",    (c_int64,),                 c_void)
 pcc_errno_get        = extern("pcc_errno_get",        (),                         c_int32)
-pcc_platform_write   = extern("pcc_platform_write",   (c_int64, c_ptr, c_int64),  c_int64)
+pcc_platform_write_text = extern("pcc_platform_write_text", (c_int64, c_ptr, c_int64), c_int64)
 
 
 py_incref            = extern("py_incref",            (c_ptr,),                   c_void)
@@ -95,7 +95,7 @@ def _write_fd(fd: int, text):
     while done < total:
         # Re-read the payload after every call: no object is held raw
         # across the system call.
-        wrote: int = pcc_platform_write(fd, ptr_add(py_str_utf8(text), done), total - done)
+        wrote: int = pcc_platform_write_text(fd, ptr_add(py_str_utf8(text), done), total - done)
         if wrote < 0:
             number: int = _write_failure_errno(wrote)
             if number != 4:

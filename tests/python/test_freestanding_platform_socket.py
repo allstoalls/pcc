@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 import platform
 import subprocess
@@ -244,6 +245,7 @@ def test_platform_socket_has_only_named_darwin_boundary(tmp_path):
         assert undefined.stdout.strip() == ""
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_linux_platform_socket_uses_raw_syscalls(tmp_path, monkeypatch):
     from pcc.backend.self_backend_dispatch import emit_self_asm
     from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin

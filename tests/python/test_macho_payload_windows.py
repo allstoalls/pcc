@@ -3,6 +3,7 @@
 from dataclasses import replace
 import io
 import sys
+import tracemalloc
 import weakref
 
 import pytest
@@ -215,7 +216,7 @@ def test_staged_symbol_validation_retires_names_before_index_build(monkeypatch):
     symbols = tuple(obj.TextSymbol("_alias" + str(i), 0) for i in range(1024))
     staged = _stage((lambda: replace(_data(), symbols=symbols),), budget)
     # Enough for the rows and index, but not another concurrent name table.
-    budget.limit_bytes = 3 * 1024 * 1024
+    budget.limit_bytes = 9 * 1024 * 1024 // 4
     original_names = native._validate_source_undefined_names
     original_rows = native._final_symbol_rows
     references = []
@@ -237,6 +238,29 @@ def test_staged_symbol_validation_retires_names_before_index_build(monkeypatch):
         host.close_staged_source_rows(source)
 
 
+def test_symbol_rows_and_index_each_fit_one_table_allowance():
+    """Admission charges one table allowance for each of these two phases."""
+    count = 4096
+    symbols = tuple(obj.TextSymbol("_alias" + str(i), (1 << 33) + i, external=bool(i % 2))
+                    for i in range(count))
+    undefined = tuple("_needed" + str(i) for i in range(count))
+    allowance = host._Ledger(_factory_budget()).mapping(2 * count)
+    tracemalloc.start()
+    try:
+        rows = native._final_symbol_rows(
+            [replace(_data(), symbols=symbols)], undefined, set(), [1 << 34],
+        )
+        rows_retained, rows_peak = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        index = {row["name"]: position for position, row in enumerate(rows)}
+        _, index_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(index) == len(rows) == 2 * count
+    assert 0 < rows_peak < allowance
+    assert 0 < index_peak - rows_retained < allowance
+
+
 def test_source_recounts_surviving_metadata_before_opening_payload_window(monkeypatch):
     budget = _factory_budget()
 
@@ -251,7 +275,7 @@ def test_source_recounts_surviving_metadata_before_opening_payload_window(monkey
     staged = _stage((section,), budget)
     store = staged[2]
     backing = store.backing_bytes(0)
-    budget.limit_bytes = 2 * 1024 * 1024
+    budget.limit_bytes = 3 * 1024 * 1024 // 2
     admissions, check = [], budget.check_peak
 
     def admitted(raw, *, records=0, entries=0, label="stack-map"):

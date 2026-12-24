@@ -11,12 +11,14 @@ plain __DATA,<name> section, as as(1) does, and every other target and
 section kind is an explicit gap.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
 
 import pytest
 
+from pcc.driver.project import TranslationUnit
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 
 PROGRAMS = {
@@ -32,7 +34,7 @@ PROGRAMS = {
         int main(void) { struct P *p = &g; p->c = 1; p->i = 30; p->s = 11; return p->c + p->i + p->s; }
     ''', 42),
     "packed-tag-position": (r'''
-        struct __attribute__((packed)) Q { char c; long l; };
+        struct __attribute__((packed)) Q { char c; long long l; };
         int main(void) { return (int)sizeof(struct Q) + 33; }
     ''', 42),
     "packed-member": (r'''
@@ -84,8 +86,15 @@ PROGRAMS = {
         struct __attribute__((packed)) Z { char a; int : 0; char b; };
         struct __attribute__((packed)) Q { char a; int b : 3; char x; short y : 15; };
         struct M { char a; int b : 4 __attribute__((packed)); int c : 30 __attribute__((packed)); };
+        /* AAPCS64 aligns a record to its zero-width bit-fields, even a packed one. */
+        #if defined(__aarch64__) && !defined(__APPLE__)
+        enum { Z_SIZE = 8, Z_ALIGN = 4 };
+        #else
+        enum { Z_SIZE = 5, Z_ALIGN = 1 };
+        #endif
         int main(void) {
-            return (sizeof(struct S70) == 3) + (sizeof(struct S4) == 16) + (sizeof(struct Z) == 5)
+            return (sizeof(struct S70) == 3) + (sizeof(struct S4) == 16)
+                 + (sizeof(struct Z) == Z_SIZE && _Alignof(struct Z) == Z_ALIGN)
                  + (sizeof(struct Q) == 5) + (sizeof(struct M) == 6) + (_Alignof(struct M) == 1) + 36;
         }
     ''', 42),
@@ -156,7 +165,7 @@ PROGRAMS = {
     ''', 42),
     "transparent-union-arguments": (r'''
         struct A { int a; }; struct B { long skip; int b; };
-        typedef union { struct A *a; struct B *b; const char *text; long number; } any
+        typedef union { struct A *a; struct B *b; const char *text; long long number; } any
             __attribute__((__transparent_union__));
         union __attribute__((transparent_union)) either { struct A *a; void *raw; };
         static int kind(int which, any value) {
@@ -208,6 +217,34 @@ GAPS = {
 def test_gnu_attribute_programs_execute(name):
     source, expected = PROGRAMS[name]
     assert CEvaluator().evaluate(source) == expected
+
+
+# sizeof and _Alignof of each record, as Clang lays it out. Only AAPCS64 counts
+# the type of an unnamed bit-field in its record's alignment.
+UNNAMED_BIT_FIELD_RECORDS = (
+    ("struct {0} {{ char a; int : 0; char b; }}", (5, 1), (8, 4)),
+    ("struct {0} {{ char a; int : 5; char b; }}", (3, 1), (4, 4)),
+    ("struct {0} {{ char a; long long : 0; }}", (8, 1), (8, 8)),
+    ("struct {0} {{ char a; int b : 3; short : 0; char c; }}", (4, 4), (4, 4)),
+    ("struct __attribute__((packed)) {0} {{ char a; int : 0; char b; }}", (5, 1), (8, 4)),
+    ("struct __attribute__((packed)) {0} {{ char a; int : 9; char b; }}", (4, 1), (4, 1)),
+    ("union {0} {{ int : 20; char a; }}", (3, 1), (4, 4)),
+    ("union {0} {{ int : 0; char a; }}", (1, 1), (4, 4)),
+)
+
+
+@pytest.mark.parametrize("target,column", (
+    ("arm64-apple-darwin", 1), ("x86_64-unknown-linux-gnu", 1), ("aarch64-unknown-linux-gnu", 2)))
+def test_unnamed_bit_fields_align_their_record_only_in_aapcs64(target, column):
+    records = [row[0].format(f"R{index}") for index, row in enumerate(UNNAMED_BIT_FIELD_RECORDS)]
+    tags = [record.split()[0] + f" R{index}" for index, record in enumerate(records)]
+    source = ";\n".join(records) + ";\nint table[] = {" + ", ".join(
+        f"sizeof({tag}), _Alignof({tag})" for tag in tags) + "};\n"
+    compiled = CEvaluator(backend="self", target_triple=target).compile_translation_units(
+        [TranslationUnit("records.c", None, source)], use_compile_cache=False, use_system_cpp=False)
+    table = next(line for line in compiled[0][1].splitlines() if line.startswith("@table = "))
+    values = [int(value) for value in re.findall(r"i32 (\d+)", table.split("] [", 1)[1])]
+    assert values == [number for row in UNNAMED_BIT_FIELD_RECORDS for number in row[column]]
 
 
 @pytest.mark.parametrize("name", GAPS)
@@ -380,10 +417,19 @@ def test_linker_array_object_links_with_ld64_like_the_reference(tmp_path):
     assert outputs["pcc"] == outputs["reference"] == "1320\n"
 
 
+# GCC for MinGW lays out bit-fields as Microsoft's compiler does.
+BIT_FIELD_LAYOUTS = ("packed-bit-field-layout", "packed-bit-field-odd-window",
+                     "packed-bit-field-wide-window", "packed-bit-field-initializers")
+
+
 @pytest.mark.integration
 # no reference C compiler
 @pytest.mark.pcc_gate(probe=lambda: reference_compiler() is not None)
-@pytest.mark.parametrize("name", PROGRAMS)
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.pcc_gate(platforms=("linux", "darwin")))
+    if name in BIT_FIELD_LAYOUTS else name
+    for name in PROGRAMS
+])
 def test_gnu_attribute_programs_match_the_reference_compiler(name, tmp_path):
     source, expected = PROGRAMS[name]
     unit = tmp_path / "original.c"

@@ -275,7 +275,7 @@ def test_fresh_repeat_reset_failure_keeps_pre_failure_summary(monkeypatch):
 
 @pytest.mark.integration
 def test_fresh_reset_program_matches_same_source_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     """Owned parser/analyzer execution, not GC pressure or Stage2 qualification."""
     program = (
@@ -314,7 +314,7 @@ def test_fresh_reset_program_matches_same_source_cpython(
     assert reference.stdout.splitlines() == [
         "|".join(expected["publish"]), "|".join(expected["seeds"]),
     ]
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )

@@ -888,6 +888,9 @@ class Preprocessor:
         predefines.update(c_target_predefines(target_triple))
         for name, value in predefines.items():
             self.macros[name] = Macro(name, value)
+        if target_os == "win32":
+            # As MinGW does: the Windows spelling of an attribute.
+            self.macros["__declspec"] = Macro("__declspec", "__attribute__((a))", ["a"])
         if defines:
             for name, value in defines.items():
                 self.macros[name] = Macro(name, str(value))

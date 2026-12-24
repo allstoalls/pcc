@@ -1,0 +1,16 @@
+{
+ "language": "ocaml",
+ "files": 150,
+ "blocked": {
+  "templates/float.template.mli": [
+   "501:1",
+   null,
+   "unexpected `FLOATARRAY`, expected `end` for the `sig` at line 500, column 16"
+  ],
+  "templates/moreLabels.template.mli": [
+   "36:1",
+   null,
+   "unexpected `HASHTBL`, expected `end` for the `sig` at line 35, column 18"
+  ]
+ }
+}

@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from pcc.backend import macho_codesign
 from pcc.backend.arm64_asm_driver import assemble_file
 from pcc.backend.macho_exec import link_executable
@@ -11,6 +13,7 @@ from pcc.backend.native_object import NativeObject
 from pcc.frontends.python.pipeline import compile_python_multi
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_compiled_signature_validator_checks_padding_and_page_hashes(
     tmp_path, pcc_runtime_archive,
 ):

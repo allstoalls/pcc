@@ -213,7 +213,7 @@ def test_native_threaded_path_values_and_operand_lifetimes(path_toolchain, tmp_p
     executable, environment, identities = _program(path_toolchain, tmp_path, "values.py")
     result = _run([str(executable)], cwd=tmp_path, environment=dict(environment, PATH="/nonexistent"),
                   label="execute", timeout=45, identities=identities)
-    assert result.stdout == b"path-values-and-lifetimes-ok\n", result.stdout
+    assert result.stdout == b"path-values-and-lifetimes-ok" + os.linesep.encode(), result.stdout
 
 
 def test_native_threaded_path_dot_components_match_stdlib(path_toolchain, tmp_path):
@@ -223,7 +223,7 @@ def test_native_threaded_path_dot_components_match_stdlib(path_toolchain, tmp_pa
                                                    normalized=True)
     result = _run([str(executable)], cwd=tmp_path, environment=dict(environment, PATH="/nonexistent"),
                   label="execute", timeout=45, identities=identities)
-    assert result.stdout == b"path-values-and-lifetimes-ok\n", result.stdout
+    assert result.stdout == b"path-values-and-lifetimes-ok" + os.linesep.encode(), result.stdout
 
 
 def test_native_threaded_abspath_from_root_cwd(path_toolchain, tmp_path):
@@ -241,14 +241,14 @@ def test_native_threaded_abspath_from_root_cwd(path_toolchain, tmp_path):
         environment=dict(environment, PATH="/nonexistent"), label="execute",
         timeout=45, identities=identities,
     )
-    assert result.stdout == b"path-values-and-lifetimes-ok\n", result.stdout
+    assert result.stdout == b"path-values-and-lifetimes-ok" + os.linesep.encode(), result.stdout
 
 
 def test_native_threaded_paths_survive_background_collector(path_toolchain, tmp_path):
     executable, environment, identities = _program(path_toolchain, tmp_path, "concurrent.py")
     result = _run([str(executable)], cwd=tmp_path, environment=dict(environment, PATH="/nonexistent"),
                   label="execute", timeout=60, identities=identities)
-    assert result.stdout == b"threaded-path-collector-ok\n", result.stdout
+    assert result.stdout == b"threaded-path-collector-ok" + os.linesep.encode(), result.stdout
 
 
 def _emit_module_ir(runtime, names, records, directory):

@@ -15,6 +15,8 @@ CONTROLS = Path(__file__).resolve().parents[1] / 'fixtures' / 'owned_output_writ
     ('native_positional_providers', 'OWNED_POSITIONAL_PROVIDERS_OK\n'),
     ('native_output_writer', 'OWNED_OUTPUT_WRITER_OK\n'),
 ])
+# The writer checks its descriptors with fcntl.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_owned_output_writer_changed_shape_all_collectors(
         tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler, name, expected):
     source = CONTROLS / (name + '.py')

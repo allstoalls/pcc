@@ -104,6 +104,8 @@ def execute_and_record(tmp_path, monkeypatch, units, value):
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_class_mangled_exports_match_explicit_cpp17_reference(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
     source = ("struct S{};int f(S*a,S*b){return 0;}"

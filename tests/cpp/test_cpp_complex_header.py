@@ -178,6 +178,8 @@ def test_two_original_translation_units_execute(tmp_path, monkeypatch):
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_scalar_complex_originals_match_separate_system_cxx17(tmp_path):
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler, 'explicit C++17 test reference is required'

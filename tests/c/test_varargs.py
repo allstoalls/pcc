@@ -317,6 +317,8 @@ def test_cast_variadic_function_pointer_keeps_varargs_and_promotions():
     assert ret == 0
 
 
+# The table holds POSIX system calls such as fcntl.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_sqlite_style_variadic_function_pointer_table_passes_pointer_args():
     code = r'''
         #include <fcntl.h>

@@ -1191,6 +1191,18 @@ def run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> No
     return _run_stage(stage, out_exe, cmd, options)
 
 
+def _deferred_runtime_archive(environment: dict[str, str]) -> str:
+    """The runtime archive deferred codegen links, or a BootstrapError."""
+    runtime_archive = owned_runtime_archive(environment)
+    if not Path(runtime_archive).is_file():
+        raise BootstrapError(
+            "native deferred codegen requires a runtime archive before "
+            "compilation; build stage1 or set PCC_RUNTIME_ARCHIVE to its "
+            "runtime archive"
+        )
+    return runtime_archive
+
+
 def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> None:
 
     if options.profile_dir:
@@ -1223,14 +1235,7 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         if options.in_process_codegen == "1":
             environment["PCC_PY_FRONTEND_IN_PROCESS_CODEGEN"] = "1"
         if codegen_plan:
-            runtime_archive = owned_runtime_archive(environment)
-            if not Path(runtime_archive).is_file():
-                raise BootstrapError(
-                    "native deferred codegen requires a runtime archive before "
-                    "compilation; build stage1 or set PCC_RUNTIME_ARCHIVE to its "
-                    "runtime archive"
-                )
-            environment["PCC_RUNTIME_ARCHIVE"] = runtime_archive
+            environment["PCC_RUNTIME_ARCHIVE"] = _deferred_runtime_archive(environment)
             environment["PCC_DEFER_FRONTEND_CODEGEN_PLAN"] = codegen_plan
             environment["PCC_DEFER_FRONTEND_OUTPUT"] = str(out_exe)
         if deferred_plan:
@@ -1570,6 +1575,10 @@ def _run_locked_chain(options: Options) -> int:
 
     if options.start_stage <= 2 <= options.stage_limit:
         if not checked_stage1:
+            # Reject a named but missing archive before any compiler runs.
+            environment = stage_environment(2, options)
+            if options.defer_frontend_codegen == "1" and environment.get("PCC_RUNTIME_ARCHIVE", "").strip():
+                _deferred_runtime_archive(environment)
             # A separately started Stage2 has no in-process proof that the
             # supplied compiler ever passed this checkout's parity controls.
             status = stage_exec_barrier(options.stage_output(1), 1, options)

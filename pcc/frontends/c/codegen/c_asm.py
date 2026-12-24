@@ -81,6 +81,56 @@ def aarch64_scalar_minmax(node, target):
     return operation, prefix == "%s", order[1] == 2
 
 
+_CPUID_REGISTERS = {
+    "a": 0, "b": 1, "c": 2, "d": 3,
+    "eax": 0, "ebx": 1, "ecx": 2, "edx": 3, "rax": 0, "rbx": 1, "rcx": 2, "rdx": 3,
+}
+
+
+def x86_64_cpuid(node, target):
+    """Decode the x86-64 CPUID instruction with register operands.
+
+    Return the leaf and subleaf expressions (the subleaf may be None) and the
+    result register index of every output, or None for any other statement.
+    CPUID reads EAX and ECX and writes EAX, EBX, ECX and EDX, so each of those
+    must be an output or a clobber, as GCC requires.
+    """
+    if (not target.startswith("x86_64-") or _text(node.template).strip().rstrip(";") != "cpuid"
+            or any(q not in ("volatile", "__volatile", "__volatile__") for q in node.qualifiers)):
+        return None
+    results = []
+    for constraint, _expression, _name in node.outputs:
+        body = _text(constraint)
+        if body[:1] != "=" or body[1:].lstrip("&") not in ("a", "b", "c", "d"):
+            return None
+        results.append(_CPUID_REGISTERS[body[-1]])
+    if len(set(results)) != len(results):
+        return None
+    inputs = {}
+    for constraint, expression, _name in node.inputs:
+        body = _text(constraint)
+        if body.isdigit() and int(body) < len(results):
+            register = results[int(body)]
+        elif body in ("a", "c"):
+            register = _CPUID_REGISTERS[body]
+        else:
+            return None
+        if register in inputs or register not in (0, 2):
+            return None
+        inputs[register] = expression
+    written = set(results)
+    for clobber in node.clobbers:
+        name = _text(clobber).lstrip("%")
+        if name in ("cc", "memory"):
+            continue
+        if name not in _CPUID_REGISTERS:
+            return None
+        written.add(_CPUID_REGISTERS[name])
+    if 0 not in inputs or written | set(inputs) != {0, 1, 2, 3}:
+        return None
+    return inputs[0], inputs.get(2), results
+
+
 def _void(expression, coord):
     void = c_ast.TypeDecl(None, [], c_ast.IdentifierType(["void"], coord), coord)
     return c_ast.Cast(c_ast.Typename(None, [], void, coord), expression, coord)

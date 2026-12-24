@@ -5,7 +5,7 @@ reflection lookup or host JDK fallback. Single-type, single-static and static
 field/method on-demand imports resolve against supplied declarations before
 lowering. Native static member classes retain their lexical type scope and
 distinct binary owners. Inheritance, inner classes and on-demand type imports
-remain explicit unsupported domains.
+remain explicit unsupported domains here; the object domain resolves the latter.
 """
 from .diagnostics import UnsupportedJava
 from .source_sema import SourceAnalyzer

@@ -310,6 +310,7 @@ def test_cpp_project_reference_compiles_upstream_tus_not_smoke_driver(
 
     monkeypatch.setattr("tests.cpp.project_cases.subprocess.run", fake_run)
     # Make absolute before changing child cwd; keep the original driver basename.
+    monkeypatch.chdir(tmp_path)
     compile_project_oracle(fixture, tmp_path, compiler=os.path.relpath(compiler))
     receipt = json.loads((tmp_path / "reference-compile-receipt.json").read_text())
     assert receipt["owner"] == "external-reference"
@@ -596,6 +597,8 @@ def test_cpp_project_host_failure_preserves_evidence_and_never_runs_xmltest(
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_tinyxml2_explicit_cpp17_reference_oracle(tmp_path):
     compiler = shutil.which(os.environ.get("PCC_CPP_ORACLE", "clang++"))
     assert compiler, "explicit C++17 oracle unavailable; set PCC_CPP_ORACLE"
@@ -638,6 +641,8 @@ def test_cpp_tinyxml2_native_linux_windows_project_exact_outcome(
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_tinyxml2_upstream_tests_explicit_cpp17_reference_oracle(tmp_path):
     compiler = shutil.which(os.environ.get("PCC_CPP_ORACLE", "clang++"))
     assert compiler, "explicit C++17 oracle unavailable; set PCC_CPP_ORACLE"

@@ -1,6 +1,8 @@
 import os
 import sys
 
+import pytest
+
 this_dir = os.path.dirname(os.path.abspath(__file__))
 # tests/{c,python}/<file>.py -> repo root is two levels up. This used to
 # rely on tests/conftest.py's global Path.resolve/dirname shim.
@@ -122,7 +124,11 @@ def test_static_union_holding_an_address_keeps_the_address():
     assert r.returncode == 0, (r.returncode, r.stderr)
 
 
-def test_static_pointer_wide_integer_holding_an_address():
+# ``long`` has 32 bits on Windows.
+@pytest.mark.parametrize("word", (
+    "long long", pytest.param("long", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+))
+def test_static_pointer_wide_integer_holding_an_address(word):
     # upb and CPython-style tables store addresses in integer fields:
     # ``static long g = (long)&x;``.  GCC and Clang accept a cast of an
     # address constant to a pointer-wide integer, with a constant offset.
@@ -131,24 +137,24 @@ def test_static_pointer_wide_integer_holding_an_address():
         static int x = 5;
         static int arr[4] = {1, 2, 3, 4};
         static int seven(void) { return 7; }
-        static long g = (long)&x;
-        static long gs[3] = {(long)&x, (long)&arr[2], (long)arr};
-        static unsigned long gu = (unsigned long)&arr[1] + 8;
-        static long back = 4 + (long)&arr[2] - 8;
-        static unsigned long fn = (unsigned long)seven;
-        struct S { long a; void *p; int tag; };
-        static struct S s = {(long)&x, &x, 9};
+        static WORD g = (WORD)&x;
+        static WORD gs[3] = {(WORD)&x, (WORD)&arr[2], (WORD)arr};
+        static unsigned WORD gu = (unsigned WORD)&arr[1] + 8;
+        static WORD back = 4 + (WORD)&arr[2] - 8;
+        static unsigned WORD fn = (unsigned WORD)seven;
+        struct S { WORD a; void *p; int tag; };
+        static struct S s = {(WORD)&x, &x, 9};
 
         int main(void) {
-            if (g != (long)&x || *(int *)g != 5) return 1;
-            if (gs[0] != (long)&x || gs[1] != (long)&arr[2] || gs[2] != (long)arr) return 2;
-            if (gu != (unsigned long)&arr[3] || *(int *)gu != 4) return 3;
-            if (back != (long)&arr[1] || *(int *)back != 2) return 4;
+            if (g != (WORD)&x || *(int *)g != 5) return 1;
+            if (gs[0] != (WORD)&x || gs[1] != (WORD)&arr[2] || gs[2] != (WORD)arr) return 2;
+            if (gu != (unsigned WORD)&arr[3] || *(int *)gu != 4) return 3;
+            if (back != (WORD)&arr[1] || *(int *)back != 2) return 4;
             if (((int (*)(void))fn)() != 7) return 5;
-            if (s.a != (long)&x || s.p != &x || s.tag != 9) return 6;
+            if (s.a != (WORD)&x || s.p != &x || s.tag != 9) return 6;
             return 0;
         }
-    """
+    """.replace("WORD", word)
 
     r = compile_and_run_owned_c(source)
     assert r.returncode == 0, (r.returncode, r.stderr)

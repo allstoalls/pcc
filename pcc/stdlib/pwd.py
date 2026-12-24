@@ -1,8 +1,10 @@
 """POSIX password-database lookups for pcc-native build tools.
 
-The lookup surface is backed by the re-entrant libc/NSS entry points and
-copies every returned string before releasing the caller-owned scratch
-buffer.  This keeps records independent across calls and native threads.
+On Darwin the lookup surface is backed by the re-entrant libc entry points
+and copies every returned string before releasing the caller-owned scratch
+buffer.  This keeps records independent across calls and native threads. A
+Linux program is a static image that loads no NSS module, so its lookups read
+/etc/passwd, the database's "files" service.
 
 ``getpwall`` is intentionally not implemented with ``getpwent``: that API has
 a process-global enumeration cursor and would make concurrent pcc callers
@@ -40,6 +42,7 @@ _INITIAL_BUFFER_SIZE = 16384
 _MAX_BUFFER_SIZE = 1048576
 _ERANGE = 34
 _UID_MAX = 4294967295
+_UNSUPPORTED_TARGET = "pwd native lookup currently owns only Darwin and Linux ABIs"
 
 
 class struct_passwd:
@@ -162,14 +165,8 @@ def _record_from_native(entry):
         gecos_offset = 40
         directory_offset = 48
         shell_offset = 56
-    elif sys.platform.startswith("linux"):
-        gecos_offset = 24
-        directory_offset = 32
-        shell_offset = 40
     else:
-        raise NotImplementedError(
-            "pwd native struct layout is owned only for Darwin and Linux"
-        )
+        raise NotImplementedError("pwd native struct layout is owned only for Darwin")
     return struct_passwd(
         (
             _copy_text(load_ptr(entry, 0)),
@@ -183,10 +180,28 @@ def _record_from_native(entry):
     )
 
 
+def _passwd_file_record(column, wanted):
+    """The first /etc/passwd entry whose ``column`` is ``wanted``, or None."""
+    with open("/etc/passwd", "rb") as stream:
+        rows = stream.read().split(b"\n")
+    for row in rows:
+        fields = row.split(b":")
+        # glibc's "files" service skips comments and malformed entries; "+"
+        # and "-" entries name NIS maps.
+        if len(fields) != 7 or row[:1] in (b"#", b"+", b"-"):
+            continue
+        if not fields[2].isdigit() or not fields[3].isdigit():
+            continue
+        values = [field.decode("utf-8", "surrogateescape") for field in fields]
+        values[2] = int(values[2])
+        values[3] = int(values[3])
+        if values[column] == wanted:
+            return struct_passwd(values)
+    return None
+
+
 def _allocate_lookup_state():
-    # Darwin's struct passwd is 80 bytes; Linux's is 48.  Reserving the larger
-    # layout is safe for both ABIs and keeps the allocation target-independent.
-    entry = malloc(80)
+    entry = malloc(80)  # Darwin's struct passwd
     result_slot = malloc(8)
     if ptr_is_null(entry) or ptr_is_null(result_slot):
         free(entry)
@@ -201,6 +216,13 @@ def getpwuid(uid):
     value = uid
     if value < 0 or value > _UID_MAX:
         raise KeyError("getpwuid(): uid not found: " + str(uid))
+    if sys.platform == "win32":
+        raise NotImplementedError(_UNSUPPORTED_TARGET)
+    if sys.platform == "linux":
+        record = _passwd_file_record(2, value)
+        if record is None:
+            raise KeyError("getpwuid(): uid not found: " + str(uid))
+        return record
     entry, result_slot = _allocate_lookup_state()
     buffer_size = _INITIAL_BUFFER_SIZE
     while buffer_size <= _MAX_BUFFER_SIZE:
@@ -248,6 +270,13 @@ def getpwnam(name):
         raise TypeError("getpwnam() argument must be str")
     if "\x00" in name:
         raise ValueError("embedded null character")
+    if sys.platform == "win32":
+        raise NotImplementedError(_UNSUPPORTED_TARGET)
+    if sys.platform == "linux":
+        record = _passwd_file_record(0, name)
+        if record is None:
+            raise KeyError("getpwnam(): name not found: " + repr(name))
+        return record
     entry, result_slot = _allocate_lookup_state()
     encoded_name = _py_str_utf8(name)
     if ptr_is_null(encoded_name):
@@ -283,7 +312,7 @@ def getpwnam(name):
             free(buffer)
             free(entry)
             free(result_slot)
-            raise KeyError("getpwnam(): name not found: " + name)
+            raise KeyError("getpwnam(): name not found: " + repr(name))
         try:
             return _record_from_native(result)
         finally:

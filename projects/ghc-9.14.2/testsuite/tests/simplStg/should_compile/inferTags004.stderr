@@ -1,0 +1,13 @@
+
+==================== CodeGenAnal STG: ====================
+Rec {
+(EnforceEpt004.x, <TagVal[TagDunno]>) = {} \u [] EnforceEpt004.x;
+end Rec }
+
+(EnforceEpt004.f, <TagFun[TagTuple[TagDunno, TagEPT]]>) =
+    {} \r [(g, <TagVal[TagDunno]>)]
+        case g of (g', <TagVal[TagEPT]>) {
+        __DEFAULT -> (#,#) [EnforceEpt004.x g'];
+        };
+
+

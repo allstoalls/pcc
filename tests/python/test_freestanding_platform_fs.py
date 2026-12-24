@@ -23,13 +23,14 @@ PLATFORM_SYMBOLS = (
 )
 
 
-def _compile_platform_ir(tmp_path: Path) -> Path:
+def _compile_platform_ir(tmp_path: Path, target: str | None = None) -> Path:
     out = tmp_path / "freestanding_platform_fs.ll"
     pipeline.compile_python(
         str(PLATFORM_SOURCE),
         str(out),
         emit_llvm_only=True,
         python_library=True,
+        target_triple=target,
     )
     return out
 
@@ -207,6 +208,8 @@ int main(int argc, char **argv) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
     obj = _build_platform_object(tmp_path)
     symbols = subprocess.run(
@@ -255,6 +258,8 @@ def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
     _run_platform_harness(tmp_path, "platform_fs_llvm", obj)
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_fs_self_backend_runs_same_path_query_abi(tmp_path):
     obj = _build_platform_self_object(tmp_path)
     _run_platform_harness(tmp_path, "platform_fs_self", obj)
@@ -262,31 +267,26 @@ def test_platform_fs_self_backend_runs_same_path_query_abi(tmp_path):
     _run_mkdtemp_harness(tmp_path, "platform_fs_mkdtemp_self", obj)
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_fs_realpath_resolves_relative_symlink_components(tmp_path):
     obj = _build_platform_object(tmp_path)
     _run_realpath_harness(tmp_path, "platform_fs_realpath", obj)
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_fs_mkdtemp_creates_unique_directories(tmp_path):
     obj = _build_platform_object(tmp_path)
     _run_mkdtemp_harness(tmp_path, "platform_fs_mkdtemp", obj)
 
 
-def test_linux_platform_fs_lowers_to_raw_syscalls(tmp_path, monkeypatch):
+@pytest.mark.usefixtures("host_compiler")
+def test_linux_platform_fs_lowers_to_raw_syscalls(tmp_path):
     from pcc.backend.self_backend_dispatch import emit_self_asm
-    from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
 
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin,
-        "_target_sys_platform_text",
-        lambda self: "linux",
-    )
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin,
-        "_target_machine_text",
-        lambda self: "x86_64",
-    )
-    ir_text = _compile_platform_ir(tmp_path).read_text(encoding="utf-8")
+    target = "x86_64-unknown-linux-gnu"
+    ir_text = _compile_platform_ir(tmp_path, target).read_text(encoding="utf-8")
     declarations = [line for line in ir_text.splitlines() if line.startswith("declare ")]
     for symbol in ("access", "mkdir", "readlink", "stat"):
         assert all("@" + symbol + "(" not in line for line in declarations)
@@ -294,13 +294,7 @@ def test_linux_platform_fs_lowers_to_raw_syscalls(tmp_path, monkeypatch):
     linux_leaf = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_linux_libc.py"
     assert '@c_abi_typed_export("getcwd", "ptr", ("ptr", "u64"))' in linux_leaf.read_text(encoding="utf-8")
     assert ir_text.count("syscall") >= 6
-    linux_ir = "\n".join(
-        'target triple = "x86_64-unknown-linux-gnu"'
-        if line.startswith("target triple = ")
-        else line
-        for line in ir_text.splitlines()
-    )
-    asm = emit_self_asm(linux_ir, "x86_64-unknown-linux-gnu")
+    asm = emit_self_asm(ir_text, target)
     assert asm.count("syscall") >= 6
 
 

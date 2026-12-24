@@ -101,6 +101,7 @@ def test_on_mode_use_store_body_has_no_py_cpy():
     )
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_off_mode_still_uses_py_cpy_for_store_callsite():
     """Historical guard. ``builder.store(...)`` in OFF mode no longer
     falls through to libpython dispatch — pcc's OFF-side native

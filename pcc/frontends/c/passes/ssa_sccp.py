@@ -32,7 +32,7 @@ class SSASCCPPass(ASTPass):
         folded_branches = 0
 
         for func_name, ssa_func in ctx.ssa_functions.items():
-            result = self._analyzer.analyze(ssa_func)
+            result = self._analyzer.analyze(ssa_func, ctx.target_triple)
             ctx.ssa_sccp_results[func_name] = result
             analyzed += 1
             constant_values += sum(

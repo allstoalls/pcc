@@ -130,6 +130,8 @@ def test_owned_original_test_entry_and_actual_project_build_attempt(tmp_path):
     assert (tmp_path / "admission-main.go").read_text() == project.ADMISSION_MAIN
 
 
+# Checked sources are opened relative to a directory descriptor.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_owned_source_root_uses_verified_bytes_without_admitting_runtime_or_tests(tmp_path, monkeypatch):
     from scripts import go_std_closure
     from tests.go.test_locked_source_plan import raw, tiny, write

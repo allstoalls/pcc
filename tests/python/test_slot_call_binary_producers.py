@@ -327,14 +327,19 @@ PROGRAMS["ordinary_integer_annotations"] = textwrap.dedent("""\
         return take(value=value + 1)
     def reflected(value: int):
         return take(value=1 + value)
+    def forward_any(value):
+        return take(value=value + 1)
+    def reflected_any(value):
+        return take(value=1 + value)
     def floating(left: float, right: float):
         return take(value=left + right)
     def main():
         assert forward(1 << 100) == (1 << 100) + 1
         assert reflected(1 << 100) == (1 << 100) + 1
         assert forward((1 << 62) - 1) == 1 << 62
-        assert forward(Override()) is marker
-        assert reflected(Override()) is marker
+        # An int parameter is a contract; an open one takes any operand.
+        assert forward_any(Override()) is marker
+        assert reflected_any(Override()) is marker
         assert floating(1.25, 2.5) == 3.75
         print('BINARY_ORDINARY_ANNOTATIONS_OK')
     main()

@@ -184,7 +184,7 @@ class StringGlobalsLoweringMixin:
 
     def _get_fmt_int(self) -> ir.GlobalVariable:
         if self._fmt_int is None:
-            self._fmt_int = self._cstr_global("%ld\n", ".fmt_int")
+            self._fmt_int = self._cstr_global("%lld\n", ".fmt_int")
         return self._fmt_int
 
     def _get_fmt_float(self) -> ir.GlobalVariable:

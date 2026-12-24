@@ -53,6 +53,19 @@ def test_c_variadic_call_preserves_mixed_aggregate_abi_type(target):
     assert classes(argument_type) == ("sse", "integer")
 
 
+def test_sysv_stack_arguments_follow_a_whole_aggregate_that_ran_out_of_registers():
+    from pcc.backend.self_backend_x86_64_linux import _iter_arg_locations
+
+    integer = TypeDesc("int", width=64)
+    double = TypeDesc("fp", width=64)
+    mixed = TypeDesc("struct", fields=(double, integer))
+    pair = TypeDesc("struct", fields=(integer, integer))
+    locations, stack, _ = _iter_arg_locations([integer] * 6 + [mixed, integer, double, pair, integer])
+    assert locations[6:] == [
+        ("stack_byval", 0), ("stack_scalar", 16), ("reg", "xmm0"), ("stack_byval", 24), ("stack_scalar", 40)]
+    assert stack == 48
+
+
 def test_linux_aarch64_named_aggregate_spill_exhausts_register_bank():
     integer = TypeDesc("int", width=64)
     double = TypeDesc("fp", width=64)

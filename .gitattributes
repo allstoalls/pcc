@@ -1,6 +1,8 @@
 # Check out the committed bytes everywhere. Upstream sources, fixtures and
 # golden files are pinned by hash, and Git for Windows would convert them.
-* -text
+# An upstream project's own .gitattributes can still mark a file as text; it
+# is then checked out with LF unless that project asks for CRLF.
+* -text eol=lf
 
 # The pinned third-party projects and the upstream Go and Rust test copies are
 # compiler inputs, not pcc's implementation; keep them out of the repository

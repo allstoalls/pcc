@@ -219,6 +219,11 @@ def test_native_sealed_pool_observed_admission(tmp_path, monkeypatch, explicit_o
     output_root.mkdir()
     environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/nonexistent/host-python",
                        PCC_HOST_PCC="/nonexistent/host-pcc")
+    # The probe schedules under its own 1 GiB budget. The state file of a
+    # guard around this test records another budget and does not describe it.
+    for name in tuple(environment):
+        if name.startswith("PCC_WORKER_TREE_"):
+            del environment[name]
     result = run_process_group_timeout([str(binary), str(output_root), str(pidx)],
                                        env=environment, timeout=45)
     assert (result.returncode, result.stdout.splitlines(), result.stderr) == (

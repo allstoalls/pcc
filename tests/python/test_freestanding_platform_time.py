@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 import platform
 import subprocess
@@ -13,13 +14,14 @@ PLATFORM_SOURCE = (
 )
 
 
-def _compile_platform_ir(tmp_path: Path) -> Path:
+def _compile_platform_ir(tmp_path: Path, target: str | None = None) -> Path:
     out = tmp_path / "freestanding_platform_time.ll"
     pipeline.compile_python(
         str(PLATFORM_SOURCE),
         str(out),
         emit_llvm_only=True,
         python_library=True,
+        target_triple=target,
     )
     return out
 
@@ -87,6 +89,8 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_time_llvm_matches_host_and_sleeps(tmp_path):
     _run_time_harness(
         tmp_path,
@@ -95,6 +99,8 @@ def test_platform_time_llvm_matches_host_and_sleeps(tmp_path):
     )
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_time_self_matches_host_and_sleeps(tmp_path):
     _run_time_harness(
         tmp_path,
@@ -103,6 +109,8 @@ def test_platform_time_self_matches_host_and_sleeps(tmp_path):
     )
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_time_object_has_only_named_darwin_boundary(tmp_path):
     obj = _build_platform_object(tmp_path, self_backend=False)
     undefined = subprocess.run(
@@ -116,27 +124,16 @@ def test_platform_time_object_has_only_named_darwin_boundary(tmp_path):
         assert not undefined.stdout.strip()
 
 
-def test_linux_platform_time_uses_raw_syscalls(tmp_path, monkeypatch):
+@pytest.mark.usefixtures("host_compiler")
+def test_linux_platform_time_uses_raw_syscalls(tmp_path):
     from pcc.backend.self_backend_dispatch import emit_self_asm
-    from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
 
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin, "_target_sys_platform_text", lambda self: "linux"
-    )
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin, "_target_machine_text", lambda self: "x86_64"
-    )
-    ir_text = _compile_platform_ir(tmp_path).read_text(encoding="utf-8")
+    target = "x86_64-unknown-linux-gnu"
+    ir_text = _compile_platform_ir(tmp_path, target).read_text(encoding="utf-8")
     declarations = [line for line in ir_text.splitlines() if line.startswith("declare ")]
     for symbol in ("clock_gettime", "gettimeofday", "nanosleep", "time"):
         assert all("@" + symbol + "(" not in line for line in declarations)
-    linux_ir = "\n".join(
-        'target triple = "x86_64-unknown-linux-gnu"'
-        if line.startswith("target triple = ")
-        else line
-        for line in ir_text.splitlines()
-    )
-    assert "syscall" in emit_self_asm(linux_ir, "x86_64-unknown-linux-gnu")
+    assert "syscall" in emit_self_asm(ir_text, target)
 
 
 def test_runtime_archive_plan_selects_platform_time_object():

@@ -8,6 +8,7 @@ pcc_gc_resolve_owned_ptr by its argument, after code generation
 """
 from __future__ import annotations
 
+import pytest
 import os
 import subprocess
 import sys
@@ -251,6 +252,7 @@ def test_scanner_accepts_exactly_the_former_expressions_on_ascii():
             assert _reference_text(module)[1], line  # the former \w took it
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_scanner_equals_the_former_expressions_on_the_pass_inputs(tmp_path, monkeypatch):
     """The actual pre-pass IR of a program and of runtime modules.
 

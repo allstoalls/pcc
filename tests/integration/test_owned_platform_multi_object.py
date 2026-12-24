@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.integration.test_owned_platform_native import compile_run, native_compiler
+from tests.integration.test_owned_platform_native import compile_program, native_compiler
 
 pytestmark = pytest.mark.integration
 
@@ -41,6 +41,25 @@ int main(void) {
     _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive)
 
 
+_LINKERS = {}
+
+
+def _native_linker(native_compiler, root, archive, threads):
+    """The compiler's own linker as an executable, compiled once.
+
+    It is a program of its own. No other program can import it: the closure of
+    a compiled program holds no compiler module.
+    """
+    from pcc.backend import owned_link_driver
+
+    key = (str(native_compiler), archive, threads)
+    if key not in _LINKERS:
+        _LINKERS[key] = compile_program(
+            native_compiler, root, Path(owned_link_driver.__file__),
+            extra_env={"PCC_RUNTIME_ARCHIVE": archive, "PCC_WITH_THREADS": "1" if threads else "0"})
+    return _LINKERS[key]
+
+
 def _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive, threads=False):
     from scripts.bootstrap_platform import dependency_receipt
     from scripts.platform_process_watchdog import run
@@ -58,14 +77,10 @@ def _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive, t
          str(sources), "--emit-obj", str(output)], cwd=tmp_path, env=environment,
         log_path=tmp_path / "object.log", timeout=600, rss_limit=8589934592, native=True)
     executable = tmp_path / ("result.exe" if os.name == "nt" else "result")
-    compile_run(native_compiler, tmp_path / "linker", """
-        from pcc.backend.owned_link_driver import main
-        def link():
-            main()
-        link()
-    """, gc=gc, argv=["--target", host_target_triple(), "--object", str(output),
-                     "--archive", archive, "--out", str(executable)],
-        extra_env={"PCC_RUNTIME_ARCHIVE": archive, "PCC_WITH_THREADS": "1" if threads else "0"})
+    linker, link_environment = _native_linker(native_compiler, tmp_path / "linker", archive, threads)
+    run([str(linker), "--target", host_target_triple(), "--object", str(output),
+         "--archive", archive, "--out", str(executable)], cwd=tmp_path, env=dict(link_environment, PCC_GC_BACKEND=gc),
+        log_path=tmp_path / "link.log", timeout=600, rss_limit=8589934592, native=True)
     dependency_receipt(executable)
     log = tmp_path / "execute.log"
     run([str(executable)], cwd=tmp_path, env=environment, log_path=log,

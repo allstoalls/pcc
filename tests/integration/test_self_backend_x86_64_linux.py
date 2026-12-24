@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,17 @@ def _docker_available() -> bool:
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return result.returncode == 0
+    return result.returncode == 0 and _runs_x86_64_images()
+
+
+def _runs_x86_64_images() -> bool:
+    """The harness image is linux/amd64. Docker Desktop brings its own
+    emulator; a Linux daemon on another machine needs a registered one."""
+    return (
+        not sys.platform.startswith("linux")
+        or platform.machine().lower() in ("x86_64", "amd64")
+        or Path("/proc/sys/fs/binfmt_misc/qemu-x86_64").is_file()
+    )
 
 
 def _run_linux_x86_64_harness(
@@ -85,6 +96,19 @@ def test_docker_availability_requires_reachable_daemon(monkeypatch):
     ]
     assert calls[0][1]["timeout"] == DOCKER_PROBE_TIMEOUT_SECONDS
     _docker_available.cache_clear()
+
+
+@pytest.mark.parametrize("system, machine, emulator, expected", [
+    ("linux", "x86_64", False, True), ("linux", "aarch64", False, False),
+    ("linux", "aarch64", True, True), ("darwin", "arm64", False, True),
+])
+def test_docker_availability_requires_an_x86_64_execution_path(
+    monkeypatch, system, machine, emulator, expected,
+):
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(Path, "is_file", lambda path: emulator and path.name == "qemu-x86_64")
+    assert _runs_x86_64_images() is expected
 
 
 def test_linux_harness_receives_persistent_artifact_mount(monkeypatch, tmp_path):
@@ -388,7 +412,7 @@ bad_members = [
     for record in manifest["members"]
     if record["source_kind"] != "pcc-python"
     or record["producer_kind"] != "pcc-python-library-ir-to-obj"
-    or record["object_emitter"] != "llvmlite-target-machine"
+    or record["object_emitter"] != "pcc-self-backend-object-writer"
     or record["uses_host_cc"] is not False
     or not str(record["source"]).startswith("pcc/runtime/py/")
     or not str(record["source"]).endswith(".py")

@@ -50,7 +50,7 @@ def _openssl_make_goal_units():
 def test_openssl_make_goal_dependency_collects_library_sources():
     units, base_dir = _openssl_make_goal_units()
 
-    names = [unit.name for unit in units]
+    names = [unit.name.replace(os.sep, "/") for unit in units]
 
     assert base_dir == os.path.abspath(PROJECTS_DIR)
     assert names[-1] == "test_openssl_main.c"

@@ -1263,6 +1263,68 @@ def _float_round_digits(digits, total: i64, point_box, requested: i64) -> i64:
     return 1
 
 
+@c_abi_export("pcc_stdio_format_hex_float")
+def _format_hex_float(
+    output,
+    position: i64,
+    bits: i64,
+    precision: i64,
+    alternate: i64,
+    uppercase: i64,
+) -> i64:
+    # The finite |value| whose bits are given, as %a writes it: one digit before
+    # the point, which is 0 for a subnormal, and a binary exponent in decimal.
+    exponent = logical_shift_right_i64(bits, 52) & 2047
+    mantissa = bits & 4503599627370495
+    if exponent != 0:
+        mantissa = mantissa | 4503599627370496
+        exponent = exponent - 1023
+    elif mantissa != 0:
+        exponent: i64 = -1022
+    letter: i64 = 55 if uppercase != 0 else 87
+    fraction_digits: i64 = 13
+    if precision < 0:
+        while fraction_digits > 0 and (
+            mantissa >> (52 - 4 * fraction_digits)
+        ) & 15 == 0:
+            fraction_digits = fraction_digits - 1
+        precision = fraction_digits
+    elif precision < 13:
+        # To the nearest kept digit, and to the even one when it is halfway.
+        dropped = 52 - 4 * precision
+        fraction_digits = precision
+        unit: i64 = 1 << dropped
+        rest = mantissa & (unit - 1)
+        half = unit >> 1
+        mantissa = mantissa - rest
+        if rest > half or (rest == half and mantissa & unit != 0):
+            mantissa = mantissa + unit
+    store_i8(output, position, 48)
+    store_i8(output, position + 1, 88 if uppercase != 0 else 120)
+    store_i8(output, position + 2, 48 + (mantissa >> 52))
+    position = position + 3
+    if precision > 0 or alternate != 0:
+        store_i8(output, position, 46)
+        position = position + 1
+    index: i64 = 1
+    while index <= precision:
+        digit: i64 = 0
+        if index <= fraction_digits:
+            digit = (mantissa >> (52 - 4 * index)) & 15
+        store_i8(output, position, digit + (48 if digit < 10 else letter))
+        position = position + 1
+        index = index + 1
+    store_i8(output, position, 80 if uppercase != 0 else 112)
+    if exponent < 0:
+        store_i8(output, position + 1, 45)
+        exponent = 0 - exponent
+    else:
+        store_i8(output, position + 1, 43)
+    position = _format_raw_unsigned(output, position + 2, exponent, 1)
+    store_i8(output, position, 0)
+    return position
+
+
 @c_abi_export("pcc_stdio_format_float_raw")
 def _format_float_raw(
     output,
@@ -1287,7 +1349,12 @@ def _format_float_raw(
         position = position + 1
 
     uppercase: i64 = 0
-    if conversion == 70 or conversion == 69 or conversion == 71:
+    if (
+        conversion == 70
+        or conversion == 69
+        or conversion == 71
+        or conversion == 65
+    ):
         uppercase: i64 = 1
     bits = f64_bits(value)
     exponent_bits = logical_shift_right_i64(bits, 52) & 2047
@@ -1306,6 +1373,11 @@ def _format_float_raw(
         position = position + 3
         store_i8(output, position, 0)
         return position
+
+    if conversion == 97 or conversion == 65:
+        return _format_hex_float(
+            output, position, bits, precision, alternate, uppercase
+        )
 
     if precision < 0:
         precision: i64 = 6
@@ -1502,7 +1574,8 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
 
         wide: i64 = 0
         if conversion == 108:
-            wide: i64 = 1
+            # ``long`` has 32 bits on Windows; ``long long`` has 64 everywhere.
+            wide: i64 = 0 if load_i8(target_sys_platform(), 0) == 119 else 1
             offset = offset + 1
             conversion = load_i8(format, offset)
             if conversion == 108:
@@ -1647,6 +1720,8 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
             or conversion == 69
             or conversion == 103
             or conversion == 71
+            or conversion == 97
+            or conversion == 65
         ):
             raw_float = stack_alloc(512)
             raw_heap = null()
@@ -1679,6 +1754,17 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                         output, capacity, stream, index, first
                     )
                     raw_offset: i64 = 1
+                # The zeros of a hexadecimal value follow its "0x".
+                radix = load_i8(raw_float, raw_offset + 1)
+                if index >= 0 and (radix == 120 or radix == 88):
+                    index = _format_emit_char(
+                        output, capacity, stream, index, 48
+                    )
+                    if index >= 0:
+                        index = _format_emit_char(
+                            output, capacity, stream, index, radix
+                        )
+                    raw_offset = raw_offset + 2
                 if index >= 0:
                     index = _format_emit_repeat(
                         output, capacity, stream, index, 48, padding

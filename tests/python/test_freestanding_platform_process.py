@@ -4,6 +4,8 @@ import platform
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler
 
@@ -157,6 +159,8 @@ int main(void) {
     assert run.stdout == ""
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_process_llvm_waits_kills_and_normalizes(tmp_path):
     _run_process_harness(
         tmp_path,
@@ -165,6 +169,8 @@ def test_platform_process_llvm_waits_kills_and_normalizes(tmp_path):
     )
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_process_self_waits_kills_and_normalizes(tmp_path):
     _run_process_harness(
         tmp_path,
@@ -173,6 +179,8 @@ def test_platform_process_self_waits_kills_and_normalizes(tmp_path):
     )
 
 
+# The C harness and the object checks are written for ELF and Mach-O hosts.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_process_object_has_only_named_darwin_boundary(tmp_path):
     obj = _build_platform_object(tmp_path, self_backend=False)
     undefined = subprocess.run(

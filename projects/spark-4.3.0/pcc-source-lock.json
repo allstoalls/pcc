@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "spark-4.3.0",
+  "languages": [
+    "Scala",
+    "Java"
+  ],
+  "repository": "https://github.com/apache/spark",
+  "tag": "v4.3.0",
+  "revision": "98bc0212c94705434471627068f41e374ccab143",
+  "license": "Apache-2.0",
+  "git_tree": "c6ca2cbb4353ddf93bcd929054295a8bbed5fc46",
+  "prebuilt": [],
+  "archives": [],
+  "omitted": [
+    ".gitattributes",
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "files": 27193,
+  "total_bytes": 200032486,
+  "digest": "cb78958c8bbb81f79969eef393c9718467b8fed5540f27d27e3a786798078ab6"
+}

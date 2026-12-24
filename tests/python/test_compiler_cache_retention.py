@@ -42,7 +42,7 @@ def _object_entry(root: Path, index: int, size: int, used_ns: int) -> Path:
     entry = root / digest[:2] / (digest + ".o")
     entry.parent.mkdir(parents=True, exist_ok=True)
     entry.write_bytes(bytes([index % 251]) * size)
-    Path(str(entry) + ".sha256").write_text("0" * 64 + "\n", encoding="ascii")
+    Path(str(entry) + ".sha256").write_bytes(b"0" * 64 + b"\n")
     _write_used(entry, used_ns)
     return entry
 

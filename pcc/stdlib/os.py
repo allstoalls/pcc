@@ -756,13 +756,17 @@ class _Environ:
 environ = _Environ()
 
 
-def exists(path: str) -> bool:
+def exists(path) -> bool:
     """True if ``path`` exists on disk, via ``access(path, F_OK)``.
 
     The owned platform ABI follows symlinks and returns failure as a status,
     so a missing or inaccessible path is False rather than an exception.
     """
-    return _access(path, F_OK) == 0
+    try:
+        value = _native_file_path(path)
+    except ValueError:
+        return False
+    return _access(value, F_OK) == 0
 
 
 class PathLike:
@@ -863,8 +867,6 @@ def chdir(path):
         return _native_os.chdir(path)
     if isinstance(path, int):
         raise NotImplementedError("owned os.chdir to a file descriptor is not implemented")
-    if _platform_name == "win32":
-        raise NotImplementedError("native os.chdir requires an owned Windows provider")
     encoded = fsencode(path)
     if b"\0" in encoded:
         raise ValueError("embedded null byte")
@@ -1388,7 +1390,7 @@ class _path:
     devnull = devnull
 
     @staticmethod
-    def join(path: str, *paths: str) -> str:
+    def join(path, *paths) -> str:
         parts = (path,) + paths
         # The ordinary module namespace must use the same Windows lexical
         # ABI as direct compiler lowering. Preserve the existing host and
@@ -1456,7 +1458,8 @@ class _path:
 
 
     @staticmethod
-    def splitext(p: str):
+    def splitext(p):
+        p = fspath(p)
         slash = -1
         dot = -1
         i = 0
@@ -1551,7 +1554,7 @@ class _path:
 
 
     @staticmethod
-    def exists(p: str) -> bool:
+    def exists(p) -> bool:
         return exists(p)
 
 
@@ -1602,8 +1605,13 @@ class _path:
 
 
     @staticmethod
-    def isabs(p: str) -> bool:
-        return p.startswith("/")
+    def isabs(p) -> bool:
+        path = fspath(p)
+        if _platform_name != "win32":
+            return path.startswith("/")
+        # A share or device, or a drive with a root.
+        path = path[:3].replace("/", "\\")
+        return path.startswith("\\\\") or path[1:3] == ":\\"
 
     @staticmethod
     def islink(path):
@@ -1644,6 +1652,18 @@ class _path:
             raise MemoryError('owned os.path.getsize result allocation failed')
         return result
 
+
+    @staticmethod
+    def samestat(s1, s2):
+        return s1.st_ino == s2.st_ino and s1.st_dev == s2.st_dev
+
+    @staticmethod
+    def samefile(f1, f2):
+        return path.samestat(stat(f1), stat(f2))
+
+    @staticmethod
+    def sameopenfile(fp1, fp2):
+        return path.samestat(fstat(fp1), fstat(fp2))
 
     @staticmethod
     def commonpath(paths) -> str:

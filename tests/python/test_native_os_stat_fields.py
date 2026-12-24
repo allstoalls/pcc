@@ -23,6 +23,8 @@ def show(label, record):
 
 
 root = sys.argv[1]
+# Before any output: a pipe's size is the bytes its reader has not taken yet.
+standard_output = os.fstat(1)
 for name in ("plain.txt", "tool.EXE", "run.bat", "archive.example", "folder", "read-only", "link", "gone"):
     path = os.path.join(root, name)
     try:
@@ -36,11 +38,20 @@ with open(os.path.join(root, "plain.txt"), "rb") as handle:
     opened = os.fstat(handle.fileno())
     show("fstat", opened)
     print(os.path.samestat(opened, os.stat(os.path.join(root, "plain.txt"))))
-print(stat.S_ISFIFO(os.fstat(1).st_mode), os.fstat(1).st_size)
+    with open(os.path.join(root, "run.bat"), "rb") as other:
+        print(os.path.sameopenfile(handle.fileno(), handle.fileno()),
+              os.path.sameopenfile(handle.fileno(), other.fileno()))
+print(os.path.samefile(os.path.join(root, "folder"), Path(root) / "folder" / ".." / "folder"),
+      os.path.samefile(os.path.join(root, "folder"), root))
+print(stat.S_ISFIFO(standard_output.st_mode), standard_output.st_size)
 try:
     os.fstat(987)
 except OSError as error:
     print("fstat", type(error).__name__, error.errno)
+try:
+    os.close(987)
+except OSError as error:
+    print("close", type(error).__name__, error.errno, error.args, str(error), error.filename)
 '''
 
 

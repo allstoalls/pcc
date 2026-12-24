@@ -62,8 +62,6 @@ def test_extracted_harness_launcher_uses_supplied_stage_and_bounded_runs(
 
     def fake_run(cmd, *, check, timeout):
         calls.append((cmd, check, timeout))
-        if cmd[:2] == ["mkdir", "-p"]:
-            Path(cmd[2]).mkdir(parents=True, exist_ok=True)
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(harness.subprocess, "run", fake_run)
@@ -76,10 +74,10 @@ def test_extracted_harness_launcher_uses_supplied_stage_and_bounded_runs(
     )
 
     assert status == 0
-    assert len(calls) == 3
-    assert calls[1][0][0] == "/tmp/current-pcc1"
-    assert calls[1][0][-1:] == ["--ir-scaffold=on"]
-    assert calls[2][0][0].endswith(".out")
+    assert len(calls) == 2
+    assert calls[0][0][0] == "/tmp/current-pcc1"
+    assert calls[0][0][-1:] == ["--ir-scaffold=on"]
+    assert calls[1][0][0].endswith(".out")
     assert all(check is True and timeout == 37 for _, check, timeout in calls)
 
 

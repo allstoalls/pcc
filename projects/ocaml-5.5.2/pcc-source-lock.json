@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "ocaml-5.5.2",
+  "languages": [
+    "OCaml"
+  ],
+  "repository": "https://github.com/ocaml/ocaml",
+  "tag": "5.5.2",
+  "revision": "c7b6787eb4c2b4a89e2c190e7ffdfa25082d1a6d",
+  "license": "LGPL-2.1-only WITH OCaml-LGPL-linking-exception",
+  "git_tree": "acea951313bf04a55b51797aeb7b105da7775c0f",
+  "prebuilt": [
+    "boot/ocamlc",
+    "boot/ocamllex"
+  ],
+  "archives": [],
+  "omitted": [
+    ".gitattributes",
+    "flexdll"
+  ],
+  "files": 4714,
+  "total_bytes": 32576042,
+  "digest": "9d0e1f6574a5839093e0eefa3df21428e0640f70b4cee3c9f370b27829c02fa5"
+}

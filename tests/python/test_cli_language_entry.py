@@ -1,7 +1,8 @@
 """The CLI's routes for C++, Go, Rust and Java sources (Command-line entry).
 
-docs/multilanguage-roadmap.md, "Command-line entry": no language is pending
-any more; Go, Rust and Java route to their program modules (run by
+docs/multilanguage-roadmap.md, "Command-line entry": a language of the closed list
+in docs/project-intent.md that has no frontend is pending;
+Go, Rust and Java route to their program modules (run by
 tests/go/test_go_cli_program.py, tests/rust/test_rust_cli_program.py,
 tests/java/test_java_cli_program.py). Native pcc1 contains all four
 frontends; its lane compiles and runs one program of each language.
@@ -19,9 +20,25 @@ from pcc.driver.cli_language_entry import (
 )
 
 
-@pytest.mark.parametrize("name", ["a.c", "a.cpp", "a.py", "a.rs", "a.go", "A.java", "a.javax", "rs", ""])
-def test_no_language_is_pending(name):
+@pytest.mark.parametrize("name", ["a.c", "a.cpp", "a.py", "a.rs", "a.go", "A.java", "a.javax", "rs", "a.scalar", "scala", "a.html", ""])
+def test_languages_with_a_frontend_are_not_pending(name):
     assert pending_language_entry(name) is None and pending_language_message(name) == ""
+
+
+@pytest.mark.parametrize("name", ["Main.scala", "dir/MAIN.SCALA"])
+def test_scala_is_named_as_a_missing_frontend(name):
+    assert pending_language_entry(name)[0] == "Scala"
+    message = pending_language_message(name)
+    assert message.startswith("Error: Scala source " + name + " ") and "no Scala frontend" in message
+
+
+@pytest.mark.parametrize("name,language", [
+    ("a.ts", "TypeScript"), ("a.tsx", "TypeScript"), ("a.ss", "Scheme"), ("a.ml", "OCaml"), ("a.mli", "OCaml"),
+    ("a.pl", "Prolog"), ("A.HS", "Haskell"),
+])
+def test_the_other_listed_languages_are_named_as_parsed_only(name, language):
+    assert pending_language_entry(name)[0] == language
+    assert "pcc parses " + language + " but does not compile it" in pending_language_message(name)
 
 
 @pytest.mark.parametrize("name,predicate", [

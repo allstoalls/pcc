@@ -19,6 +19,8 @@ def test_original_private_enum_after_set_executes_through_owned_public_route(tmp
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_unnamed_enum_abi_symbols_match_genuine_cpp17_reference(tmp_path, monkeypatch):
     import json
     import os

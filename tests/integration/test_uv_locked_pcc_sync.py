@@ -72,6 +72,10 @@ def pcc_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_BUILD_PCC1"] = str(pcc1)
+    # Bundle the runtime admitted for this run. Without one, the build hook
+    # provisions its own.
+    if os.environ.get("PCC_RUNTIME_ARCHIVE"):
+        env["PCC_BUILD_RUNTIME_ARCHIVE"] = os.path.abspath(os.environ["PCC_RUNTIME_ARCHIVE"])
     process = _run(
         ["uv", "build", "--wheel", "--out-dir", str(dist), str(REPO)],
         cwd=REPO,

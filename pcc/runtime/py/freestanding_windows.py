@@ -59,9 +59,14 @@ GetFileAttributesExW = extern("GetFileAttributesExW", (c_ptr, c_int, c_ptr), c_i
 MoveFileExW = extern("MoveFileExW", (c_ptr, c_ptr, c_int), c_int)
 CreateSymbolicLinkW = extern("CreateSymbolicLinkW", (c_ptr, c_ptr, c_int), c_int)
 CreateDirectoryW = extern("CreateDirectoryW", (c_ptr, c_ptr), c_int)
+ConvertStringSecurityDescriptorToSecurityDescriptorW = extern(
+    "ConvertStringSecurityDescriptorToSecurityDescriptorW", (c_ptr, c_int, c_ptr, c_ptr), c_int)
+LocalFree = extern("LocalFree", (c_ptr,), c_ptr)
 RemoveDirectoryW = extern("RemoveDirectoryW", (c_ptr,), c_int)
 DeleteFileW = extern("DeleteFileW", (c_ptr,), c_int)
 GetCurrentDirectoryW = extern("GetCurrentDirectoryW", (c_int, c_ptr), c_int)
+SetCurrentDirectoryW = extern("SetCurrentDirectoryW", (c_ptr,), c_int)
+SetFileInformationByHandle = extern("SetFileInformationByHandle", (c_ptr, c_int, c_ptr, c_int), c_int)
 MultiByteToWideChar = extern("MultiByteToWideChar", (c_int, c_int, c_ptr, c_int, c_ptr, c_int), c_int)
 WideCharToMultiByte = extern("WideCharToMultiByte", (c_int, c_int, c_ptr, c_int, c_ptr, c_int, c_ptr, c_ptr), c_int)
 GetSystemTimeAsFileTime = extern("GetSystemTimeAsFileTime", (c_ptr,), c_void)
@@ -426,6 +431,18 @@ def sync_file(fd: i64) -> i64:
     return 0
 
 
+@c_abi_export("pcc_win_truncate_file")
+def truncate_file(fd: i64, length: i64) -> i64:
+    if length < 0:
+        return -22
+    # FileEndOfFileInfo leaves the file position alone, as ftruncate does.
+    end = stack_alloc(8)
+    store_i64(end, 0, length)
+    if SetFileInformationByHandle(handle(fd), 6, end, 8) == 0:
+        return error()
+    return 0
+
+
 @c_abi_export("pcc_win_getpid")
 def getpid() -> i64:
     return GetCurrentProcessId()
@@ -480,10 +497,36 @@ def mkdir(path: c_ptr, mode: i64) -> i64:
     if ptr_is_null(wide):
         return -22
     status: i64 = 0
-    if CreateDirectoryW(wide, null()) == 0:
+    security = null()
+    descriptor = stack_alloc(8)
+    store_ptr(descriptor, 0, null())
+    if mode == 448:
+        # As in CPython, 0o700 alone selects permissions: the owner, SYSTEM
+        # and the administrators, inherited by what the directory holds.
+        sddl = utf16(cstr("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"))
+        if ptr_is_null(sddl):
+            status = -12
+        elif ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, descriptor, null()) == 0:
+            status = error()
+        free(sddl)
+        security = stack_alloc(24)  # SECURITY_ATTRIBUTES
+        store_i64(security, 0, 24)
+        store_ptr(security, 8, load_ptr(descriptor, 0))
+        store_i64(security, 16, 0)
+    if status == 0 and CreateDirectoryW(wide, security) == 0:
         status = error()
+    LocalFree(load_ptr(descriptor, 0))
     free(wide)
     return status
+
+
+@c_abi_export("pcc_win_mkdir_at")
+def mkdir_at(path: c_ptr, mode: i64, directory: i64) -> i64:
+    """``mkdir`` for callers that pass a directory descriptor, which Windows
+    does not have: only the current directory (-100)."""
+    if directory != -100:
+        return -38
+    return mkdir(path, mode)
 
 
 @c_abi_export("pcc_win_unlinkat")
@@ -695,6 +738,16 @@ def getcwd(buffer: c_ptr, size: i64) -> c_ptr:
     return null()
 
 
+@c_abi_export("pcc_win_change_directory")
+def change_directory(path: c_ptr) -> i64:
+    wide = utf16(path)
+    if ptr_is_null(wide):
+        return -22
+    status: i64 = 0 if SetCurrentDirectoryW(wide) else error()
+    free(wide)
+    return status
+
+
 @c_abi_typed_export("getcwd", "ptr", ("ptr", "u64"))
 def getcwd_c(buffer: c_ptr, size: i64) -> c_ptr:
     return getcwd(buffer, size)
@@ -740,6 +793,18 @@ def clock_gettime(kind: i64, buffer: c_ptr) -> i64:
     store_i64(buffer, 0, seconds)
     store_i64(buffer, 8, nanos)
     return 0
+
+
+@c_abi_typed_export("clock", "i64", ())
+def clock_c() -> i64:
+    # Windows defines clock() as the wall time since the process started and
+    # CLOCKS_PER_SEC as 1000. The whole register is defined, so callers that
+    # declare the 32-bit clock_t and callers that do not both read it.
+    times = stack_alloc(40)
+    if GetProcessTimes(int_to_ptr(-1), times, ptr_add(times, 8), ptr_add(times, 16), ptr_add(times, 24)) == 0:
+        return -1
+    GetSystemTimeAsFileTime(ptr_add(times, 32))
+    return (load_i64(times, 32) - load_i64(times, 0)) // 10000
 
 
 @c_abi_export("pcc_win_nanosleep")

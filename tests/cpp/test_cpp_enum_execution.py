@@ -104,6 +104,8 @@ def test_nominal_enum_parameters_and_returns_across_independent_units(tmp_path, 
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_enum_exports_preserve_nominal_substitutions_against_cpp17_reference(tmp_path, monkeypatch):
     source = (
         "enum class E{A};int f(E a,E b){return 0;}int f(E*a,E*b){return 0;}"

@@ -79,6 +79,7 @@ def _build_errno_object(tmp_path: Path, emitter: str) -> Path:
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_errno_message_and_native_tls_are_thread_isolated(
     tmp_path: Path, emitter: str
 ) -> None:
@@ -325,6 +326,7 @@ def test_unguarded_null_callback_still_binds_the_real_trap(tmp_path):
 
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_guarded_and_unguarded_callback_native_abi(tmp_path):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline_targets import host_target_triple

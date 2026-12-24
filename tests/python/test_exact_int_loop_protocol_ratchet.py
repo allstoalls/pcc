@@ -146,11 +146,13 @@ def test_exact_int_loop_protocol_ratchet(tmp_path):
     assert counts["pcc_gc_release"] <= 5, counts
     assert counts["py_int_add"] == 2, counts
     assert counts["py_int_compare"] == 1, counts
-    # Every error check must sit in a block that also holds the slow runtime
-    # call it guards; the inline tagged fast path cannot raise.
-    for block in _blocks(body):
+    # Every error check must sit in a block that also holds the runtime call
+    # it guards (print after the loop writes to stdout, which can fail); the
+    # inline tagged fast path cannot raise.
+    for name, block in blocks.items():
         if "@py_err_occurred(" in block:
-            assert "@py_int_add(" in block or "@py_int_compare(" in block, block[:400]
+            slow = "@py_int_add(" in block or "@py_int_compare(" in block
+            assert slow or ("@py_print(" in block and name not in cyclic), block[:400]
 
 
 def test_exact_int_loop_and_promotion_match_cpython_on_every_backend(tmp_path):

@@ -41,6 +41,8 @@ def tiny(root, *, assembly=False, name=ROOT):
         'target':deepcopy(TARGET),'roots':[name],'packages':{name:{'imports':[],'files':row}},
         'assembly_includes':inc,'files':{f:[len(b),sha(b)] for f,b in files.items()}}
 
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_public_compiler_keeps_explicit_supply_and_default_no_host_fallback(monkeypatch,tmp_path):
     recipe=tiny(tmp_path)
     monkeypatch.setenv('GOROOT',str(tmp_path))
@@ -88,6 +90,8 @@ def test_full_verified_nonruntime_source_snapshot_produces_real_owned_elf_and_na
     ('orphan-header','unreachable'),('cycle','cycle'),('native-omitted','inventory'),
     ('bad-target','target'),('duplicated-name','invalid'),('oversize','identity'),
 ])
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_corrupt_packages_files_headers_and_target_are_not_partial_supply(change,diagnostic,tmp_path):
     m=tiny(tmp_path,assembly=True);row=m['packages'][ROOT];go='src/'+ROOT+'/data.go'
     if change=='root':m['roots']=['not-selected']
@@ -107,12 +111,16 @@ def test_corrupt_packages_files_headers_and_target_are_not_partial_supply(change
     elif change=='oversize':m['files'][go][0]=1<<29
     with pytest.raises(GoSourcePlanError,match=diagnostic):load(tmp_path,m)
 
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_symlinked_directory_does_not_read_outside_explicit_supply(tmp_path):
     root=tmp_path/'release';m=tiny(root)
     directory=root/'src'/ROOT
     moved=tmp_path/'other';directory.rename(moved);directory.symlink_to(moved,target_is_directory=True)
     with pytest.raises(GoSourcePlanError,match='explicit root'):load(root,m)
 
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_source_only_module_or_standin_cannot_discharge_assembly_or_layout_abi(tmp_path,monkeypatch):
     from pcc.frontends.go.lowering import Lowerer
     m=tiny(tmp_path,assembly=True)
@@ -124,6 +132,8 @@ def test_source_only_module_or_standin_cannot_discharge_assembly_or_layout_abi(t
     with pytest.raises(GoSourcePlanError,match='Go assembly/ABI owner.*PCC-generated layout header'):
         compile_go_packages(MAIN,standard_library=snap)
 
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_locked_runtime_text_is_not_an_alternate_implementation(tmp_path):
     m=tiny(tmp_path,name='runtime')
     go='src/runtime/data.go'
@@ -159,6 +169,8 @@ def test_offline_regeneration_rejects_any_untrusted_archive_before_starting_a_se
     path=tmp_path/'wrong-distribution.tar.gz';path.write_bytes(b'not the official Go distribution')
     with pytest.raises(ValueError,match='distribution size'):generate(path)
 
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_even_a_complete_assembly_free_plan_cannot_silently_skip_its_declared_roots(tmp_path):
     plan=load(tmp_path,tiny(tmp_path))
     with pytest.raises(GoSourcePlanError,match='did not visit all'):

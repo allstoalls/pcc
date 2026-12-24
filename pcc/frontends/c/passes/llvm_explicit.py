@@ -1550,28 +1550,16 @@ class ConstMergePass(_ScannerPass):
         if not isinstance(ast, c_ast.FileAST):
             return None
 
-        global_names = [
-            ext.name for ext in (ast.ext or ())
-            if isinstance(ext, c_ast.Decl) and getattr(ext, "name", None)
-        ]
-        global_counts = Counter(global_names)
-
-        shadowed_names = set()
-        for ext in ast.ext or ():
-            if not isinstance(ext, c_ast.FuncDef):
-                continue
-            decl = getattr(ext, "decl", None)
-            ftype = getattr(decl, "type", None)
-            args = getattr(getattr(ftype, "args", None), "params", None) or ()
-            for param in args:
-                if isinstance(param, c_ast.Decl) and getattr(param, "name", None):
-                    shadowed_names.add(param.name)
-            for node in _walk(ext.body):
-                if isinstance(node, c_ast.Decl) and getattr(node, "name", None):
-                    shadowed_names.add(node.name)
+        nodes = _walk(ast)
+        # A parameter, a local, a record member or an enumerator with the same
+        # name gives its uses another meaning.
+        declared = Counter(
+            node.name for node in nodes
+            if isinstance(node, (c_ast.Decl, c_ast.Enumerator)) and node.name
+        )
 
         address_taken = set()
-        for node in _walk(ast):
+        for node in nodes:
             if (
                 isinstance(node, c_ast.UnaryOp)
                 and node.op == "&"
@@ -1585,8 +1573,7 @@ class ConstMergePass(_ScannerPass):
         for ext in ast.ext or ():
             if not self._is_mergeable_const_decl(
                 ext,
-                global_counts=global_counts,
-                shadowed_names=shadowed_names,
+                declared=declared,
                 address_taken=address_taken,
             ):
                 continue
@@ -1604,30 +1591,26 @@ class ConstMergePass(_ScannerPass):
             ctx.bump("constmerge.modules")
             return None
 
-        class _ConstUseRewriter(ASTTransformer):
-            def visit_ID(self, node):
-                new_name = rename_map.get(node.name)
-                if new_name is None:
-                    return node
-                return c_ast.ID(new_name, coord=node.coord)
-
+        # Every use, also in the nodes that a transformer leaves alone.
+        for node in nodes:
+            if isinstance(node, c_ast.ID) and node.name in rename_map:
+                node.name = rename_map[node.name]
         ast.ext = [
             ext for ext in (ast.ext or ())
             if not (isinstance(ext, c_ast.Decl) and getattr(ext, "name", None) in drop_names)
         ]
-        ast = _ConstUseRewriter().visit(ast)
         return ast
 
     @staticmethod
-    def _is_mergeable_const_decl(ext, *, global_counts, shadowed_names, address_taken) -> bool:
+    def _is_mergeable_const_decl(ext, *, declared, address_taken) -> bool:
         if not isinstance(ext, c_ast.Decl):
             return False
         name = getattr(ext, "name", None)
-        if not name or global_counts.get(name, 0) != 1:
+        if not name or declared[name] != 1:
             return False
         if getattr(ext, "init", None) is None:
             return False
-        if name in shadowed_names or name in address_taken:
+        if name in address_taken:
             return False
         if "static" not in tuple(getattr(ext, "storage", ()) or ()):
             return False

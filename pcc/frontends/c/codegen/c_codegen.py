@@ -8,7 +8,7 @@ from dataclasses import dataclass
 # Both frontends use the owned IR builder.
 from pcc.ir.compat import ir_c as ir
 from pcc.frontends.python.pipeline_targets import host_target_triple
-from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, target_os_name
+from pcc.backend.self_backend_target_match import is_aarch64_linux_triple, is_x86_64_linux_triple, target_os_name
 from pcc.ir.compat import add_raw_function_attribute
 from pcc.frontends.c.c_abi_layout import (
     AARCH64_RESULT_ADDRESS_TAG,
@@ -70,6 +70,8 @@ from pcc.frontends.c.codegen.c_types import (
     voidptr_t,
 )
 from pcc.frontends.c.codegen.c_libc_declarations import (
+    BUILTIN_LIBRARY_FUNCTIONS,
+    CHECKED_BUILTIN_SIZE_ARGUMENTS,
     LIBC_FUNCTIONS,
     _FILE_ptr,
     _LEGACY_LIBC_FUNCTIONS,
@@ -109,10 +111,17 @@ _LARGE_AGGREGATE_COPY_BYTES = 128
 # The bit-count builtins: the intrinsic and the C type of the operand.
 _BIT_COUNTS = {
     "__builtin_" + name + suffix: (intrinsic, operand)
-    for name, intrinsic in (("clz", "ctlz"), ("ctz", "cttz"), ("popcount", "ctpop"))
+    for name, intrinsic in (("clz", "ctlz"), ("ctz", "cttz"), ("popcount", "ctpop"),
+                            ("parity", "parity"), ("clrsb", "clrsb"), ("ffs", "ffs"))
     for suffix, operand in (("", ("int",)), ("l", ("long",)), ("ll", ("long", "long")))
 }
 
+
+# The operand of each builtin that returns an absolute value as unsigned.
+_UNSIGNED_ABS = {
+    "__builtin_uabs": ("int",), "__builtin_ulabs": ("long",),
+    "__builtin_ullabs": ("long", "long"), "__builtin_umaxabs": ("long", "long"),
+}
 
 # GNU `__sync` names: the operation, whether the call returns the new value, and the ordering.
 _SYNC_FETCH_OPERATIONS = {"__sync_lock_test_and_set": ("xchg", False, "acquire")}
@@ -1697,14 +1706,44 @@ class CCodeGenerator(
             return self.env[name]
         return valtype, binding
 
-    def _declare_libc(self, name):
+    def _library_builtin_call(self, node, callee):
+        """Resolve ``__builtin_NAME`` to the library function NAME.
+
+        GCC gives both the same meaning. Return the call and its callee; the
+        checked form ``__builtin___NAME_chk`` loses its object size.
+        """
+        name = callee.removeprefix("__builtin_")
+        checked = name.startswith("__") and name.endswith("_chk")
+        if checked:
+            name = name[2:-4]
+        if (name not in LIBC_FUNCTIONS and name not in BUILTIN_LIBRARY_FUNCTIONS
+                or checked and name not in CHECKED_BUILTIN_SIZE_ARGUMENTS):
+            return node, callee
+        if name not in self.env and name not in LIBC_FUNCTIONS:
+            self._declare_libc(name, BUILTIN_LIBRARY_FUNCTIONS[name])
+        if not isinstance(self.lookup(name)[1], ir.Function):
+            raise CodegenError(f"{node.coord}: {callee} is hidden by an object named {name}")
+        if checked:
+            sizes = CHECKED_BUILTIN_SIZE_ARGUMENTS[name]
+            arguments = node.args.exprs if node.args else []
+            if len(arguments) <= max(sizes):
+                raise SemanticError(f"{node.coord}: too few arguments to {callee}")
+            node = c_ast.FuncCall(
+                c_ast.ID(name, node.name.coord),
+                c_ast.ExprList([argument for index, argument in enumerate(arguments)
+                                if index not in sizes], node.args.coord),
+                node.coord,
+            )
+        return node, name
+
+    def _declare_libc(self, name, signature=None):
         """Lazily declare a libc function on first use."""
         existing = self.module.globals.get(name)
         if existing:
             self.define(name, (None, existing))
             self._declared_libc.add(name)
             return
-        ret_type, param_types, var_arg = LIBC_FUNCTIONS[name]
+        ret_type, param_types, var_arg = signature or LIBC_FUNCTIONS[name]
         fnty = ir.FunctionType(ret_type, param_types, var_arg=var_arg)
         try:
             func = ir.Function(self.module, fnty, name=name)
@@ -2085,7 +2124,7 @@ class CCodeGenerator(
         return value.replace('\\n', '\n').replace('\\t', '\t')
 
     def _codegen_asm_instruction(self, node):
-        from pcc.frontends.c.codegen.c_asm import aarch64_prefetch, aarch64_scalar_minmax
+        from pcc.frontends.c.codegen.c_asm import aarch64_prefetch, aarch64_scalar_minmax, x86_64_cpuid
 
         prefetch = aarch64_prefetch(node, str(self.module.triple))
         if prefetch is not None:
@@ -2093,6 +2132,11 @@ class CCodeGenerator(
             # A Q operand names memory. Evaluate the address exactly once,
             # even with postincrement, without dereferencing the pointer.
             self._emit_data_prefetch(self._codegen_lvalue_address(operand), write, locality)
+            return None, None
+
+        cpuid = x86_64_cpuid(node, str(self.module.triple))
+        if cpuid is not None:
+            self._codegen_x86_64_cpuid(node, *cpuid)
             return None, None
 
         decoded = aarch64_scalar_minmax(node, str(self.module.triple))
@@ -2115,6 +2159,28 @@ class CCodeGenerator(
             self._mark_volatile_slot(address)
         self._safe_store(self.builder.call(intrinsic, values), address)
         return None, None
+
+    def _codegen_x86_64_cpuid(self, node, leaf, subleaf, results):
+        """CPUID of a leaf: the backend writes EAX, EBX, ECX, EDX to a slot."""
+        addresses = [self._codegen_lvalue_address(expression) for _, expression, _ in node.outputs]
+        operands = [
+            ir.Constant(int32_t, 0) if expression is None
+            else self._implicit_convert(self.codegen(expression)[0], int32_t)
+            for expression in (leaf, subleaf)
+        ]
+        if any(not isinstance(address.type.pointee, ir.IntType) for address in addresses):
+            raise CodegenError(f"{node.coord}: cpuid outputs must be integers")
+        slot = self._alloca_in_entry(ir.ArrayType(int32_t, 4), "cpuid")
+        intrinsic = self._get_or_declare_intrinsic(
+            "llvm.pcc.x86.cpuid", ir.VoidType(), [int32_t, int32_t, voidptr_t])
+        self.builder.call(intrinsic, operands + [self.builder.bitcast(slot, voidptr_t)])
+        zero = ir.Constant(int32_t, 0)
+        for (_, expression, _), address, register in zip(node.outputs, addresses, results):
+            word = self._tag_unsigned(self.builder.load(
+                self.builder.gep(slot, [zero, ir.Constant(int32_t, register)], inbounds=True)))
+            if self._volatile_function and self._is_volatile_lvalue(expression):
+                self._mark_volatile_slot(address)
+            self._safe_store(self._implicit_convert(word, address.type.pointee), address)
 
     def codegen_AsmStatement(self, node):
         """Lower a modeled instruction or the operands of an empty template.
@@ -2189,8 +2255,10 @@ class CCodeGenerator(
             if is_type_def:
                 self.codegen(ext)
                 pass1.add(i)
-            elif (isinstance(ext, c_ast.Decl) and ext.name is not None
-                  and not isinstance(ext.type, c_ast.FuncDecl)):
+                continue
+            self._define_declared_tag(ext)
+            if (isinstance(ext, c_ast.Decl) and ext.name is not None
+                    and not isinstance(ext.type, c_ast.FuncDecl)):
                 self._preceding_objects[ext.name] = ext
         self._preceding_objects = {}
         remaining_exts = [ext for i, ext in enumerate(node.ext) if i not in pass1]
@@ -2200,6 +2268,16 @@ class CCodeGenerator(
             if i not in pass1:
                 self.codegen(ext)
         self._emit_gnu_initializers()
+
+    def _define_declared_tag(self, ext):
+        """Define the tag in ``struct S {...} object;`` before later types use it."""
+        node = ext.decl.type if isinstance(ext, c_ast.FuncDef) else getattr(ext, "type", None)
+        while isinstance(node, (c_ast.PtrDecl, c_ast.ArrayDecl, c_ast.FuncDecl, c_ast.TypeDecl)):
+            node = node.type
+        if isinstance(node, c_ast.Enum) and node.values is not None:
+            self.codegen_Enum(node)
+        elif isinstance(node, (c_ast.Struct, c_ast.Union)) and node.name and node.decls is not None:
+            self._resolve_ast_type(node)
 
     def _record_gnu_initializer(self, decl, function):
         """Note a constructor/destructor definition with its GCC priority."""
@@ -2333,8 +2411,17 @@ class CCodeGenerator(
         wide = self._is_wide_string_constant(node)
         content = self._string_literal_content(raw, wide=wide)
         if wide:
-            return [ord(ch) for ch in content] + [0]
+            units = [ord(ch) for ch in content] + [0]
+            if self._wide_string_element_type().width == 16:
+                units = [unit for value in units for unit in
+                         ((value,) if value < 0x10000 else
+                          (0xD7C0 + (value >> 10), 0xDC00 + (value & 0x3FF)))]
+            return units
         return list(self._string_bytes(content + "\00"))
+
+    def _wide_string_element_type(self):
+        """The target's ``wchar_t``: 16 bits on Windows, 32 elsewhere."""
+        return ir.IntType(builtin_scalar_layout(["wchar_t"], str(self.module.triple)).size * 8)
 
     def _char_constant_value(self, raw):
         return decode_c_character_constant(raw, str(self.module.triple))[0]
@@ -2360,10 +2447,13 @@ class CCodeGenerator(
         elif node.type in ("string", "wstring"):
             data = self._string_literal_data(node)
             if self._is_wide_string_constant(node):
-                array = ir.ArrayType(int32_t, len(data))
+                element = self._wide_string_element_type()
+                array = ir.ArrayType(element, len(data))
                 tmp = ir.values.Constant(
-                    array, [ir.Constant(int32_t, cp) for cp in data]
+                    array, [ir.Constant(element, cp) for cp in data]
                 )
+                if builtin_integer_is_unsigned(["wchar_t"], str(self.module.triple)):
+                    self._tag_unsigned_pointee(tmp)
                 return tmp, None
             array = ir.ArrayType(ir.IntType(8), len(data))
             tmp = ir.values.Constant(array, data)
@@ -3115,6 +3205,8 @@ class CCodeGenerator(
             size = self._ir_type_size(ir_t)
         elif self._is_string_constant(expr):
             size = len(self._string_literal_data(expr))
+            if self._is_wide_string_constant(expr):
+                size *= self._wide_string_element_type().width // 8
         elif isinstance(expr, c_ast.ID):
             binding = None
             try:
@@ -3393,7 +3485,9 @@ class CCodeGenerator(
             return 0
         if isinstance(dim_node, c_ast.Constant):
             v = dim_node.value.rstrip("uUlL")
-            return int(v, 0)  # handles hex/octal/decimal
+            if len(v) > 1 and v.isdigit() and v[0] == "0":
+                return int(v, 8)
+            return int(v, 0)
         return self._eval_const_numeric(dim_node)
 
     def _infer_array_count_from_initializer(self, init_node, elem_ir_type=None):
@@ -4011,6 +4105,10 @@ class CCodeGenerator(
         storage_type.has_custom_layout = True
         return storage_type
 
+    def _unnamed_bitfield_aligns_record(self):
+        """AAPCS64 counts an unnamed bit-field's type; Apple and SysV x86-64 do not."""
+        return is_aarch64_linux_triple(str(self.module.triple))
+
     def _packed_bitfield_layout(self, decl, current_bit):
         """GCC packed bit-field: placed at the next bit, read through its exact byte window.
 
@@ -4135,6 +4233,7 @@ class CCodeGenerator(
         any_packed_bitfield = False
         current_bit = 0
         max_align = 1
+        zero_width_align = 1  # of packed zero-width bit-fields, where the ABI counts them
         member_names = []
         member_decl_types = []
         member_types = []
@@ -4150,9 +4249,11 @@ class CCodeGenerator(
                 layout = self._packed_bitfield_layout(decl, current_bit)
                 if layout is None:
                     # A zero-width bit-field still aligns the next member to
-                    # its type; it does not raise the packed record's alignment.
-                    storage_ir_type = self._bitfield_storage_ir_type(decl)
-                    current_bit = self._align_up(current_bit, self._ir_type_align(storage_ir_type) * 8)
+                    # its type, and in AAPCS64 the packed record as well.
+                    unit_align = self._ir_type_align(self._bitfield_storage_ir_type(decl))
+                    current_bit = self._align_up(current_bit, unit_align * 8)
+                    if self._unnamed_bitfield_aligns_record():
+                        zero_width_align = max(zero_width_align, unit_align)
                     continue
                 if decl.name is not None:
                     field_layouts[decl.name] = layout
@@ -4166,7 +4267,8 @@ class CCodeGenerator(
                 storage_ir_type = self._bitfield_storage_ir_type(decl)
                 storage_bits = storage_ir_type.width
                 bit_width = self._eval_const_numeric(decl.bitsize)
-                max_align = max(max_align, self._ir_type_align(storage_ir_type))
+                if decl.name is not None or self._unnamed_bitfield_aligns_record():
+                    max_align = max(max_align, self._ir_type_align(storage_ir_type))
                 if bit_width == 0:
                     current_bit = self._align_up(current_bit, storage_bits)
                     continue
@@ -4225,8 +4327,9 @@ class CCodeGenerator(
             member_types.append(semantic_ir_type)
             current_bit += self._ir_type_size(semantic_ir_type) * 8
 
+        max_align = max(max_align, zero_width_align)
         if record_packed:
-            max_align = 1
+            max_align = zero_width_align
             for decl in node.decls:
                 requested = self._declared_alignment(decl)
                 if requested is not None:
@@ -4650,7 +4753,7 @@ class CCodeGenerator(
                 return self._get_ir_type(self._char_constant_type_name(node.value))
             if node.type in ("string", "wstring"):
                 data = self._string_literal_data(node)
-                elem_type = int32_t if self._is_wide_string_constant(node) else int8_t
+                elem_type = self._wide_string_element_type() if self._is_wide_string_constant(node) else int8_t
                 return ir.ArrayType(elem_type, len(data))
             return self._float_literal_ir_type(node.value)
 
@@ -5730,6 +5833,9 @@ class CCodeGenerator(
             self._set_expr_ir_type(node, dest_ir_type)
             return expr, ptr
 
+        if isinstance(expr.type, ir.ArrayType) and isinstance(dest_ir_type, ir.IntType):
+            # C11 6.3.2.1p3: the operand is a pointer to the first element.
+            expr = self._decay_array_expr_to_pointer(node.expr, expr, "castdecay")
         self._validate_explicit_cast(expr.type, dest_ir_type)
         if isinstance(expr.type, ir.PointerType) and isinstance(dest_ir_type, ir.PointerType):
             unsigned_pointee = self._has_unsigned_scalar_pointee(node.to_type.type)
@@ -5832,10 +5938,16 @@ class CCodeGenerator(
                 return self._codegen_builtin_classify_type(node)
             if callee == "__builtin_add_overflow":
                 return self._codegen_builtin_overflow(node, "add")
+            if callee == "__builtin_add_overflow_p":
+                return self._codegen_builtin_overflow(node, "add", predicate=True)
             if callee == "__builtin_sub_overflow":
                 return self._codegen_builtin_overflow(node, "sub")
+            if callee == "__builtin_sub_overflow_p":
+                return self._codegen_builtin_overflow(node, "sub", predicate=True)
             if callee == "__builtin_mul_overflow":
                 return self._codegen_builtin_overflow(node, "mul")
+            if callee == "__builtin_mul_overflow_p":
+                return self._codegen_builtin_overflow(node, "mul", predicate=True)
             if callee in {"abs", "__builtin_abs"}:
                 return self._codegen_builtin_abs(node, int32_t)
             if callee in {
@@ -5847,6 +5959,10 @@ class CCodeGenerator(
                 "__builtin_imaxabs",
             }:
                 return self._codegen_builtin_abs(node, int64_t)
+            if callee in _UNSIGNED_ABS:
+                width = builtin_scalar_layout(_UNSIGNED_ABS[callee], self.module.triple).size * 8
+                result, _ = self._codegen_builtin_abs(node, ir.IntType(width))
+                return self._tag_unsigned(result), None
             if callee == "__builtin_bswap16":
                 return self._codegen_builtin_bswap(node, 16)
             if callee == "__builtin_bswap32":
@@ -5864,11 +5980,9 @@ class CCodeGenerator(
             if callee in _BIT_COUNTS:
                 intrinsic, operand = _BIT_COUNTS[callee]
                 width = builtin_scalar_layout(operand, self.module.triple).size * 8
+                if intrinsic == "ffs":
+                    return self._codegen_builtin_ffs(node, width)
                 return self._codegen_builtin_bitcount(node, width, intrinsic)
-            if callee == "__builtin_ffs":
-                return self._codegen_builtin_ffs(node, 32)
-            if callee == "__builtin_ffsll":
-                return self._codegen_builtin_ffs(node, 64)
             if callee == "__builtin_frame_address":
                 return self._codegen_builtin_frame_address(node)
             if callee == "__builtin_memcmp":
@@ -5980,6 +6094,8 @@ class CCodeGenerator(
             alias = self._BUILTIN_SYMBOL_ALIASES.get(callee)
             if alias is not None and callee not in self.env:
                 callee = alias
+            elif callee.startswith("__builtin_") and callee not in self.env:
+                node, callee = self._library_builtin_call(node, callee)
         else:
             # Calling function pointer in struct: s.fn(args)
             call_args = []
@@ -6808,53 +6924,80 @@ class CCodeGenerator(
         )
         return self.builder.bitcast(result_bits, target_type, name="copysigntmp"), None
 
-    def _codegen_builtin_overflow(self, node, operation):
-        if not node.args or len(node.args.exprs) < 3:
-            return ir.Constant(int32_t, 0), None
+    def _codegen_builtin_overflow(self, node, operation, *, predicate=False):
+        """`__builtin_{add,sub,mul}_overflow` and the `_p` forms, which only ask.
 
+        GCC "Integer Overflow Builtins": the operation is done as if with
+        infinite precision, and overflows when the third argument's type
+        cannot hold the result.
+        """
+        if not node.args or len(node.args.exprs) != 3:
+            raise SemanticError(f"__builtin_{operation}_overflow takes three arguments")
         lhs, _ = self.codegen(node.args.exprs[0])
         rhs, _ = self.codegen(node.args.exprs[1])
-        out_ptr, _ = self.codegen(node.args.exprs[2])
+        out, _ = self.codegen(node.args.exprs[2])
+        if predicate:
+            result_type, unsigned = out.type, self._is_unsigned_val(out)
+        else:
+            result_type = getattr(out.type, "pointee", None)
+            unsigned = self._is_unsigned_pointee(out)
+        if not all(isinstance(kind, ir.IntType) for kind in (lhs.type, rhs.type, result_type)):
+            raise SemanticError(f"__builtin_{operation}_overflow takes integers")
 
-        if not isinstance(getattr(out_ptr, "type", None), ir.PointerType):
-            return ir.Constant(int32_t, 0), None
+        width = result_type.width
+        if width >= 32 and all(self._int_type_holds(width, unsigned, value) for value in (lhs, rhs)):
+            result, overflow = self._overflow_intrinsic(operation, lhs, rhs, result_type, unsigned)
+        else:
+            result, overflow = self._widened_overflow(operation, lhs, rhs, result_type, unsigned)
+        if unsigned:
+            self._tag_unsigned(result)
+        if not predicate:
+            self._safe_store(result, out)
+        overflow_i32 = self.builder.zext(overflow, int32_t, name=f"{operation}ovi32")
+        self._clear_unsigned(overflow_i32)
+        return overflow_i32, None
 
-        result_type = out_ptr.type.pointee
-        if not isinstance(result_type, ir.IntType):
-            return ir.Constant(int32_t, 0), None
+    def _int_type_holds(self, width, unsigned, value):
+        """Whether an integer type can hold every value of ``value``'s type."""
+        if self._is_unsigned_val(value):
+            return value.type.width <= width if unsigned else value.type.width < width
+        if unsigned:
+            return isinstance(value, ir.Constant) and value.type.width <= width and 0 <= int(value.value)
+        return value.type.width <= width
 
-        lhs = self._implicit_convert(lhs, result_type)
-        rhs = self._implicit_convert(rhs, result_type)
-
-        is_unsigned = self._is_unsigned_val(lhs) or self._is_unsigned_val(rhs)
-        if is_unsigned:
-            self._tag_unsigned(lhs)
-            self._tag_unsigned(rhs)
-
-        intrinsic_prefix = {
-            ("add", False): "sadd",
-            ("add", True): "uadd",
-            ("sub", False): "ssub",
-            ("sub", True): "usub",
-            ("mul", False): "smul",
-            ("mul", True): "umul",
-        }[(operation, is_unsigned)]
+    def _overflow_intrinsic(self, operation, lhs, rhs, result_type, unsigned):
+        lhs = self._convert_int_value(lhs, result_type)
+        rhs = self._convert_int_value(rhs, result_type)
         pair_type = ir.LiteralStructType([result_type, ir.IntType(1)])
         intrinsic = self._get_or_declare_intrinsic(
-            f"llvm.{intrinsic_prefix}.with.overflow.i{result_type.width}",
+            f"llvm.{'u' if unsigned else 's'}{operation}.with.overflow.i{result_type.width}",
             pair_type,
             [result_type, result_type],
         )
         pair = self.builder.call(intrinsic, [lhs, rhs], name=f"{operation}ovtmp")
-        result = self.builder.extract_value(pair, 0, name=f"{operation}ovval")
-        overflow = self.builder.extract_value(pair, 1, name=f"{operation}ovflag")
-        if is_unsigned:
-            self._tag_unsigned(result)
-        self._safe_store(result, out_ptr)
+        return (
+            self.builder.extract_value(pair, 0, name=f"{operation}ovval"),
+            self.builder.extract_value(pair, 1, name=f"{operation}ovflag"),
+        )
 
-        overflow_i32 = self.builder.zext(overflow, int32_t, name=f"{operation}ovi32")
-        self._clear_unsigned(overflow_i32)
-        return overflow_i32, None
+    def _widened_overflow(self, operation, lhs, rhs, result_type, unsigned):
+        """Compute in a type that holds the exact result, then see if it fits."""
+        signed_bits = [value.type.width + self._is_unsigned_val(value) for value in (lhs, rhs)]
+        needed = sum(signed_bits) if operation == "mul" else max(signed_bits) + 1
+        needed = max(needed, result_type.width + bool(unsigned))
+        if max(lhs.type.width, rhs.type.width, result_type.width) > 64:
+            raise SemanticError(f"__builtin_{operation}_overflow does not support these 128-bit operand types")
+        # The product of two unsigned 64-bit values needs all 128 bits. It never
+        # reaches the values whose upper half could be a sign extension.
+        wide = ir.IntType(64 if needed <= 64 else 128)
+        exact = getattr(self.builder, operation)(
+            self._convert_int_value(lhs, wide), self._convert_int_value(rhs, wide),
+            name=f"{operation}ovwide",
+        )
+        result = self.builder.trunc(exact, result_type) if result_type.width < wide.width else exact
+        extend = self.builder.zext if unsigned else self.builder.sext
+        held = extend(result, wide) if result_type.width < wide.width else result
+        return result, self.builder.icmp_unsigned("!=", held, exact, name=f"{operation}ovflag")
 
     def _codegen_builtin_sync_synchronize(self, node):
         self.builder.fence("seq_cst")
@@ -6974,6 +7117,13 @@ class CCodeGenerator(
         if not isinstance(getattr(arg, "type", None), ir.IntType) or arg.type != arg_type:
             arg = self._implicit_convert(arg, arg_type)
 
+        counted = intrinsic_base
+        if counted == "parity":
+            intrinsic_base = "ctpop"
+        elif counted == "clrsb":
+            # The leading bits that repeat the sign become leading zeros.
+            intrinsic_base = "ctlz"
+            arg = self.builder.xor(arg, self.builder.ashr(arg, ir.Constant(arg_type, width - 1)))
         # The zero counts take a flag: whether a zero operand is undefined.
         flags = [] if intrinsic_base == "ctpop" else [ir.Constant(ir.IntType(1), 0)]
         intrinsic = self._get_or_declare_intrinsic(
@@ -6984,6 +7134,10 @@ class CCodeGenerator(
         result = self.builder.call(intrinsic, [arg] + flags, name=f"{intrinsic_base}tmp")
         if result.type != int32_t:
             result = self.builder.trunc(result, int32_t, name=f"{intrinsic_base}i32")
+        if counted == "parity":
+            result = self.builder.and_(result, ir.Constant(int32_t, 1))
+        elif counted == "clrsb":
+            result = self.builder.sub(result, ir.Constant(int32_t, 1))
         self._clear_unsigned(result)
         return result, None
 
@@ -7446,6 +7600,8 @@ class CCodeGenerator(
             gv.initializer = name_ir
             gv.global_constant = True
             gv.linkage = "internal"
+            if self._is_unsigned_pointee(name_ir):
+                self._tag_unsigned_pointee(gv)
             name_ptr = gv
         if prepared_subscript is not None:
             subscript_ir, subscript_ptr, _dtype = prepared_subscript
@@ -7973,6 +8129,7 @@ class CCodeGenerator(
         named_member_indices = {}
         max_size = 0
         max_align = 1
+        zero_width_align = 1
         for field_index, decl in enumerate(node.decls):
             if decl.bitsize is not None:
                 bitfield_member_indices.add(field_index)
@@ -7989,6 +8146,14 @@ class CCodeGenerator(
                 named_member_indices[decl.name] = field_index
             sz = self._ir_type_size(ir_t)
             al = self._ir_type_align(ir_t)
+            if decl.bitsize is not None and decl.name is None:
+                # Its bytes count, but its type only where the ABI says so.
+                bit_width = self._eval_const_numeric(decl.bitsize)
+                sz = (bit_width + 7) // 8
+                if not self._unnamed_bitfield_aligns_record():
+                    al = 1
+                elif bit_width == 0:
+                    zero_width_align = max(zero_width_align, al)
             requested = self._declared_alignment(decl)
             if requested is not None:
                 if decl.bitsize is not None and getattr(decl, "align", ()):
@@ -8006,7 +8171,7 @@ class CCodeGenerator(
         from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named, gnu_alignment
         union_packed = bool(attributes_named(getattr(node, "attributes", ()), "packed"))
         if union_packed:
-            max_align = max([1] + [self._declared_alignment(decl) or 1 for decl in node.decls])
+            max_align = max([zero_width_align] + [self._declared_alignment(decl) or 1 for decl in node.decls])
         record_alignment = gnu_alignment(getattr(node, "attributes", ()), self._eval_const_numeric)
         if record_alignment is not None:
             max_align = max(max_align, record_alignment)

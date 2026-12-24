@@ -29,6 +29,7 @@ DRIVER = ROOT / "tests/fixtures/native/elf_image_raw_abi.py"
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "linux" and platform.machine() == "x86_64"
                      and sys.implementation.name == "cpython")
 @pytest.mark.parametrize("pic", [False, True], ids=["ordinary", "pic"])
+@pytest.mark.usefixtures("host_compiler")
 def test_linux_elf_image_raw_abi_pcc0(tmp_path, pic):
     from scripts.platform_process_watchdog import run
 

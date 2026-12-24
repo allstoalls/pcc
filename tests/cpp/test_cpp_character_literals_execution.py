@@ -2,8 +2,10 @@
 
 import json
 import os
+import platform
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -17,7 +19,11 @@ from tests.cpp.test_cpp_character_literals import INVALID, PROGRAMS
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_character_originals_match_cpp17_reference(name, units, tmp_path, monkeypatch):
     assert TARGET == "x86_64-unknown-linux-gnu", "character corpus requires the matching fixed-target reference"
-    execute_row_pair(tmp_path, monkeypatch, units)
+    # Plain char is unsigned in AAPCS64, so '\xff' is 255 there and the program
+    # reports it with 1.
+    unsigned_char = sys.platform == "linux" and platform.machine() in ("arm64", "aarch64")
+    value = 1 if name == "signed-numeric-byte" and unsigned_char else 42
+    execute_row_pair(tmp_path, monkeypatch, units, value)
 
 
 # N4659 [temp.res]/8.1,8.3: this uninstantiated template has no valid
@@ -31,6 +37,8 @@ IFNDR_ROWS = tuple(row for row in INVALID if row[0] == IFNDR_NAME)
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,code", INVALID, ids=[row[0] for row in INVALID])
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_invalid_character_original_cpp17_diagnostic_contract(name, source, code, tmp_path):
     test_ifndr_reference_classification_is_exact()
     compiler = shutil.which(os.environ.get("PCC_CPP_ORACLE", "clang++"))
@@ -70,6 +78,8 @@ def test_ifndr_reference_classification_is_exact():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,code", IFNDR_ROWS, ids=[row[0] for row in IFNDR_ROWS])
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_invalid_character_instantiated_template_requires_cpp17_diagnostic(name, source, code, tmp_path):
     test_ifndr_reference_classification_is_exact()
     compiler = shutil.which(os.environ.get("PCC_CPP_ORACLE", "clang++"))

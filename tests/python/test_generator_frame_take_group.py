@@ -263,6 +263,7 @@ def test_native_group_declines_without_mutation_and_scalar_handoff_survives(tmp_
 
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.integration
 def test_no_log_generator_group_finalization_and_cleanup_matches_reference(tmp_path, monkeypatch, pcc_runtime_archive):
     from hashlib import sha256

@@ -106,11 +106,12 @@ def link_program(compilation):
                                   entry="_start")
 
 
-def compile_for_host(sources, entry_class, descriptor="(I)V"):
+def compile_for_host(sources, entry_class, descriptor="(I)V", assertions=False):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(source, "MANAGED_TARGET", HOST)
         patch.setattr(source_object_lowering, "MANAGED_TARGET", HOST)
-        return compile_sources(sources, entry_class=entry_class, descriptor=descriptor, target=HOST)
+        return compile_sources(sources, entry_class=entry_class, descriptor=descriptor, target=HOST,
+                               assertions=assertions)
 
 
 class Outcome:
@@ -124,11 +125,11 @@ class Outcome:
             self.errors, self.growth = self.errors[:counts.start()], (int(counts[1]), int(counts[2]))
 
 
-def compile_and_link(sources, entry_class, directory):
+def compile_and_link(sources, entry_class, directory, assertions=False):
     """Build `static void run(int selector)` of a class without any external tool."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(subprocess, "Popen", forbidden)
-        image = link_program(compile_for_host(sources, entry_class))
+        image = link_program(compile_for_host(sources, entry_class, assertions=assertions))
     executable = Path(directory) / "program"
     executable.write_bytes(image)
     executable.chmod(0o755)

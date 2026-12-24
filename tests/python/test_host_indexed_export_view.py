@@ -18,6 +18,8 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
+
 from pcc.frontends.python import pipeline_frontend_parallel
 
 
@@ -62,6 +64,7 @@ FILES = {
 }
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_host_workers_compile_from_the_indexed_export_view(tmp_path, monkeypatch, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python_multi
 

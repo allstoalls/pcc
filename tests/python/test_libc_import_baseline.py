@@ -11,6 +11,7 @@ set; growth fails here and must be argued, not slipped in.
 from __future__ import annotations
 
 import json
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from pcc1_gate import find_current_pcc1, repo_root
+from scripts.verify_nolibpython import undefined_symbols
 
 REPO = repo_root()
 BASELINE = REPO / "tests" / "libc_import_baseline.json"
@@ -143,90 +145,52 @@ def test_threads_pcc1_libc_imports_stay_within_baseline():
 
 
 BASELINE_LINUX = REPO / "tests" / "libc_import_baseline_linux.json"
-_LINUX_HARNESS = REPO / "scripts" / "run_self_backend_linux_x86_64_docker.py"
-_LINUX_PCC1 = REPO / "build" / "libc-ratchet-linux" / "pcc1"
 
 
-def _docker_available() -> bool:
-    import shutil as _shutil
+def _elf_dynamic_imports(data: bytes) -> set[str]:
+    """Undefined symbols of an ELF image; a static image has none.
 
-    docker = _shutil.which("docker")
-    if docker is None or not _LINUX_HARNESS.is_file():
-        return False
-    probe = subprocess.run(
-        [docker, "info", "--format", "{{.ServerVersion}}"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    return probe.returncode == 0
+    The owned linker writes no section headers, so the program headers say
+    whether the image has an interpreter or a dynamic table at all.
+    """
+    assert data[:6] == b"\x7fELF\x02\x01", "pcc1 is not a little-endian ELF64 image"
+    table = struct.unpack_from("<Q", data, 32)[0]
+    size, count = struct.unpack_from("<HH", data, 54)
+    kinds = {struct.unpack_from("<I", data, table + index * size)[0] for index in range(count)}
+    assert 1 in kinds, "pcc1 has no loadable segment"
+    if not kinds & {2, 3}:  # PT_DYNAMIC, PT_INTERP
+        return set()
+    symbols = undefined_symbols(data)
+    assert symbols, "a dynamic pcc1 must list its undefined symbols"
+    return set(symbols)
+
+
+def test_elf_dynamic_imports_reads_program_headers():
+    def image(*kinds):
+        header = bytearray(64)
+        header[:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<Q", header, 32, 64)
+        struct.pack_into("<HH", header, 54, 56, len(kinds))
+        return bytes(header) + b"".join(struct.pack("<I52x", kind) for kind in kinds)
+
+    assert _elf_dynamic_imports(image(1, 1, 7)) == set()
+    with pytest.raises(ValueError, match="dynamic section"):
+        _elf_dynamic_imports(image(1, 2, 3))
+    with pytest.raises(AssertionError, match="loadable"):
+        _elf_dynamic_imports(image(7))
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",))
+@pytest.mark.pcc_gate(probe="pcc1")
 def test_linux_pcc1_libc_imports_stay_within_baseline():
     """Linux twin of the darwin ratchet (LIBC-P1-IMPORT-RATCHET).
 
-    Reuses the docker harness the self-backend linux suites already use. The
-    image must carry clang >= 15: bookworm's clang-14 rejects pcc's emitted
-    IR (opaque `ptr`) with "expected type", which is what made the first
-    three attempts at this baseline fail.
+    The owned linker makes pcc1 a static executable, so its baseline is empty.
     """
-    import os as _os
-
-    if not _LINUX_PCC1.is_file():
-        if not _docker_available():
-            pytest.fail(
-                "linux ratchet needs either a prebuilt build/libc-ratchet-linux/pcc1 "
-                "or a reachable docker daemon; see the row's evidence for the build command"
-            )
-        build = subprocess.run(
-            [
-                sys.executable,
-                str(_LINUX_HARNESS),
-                "bash",
-                "-c",
-                "set -e; RT=/workspace/build/linux_rt; rm -rf $RT; mkdir -p $RT; "
-                "cp -r /workspace/pcc/runtime/src /workspace/pcc/runtime/py "
-                "/workspace/pcc/runtime/include /workspace/pcc/runtime/Makefile $RT/; "
-                "cp -r /workspace/pcc/runtime/vendor $RT/ 2>/dev/null || true; "
-                "cd $RT && make PYTHON=python3 'PCC=python3 -m pcc' "
-                "PCC_REPO_ROOT=/workspace libpy_runtime_pcc_py.a >/dev/null 2>&1; "
-                "cd /workspace; "
-                "PCC_RUNTIME_ARCHIVE=$RT/libpy_runtime_pcc_py.a PCC_RUNTIME_DIR=$RT "
-                "PCC_BOOTSTRAP_OUT_DIR=/workspace/build/libc-ratchet-linux "
-                "python3 scripts/bootstrap.py --backend llvm --stage 1",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=2400,
-            cwd=str(REPO),
-            env={k: v for k, v in _os.environ.items() if k != "LC_ALL"},
-        )
-        assert build.returncode == 0, build.stdout[-2000:] + build.stderr[-2000:]
-        assert _LINUX_PCC1.is_file(), "linux stage1 reported success but produced no pcc1"
-
-    out = subprocess.run(
-        [
-            "bash",
-            str(_LINUX_HARNESS),
-            "bash",
-            "-c",
-            "nm -u --format=posix /workspace/build/libc-ratchet-linux/pcc1 "
-            "| awk '{print $1}' | sed 's/@.*//' | sort -u",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=600,
-        cwd=str(REPO),
-    )
-    assert out.returncode == 0, out.stderr
-    imports = {
-        line.strip()
-        for line in out.stdout.splitlines()
-        if line.strip() and not line.startswith("nm:")
-    }
-    assert imports, "nm returned no undefined symbols for the linux pcc1"
-
+    pcc1 = find_current_pcc1(REPO)
+    assert pcc1 is not None, "no fresh pcc1; run scripts/bootstrap.py --stage 1"
+    imports = _elf_dynamic_imports(Path(pcc1).read_bytes())
     baseline = json.loads(BASELINE_LINUX.read_text(encoding="utf-8"))
     allowed = set(baseline["symbols"])
     new = sorted(imports - allowed)
@@ -245,12 +209,8 @@ def test_linux_baseline_is_platform_labeled_and_distinct_from_darwin():
     """The two baselines must not be confused for each other."""
     linux = json.loads(BASELINE_LINUX.read_text(encoding="utf-8"))
     darwin = json.loads(BASELINE.read_text(encoding="utf-8"))
-    assert linux["platform"] == "linux-x86_64"
+    assert linux["platform"] == "linux"
     assert darwin["platform"] == "darwin-arm64"
-    linux_syms, darwin_syms = set(linux["symbols"]), set(darwin["symbols"])
-    # Platform machinery that cannot appear on the other side.
-    assert {"__libc_start_main", "__errno_location"} <= linux_syms
-    darwin_only = {"__chkstk_darwin", "_tlv_bootstrap"}
-    assert darwin_only <= darwin_syms
-    assert not (darwin_only & linux_syms)
-    assert not ({"__libc_start_main", "__errno_location"} & darwin_syms)
+    # A static Linux image imports nothing; Mach-O always reaches libSystem.
+    assert linux["symbols"] == [] and linux["count"] == 0
+    assert {"__chkstk_darwin", "_tlv_bootstrap"} <= set(darwin["symbols"])

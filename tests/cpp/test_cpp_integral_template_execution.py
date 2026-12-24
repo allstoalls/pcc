@@ -47,6 +47,8 @@ def test_invalid_nttp_never_reaches_owned_emission(name, source, code, monkeypat
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_integral_nttp_itanium_exports_match_explicit_reference(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
 
@@ -68,9 +70,17 @@ def test_integral_nttp_itanium_exports_match_explicit_reference(tmp_path, monkey
     result = subprocess.run([compiler, "--target=" + TARGET, "-std=c++17", "-pedantic-errors", "-O0", "-S",
                              str(unit), "-o", str(output)], capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
-    reference = set(re.findall(r"^\s*\.(?:weak|globl)\s+(_Z\w+)", output.read_text(), re.MULTILINE))
-    actual = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
-              if symbol.binding == 1 and symbol.section_index and symbol.name.startswith("_Z")}
-    expected = {"_Z3negILin7EEiv", "_Z4flagILb1EEiv", "_Z4wideILy18446744073709551615EEiv",
-                "_Z5mixedIlTnT_Ll2EES0_S0_", "_Z14cpp_test_entryv"}
+    # An implicit instantiation is weak: every unit that uses it defines it.
+    bindings = {"globl": 1, "weak": 2}
+    reference = {name: bindings[kind] for kind, name in re.findall(
+        r"^\s*\.(weak|globl)\s+(_Z\w+)", output.read_text(), re.MULTILINE)}
+    # Clang before 18, and Apple's, omit the Tn that names a non-type parameter's
+    # dependent type.
+    old_name = "_Z5mixedIlLl2EET_S0_"
+    if old_name in reference:
+        reference["_Z5mixedIlTnT_Ll2EES0_S0_"] = reference.pop(old_name)
+    actual = {symbol.name: symbol.binding for symbol in parse_relocatable(artifact.objects[0]).symbols
+              if symbol.binding in (1, 2) and symbol.section_index and symbol.name.startswith("_Z")}
+    expected = {"_Z3negILin7EEiv": 2, "_Z4flagILb1EEiv": 2, "_Z4wideILy18446744073709551615EEiv": 2,
+                "_Z5mixedIlTnT_Ll2EES0_S0_": 2, "_Z14cpp_test_entryv": 1}
     assert actual == reference == expected

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import re
 from pathlib import Path
 
@@ -26,28 +27,16 @@ def test_none_return_type_survives_self_host_module_class_boundary():
     assert _is_none_semantic_type(object()) is False
 
 
-def _compile_linux_ir(tmp_path: Path, monkeypatch) -> str:
-    from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
-
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin, "_target_sys_platform_text", lambda self: "linux"
-    )
-    monkeypatch.setattr(
-        UnsafeIntrinsicMixin, "_target_machine_text", lambda self: "x86_64"
-    )
+def _compile_linux_ir(tmp_path: Path) -> str:
     output = tmp_path / "freestanding_linux_start.ll"
     pipeline.compile_python(
         str(SOURCE),
         str(output),
         emit_llvm_only=True,
         python_library=True,
+        target_triple=LINUX_TRIPLE,
     )
-    return "\n".join(
-        f'target triple = "{LINUX_TRIPLE}"'
-        if line.startswith("target triple = ")
-        else line
-        for line in output.read_text(encoding="utf-8").splitlines()
-    )
+    return output.read_text(encoding="utf-8")
 
 
 def test_linux_start_is_freestanding_python_with_no_owned_c_or_asm_source():
@@ -61,12 +50,11 @@ def test_linux_start_is_freestanding_python_with_no_owned_c_or_asm_source():
     assert not SOURCE.with_suffix(".s").exists()
 
 
-def test_linux_start_lowers_to_raw_syscalls_and_kernel_stack_contract(
-    tmp_path, monkeypatch
-):
+@pytest.mark.usefixtures("host_compiler")
+def test_linux_start_lowers_to_raw_syscalls_and_kernel_stack_contract(tmp_path):
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
-    ir_text = _compile_linux_ir(tmp_path, monkeypatch)
+    ir_text = _compile_linux_ir(tmp_path)
     declarations = [line for line in ir_text.splitlines() if line.startswith("declare ")]
     assert all("@write(" not in line for line in declarations)
     assert all("@_exit(" not in line for line in declarations)

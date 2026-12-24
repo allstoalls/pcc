@@ -302,7 +302,7 @@ def test_native_replay_matches_baseline_ids(tmp_path, pcc_runtime_archive):
     args = SimpleNamespace(
         python=sys.executable, run_timeout=120, compile_timeout=900, baseline_only=False,
         runtime_archive=str(pcc_runtime_archive),
-        pcc=f"uv run --project {harness.REPO} pcc",
+        pcc=f"uv run --project {harness.REPO.as_posix()} pcc",
     )
     result = harness.run_module("test_synthetic_native", args, paths, "key")
     assert not result["native"]["compile"]["error"], result["native"]["compile"]

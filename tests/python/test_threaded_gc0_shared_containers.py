@@ -49,20 +49,22 @@ def dict_writer(seed):
 
 
 def dict_reader(seed):
+    # list() takes one consistent copy. A loop over the live view raises
+    # RuntimeError when another carrier changes the size, as in CPython.
     bad = 0
     step = 0
     while step < 600:
         kind = (seed + step) % 4
         if kind == 0:
-            for key, value in shared_dict.items():
+            for key, value in list(shared_dict.items()):
                 if value != key * 3:
                     bad += 1
         elif kind == 1:
-            for key in shared_dict.keys():
+            for key in list(shared_dict.keys()):
                 if key < 0 or key >= 256:
                     bad += 1
         elif kind == 2:
-            for value in shared_dict.values():
+            for value in list(shared_dict.values()):
                 if value % 3 != 0:
                     bad += 1
         else:

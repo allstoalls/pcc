@@ -59,6 +59,17 @@ def emit(func, dest, ret_type, callee, args, windows=False):
     if callee.startswith("llvm.pcc.x86.fenv."):
         from .self_backend_x86_fenv import emit as emit_fenv
         return emit_fenv(func, dest, ret_type, callee, args, windows=windows)
+    if callee == "llvm.pcc.x86.cpuid":
+        if (len(args) != 3 or not args[2][0].is_ptr or not ret_type.is_void
+                or any(not ty.is_int or ty.width != 32 for ty, _ in args[:2])):
+            raise BackendUnavailable("x86 cpuid requires a leaf, a subleaf and a result pointer")
+        lines = []
+        for (ty, value), register in zip(reversed(args), ("r10", "ecx", "eax")):
+            lines.extend(_materialize_value(func, value, ty, register))
+        # RBX belongs to the caller on both x86-64 ABIs.
+        return lines + ["  mov r11, rbx", "  cpuid", "  mov DWORD PTR [r10], eax",
+                        "  mov DWORD PTR [r10 + 4], ebx", "  mov DWORD PTR [r10 + 8], ecx",
+                        "  mov DWORD PTR [r10 + 12], edx", "  mov rbx, r11"]
     if callee == "llvm.assume":
         return []
     if callee.startswith(unwind.PREFIX):

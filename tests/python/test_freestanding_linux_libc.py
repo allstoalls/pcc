@@ -88,11 +88,12 @@ def test_linux_file_exports_have_owned_cross_target_abi(tmp_path, target):
     text, data = _object(SOURCE, tmp_path, target)
     assert "define external i32 @chmod(ptr " in text
     assert "define external i32 @utime(ptr " in text
+    assert "define external i32 @poll(ptr " in text
     assert "define external ptr @__errno_location()" in text
     obj = parse_relocatable(data)
     defined = {symbol.name for symbol in obj.symbols if symbol.section_index != 0}
     undefined = {symbol.name for symbol in obj.symbols if symbol.section_index == 0 and symbol.name}
-    assert {"chmod", "utime", "__errno_location"} <= defined
+    assert {"chmod", "utime", "poll", "__errno_location"} <= defined
     assert undefined == {
         "pcc_errno_set", "pcc_platform_abort", "malloc", "free", "fflush",
         "__fini_array_start", "__fini_array_end",
@@ -100,6 +101,36 @@ def test_linux_file_exports_have_owned_cross_target_abi(tmp_path, target):
         "pcc_platform_cpu_count",
     }
     assert "freestanding_linux_libc" in runtime_modules(str(ROOT / "pcc/runtime"), target)
+
+
+@pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))
+def test_linux_poll_reports_ready_expired_and_invalid_waits(tmp_path):
+    source = '''
+from pcc import i64
+from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
+from pcc.unsafe import null, stack_alloc, store_i32, store_i64, load_i32, syscall6
+__pcc_freestanding__ = True
+poll = extern("poll", (c_ptr, c_int64, c_int32), c_int32)
+errno_set = extern("pcc_errno_set", (c_int32,), c_void)
+errno_get = extern("pcc_errno_get", (), c_int32)
+@c_abi_export("_start")
+def start(initial_stack) -> None:
+    output = stack_alloc(24)
+    pair = stack_alloc(8)
+    entry = stack_alloc(8)
+    syscall6(22, pair, 0, 0, 0, 0, 0)
+    store_i32(entry, 0, load_i32(pair, 0))
+    store_i32(entry, 4, 1)
+    errno_set(123)
+    store_i64(output, 0, poll(entry, 1, 1))
+    syscall6(1, load_i32(pair, 1), output, 1, 0, 0, 0)
+    store_i64(output, 8, poll(entry, 1, -1) * 65536 + load_i32(entry, 4) // 65536)
+    store_i64(output, 16, poll(null(), 1, 0) * 1000 - errno_get())
+    syscall6(1, 1, output, 24, 0, 0, 0)
+    syscall6(60, 0, 0, 0, 0, 0, 0)
+'''
+    # An expired wait, POLLIN on the written pipe, then EFAULT.
+    assert struct.unpack("<qqq", _run_leaf(tmp_path, SOURCE, source)) == (0, 65537, -1014)
 
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine() in ("x86_64", "amd64"))

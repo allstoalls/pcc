@@ -18,6 +18,9 @@ from pcc.tools.ir_scaffold_observer import (
     observe_scaffold_decisions,
 )
 
+# These tests replace or observe functions of the compiler itself.
+pytestmark = pytest.mark.usefixtures("host_compiler")
+
 
 def _compile(tmp_path, source, output):
     from pcc.frontends.python.pipeline import compile_python

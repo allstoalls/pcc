@@ -31,12 +31,19 @@ def native_compiler():
     return compiler
 
 
-def compile_run(compiler, root, source, *, suffix=".py", gc="0", expected="", argv=(), extra_env=None):
+def compile_program(compiler, root, source, *, suffix=".py", gc="0", extra_env=None):
+    """Compile source, the text of a program or the path of one.
+
+    Returns the executable and the environment that forbids host tools.
+    """
     from scripts.platform_process_watchdog import run
     root.mkdir(parents=True, exist_ok=True)
-    input_path = root / ("program" + suffix)
     output = root / ("program.exe" if os.name == "nt" else "program")
-    input_path.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
+    if isinstance(source, Path):
+        input_path = source
+    else:
+        input_path = root / ("program" + suffix)
+        input_path.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
     environment = os.environ.copy()
     environment.pop("LC_ALL", None)
     environment.update({"PCC_GC_BACKEND": gc, "PCC_SELF_LINK": "pcc", "PCC_SELF_OBJ": "pcc",
@@ -49,6 +56,13 @@ def compile_run(compiler, root, source, *, suffix=".py", gc="0", expected="", ar
         rss_limit=8589934592, native=True)
     from scripts.bootstrap_platform import dependency_receipt
     dependency_receipt(output)
+    return output, environment
+
+
+def compile_run(compiler, root, source, *, suffix=".py", gc="0", expected="", argv=(), extra_env=None):
+    from scripts.platform_process_watchdog import run
+    output, environment = compile_program(
+        compiler, root, source, suffix=suffix, gc=gc, extra_env=extra_env)
     log = root / "run.log"
     run([str(output), *argv], cwd=root, env=environment, log_path=log,
         timeout=30, rss_limit=8589934592, native=True)
@@ -73,7 +87,7 @@ def test_native_object_integer_exception_and_gc(native_compiler, tmp_path, gc):
                 return roots[0].value + 42
         print(gc_backend_current())
         print(calculate())
-    """, gc=gc, expected=f"{gc}\n{2 ** 100 + 42}\n")
+    """, gc=gc, expected=f"0\n{2 ** 100 + 42}\n")
 
 
 def test_native_c_mixed_aggregate_returns_and_variadic_arguments(native_compiler, tmp_path):

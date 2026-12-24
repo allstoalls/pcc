@@ -199,6 +199,7 @@ def _run(path, payload):
 @pytest.mark.integration
 @pytest.mark.parametrize("weak_linkage", ["weak_odr", "weak"])
 @pytest.mark.parametrize("reverse,strong,merged", [(False, False, False), (True, False, False), (False, True, False), (True, True, False), (False, False, True), (True, True, True)])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_owned_elf_two_tu_function_address_and_call_identity(tmp_path, reverse, strong, merged, weak_linkage):
     from pcc.backend.relocatable_merge import merge_elf_objects
     sources = [_tu("a", 7, weak_linkage), _tu("b", 11, "" if strong else weak_linkage)]
@@ -255,6 +256,7 @@ def test_same_emitted_assembly_external_gnu_reference_and_owned_execution(tmp_pa
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_typed_ast_two_translation_units_execute_with_one_function_address(tmp_path):
     modules = [_module("int f(void) { return 7; } void *addr_" + suffix
                        + "(void) { return (void *)f; } int call_" + suffix
