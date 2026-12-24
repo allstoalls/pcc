@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pcc.frontends.python.py_ast import (
     Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, BytesLit, Call, ClassDef, Compare,
-    ComplexLit, DictExpr, ExprStmt, FloatLit, FloatType, For, FuncDef, If, IfExpr, IntLit, IntType,
+    ComplexLit, DictExpr, ExprStmt, FloatLit, FloatType, For, FuncDef, If, IfExpr, IntType,
     ListExpr, Name, NoneLit, StrLit, Try, TupleExpr, UnaryOp, While, With,
 )
 
