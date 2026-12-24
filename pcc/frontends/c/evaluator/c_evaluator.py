@@ -564,16 +564,57 @@ def _serialize_ir_type(ir_type):
 
 
 
+def _gnu_compat_query_spans(codestr):
+    """Type-query operand ranges must be resolved by the parser and C scope.
+
+    Preprocessed tokens include quoted literals; a quoted builtin name or
+    parenthesis must not change the protected range.
+    """
+    if "__builtin_types_compatible_p" not in codestr:
+        return []
+    from pcc.frontends.c.preprocessor import _CPP_TOKEN_RE
+
+    ranges = []
+    pending = False
+    depth = 0
+    start = 0
+    for match in _CPP_TOKEN_RE.finditer(codestr):
+        token = match.group(0)
+        if depth:
+            depth += (token == "(") - (token == ")")
+            if not depth:
+                ranges.append((start, match.end()))
+        elif pending and token == "(":
+            start = match.start()
+            depth = 1
+            pending = False
+        else:
+            pending = token == "__builtin_types_compatible_p"
+    if depth:
+        ranges.append((start, len(codestr)))  # Let the parser diagnose it.
+    return ranges
+
+
 def _normalize_simple_typeof_identifiers(codestr):
     var_types = {}
     typedef_aliases = set()
     normalized_lines = []
+    protected = _gnu_compat_query_spans(codestr)
+    span_index = 0
+    offset = 0
 
-    for raw_line in codestr.splitlines():
-        line = _TYPEOF_ID.sub(
-            lambda match: var_types.get(match.group(1), match.group(0)),
-            raw_line,
-        )
+    def replace_identifier(match):
+        nonlocal span_index
+        location = offset + match.start()
+        while span_index < len(protected) and protected[span_index][1] <= location:
+            span_index += 1
+        if span_index < len(protected) and protected[span_index][0] <= location:
+            return match.group(0)
+        return var_types.get(match.group(1), match.group(0))
+
+    for raw_line in codestr.splitlines(keepends=True):
+        line = _TYPEOF_ID.sub(replace_identifier, raw_line.rstrip("\r\n"))
+        offset += len(raw_line)
         normalized_lines.append(line)
         stripped = line.strip()
 
