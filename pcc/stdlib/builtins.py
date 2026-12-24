@@ -4,7 +4,7 @@ Bare references reuse the compiler's ordinary builtin function wrappers,
 exception classes and type caches. Updating the live module dictionary also
 publishes names which cannot be assignment targets in Python.
 """
-from pcc.extern import c_int32, c_obj, extern
+from pcc.extern import c_int32, c_obj, c_str, extern
 
 # These functions stand for C code: they do not count toward the recursion
 # limit and have no frames.
@@ -12,6 +12,7 @@ __pcc_recursion_counts__ = ()
 
 _import_level: "extern" = extern(
     "PyImport_ImportModuleLevelObject", (c_obj, c_obj, c_obj, c_obj, c_int32), c_obj)
+_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
 
 
 def _import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -19,6 +20,7 @@ def _import(name, globals=None, locals=None, fromlist=(), level=0):
 
 
 _import.__name__ = _import.__qualname__ = "__import__"
+_publish_builtin(_import, "builtins", "__import__", "module.__import__")
 
 
 def _break(*args, **kws):
@@ -29,6 +31,7 @@ def _break(*args, **kws):
 
 
 _break.__name__ = _break.__qualname__ = "breakpoint"
+_publish_builtin(_break, "builtins", "breakpoint", "module.breakpoint")
 
 globals().update({
     "False": False, "True": True, "None": None, "NotImplemented": NotImplemented,

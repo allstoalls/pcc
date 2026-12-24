@@ -1371,7 +1371,7 @@ def _tb_resolve_link(slots, place: int, record_index: int) -> int:
     # It gave (frame object, line, name, file name).
     store_ptr(frame, 0, py_tuple_get(load_ptr(code, 0), 0))
     line: int = py_int_value_i64(py_tuple_get(load_ptr(code, 0), 1))
-    if _tb_new_frame_entry(slots, line, 2 * py_int_value_i64(at) - 2) != 0:
+    if _tb_new_frame_entry(slots, line, 2 * py_int_value_i64(at)) != 0:
         return -1
     py_cleanup_one_root_preserving_exception(frame)
     name = _tb_link_text(slots, 2)
@@ -2029,6 +2029,10 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
+        # A generator of source that exec() runs. Only the evaluator knows
+        # its variables.
+        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
     namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
     if ptr_is_null(namespace):
         return _tb_error(cstr("frame module namespace unavailable"))
@@ -2079,7 +2083,10 @@ def py_sys_getframe(depth: int):
 @c_abi_export("py_frame_suspended")
 def py_frame_suspended(descriptor, line: int):
     """NEW frame object of a generator or coroutine that is not running, at
-    ``line`` or, for 0, at its first line. It has no f_back."""
+    ``line`` or, for 0, at its first line. It has no f_back. For source that
+    exec() runs, ``line`` is one of the evaluator."""
+    if load_i64(descriptor, _FRAME_DESC_IS_MODULE) == 2:
+        line = 0
     record = stack_alloc(3 * C_POINTER_SIZE)
     store_i64(record, _FRAME_RECORD_LINE, line)
     store_ptr(record, _FRAME_RECORD_BACK, null())
@@ -2107,6 +2114,20 @@ def py_source_frame_below(record):
     state = global_load_ptr("py_None")
     if ptr_is_null(below) == 0 and _is_source_record(below) != 0:
         state = load_ptr(below, _FRAME_RECORD_STATE)
+    py_incref(state)
+    return state
+
+
+@c_abi_export("py_source_frame_outer")
+def py_source_frame_outer(record):
+    """NEW evaluator's own frame that is next below ``record``, or below the
+    top of this thread for NULL, with any compiled ones between; or None."""
+    walk = py_frame_top() if ptr_is_null(record) != 0 else load_ptr(record, _FRAME_RECORD_BACK)
+    while ptr_is_null(walk) == 0 and _is_source_record(walk) == 0:
+        walk = load_ptr(walk, _FRAME_RECORD_BACK)
+    state = global_load_ptr("py_None")
+    if ptr_is_null(walk) == 0:
+        state = load_ptr(walk, _FRAME_RECORD_STATE)
     py_incref(state)
     return state
 

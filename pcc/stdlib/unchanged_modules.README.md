@@ -38,6 +38,7 @@ that imports it.
 | `Lib/argparse.py` | 114307 | `4857acfc44ee2339b2ae856df66fadda22cf7a437395d9c792db7bf66998e154` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
 | `Lib/bz2.py` | 11845 | `ecbba72ba4e8b36a8552d3fc972c8c504bb7fae3b8e4b5bce40ba6ebd718fa93` |
+| `Lib/cProfile.py` | 327 | `c6308f6bfe676744e4b284980a2dee5ae277597735386f139c77a2328575e7ee` |
 | `Lib/calendar.py` | 32396 | `af59a85ff831a28bc9d37b0fabcd260b198e55b09db32fb170536f0e2f8daf1c` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
 | `Lib/code.py` | 13386 | `69c888362e47838ffbe9e5d31af204fcf2b23e614d629f4e343402b4c8a0f66b` |
@@ -356,6 +357,10 @@ that imports it.
 | `Lib/zoneinfo/_common.py` | 6132 | `fb95e2ed9f25dff4898aa3409a99b86762c60e9faabc4e61f5102fee075dc7b7` |
 | `Lib/zoneinfo/_tzpath.py` | 6452 | `4a3edfc8f634e837156152ef1186099af0d09433108cbbf29a30ed3ddffe1198` |
 | `Lib/zoneinfo/_zoneinfo.py` | 25052 | `41beeb5d7c75dd64479a16416fbb5dc286bacab3a9bff6587a9257c5ddeab984` |
+| `Lib/profiling/__init__.py` | 421 | `dd57fc9b639982930126e257bd859f2d0d8e946415f742acf8b855e076963382` |
+| `Lib/profiling/tracing/__init__.py` | 7917 | `b941954883268391363ad5e6265485398966d9e5601fe9942a0e69af1c7846dd` |
+| `Lib/profiling/tracing/__main__.py` | 129 | `fa987289c398ed28f2d4c9dd6bae6d985626dc16c0a23fcc77435c78c1644033` |
+| `Lib/profiling/tracing/_utils.py` | 893 | `e54a8ed2aa43a3e00260be273df6c6cca526d7df70c4623254494b1232542ef4` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).

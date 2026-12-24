@@ -400,24 +400,57 @@ def set_int_max_str_digits(maxdigits):
     _digits_set_limit(limit)
 
 
+# Compiled code has no events; source that exec() runs has them in _pcc_watch.
+
+
 def gettrace():
-    return None
+    """Return the global debug tracing function set with sys.settrace.
+
+    See the debugger chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        return None
+    return _pcc_watch.gettrace()
 
 
 def getprofile():
-    return None
+    """Return the profiling function set with sys.setprofile.
+
+    See the profiler chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        return None
+    return _pcc_watch.getprofile()
 
 
 def settrace(function, /):
-    """Compiled code has no trace events: only None, which stops them, works."""
-    if function is not None:
-        raise NotImplementedError("sys.settrace: compiled code has no trace events")
+    """Set the global debug tracing function.
+
+    It will be called on each function call.  See the debugger chapter
+    in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        if function is not None:
+            raise NotImplementedError("sys.settrace: compiled code has no events") from None
+        return
+    _pcc_watch.settrace(function)
 
 
 def setprofile(function, /):
-    """Compiled code has no profile events: only None, which stops them, works."""
-    if function is not None:
-        raise NotImplementedError("sys.setprofile: compiled code has no profile events")
+    """Set the profiling function.
+
+    It will be called on each function call and return.  See the profiler
+    chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        if function is not None:
+            raise NotImplementedError("sys.setprofile: compiled code has no events") from None
+        return
+    _pcc_watch.setprofile(function)
 
 
 def exception():
@@ -475,6 +508,9 @@ def __getattr__(name):
     """A name of _sys_tools, which only a program that writes the name links
     (pipeline_dependency_closure.py)."""
     try:
+        if name == "monitoring" or name == "call_tracing":
+            import _pcc_watch
+            return getattr(_pcc_watch, name)
         import _sys_tools
         if name in _sys_tools._SYS_NAMES:
             return getattr(_sys_tools, name)

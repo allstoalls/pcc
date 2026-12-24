@@ -1,0 +1,99 @@
+"""Functions and generators of source that exec() runs, as programs see them:
+their code, their names, and the builtins that look at who calls them."""
+import inspect
+import sys
+import types
+
+space = {"__name__": "source", "sys": sys}
+exec('''
+def plain(a, /, b=1, *c, d, **e):
+    """Text."""
+    x = a
+    return x
+
+def numbers(count):
+    for index in range(count):
+        yield index
+
+class Holder:
+    def items(self):
+        yield 1
+    async def wait(self):
+        return 2
+
+async def later():
+    yield 3
+''', space)
+plain, numbers, later = space["plain"], space["numbers"], space["later"]
+
+code = plain.__code__
+print(isinstance(code, types.CodeType), code is plain.__code__, code.co_name, code.co_varnames, code.co_firstlineno)
+print(code.co_argcount, code.co_posonlyargcount, code.co_kwonlyargcount, code.co_nlocals, code.co_consts[0])
+print(inspect.signature(plain), inspect.getdoc(plain), code.replace(co_name="other").co_name)
+print([inspect.isgeneratorfunction(f) for f in (plain, numbers, later, space["Holder"].wait)])
+print([inspect.iscoroutinefunction(f) for f in (plain, numbers, later, space["Holder"].wait)])
+print([inspect.isasyncgenfunction(f) for f in (plain, numbers, later, space["Holder"].wait)])
+
+
+def shown(value):
+    print(repr(value).partition(" at 0x")[0], value.__name__, value.__qualname__)
+
+
+values = numbers(2)
+shown(values)
+print(values.gi_code.co_name, values.gi_code.co_varnames, values.gi_code.co_firstlineno, next(values), next(values))
+print(next(values, None), values.__name__, values.gi_frame)
+shown(space["Holder"]().items())
+waits = space["Holder"]().wait()
+shown(waits)
+print(waits.cr_code.co_name)
+waits.close()
+shown(later())
+print(later().ag_code is later.__code__)
+shown(eval("(x for x in [1])"))
+kept = numbers(1)
+del space["numbers"], numbers
+exec("def numbers(count, other): yield other", space)
+shown(kept)
+shown(space["numbers"](1, 2))
+
+# Builtins that read their caller are builtin functions, also as values.
+exec('''
+print(type(eval) is type(len), repr(globals), locals.__name__, vars is vars, super is super)
+g = globals
+print(g is globals, "g" in g())
+
+def f(a):
+    b = 2
+    l = locals
+    e = eval
+    print(sorted(l()), e("a + b"))
+    exec("print(a, b)")
+    print([sorted(l()) for i in range(1)], [sorted(locals()) for i in range(1)], [e("i + a") for i in range(2)])
+    print(sorted((vars)()), sorted((dir)()), (vars)(C)["y"])
+
+class C: y = 1
+
+f(1)
+print(list(map(eval, ["g is globals", "1 + 1"])))
+print(type(*["Q", (), {}]).__module__)
+
+# The variables of a comprehension are in the frame while it runs.
+def names(frame):
+    return sorted(frame.f_locals)
+
+def nested():
+    a = 1
+    found = [names(sys._getframe()) for i in range(1)]
+    found += [[names(sys._getframe()) for j in range(1)] for i in range(1)]
+    found += [(lambda: i, names(sys._getframe()))[1] for i in range(1)]
+    found.append(names(sys._getframe()))
+    frame = sys._getframe()
+    x = [(frame.f_locals.__setitem__("i", 7), i)[1] for i in range(1)]
+    i = 3
+    y = [(frame.f_locals["i"], i) for i in range(1)]
+    return found, x, y, frame.f_locals.get("i")
+
+print(nested())
+print([sorted(sys._getframe().f_locals) for i in range(1)], [sorted(locals()) for z in range(1)])
+''', {"__name__": "source", "sys": sys})

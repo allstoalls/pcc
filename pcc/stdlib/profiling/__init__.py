@@ -1,7 +1,13 @@
-"""Python profiling tools (CPython 3.15 ``profiling``).
+"""Python profiling tools.
 
-``profiling.tracing`` is the deterministic profiler ``cProfile`` re-exports.
-``profiling.sampling`` has no pcc provider yet; importing it fails.
+This package provides two types of profilers:
+
+- profiling.tracing: Deterministic tracing profiler that instruments every
+  function call and return. Higher overhead but provides exact call counts
+  and timing.
+
+- profiling.sampling: Statistical sampling profiler that periodically samples
+  the call stack. Low overhead and suitable for production use.
 """
 
 __all__ = ("tracing", "sampling")

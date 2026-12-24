@@ -13,17 +13,19 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PY_FLAG_FUNC_ASYNC, PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY,
     PY_FLAG_FUNC_TRANSPARENT_CALL, PY_FLAG_FUNC_YIELDS, PY_FLAG_IMMORTAL, PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_DICT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START,
+    PY_TYPE_COROUTINE, PY_TYPE_GEN, PYGENOBJECT_CODE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    atomic_cas_i64, atomic_load_i64, atomic_rmw_i32, atomic_store_i64, cstr, global_addr, global_load_ptr, int_to_ptr,
-    is_tagged_int, load_i32, load_i64, load_i8, load_ptr, null, ptr_add, ptr_is_null, ptr_to_int,
-    stack_alloc, store_i64, store_ptr, strlen,
+    atomic_cas_i64, atomic_load_i64, atomic_rmw_i32, atomic_store_i64, cstr, global_addr, global_load_ptr,
+    int_to_ptr, is_tagged_int, load_i32, load_i64, load_i8, load_ptr, malloc, memcpy, null, ptr_add, ptr_is_null,
+    ptr_to_int, stack_alloc, store_i64, store_ptr, strlen,
 )
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_is_cell = extern("pcc_is_cell", (c_ptr,), c_int64)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -40,6 +42,8 @@ py_class_new_builtin = extern(
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -70,7 +74,7 @@ CODE_NAME = 8
 CODE_QUALNAME = 16
 CODE_FILENAME = 24
 CODE_FIRSTLINENO = 32
-CODE_IS_MODULE = 40
+CODE_IS_MODULE = 40  # 1, or 2 for source that exec() runs
 CODE_PUBLIC_MODULE = 48  # __module__
 CODE_FLAGS = 56
 CODE_COUNTS = 64  # arguments + positional-only << 16 + keyword-only << 32
@@ -90,6 +94,10 @@ _FUNC_DEFINITION = 40
 _FUNC_VECTOR = 48
 _FUNC_ENTRY = 56
 _FUNC_CAPTURES = 64
+_FUNC_MEMBERS = 88  # a dict, see _func_member_dict in py_obj_ops_dispatch
+_CODE_SIZE = 128
+_COROUTINE_NAME = 16
+_COROUTINE_CODE = 64
 
 _VARIADIC = 4
 _VARIADIC_KEYWORDS = 8
@@ -583,3 +591,88 @@ def py_func_from_code(code, defaults, closure, keyword_defaults):
         py_decref(made)
         return null()
     return made
+
+
+# Functions and generators of source that exec() runs (_pcc_eval) are closures
+# and generators of the evaluator. They show the source's code and names.
+
+
+@c_abi_export("py_source_function_code")
+def py_source_function_code(func, code) -> int:
+    """Make ``code`` the ``__code__`` of ``func``."""
+    members = pcc_gc_load_ptr(func, ptr_add(func, _FUNC_MEMBERS))
+    if ptr_is_null(members) != 0:
+        members = py_dict_new()
+        if ptr_is_null(members) != 0:
+            return -1
+        pcc_gc_store_ptr(func, ptr_add(func, _FUNC_MEMBERS), members)
+        py_decref(members)
+    key = py_str_new(cstr("__code__"), 8)
+    if ptr_is_null(key) != 0:
+        return -1
+    py_dict_set(members, key, code)
+    py_decref(key)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _execution_code_slot(execution):
+    """Where a generator or coroutine has its descriptor, or NULL."""
+    tag: int = _tag(execution)
+    if tag == PY_TYPE_GEN:
+        return ptr_add(execution, PYGENOBJECT_CODE_OFFSET)
+    if tag == PY_TYPE_COROUTINE:
+        return ptr_add(execution, _COROUTINE_CODE)
+    return null()
+
+
+@c_abi_export("py_source_definition_new")
+def py_source_definition_new(execution, texts, flags: int, line: int, counts: int) -> int:
+    """The address of a descriptor like that of ``execution``, a generator or
+    coroutine, with other texts: (name, qualified name, file name, variables
+    separated by spaces). It is never freed: the evaluator keeps one for each
+    set of texts. 0 if there is none."""
+    slot = _execution_code_slot(execution)
+    if ptr_is_null(slot) != 0 or ptr_is_null(load_ptr(slot, 0)) != 0 or _tag(texts) != PY_TYPE_TUPLE:
+        return 0
+    size: int = _CODE_SIZE
+    index: int = 0
+    while index < 4:
+        text = py_tuple_get(texts, index)
+        size = size + strlen(py_str_utf8(text)) + 1
+        py_decref(text)
+        index = index + 1
+    descriptor = malloc(size)
+    if ptr_is_null(descriptor) != 0:
+        return 0
+    memcpy(descriptor, load_ptr(slot, 0), _CODE_SIZE)
+    store_i64(descriptor, CODE_FLAGS, flags)
+    store_i64(descriptor, CODE_FIRSTLINENO, line)
+    store_i64(descriptor, CODE_IS_MODULE, 2)
+    store_i64(descriptor, CODE_COUNTS, counts)
+    store_ptr(descriptor, CODE_CAPTURED, null())
+    store_ptr(descriptor, CODE_OBJECT, null())
+    at: int = _CODE_SIZE
+    index = 0
+    while index < 4:
+        text = py_tuple_get(texts, index)
+        characters = py_str_utf8(text)
+        length: int = strlen(characters) + 1
+        memcpy(ptr_add(descriptor, at), characters, length)
+        py_decref(text)
+        place: int = CODE_NAME + index * C_POINTER_SIZE if index < 3 else CODE_VARNAMES
+        store_ptr(descriptor, place, ptr_add(descriptor, at))
+        at = at + length
+        index = index + 1
+    return ptr_to_int(descriptor)
+
+
+@c_abi_export("py_source_definition_use")
+def py_source_definition_use(execution, address: int) -> None:
+    """Describe a generator or coroutine by that descriptor."""
+    slot = _execution_code_slot(execution)
+    if address == 0 or ptr_is_null(slot) != 0:
+        return
+    descriptor = int_to_ptr(address)
+    store_ptr(slot, 0, descriptor)
+    if _tag(execution) == PY_TYPE_COROUTINE:
+        store_ptr(execution, _COROUTINE_NAME, load_ptr(descriptor, CODE_QUALNAME))

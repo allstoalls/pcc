@@ -1,12 +1,13 @@
-"""Compatibility wrapper for cProfile module (CPython 3.15).
+"""Compatibility wrapper for cProfile module.
 
-The implementation lives in :mod:`profiling.tracing`.
+This module maintains backward compatibility by importing from the new
+profiling.tracing module.
 """
 
-try:
-    from pcc.stdlib.profiling.tracing import run, runctx, Profile
-except ImportError:
-    # pcc publishes the provider as the top-level stdlib package ``profiling``.
-    from profiling.tracing import run, runctx, Profile
+from profiling.tracing import run, runctx, Profile
 
 __all__ = ["run", "runctx", "Profile"]
+
+if __name__ == "__main__":
+    from profiling.tracing.__main__ import main
+    main()

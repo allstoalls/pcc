@@ -2649,7 +2649,11 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
-    "_pcc_eval": ("types",),  # only the reference interpreter needs it
+    # sys.settrace and the like; only the reference interpreter needs types.
+    "_pcc_eval": ("_pcc_watch", "types"),
+    "_pcc_frames": ("_pcc_watch",),
+    "_pcc_jumps": ("_pcc_compile",),
+    "_pcc_watch": ("_pcc_eval", "_pcc_frames"),  # a program that runs source has them
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
@@ -2697,8 +2701,10 @@ _UNLINKED_PROVIDER_EDGES = {
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_pcc_breakpoint", "_sys_tools", "_sys_windows", "asyncio.sslproto"),  # it lists all modules
+    # sys lists all modules.
+    "sys": ("_pcc_breakpoint", "_pcc_watch", "_sys_tools", "_sys_windows", "asyncio.sslproto"),
     "tarfile": ("argparse",),  # its command line
+    "threading": ("_pcc_watch",),
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
     "types": ("functools", "_collections_abc"),
@@ -2710,10 +2716,10 @@ _UNLINKED_PROVIDER_EDGES = {
 # What sys.__getattr__ takes from _sys_tools.
 _SYS_TOOL_NAMES = (
     "_base_executable", "_clear_internal_caches", "_clear_type_cache", "_framework", "_get_cpu_count_config",
-    "_git", "_home", "_is_gil_enabled", "abi_info", "activate_stack_trampoline", "call_tracing",
+    "_git", "_home", "_is_gil_enabled", "abi_info", "activate_stack_trampoline",
     "deactivate_stack_trampoline", "get_asyncgen_hooks", "get_coroutine_origin_tracking_depth",
     "get_lazy_imports", "get_lazy_imports_filter", "getallocatedblocks", "is_remote_debug_enabled",
-    "is_stack_trampoline_active", "lazy_modules", "monitoring", "remote_exec", "set_asyncgen_hooks",
+    "is_stack_trampoline_active", "lazy_modules", "remote_exec", "set_asyncgen_hooks",
     "set_coroutine_origin_tracking_depth", "set_lazy_imports", "set_lazy_imports_filter",
 )
 
@@ -2787,6 +2793,14 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("tarfile", ".main", "argparse"),
     ("sys", "breakpointhook", "_pcc_breakpoint"),
     ("sys", ".getwindowsversion", "_sys_windows"),
+    ("sys", ".call_tracing", "_pcc_watch"),
+    ("sys", ".monitoring", "_pcc_watch"),
+    ("sys", ".setprofile", "_pcc_watch"),
+    ("sys", ".settrace", "_pcc_watch"),
+    ("threading", ".setprofile", "_pcc_watch"),
+    ("threading", ".setprofile_all_threads", "_pcc_watch"),
+    ("threading", ".settrace", "_pcc_watch"),
+    ("threading", ".settrace_all_threads", "_pcc_watch"),
     ("time", "strptime", "_strptime"),
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),
