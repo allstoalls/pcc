@@ -342,6 +342,7 @@ class GenerationLoweringMixin:
         setattr(self, "_native_adapter_bodies", {})
         setattr(self, "_declared_method_adapters", {})
         setattr(self, "_live_method_dispatch", False)
+        setattr(self, "_exact_class_call", None)
         setattr(self, "_function_definition_ordinals", {})
         setattr(self, "_duplicate_module_function_names", set())
         setattr(self, "_c_abi_export_symbols", set())

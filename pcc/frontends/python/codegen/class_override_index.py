@@ -99,22 +99,6 @@ def _attribute_interceptors_for_graph(records, parents, hook):
     return compatible
 
 
-def build_export_subclassed_classes(native_exports):
-    """Class identities in the export graph, and those that have a subclass.
-
-    A class missing from the first set is unknown to the closed world, so
-    nothing proves that it has no subclass.
-    """
-    records, parents = _export_class_graph(native_exports)
-    subclassed = set()
-    for key in records:
-        subclassed.update(parents[key])
-    for key, info in records.items():
-        if info.get(HAS_DESCENDANT, False):
-            subclassed.add(key)
-    return set(records), subclassed
-
-
 def build_export_moved_fields(native_exports):
     """Per class identity, the fields some descendant stores at another index
     or hides behind a property.
@@ -140,7 +124,6 @@ def build_export_moved_fields(native_exports):
 
 DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
 DESCENDANT_METHODS = "descendant_methods"
-HAS_DESCENDANT = "has_descendant"
 ASSIGNED_METHODS = "assigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
 
@@ -221,17 +204,14 @@ def annotate_descendant_class_facts(native_exports):
     """Record descendant facts on every class export of a complete table.
 
     Per-module compiles read a view holding the module's dependencies, not
-    the modules that subclass its classes. A method override, a moved field
-    slot or the mere existence of a subclass defined downstream must still
-    reach the base class's own module. Each class record (including re-export
-    copies) carries the facts computed here; the readers above add them.
+    the modules that subclass its classes. A method override or a moved field
+    slot defined downstream must still reach the base class's own module. Each
+    class record (including re-export copies) carries the facts computed here;
+    the readers above add them.
     """
     records, parents = _export_class_graph(native_exports)
     moved = _moved_fields_for_graph(records, parents)
     overrides = _method_overrides_for_graph(records, parents)
-    subclassed = set()
-    for key in records:
-        subclassed.update(parents[key])
     for module_name, exports in native_exports.items():
         for export_name, info in exports.items():
             if not isinstance(info, dict) or info.get("kind") != "class":
@@ -240,7 +220,6 @@ def annotate_descendant_class_facts(native_exports):
             key = owner + "." + info.get("class_name", export_name)
             info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved.get(key, ())))
             info[DESCENDANT_METHODS] = tuple(sorted(overrides.get(key, ())))
-            info[HAS_DESCENDANT] = key in subclassed
 
 
 def own_class_descendant_facts(module_exports):

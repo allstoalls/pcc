@@ -2493,11 +2493,7 @@ class MethodCallExpressionLoweringMixin:
                     meta_info = self.class_lowering.classes.get(metaclass_name)
                     if meta_info is not None and attr.name in meta_info.methods:
                         info = meta_info
-                        call_receiver = self.builder.load(
-                            class_info.global_var,
-                            name=self._fresh(".meta.cls.recv"),
-                        )
-                        self._note_global_backed_value(call_receiver, class_info.global_var)
+                        call_receiver = self._emit_class_receiver(class_info)
             if info is not None:
                 kind = info.method_kinds.get(attr.name, "instance")
                 if kind == "static":
@@ -2514,11 +2510,7 @@ class MethodCallExpressionLoweringMixin:
                     if call_receiver is not None:
                         cls_ptr = call_receiver
                     else:
-                        cls_ptr = self.builder.load(
-                            class_info.global_var,
-                            name=self._fresh(".cls.recv"),
-                        )
-                        self._note_global_backed_value(cls_ptr, class_info.global_var)
+                        cls_ptr = self._emit_class_receiver(class_info)
                     method_fn = info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
@@ -2601,11 +2593,7 @@ class MethodCallExpressionLoweringMixin:
                                 park_expr=expr,
                             )
                         if kind == "classmethod":
-                            cls_ptr = self.builder.load(
-                                info.global_var,
-                                name=self._fresh(".cls.recv"),
-                            )
-                            self._note_global_backed_value(cls_ptr, info.global_var)
+                            cls_ptr = self._emit_class_receiver(info)
                             return self._emit_direct_method_call(
                                 method_fn,
                                 cls_ptr,
@@ -2686,9 +2674,7 @@ class MethodCallExpressionLoweringMixin:
                             self._gc_release(obj_val)
                         receiver_expr = None
                         bound_info = info if receiver_info is None else receiver_info
-                        obj_val = self.builder.load(
-                            bound_info.global_var, name=self._fresh(".cls.recv")
-                        )
+                        obj_val = self._emit_class_receiver(bound_info)
                     method_fn = info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
@@ -2767,9 +2753,7 @@ class MethodCallExpressionLoweringMixin:
                         self._gc_release(obj_val)
                     receiver_expr = None
                     bound_info = info if receiver_info is None else receiver_info
-                    obj_val = self.builder.load(
-                        bound_info.global_var, name=self._fresh(".cls.recv")
-                    )
+                    obj_val = self._emit_class_receiver(bound_info)
                 method_fn = info.methods[attr.name]
                 return self._emit_direct_method_call(
                     method_fn,
@@ -2930,11 +2914,7 @@ class MethodCallExpressionLoweringMixin:
                         if self._method_receiver_is_owned(attr.obj, obj_val):
                             self._gc_release(obj_val)
                         receiver_expr = None
-                        obj_val = self.builder.load(
-                            candidate_info.global_var,
-                            name=self._fresh(".cls.recv"),
-                        )
-                        self._note_global_backed_value(obj_val, candidate_info.global_var)
+                        obj_val = self._emit_class_receiver(candidate_info)
                     method_fn = candidate_info.methods[attr.name]
                     return self._emit_direct_method_call(
                         method_fn,
