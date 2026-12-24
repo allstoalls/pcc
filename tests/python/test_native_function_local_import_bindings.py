@@ -13,7 +13,9 @@ flow and outlived the function:
 * a function-local import overwrote the module's own ``f`` for functions
   emitted later;
 * the import of a decorated function reserved an empty module slot and left the
-  local name unbound, and a call of an imported ``max`` read the builtin.
+  local name unbound, and a call of an imported ``max`` read the builtin;
+* an importer called the function under the decorator when the decorator was a
+  call of a factory or an imported name.
 
 Names with more than one provider or binding now get the executing runtime
 binding, and overwritten module aliases are restored when the function ends.
@@ -32,6 +34,10 @@ _PROVIDER_B = (
     "    return 'b:' + text\n"
 )
 _CONSUMER = '''\
+import pkg.c
+from pkg.c import cached, identity, tagged, traced as outer
+
+
 def assemble_file(text):
     return "mod:" + text
 
@@ -95,12 +101,18 @@ def decorated(values):
 
 def builtins_after(values):
     return max(values), all(values), min(values)
+
+
+def module_level(values):
+    first = cached(values[0]) is cached(values[0])
+    return outer(values), pkg.c.max(values), tagged(values), identity(values), first, outer.__name__
 '''
 _PACKAGE = '''\
 from .c import *
 '''
 _PROVIDER_C = '''\
 import functools
+from .d import tag, same
 
 __all__ = ["max", "all", "min", "traced"]
 
@@ -131,6 +143,29 @@ def min(values):
 @dispatch("t")
 def traced(values):
     return max(values)
+
+
+@tag
+def tagged(values):
+    return values[1]
+
+
+@same
+def identity(values):
+    return values[2]
+
+
+@functools.lru_cache(maxsize=None)
+def cached(value):
+    return [value]
+'''
+_PROVIDER_D = '''\
+def tag(function):
+    return lambda values: ("tag", function(values))
+
+
+def same(function):
+    return function
 '''
 _MAIN = '''\
 from pkg import mod
@@ -148,6 +183,7 @@ def main():
     print(mod.module_function_after("x"))
     print(mod.decorated([4, 9, 2]))
     print(mod.builtins_after([4, 9, 2]))
+    print(mod.module_level([4, 9, 2]))
 
 
 main()
@@ -164,6 +200,7 @@ _EXPECTED = [
     "mod:x",
     "(('m', 3), ('a', 4), ('min', 2), ('t', ('m', 3)), (('m', 3), ('a', 4)))",
     "(9, True, 2)",
+    "(('t', ('m', 3)), ('m', 3), ('tag', 9), 2, True, 'traced')",
 ]
 
 
@@ -172,6 +209,7 @@ def test_function_local_from_imports_follow_control_flow_and_scope(tmp_path):
     package.mkdir()
     (package / "__init__.py").write_text(_PACKAGE, encoding="utf-8")
     (package / "c.py").write_text(_PROVIDER_C, encoding="utf-8")
+    (package / "d.py").write_text(_PROVIDER_D, encoding="utf-8")
     (package / "a.py").write_text(_PROVIDER_A, encoding="utf-8")
     (package / "b.py").write_text(_PROVIDER_B, encoding="utf-8")
     (package / "mod.py").write_text(_CONSUMER, encoding="utf-8")
