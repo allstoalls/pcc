@@ -1,179 +1,356 @@
-/* PCC-owned C++17 vector ([vector]) of trivially copyable elements.
- *
- * The elements must be trivially copyable and not bool. There is no
- * allocator parameter. insert, erase, emplace, at and reverse iterators are
- * not provided, so a use of them is diagnosed.
- */
-#ifndef PCC_OWNED_CPP_VECTOR
-#define PCC_OWNED_CPP_VECTOR
+// C++17 [vector], with C++20 [vector.erasure].
+//
+// The iterators are pointers. The allocator parameter is allocator<T> only.
+// Deduction guides are not provided, nor is constexpr use as in C++20.
+#ifndef _PCC_CXX_VECTOR
+#define _PCC_CXX_VECTOR
 
 #pragma GCC system_header
 
+#include <__pcc_allocator.h>
+#include <__pcc_iterator.h>
+#include <__pcc_uninitialized.h>
 #include <cstddef>
 #include <initializer_list>
-#include <__pcc_iterator.h>
 #include <new>
+#include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace std {
+// The storage of a vector: objects from __first to __last, room up to __limit.
+template<class T> struct __pcc_buffer {
+    T *__first, *__last, *__limit;
 
-template<class _Tp>
-class vector {
-  static_assert(__is_trivially_copyable(_Tp), "pcc: std::vector needs a trivially copyable element type");
-  static_assert(!is_same<_Tp, bool>::value, "pcc: std::vector<bool> is not implemented");
-
- public:
-  typedef _Tp value_type;
-  typedef _Tp &reference;
-  typedef const _Tp &const_reference;
-  typedef _Tp *pointer;
-  typedef const _Tp *const_pointer;
-  typedef _Tp *iterator;
-  typedef const _Tp *const_iterator;
-  typedef size_t size_type;
-  typedef ptrdiff_t difference_type;
-
-  vector() : __begin(nullptr), __end(nullptr), __limit(nullptr) {}
-  explicit vector(size_type __n) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n); }
-  vector(size_type __n, const _Tp &__value) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n, __value); }
-  // [sequence.reqmts]/13: only for a type that has the category of an iterator.
-  template<class _It, class = typename iterator_traits<_It>::iterator_category>
-  vector(_It __first, _It __last) : __begin(nullptr), __end(nullptr), __limit(nullptr) {
-    for (; __first != __last; ++__first)
-      push_back(*__first);
-  }
-  ~vector() { ::operator delete(__begin); }
-  vector(initializer_list<_Tp> __list) : __begin(nullptr), __end(nullptr), __limit(nullptr) {
-    reserve(__list.size());
-    for (const _Tp *__p = __list.begin(); __p != __list.end(); ++__p)
-      push_back(*__p);
-  }
-  vector(const vector &__other) : __begin(nullptr), __end(nullptr), __limit(nullptr) { __assign(__other); }
-  vector(vector &&__other) noexcept : __begin(__other.__begin), __end(__other.__end), __limit(__other.__limit) {
-    __other.__begin = __other.__end = __other.__limit = nullptr;
-  }
-  vector &operator=(const vector &__other) {
-    if (this != &__other)
-      __assign(__other);
-    return *this;
-  }
-  vector &operator=(vector &&__other) noexcept {
-    if (this != &__other) {
-      ::operator delete(__begin);
-      __begin = __other.__begin;
-      __end = __other.__end;
-      __limit = __other.__limit;
-      __other.__begin = __other.__end = __other.__limit = nullptr;
+    __pcc_buffer() noexcept : __first(nullptr), __last(nullptr), __limit(nullptr) {}
+    // Room for `__n` objects.
+    explicit __pcc_buffer(size_t __n) : __first(nullptr), __last(nullptr), __limit(nullptr) {
+        if (!__n) return;
+        if (__n > size_t(-1) / 2 / sizeof(T)) std::__pcc_throw_length_error("vector: the size is too large");
+        __first = __last = allocator<T>().allocate(__n);
+        __limit = __first + __n;
     }
-    return *this;
-  }
+    __pcc_buffer(const __pcc_buffer &) = delete;
+    __pcc_buffer &operator=(const __pcc_buffer &) = delete;
+    ~__pcc_buffer() {
+        std::destroy(__first, __last);
+        if (__first) allocator<T>().deallocate(__first, static_cast<size_t>(__limit - __first));
+    }
 
-  iterator begin() { return __begin; }
-  const_iterator begin() const { return __begin; }
-  const_iterator cbegin() const { return __begin; }
-  iterator end() { return __end; }
-  const_iterator end() const { return __end; }
-  const_iterator cend() const { return __end; }
-
-  size_type size() const { return __end - __begin; }
-  size_type capacity() const { return __limit - __begin; }
-  bool empty() const { return __begin == __end; }
-
-  reference operator[](size_type __i) { return __begin[__i]; }
-  const_reference operator[](size_type __i) const { return __begin[__i]; }
-  reference front() { return *__begin; }
-  const_reference front() const { return *__begin; }
-  reference back() { return __end[-1]; }
-  const_reference back() const { return __end[-1]; }
-  _Tp *data() { return __begin; }
-  const _Tp *data() const { return __begin; }
-
-  void reserve(size_type __n) {
-    if (__n > capacity())
-      __reallocate(__n);
-  }
-  void resize(size_type __n) { resize(__n, _Tp()); }
-  void resize(size_type __n, const _Tp &__value) {
-    /* __value can be an element of this vector. */
-    _Tp __copy = __value;
-    if (__n > capacity())
-      __reallocate(__grown(__n));
-    while (size() < __n)
-      *__end++ = __copy;
-    __end = __begin + __n;
-  }
-  void push_back(const _Tp &__value) {
-    _Tp __copy = __value;
-    if (__end == __limit)
-      __reallocate(__grown(size() + 1));
-    *__end++ = __copy;
-  }
-  void pop_back() { --__end; }
-  void clear() { __end = __begin; }
-  void swap(vector &__other) noexcept {
-    vector __old(static_cast<vector &&>(__other));
-    __other = static_cast<vector &&>(*this);
-    *this = static_cast<vector &&>(__old);
-  }
-
- private:
-  /* The capacity for __n elements: at least twice the current one. */
-  size_type __grown(size_type __n) const { return __n > 2 * capacity() ? __n : 2 * capacity(); }
-  void __assign(const vector &__other) {
-    size_type __n = __other.size();
-    __end = __begin;
-    if (__n > capacity())
-      __reallocate(__n);
-    for (size_type __i = 0; __i < __n; ++__i)
-      __begin[__i] = __other.__begin[__i];
-    __end = __begin + __n;
-  }
-  void __reallocate(size_type __n) {
-    size_type __count = size();
-    /* operator new fails for this size, as for any it cannot serve. */
-    size_type __bytes = __n > size_type(-1) / sizeof(_Tp) ? size_type(-1) : __n * sizeof(_Tp);
-    _Tp *__storage = static_cast<_Tp *>(::operator new(__bytes));
-    for (size_type __i = 0; __i < __count; ++__i)
-      __storage[__i] = __begin[__i];
-    ::operator delete(__begin);
-    __begin = __storage;
-    __end = __storage + __count;
-    __limit = __storage + __n;
-  }
-
-  _Tp *__begin;
-  _Tp *__end;
-  _Tp *__limit;
+    size_t __room() const noexcept { return static_cast<size_t>(__limit - __last); }
+    void __swap(__pcc_buffer &__other) noexcept {
+        T *__f = __first, *__l = __last, *__m = __limit;
+        __first = __other.__first, __last = __other.__last, __limit = __other.__limit;
+        __other.__first = __f, __other.__last = __l, __other.__limit = __m;
+    }
+    void __cut(T *__end) noexcept {
+        T *__old = __last;
+        __last = __end;
+        std::destroy(__end, __old);
+    }
+    template<class Iterator> void __append(Iterator __i, Iterator __end) { __last = std::uninitialized_copy(__i, __end, __last); }
+    void __append(size_t __n, const T &__value) { __last = std::uninitialized_fill_n(__last, __n, __value); }
+    // Copies unless a move cannot throw, so that the source survives an exception.
+    void __append_moved(T *__i, T *__end) {
+        if constexpr (is_nothrow_move_constructible<T>::value || !is_copy_constructible<T>::value)
+            __last = std::uninitialized_move(__i, __end, __last);
+        else
+            __last = std::uninitialized_copy(__i, __end, __last);
+    }
 };
 
-template<class _Tp>
-bool operator==(const vector<_Tp> &__x, const vector<_Tp> &__y) {
-  if (__x.size() != __y.size())
-    return false;
-  for (size_t __i = 0; __i < __x.size(); ++__i)
-    if (!(__x[__i] == __y[__i]))
-      return false;
-  return true;
-}
-template<class _Tp>
-bool operator!=(const vector<_Tp> &__x, const vector<_Tp> &__y) { return !(__x == __y); }
-template<class _Tp>
-bool operator<(const vector<_Tp> &__x, const vector<_Tp> &__y) {
-  for (size_t __i = 0; __i < __x.size() && __i < __y.size(); ++__i) {
-    if (__x[__i] < __y[__i])
-      return true;
-    if (__y[__i] < __x[__i])
-      return false;
-  }
-  return __x.size() < __y.size();
-}
-template<class _Tp>
-bool operator>(const vector<_Tp> &__x, const vector<_Tp> &__y) { return __y < __x; }
-template<class _Tp>
-bool operator<=(const vector<_Tp> &__x, const vector<_Tp> &__y) { return !(__y < __x); }
-template<class _Tp>
-bool operator>=(const vector<_Tp> &__x, const vector<_Tp> &__y) { return !(__x < __y); }
+// An object that a buffer does not count yet.
+template<class T> struct __pcc_pending {
+    T *__object;
+    explicit __pcc_pending(T *__p) : __object(__p) {}
+    __pcc_pending(const __pcc_pending &) = delete;
+    ~__pcc_pending() { if (__object) std::destroy_at(__object); }
+};
 
-}
+#define _PCC_ITERATOR(I) class = typename iterator_traits<I>::iterator_category
 
+template<class T, class Allocator = allocator<T> > class vector {
+    static_assert(is_same<Allocator, allocator<T> >::value, "custom vector allocators are not supported");
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+    static_assert(!is_same<T, bool>::value, "vector<bool> needs class results, which this target does not have");
+#endif
+
+    __pcc_buffer<T> __all;
+
+    // The capacity that makes room for `__more` objects in constant amortized time.
+    size_t __grown(size_t __more) const {
+        const size_t __n = size(), __max = max_size(), __twice = 2 * capacity();
+        if (__max - __n < __more) std::__pcc_throw_length_error("vector: the size is too large");
+        const size_t __least = __n + __more;
+        return __twice > __max ? __max : __twice > __least ? __twice : __least;
+    }
+    void __move_to(size_t __capacity) {
+        __pcc_buffer<T> __next(__capacity);
+        __next.__append_moved(__all.__first, __all.__last);
+        __all.__swap(__next);
+    }
+    // Exchanges the adjacent ranges that meet at `__middle`.
+    static void __rotate(T *__first, T *__middle, T *__last) {
+        using std::swap;
+        if (__first == __middle || __middle == __last) return;
+        T *__next = __middle;
+        while (__first != __next) {
+            swap(*__first, *__next);
+            ++__first, ++__next;
+            if (__next == __last) __next = __middle;
+            else if (__first == __middle) __middle = __next;
+        }
+    }
+    template<class... Args> T *__emplace_grown(size_t __at, Args &&...__args) {
+        __pcc_buffer<T> __next(__grown(1));
+        T *__place = __next.__first + __at;
+        ::new (static_cast<void *>(__place)) T(std::forward<Args>(__args)...);
+        __pcc_pending<T> __made(__place);
+        __next.__append_moved(__all.__first, __all.__first + __at);
+        __next.__last = __place + 1;
+        __made.__object = nullptr;
+        __next.__append_moved(__all.__first + __at, __all.__last);
+        __all.__swap(__next);
+        return __place;
+    }
+
+public:
+    using value_type = T;
+    using allocator_type = Allocator;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T &;
+    using const_reference = const T &;
+    using pointer = T *;
+    using const_pointer = const T *;
+    using iterator = T *;
+    using const_iterator = const T *;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+    // [vector.cons]
+    vector() noexcept {}
+    explicit vector(const Allocator &) noexcept {}
+    explicit vector(size_type __n, const Allocator & = Allocator()) : __all(__n) {
+        __all.__last = std::uninitialized_value_construct_n(__all.__last, __n);
+    }
+    vector(size_type __n, const T &__value, const Allocator & = Allocator()) : __all(__n) { __all.__append(__n, __value); }
+    template<class I, _PCC_ITERATOR(I)> vector(I __first, I __last, const Allocator & = Allocator()) {
+        insert(begin(), __first, __last);
+    }
+    vector(const vector &__other) : __all(__other.size()) { __all.__append(__other.begin(), __other.end()); }
+    vector(const vector &__other, const Allocator &) : __all(__other.size()) { __all.__append(__other.begin(), __other.end()); }
+    vector(vector &&__other) noexcept { __all.__swap(__other.__all); }
+    vector(vector &&__other, const Allocator &) noexcept { __all.__swap(__other.__all); }
+    vector(initializer_list<T> __list, const Allocator & = Allocator()) : __all(__list.size()) {
+        __all.__append(__list.begin(), __list.end());
+    }
+    ~vector() {}
+
+    vector &operator=(const vector &__other) {
+        if (this != &__other) assign(__other.begin(), __other.end());
+        return *this;
+    }
+    vector &operator=(vector &&__other) noexcept {
+        __pcc_buffer<T> __taken;
+        __taken.__swap(__other.__all);
+        __taken.__swap(__all);
+        return *this;
+    }
+    vector &operator=(initializer_list<T> __list) {
+        assign(__list.begin(), __list.end());
+        return *this;
+    }
+    template<class I, _PCC_ITERATOR(I)> void assign(I __first, I __last) {
+        T *__to = __all.__first;
+        for (; __to != __all.__last && __first != __last; ++__to, (void)++__first) *__to = *__first;
+        if (__first == __last) __all.__cut(__to);
+        else insert(end(), __first, __last);
+    }
+    void assign(size_type __n, const T &__value) {
+        if (__n > capacity()) {
+            __pcc_buffer<T> __next(__n);
+            __next.__append(__n, __value);
+            __all.__swap(__next);
+            return;
+        }
+        // Assigning to an element that is `__value` itself would be too early.
+        const T __copy(__value);
+        T *__to = __all.__first;
+        for (; __n && __to != __all.__last; ++__to, (void)--__n) *__to = __copy;
+        if (__n) __all.__append(__n, __copy);
+        else __all.__cut(__to);
+    }
+    void assign(initializer_list<T> __list) { assign(__list.begin(), __list.end()); }
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+    allocator_type get_allocator() const noexcept { return Allocator(); }
+#endif
+
+    iterator begin() noexcept { return __all.__first; }
+    const_iterator begin() const noexcept { return __all.__first; }
+    const_iterator cbegin() const noexcept { return __all.__first; }
+    iterator end() noexcept { return __all.__last; }
+    const_iterator end() const noexcept { return __all.__last; }
+    const_iterator cend() const noexcept { return __all.__last; }
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
+#endif
+
+    // [vector.capacity]
+    size_type size() const noexcept { return static_cast<size_t>(__all.__last - __all.__first); }
+    size_type max_size() const noexcept { return size_t(-1) / 2 / sizeof(T); }
+    size_type capacity() const noexcept { return static_cast<size_t>(__all.__limit - __all.__first); }
+    [[nodiscard]] bool empty() const noexcept { return __all.__first == __all.__last; }
+    void resize(size_type __n) {
+        if (__n <= size()) return __all.__cut(__all.__first + __n);
+        const size_t __more = __n - size();
+        if (__more > __all.__room()) __move_to(__grown(__more));
+        __all.__last = std::uninitialized_value_construct_n(__all.__last, __more);
+    }
+    void resize(size_type __n, const T &__value) {
+        if (__n <= size()) return __all.__cut(__all.__first + __n);
+        insert(end(), __n - size(), __value);
+    }
+    void reserve(size_type __n) {
+        if (__n > max_size()) std::__pcc_throw_length_error("vector::reserve: the capacity is too large");
+        if (__n > capacity()) __move_to(__n);
+    }
+    void shrink_to_fit() {
+        if (size() < capacity()) __move_to(size());
+    }
+
+    reference operator[](size_type __i) { return __all.__first[__i]; }
+    const_reference operator[](size_type __i) const { return __all.__first[__i]; }
+    reference at(size_type __i) {
+        if (__i >= size()) std::__pcc_throw_out_of_range("vector::at: the index is past the end");
+        return __all.__first[__i];
+    }
+    const_reference at(size_type __i) const {
+        if (__i >= size()) std::__pcc_throw_out_of_range("vector::at: the index is past the end");
+        return __all.__first[__i];
+    }
+    reference front() { return *__all.__first; }
+    const_reference front() const { return *__all.__first; }
+    reference back() { return __all.__last[-1]; }
+    const_reference back() const { return __all.__last[-1]; }
+    T *data() noexcept { return __all.__first; }
+    const T *data() const noexcept { return __all.__first; }
+
+    // [vector.modifiers]
+    template<class... Args> reference emplace_back(Args &&...__args) {
+        if (__all.__last == __all.__limit) return *__emplace_grown(size(), std::forward<Args>(__args)...);
+        ::new (static_cast<void *>(__all.__last)) T(std::forward<Args>(__args)...);
+        return *__all.__last++;
+    }
+    void push_back(const T &__value) { emplace_back(__value); }
+    void push_back(T &&__value) { emplace_back(std::move(__value)); }
+    void pop_back() { std::destroy_at(--__all.__last); }
+    template<class... Args> iterator emplace(const_iterator __at, Args &&...__args) {
+        const size_t __i = static_cast<size_t>(__at - __all.__first);
+        if (__all.__last == __all.__limit) return __emplace_grown(__i, std::forward<Args>(__args)...);
+        T *__place = __all.__first + __i;
+        if (__place == __all.__last) {
+            emplace_back(std::forward<Args>(__args)...);
+            return __place;
+        }
+        T __value(std::forward<Args>(__args)...);  // The arguments can refer to an element that moves.
+        T *__end = __all.__last;
+        ::new (static_cast<void *>(__end)) T(std::move(__end[-1]));
+        ++__all.__last;
+        for (T *__p = __end - 1; __p != __place; --__p) *__p = std::move(__p[-1]);
+        *__place = std::move(__value);
+        return __place;
+    }
+    iterator insert(const_iterator __at, const T &__value) { return emplace(__at, __value); }
+    iterator insert(const_iterator __at, T &&__value) { return emplace(__at, std::move(__value)); }
+    iterator insert(const_iterator __at, size_type __n, const T &__value) {
+        const size_t __i = static_cast<size_t>(__at - __all.__first), __old = size();
+        if (__n > __all.__room()) {
+            __pcc_buffer<T> __next(__grown(__n));
+            T *__place = __next.__first + __old;
+            // `__value` can be an element, so it is copied before the elements move.
+            __pcc_unfinished<T *> __made(__place);
+            __made.__last = std::uninitialized_fill_n(__place, __n, __value);
+            __next.__append_moved(__all.__first, __all.__last);
+            __next.__last = __made.__release();
+            __all.__swap(__next);
+        } else if (__n) {
+            const T __copy(__value);
+            __all.__append(__n, __copy);
+        }
+        __rotate(__all.__first + __i, __all.__first + __old, __all.__last);
+        return __all.__first + __i;
+    }
+    template<class I, _PCC_ITERATOR(I)> iterator insert(const_iterator __at, I __first, I __last) {
+        const size_t __i = static_cast<size_t>(__at - __all.__first), __old = size();
+        if constexpr (is_base_of<forward_iterator_tag, typename iterator_traits<I>::iterator_category>::value) {
+            const size_t __n = static_cast<size_t>(std::distance(__first, __last));
+            if (__n > __all.__room()) __move_to(__grown(__n));
+            __all.__append(__first, __last);
+        } else {
+            for (; __first != __last; ++__first) emplace_back(*__first);
+        }
+        __rotate(__all.__first + __i, __all.__first + __old, __all.__last);
+        return __all.__first + __i;
+    }
+    iterator insert(const_iterator __at, initializer_list<T> __list) { return insert(__at, __list.begin(), __list.end()); }
+    iterator erase(const_iterator __at) { return erase(__at, __at + 1); }
+    iterator erase(const_iterator __first, const_iterator __last) {
+        T *__place = __all.__first + (__first - __all.__first), *__to = __place;
+        if (__first == __last) return __place;
+        for (T *__from = __all.__first + (__last - __all.__first); __from != __all.__last; ++__from, (void)++__to)
+            *__to = std::move(*__from);
+        __all.__cut(__to);
+        return __place;
+    }
+    void swap(vector &__other) noexcept { __all.__swap(__other.__all); }
+    void clear() noexcept { __all.__cut(__all.__first); }
+};
+
+template<class T, class A> inline bool operator==(const vector<T, A> &__a, const vector<T, A> &__b) {
+    if (__a.size() != __b.size()) return false;
+    const T *__q = __b.data();
+    for (const T *__p = __a.data(), *__end = __p + __a.size(); __p != __end; ++__p, ++__q)
+        if (!(*__p == *__q)) return false;
+    return true;
+}
+template<class T, class A> inline bool operator<(const vector<T, A> &__a, const vector<T, A> &__b) {
+    const T *__p = __a.data(), *__q = __b.data();
+    const T *__pe = __p + __a.size(), *__qe = __q + __b.size();
+    for (; __p != __pe && __q != __qe; ++__p, ++__q) {
+        if (*__p < *__q) return true;
+        if (*__q < *__p) return false;
+    }
+    return __p == __pe && __q != __qe;
+}
+template<class T, class A> inline bool operator!=(const vector<T, A> &__a, const vector<T, A> &__b) { return !(__a == __b); }
+template<class T, class A> inline bool operator>(const vector<T, A> &__a, const vector<T, A> &__b) { return __b < __a; }
+template<class T, class A> inline bool operator<=(const vector<T, A> &__a, const vector<T, A> &__b) { return !(__b < __a); }
+template<class T, class A> inline bool operator>=(const vector<T, A> &__a, const vector<T, A> &__b) { return !(__a < __b); }
+template<class T, class A> inline void swap(vector<T, A> &__a, vector<T, A> &__b) noexcept { __a.swap(__b); }
+
+#if __cplusplus >= 202002L
+template<class T, class A, class Predicate> inline size_t erase_if(vector<T, A> &__v, Predicate __p) {
+    T *__to = __v.data();
+    T *const __end = __to + __v.size();
+    for (T *__i = __to; __i != __end; ++__i)
+        if (!__p(*__i)) {
+            if (__to != __i) *__to = std::move(*__i);
+            ++__to;
+        }
+    __v.erase(__to, __end);
+    return static_cast<size_t>(__end - __to);
+}
+template<class T, class A, class U> inline size_t erase(vector<T, A> &__v, const U &__value) {
+    return std::erase_if(__v, [&](const T &__x) { return __x == __value; });
+}
+#endif
+#undef _PCC_ITERATOR
+}
+#include <__pcc_vector_bool.h>
 #endif

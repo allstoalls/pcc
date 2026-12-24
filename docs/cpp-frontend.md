@@ -895,23 +895,28 @@ caller's storage (`class_result_objects.py`), so a class like `std::vector` can 
 returned without a copy. Any other object is copied or moved before the local
 objects are destroyed.
 
+The left operand of an assignment can be a class prvalue or xvalue, as in `f() = x`, and a
+member function template can take classes by value
+([tests](../tests/cpp/test_cpp_class_rvalue_receivers.py)).
+
 ### `<mutex>`, `<shared_mutex>`, `<vector>`, `<memory>` and `<complex>`
 
 `std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
 arm64. Other targets are an `#error`. A lock that fails ends the program; it
-does not throw `std::system_error`. A static `std::mutex` is diagnosed, as are
-static smart pointers and a static `std::atomic` with a value: the standard gives
+does not throw `std::system_error`. A `std::mutex` at namespace scope is diagnosed, as are
+smart pointers and a `std::atomic` with a value there: the standard gives
 them their value before any code runs, which needs constant evaluation of their
 constructors. pcc's own Linux C library has no reader-writer locks, so a program that uses
 `std::shared_mutex` must link with the system's.
 
-`std::vector<T>` holds trivially copyable elements other than `bool`. It grows
-through `operator new`, which throws `std::bad_alloc` when that fails. It has the default,
-size and size-and-value constructors, iterators as pointers, element access,
-`reserve`, `resize`, `push_back`, `pop_back`, `clear`, copies and construction
-from a `std::initializer_list` or from two iterators, moves, `swap` and
-comparisons. Insertion, erasure and allocators are diagnosed.
+`std::vector<T>` and `std::vector<bool>` have the members of C++17, and
+`std::erase` and `std::erase_if` of C++20. An iterator of a vector is a pointer,
+except for `bool`. Elements move when their move constructor cannot throw, and an
+exception from a constructor of an element leaves no object behind. The only allocator
+is `std::allocator<T>`; another one is a failed static assertion. Deduction guides and
+constant evaluation of a vector are not implemented. On Windows a vector has no reverse
+iterators and no `bool` form ([tests](../tests/cpp/test_cpp_vector_header.py)).
 
 `<iterator>` has the tags, `iterator_traits`, `advance`, `distance`, `next`, `prev`,
 the reverse, move and insert iterators, and `begin`, `end`, their reverse and

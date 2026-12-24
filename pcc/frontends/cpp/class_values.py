@@ -629,10 +629,26 @@ def _by_value_assignment(parser, lhs, rhs, coord):
         parser, group, parser._unary_expression("&", lhs, coord), [held], coord))
 
 
+def _assign_to_rvalue(parser, lhs, rhs, coord):
+    """`make() = rhs`: a member function call, whose object may be a temporary one."""
+    from pcc.frontends.cpp.assignment_results import lvalue
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_temporaries import through_object
+    from pcc.frontends.cpp.operators import assigned_in_order
+    from pcc.frontends.cpp.references import object_of_xvalue
+    if lhs.xvalue_object is not None:
+        return assign(parser, object_of_xvalue(lhs), rhs, coord)
+    use = through_object if pending_node(lhs.node) else through_temporary
+    return assigned_in_order(parser, lhs, rhs, coord, lambda held: use(
+        parser, lhs, coord, lambda target: lvalue(parser, assign(parser, target, held, coord), coord)))
+
+
 def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
     from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.parser import Expression
+    if is_class_type(lhs.dtype) and not lhs.lvalue and not lhs.assignment_result:
+        return _assign_to_rvalue(parser, lhs, rhs, coord)
     selected = _template_assignment(parser, lhs, rhs, coord) or _by_value_assignment(parser, lhs, rhs, coord)
     if selected is not None:
         return selected

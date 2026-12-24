@@ -866,6 +866,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_rvalue_receivers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[assignments-to-temporaries]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_rvalue_receivers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[parameters-of-member-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_template_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link[members-of-every-kind]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -7489,6 +7503,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_variant_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[special-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_vector_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[bits-and-input-iterators]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_vector_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[elements-of-any-class]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

@@ -151,8 +151,6 @@ INVALID = (
 )
 # Valid programs that are not implemented.
 GAPS = (
-    ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};struct A{T t;int b;};int f(int);int g(){A a{T(1),0};return f(a.b);}', 'cpp.unsupported.class-result-context'),
-    ('struct E{~E(){}};int f(E);int g(){return f(E{});}', 'cpp.unsupported.class-initialization'),
     ('struct P{int x,y;};int f(P p={1,2});', 'cpp.unsupported.default-argument-context'),
     ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};int f(int,...);int g(T&t){return f(1,t);}', 'cpp.unsupported.class-value-abi'),
     ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};void f(){T t(1);auto l=[t]{return t.v;};}', 'cpp.unsupported.lambda'),

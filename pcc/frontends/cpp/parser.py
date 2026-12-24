@@ -2003,7 +2003,8 @@ class CppParser:
             plain = unqualified(signature_type)
             if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
                 from pcc.frontends.cpp.class_values import available
-                if (not plain.complete and self._peek().value == "{" and getattr(plain, "complete_layout", None)
+                if (not plain.complete and self._peek().value == "{"
+                        and (getattr(plain, "complete_layout", None) or retained and not dependent(plain))
                         and (member_definition is None or plain is not member_definition.dtype)):
                     require_complete(plain, name.coord)  # [dcl.fct.def.general]/2
                 if member_definition is not None and plain is member_definition.dtype and not plain.complete:
@@ -2419,12 +2420,13 @@ class CppParser:
         """A by-value class that class_values does not own."""
         from pcc.frontends.cpp.class_values import trivially_copied
         from pcc.frontends.cpp.empty_values import left_out, returned
-        if not signature_index and (retained or not template_parameters and returned(self, dtype, retained)):
-            return True  # `plan_specialization` checks the result of a retained template.
+        if retained and template_parameters or not signature_index and (
+                retained or returned(self, dtype, retained) and not template_parameters):
+            return True  # Each specialization of a retained template has its own plan.
         if variadic or template_parameters and not retained:
             return False
         from pcc.frontends.cpp.class_parameters import indirect
-        return (member_owner is None and retained and trivially_copied(dtype)
+        return (retained and trivially_copied(dtype)
                 or bool(signature_index) and (left_out(self, dtype, name.coord) or indirect(self, dtype, name.coord)))
 
     def _bind_function_body(self, symbol, result_type, parameter_scope, parameter_symbols,
@@ -3316,7 +3318,6 @@ class CppParser:
                           constant_fact=not_constant(dtype, "modification of a runtime object", coord))
 
     def _assignment_expression(self, lhs, rhs, coord):
-        reject_pending('assignment', coord, lhs)
         if array_type(lhs.dtype):
             raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
         if not is_class_type(lhs.dtype):

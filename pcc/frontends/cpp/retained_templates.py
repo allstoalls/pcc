@@ -202,6 +202,17 @@ def _names_class(parser, index):
                                    or symbol.kind == "type" and is_class_type(symbol.dtype))
 
 
+def _type_end(tokens, index):
+    """The token after the class name at `index` and its template arguments."""
+    depth = 0
+    while depth or tokens[index].kind == "ID" or tokens[index].value in ("::", ":", "<"):
+        depth += {"<": 1, ">": -1, "(": 1, ")": -1, ">>": -2}.get(tokens[index].value, 0)
+        if tokens[index].kind == "ID" and tokens[index + 1].kind == "ID" and tokens[index].value != "const" and not depth:
+            return tokens[index + 1]
+        index += 1
+    return tokens[index]
+
+
 def class_result_ahead(parser, index):
     """Whether the declaration at `index` starts with the name of a class and that of a function."""
     tokens = parser.cursor.tokens
@@ -279,6 +290,8 @@ def _signature_ahead(parser, parameters):
             specifiers.add("typename")
         if depth == 1 and not closed and value in ("(", ",") and _names_class(parser, index + 1):
             specifiers.add("class value")
+            if not _type_end(tokens, index + 1).value in ("&", "&&", "*"):
+                specifiers.add("class object")
         index += 1
     if (opening is None or "[" in specifiers or "operator" not in specifiers and (
             tokens[opening - 1].kind != "ID" or tokens[opening - 2].value in (":", "::"))):
