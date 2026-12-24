@@ -45,6 +45,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "generator_unbound_locals",
     "global_definitions",
     "instance_callback_results",
+    "isinstance_builtin_classes",
     "isinstance_operands",
     "lambda_globals_and_yields",
     "lambda_none_results",
