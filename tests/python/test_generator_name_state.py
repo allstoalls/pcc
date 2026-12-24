@@ -53,6 +53,15 @@ def test_module_override_resets_generator_classification():
     assert codegen._generator_func_names == set()
 
 
+def test_a_generator_method_leaves_the_function_of_its_name_alone():
+    codegen = _codegen(
+        "class Report:\n    def lines(self):\n        yield 1\n"
+        "def lines():\n    return list(Report().lines())\n"
+    )
+    codegen.generate(codegen.ast_module)
+    assert "lines" not in codegen._generator_func_names
+
+
 def test_generator_names_have_no_defensive_default_or_lazy_initialization():
     sites = []
     for path in sorted(CODEGEN.glob("*.py")):
@@ -101,7 +110,17 @@ def imported_ordinary():
     return list(ordinary())
 
 
+class Report:
+    def lines(self):
+        yield 5
+
+
+def lines():
+    return list(Report().lines())
+
+
 def main():
+    print(lines())
     print(list(sequence()))
     print(imported_sequence())
     print(list(sequence()))
@@ -131,7 +150,7 @@ def test_local_imports_restore_generator_classification_in_native_program(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=30,
     )
     assert reference.returncode == 0, reference.stdout + reference.stderr
-    assert reference.stdout == "[1, 2]\n[30, 31]\n[1, 2]\n[3, 4]\n[40, 41]\n[3, 4]\n"
+    assert reference.stdout == "[5]\n[1, 2]\n[30, 31]\n[1, 2]\n[3, 4]\n[40, 41]\n[3, 4]\n"
     source.write_text(PROGRAM + GC_REPORT)
     binary = tmp_path / "program"
     environment = dict(
