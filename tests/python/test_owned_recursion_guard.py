@@ -1,6 +1,7 @@
 """Active native Python calls enforce limits and leave on every exit."""
 
 import os
+import re
 import subprocess
 
 import pytest
@@ -92,9 +93,9 @@ def test_only_the_listed_functions_count():
     text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
     entries = {}
     for part in text.split("\ndefine ")[1:]:
-        code = part.partition("@.pcc.frame.code.")[2].partition(" ")[0]
+        code = re.search(r"@py_(?:recursion_enter|frame_push)\([^\n]*@\.pcc\.code\.([\w.]+)", part)
         if code:
-            entries[code.strip(",)")] = "@py_recursion_enter(" in part, "@py_frame_push(" in part
+            entries[code.group(1)] = "@py_recursion_enter(" in part, "@py_frame_push(" in part
     counted = {name for name, (enters, _) in entries.items() if enters}
     pushed = {name for name, (_, pushes) in entries.items() if pushes}
     assert not counted & pushed
