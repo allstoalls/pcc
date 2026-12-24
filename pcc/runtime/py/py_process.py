@@ -6,7 +6,7 @@ program argv globals.
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import extern, c_abi_export, c_int, c_int32, c_ptr, c_void
+from pcc.extern import extern, c_abi_export, c_int, c_int32, c_int64, c_ptr, c_void
 from pcc.unsafe import (
     call_void_ptr0,
     cstr,
@@ -28,6 +28,7 @@ fflush = extern("fflush", (c_ptr,), c_int32)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 platform_exit = extern("pcc_platform_exit", (c_int,), c_void)
 py_signal_mark_main_thread = extern("py_signal_mark_main_thread", (), c_void)
+signal_set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
 
 
 define_global_i32("py_runtime_program_argc", 0)
@@ -41,6 +42,10 @@ define_global_ptr_null("py_runtime_program_args_hook")
 def py_set_program_args(argc: int, argv: object) -> None:
     # Called first by the program's main function, on its main thread.
     py_signal_mark_main_thread()
+    # A write to a pipe or socket that nobody reads is an error, not the end
+    # of the program. Windows has no such signals.
+    signal_set_disposition(13, 1)  # SIGPIPE
+    signal_set_disposition(25, 1)  # SIGXFSZ
     executable = null()
     if argc > 0 and not ptr_is_null(argv):
         executable = load_ptr(argv, 0)
