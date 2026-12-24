@@ -2642,10 +2642,9 @@ class NativeModuleAliasMixin:
         """
         if module_name == "__main__":
             return True
-        if self._is_native_builtin_dynamic_module(module_name):
-            return False
         program = self._program_module_names
-        return bool(program) and module_name in program
+        # os puts its path module in sys.modules under this name.
+        return bool(program) and ("os" if module_name == "os.path" else module_name) in program
 
     def _native_module_name_for_object_expr(self, expr: Expr) -> Optional[str]:
         if live_import_expr_binding(self, expr):
