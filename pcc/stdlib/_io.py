@@ -2602,7 +2602,10 @@ def _bytes_argument(value):
         return value
     if isinstance(value, str) or value is None:
         raise TypeError("a bytes-like object is required, not '" + type(value).__name__ + "'")
-    return memoryview(value).tobytes()
+    try:
+        return memoryview(value).tobytes()
+    except TypeError as error:
+        raise TypeError(str(error).removeprefix("memoryview: ")) from None
 
 
 def _writable_view(buffer, name):

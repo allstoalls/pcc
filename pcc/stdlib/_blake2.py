@@ -1,7 +1,7 @@
 """CPython's ``_blake2``: BLAKE2b and BLAKE2s with keys and tree parameters."""
 
 from _hash_blocks import (
-    Algorithm as _Algorithm, BLAKE2B as _BLAKE2B, BLAKE2S as _BLAKE2S, Hash as _Hash,
+    Algorithm as _Algorithm, BLAKE2B as _BLAKE2B, BLAKE2S as _BLAKE2S, Hash as _Hash, MISSING as _MISSING,
     constructor_data as _constructor_data, octets as _octets,
 )
 
@@ -107,9 +107,9 @@ class blake2b(_Blake2):
     PERSON_SIZE = BLAKE2B_PERSON_SIZE
     SALT_SIZE = BLAKE2B_SALT_SIZE
 
-    def __new__(cls, data=None, *, digest_size=BLAKE2B_MAX_DIGEST_SIZE, key=b"", salt=b"", person=b"",
+    def __new__(cls, data=_MISSING, *, digest_size=BLAKE2B_MAX_DIGEST_SIZE, key=b"", salt=b"", person=b"",
                 fanout=1, depth=1, leaf_size=0, node_offset=0, node_depth=0, inner_size=0,
-                last_node=False, usedforsecurity=True, string=None):
+                last_node=False, usedforsecurity=True, string=_MISSING):
         return object.__new__(cls)._configure(
             True, _constructor_data(data, string), digest_size, key, salt, person, fanout, depth,
             leaf_size, node_offset, node_depth, inner_size, last_node)
@@ -124,9 +124,9 @@ class blake2s(_Blake2):
     PERSON_SIZE = BLAKE2S_PERSON_SIZE
     SALT_SIZE = BLAKE2S_SALT_SIZE
 
-    def __new__(cls, data=None, *, digest_size=BLAKE2S_MAX_DIGEST_SIZE, key=b"", salt=b"", person=b"",
+    def __new__(cls, data=_MISSING, *, digest_size=BLAKE2S_MAX_DIGEST_SIZE, key=b"", salt=b"", person=b"",
                 fanout=1, depth=1, leaf_size=0, node_offset=0, node_depth=0, inner_size=0,
-                last_node=False, usedforsecurity=True, string=None):
+                last_node=False, usedforsecurity=True, string=_MISSING):
         return object.__new__(cls)._configure(
             False, _constructor_data(data, string), digest_size, key, salt, person, fanout, depth,
             leaf_size, node_offset, node_depth, inner_size, last_node)
