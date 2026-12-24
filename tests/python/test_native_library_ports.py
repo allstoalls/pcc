@@ -25,7 +25,8 @@ _UNCHANGED = (
     "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities",
     "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
     "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
-    "shlex", "shutil", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "tarfile",
+    "selectors", "shlex", "shutil", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny",
+    "tarfile",
     "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "warnings", "wave",
     "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(

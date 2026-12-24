@@ -4,7 +4,7 @@ These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma` and `_zstd`. `hashlib` itself is pcc's, because CPython's
+`_bz2`, `_lzma`, `_zstd` and `select`. `hashlib` itself is pcc's, because CPython's
 writes functions with `exec`. A program holds the single-byte codecs as
 tables (`_codec_tables`, `_codec_fallback`), so their `encodings.<name>`
 modules are not here.
@@ -58,6 +58,7 @@ modules are not here.
 | `Lib/rlcompleter.py` | 8179 | `e611fa1cb5378df52e42439000baa85b5ecc67ba77e9dbae147a1f3a9a302050` |
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
+| `Lib/selectors.py` | 19457 | `4b8a60cfbb619d080f87dffe1578372e56e8c0ac826f043224a154cf7b77606d` |
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
