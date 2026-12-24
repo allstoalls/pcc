@@ -189,6 +189,7 @@ py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 py_obj_assign_subscript = extern("py_obj_assign_subscript", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delete_subscript = extern("py_obj_delete_subscript", (c_ptr, c_ptr), c_int64)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_obj_identity_hash = extern("py_obj_identity_hash", (c_ptr,), c_int64)
 py_obj_getattr_default = extern("py_obj_getattr_default", (c_ptr, c_ptr), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
@@ -1381,9 +1382,9 @@ def _object_hash_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     if _object_call_check(slots, cstr("__hash__"), 0, 0) == 0:
         receiver = load_ptr(slots, 0)
         tag: int = _member_tag(receiver)
-        # None and the method types have their own tp_hash, and no namespace
-        # of their own to keep it.
-        if tag == PY_TYPE_NONE or tag == PY_TYPE_FUNC:
+        # None, slices and the method types have their own tp_hash, and no
+        # namespace of their own to keep it.
+        if tag == PY_TYPE_NONE or tag == PY_TYPE_FUNC or py_obj_is_slice(receiver) != 0:
             result = py_int_from_i64(py_obj_hash(receiver))
         else:
             result = py_int_from_i64(py_obj_identity_hash(receiver))

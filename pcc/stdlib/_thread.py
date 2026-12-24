@@ -80,6 +80,10 @@ def daemon_threads_allowed():
     return True
 
 
+def _refuse_arguments(name, args):
+    raise TypeError(f"{name}() takes no {'positional' if args else 'keyword'} arguments")
+
+
 class lock:
     """A lock object is a synchronization primitive.  To create a lock,
     call threading.Lock().  Methods are:
@@ -94,7 +98,9 @@ class lock:
 
     __slots__ = ()
 
-    def __new__(cls):
+    def __new__(cls, /, *args, **kwargs):
+        if args or kwargs:
+            _refuse_arguments("lock", args)
         return _lock_new()
 
     def __init_subclass__(cls):
@@ -154,7 +160,9 @@ class lock:
 
 
 class RLock:
-    def __new__(cls):
+    def __new__(cls, /, *args, **kwargs):
+        if (args or kwargs) and cls.__init__ is RLock.__init__:
+            _refuse_arguments("RLock", args)
         if cls is RLock:
             return _rlock_new()
         made = object.__new__(cls)
@@ -209,8 +217,8 @@ class RLock:
 
     def __repr__(self, /):
         native = _native_rlock(self)
-        kind = type(self)
-        return (f"<{'locked' if self.locked() else 'unlocked'} {kind.__module__}.{kind.__qualname__} object "
+        kind = "_thread.RLock" if type(self) is RLock else type(self).__name__
+        return (f"<{'locked' if self.locked() else 'unlocked'} {kind} object "
                 f"owner={native._owner} count={native._count} at {hex(id(self))}>")
 
     def _is_owned(self, /):

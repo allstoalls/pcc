@@ -34,6 +34,8 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
+    logical_shift_right_i64,
     malloc,
     null,
     ptr_eq,
@@ -510,10 +512,10 @@ def py_obj_id(o) -> int:
 
 
 def _identity_hash(o) -> int:
-    # object.__hash__: identity.  The forwarding collectors move objects, so
-    # they hash the stable object id instead of the address.
-    h: int = 0
-    h = ptr_to_int(o) >> 4
+    # object.__hash__: the address with its low bits, which are mostly zero,
+    # at the top.
+    address: int = ptr_to_int(o)
+    h: int = logical_shift_right_i64(address, 4) | logical_shift_left_i64(address, 60)
     if h == -1:
         return -2
     return h

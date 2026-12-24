@@ -169,3 +169,52 @@ with gate:
 print(Gate.entered, gate._is_owned())
 limit = Limit(2)
 print(limit.acquire(), limit.acquire(), limit.acquire(blocking=False), limit.release(), isinstance(limit, Semaphore))
+
+
+class Flag(threading.Event):
+    def set(self):
+        print("flag set")
+        super().set()
+
+    def wait(self, timeout=None):
+        print("flag wait", timeout)
+        return super().wait(timeout)
+
+
+class Slots(threading.Semaphore):
+    def acquire(self, blocking=True, timeout=None):
+        print("slots acquire", blocking, timeout)
+        return super().acquire(blocking, timeout)
+
+
+# The annotation is no promise about the object: an instance of a subclass
+# runs its own methods.
+def drive(event: threading.Event, slots: threading.Semaphore, gate: threading.Condition, lock: threading.Lock):
+    event.set()
+    print(event.is_set(), event.wait(), event.wait(1), event.clear(), event.is_set(), event.wait(0))
+    print(slots.acquire(), slots.acquire(False), slots.release(), slots.acquire(True, 1), slots.release())
+    print(gate.__enter__(), gate.notify(), gate.notify_all(), gate.wait(0.001), gate.__exit__(None, None, None))
+    with gate:
+        print(gate.acquire(False), gate.release())
+    print(lock.__enter__(), lock.acquire(False), lock.locked(), lock.__exit__(None, None, None), lock.locked())
+
+
+drive(Flag(), Slots(), Gate(), Reentrant())
+drive(threading.Event(), threading.Semaphore(), threading.Condition(), threading.Lock())
+try:
+    drive(3, None, None, None)
+except AttributeError as error:
+    print(error)
+
+
+class Named(_thread.RLock):
+    def __init__(self, name):
+        self.name = name
+
+
+print(Named("n").name, Named("n").acquire())
+for make in (lambda: _thread.lock(1), lambda: _thread.lock(a=1), lambda: _thread.RLock(1), lambda: Reentrant(1)):
+    try:
+        make()
+    except TypeError as error:
+        print(error)

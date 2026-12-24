@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     Arg,
     Assign,
     ExprStmt,
+    FuncDef,
     If,
     Pass,
     Attr,
@@ -818,6 +819,10 @@ class CallExpressionLoweringMixin:
                 # module only uses it, as in ``value = module.Class()``.
                 if bound_names is None:
                     bound_names = module_bound_names(self.ast_module.body)
+                    for statement in self.ast_module.body:
+                        if isinstance(statement, FuncDef):
+                            # ``def RLock()`` next to ``_CRLock = _thread.RLock``.
+                            bound_names.discard(statement.name)
                 if class_name not in bound_names and not self._star_import_may_bind(class_name):
                     continue
             if class_name.startswith("__pcc_"):
