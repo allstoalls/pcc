@@ -196,9 +196,9 @@ def test_c_cli_freestanding_libc_link_map_selects_only_pcc_python_libc(
         # not consume SDK .tbd files or establish physical reexport owners.
         # In addition to pages, the allocator owns TLS magazines and its
         # double-free audit. Require exactly its tested platform boundary.
-        from tests.python.test_freestanding_allocator import DARWIN_PLATFORM_IMPORTS
+        from tests.python.test_freestanding_allocator import PLATFORM_IMPORTS
 
-        assert {item["symbol"] for item in imports} == DARWIN_PLATFORM_IMPORTS
+        assert {item["symbol"] for item in imports} == PLATFORM_IMPORTS
         assert all(item["library_ordinal"] == 1 and item["weak"] is False
                    for item in imports)
         assert ".tbd" not in ownership
