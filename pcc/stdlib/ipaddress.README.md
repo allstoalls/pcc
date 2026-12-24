@@ -1,12 +1,12 @@
 # Owned ipaddress implementation
 
-`ipaddress.py` is CPython 3.15.0's `Lib/ipaddress.py`, unchanged.
+`ipaddress.py` is CPython 3.15.3's `Lib/ipaddress.py`, unchanged.
 
 Upstream SHA-256:
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `Lib/ipaddress.py` | 81507 | `8e3cbda946c87a10e0c7454613b8dcfdc29b320eac8b92e1b5067ece60285e9b` |
+| `Lib/ipaddress.py` | 81748 | `5694dd2c7781684632dfda7f9596c24f6a28078ed659866b9647467baf4db167` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).

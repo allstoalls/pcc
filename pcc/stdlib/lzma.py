@@ -317,6 +317,12 @@ class LZMADecompressor:
             pass
 
 
+def _stream_magic(format):
+    # Only an .xz stream starts with fixed bytes; nothing tells a damaged
+    # .lzma stream from trailing data.
+    return b"\xfd7zXZ\x00" if format in (FORMAT_AUTO, FORMAT_XZ) else b""
+
+
 def _new_lzma_decoder():
     return LZMADecompressor()
 
@@ -331,6 +337,7 @@ def decompress(data, format=FORMAT_AUTO, memlimit=None, filters=None):
         io.BytesIO(bytes(data)),
         _new_lzma_decoder,
         trailing_error=LZMAError,
+        stream_magic=_stream_magic(format),
     )
     try:
         return reader.read()
@@ -641,6 +648,7 @@ class LZMAFile:
                 filename,
                 _new_lzma_decoder,
                 trailing_error=LZMAError,
+                stream_magic=_stream_magic(selected_format),
             )
             self._writing = False
         elif normalized in ("w", "a", "x"):

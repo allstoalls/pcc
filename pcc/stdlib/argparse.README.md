@@ -1,9 +1,9 @@
 # Owned argparse implementation
 
-`argparse.py` is CPython 3.15.0's `Lib/argparse.py` with one line changed:
+`argparse.py` is CPython 3.15.3's `Lib/argparse.py` with one line changed:
 pcc has no `lazy import`, so `_colorize` is imported eagerly.
 
-`_colorize.py` is the part of CPython 3.15.0's `Lib/_colorize.py` that
+`_colorize.py` is the part of CPython 3.15.3's `Lib/_colorize.py` that
 `argparse` and `tokenize` use: the color names, the rules of `can_colorize`
 and the `argparse`, `syntax` and `tokenize` theme sections. Its module
 docstring lists the differences. Other theme sections are absent, so a

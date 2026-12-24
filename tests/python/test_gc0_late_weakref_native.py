@@ -1,8 +1,8 @@
 """GC0 cyclic-finalizer weakref contract from docs/project-intent.md.
 
-Reference: CPython v3.15.0 Python/gc.c:1568-1574 and Lib/test/test_gc.py:239-309.
+Reference: CPython v3.15.3 Python/gc.c:1615-1621 and Lib/test/test_gc.py:231-301.
 The reference lane is separately selected with PCC_RUN_CPYTHON_REFERENCE=1
-and the registered pcc_gate marker; it requires CPython 3.15.0 exactly. Native
+and the registered pcc_gate marker; it requires CPython 3.15.3 exactly. Native
 lanes require an explicit source/codegen-matched owned archive and existing
 compiler, with no provisioning or foreign fallback. They select GC0 only:
 GC1-GC4 late-weakref behavior is outside this regression's scope.
@@ -44,8 +44,8 @@ def _assert_result(result):
 @pytest.mark.pcc_gate(env="PCC_RUN_CPYTHON_REFERENCE")
 def test_gc0_late_weakref_cpython_reference(tmp_path):
     assert sys.implementation.name == "cpython", "Reference requires CPython"
-    assert sys.version_info == (3, 15, 0, "final", 0), (
-        "Reference requires CPython 3.15.0", sys.version,
+    assert sys.version_info == (3, 15, 3, "final", 0), (
+        "Reference requires CPython 3.15.3", sys.version,
     )
     receipt = {
         "compiler_mode": "cpython-reference",

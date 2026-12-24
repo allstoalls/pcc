@@ -42,7 +42,7 @@ def test_repository_workload_catalog_is_frozen_unverified_and_mode_labeled():
 
     assert payload["schema"] == SCHEMA
     assert payload["python_baseline"] == {
-        "language": "3.13",
+        "language": "3.15",
         "oracle": ORACLE_BASELINE,
     }
     assert tuple(target["triple"] for target in payload["targets"]) == TARGETS

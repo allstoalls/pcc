@@ -1,6 +1,6 @@
 # Owned pickle implementation
 
-`pickle.py` is a port of CPython 3.15.0's `Lib/pickle.py`. It reads and
+`pickle.py` is a port of CPython 3.15.3's `Lib/pickle.py`. It reads and
 writes CPython's pickle protocols 0 to 5. `_compat_pickle.py` is
 `Lib/_compat_pickle.py` unchanged. The port differs in these places:
 

@@ -5,8 +5,8 @@ Workflows used to pick interpreters per job (``--python 3.13``,
 so moving the host meant editing a dozen places and Linux/Windows stayed on
 3.13 while macOS ran 3.15. uv reads ``.python-version`` itself and
 setup-python reads it through ``python-version-file``. The Docker wheel
-checks are the one deliberate exception: they install on the package's
-requires-python floor.
+checks build their image name from the same file, and the package's
+requires-python admits that release only.
 
 An explicit pip installation destination is not a second interpreter selection
 when the same bash step resolves it and fails unless it equals setup-python.
@@ -25,11 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 
 
-def _floor() -> str:
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    match = re.fullmatch(r">=\s*(\d+\.\d+)", project["requires-python"])
-    assert match, project["requires-python"]
-    return match.group(1)
+def _pin() -> str:
+    return (ROOT / ".python-version").read_text(encoding="utf-8").strip()
 
 
 def _without_checked_install_targets(text: str) -> str:
@@ -214,11 +211,21 @@ def test_downstream_application_options_are_not_uv_interpreter_selectors(command
     _require_python_version_source(CHECKED_INSTALL + f"      - run: {command}\n")
 
 
-def test_only_the_docker_wheel_checks_name_a_python_and_it_is_the_floor():
-    floor = _floor()
+def test_the_package_supports_the_pinned_release_only():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["requires-python"] == "==" + _pin()
+    versions = [item.rsplit(" ", 1)[1] for item in project["classifiers"]
+                if item.startswith("Programming Language :: Python :: ")]
+    assert versions == ["3", _pin().rsplit(".", 1)[0]]
+
+
+def test_docker_wheel_checks_take_their_image_from_python_version():
+    images = []
     for workflow in WORKFLOWS:
-        for image in re.findall(r"\bpython:(\d+\.\d+)-", workflow.read_text(encoding="utf-8")):
-            assert image == floor, (workflow.name, image)
+        text = workflow.read_text(encoding="utf-8")
+        assert not re.findall(r"\bpython:\d", text), workflow.name
+        images += re.findall(r'"python:(\$\([^)]*\))-', text)
+    assert sorted(set(images)) == ["$(Get-Content .python-version)", "$(cat .python-version)"]
 
 
 def test_gate_reads_the_exact_release_from_python_version():
@@ -232,5 +239,4 @@ def test_gate_reads_the_exact_release_from_python_version():
     assert python_version_pin("3.14.0b2") == (3, 14, 0, "beta", 2)
     with pytest.raises(ValueError):
         python_version_pin("3.15")
-    pinned = python_version_pin((ROOT / ".python-version").read_text(encoding="utf-8"))
-    assert pinned[:2] >= tuple(int(part) for part in _floor().split("."))
+    assert python_version_pin(_pin())[:3] == tuple(int(part) for part in _pin().split("."))

@@ -45,7 +45,7 @@ class _NetrcLexer:
         return ch
 
     def get_token(self):
-        # None is end of input; "" is an empty quoted token (CPython 3.15.0).
+        # None is end of input; "" is an empty quoted token (CPython 3.15.3).
         if len(self.pushback) > 0:
             return self.pushback.pop(0)
 

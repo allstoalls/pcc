@@ -1,8 +1,8 @@
-# Investigation: migrate pcc's default host to CPython 3.15 (rc1, then 3.15.0)
+# Investigation: migrate pcc's default host to CPython 3.15 (rc1, 3.15.0, then 3.15.3)
 
 ## Status
 
-resolved
+active
 
 ## Problem Description
 
@@ -143,3 +143,51 @@ identically at `00b172c3d` under rc1.
 The first CI run with 3.15.0 on Linux and Windows is 39451814729 at
 `1bc90dde1`. The CPython conformance `Lib/test` checkout is
 `/Users/jiamo/pcc-conformance/cpython-v3.15.0` (tag `v3.15.0`, `d220409`).
+
+## No.3 Move the host, oracle and supported version to 3.15.3
+
+### Code Change
+
+The maintainer directed every project to 3.15.3 on 2026-12-24 and pcc to
+support that release only. `requires-python` is `==3.15.3`; the Docker wheel
+checks take their image tag from `.python-version`, because a 3.13 image can
+no longer install the wheel. `mlx` moves to 0.33.0 in `uv.lock`.
+`full_target_version()` in `pcc/package/environment.py` reads a bare `3.15`
+target as the release pcc implements, so `==3.15.3` is satisfied by it.
+
+The bytecode magic (3666) is unchanged, so no `.pyc` or code-object work was
+needed. Between the tags the changelog has 552 entries, 20 of them security
+fixes. Each changed library module and built-in type was compared with pcc's
+own implementation. Files that pcc carries unchanged were replaced and their
+digests updated; behavior was ported in datetime, json, configparser, hmac,
+bz2, lzma, zlib, ElementTree, subprocess, zipfile, tarfile and asyncio, and
+in the runtime for case-insensitive byte sets, a match that starts after its
+end, the minimum `%*d` width, `b"%b"` lookup errors and the truth test.
+`tests/python/test_cpython_3153_changes.py` holds the visible changes.
+
+Two security defects were pcc's own and not CPython's: tar and ZIP extraction
+followed a broken symbolic link that was already in the destination, and a
+host name was cut at a null character before connecting or listening. The
+second matches gh-160898.
+
+The expected test counts of the worker-prior gate had three copies. Main was
+already stale before this change: `a6f47bd43` added a test to
+`test_slot_call_operand_roots.py` and the gate still expected 54. The counts
+now live only in `scripts/ci_worker_size_prior_gate.py`.
+
+### Observed
+
+```text
+new differences test, host side       CPython 3.15.3 and pcc's library modules agree
+gate and version-source tests         401 passed
+budget and release-stats tests        177 passed
+replacement contract and workloads    58 passed
+edited runtime modules                all six compile to IR
+```
+
+### Open
+
+No runtime archive, Stage1 compiler, native test or CI run has used these
+changes. The runtime edits and the native half of the differences test are
+unverified until one does. The conformance checkout is
+`/Users/jiamo/pcc-conformance/cpython-v3.15.3`.

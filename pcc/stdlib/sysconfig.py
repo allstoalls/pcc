@@ -104,7 +104,7 @@ _INSTALL_SCHEMES = {
 }
 
 
-# CPython 3.15.0 lists the same sorted schemes on every platform with a user
+# CPython 3.15.3 lists the same sorted schemes on every platform with a user
 # base; osx_framework_library exists only in Homebrew's patched sysconfig.
 _SCHEME_NAMES = (
     "nt",
@@ -238,7 +238,7 @@ def _initial_config_vars():
     ldflags = os.getenv("LDFLAGS", "")
     soabi = extension_suffix[1:-3] if extension_suffix.endswith(".so") else ""
     return {
-        # CPython 3.15.0 (GH-126920) keeps ``prefix`` as the active
+        # CPython 3.15.3 (GH-126920) keeps ``prefix`` as the active
         # ``sys.prefix``; only the ``installed_*`` keys name the base install.
         "prefix": prefix,
         "exec_prefix": prefix,

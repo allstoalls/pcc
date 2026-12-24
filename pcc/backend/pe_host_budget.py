@@ -204,7 +204,7 @@ def _windows_allowance():
 def _host_profile():
     # Same supported host and insertion-only set model as stackmap_host_budget.
     if (sys.implementation.name != "cpython" or struct.calcsize("P") != 8
-            or sys.version_info[:2] not in ((3, 13), (3, 14), (3, 15))
+            or sys.version_info[:2] != (3, 15)
             or hasattr(sys, "gettotalrefcount")
             or os.environ.get("PYTHONMALLOC", "") == "debug"
             or os.environ.get("PYTHONMALLOC", "").endswith("_debug")):
@@ -454,7 +454,7 @@ class PEHostBudget(CompactStackMapBudget):
 
     def check_growth(self, value, following_size, *, temporary_bytes=0, label="PE buffer growth"):
         self.retain(value)
-        # CPython 3.13--3.15 bytearray_resize: moderate growth uses n+n/8+6;
+        # CPython 3.15 bytearray_resize: moderate growth uses n+n/8+6;
         # large growth uses n+1. Round up and include both old/new allocations.
         # https://github.com/python/cpython/blob/v3.13.0/Objects/bytearrayobject.c
         allocation = self._rounded(max(following_size + 1, following_size + following_size // 8 + 6))
@@ -481,7 +481,7 @@ class PEHostBudget(CompactStackMapBudget):
                 or padding_bytes > 511 * section_count or padding_bytes > size):
             raise PreciseStackMapError("invalid PE image join sizes")
         chunks = 1 + 2 * section_count  # header, then payload/padding pairs
-        # CPython 3.13--3.15 bytes.join reuses an exact list, exports its
+        # CPython 3.15 bytes.join reuses an exact list, exports its
         # bytes/bytearray items without copying, and allocates one result.
         # Its ten stack Py_buffers coexist with a heap array above ten items.
         # Py_buffer has a stable ABI since 3.11; this is its native layout.

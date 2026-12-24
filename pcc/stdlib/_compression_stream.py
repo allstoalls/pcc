@@ -158,6 +158,7 @@ class DecompressReader:
         *,
         allow_zero_padding=False,
         trailing_error=None,
+        stream_magic=(),
     ):
         self._owns_source = not hasattr(source, "read")
         if self._owns_source:
@@ -176,6 +177,9 @@ class DecompressReader:
         self._between_members = False
         self._allow_zero_padding = bool(allow_zero_padding)
         self._trailing_error = trailing_error
+        # What every stream of the format starts with.  Data that starts with it
+        # is a damaged stream, not trailing data, so its error is raised.
+        self._stream_magic = stream_magic
         self._completed_members = 0
         self._member_started = False
         self._closed = False
@@ -253,6 +257,7 @@ class DecompressReader:
                     and not self._member_started
                     and self._trailing_error is not None
                     and isinstance(exc, self._trailing_error)
+                    and not (self._stream_magic and data.startswith(self._stream_magic))
                 ):
                     self._close_decoder()
                     self._decoded_eof = True

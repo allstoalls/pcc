@@ -4,12 +4,23 @@ import json
 import os
 import sys
 
-from pcc.driver.python_target import PYTHON_TARGET_VERSION
+from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_VERSION
 
 PACKAGE_ENVIRONMENT_SCHEMA = "pcc.package-environment.v1"
 PCC_NATIVE_ABI_VERSION = "pcc-native-v1"
 DEFAULT_PYTHON_SEMANTIC_TARGET = PYTHON_TARGET_VERSION
 DEFAULT_PACKAGE_ABI_MODE = "pcc-native"
+
+
+def full_target_version(target: str) -> str:
+    """The release a package target names.
+
+    A bare "3.15" is the release pcc implements, not 3.15.0, so that
+    Requires-Python and python_full_version see the patch number.
+    """
+    if target == PYTHON_TARGET_VERSION:
+        return PYTHON_TARGET_FULL_VERSION
+    return target
 
 
 def _path_list_sep(platform_name=None):

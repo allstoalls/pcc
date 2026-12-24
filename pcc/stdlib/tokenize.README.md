@@ -1,7 +1,7 @@
 # Owned tokenize implementation
 
-`token.py` is CPython 3.15.0's `Lib/token.py` unchanged. `tokenize.py` is
-CPython 3.15.0's `Lib/tokenize.py` with three changes:
+`token.py` is CPython 3.15.3's `Lib/token.py` unchanged. `tokenize.py` is
+CPython 3.15.3's `Lib/tokenize.py` with three changes:
 
 - pcc has no `lazy import`, so `_colorize` is imported eagerly;
 - `tokenize.open` detects the encoding and then opens the file with the

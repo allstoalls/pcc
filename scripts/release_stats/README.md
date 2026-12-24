@@ -8,7 +8,7 @@ release; nothing in the section is copied by hand.
 ```bash
 OUT=~/pcc-release-stats/<release>
 uv run python scripts/release_stats/run.py cpython pyperformance micro packages languages \
-    --out $OUT --cpython-src ~/pcc-conformance/cpython-v3.15.0
+    --out $OUT --cpython-src ~/pcc-conformance/cpython-v3.15.3
 uv run python scripts/release_stats/run.py report --out $OUT --update-readme
 ```
 
@@ -19,7 +19,7 @@ exported without Git metadata names its commit with `--pcc-revision`.
 
 | Stage | Measures | Pass rule | Time |
 |---|---|---|---|
-| `cpython` | CPython v3.15.0 `Lib/test`, each module compiled by pcc (`scripts/cpython_conformance`) | a case CPython passes also passes natively | ~2 h |
+| `cpython` | CPython v3.15.3 `Lib/test`, each module compiled by pcc (`scripts/cpython_conformance`) | a case CPython passes also passes natively | ~2 h |
 | `pyperformance` | pyperformance 1.14.0 (pinned SHA-256), programs unchanged, `pyperf_shim.py` as `pyperf` on both sides | exit 0, same benchmarks and result hashes as CPython; speedup = CPython s / pcc s | ~2 h |
 | `micro` | `tests/benchmarks/threading/programs` single-thread programs | same printed fields as CPython | minutes |
 | `packages` | top 100 PyPI projects (hugovk.dev previous-calendar-month list, snapshot/hash retained): wheels-only install, CPython import baseline, `import <module>` compiled and run by pcc; wheel shapes and unverified source-language filename hints reported separately | the native program prints `import ok` | ~1-3 h |

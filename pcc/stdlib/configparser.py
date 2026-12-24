@@ -288,7 +288,7 @@ def _first_delimiter(line, delimiters):
 
 
 def _option_split(text, delimiters):
-    # CPython 3.15.0 matches option, \s*, delimiter, \s*, value on the stripped
+    # CPython 3.15.3 matches option, \s*, delimiter, \s*, value on the stripped
     # line. The option stops before the first delimiter; the greedy \s* makes
     # the delimiter the last one starting in the whitespace after the option.
     first_index, first_delimiter = _first_delimiter(text, delimiters)
@@ -795,9 +795,18 @@ class RawConfigParser:
                 fp.write(option + delimiter + rendered + "\n")
         fp.write("\n")
 
+    def popitem(self):
+        # DEFAULT is never returned because it cannot be removed.
+        for key in self._sections:
+            value = self[key]
+            del self[key]
+            return key, value
+        raise KeyError
+
     def clear(self):
-        self._defaults.clear()
-        self._sections.clear()
+        # DEFAULT stays because it cannot be removed.
+        for section in self.sections():
+            del self[section]
 
     def __len__(self):
         return len(self._sections) + 1
@@ -874,6 +883,25 @@ class SectionProxy:
     def __init__(self, parser, name):
         self._parser = parser
         self._name = name
+
+    def popitem(self):
+        # Options of DEFAULT are only returned for that section because they
+        # cannot be removed from the others.
+        if self._name != self._parser.default_section:
+            if self._name not in self._parser._sections:
+                raise NoSectionError(self._name)
+            options = self._parser._sections[self._name]
+        else:
+            options = self._parser.defaults()
+        for key in options:
+            value = self[key]
+            del self[key]
+            return key, value
+        raise KeyError
+
+    def clear(self):
+        for key in list(self.keys()):
+            self._parser.remove_option(self._name, key)
 
     @property
     def parser(self):

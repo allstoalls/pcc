@@ -3,12 +3,12 @@
 Specification:
 - Python Library Reference, ``weakref``: references are hashable when their
   referent is, keep that hash after it dies, and compare by referent while
-  both live (CPython v3.15.0 Objects/weakrefobject.c weakref_hash and
+  both live (CPython v3.15.3 Objects/weakrefobject.c weakref_hash and
   weakref_richcompare); ``weakref.ref`` refuses objects without a weak
   reference list ("cannot create weak reference to 'int' object").
-- ``WeakSet`` is CPython v3.15.0 Lib/_weakrefset.py, compiled from
+- ``WeakSet`` is CPython v3.15.3 Lib/_weakrefset.py, compiled from
   pcc/stdlib/_weakrefset.py over the native ``ref``.
-- Cyclic garbage (CPython v3.15.0 Python/gc.c handle_weakrefs, then the clear
+- Cyclic garbage (CPython v3.15.3 Python/gc.c handle_weakrefs, then the clear
   after handle_resurrected_objects): a ref with a callback is cleared before
   finalizers and a live one runs its callback first; a ref without one keeps
   its target through finalizers and is cleared silently after them.
@@ -410,7 +410,7 @@ def _expected(backend, mode):
 @pytest.mark.pcc_gate(env="PCC_RUN_CPYTHON_REFERENCE")
 def test_cpython_reference_outputs(tmp_path):
     assert sys.implementation.name == "cpython"
-    assert sys.version_info[:3] == (3, 15, 0), sys.version
+    assert sys.version_info[:3] == (3, 15, 3), sys.version
     source = tmp_path / "weakset_order.py"
     source.write_text(PROGRAM)
     plain = _run([sys.executable, str(source)])

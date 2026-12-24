@@ -682,7 +682,7 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `user_pcc_cli_bootstrap__native_requires_from_tree` · `@.cpy.modref.package_metadata_paths` · `pcc.package_metadata_paths`
 - [Investigation: method ABI rejects distinct equal literal aggregates](../investigations/method-literal-aggregate-abi-equality.md) — **active**
   - `{ i64, i64 }` · `CompilerRecordSpanArena.append` · `LiteralStructType([i64, i64])` · `_method_abi_type_matches` · `CoreHelperMixin._ir_type_matches`
-- [Investigation: migrate pcc's default host to CPython 3.15 (rc1, then 3.15.0)](../investigations/cpython-315rc1-host-migration.md) — **resolved**
+- [Investigation: migrate pcc's default host to CPython 3.15 (rc1, 3.15.0, then 3.15.3)](../investigations/cpython-315rc1-host-migration.md) — **active**
   - `pyproject.toml` · `llvmlite==0.46.0` · `uv run` · `uv run python` · `.venv/bin/python` · `.python-version`
 - [Investigation: migrate pcc1's compiler hot path to an Indexed Function Kernel](../investigations/pcc1-indexed-function-kernel-native-data-plane.md) — **active**
   - `pcc_gc_granule_is_object_start` · `pcc_gc_load_ptr` · `pcc1-stage2-emit-throughput-and-memory.md` · `pcc1-native-vs-cpython-per-operation-cost.md` · `granule-span-lookup-radix.md` · `legacy_used_values`

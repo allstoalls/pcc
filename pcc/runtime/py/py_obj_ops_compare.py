@@ -1880,7 +1880,7 @@ def _sorted_less(slots, first: int, second: int) -> int:
     return verdict
 
 
-# CPython's listsort (Objects/listobject.c, 3.15.0) over the key index
+# CPython's listsort (Objects/listobject.c, 3.15.3) over the key index
 # array: the same comparisons in the same order, so an inconsistent order
 # (a NaN key) sorts exactly as CPython sorts it. ``order`` holds key
 # indices; merges borrow ``scratch`` (at least count words) as temporary

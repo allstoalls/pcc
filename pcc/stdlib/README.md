@@ -44,7 +44,7 @@ not rebuilding all of CPython.
 | `_pcc_sentinel` | provider | The builtin `sentinel` of CPython 3.15; the compiler adds it to programs that name it |
 | `itertools` | skeleton | chain, repeat, islice |
 | `collections` | skeleton | OrderedDict, defaultdict, Counter without its multiset operators, deque; `namedtuple` builds its class as CPython's does |
-| `copyreg` | port | CPython 3.15.0's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.0/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
+| `copyreg` | port | CPython 3.15.3's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.3/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |
 | `decimal` | skeleton | Decimal type identity; construction fails explicitly |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |

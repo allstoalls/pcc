@@ -3113,6 +3113,9 @@ def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c
         value = py_int_to_i64(argument, overflow)
         if load_i32(overflow, 0) != 0:
             too_big = 1
+        elif slot == 8 and value == -9223372036854775808:
+            # Negating it, as a left-justified width does, has no result.
+            too_big = 1
         elif slot == 16 and (value > 2147483647 or value < -2147483648):
             too_big = 1
     _percent_release_argument_slots(slots, cursor)
@@ -3485,7 +3488,18 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
         # Only an object with __bytes__ converts; bytes(5) would be five NULs.
         converted = null()
         tag: int = _type_of(argument)
-        if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        cext_argument: int = pcc_capi_is_cext_type_tag(tag)
+        if cext_argument == 0 and (tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START):
+            # The class's own __bytes__. Whatever its lookup raises is raised
+            # here, so only an absent method reaches the TypeError below.
+            handled = stack_alloc(8)
+            store_i64(handled, 0, 0)
+            store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_user_special_dispatch(
+                argument, cstr("__bytes__"), null(), null(), 0, 0, null(), handled))
+            converted = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
+            if ptr_is_null(converted) != 0 and load_i64(handled, 0) != 0:
+                return -1
+        elif cext_argument != 0:
             store_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE,
                       py_obj_getattr(argument, cstr("__bytes__")))
             method = load_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE)
@@ -3504,7 +3518,7 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
                     return -1
             elif py_err_occurred() != 0:
                 py_clear_exception()
-            if ptr_is_null(converted) != 0 and pcc_capi_is_cext_type_tag(tag) != 0:
+            if ptr_is_null(converted) != 0:
                 # A C type without __bytes__ gives the bytes of its buffer.
                 if PyObject_CheckBuffer(argument) != 0:
                     store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, PyBytes_FromObject(argument))

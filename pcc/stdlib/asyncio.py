@@ -2214,7 +2214,20 @@ class _Server:
         return True
 
     def _connection_made(self, transport, reader, writer):
-        result = self._handler(reader, writer)
+        if self._closed:
+            # The server was closed after the connection was accepted.
+            transport.close()
+            return
+        try:
+            result = self._handler(reader, writer)
+        except Exception as error:
+            self._loop.call_exception_handler({
+                'message': 'Unhandled exception in client_connected_cb',
+                'exception': error,
+                'transport': transport,
+            })
+            transport.close()
+            return
         # As asyncio.start_server: a coroutine callback runs as a Task, so
         # it can wait on its streams while the loop serves other work. A
         # callback that fails or is cancelled cannot close its connection.

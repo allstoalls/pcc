@@ -1,6 +1,6 @@
 """WeakSet, compiled from CPython's own pure-Python implementation.
 
-Adapted from CPython v3.15.0 ``Lib/_weakrefset.py`` (Python Software
+Adapted from CPython v3.15.3 ``Lib/_weakrefset.py`` (Python Software
 Foundation License; notices in ``datetime.LICENSE.txt``). Two changes: ``ref``
 comes from ``weakref``, whose builtin dispatch owns it (pcc has no separate
 ``_weakref`` module), and the comparisons build ``set(ref(item) for item in

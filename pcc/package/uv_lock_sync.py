@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 from pcc.package.acquire import requires_python_allows
+from pcc.package.environment import full_target_version
 from pcc.package.install import _artifact_compatibility_reason_from_name
 from pcc.package.runtime_profile import (
     CapabilityArtifactError,
@@ -142,7 +143,7 @@ def _marker_environment(target_python: str, target_triple: str) -> dict[str, str
     else:
         sys_platform = sys.platform
         platform_system = platform.system()
-    version = str(target_python)
+    version = full_target_version(str(target_python))
     parts = version.split(".")
     short_version = ".".join(parts[:2])
     full_version = ".".join((parts + ["0", "0"])[:3])

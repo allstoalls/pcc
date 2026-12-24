@@ -174,7 +174,7 @@ code and matching execution before adopting a cause. Read only relevant hits.
 - CONFIRMED — The focused contextual count is zero after the change. Literal self-method
 - CONFIRMED — `PROBE_POLICY_CLOSED_WORLD` now selects the real sibling export context for
 
-## [Investigation: migrate pcc's default host to CPython 3.15 (rc1, then 3.15.0)](../investigations/cpython-315rc1-host-migration.md)
+## [Investigation: migrate pcc's default host to CPython 3.15 (rc1, 3.15.0, then 3.15.3)](../investigations/cpython-315rc1-host-migration.md)
 
 - Test [CONFIRMED] — The version mismatch above is directly observed. Dependency and compiler
 - No.1 Install 3.15.0rc1 and atomically replace the project environment [CONFIRMED]

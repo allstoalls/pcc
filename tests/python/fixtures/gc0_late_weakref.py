@@ -1,6 +1,6 @@
 """Ordinary cyclic-finalizer weakrefs, with and without resurrection.
 
-CPython 3.15.0's cyclic collector silently clears weakrefs made by finalizers
+CPython 3.15.3's cyclic collector silently clears weakrefs made by finalizers
 on objects that remain unreachable. A resurrected object keeps its new refs;
 their callbacks run on its later genuine death. No traceback retains a target.
 """

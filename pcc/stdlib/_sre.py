@@ -140,6 +140,8 @@ class _Subject:
 
 def _find(pattern, string, pos, endpos, how):
     subject = _Subject(pattern, string, pos, endpos)
+    if subject.pos > subject.endpos:
+        return None
     spans = _run(
         pattern._code, subject.text, subject.width, subject.pos, subject.endpos,
         pattern._groups, how, 0,
@@ -480,10 +482,12 @@ class SRE_Scanner:
             return None
         pattern = self._pattern
         subject = self._subject
-        spans = _run(
-            pattern._code, subject.text, subject.width, start, subject.endpos,
-            pattern._groups, how, self._advance,
-        )
+        spans = None
+        if start <= subject.endpos:
+            spans = _run(
+                pattern._code, subject.text, subject.width, start, subject.endpos,
+                pattern._groups, how, self._advance,
+            )
         if spans is None:
             self._start = None
             return None

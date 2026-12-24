@@ -323,9 +323,9 @@ def test_host_and_bootstrap_env_info_report_same_selection(
     assert host["root"].startswith(str(tmp_path / ".venv" / ".pcc"))
 
 
-@pytest.mark.parametrize("configured, expected", [(None, "3.15"), ("3.11", "3.11")])
+@pytest.mark.parametrize("configured, expected, release", [(None, "3.15", "3.15.3"), ("3.11", "3.11", "3.11.0")])
 def test_package_target_agrees_across_environment_acquisition_and_lock_markers(
-    tmp_path, monkeypatch, capsys, configured, expected
+    tmp_path, monkeypatch, capsys, configured, expected, release
 ):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
@@ -357,7 +357,7 @@ def test_package_target_agrees_across_environment_acquisition_and_lock_markers(
         host["python_semantic_target"], host["target_triple"]
     )
     assert marker_env["python_version"] == expected
-    assert marker_env["python_full_version"] == expected + ".0"
+    assert marker_env["python_full_version"] == release
 
 
 def test_bootstrap_compile_activates_locked_resource_defaults_before_frontend(

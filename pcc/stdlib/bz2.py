@@ -274,6 +274,10 @@ class BZ2Decompressor:
             pass
 
 
+# Every bzip2 stream starts with one of these, "BZh" and the block size.
+_STREAM_MAGIC = (b"BZh1", b"BZh2", b"BZh3", b"BZh4", b"BZh5", b"BZh6", b"BZh7", b"BZh8", b"BZh9")
+
+
 def _new_bz2_decoder():
     return BZ2Decompressor()
 
@@ -287,6 +291,7 @@ def decompress(data):
         io.BytesIO(bytes(data)),
         _new_bz2_decoder,
         trailing_error=OSError,
+        stream_magic=_STREAM_MAGIC,
     )
     try:
         return reader.read()
@@ -564,6 +569,7 @@ class BZ2File:
                 filename,
                 _new_bz2_decoder,
                 trailing_error=OSError,
+                stream_magic=_STREAM_MAGIC,
             )
             self._writing = False
         elif normalized in ("w", "a", "x"):

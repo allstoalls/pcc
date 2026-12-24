@@ -336,7 +336,8 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
               'tests/python/test_worker_observation_scope.py',
               'tests/python/test_lambda_rejection_diagnostics.py',
               'tests/python/test_lambda_scaffold_capture_owner.py')
-# Expected default-marker inventory: 87 modules, 3893 ordinary raw nodes.
+# Expected default-marker inventory: one count for each HOST_FILES entry.
+# This is the only copy. The tests read it and derive the total from it.
 # Run 50565650650: all six Linux arm64 and six Windows x64 witnesses add
 # the copy, acquire, callback and release cases for grown find operands.
 # All six Linux arm64 and six Darwin arm64 witnesses agree on 117 strict
@@ -362,8 +363,8 @@ HOST_COUNTS = (
     150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
     4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55,
     92, 12, 51, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
-    116, 43, 10, 1, 38, 43, 41, 46, 43, 32, 25, 43, 24, 7,
-    44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 54,
+    116, 43, 10, 1, 38, 43, 41, 46, 41, 32, 25, 43, 24, 7,
+    44, 8, 1, 11, 153, 232, 9, 15, 3, 11, 30, 9, 76, 55,
     35, 29, 36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2,
     13, 33, 30,
 )
@@ -562,10 +563,15 @@ def verify_pytest(directory, expected, file_counts=None, *, collection_witness=F
     if file_counts is None:
         assert inventory == list(expected), (inventory, expected)
     else:
-        assert len(expected) == len(file_counts) and len(inventory) == sum(file_counts)
-        assert all(sum(node.startswith(path + "::") for node in inventory) == count
-                   for path, count in zip(expected, file_counts))
-        assert all(any(node.startswith(path + "::") for path in expected) for node in inventory)
+        assert len(expected) == len(file_counts)
+        actual = dict.fromkeys(expected, 0)
+        for node in inventory:
+            path = node.split("::", 1)[0]
+            assert path in actual, "collected outside the expected files: " + node
+            actual[path] += 1
+        wrong = ["%s: expected %d, collected %d" % (path, count, actual[path])
+                 for path, count in zip(expected, file_counts) if actual[path] != count]
+        assert not wrong, "update HOST_COUNTS: " + "; ".join(wrong)
     reports = [r for r in rows if r["event"] == "report"]
     assert len(reports) == 3 * len(nodes)
     # Preserve report order within each node, including worker interleavings.

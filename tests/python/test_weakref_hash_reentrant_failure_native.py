@@ -1,7 +1,7 @@
 """Failed outer weakref hashing must discard a recursive cached success.
 
-Reference: CPython v3.15.0 Objects/weakrefobject.c, weakref_hash_lock_held.
-https://github.com/python/cpython/blob/v3.15.0/Objects/weakrefobject.c#L190-L201
+Reference: CPython v3.15.3 Objects/weakrefobject.c, weakref_hash_lock_held.
+https://github.com/python/cpython/blob/v3.15.3/Objects/weakrefobject.c#L190-L201
 The outer hash stores its result even on failure, overwriting a nested success
 with the unset -1 sentinel so a later live call retries the referent's hash.
 """
@@ -58,7 +58,7 @@ def _check(command, environment=None):
 @pytest.mark.pcc_gate(env="PCC_RUN_CPYTHON_REFERENCE")
 def test_weakref_failed_outer_hash_cpython_reference(tmp_path):
     assert sys.implementation.name == "cpython"
-    assert sys.version_info[:3] == (3, 15, 0), sys.version
+    assert sys.version_info[:3] == (3, 15, 3), sys.version
     source = tmp_path / "weakref_hash_reentry.py"
     source.write_text(PROGRAM)
     _check([sys.executable, str(source)])

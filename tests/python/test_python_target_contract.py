@@ -46,7 +46,7 @@ class VersionFolder(ControlFlowLoweringMixin):
 
 
 def test_version_literals_emission_and_provider_agree():
-    target = (3, 15, 0)
+    target = (3, 15, 3)
     assert python_target.PYTHON_TARGET_VERSION_INFO == target
     assert (
         python_target.PYTHON_TARGET_MAJOR,
@@ -54,8 +54,8 @@ def test_version_literals_emission_and_provider_agree():
         python_target.PYTHON_TARGET_MICRO,
     ) == target
     assert python_target.PYTHON_TARGET_VERSION == "3.15"
-    assert python_target.PYTHON_TARGET_FULL_VERSION == "3.15.0"
-    assert python_target.PYTHON_TARGET_VERSION_PARTS == ("3", "15", "0")
+    assert python_target.PYTHON_TARGET_FULL_VERSION == "3.15.3"
+    assert python_target.PYTHON_TARGET_VERSION_PARTS == ("3", "15", "3")
     emitter = VersionEmitter()
     assert tuple(emitter._emit_sys_version_info_tuple()) == target
     assert (
@@ -72,9 +72,9 @@ def test_version_literals_emission_and_provider_agree():
         sys.version_info.minor,
         sys.version_info.micro,
     ) == target
-    assert sys.version == "3.15.0 (pcc self-host)"
-    assert platform.python_version() == "3.15.0"
-    assert platform.python_version_tuple() == ("3", "15", "0")
+    assert sys.version == "3.15.3 (pcc self-host)"
+    assert platform.python_version() == "3.15.3"
+    assert platform.python_version_tuple() == ("3", "15", "3")
 
 
 @pytest.mark.parametrize(
@@ -83,8 +83,8 @@ def test_version_literals_emission_and_provider_agree():
         ("sys.version_info >= (3, 15)", True),
         ("sys.version_info < (3, 15)", False),
         ("sys.version_info >= (3, 16)", False),
-        ("sys.version_info == (3, 15, 0)", True),
-        ("sys.version_info != (3, 15, 0)", False),
+        ("sys.version_info == (3, 15, 3)", True),
+        ("sys.version_info != (3, 15, 3)", False),
     ],
 )
 def test_version_branch_folding_agrees_with_runtime_tuple(condition, expected):
@@ -105,8 +105,8 @@ def test_runtime_sysconfig_version_is_independent_of_package_selection(
         monkeypatch.setenv("PCC_PACKAGE_TARGET_PYTHON", package_target)
     assert sysconfig.get_python_version() == "3.15"
     assert sysconfig.get_config_var("VERSION") == "3.15"
-    assert sysconfig.get_config_var("py_version") == "3.15.0"
-    assert tuple(sys.version_info) == (3, 15, 0)
+    assert sysconfig.get_config_var("py_version") == "3.15.3"
+    assert tuple(sys.version_info) == (3, 15, 3)
 
 
 @pytest.mark.parametrize("expansion", ["required", "recursive"])

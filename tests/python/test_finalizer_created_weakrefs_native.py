@@ -1,12 +1,12 @@
 """Finalizer-created weakrefs follow the post-resurrection silent-clear phase.
 
-Reference: CPython v3.15.0 Python/gc.c:1554-1574 and docs/project-intent.md.
+Reference: CPython v3.15.3 Python/gc.c:1601-1621 and docs/project-intent.md.
 Still-dead targets lose both late weakrefs without callbacks. Resurrection
 preserves them until a later true death, when the callback sees both cleared.
 Producer/consumer thread exit removes conservative target aliases.
 
 The reference lane is separately selected with PCC_RUN_CPYTHON_REFERENCE=1
-and requires CPython 3.15.0 exactly. Owned pcc0/pcc1 lanes execute the same
+and requires CPython 3.15.3 exactly. Owned pcc0/pcc1 lanes execute the same
 source under all five GCs, using an explicit source/codegen-matched runtime
 and existing compiler fixtures, with no provisioning or foreign fallback.
 The shared helper fixes Python IR passes off and limits each emitted/reference
@@ -125,8 +125,8 @@ def _assert_result(result):
 @pytest.mark.pcc_gate(env="PCC_RUN_CPYTHON_REFERENCE")
 def test_finalizer_created_weakrefs_cpython_reference(tmp_path):
     assert sys.implementation.name == "cpython", "Reference requires CPython"
-    assert sys.version_info == (3, 15, 0, "final", 0), (
-        "Reference requires CPython 3.15.0", sys.version,
+    assert sys.version_info == (3, 15, 3, "final", 0), (
+        "Reference requires CPython 3.15.3", sys.version,
     )
     source = tmp_path / "program.py"
     source.write_text(PROGRAM)

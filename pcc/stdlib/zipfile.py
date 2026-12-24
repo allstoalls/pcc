@@ -79,17 +79,19 @@ def _decode_cp437(raw):
 
 def _encode_name(name, flag_bits):
     """The stored name and the flags that go with it. UTF-8 is used when the
-    name has a character outside ASCII (flag set) or code page 437."""
+    flag asks for it or the name has a character outside code page 437."""
+    if flag_bits & _UTF8_NAME:
+        return name.encode("utf-8"), flag_bits
     raw = bytearray()
     for char in name:
         code = ord(char)
         if code > 127:
-            code = -1 if flag_bits & _UTF8_NAME else _CP437.find(char)
+            code = _CP437.find(char)
             if code < 0:
                 return name.encode("utf-8"), flag_bits | _UTF8_NAME
             code += 128
         raw.append(code)
-    return bytes(raw), flag_bits & ~_UTF8_NAME
+    return bytes(raw), flag_bits
 
 
 def _check_compression(compression):
@@ -143,7 +145,9 @@ def _safe_target(root, member_name):
     if "\x00" in member_name:
         raise BadZipFile("ZIP member contains a NUL byte")
     normalized = member_name.replace("\\", "/")
-    if normalized.startswith("/"):
+    # On Windows os.path.join() drops the destination for a name with a drive,
+    # such as "C:member".
+    if normalized.startswith("/") or os.path.splitdrive(member_name)[0]:
         raise BadZipFile("absolute ZIP member path is not safe to extract")
     pieces = []
     for piece in normalized.split("/"):
@@ -172,6 +176,10 @@ def _safe_target(root, member_name):
         lexical_prefix = os.path.join(lexical_prefix, piece)
         if os.path.exists(lexical_prefix):
             resolved_prefix = os.path.realpath(lexical_prefix)
+        elif os.path.lexists(lexical_prefix):
+            # Opening a broken link for writing creates its target, which may
+            # be anywhere; the lexical path below would not show that.
+            raise BadZipFile("ZIP member path is a broken symbolic link")
         else:
             resolved_prefix = os.path.join(resolved_prefix, piece)
         comparison_prefix = resolved_prefix.replace("\\", "/") if windows_separators else resolved_prefix
@@ -556,8 +564,11 @@ class ZipFile:
         self._comment = data[eocd + 22:]
         if disk_number != 0 or central_disk != 0 or disk_entries != total_entries:
             raise BadZipFile("multi-disk ZIP archives are not supported")
+        # A ZIP64 locator before this record moves the central directory, even
+        # when every value here still fits.
         if (
-            total_entries == 0xFFFF
+            (eocd >= 20 and data[eocd - 20:eocd - 16] == b"PK\x06\x07")
+            or total_entries == 0xFFFF
             or central_size == 0xFFFFFFFF
             or central_offset == 0xFFFFFFFF
         ):
@@ -668,7 +679,12 @@ class ZipFile:
         local_method = _u16(self._data, offset + 8)
         name_size = _u16(self._data, offset + 26)
         extra_size = _u16(self._data, offset + 28)
-        if local_method != info.compress_type or (local_flags ^ info.flag_bits) & ~_UTF8_NAME:
+        if local_method != info.compress_type:
+            raise BadZipFile(
+                f"Compression method for {info.filename!r} differs "
+                f"between the central directory ({info.compress_type}) "
+                f"and the local file header ({local_method}).")
+        if (local_flags ^ info.flag_bits) & ~_UTF8_NAME:
             raise BadZipFile("central and local ZIP headers disagree")
         start = offset + 30 + name_size + extra_size
         end = start + info.compress_size
@@ -743,7 +759,9 @@ class ZipFile:
                              "Close the first handle before opening another.")
         info.compress_size = 0
         info.CRC = 0
-        info.flag_bits = _UTF8_NAME
+        info.flag_bits &= _UTF8_NAME
+        if not info.filename.isascii():
+            info.flag_bits |= _UTF8_NAME
         if not self._seekable:
             info.flag_bits |= _DATA_DESCRIPTOR
         if not info.external_attr:
@@ -867,6 +885,10 @@ class ZipFile:
             info.external_attr = ((0o40000 | mode) & 0xFFFF) << 16 | 0x10
         else:
             raise TypeError("Expected type str or ZipInfo")
+        if self.fp is None:
+            raise ValueError("Attempt to write to ZIP archive that was already closed")
+        if self._writing:
+            raise ValueError("Can't write to ZIP archive while an open writing handle exists.")
         self._begin_member(info, False)
         self.filelist.append(info)
         self.NameToInfo[info.filename] = info

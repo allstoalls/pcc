@@ -651,6 +651,8 @@ def _special_call_c(receiver, name, args_slot, kwargs_slot, result_slot, handled
     bound = pcc_capi_special_bound(receiver, name)
     if ptr_is_null(bound) != 0:
         if py_err_occurred() != 0:
+            if ptr_is_null(handled) == 0:
+                store_i64(handled, 0, 3)
             return -1
         if ptr_is_null(handled) == 0:
             store_i64(handled, 0, 0)
@@ -680,7 +682,8 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
     """Call a named type-level special method from authoritative owning roots.
 
     Status 0 means absent or success; handled distinguishes them. It is zero
-    only on absence, one on selection or any failure. result_slot receives one
+    only on absence, three when the selected descriptor's own lookup failed,
+    one on selection or any other failure. result_slot receives one
     owned result on success. NULL args/kwargs slot pointers denote emptiness.
     """
     if ptr_is_null(handled) == 0:
@@ -720,6 +723,10 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
                     status = _special_bind_and_call(slots, tokens, record)
                     if status == 0:
                         status = _special_publish(slots, tokens, result_slot)
+                    elif load_i64(record, 0) != 3 and ptr_is_null(load_ptr(slots, 9 * C_POINTER_SIZE)) != 0:
+                        # Nothing was bound, so the error is not the method's.
+                        if ptr_is_null(handled) == 0:
+                            store_i64(handled, 0, 3)
     else:
         _special_error(cstr("special-call root registration failed"))
     if status < 0:

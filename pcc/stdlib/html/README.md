@@ -6,9 +6,8 @@ They are selected by the existing dotted stdlib resolver. There is no foreign
 constructor fallback or package-specific parsing path.
 
 The parser state machine, error recovery, numeric-reference tables, and complete
-HTML entity tables derive from the installed official CPython 3.15.0rc1 sources.
-They retain the Python license in `LICENSE.txt`. The source oracle reports
-`3.15.0rc1 (main, Aug 25 2026, 14:02:32) [Clang 22.1.3 ]`.
+HTML entity tables derive from CPython 3.15.3's `Lib/html`, which is the
+same as in 3.15.0rc1. They retain the Python license in `LICENSE.txt`.
 
 The native regex engine does not implement the lookbehind used by CPython's
 attribute regex. This provider therefore replaces token regexes with character
