@@ -546,11 +546,6 @@ class GenerationLoweringMixin:
         _codegen_log(self, debug_codegen, "hoist begin")
         hoisted = hoist_nested_funcdefs(self)
         _codegen_log(self, debug_codegen, "hoist end " + str(len(hoisted)))
-        # Modules importing ``traceback``: synthesize handler bindings so
-        # ``traceback.format_exc()``/``print_exc()`` can read the handled
-        # exception (see NativeModuleAliasMixin._rewrite_traceback_handler_bindings).
-        # This makes new definitions, and the analysis below knows them by identity.
-        self._rewrite_traceback_handler_bindings()
         # This fixed point must run after closure hoisting (so direct nested
         # calls have their final symbols) and before declarations (so affected
         # functions receive the resumable pointer ABI).  Both the analysis and
@@ -624,6 +619,7 @@ class GenerationLoweringMixin:
             debug_codegen,
             "vthread may-park end " + str(len(may_park_names)),
         )
+
         # ``def`` is an executable rebinding statement.  Distinct same-named
         # definitions need distinct native bodies, and all reads/calls of that
         # name must use the live module binding so an earlier function can
@@ -822,7 +818,6 @@ class GenerationLoweringMixin:
                         "contextvars",
                         "warnings",
                         "textwrap",
-                        "traceback",
                     ):
                         self._register_native_builtin_module_alias(
                             as_name or mod_name,

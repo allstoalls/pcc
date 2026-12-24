@@ -1,12 +1,4 @@
-"""traceback.format_exc() / traceback.print_exc() native lowering.
-
-S-P0-SELF-TRACEBACK-FORMAT-EXC: `import traceback` registers a native
-builtin module alias (no CPython fallback), and format_exc/print_exc
-lower to py_exc_traceback_format_exc / py_exc_traceback_print_exc over
-the PyFrameRecord trail — including inside name-less `except X:`
-handlers, where the handler-binding rewrite
-(`_rewrite_traceback_handler_bindings`) keeps the handled exception
-alive for the handler body like CPython's exc_info does.
+"""traceback.format_exc() and print_exc() in native programs.
 
 CPython reference behavior (verified with python3):
   * inside a handler, format_exc() returns

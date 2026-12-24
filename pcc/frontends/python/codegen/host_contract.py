@@ -610,7 +610,6 @@ L1_CODEGEN_HOST_METHODS = (
     "_resolve_method_mro",
     "_resolve_relative_import",
     "_restore_try_err_block",
-    "_rewrite_traceback_handler_bindings",
     "_should_box_python_ints",
     "_strict_first_cpy_call",
     "_strict_stub_user_function_with_cpy_fallback",

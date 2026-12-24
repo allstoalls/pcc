@@ -1,5 +1,5 @@
 """A function that waits runs when it is called, also in a module that imports
-traceback, whose ``except`` clauses the compiler gives a name."""
+traceback and reads the handled exception in its ``except`` clauses."""
 from __future__ import annotations
 
 import subprocess

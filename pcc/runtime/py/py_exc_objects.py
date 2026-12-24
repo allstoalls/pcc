@@ -627,7 +627,7 @@ def py_dealloc_exc(o) -> None:
     if not ptr_is_null(tb):
         index: int = 0
         while index < load_i32(o, 56):
-            record = ptr_add(tb, index * 40)
+            record = ptr_add(tb, index * 48)
             if (load_i32(record, 28) & 1) != 0:
                 free(load_ptr(record, 0))
                 free(load_ptr(record, 8))
