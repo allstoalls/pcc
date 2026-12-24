@@ -52,7 +52,6 @@ _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
-_OPTIONAL_IMPORT_MISSING_NONE = "pcc.optional_import_missing.None"
 
 
 
@@ -772,87 +771,6 @@ class ExceptionLoweringMixin:
         self.builder.branch(outer_err_block)
         return True
 
-    def _maybe_emit_optional_missing_import_try(self, stmt: Try) -> bool:
-        if stmt.else_body or stmt.finally_body:
-            return False
-        if len(stmt.handlers) != 1:
-            return False
-        handler = stmt.handlers[0]
-        exc_type = handler.exc_type
-        if not isinstance(exc_type, Name) or exc_type.ident != "ImportError":
-            return False
-        if len(stmt.body) != 1 or not isinstance(stmt.body[0], Import):
-            return False
-        assigned_none = {}
-        for item in handler.body:
-            if not isinstance(item, Assign):
-                return False
-            if not isinstance(item.value, NoneLit):
-                return False
-            for target in item.targets:
-                if not isinstance(target, Name):
-                    return False
-                assigned_none[target.ident] = True
-
-        missing_locals = []
-        for mod_name, as_name in stmt.body[0].names:
-            if self._is_test_facade_import_module(mod_name):
-                continue
-            if (
-                mod_name == "typing"
-                or mod_name.split(".")[0] in ("typing", "abc", "click")
-                or mod_name == "pcc.extern"
-            ):
-                return False
-            if mod_name in (
-                "builtins",
-                "sys",
-                "os",
-                "time",
-                "string",
-                "platform",
-                "subprocess",
-                "tempfile",
-                "shutil",
-                "shlex",
-                "math",
-                "gc",
-                "weakref",
-                "copy",
-                "threading",
-                "pcc.virtual_thread",
-                "pcc",
-                "inspect",
-                "contextlib",
-                "warnings",
-            ):
-                return False
-            if self._native_export_module_in_program(mod_name):
-                return False
-            if self._resolve_pcc_native_extension_path(mod_name) is not None:
-                return False
-            if self._library_import_links_at_run_time(mod_name):
-                # The image that links a library may hold the module.
-                return False
-            local_name = as_name or mod_name.split(".")[0]
-            if local_name not in assigned_none:
-                return False
-            missing_locals.append(local_name)
-        if not missing_locals:
-            return False
-        for local_name in missing_locals:
-            self._register_native_builtin_value_alias(
-                local_name,
-                _OPTIONAL_IMPORT_MISSING_NONE,
-            )
-            self._native_module_object_aliases.pop(local_name, None)
-            self.env.pop(local_name, None)
-            self.env_class_hint.pop(local_name, None)
-            self.env_class_object_hint.pop(local_name, None)
-            self._cpy_env_flags.pop(local_name, None)
-            self._weakref_env_flags.pop(local_name, None)
-        return True
-
     def _emit_raise(self, stmt: Raise) -> None:
         """Lower `raise`: set the TLS exception slot via py_raise,
         then branch to the active error-handler block (either a
@@ -949,8 +867,6 @@ class ExceptionLoweringMixin:
                 else_body=(),
                 finally_body=stmt.finally_body,
             ))
-            return
-        if self._maybe_emit_optional_missing_import_try(stmt):
             return
         debug_codegen = bool(os.environ.get("PCC_DEBUG_CODEGEN_PHASES"))
 

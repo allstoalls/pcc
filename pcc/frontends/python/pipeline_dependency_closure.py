@@ -9,6 +9,7 @@ import zlib
 from typing import Optional
 
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
+from pcc.frontends.python import pipeline_codec_links as _pipeline_codec_links
 from pcc.frontends.python import pipeline_import_policy as _pipeline_import_policy
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
@@ -2530,7 +2531,38 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
             if (not _is_pcc_owned_component_module(modules[index])
                     and _native_stdlib_root_for_path(paths[index]) is None):
                 return False
-    return _pipeline_import_policy.native_projections_only(source, provider)
+    return _pipeline_import_policy.native_projections_only(
+        source, provider, _native_stdlib_root_for_path(source_path) is not None)
+
+
+# Imports that a library module makes in code which a linked program does not
+# reach, or that pipeline_codec_links adds when it can.
+_UNLINKED_PROVIDER_EDGES = {
+    "base64": ("getopt", "io", "sys"),  # its command line
+    "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
+    "random": ("hashlib",),  # the alternative to _sha2
+    "weakref": ("atexit", "copy"),  # finalize; copy.deepcopy of a weak dictionary
+}
+
+
+def _linked_provider_edges(module_name, names):
+    skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
+    if skipped is None:
+        return names
+    return [name for name in names if name.split(".", 1)[0] not in skipped]
+
+
+def _named_provider_edges(module_name, source):
+    """The modules that a use of weakref in ``source`` adds: whoever calls
+    copy.deepcopy links copy already."""
+    if module_name == "weakref" or "weakref" not in source:
+        return []
+    found = []
+    if "finalize" in source:
+        found.append("atexit")
+    if "__deepcopy__" in source:
+        found.append("copy")
+    return found
 
 
 def _expand_recursive_stdlib(
@@ -2597,6 +2629,8 @@ def _expand_recursive_stdlib(
                     admit_provider(parent_mod, parent_src)
                 admit_provider(relative_mod, relative_src)
         import_names, lazy_import_names = _source_absolute_import_discovery_pair(source)
+        if _native_stdlib_root_for_path(cur_src) is None:
+            import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
         # Include lazy imports only for first-class pcc-owned stdlib providers.
         # This covers module-init factories without admitting arbitrary host
         # stdlib/optional dependency trees into the no-libpython closure.
@@ -2610,6 +2644,9 @@ def _expand_recursive_stdlib(
                 and _native_stdlib_root_for_path(lazy_provider) is not None
             ):
                 import_names.append(lazy_name)
+        if _native_stdlib_root_for_path(cur_src) is not None:
+            import_names = _linked_provider_edges(cur_mod, import_names)
+        import_names.extend(_named_provider_edges(cur_mod, source))
         for import_name in import_names:
             top = import_name.split(".")[0]
             if (import_name in ("builtins", "weakref") and import_name not in seen
@@ -2697,10 +2734,16 @@ def _expand_required_native_builtin_providers(
                 if _native_stdlib_root_for_path(local_src) is not None:
                     admit(local_mod, local_src)
         projected = {}
-        for import_name in _source_absolute_imports_for_discovery(
+        import_names = _source_absolute_imports_for_discovery(
             source,
             include_function_bodies=True,
-        ):
+        )
+        if _native_stdlib_root_for_path(src_path) is None:
+            import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+        else:
+            import_names = _linked_provider_edges(mod_name, import_names)
+        import_names.extend(_named_provider_edges(mod_name, source))
+        for import_name in import_names:
             provider_name = import_name.split(".", 1)[0]
             component = (
                 _locate_pcc_owned_component_source(import_name)
