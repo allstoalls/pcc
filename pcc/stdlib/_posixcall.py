@@ -113,6 +113,11 @@ def int_argument(value):
     return number
 
 
+def type_name(value):
+    """A value's type in the text of an argument error."""
+    return "None" if value is None else type(value).__name__
+
+
 def fileno(value):
     """The descriptor of an int or of an object with ``fileno()``."""
     if isinstance(value, bool):

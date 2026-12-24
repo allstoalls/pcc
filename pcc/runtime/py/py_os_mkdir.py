@@ -10,15 +10,15 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PYOBJECTHEADER_TYPE_TAG_OFFSET,
-    PY_TYPE_BYTES, PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PY_TYPE_BYTES, PY_TYPE_STR, PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
 )
 from pcc.unsafe import (
     atomic_cas_i64, atomic_load_i64, cstr, define_global_i32, define_global_i64,
     define_global_ptr_null, function_addr, global_addr, global_load_ptr,
-    global_store_ptr, int_to_ptr, load_i8, load_i32, load_i64,
+    global_store_ptr, int_to_ptr, is_tagged_int, load_i8, load_i32, load_i64,
     load_ptr, memset, mkdir_at, null, ptr_add, ptr_eq, ptr_is_null, ptr_to_int,
-    stack_alloc, store_i32, store_ptr, strlen, target_sys_platform,
+    stack_alloc, store_i8, store_i32, store_ptr, strlen, target_sys_platform,
 )
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -31,7 +31,10 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
-py_os_fspath = extern("py_os_fspath", (c_ptr, c_ptr), c_ptr)
+py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -78,6 +81,47 @@ define_global_i32("pcc_mkdir_frame_map", _MKDIR_SLOTS)
 define_global_i64("pcc_mkdir_mutex_bits", 0)
 define_global_ptr_null("pcc_os_mkdir_function")
 define_global_ptr_null("pcc_os_mkdir_root_handle")
+
+def _os_append(message, length: int, text) -> int:
+    """Append a C string to a message of 256 bytes and return its new length."""
+    index: int = 0
+    while length < 255 and load_i8(text, index) != 0:
+        store_i8(message, length, load_i8(text, index))
+        length = length + 1
+        index = index + 1
+    store_i8(message, length, 0)
+    return length
+
+
+@c_abi_export("py_os_fspath")
+def py_os_fspath(path, function):
+    """The path argument of os.<function> as str or bytes. The TypeError for
+    another object names the function, as posixmodule.c's path_converter."""
+    accepted: int = 0
+    if not ptr_is_null(path) and not is_tagged_int(path):
+        tag: int = load_i32(path, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if tag == PY_TYPE_STR or tag == PY_TYPE_BYTES:
+            accepted = 1
+        else:
+            method = py_obj_getattr(path, cstr("__fspath__"))
+            if ptr_is_null(method):
+                py_clear_exception()
+            else:
+                accepted = 1
+                py_decref(method)
+    if accepted != 0:
+        return py_file_fspath(path)
+    message = stack_alloc(256)
+    length: int = _os_append(message, 0, function)
+    length = _os_append(message, length,
+                        cstr(": path should be string, bytes or os.PathLike, not "))
+    name = py_obj_type_name(path)
+    if ptr_is_null(name):
+        return null()
+    _os_append(message, length, py_str_utf8(name))
+    py_decref(name)
+    return _mkdir_error(3, message)
+
 
 def _mkdir_none():
     return global_load_ptr("py_None")

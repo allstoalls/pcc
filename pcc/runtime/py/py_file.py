@@ -1677,32 +1677,6 @@ def py_file_fspath(path):
     return _file_guarded(path, null(), null(), null(), null(), _FILE_FSPATH, 0)
 
 
-@c_abi_export("py_os_fspath")
-def py_os_fspath(path, function):
-    """The path argument of os.<function> as str or bytes. The TypeError for
-    another object names the function, as posixmodule.c's path_converter."""
-    accepted: int = 0
-    if not ptr_is_null(path) and not is_tagged_int(path):
-        accepted = 1 if _type_of(path) == PY_TYPE_STR or _type_of(path) == PY_TYPE_BYTES else 0
-        if accepted == 0:
-            method = py_obj_getattr(path, cstr("__fspath__"))
-            if ptr_is_null(method):
-                py_clear_exception()
-            else:
-                accepted = 1
-                py_decref(method)
-    if accepted != 0:
-        return py_file_fspath(path)
-    message = stack_alloc(400)
-    length: int = _file_message_append(message, 0, function, strlen(function))
-    middle = cstr(": path should be string, bytes or os.PathLike, not ")
-    length = _file_message_append(message, length, middle, strlen(middle))
-    length = _file_message_type(message, length, path)
-    store_i8(message, length, 0)
-    _file_error(3, message)
-    return null()
-
-
 @c_abi_export("py_file_open")
 def py_file_open(path, mode):
     return py_file_open_options(path, mode, null(), null(), null())

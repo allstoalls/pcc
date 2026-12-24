@@ -17,6 +17,8 @@ _PROVIDER_PLATFORMS = {
     "_posix_linux": ("linux",),
     "_posixcall": _POSIX,
     "_posixsubprocess": _POSIX,
+    "_users_darwin": ("darwin",),
+    "_users_linux": ("linux",),
     "fcntl": _POSIX,
     "grp": _POSIX,
     "nt": ("win32",),

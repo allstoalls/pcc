@@ -93,20 +93,8 @@ def _owned(result):
 
 # ---------------------------------------------------------------- structures
 
-def _named(position):
-    """The property of a visible field of a struct sequence."""
-    return property(lambda self: self[position])
-
-
 def _hidden(position):
     return property(lambda self: _structseq.hidden_fields(self)[position])
-
-
-def _described(value, name, fields):
-    parts = []
-    for position in range(len(fields)):
-        parts.append(fields[position] + "=" + repr(value[position]))
-    return name + "(" + ", ".join(parts) + ")"
 
 
 _STAT_FIELDS = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size",
@@ -198,7 +186,7 @@ class stat_result(tuple):
         st_birthtime = _hidden(11)
 
     def __repr__(self):
-        return _described(self, "os.stat_result", _STAT_FIELDS)
+        return _structseq.described(self, "os.stat_result", _STAT_FIELDS)
 
     def __reduce__(self):
         hidden = _structseq.hidden_fields(self)
@@ -310,20 +298,20 @@ class statvfs_result(tuple):
         return _structseq.new(cls, sequence, dict, _STATVFS_FIELDS + ("f_fsid",), 10,
                               "os.statvfs_result")
 
-    f_bsize = _named(0)
-    f_frsize = _named(1)
-    f_blocks = _named(2)
-    f_bfree = _named(3)
-    f_bavail = _named(4)
-    f_files = _named(5)
-    f_ffree = _named(6)
-    f_favail = _named(7)
-    f_flag = _named(8)
-    f_namemax = _named(9)
+    f_bsize = _structseq.named(0)
+    f_frsize = _structseq.named(1)
+    f_blocks = _structseq.named(2)
+    f_bfree = _structseq.named(3)
+    f_bavail = _structseq.named(4)
+    f_files = _structseq.named(5)
+    f_ffree = _structseq.named(6)
+    f_favail = _structseq.named(7)
+    f_flag = _structseq.named(8)
+    f_namemax = _structseq.named(9)
     f_fsid = _hidden(0)
 
     def __repr__(self):
-        return _described(self, "os.statvfs_result", _STATVFS_FIELDS)
+        return _structseq.described(self, "os.statvfs_result", _STATVFS_FIELDS)
 
     def __reduce__(self):
         return type(self), (tuple(self), {"f_fsid": self.f_fsid})
@@ -365,11 +353,11 @@ class terminal_size(tuple):
     def __new__(cls, sequence, dict={}):
         return _structseq.new(cls, sequence, dict, _TERMINAL_FIELDS, 2, "os.terminal_size")
 
-    columns = _named(0)
-    lines = _named(1)
+    columns = _structseq.named(0)
+    lines = _structseq.named(1)
 
     def __repr__(self):
-        return _described(self, "os.terminal_size", _TERMINAL_FIELDS)
+        return _structseq.described(self, "os.terminal_size", _TERMINAL_FIELDS)
 
     def __reduce__(self):
         return type(self), (tuple(self), {})
@@ -406,14 +394,14 @@ class uname_result(tuple):
     def __new__(cls, sequence, dict={}):
         return _structseq.new(cls, sequence, dict, _UNAME_FIELDS, 5, "posix.uname_result")
 
-    sysname = _named(0)
-    nodename = _named(1)
-    release = _named(2)
-    version = _named(3)
-    machine = _named(4)
+    sysname = _structseq.named(0)
+    nodename = _structseq.named(1)
+    release = _structseq.named(2)
+    version = _structseq.named(3)
+    machine = _structseq.named(4)
 
     def __repr__(self):
-        return _described(self, "posix.uname_result", _UNAME_FIELDS)
+        return _structseq.described(self, "posix.uname_result", _UNAME_FIELDS)
 
     def __reduce__(self):
         return type(self), (tuple(self), {})
@@ -447,14 +435,14 @@ class times_result(tuple):
     def __new__(cls, sequence, dict={}):
         return _structseq.new(cls, sequence, dict, _TIMES_FIELDS, 5, "posix.times_result")
 
-    user = _named(0)
-    system = _named(1)
-    children_user = _named(2)
-    children_system = _named(3)
-    elapsed = _named(4)
+    user = _structseq.named(0)
+    system = _structseq.named(1)
+    children_user = _structseq.named(2)
+    children_system = _structseq.named(3)
+    elapsed = _structseq.named(4)
 
     def __repr__(self):
-        return _described(self, "posix.times_result", _TIMES_FIELDS)
+        return _structseq.described(self, "posix.times_result", _TIMES_FIELDS)
 
     def __reduce__(self):
         return type(self), (tuple(self), {})
@@ -491,14 +479,14 @@ class waitid_result(tuple):
     def __new__(cls, sequence, dict={}):
         return _structseq.new(cls, sequence, dict, _WAITID_FIELDS, 5, "posix.waitid_result")
 
-    si_pid = _named(0)
-    si_uid = _named(1)
-    si_signo = _named(2)
-    si_status = _named(3)
-    si_code = _named(4)
+    si_pid = _structseq.named(0)
+    si_uid = _structseq.named(1)
+    si_signo = _structseq.named(2)
+    si_status = _structseq.named(3)
+    si_code = _structseq.named(4)
 
     def __repr__(self):
-        return _described(self, "posix.waitid_result", _WAITID_FIELDS)
+        return _structseq.described(self, "posix.waitid_result", _WAITID_FIELDS)
 
     def __reduce__(self):
         return type(self), (tuple(self), {})
@@ -1584,7 +1572,7 @@ def _spawn(function, path, argv, env, file_actions, setpgroup, resetids, setsid,
         steps.append((1006, getgid()))
     steps += actions
     if mask is not None:
-        steps.append((14, _k.SIG_SETMASK, mask.to_bytes(8, "little"), 0))
+        steps.append((14, _k.SIG_SETMASK, mask.to_bytes(8, "little"), 0, 8))
     paths = [name]
     if function == "posix_spawnp" and b"/" not in name:
         search = _owned(_environ_snapshot()).get("PATH", "/usr/bin:/bin")
@@ -1683,21 +1671,22 @@ def system(command):
     text = _k.converted(command)
     if _k.DARWIN:
         return _k.check(_k.call_blocking(1034, _k.bytes_address(text), 0, 0, 0, 0, 0))
-    # The shell runs while this process ignores SIGINT and SIGQUIT; the child
-    # gets the actions that they had. struct kernel_sigaction has 32 bytes.
+    # This process ignores SIGINT and SIGQUIT while the shell runs, and the
+    # shell gets their old actions. The kernel's struct sigaction has 32 bytes
+    # and its signal sets 8.
     ignored = (1).to_bytes(8, "little") + bytes(24)
     interrupt = bytes(32)
     leave = bytes(32)
-    _k.check(_k.call(13, 2, _k.bytes_address(ignored), _k.bytes_address(interrupt), 0, 0, 0))
-    _k.check(_k.call(13, 3, _k.bytes_address(ignored), _k.bytes_address(leave), 0, 0, 0))
+    _k.check(_k.call(13, 2, _k.bytes_address(ignored), _k.bytes_address(interrupt), 8, 0, 0))
+    _k.check(_k.call(13, 3, _k.bytes_address(ignored), _k.bytes_address(leave), 8, 0, 0))
     try:
         pid = _k.check(_k.start_program(
             [b"/bin/sh"], [b"sh", b"-c", text], _environment_list(None),
-            [(13, 2, interrupt, 0), (13, 3, leave, 0)]))
+            [(13, 2, interrupt, 0, 8), (13, 3, leave, 0, 8)]))
         return waitpid(pid, 0)[1]
     finally:
-        _k.call(13, 2, _k.bytes_address(interrupt), 0, 0, 0, 0)
-        _k.call(13, 3, _k.bytes_address(leave), 0, 0, 0, 0)
+        _k.call(13, 2, _k.bytes_address(interrupt), 0, 8, 0, 0)
+        _k.call(13, 3, _k.bytes_address(leave), 0, 8, 0, 0)
 
 
 # ------------------------------------------------------- copies of a process
@@ -1795,7 +1784,7 @@ def abort():
     """
     _k.call(1050, 6, 0, 0, 0, 0, 0)
     unblocked = (32).to_bytes(8, "little")
-    _k.call(14, 2 if _k.DARWIN else 1, _k.bytes_address(unblocked), 0, 0, 0, 0)
+    _k.call(14, 2 if _k.DARWIN else 1, _k.bytes_address(unblocked), 0, 8, 0, 0)
     kill(getpid(), 6)
     _exit(127)
 

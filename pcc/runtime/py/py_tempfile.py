@@ -42,6 +42,7 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -1151,8 +1152,29 @@ def _fdopen_descriptor_type(slots) -> int:
     # an arbitrary __index__ provider is accepted by os.close, not fdopen.
     if _open_names_descriptor(slots) != 0:
         return 0
-    _td_error(3, cstr("invalid fd type: expected integer"))
+    # Slots 9 and 10 are free in fdopen; _nt_finish releases them.
+    _td_hold(slots, 9, py_type_builtin(load_ptr(slots, _FDOPEN_DESCRIPTOR * C_POINTER_SIZE)))
+    if not py_err_occurred():
+        _td_hold(slots, 10, py_obj_repr(load_ptr(slots, 9 * C_POINTER_SIZE)))
+    if py_err_occurred():
+        return -1
+    message = stack_alloc(256)
+    length: int = _td_append(message, 0, cstr("invalid fd type ("))
+    length = _td_append(message, length, py_str_utf8(load_ptr(slots, 10 * C_POINTER_SIZE)))
+    _td_append(message, length if length < 217 else 217, cstr(", expected integer)"))
+    _td_error(3, message)
     return -1
+
+
+def _td_append(message, length: int, text) -> int:
+    """Append a C string to a message of 256 bytes; return its new length."""
+    index: int = 0
+    while length < 236 and load_i8(text, index) != 0:
+        store_i8(message, length, load_i8(text, index))
+        length = length + 1
+        index = index + 1
+    store_i8(message, length, 0)
+    return length
 
 
 # Slots of an open() with an opener: its arguments and what it returned.

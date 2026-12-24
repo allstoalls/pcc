@@ -20,6 +20,7 @@ import sys
 
 import pcc.frontends.python.py_lex as _py_lex
 from pcc.frontends.python.py_lex import LexError, Lexer, Token
+from pcc.frontends.python.string_escapes import clean_docstring, decode_escapes
 
 # Keep these token-kind strings local to avoid pulling sibling-module
 # constant imports through the multi-file CPython fallback path.
@@ -161,6 +162,20 @@ class _Return:
 class _Expr:
     expr: object
     line: int
+
+
+def _clean_leading_docstring(body: list) -> None:
+    """Take the source's indentation out of the docstring that starts a body."""
+    if not body or not isinstance(body[0], _Expr) or not isinstance(body[0].expr, _Str):
+        return
+    literal = body[0].expr
+    try:
+        text = "".join([part if raw else decode_escapes(part) for part, raw in literal.parts])
+    except SyntaxError:
+        return  # The lifter refuses the escape, with the position of the literal.
+    cleaned = clean_docstring(text)
+    if cleaned != text:
+        literal.parts = ((cleaned, True),)
 
 
 @dataclass
@@ -937,6 +952,7 @@ class Parser:
             else:
                 stmts.append(stmt)
             stmt_index += 1
+        _clean_leading_docstring(stmts)
         reads = reads_annotations(self.source)
         if not reads and "fields" in self.source:
             for stmt in stmts:
@@ -2345,6 +2361,7 @@ class Parser:
             self._expect(TK_OP, ")")
         self._expect(TK_OP, ":")
         body = self._parse_block()
+        _clean_leading_docstring(body)
         return _ClassDef(
             name=name, bases=bases, body=body, decorators=list(decorators), line=kw.line,
             type_params=type_params,
@@ -2458,6 +2475,7 @@ class Parser:
             self._expect(TK_OP, ":")
             phase = "body"
             body = self._parse_block()
+            _clean_leading_docstring(body)
             phase = "construct"
             line = kw.line
             if line_override is not None:
