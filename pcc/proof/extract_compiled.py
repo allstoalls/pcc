@@ -102,10 +102,10 @@ def step(text):
     raise Unsupported(text)
 
 
-def generated():
-    """The functions as a program gets them."""
+def generated(kind=CountedObjects):
+    """The functions as a program gets them from this class."""
     module = ir.Module("counted")
-    objects = CountedObjects(module, PREFIX, {"allocation": b"no memory"})
+    objects = kind(module, PREFIX, {"allocation": b"no memory"})
     program = ir.Function(module, ir.FunctionType(ir.VoidType(), [I64]), "program")
     builder = ir.IRBuilder(program.append_basic_block("entry"))
     value, = program.args
@@ -445,8 +445,8 @@ def by_size(functions, calls):
     return text.replace("pools: Nat, ", "pools: Nat, k: Nat, ", 1)
 
 
-def translate():
-    functions, calls, lines = generated(), {}, []
+def translate(kind=CountedObjects):
+    functions, calls, lines = generated(kind), {}, []
     for name in FUNCTIONS:
         code = Code(name, functions[name], calls)
         lines.extend(code.write())
