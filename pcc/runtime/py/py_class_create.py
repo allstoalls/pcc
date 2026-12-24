@@ -142,6 +142,7 @@ py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int3
 py_subs_alloc_user_tag = extern("py_subs_alloc_user_tag", (), c_int32)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_type_from_objects = extern("pcc_capi_type_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 pcc_gc_scheduler_root_register_handle = extern(
@@ -1754,14 +1755,28 @@ def _class_fill_cell(cls) -> int:
     A compiled class body's cell is a list of one item, empty so far.
     """
     attrs = py_class_attrs_dict(cls, 0)
-    key = py_str_new(cstr("__classcell__"), 13)
-    if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
+    if ptr_is_null(attrs) != 0:
         return 0
+    filled: int = _namespace_fill_cell(cls, attrs)
+    if filled <= 0:
+        return filled
+    displaced = stack_alloc(C_POINTER_SIZE)
+    status: int = _class_attr_exchange(cls, cstr("__classcell__"), null(), displaced)
+    _class_attr_drop_displaced(load_ptr(displaced, 0))
+    return status
+
+
+def _namespace_fill_cell(cls, attrs) -> int:
+    """Store ``cls`` in the cell that ``attrs`` carries as ``__classcell__``:
+    1, 0 without one, or -1 with TypeError set."""
+    key = py_str_new(cstr("__classcell__"), 13)
+    if ptr_is_null(key) != 0:
+        return -1
     cell = py_dict_get(attrs, key)
     py_decref(key)
     if ptr_is_null(cell) != 0:
-        return 0
-    status: int = 0
+        return -1 if py_err_occurred() != 0 else 0
+    status: int = 1
     if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
             or py_list_len(cell) != 1):
         shown = py_obj_type_name(cell)
@@ -1774,11 +1789,47 @@ def _class_fill_cell(cls) -> int:
         status = -1
     else:
         py_list_setitem(cell, 0, cls)
-        displaced = stack_alloc(C_POINTER_SIZE)
-        status = _class_attr_exchange(cls, cstr("__classcell__"), null(), displaced)
-        _class_attr_drop_displaced(load_ptr(displaced, 0))
     py_decref(cell)
     return status
+
+
+@c_abi_export("pcc_class_finish_native_type")
+def pcc_class_finish_native_type(cls, attrs, inherits_hook: int, keywords) -> int:
+    """type.__new__'s last steps for the C heap type ``cls`` with the
+    namespace ``attrs``: its ``__class__`` cell, the ``__set_name__`` hooks,
+    and the ``__init_subclass__`` a base other than object defines when
+    ``inherits_hook`` is 1. 0, or -1 with the exception set."""
+    filled: int = _namespace_fill_cell(cls, attrs)
+    if filled < 0:
+        return -1
+    if filled != 0:
+        key = py_str_new(cstr("__classcell__"), 13)
+        if ptr_is_null(key) != 0:
+            return -1
+        py_dict_del(attrs, key)
+        py_decref(key)
+    if _namespace_set_names(cls, attrs) != 0:
+        return -1
+    if inherits_hook == 0 and (ptr_is_null(keywords) != 0 or py_dict_len(keywords) == 0):
+        return 0
+    return _call_init_subclass(cls, keywords)
+
+
+def _names_native_base(bases) -> int:
+    """Whether the tuple ``bases`` holds a C extension type."""
+    if not _ptr_can_have_header(bases) or load_i32(bases, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return 0
+    found: int = 0
+    count: int = py_tuple_len(bases)
+    index: int = 0
+    while found == 0 and index < count:
+        base = py_tuple_get(bases, index)
+        if (not _ptr_is_class(base) and ptr_is_null(base) == 0 and is_tagged_int(base) == 0
+                and pcc_capi_is_type_object_value(base) != 0):
+            found = 1
+        py_decref(base)
+        index = index + 1
+    return found
 
 
 def _bases_hooked_metaclass(bases):
@@ -1820,6 +1871,11 @@ def py_class_new_from_objects(name_obj, bases_obj, namespace, keywords):
     work to do. ``keywords`` is a dict, None or NULL."""
     metaclass = _bases_hooked_metaclass(bases_obj)
     if ptr_is_null(metaclass) != 0:
+        if _names_native_base(bases_obj) != 0:
+            # The class is a C heap type, which CPython's type.__new__ makes.
+            if ptr_is_null(keywords) == 0 and ptr_eq(keywords, global_load_ptr("py_None")) != 0:
+                keywords = null()
+            return pcc_capi_type_from_objects(name_obj, bases_obj, namespace, keywords)
         return _class_new_from_objects(null(), name_obj, bases_obj, namespace, keywords)
     made = null()
     args = py_tuple_new(3)
@@ -2482,7 +2538,10 @@ def _note_set_name_failure(cls, name, value) -> None:
     store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' instance '"))
     store_ptr(parts, 3 * C_POINTER_SIZE, py_str_utf8(name))
     store_ptr(parts, 4 * C_POINTER_SIZE, cstr("' in '"))
-    store_ptr(parts, 5 * C_POINTER_SIZE, _super_class_name(cls))
+    if _ptr_is_class(cls):
+        store_ptr(parts, 5 * C_POINTER_SIZE, _super_class_name(cls))
+    else:
+        store_ptr(parts, 5 * C_POINTER_SIZE, load_ptr(cls, 32))  # tp_name of a C heap type
     store_ptr(parts, 6 * C_POINTER_SIZE, cstr("'"))
     total: int = 1
     index: int = 0
@@ -2536,6 +2595,10 @@ def py_class_set_names(cls) -> int:
     attrs = py_class_attrs_dict(cls, 0)
     if ptr_is_null(attrs) != 0:
         return 0
+    return _namespace_set_names(cls, attrs)
+
+
+def _namespace_set_names(cls, attrs) -> int:
     namespace = py_dict_new()
     if ptr_is_null(namespace) != 0:
         return -1
@@ -2614,6 +2677,11 @@ def py_class_init_subclass(cls, keywords) -> int:
         return -1
     if found == 0 and (ptr_is_null(keywords) != 0 or py_dict_len(keywords) == 0):
         return 0
+    return _call_init_subclass(cls, keywords)
+
+
+def _call_init_subclass(cls, keywords) -> int:
+    """``super(cls, cls).__init_subclass__(**keywords)``."""
     hook = _implicit_classmethod_bind(
         py_super_getattr(cls, cls, cls, cstr("__init_subclass__")), cls, cstr("__init_subclass__"))
     if ptr_is_null(hook) != 0:

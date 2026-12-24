@@ -219,6 +219,81 @@ type object 'C' has no attribute 'missing'
 False True
 """
 
+HOOKS = '''import basetype
+
+
+class Field:
+    def __init__(self, scale):
+        self.scale = scale
+
+    def __set_name__(self, owner, name):
+        print("set", owner.__name__, name, issubclass(owner, basetype.Box))
+        self.name = name
+
+    def __get__(self, instance, owner):
+        return self.name if instance is None else instance.get() * self.scale
+
+
+class Recorded(basetype.Box):
+    made = []
+    triple = Field(3)
+
+    def __init_subclass__(cls, label="plain", **others):
+        super().__init_subclass__(**others)
+        cls.label = label
+        Recorded.made.append(cls.__name__)
+
+    def owner(self):
+        return __class__.__name__
+
+
+class First(Recorded, label="first"):
+    double = Field(2)
+
+    def owner(self):
+        return super().owner() + "/" + __class__.__name__
+
+
+class Second(First):
+    pass
+
+
+class Plain:
+    def plain(self):
+        return "plain " + str(self.get())
+
+
+class Mixed(Plain, basetype.Box):
+    def plain(self):
+        return super().plain() + "!"
+
+
+print(Recorded.made, First.label, Second.label, First(5).triple, First(5).double, First.double)
+print(Recorded(1).owner(), First(1).owner(), Second(1).owner(), "__classcell__" in vars(First))
+print(Mixed(4).plain(), [base.__name__ for base in Mixed.__mro__])
+Called = type("Called", (basetype.Box,), {"half": Field(0.5), "twice": lambda self: self.get() * 2})
+print(Called.__name__, Called(8).twice(), Called(8).half, type(Called) is type, Called.__bases__ == (basetype.Box,))
+Kept = type("Kept", (Recorded,), {}, label="kept")
+print(Kept.label, Recorded.made)
+for bases, keywords in (((basetype.Box,), {"label": 1}), ((basetype.Box, 3), {})):
+    try:
+        type("Refused", bases, {}, **keywords)
+    except TypeError as error:
+        print("TypeError", "keyword" in str(error))
+'''
+
+HOOKS_OUTPUT = """set Recorded triple True
+set First double True
+['First', 'Second'] first plain 15 10 double
+Recorded Recorded/First Recorded/First False
+plain 4! ['Mixed', 'Plain', 'Box', 'object']
+set Called half True
+Called 16 4.0 True True
+kept ['First', 'Second', 'Kept']
+TypeError True
+TypeError False
+"""
+
 
 def write_package(tmp_path):
     (tmp_path / "basepkg").mkdir()
@@ -227,7 +302,7 @@ def write_package(tmp_path):
 
 
 PROGRAMS = pytest.mark.parametrize(
-    "program, output", [(PROGRAM, OUTPUT), (MEMBERS, MEMBERS_OUTPUT)], ids=["bases", "members"])
+    "program, output", [(PROGRAM, OUTPUT), (MEMBERS, MEMBERS_OUTPUT), (HOOKS, HOOKS_OUTPUT)], ids=["bases", "members", "hooks"])
 
 
 @pytest.mark.integration

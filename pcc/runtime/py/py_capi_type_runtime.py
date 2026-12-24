@@ -2182,7 +2182,37 @@ def pcc_capi_type_new(metatype, args, kwds) -> c_ptr:
         or pcc_capi_type_fix_slots(type_obj) != 0
     ):
         return null()
+    inherits_hook: int = _inherits_init_subclass(type_obj)
+    if inherits_hook < 0 or pcc_class_finish_native_type(type_obj, type_dict, inherits_hook, kwds) != 0:
+        return null()
     return type_obj
+
+
+py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
+pcc_class_finish_native_type = extern("pcc_class_finish_native_type", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+
+
+def _inherits_init_subclass(type_obj) -> int:
+    """1 when a base of ``type_obj`` other than object defines
+    ``__init_subclass__``, else 0; -1 with an exception set."""
+    key = py_str_new(cstr("__init_subclass__"), 17)
+    if ptr_is_null(key):
+        return -1
+    found: int = 0
+    index: int = 1
+    while found == 0 and index < 512:
+        entry = pcc_capi_type_mro_at(type_obj, index)
+        if ptr_is_null(entry) or ptr_eq(entry, global_addr("PyBaseObject_Type")):
+            break
+        owner = pcc_capi_class_type_owner(entry)
+        attrs = load_ptr(entry, 272)  # tp_dict
+        if not ptr_is_null(owner):
+            attrs = py_class_attrs_dict(owner, 0)
+        if not ptr_is_null(attrs) and py_dict_contains(attrs, key) != 0:
+            found = 1
+        index += 1
+    py_decref(key)
+    return found
 
 
 pcc_capi_type_fix_slots = extern("pcc_capi_type_fix_slots", (c_ptr,), c_int32)
@@ -2335,8 +2365,19 @@ PyObject_Call = extern("PyObject_Call", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 @c_abi_typed_export("pcc_capi_type_from_namespace", "ptr", ("ptr", "ptr", "ptr"))
 def pcc_capi_type_from_namespace(name, bases, namespace) -> c_ptr:
-    """CPython's ``type(name, bases, namespace)`` for a class statement that
-    names a C extension type among its bases (py_class_finish_native_bases).
+    """pcc_capi_type_from_objects for the C string ``name``."""
+    name_obj = PyUnicode_FromString(name)
+    if ptr_is_null(name_obj):
+        return null()
+    result = pcc_capi_type_from_objects(name_obj, bases, namespace, null())
+    py_decref(name_obj)
+    return result
+
+
+@c_abi_typed_export("pcc_capi_type_from_objects", "ptr", ("ptr", "ptr", "ptr", "ptr"))
+def pcc_capi_type_from_objects(name_obj, bases, namespace, keywords) -> c_ptr:
+    """CPython's ``type(name, bases, namespace, **keywords)`` for ``bases``
+    that name a C extension type. ``keywords`` is a dict or NULL.
 
     The metaclass is the most derived ``type(base)`` of the C bases
     (_PyType_CalculateMetaclass). ``type`` itself builds the heap type here;
@@ -2361,19 +2402,16 @@ def pcc_capi_type_from_namespace(name, bases, namespace) -> c_ptr:
     args = PyTuple_New(3)
     if ptr_is_null(args):
         return null()
-    name_obj = PyUnicode_FromString(name)
-    if ptr_is_null(name_obj):
-        py_decref(args)
-        return null()
+    py_incref(name_obj)
     PyTuple_SetItem(args, 0, name_obj)
     py_incref(bases)
     PyTuple_SetItem(args, 1, bases)
     py_incref(namespace)
     PyTuple_SetItem(args, 2, namespace)
     if ptr_eq(winner, global_addr("PyType_Type")):
-        result = pcc_capi_type_new(winner, args, null())
+        result = pcc_capi_type_new(winner, args, keywords)
     else:
-        result = PyObject_Call(winner, args, null())
+        result = PyObject_Call(winner, args, keywords)
     py_decref(args)
     return result
 
