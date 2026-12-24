@@ -1052,7 +1052,7 @@ def _host_find_spec_origin(mod_name: str) -> str:
         "import importlib.util,sys\n"
         "try:\n"
         "    spec=importlib.util.find_spec(sys.argv[1])\n"
-        "except ModuleNotFoundError:\n"
+        "except (ModuleNotFoundError, ValueError):\n"  # ValueError: __main__
         "    spec=None\n"
         "origin='' if spec is None or spec.origin is None else spec.origin\n"
         "print(origin)"
