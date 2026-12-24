@@ -690,6 +690,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "define_global_ptr_null": TYPE_NONE,
     "define_thread_local_ptr_null": TYPE_NONE,
     "define_thread_local_i32": TYPE_NONE,
+    "define_thread_local_i64_block": TYPE_NONE,
     "define_global_ptr_to_global": TYPE_NONE,
     "define_global_cstr": TYPE_NONE,
     "define_global_ptr_array": TYPE_NONE,
