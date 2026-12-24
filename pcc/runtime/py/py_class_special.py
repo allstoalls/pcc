@@ -2112,6 +2112,24 @@ def _dir_add_layout_names(slots, tokens) -> int:
     return _dir_add_name(slots, tokens, cstr("__weakref__"), 11)
 
 
+def _dir_add_declared(slots, tokens, name) -> int:
+    """Add ``name``, ``__dict__`` or ``__weakref__``, when ``__slots__`` asks
+    for it: the class then has the descriptor of a class without slots."""
+    declared = ptr_add(slots, _DIR_SLOTS * C_POINTER_SIZE)
+    size: int = strlen(name)
+    key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
+    store_ptr(key, 0, py_str_new(name, size))
+    if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
+        return -1
+    found: int = py_obj_contains(load_ptr(declared, 0), load_ptr(key, 0))
+    _special_drop(slots, tokens, _DIR_KEY)
+    if found < 0 or py_err_occurred() != 0:
+        return -1
+    if found == 0:
+        return 0
+    return _dir_add_name(slots, tokens, name, size)
+
+
 def _dir_class_body(slots, tokens) -> int:
     base = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
     if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
@@ -2154,6 +2172,9 @@ def _dir_class_body(slots, tokens) -> int:
     if ptr_is_null(load_ptr(declared, 0)) != 0:
         if _dir_add_layout_names(slots, tokens) != 0:
             return -1
+    elif (_dir_add_declared(slots, tokens, cstr("__dict__")) != 0
+            or _dir_add_declared(slots, tokens, cstr("__weakref__")) != 0):
+        return -1
     _special_drop(slots, tokens, _DIR_SLOTS)
     _special_drop(slots, tokens, _DIR_ATTRIBUTES)
     return 0

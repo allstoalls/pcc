@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
 from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.py_parse import reads_annotations
 
 
 def _source_class_names(source: str) -> list[str]:
@@ -204,6 +205,8 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
     built by the owned ``types`` module, which the runtime imports on first
     use (py_builtin_generic_alias); the module must be in the program.
     """
+    if _source_uses_type_union(source):
+        return True
     if ".__class_getitem__" in source:
         return True
     for name in ("list[", "tuple[", "dict[", "set[", "frozenset[", "type[", "memoryview["):
@@ -219,6 +222,66 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
         # class Table(make()[int]): what is subscripted is known at run time.
         if (")[" in line or "][" in line) and line.lstrip().startswith("class "):
             return True
+    return False
+
+
+_UNION_TYPE_NAMES = (
+    "None", "int", "str", "float", "bool", "bytes", "list", "dict", "set", "frozenset", "tuple",
+    "type", "object", "complex", "bytearray",
+)
+
+
+def _names_type(word: str) -> bool:
+    """Whether ``word``, an operand of ``|``, looks like a type: a builtin
+    one or a name in CapWords. A constant such as O_CREAT does not."""
+    name = word.split(".")[-1]
+    if name in _UNION_TYPE_NAMES:
+        return True
+    return bool(name) and name[0].isupper() and name.isidentifier() and name.upper() != name
+
+
+def _in_annotation(head: str) -> bool:
+    """Whether the text after ``head``, the start of a line, is part of an
+    annotation. ``name: `` on a line of its own counts as one; in a dict
+    display over several lines it is not."""
+    colon = head.rfind(":")
+    after = head[colon + 1:]
+    if "->" in after:
+        return True
+    if colon < 0 or "=" in after:
+        return False
+    before = head[:colon].rstrip()
+    start = len(before)
+    while start > 0 and (before[start - 1].isalnum() or before[start - 1] in "_."):
+        start -= 1
+    lead = before[:start].strip()
+    if start == len(before) or before[start:] in ("else", "try", "finally", "lambda", "except"):
+        return False
+    return not lead or (lead[-1] in "(,*" and "{" not in lead)
+
+
+def _source_uses_type_union(source: str) -> bool:
+    """Whether ``source`` evaluates ``A | None`` or another union of types.
+
+    An annotation counts only where something can evaluate it: the module
+    names a reader and does not keep the texts.
+    """
+    if "|" not in source:
+        return False
+    evaluated = reads_annotations(source) and "import annotations" not in source
+    for line in source.splitlines():
+        at = line.find("|")
+        while at >= 0:
+            if not evaluated and _in_annotation(line[:at]):
+                at = line.find("|", at + 1)
+                continue
+            before = line[:at].split()
+            after = line[at + 1:].split()
+            left = before[-1].split("(")[-1].split("[")[-1] if before else ""
+            right = after[0].split(")")[0].split(",")[0].split("]")[0].split(":")[0] if after else ""
+            if _names_type(left) or _names_type(right):
+                return True
+            at = line.find("|", at + 1)
     return False
 
 

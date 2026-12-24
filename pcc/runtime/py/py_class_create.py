@@ -1475,15 +1475,28 @@ def _class_slot_field(class_name, slot):
     return field
 
 
+def _derives_from_type(cls) -> int:
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(owner) == 0 and py_builtin_type_class_tag(owner) == PY_TYPE_CLASS:
+            return 1
+        index = index + 1
+    return 0
+
+
 def _refuse_slot(namespace, slot, bases, n_bases: int) -> int:
     """-1 with CPython's exception when a class with this ``namespace`` and
     ``bases`` cannot have the ``__slots__`` name ``slot``."""
     index: int = 0
     while index < n_bases:
         base = pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))
-        # The value of an int, bytes or tuple has no fixed size.
+        # An int, bytes or class object has no fixed size. A tuple has none
+        # either, but CPython 3.15 puts the slots of a subclass before it.
         if (py_class_number_base(base) == PY_TYPE_INT or py_class_is_bytes_subclass(base) != 0
-                or py_class_is_tuple_subclass(base) != 0):
+                or _derives_from_type(base) != 0):
             parts = stack_alloc(3 * C_POINTER_SIZE)
             store_ptr(parts, 0, cstr("arbitrary __slots__ not supported for subtype of '"))
             store_ptr(parts, C_POINTER_SIZE, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))

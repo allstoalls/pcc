@@ -17,6 +17,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 PROGRAM = r'''from dataclasses import dataclass
 
 
@@ -45,11 +47,25 @@ except TypeError as error:
 '''
 
 
-def test_generic_alias_program_matches_cpython(tmp_path):
+USER_CLASS_UNION = '''class First:
+    pass
+
+
+class Second:
+    pass
+
+
+print(First | None, None | First, First | Second, type(First | None))
+print(isinstance(First(), First | None), isinstance(3, First | Second), 1 | 2, {1} | {2})
+'''
+
+
+@pytest.mark.parametrize("program", (PROGRAM, USER_CLASS_UNION), ids=("aliases", "user_class_union"))
+def test_generic_alias_program_matches_cpython(tmp_path, program):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "generic_alias.py"
-    source.write_text(PROGRAM, encoding="utf-8")
+    source.write_text(program, encoding="utf-8")
     reference = subprocess.run([sys.executable, str(source)], capture_output=True,
                                text=True, timeout=60)
     assert reference.returncode == 0, reference.stderr
@@ -69,3 +85,15 @@ def test_builtin_generic_subscript_brings_in_the_types_module():
     assert "types" in _iter_source_import_specs("Path = tuple[int, ...]\n", top_level_only=True)
     assert "types" not in _iter_source_import_specs("value = items[0]\nx = mylist[1]\n",
                                                     top_level_only=True)
+
+
+@pytest.mark.parametrize("line, needed", [
+    ("x = First | None", True), ("print(int | Second)", True), ("def f(a: int | None): pass", False),
+    ("def f(a: int = 1, b: int | None = None): pass", False), ("def f(a) -> int | None: pass", False),
+    ("def f(a=int | None): pass", True), ("forms = {'a': int | None}", True), ("x: Alias = int | None", True),
+    ("flags = O_RDWR | O_CREAT", False), ("total = left | right", False),
+])
+def test_a_union_of_types_brings_in_the_types_module(line, needed):
+    from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
+
+    assert ("types" in _iter_source_import_specs(line + "\n", top_level_only=True)) is needed

@@ -1172,7 +1172,7 @@ def _populate_static_native_exports_8(out):
                     ),
                 ),
                 ("_List", ("elems", "line", "start_line", "col", "end_line", "end_col")),
-                ("_Module", ("body", "type_parameters")),
+                ("_Module", ("body", "type_parameters", "reads_annotations")),
                 ("_Name", ("ident", "line", "start_line", "col", "end_line", "end_col")),
                 ("_None", ("line", "start_line", "col", "end_line", "end_col")),
                 ("_Nonlocal", ("names", "line")),

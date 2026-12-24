@@ -95,3 +95,25 @@ under.c = 2
 print(Under.a is Named.a, under.__dict__, Named.a.__get__(under))
 Named.other = 9
 print(under.other, "a" in vars(Named))
+
+
+class Weak:
+    __slots__ = ("plain", "__weakref__", "__dict__")
+
+
+print([name for name in dir(Weak()) if name not in dir(object)])
+
+
+class Pair(tuple):
+    __slots__ = ("label",)
+
+
+pair = Pair((1, 2))
+pair.label = "p"
+print(pair, pair.label, Pair.label.__name__, hasattr(pair, "__dict__"))
+for base in (tuple, int, bytes, str, list, dict, type):
+    try:
+        type("Slotted", (base,), {"__slots__": ("x",)})
+        print(base.__name__, "ok")
+    except TypeError as error:
+        print(base.__name__, error)

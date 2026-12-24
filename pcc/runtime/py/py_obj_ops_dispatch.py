@@ -1838,6 +1838,8 @@ def py_obj_or(a, b):
         # types module answers NotImplemented for an operand it rejects.
         union = py_type_union_or(a, b)
         if ptr_is_null(union) != 0:
+            if (py_err_occurred() == 0 and _names_a_type(a) != 0 and _names_a_type(b) != 0):
+                py_raise_owned(py_exc_new(11, cstr("PCC-PY-TYPE-UNION-UNAVAILABLE: this program was compiled without the module that makes a union of types")))
             if py_err_occurred() != 0:
                 return null()
         elif ptr_eq(union, global_load_ptr("py_NotImplemented")) != 0:
@@ -1845,6 +1847,12 @@ def py_obj_or(a, b):
         else:
             return union
     return _py_obj_bitwise_dispatch(a, b, 1)
+
+
+def _names_a_type(value) -> int:
+    if ptr_eq(value, global_load_ptr("py_None")) != 0:
+        return 1
+    return 1 if _type_of(value) == PY_TYPE_CLASS else 0
 
 
 def _registered_type_ctor(union: int):

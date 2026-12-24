@@ -376,6 +376,7 @@ class Union:
         return issubclass(cls, self.__args__)
 
 
+Union.__module__ = "typing"
 UnionType = Union
 
 

@@ -137,7 +137,7 @@ def _slots_need_namespace(cd, value) -> bool:
             return True
     if names:
         for base in cd.bases:
-            if isinstance(base, Name) and base.ident in ("int", "bool", "bytes", "tuple"):
+            if isinstance(base, Name) and base.ident in ("int", "bool", "bytes", "type"):
                 return True
     return False
 
