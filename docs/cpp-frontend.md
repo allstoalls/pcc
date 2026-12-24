@@ -839,6 +839,12 @@ before the others ([over.match.list]). The array of such a list belongs to the
 enclosing block, or to the full-expression if its elements have destructors.
 Aggregates with a destructor, and list arguments that leave out the braces of a
 subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
+The conversions `T{}` and `T{x}` and the objects `T a{x};` and `T a = {x};`, also
+those with static storage and `static constexpr` members, take a pointer, an
+enumeration or an arithmetic type. An integer initializes an enumeration with a
+fixed underlying type directly, as in `std::byte{7}`, unless that narrows it
+([tests](../tests/cpp/test_cpp_scalar_list_initialization.py)). A `constexpr`
+local with an initializer in parentheses is diagnosed.
 
 Range-based `for` works for arrays, lists and classes with `begin` and `end`
 as members or as associated functions (`range_loops.py`). `auto` declares block

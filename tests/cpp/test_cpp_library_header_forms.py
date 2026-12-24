@@ -139,7 +139,7 @@ INVALID = (
 )
 GAPS = (
     ('int f(){constexpr int a[2]={1,2};return a[0];}', 'cpp.unsupported.constexpr-objects'),
-    ('int f(){constexpr int a{1};return a;}', 'cpp.unsupported.constexpr-objects'),
+    ('int f(){constexpr int a(1);return a;}', 'cpp.unsupported.constexpr-objects'),
     ('struct T{int a;T():a(3){}};int f(){static T t;return t.a;}', 'cpp.unsupported.static-initialization-analysis'),
     ('int g;int f(){static int&r=g;return r;}', 'cpp.unsupported.references'),
 )

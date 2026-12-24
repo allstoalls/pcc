@@ -67,15 +67,20 @@ def parenthesized_ahead(parser):
 
 
 def static_initializer(parser, dtype, coord):
-    """`= expression` or `(expression)` of an object with static storage duration ([basic.start.static]).
+    """The initializer ahead of a scalar with static storage duration ([basic.start.static]).
 
+    It is `= expression`, `(expression)`, `{expression}` or `= {expression}`.
     Returns the projected constant initializer and, for arithmetic and enum
     types, its proof. Raises NotStatic for any other value.
     """
     equals = parser._accept("=")
     if parser._peek().value == "{":
-        raise CppDiagnostic("cpp.unsupported.namespace-object-initialization",
-                            "namespace list initialization is not implemented", parser._peek().coord)
+        if member_pointer_type(dtype):
+            raise CppDiagnostic("cpp.unsupported.namespace-object-initialization",
+                                "list initialization of a member pointer with static storage is not implemented",
+                                parser._peek().coord)
+        from pcc.frontends.cpp.braced_lists import scalar_element
+        return static_value(parser, scalar_element(parser, dtype, copied=equals is not None), dtype, coord)
     direct = None if equals is not None else parser._expect("(")
     from pcc.frontends.cpp.function_pointers import select
     expression = select(parser, parser._expression(), dtype, coord)
