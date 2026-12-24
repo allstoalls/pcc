@@ -5602,6 +5602,32 @@ def _str_member_special(operation: int, text, args):
     return py_obj_format_for(text, spec, _member_arg(args, 0))
 
 
+@c_abi_export("py_str_member_takes_receiver")
+def py_str_member_takes_receiver(operation: int) -> int:
+    """1 when str member ``operation`` can be called with the str alone."""
+    if operation >= _STR_MEMBER_UPPER and operation <= _STR_MEMBER_RSPLIT:
+        return 1
+    return 1 if operation >= _STR_MEMBER_SPLITLINES and operation <= _STR_MEMBER_ISTITLE else 0
+
+
+@c_abi_export("py_str_member_receiver_call")
+def py_str_member_receiver_call(operation: int, text, receiver):
+    """py_str_member_call with the default of every other formal, NEW."""
+    if operation == _STR_MEMBER_STRIP:
+        return _str_strip_with_receiver(text, receiver)
+    if operation == _STR_MEMBER_LSTRIP:
+        return py_str_lstrip(text)
+    if operation == _STR_MEMBER_RSTRIP:
+        return py_str_rstrip(text)
+    if operation == _STR_MEMBER_SPLIT:
+        return py_str_split_maxsplit(text, null(), -1)
+    if operation == _STR_MEMBER_RSPLIT:
+        return py_str_rsplit_maxsplit(text, null(), -1)
+    if operation == _STR_MEMBER_SPLITLINES:
+        return py_str_splitlines_keepends(text, 0)
+    return py_str_member_call(operation, text, null())
+
+
 @c_abi_export("py_str_member_call")
 def py_str_member_call(operation: int, text, args):
     """Str member ``operation`` on exact str ``text`` with its bound ``args``, NEW."""
