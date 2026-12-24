@@ -4,9 +4,9 @@ These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl` and `select`. `hashlib` itself is pcc's,
-because CPython's writes functions with `exec`. A program that
-only uses a single-byte codec holds its table (`_codec_tables`,
+`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl`, `_scproxy` and `select`.
+`hashlib` itself is pcc's, because CPython's writes functions with `exec`. A
+program that only uses a single-byte codec holds its table (`_codec_tables`,
 `_codec_fallback`); the codec's `encodings.<name>` module is for a program
 that imports it.
 
@@ -48,6 +48,7 @@ that imports it.
 | `Lib/filecmp.py` | 10652 | `f895d4defb64409dd31f860e8af58f3d2877bfc17aed4f93217d1417c791c28a` |
 | `Lib/fileinput.py` | 15717 | `c28f39e002286c3e822e7a0767d2db0a04613d5ec4f65599bccf29654a4dff3b` |
 | `Lib/fnmatch.py` | 6791 | `ce582bc266922e4c682e2a85d72095124430a6bf58716c6f2537103480eae742` |
+| `Lib/ftplib.py` | 35212 | `388711ae0a23c45714a95774de7f20586d48991a9fee0978e2e94043454db8d1` |
 | `Lib/getopt.py` | 8091 | `f42eecb0e854a89b0c08d4c8c10930b49fbde0baea2bfcce9b23e797b7d10a38` |
 | `Lib/getpass.py` | 16196 | `552d0cc52dd52855df4248af36e3744123cca3a0f25991856d25024a7fce6ee7` |
 | `Lib/gettext.py` | 21784 | `5883d7898b8b0600bdc817ac054b54612e19659485f6cb3ddfc42a912ad45ffd` |
@@ -56,6 +57,7 @@ that imports it.
 | `Lib/gzip.py` | 27745 | `6a9f2ca536b1db70a773427952aee435a35fe8a8f4703facabe256918750e1c8` |
 | `Lib/heapq.py` | 23398 | `70210fab9de1fef44b4ec7fe5ece39ec0d0d243edd80ea973f2c56515633a050` |
 | `Lib/hmac.py` | 10399 | `534223e79f40ea3907652809850c7f8a4254d2e9816a10ff623a5abe75b0f397` |
+| `Lib/imaplib.py` | 73171 | `18b47ca17656420e36eeaddcfb172751a6b88478d5761a7b4d733c590a274de9` |
 | `Lib/io.py` | 4736 | `1b75584d4efcc612dc0db2ae98619408276585a106f0544879edb5e25b55430a` |
 | `Lib/keyword.py` | 1085 | `c19283cfc26952b350c9dfb75c51bd7d2670c08587dd19b8c63f71179e836ea2` |
 | `Lib/locale.py` | 87460 | `95fcbdfe551ee96930369721788a07b3f707e8bf381a69345dd3c31fb925475e` |
@@ -69,6 +71,7 @@ that imports it.
 | `Lib/optparse.py` | 60217 | `632248c623b68e40332762c27712154ec25cd34d3965a53e2d2f3286e89a10b3` |
 | `Lib/pickletools.py` | 95082 | `6f8b8bdd681d07e3d27add2d92e13d5b49492232d4c110fe8d64265226480d94` |
 | `Lib/platform.py` | 46704 | `6eea3ae748e936f61d298469b77086c07c0387117809f4864dfd48002648463c` |
+| `Lib/poplib.py` | 14727 | `a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f` |
 | `Lib/pprint.py` | 35949 | `fa053614940cf0021d688cf30bef1cdf6bd571887340931cea98b0ab3824f0fa` |
 | `Lib/pstats.py` | 31997 | `c241927ca87fccdbae862e84fc1d34d46855952b096267829c7278687c77cf63` |
 | `Lib/pty.py` | 5212 | `655814df6302412a3991305d05a301e0a2514d1363b7465a30898513a53bddfc` |
@@ -82,6 +85,7 @@ that imports it.
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
 | `Lib/signal.py` | 2495 | `0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a` |
+| `Lib/smtplib.py` | 43893 | `fc846e9b3154d39593a25de7c5815de50c7ab22f5dd04a8ad65d5da99a7f25ef` |
 | `Lib/socket.py` | 37843 | `5505ab72fad4d3f96becab4510cf3c6c9df902078a0b3d170f53cf0bfe641d28` |
 | `Lib/socketserver.py` | 28334 | `e13cc60543946045479cbd093005fd31bea2deee8bce300ddd5ad7c54f4f76d6` |
 | `Lib/ssl.py` | 55465 | `52c1bcf21c99e466b18452551bfc0c2d8bc592dbe3559dfec5041d147d228e95` |
@@ -327,6 +331,20 @@ that imports it.
 | `Lib/curses/has_key.py` | 5644 | `008211a5f708abb0d48311bc17942cba51b9655a94495ba99962f82d5c116eb6` |
 | `Lib/curses/panel.py` | 87 | `13ef404a30da1825a612ca3e453db88c305d45deef4441c4c9e2ef7ee0ef50c7` |
 | `Lib/curses/textpad.py` | 9337 | `a62185f0041a70132426f7d1a2660c1d1b76da2f314d644b310697182d06d343` |
+| `Lib/http/__init__.py` | 9259 | `ff5f3d443b9174909975e1c9c67573cf2ffd5fbff9fc2e28529c0601cd17ed9b` |
+| `Lib/http/client.py` | 61275 | `a7cbea0d057eb87747c590e88cbf8a24e2e35ca3bc26b99b69f21c91a0f1c857` |
+| `Lib/http/cookiejar.py` | 78503 | `5ae7275b6e59082e6284e298e96ace5344f17d808d43ea72fa270ac22a35b27a` |
+| `Lib/http/cookies.py` | 22590 | `bcb82cbcf4002a53d00796de80ff4deadf323990e386e57b8f789db886b05588` |
+| `Lib/http/server.py` | 44124 | `5b9c88fe8af9ef7655d9c9a2a41832e4b09107e8f0f05ea7359b7d0f8d39fb31` |
+| `Lib/urllib/request.py` | 80700 | `f22a2c1373ed9232e2feab802acbe48fb6beddd18aa64c708a6e36cadd3a2050` |
+| `Lib/urllib/robotparser.py` | 13809 | `22ddfc0480846a06901031a00d5f6bb3ab59c6637cc649c505066559ac6403d2` |
+| `Lib/wsgiref/__init__.py` | 657 | `c30e144025a63d267778d92f2f066fa592b476e789d888f79b96c059bf0bef60` |
+| `Lib/wsgiref/handlers.py` | 21902 | `23c282e39c41231f90ef122558f8454652e5459ba61c6edb5032a22e87d9f69b` |
+| `Lib/wsgiref/headers.py` | 7365 | `19f9b42a406f007e977a3c20aaf4da8efbc9f6693435ffad12c64492dfcb85af` |
+| `Lib/wsgiref/simple_server.py` | 5263 | `d616eb722edb426d0412f08c3e90b36b419473bdd436f2b3c7d03097d4d3ed67` |
+| `Lib/wsgiref/types.py` | 1717 | `ba66d30ce511a88eba9b809616c51e12bf89c67972102e7d976b18557f7a6387` |
+| `Lib/wsgiref/util.py` | 5489 | `c38778f289f859523d703f8fcf9dd56647448c235dda439c17b32c33b0222f28` |
+| `Lib/wsgiref/validate.py` | 15036 | `4132f87dcf11a332f6ec5b051e68e59ff493dd6fdcc4f716ea72373734977a0a` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).

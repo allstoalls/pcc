@@ -2675,6 +2675,9 @@ _UNLINKED_PROVIDER_EDGES = {
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name
+    # HTTPHandler, SMTPHandler
+    "logging.handlers": (
+        "email", "email.message", "email.utils", "http", "http.client", "smtplib", "ssl"),
     "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
@@ -2745,6 +2748,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("inspect", "getblock", "tokenize"),
     ("inspect", "getsource", "tokenize"),
     ("inspect", "getsourcelines", "tokenize"),
+    ("logging", "HTTPHandler", "http.client"),
+    ("logging", "SMTPHandler", "email.message"),
+    ("logging", "SMTPHandler", "email.utils"),
+    ("logging", "SMTPHandler", "smtplib"),
     ("operator", "methodcaller", "functools"),
     ("pathlib", "as_uri", "urllib.parse"),
     ("pathlib", "as_uri", "urllib.request"),

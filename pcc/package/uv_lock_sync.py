@@ -16,7 +16,6 @@ import sys
 import tempfile
 import tomllib
 import urllib.parse
-import urllib.request
 
 from pcc.package.acquire import requires_python_allows
 from pcc.package.environment import full_target_version
@@ -26,6 +25,7 @@ from pcc.package.runtime_profile import (
     read_capability_artifacts,
 )
 from pcc.package.environment import resolve_package_environment
+from pcc.stdlib import _pcc_url
 
 UV_LOCK_ADAPTER_SCHEMA = "pcc.uv-lock-adapter.v1"
 UV_LOCK_SUPPORTED_VERSION = 1
@@ -641,7 +641,7 @@ def _materialize_remote_artifact(
     os.close(fd)
     temp_path = Path(temp_name)
     try:
-        with urllib.request.urlopen(url, timeout=120) as response:
+        with _pcc_url.urlopen(url, timeout=120) as response:
             with temp_path.open("wb") as output:
                 shutil.copyfileobj(response, output)
         actual = _sha256_file(temp_path)

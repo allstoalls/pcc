@@ -28,6 +28,7 @@ _PROVIDER_PLATFORMS = {
     "_posix_system_darwin": ("darwin",),
     "_posix_system_linux": ("linux",),
     "_posixsubprocess": _POSIX,
+    "_scproxy": ("darwin",),
     "_select_darwin": ("darwin",),
     "_select_linux": ("linux",),
     "_select_posix": _POSIX,
@@ -121,13 +122,17 @@ def provider_file_name(module_name: str) -> str:
 def _platform_guard(code: str, imported: bool) -> Optional[bool]:
     """Whether the suite of ``if <code>:`` runs on the selected platform, in
     an ``imported`` module; None when the condition does not only compare
-    ``sys.platform`` or tell whether the module is the main program."""
+    ``sys.platform`` or ``sys.implementation.name`` or tell whether the module
+    is the main program."""
     if imported and code.replace("'", '"') == '__name__ == "__main__"':
         return False
-    for alias in ("_sys.platform", "sys.platform"):
-        if code.startswith(alias):
-            rest = code[len(alias):].strip()
-            break
+    code = code.removeprefix("_")
+    if code.startswith("sys.platform"):
+        rest = code[len("sys.platform"):].strip()
+        running = provider_platform()
+    elif code.startswith("sys.implementation.name"):
+        rest = code[len("sys.implementation.name"):].strip()
+        running = "pcc"
     else:
         return None
     if rest.startswith("=="):
@@ -142,7 +147,7 @@ def _platform_guard(code: str, imported: bool) -> Optional[bool]:
     name = literal[1:-1]
     if not name.isalnum():
         return None
-    return (provider_platform() == name) == same
+    return (running == name) == same
 
 
 def without_other_platforms_imports(source: str, imported: bool = True) -> str:
@@ -150,10 +155,10 @@ def without_other_platforms_imports(source: str, imported: bool = True) -> str:
     an ``imported`` module does only as the main program.
 
     Only for finding its imports, and only at module level: ``if sys.platform
-    == "win32":`` with its ``elif`` and ``else:``. The compiled module keeps
-    them all.
+    == "win32":`` or ``if sys.implementation.name == "pcc":`` with its
+    ``elif`` and ``else:``. The compiled module keeps them all.
     """
-    if "sys.platform" not in source and "__main__" not in source:
+    if "sys.platform" not in source and "sys.implementation" not in source and "__main__" not in source:
         return source
     out: list[str] = []
     active: Optional[bool] = None
