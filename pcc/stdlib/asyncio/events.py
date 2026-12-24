@@ -20,6 +20,8 @@ __all__ = (
 )
 
 import contextvars
+import os
+import signal
 import socket
 import subprocess
 import sys
@@ -839,3 +841,14 @@ def set_event_loop(loop):
 def new_event_loop():
     """Equivalent to calling get_event_loop_policy().new_event_loop()."""
     return _get_event_loop_policy().new_event_loop()
+
+
+if hasattr(os, 'fork'):
+    def on_fork():
+        # Reset the loop and wakeupfd in the forked child process.
+        if _event_loop_policy is not None:
+            _event_loop_policy._local = _BaseDefaultEventLoopPolicy._Local()
+        _running_loops.clear()
+        signal.set_wakeup_fd(-1)
+
+    os.register_at_fork(after_in_child=on_fork)
