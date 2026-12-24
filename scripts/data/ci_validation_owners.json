@@ -1776,6 +1776,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_enumeration_operators.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operators]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_exceptions.py::test_exceptions_that_cannot_be_handled_terminate[copy-into-the-handler]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5318,6 +5325,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_namespace_references.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_nested_casts_and_array_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[casts-bounds-guards-and-classification]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5438,6 +5452,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_ostream.py::test_native_output[shifts]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_overload_sets.py::test_programs_run_natively_with_owned_compile_assemble_and_link[overload-sets]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

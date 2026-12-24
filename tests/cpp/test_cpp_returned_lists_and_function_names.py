@@ -157,7 +157,7 @@ INVALID = (
     ('bool f(int*p){return {p};}', 'cpp.narrowing-conversion'),
     ('void f(){return {};}', 'cpp.return-value-in-void'),
     ('struct A{int a;};struct B{operator A();};A f(B b){return {b};}', 'cpp.unsupported.class-initialization'),
-    ('auto f(){return {1};}', 'cpp.unsupported.syntax'),
+    ('auto f(){return {1};}', 'cpp.invalid-placeholder'),
     ('struct V{V(int){return {};}};', 'cpp.return-value-in-void'),
     ('int f(){return {,};}', 'cpp.unsupported.syntax'),
     ('struct C{int a;};int f(C a[0]);', 'cpp.invalid-array-bound'),

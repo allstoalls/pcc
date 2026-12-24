@@ -65,8 +65,6 @@ INVALID = (
     'template<class R, class A> int g(R (&)(A)); int n; int x = g(n);',
 )
 GAPS = (
-    ('int f(int); int f(long); int (&r)(int) = f;', 'cpp.unsupported.references'),
-    ('int f(int); int f(long); int g(int (*)(int)); int x = g(f);', 'cpp.unsupported.syntax'),
     ('struct S { int (&f)(int); };', 'cpp.unsupported.function-pointers'),
 )
 

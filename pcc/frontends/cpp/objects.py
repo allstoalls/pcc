@@ -42,7 +42,7 @@ def parenthesized_ahead(parser):
     """
     from pcc.frontends.cpp.constructors import _function_declaration_ahead
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    while tokens[index].value in ("*", "const"):
+    while tokens[index].value in ("*", "&", "&&", "const"):
         index += 1
     if tokens[index].kind != "ID" or tokens[index + 1].value != "(":
         return False

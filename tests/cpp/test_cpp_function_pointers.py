@@ -215,8 +215,6 @@ INVALID = (
 GAPS = (
     ('int f(int (*p)(int,...));', 'cpp.unsupported.variadic-functions'),
     ('int (*f(int))(int);', 'cpp.unsupported.function-pointers'),
-    ('int g(int);int (&f)(int)=g;', 'cpp.unsupported.references'),
-    ('template<class T>T id(T x){return x;}int (*p)(int)=id;', 'cpp.unsupported.function-pointers'),
 )
 
 

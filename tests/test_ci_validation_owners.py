@@ -32,7 +32,7 @@ CPP_DARWIN_FEATURES = {
     "constructor_templates": 8, "conversion_functions": 13, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deduced_results": 3, "default_member_initializer_classes": 1, "deleted_functions": 1, "deleting_destructors": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
     "dependent_template_bases": 2, "dollar_identifiers": 1, "dynamic_initialization": 1,
-    "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "exceptions": 36,
+    "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
     "external_variable_templates": 3, "friend_functions": 2, "function_parameter_packs": 4,
     "function_pointers": 8, "function_references": 1, "function_template_arguments": 3, "function_template_definitions": 22,
     "function_template_ordering": 1, "function_template_specializations": 1, "functional_header": 1, "gnu_attributes": 6, "goto": 1, "half_storage": 6, "hint_attributes": 1,
@@ -41,8 +41,8 @@ CPP_DARWIN_FEATURES = {
     "library_header_forms": 5, "library_values": 6, "limits_headers": 2, "local_static_objects": 3, "max_alignment": 2,
     "mem_initializers": 1, "member_and_explicit_templates": 4, "member_function_template_instances": 19, "member_pointers": 1,
     "memory_builtins": 1, "minmax": 6, "mutex_and_vector_headers": 3, "named_class_specializations": 6, "namespace_class_objects": 7,
-    "nested_casts_and_array_parameters": 1, "new_initializers": 1, "noexcept_operator": 3,
-    "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "parameter_member_types": 3,
+    "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 1, "noexcept_operator": 3,
+    "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "overload_sets": 1, "parameter_member_types": 3,
     "partial_template_ids": 4, "pointer_templates": 1, "qualified_template_types": 3, "range_loops": 12,
     "ranges_header": 3, "ratio_header": 1, "record_alignment": 1, "ref_qualifiers": 2, "reference_members": 17, "restricted_pointers": 1,
     "retained_class_templates": 10, "returned_lists_and_function_names": 2, "rvalue_references": 34,
@@ -396,9 +396,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 759 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 812 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 303
+    assert len(grouped_native) == 762 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 815 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 309
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

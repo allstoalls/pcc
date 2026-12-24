@@ -1908,9 +1908,7 @@ class CppParser:
         if any(default_arguments) and (not is_function or template_parameters and not retained or variadic):
             raise CppDiagnostic("cpp.unsupported.default-argument-context",
                                 "defaults require an ordinary non-variadic function", name.coord)
-        if isinstance(result_type, ReferenceType):
-            if not is_function:
-                raise CppDiagnostic("cpp.unsupported.references", "namespace reference objects require lifetime semantics", name.coord)
+        if isinstance(result_type, ReferenceType) and is_function:
             from pcc.frontends.cpp.references import check_result, ordinary_class_result_context
             check_result(result_type, name.coord,
                          allow_class=retained or not template_parameters and ordinary_class_result_context(self))
@@ -1951,11 +1949,23 @@ class CppParser:
             while True:
                 from pcc.frontends.cpp.inline_variables import define_variable, owns
                 inline, constant = bool(inline_specifiers), member_constexpr is not None
-                kept = owns(self, result_type, storage, inline, constant)
+                reference = isinstance(result_type, ReferenceType)
+                kept = not reference and owns(self, result_type, storage, inline, constant)
                 if kept:
                     define_variable(self, name, result_type, storage, inline=inline, constexpr=constant)
                     if self._peek().value != ",":
                         self._expect(";")
+                elif reference:
+                    from pcc.frontends.cpp.static_references import parse as parse_reference
+                    if constant:
+                        raise CppDiagnostic("cpp.unsupported.references",
+                                            "a constexpr reference is not implemented", name.coord)
+                    objects.extend(parse_reference(self, name, result_type, storage, implicit_extern, inline=inline))
+                    if not self._accept(","):
+                        self._expect(";")
+                        break
+                    name, result_type = self._declarator(base_type, allow_class_element=True)
+                    continue
                 elif constant:
                     # [dcl.constexpr]/1,9: implicitly const, with a constant value.
                     if self._peek().value not in ("=", "{"):
@@ -1974,10 +1984,8 @@ class CppParser:
                 if not self._accept(","):
                     break
                 name, result_type = self._declarator(base_type, allow_class_element=True)
-                if isinstance(result_type, ReferenceType):
-                    raise CppDiagnostic("cpp.unsupported.references",
-                                        "namespace reference objects require lifetime semantics", name.coord)
-                self._check_value_type(result_type, name)
+                if not isinstance(result_type, ReferenceType):
+                    self._check_value_type(result_type, name)
             return objects
         if array_type(result_type) or function_type(result_type):
             raise CppDiagnostic("cpp.invalid-function-return", "a function cannot return an array or function", name.coord)
@@ -2649,7 +2657,7 @@ class CppParser:
             return self.lifetimes.jump(token.value, jump, token.coord)
         if self._accept("return"):
             if self._peek().value == "{":
-                if self.current_function.deduced_result is not None:
+                if self.current_function is not None and self.current_function.deduced_result is not None:
                     raise CppDiagnostic("cpp.invalid-placeholder", "a braced list has no type to deduce as a result",
                                         token.coord)
                 from pcc.frontends.cpp.returned_lists import parse as parse_returned_list
@@ -3289,6 +3297,11 @@ class CppParser:
                 rhs = operand(self, rhs, coord)
             if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
                 raise CppDiagnostic("cpp.unsupported.class-assignment", "class compound assignment requires operator lookup", coord)
+        elif is_enum_type(lhs.dtype) or is_enum_type(rhs.dtype):
+            from pcc.frontends.cpp.operators import enumeration_call
+            called = enumeration_call(self, operator + "=", (lhs, rhs), coord)
+            if called is not None:
+                return called
         from pcc.frontends.cpp.assignment_results import lvalue
         lhs = lvalue(self, lhs, coord)
         if not lhs.lvalue:
@@ -3511,6 +3524,11 @@ class CppParser:
                 # A skipped right operand must not execute its conversion.
                 lhs = converted(self, lhs, "bool", coord, direct=True)
                 rhs = converted(self, rhs, "bool", coord, direct=True)
+        elif is_enum_type(lhs.dtype) or is_enum_type(rhs.dtype):
+            from pcc.frontends.cpp.operators import enumeration_call
+            called = enumeration_call(self, operator, (lhs, rhs), coord)
+            if called is not None:
+                return called
         reject_pending('binary operator', coord, lhs, rhs)
         if operator == "<=>":
             from pcc.frontends.cpp.three_way_comparisons import compare
@@ -3991,6 +4009,12 @@ class CppParser:
             if called is None:
                 raise CppDiagnostic("cpp.unsupported.class-operators", "class increment/decrement requires overload lookup", coord)
             return called
+        if is_enum_type(dtype):
+            from pcc.frontends.cpp.operators import enumeration_call
+            zero = (self._literal("int", "0", "int", coord, 0),) if postfix else ()
+            called = enumeration_call(self, operator, (expression, *zero), coord)
+            if called is not None:
+                return called
         from pcc.frontends.cpp.assignment_results import lvalue
         expression = lvalue(self, expression, coord)
         if not expression.lvalue:
@@ -4067,6 +4091,11 @@ class CppParser:
                     from pcc.frontends.cpp.operators import reject_without_candidate
                     reject_without_candidate(self, operator, (expression,), coord)
                 reject_pending('unary operator', coord, expression)
+            elif is_enum_type(expression.dtype):
+                from pcc.frontends.cpp.operators import enumeration_call
+                called = enumeration_call(self, operator, (expression,), coord)
+                if called is not None:
+                    return called
         self._require_value(expression, allow_class=operator == "&", object_address=operator == "&")
         if operator in ("&", "*"):
             if (self.parsing_template and getattr(self, 'class_template_method', None) is None
@@ -4491,9 +4520,11 @@ class CppParser:
         from pcc.frontends.cpp.braced_lists import parse_argument
         expression = parse_argument(self)
         if expression is None:
+            from pcc.frontends.cpp.function_pointers import overloaded
             expression = self._expression()
-            self._require_value(expression, allow_class=allow_class,
-                                object_address=allow_class and is_class_type(expression.dtype))
+            if self.template_function is not None or not overloaded(expression):
+                self._require_value(expression, allow_class=allow_class,
+                                    object_address=allow_class and is_class_type(expression.dtype))
         return expression
 
     def _call_arguments(self):
@@ -4866,7 +4897,8 @@ class CppParser:
             # Keeping its address evaluation also avoids inventing an ICE proof.
             result = Expression(c_ast.UnaryOp('*', address, token.coord),
                                 symbol.dtype.referent, True, symbol, discarded_known=no_fetch,
-                                discarded_node=address if no_fetch else None)
+                                discarded_node=address if no_fetch else None,
+                                constant_fact=glvalue_fact(symbol.dtype.referent, self.types, token.coord))
             result.decltype_entity = symbol.dtype
             return result
         fact = self._symbol_constant_fact(symbol, token.coord)

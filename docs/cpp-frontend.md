@@ -445,7 +445,10 @@ call by name, such as `operator++()` in a member function, works too, also with
 the class as in `Base::operator=(other)`, which assigns the base subobject even
 when the assignment is implicit. `x = {...}` calls the `operator=` that takes
 the list, or assigns a new value of a scalar or aggregate type
-([tests](../tests/cpp/test_cpp_assignment_operands.py)).
+([tests](../tests/cpp/test_cpp_assignment_operands.py)). Members and other
+functions compete in one overload resolution. Operands without a class consider
+the functions with a parameter of their enumeration type
+([tests](../tests/cpp/test_cpp_enumeration_operators.py)).
 
 Member functions, operators and member templates can end in `&` or `&&`. The
 value category of the object then takes part in overload resolution, and the
@@ -606,11 +609,13 @@ status is 42. This probe covers only the state and guards.
 
 Pointers to functions are objects, members, array elements, parameters and
 results, also in tables at namespace scope (`function_pointers.py`). The target
-type selects one function of an overload set. No analysis assumes that a call
+type selects one function of an overload set or one specialization of a function
+template, also as an argument of an overloaded function (`overload_sets.py`,
+[tests](../tests/cpp/test_cpp_overload_sets.py)). No analysis assumes that a call
 through a pointer cannot throw. Functions with an ellipsis are diagnosed. In the templates that
 are bound per specialization the type can be dependent, as in `R (*)(A...)`, and a call deduces it.
 A reference can refer to a function ([tests](../tests/cpp/test_cpp_function_references.py)), but it
-cannot select one of an overload set and cannot be a member.
+cannot be a member.
 
 Classes by value work in calls through pointers and through virtual functions. The caller then
 follows the convention that the types give: the address of the result object, and the address of an
@@ -1078,6 +1083,10 @@ and serve as `constexpr` members and static initializers. An initializer that is
 proven not to be constant, such as a call, runs before `main`, in the order of
 the definitions; one that pcc only fails to fold stays diagnosed. Dynamically
 initialized members of class templates are diagnosed.
+
+A reference at namespace scope binds to a constant address or runs its initializer before `main`
+(`static_references.py`, [tests](../tests/cpp/test_cpp_namespace_references.py)). One that would
+extend a temporary object, and `inline` and `constexpr` references, are diagnosed.
 
 The list of an aggregate whose members have constructors constructs them in place, in
 order (`aggregate_construction.py`, [tests](../tests/cpp/test_cpp_aggregate_construction.py)).

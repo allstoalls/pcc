@@ -332,7 +332,6 @@ INVALID = (
 GAPS = (
     ('struct S{int x;};bool operator&&(S a,S b){return a.x;}int f(S s){return s&&s;}', 'cpp.unsupported.references'),
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
-    ('struct S{int x;};template<class T>T operator+(T a,int b){a.x+=b;return a;}int f(S s){return (s+3).x;}', 'cpp.unsupported.class-operators'),
     ('template<class T>struct B{int f();explicit B(T){}};template<class T>int B<T>::f(){return 3;}int g(){B<int> b(1);return b.f();}', 'cpp.unsupported.template-id-declarators'),
     ('template<class T>struct B{static int n;explicit B(T){}};template<class T>int B<T>::n=3;int f(){return B<int>::n;}', 'cpp.unsupported.template-id-declarators'),
     ('struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.class-value-abi'),

@@ -114,7 +114,9 @@ def designator(parser, group, coord):
                 from pcc.frontends.cpp.class_template_members import request_body
                 request_body(parser, selected, coord)
             return _designated(parser, selected, coord)
-    return Expression(c_ast.ID(group.c_name, coord), group.dtype, symbol=group)
+    from pcc.frontends.cpp.overload_sets import OverloadSet
+    dtype = group.dtype if _in_pattern(parser) else OverloadSet(group)
+    return Expression(c_ast.ID(group.c_name, coord), dtype, symbol=group)
 
 
 def _mentions(key, index):
@@ -155,7 +157,6 @@ def template_id_designator(parser, group, explicit, coord):
     if _in_pattern(parser) or members and not all([candidate.method_static for candidate in group.overloads]):
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "a function template-id is implemented only as a direct call here", coord)
-    from pcc.frontends.cpp.deleted_functions import require_usable
     from pcc.frontends.cpp.member_template_instances import make_candidate, request_selected
     from pcc.frontends.cpp.parameter_packs import expanded
     from pcc.frontends.cpp.sema import function_specialization
@@ -191,6 +192,11 @@ def template_id_designator(parser, group, explicit, coord):
         selected = request_selected(parser, selected, coord)
         parser._check_call_value_abi(selected, coord)
         return _designated(parser, selected, coord)
+    return _designated_specialization(parser, selected, coord)
+
+
+def _designated_specialization(parser, selected, coord):
+    from pcc.frontends.cpp.deleted_functions import require_usable
     require_usable(selected, coord)
     parser._check_call_value_abi(selected, coord)
     origin = selected.template_origin
@@ -210,22 +216,17 @@ def same_function(first, second):
 
 def select(parser, expression, dtype, coord):
     """[over.over]: the overload whose type is the target's function type."""
-    if not overloaded(expression) or not pointer_to_function(dtype) or _in_pattern(parser):
+    if not overloaded(expression) or _in_pattern(parser):
         return expression
-    target = unqualified(dtype).pointee
-    candidates = [candidate for candidate in expression.symbol.overloads
-                  if not candidate.variadic and candidate.parameters == target.parameters
-                  and candidate.dtype == target.result]
-    if any(candidate.template_parameters for candidate in expression.symbol.overloads) and not any(
-            not candidate.template_parameters for candidate in candidates):
-        unsupported(coord, "the address of a function template specialization is not implemented")
-    candidates = [candidate for candidate in candidates if not candidate.template_parameters]
-    if any(getattr(candidate, "class_owner", None) is not None for candidate in expression.symbol.overloads):
+    from pcc.frontends.cpp.overload_sets import select as select_overload
+    selected = select_overload(expression, dtype, coord)
+    if selected is None:
+        return expression
+    if getattr(selected, "class_owner", None) is not None:
         unsupported(coord, "the address of a member function is not implemented")
-    if not candidates:
-        raise CppDiagnostic("cpp.no-matching-function",
-                            "no overload of '" + expression.symbol.name + "' has the target function type", coord)
-    return _designated(parser, candidates[0], coord)
+    if selected.template_origin is not None:
+        return _designated_specialization(parser, selected, coord)
+    return _designated(parser, selected, coord)
 
 
 def decay(parser, expression):

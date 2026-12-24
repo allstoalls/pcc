@@ -1034,7 +1034,7 @@ def best_viable(name, found, types, coord):
                     if order is not None:
                         comparisons.append(order)
                     elif (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
-                            or getattr(source, "cpp_braced_list", False)
+                            or getattr(source, "cpp_braced_list", False) or getattr(source, "cpp_overload_set", False)
                             or any(getattr(dtype, "cpp_class_type", False)
                                    for dtype in (source, unqualified(first), unqualified(second)))):
                         from pcc.frontends.cpp.references import compare

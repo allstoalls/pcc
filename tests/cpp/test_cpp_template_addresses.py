@@ -235,7 +235,6 @@ UNDEFINED = (
     'template<class T> inline int f(T *p); int run(){int (*g)(int*)=f<int>;return g!=nullptr;}',
 )
 GAPS = (
-    ('template<class T> int f(T p){return p+1;} int run(){int (*g)(int)=f;return g(4);}', 'cpp.unsupported.function-pointers'),
     ('template<class T,class U> int f(T *p,U u){return *p+int(u);} int run(){int (*g)(int*,long)=f<int>;int x=4;return g(&x,3);}', 'cpp.unsupported.template-id-values'),
     ('template<class T> int f(T *p){return *p+1;} template<class T> int f(T *p,int n){return *p+n;} int run(){int (*g)(int*,int)=f<int>;int x=4;return g(&x,7);}', 'cpp.unsupported.template-id-values'),
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),

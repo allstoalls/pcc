@@ -184,6 +184,9 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, u
         from pcc.frontends.cpp.braced_lists import rank as list_rank
         return list_rank(source.initializer, destination, types, user_conversions=user_conversions,
                          excluded=source.excluded)
+    if getattr(source, "cpp_overload_set", False):
+        from pcc.frontends.cpp.overload_sets import rank as overload_rank
+        return overload_rank(source, destination)
     if destination.rvalue and not function_type(destination.referent):  # [dcl.init.ref]/5.2.1: a function is an lvalue.
         # [over.ics.ref]/3, [dcl.init.ref]/5.4: an rvalue reference does not
         # bind to an lvalue of its type or remove a const. It binds to the
@@ -218,7 +221,7 @@ USER_CONVERSION = 4
 
 def value_conversion_rank(source, destination, types, null_pointer=False, *, lvalue=False, user_conversions=True):
     """[over.best.ics]/6: the rank of initializing a parameter or a temporary."""
-    if getattr(source, "cpp_braced_list", False):
+    if getattr(source, "cpp_braced_list", False) or getattr(source, "cpp_overload_set", False):
         return conversion_rank(source, destination, lvalue, types, null_pointer, user_conversions=user_conversions)
     from pcc.frontends.cpp.inheritance import derived_to_base
     if derived_to_base(source, destination):
@@ -236,6 +239,8 @@ def compare(source, first, second, types, null_pointer=False):
     if getattr(source, "cpp_braced_list", False):
         from pcc.frontends.cpp.braced_lists import compare as compare_lists
         return compare_lists(source, first, second, types)
+    if getattr(source, "cpp_overload_set", False):
+        return 0
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
     a = first.referent if first_ref else first
     b = second.referent if second_ref else second
@@ -275,6 +280,9 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
     from pcc.frontends.cpp.conversion_functions import referent
     expression = referent(parser, expression, destination, coord)
     reject_pending('reference binding', coord, expression)
+    if function_type(destination.referent):
+        from pcc.frontends.cpp.function_pointers import select
+        expression = select(parser, expression, destination, coord)
     expression = referred_object(expression, destination)
     if destination.rvalue and not function_type(destination.referent):
         if not expression.lvalue:
@@ -486,7 +494,8 @@ def declare_local(parser, name, dtype):
                                 'a local reference requires an initializer', name.coord)
         raise CppDiagnostic('cpp.unsupported.references',
                             'local references currently require an equals initializer', name.coord)
-    expression = parser._expression()
+    from pcc.frontends.cpp.function_pointers import select
+    expression = select(parser, parser._expression(), dtype, name.coord)
     parser._require_value(expression, allow_class=True, object_address=True)
     from pcc.frontends.cpp.class_temporaries import end_value, extended
     statements = []
