@@ -12,7 +12,7 @@ C++17 programs and which reference compilers apply to C++20.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, ViableCandidates, best_viable, viable_candidates
-from pcc.frontends.cpp.types import ReferenceType, unqualified
+from pcc.frontends.cpp.types import ReferenceType, RvalueReferenceType, unqualified
 
 # The operator whose functions can implement each comparison.
 OPERATIONS = {"==": "==", "!=": "==", "<=>": "<=>", "<": "<=>", ">": "<=>", "<=": "<=>", ">=": "<=>"}
@@ -47,7 +47,8 @@ def _found(parser, operator, operands, coord):
             owner = object_pointer_type(method).pointee
             # [over.match.funcs]/5: a member without a ref-qualifier takes a temporary object too.
             temporary = not (operands[0].lvalue or operands[0].assignment_result)
-            receiver = ReferenceType(owner, rvalue=temporary and not getattr(method, "method_const", False))
+            bound = RvalueReferenceType if temporary and not getattr(method, "method_const", False) else ReferenceType
+            receiver = bound(owner)
             candidate.parameters = (receiver,) + method.parameters
             candidate.member_group = group
             combined.overloads.append(candidate)

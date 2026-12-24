@@ -887,16 +887,28 @@ as `long double`, with size and alignment of eight bytes. The
 identity and execute the same program with independent platform headers.
 The Linux and Windows types remain incomplete.
 
-A class converts to an arithmetic, enumeration or object pointer type by its
-conversion functions, which can be defined in the class or outside it. They
-apply in initializers, arguments, results, assignments, conditions, `switch`,
-casts, subscripts and as operands of built-in operators. A `constexpr` one also
-gives array bounds, template arguments, enumerators and case labels. An
-`explicit` one takes part in casts, direct initialization and, for `bool`, in
-conditions and logical operators. Conversion to a reference or a class,
-conversion function templates, and a built-in operator whose operand has
-several conversion functions with no single choice are diagnosed
+A class converts to an arithmetic, enumeration, object pointer or class type, or
+to a reference to one, by its conversion functions, which can be defined in the
+class or outside it. They apply in initializers, arguments, results,
+assignments, conditions, `switch`, casts, subscripts and as operands of built-in
+operators. A `constexpr` one also gives array bounds, template arguments,
+enumerators and case labels. An `explicit` one takes part in casts, direct
+initialization and, for `bool`, in conditions and logical operators. A
+conversion function to a class competes with the converting constructors of that
+class. Binding a non-const reference to the result, a class that is incomplete
+at the declaration, a conditional expression that converts a class operand,
+conversion function templates, and a built-in operator whose operand has several
+conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).
+
+With `-std=c++20`, `<=>` compares arithmetic, enumeration and pointer operands,
+and `operator<=>` and `operator==` implement the comparisons that a class does
+not declare, also with the operands reversed. The owned `<compare>` provides the
+category types, their conversions, `std::is_lt` and the other named functions,
+`std::common_comparison_category` and `std::compare_three_way_result`. A
+defaulted comparison, a category value in a constant expression, and the
+comparison algorithms and concepts are not implemented
+([tests](../tests/cpp/test_cpp_three_way_comparison.py)).
 A `static constexpr` member of scalar type is used by value. The unit defines
 the object, as a weak definition, only if something needs its address. On
 Windows and for floating and function pointer constants that use is diagnosed. A class template member

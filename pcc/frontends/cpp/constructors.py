@@ -463,9 +463,26 @@ def lower_base_initializer(parser, definition, this, initializer):
     return [end_statement(parser, call, slot.coord)]
 
 
+def literal_type(dtype):
+    """[basic.types]/10: whether a constant expression can hold an object of this type."""
+    dtype = unqualified(dtype)
+    while array_type(dtype):
+        dtype = unqualified(dtype.element)
+    if not is_class_type(dtype):
+        return True
+    definition = dtype.definition
+    if definition is None or not dtype.complete or definition.destructor is not None:
+        return False
+    return ((definition.standard_aggregate or any(constructor.constexpr and not is_copy_constructor(constructor, dtype)
+                                                  for constructor in definition.constructors.overloads))
+            and (definition.base is None or literal_type(definition.base.dtype))
+            and all(literal_type(member.dtype) for member in definition.members))
+
+
 def _check_constexpr_constructor(parser, definition, symbol, declaration, stores, body, initializers):
     """[dcl.constexpr], [class.base.init] for integral member construction.
 
+    /4.1 requires literal parameter types; any of them can stay unused.
     Check the bound initializers, including defaults, after class completion.
     Every member gets a literal or a by-value parameter. All-zero arguments
     therefore witness a valid constant initialization. Nonconstant callers
@@ -480,7 +497,7 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
     if (getattr(definition, "base", None) is not None or definition.polymorphic
             or definition.destructor is not None or definition.dtype.is_union
             or body.block_items or len(stores) != len(definition.members)
-            or any(not parser.types.integral(symbol.parameters[index]) for index in passed)
+            or any(not literal_type(symbol.parameters[index]) for index in passed)
             or any(not parser.types.integral(m.dtype) for m in members if m is not None)):
         raise CppDiagnostic("cpp.unsupported.classes", message, symbol.coord)
     parameters = {p.name for p in declaration.type.args.params[1:]}
@@ -660,6 +677,8 @@ def construct_local(parser, symbol):
                 arguments = [expression]
             else:
                 arguments = [parser._decay_array(expression)]
+    from pcc.frontends.cpp.conversion_functions import argument
+    arguments = argument(parser, dtype, arguments, symbol.coord, direct=not copy_initialization)
     from pcc.frontends.cpp.braced_lists import list_element
     if direct_list and list_element(dtype) is not None and not (
             len(arguments) == 1 and unqualified(arguments[0].dtype) is dtype):
@@ -725,6 +744,15 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
     derived class): access then follows [class.access.base]/5 and
     [class.protected], as for a member named through that object.
     """
+    from pcc.frontends.cpp.conversion_functions import argument
+    given, arguments = arguments, argument(parser, dtype, arguments, coord, direct=not copy_initialization)
+    if arguments is not given and arguments[0] is not given[0] and unqualified(arguments[0].dtype) is dtype:
+        from pcc.frontends.cpp.class_result_guards import pending_node
+        if pending_node(arguments[0].node):
+            # [dcl.init]/17.6.1: the result of the conversion function is the object itself.
+            from pcc.frontends.cpp.class_result_lifetimes import construct
+            from pcc.frontends.cpp.parser import Expression
+            return construct(parser, arguments[0], dtype, Expression(address, PointerType(dtype)), coord)
     group = dtype.definition.constructors
     from pcc.frontends.cpp.inheritance import is_proper_base
     if len(arguments) == 1 and (unqualified(arguments[0].dtype) is dtype

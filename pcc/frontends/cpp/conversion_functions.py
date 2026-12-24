@@ -1,17 +1,19 @@
-"""Conversion functions to scalar types.
+"""Conversion functions.
 
-N4659 [class.conv.fct], [over.match.conv], [over.best.ics]/4, [conv]/3-6,
-[expr.static.cast]/4 and [over.built]. An implicit conversion of a class value
-to a scalar calls the function whose result converts best to that type. A
-direct-initialization can also call an `explicit` function for its exact type,
-and so can a contextual conversion to bool.
+N4659 [class.conv.fct], [over.match.conv], [over.match.copy], [over.best.ics]/4,
+[conv]/3-6, [expr.static.cast]/4 and [over.built]. An implicit conversion of a
+class value to a scalar calls the function whose result converts best to that
+type. A direct-initialization can also call an `explicit` function for its exact
+type, and so can a contextual conversion to bool. A conversion to another class
+competes with the converting constructors of that class.
 
 A built-in operator accepts the promoted result of the only function that a
 class has. The choice between several depends on the ranking of all built-in
 candidates and is diagnosed. An operator function competes with the built-in
 operator, whose operand needs the user-defined conversion.
 
-Conversion functions that produce references or classes stay unsupported.
+A function that gives a reference converts to the value of the object that it
+denotes. Binding a reference to that object itself is not implemented.
 Itanium ABI 5.1.5.3 names a conversion function `cv <type>`.
 """
 from pcc.frontends.c.ast import c_ast
@@ -20,7 +22,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    PointerType, _mangle_type, array_type, const_qualified, function_type, is_enum_type, pointer_type, unqualified,
+    ConstType, PointerType, ReferenceType, RvalueReferenceType, _mangle_type, array_type, const_qualified, function_type, is_enum_type, pointer_type, unqualified,
     volatile_qualified,
 )
 
@@ -34,14 +36,20 @@ def name_for(dtype):
     return "operator " + (dtype if isinstance(dtype, str) else _mangle_type(dtype, []))
 
 
+def result_type(dtype):
+    """The type of the value that a conversion function with this conversion-type-id gives."""
+    return unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
+
+
 def _declarator(parser):
     """The type, the const qualifier and the exception specification after `operator`."""
     coord = parser._expect("operator").coord
     dtype = unqualified(parser._abstract_pointer_type(parser._type(check_lowering=False)))
-    if not (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
-            or pointer_type(dtype) and not function_type(unqualified(dtype).pointee)):
-        _unsupported("conversion functions are implemented for arithmetic, enumeration and object pointer types only",
-                     coord)
+    given = result_type(dtype)
+    if not (parser.types.arithmetic_operand(given) or is_enum_type(given) or is_class_type(given)
+            or pointer_type(given) and not function_type(unqualified(given).pointee)):
+        _unsupported("conversion functions are implemented for arithmetic, enumeration, object pointer and class "
+                     "types only", coord)
     parser._expect("(")
     if parser._peek().value != ")":
         raise CppDiagnostic("cpp.invalid-conversion-function", "a conversion function has no parameters", coord)
@@ -55,9 +63,12 @@ def _declaration(parser, symbol, coord):
     parser.function_projection_names.add(symbol.c_name)
     this = Symbol("this", "value", coord, c_name=parser._local_projection_name("this"),
                   dtype=object_pointer_type(symbol))
+    parameters = [parser._decl(this.c_name, this.dtype, coord)]
+    if is_class_type(symbol.conversion_type):
+        from pcc.frontends.cpp.class_result_declarations import DeferredClassResultDeclaration
+        return DeferredClassResultDeclaration(symbol, parameters, coord), this
     declaration = parser._decl(symbol.c_name, symbol.conversion_type, coord)
-    declaration.type = c_ast.FuncDecl(
-        c_ast.ParamList([parser._decl(this.c_name, this.dtype, coord)], coord), declaration.type, coord)
+    declaration.type = c_ast.FuncDecl(c_ast.ParamList(parameters, coord), declaration.type, coord)
     return declaration, this
 
 
@@ -67,6 +78,10 @@ def parse(parser, definition, explicit, constexpr, inline=False):
     from pcc.frontends.cpp.members import declare_member_function
 
     dtype, const, nonthrowing, coord = _declarator(parser)
+    if is_class_type(dtype):
+        parser._complete_value_types((dtype,), definition)
+        if not dtype.complete:
+            _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
     declared_only = parser._peek().value == ";"
     if (parser._peek().value != "{" and not declared_only
             or declared_only and (constexpr or getattr(definition.dtype, "instantiation", None) is not None)):
@@ -146,6 +161,8 @@ def parse_definition(parser, inline=False):
     finally:
         parser.scope = parent
     declaration, this = _declaration(parser, symbol, coord)
+    if is_class_type(dtype):
+        declaration = declaration.materialize(parser)
     define_outside(parser, symbol, declaration, inline, coord)
     return parser._bind_function_body(symbol, dtype, scope, [], declaration, this, definition, coord)
 
@@ -175,16 +192,22 @@ def _callable(source):
             if function.method_const or not constant]
 
 
+def _result_rank(result, destination, types):
+    """The standard conversion after the function. [over.match.copy]/1.2: a class only from itself or a derived class."""
+    if not is_class_type(destination):
+        return types.conversion_rank(result, destination)
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    return 0 if result is destination else 2 if derived_to_base(result, destination) else None
+
+
 def select(source, destination, types, *, direct=False):
     """[over.match.conv]: the best functions for this conversion. More than one are ambiguous."""
     best, best_rank = [], None
-    if is_class_type(destination):
-        return best
     destination = unqualified(destination)
     for function, object_rank in _callable(source):
-        result = function.conversion_type
-        rank = types.conversion_rank(result, destination)
-        if rank is None or function.conversion_explicit and not (direct and rank == 0):
+        result = result_type(function.conversion_type)
+        rank = _result_rank(result, destination, types)
+        if rank is None or function.conversion_explicit and not (direct and (rank == 0 or is_class_type(destination))):
             continue
         # [over.match.best]/1: the object parameter decides before the conversion of the result.
         rank = 8 * object_rank + 2 * rank + int(pointer_type(result) and destination == "bool")
@@ -221,21 +244,70 @@ def _call(parser, expression, function, coord):
                        parser._unary_expression("&", expression, coord), [], coord)
 
 
+def _constructed(parser, expression, owner, function, coord, direct):
+    """Whether a constructor of `owner` takes this value rather than `function` ([over.match.copy], [over.match.ctor])."""
+    from pcc.frontends.cpp.constructor_lists import converting_candidates
+    from pcc.frontends.cpp.sema import resolve_overload
+    lvalue = expression.lvalue or expression.assignment_result
+    group = owner.definition.constructors
+    candidates = Symbol(group.name, "function", coord)
+    candidates.overloads = list(group.overloads if direct else converting_candidates(group).overloads)
+    view = None
+    if not direct:
+        # In a direct-initialization, `function` gives the operand of a copy
+        # constructor, which is worse than a standard conversion.
+        receiver = (ReferenceType(ConstType(function.class_owner)) if function.method_const else
+                    ReferenceType(function.class_owner) if lvalue else RvalueReferenceType(function.class_owner))
+        view = Symbol(function.name, "function", function.coord, dtype=owner, parameters=(receiver,))
+        candidates.overloads.append(view)
+    try:
+        return resolve_overload(candidates, [expression.dtype], parser.types, coord, [expression.null_pointer],
+                                [lvalue], user_conversions=False) is not view
+    except CppDiagnostic as error:
+        if error.code == "cpp.no-viable-overload":
+            return False
+        raise
+
+
 def converted(parser, expression, destination, coord, *, direct=False):
-    """The scalar that a class value gives on its way to `destination`.
+    """The value that a conversion function of a class gives on its way to `destination`.
 
     Another expression, and a class whose conversions are not modeled here,
-    stays as it is. The standard conversion to `destination` is left to the caller.
+    stays as it is. So does a value that the class `destination` takes itself.
+    The standard conversion to `destination` is left to the caller.
     """
-    if (not is_class_type(expression.dtype) or is_class_type(destination) or destination == "void"
-            or not _known(parser, expression.dtype)):
+    if (not is_class_type(expression.dtype) or destination == "void" or not _known(parser, expression.dtype)):
         return expression
+    if is_class_type(destination):
+        return _converted_class(parser, expression, unqualified(destination), coord, direct)
     functions = select(expression.dtype, destination, parser.types, direct=direct)
     if not functions:
         raise CppDiagnostic("cpp.invalid-conversion", "the class has no conversion function for this type", coord)
     if len(functions) > 1:
         raise CppDiagnostic("cpp.ambiguous-conversion", "several conversion functions convert equally well", coord)
     return _call(parser, expression, functions[0], coord)
+
+
+def _converted_class(parser, expression, owner, coord, direct):
+    from pcc.frontends.cpp.class_values import _completed
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    source = unqualified(expression.dtype)
+    if source is owner or not _callable(expression.dtype) or derived_to_base(source, owner):
+        return expression
+    functions = select(expression.dtype, owner, parser.types, direct=direct)
+    if not functions or _completed(owner, coord).definition is None or _constructed(
+            parser, expression, owner, functions[0], coord, direct):
+        return expression
+    if len(functions) > 1:
+        raise CppDiagnostic("cpp.ambiguous-conversion", "several conversion functions convert equally well", coord)
+    return _call(parser, expression, functions[0], coord)
+
+
+def argument(parser, owner, arguments, coord, *, direct):
+    """The arguments that initialize an object of the class `owner`, after the conversion of a single one."""
+    if len(arguments) != 1 or not is_class_type(arguments[0].dtype):
+        return arguments
+    return [converted(parser, arguments[0], owner, coord, direct=direct)]
 
 
 def _only(source, types, accepted=None):
@@ -246,9 +318,11 @@ def _only(source, types, accepted=None):
     """
     chosen = None
     for function, _rank in _callable(source):
-        if function.conversion_explicit or accepted is not None and not accepted(function.conversion_type):
+        result = result_type(function.conversion_type)
+        if (function.conversion_explicit or is_class_type(result)
+                or accepted is not None and not accepted(result)):
             continue
-        best = select(source, function.conversion_type, types)
+        best = select(source, result, types)
         if len(best) != 1 or chosen is not None and best[0] is not chosen:
             raise CppDiagnostic("cpp.unsupported.class-operators",
                                 "a built-in operator for a class with several conversion functions is not implemented",
@@ -281,7 +355,7 @@ def builtin_operand(dtype, types):
     dtype = unqualified(dtype)
     if is_class_type(dtype):
         function = _only(dtype, types)
-        return None if function is None else builtin_operand(function.conversion_type, types)
+        return None if function is None else builtin_operand(result_type(function.conversion_type), types)
     if is_enum_type(dtype) and dtype.scoped or not types.arithmetic_operand(dtype):
         return dtype
     return types.promote(dtype)

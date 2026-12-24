@@ -1,7 +1,7 @@
-"""Implicit and explicit conversion functions to scalar types.
+"""Implicit and explicit conversion functions to scalar types, references and classes.
 
-N4659 [class.conv.fct], [over.match.conv], [over.best.ics], [conv]/4-6. A class
-object converts in initializers, arguments, results, assignments, conditions,
+N4659 [class.conv.fct], [over.match.conv], [over.match.copy], [over.match.ctor],
+[over.best.ics], [conv]/4-6. A class object converts in initializers, arguments, results, assignments, conditions,
 constant expressions and as an operand of a built-in operator. GAPS are valid
 C++17 that is not implemented. INVALID must be rejected by both compilers.
 """
@@ -160,6 +160,73 @@ int cpp_test_entry() {
     return first + t.v * 10 + t[s] * 100 + t(s, s) * 1000 + direct.v + (s == s) + (s == 3) * 5 + (s != 3) + c + (int)d;
 }
 '''),
+    ('class-destinations', 333333, '''
+struct T { int v; };
+struct U { int v; U() : v(9) {} U(int x) : v(x) {} };
+struct S { int x; operator T() const { return T{x}; } operator U() const { return U(x); } };
+struct M { T t; U u; M(const S &s) : t(s), u(s) {} };
+int copied(T t) { return t.v; }
+int bound(const U &u) { return u.v; }
+T returned(S s) { return s; }
+int cpp_test_entry() {
+    S s{3}; T t = s, direct(s), listed = static_cast<T>(s), assigned{0}; U u = s, w; assigned = s; w = s; M m(s);
+    return copied(s) + bound(s) * 10 + returned(s).v * 100 + (t.v + direct.v - listed.v) * 1000
+         + (assigned.v + u.v - w.v) * 10000 + m.t.v * m.u.v / 3 * 100000;
+}
+'''),
+    ('nontrivial-class-destinations', 33333, '''
+int live = 0, copies = 0;
+struct T {
+    int v;
+    T(int x) : v(x) { live++; }
+    T(const T &o) : v(o.v) { live++; copies++; }
+    T &operator=(const T &o) { v = o.v; return *this; }
+    ~T() { live--; }
+};
+struct S { int x; operator T() const { return T(x); } };
+struct M { T t; M(const S &s) : t(s) {} };
+T returned(S s) { return s; }
+int bound(const T &t) { return t.v; }
+int run() {
+    S s{3}; T t = s, direct(s), assigned(1); assigned = s; const T &kept = s; M m(s); T *made = new T(s); int heap = made->v;
+    delete made;
+    return t.v + direct.v * 10 + assigned.v * 100 + (kept.v + m.t.v - heap) * 1000 + (returned(s).v + bound(s) - 3) * 10000;
+}
+int cpp_test_entry() { int r = run(); return live || copies ? -1 : r; }
+'''),
+    ('constructor-or-conversion-function', 21, '''
+struct S; struct R;
+struct T { int v; T() : v(0) {} T(const S &) : v(2) {} T(const R &) : v(2) {} };
+struct S { operator T() const { T t; t.v = 1; return t; } };
+struct R { operator T() { T t; t.v = 1; return t; } };
+int cpp_test_entry() { S s; R r; T direct(s), copied = r; return direct.v * 10 + copied.v; }
+'''),
+    ('class-overloads', 121, '''
+struct A { int v; }; struct B { int v; };
+struct S { operator A() const { return A{1}; } operator int() const { return 7; } };
+struct E { explicit operator A() const { return A{2}; } };
+struct Empty {};
+struct N { operator Empty() const { return Empty(); } };
+int f(A a) { return a.v; }
+int f(B) { return 50; }
+int g(Empty) { return 1; }
+int cpp_test_entry() { E e; A a(e); return f(S()) + a.v * 10 + g(N()) * 100; }
+'''),
+    ('references', 5536, '''
+struct T { int v; T(int x) : v(x) {} };
+struct S {
+    T t; int n;
+    operator const T &() const { return t; }
+    operator int &() { return n; }
+};
+int f(T t) { return t.v; }
+int g(const T &t) { return t.v; }
+int twice(int x) { return 2 * x; }
+int cpp_test_entry() {
+    S s{T(5), 7}; T t = s; int a = s; const T &r = s; s.t.v++;
+    return t.v * 1000 + (f(s) - 1) * 100 + twice(s) + a + (s + 1) + r.v - g(s) + (r.v == s.t.v) * 7;
+}
+'''),
 )
 S = 'struct S{int v;operator int()const{return v;}};'
 INVALID = (
@@ -178,10 +245,17 @@ INVALID = (
     ('struct S{int v;operator int()const;};S::operator int(){return v;}', 'cpp.no-matching-member'),
     ('struct S{operator int()const{return 3;}};int f(){int a[S{}];return 0;}', 'cpp.nonconstant-array-bound'),
     ('struct A{A(int){}};' + S + 'int g(A);int f(S s){return g(s);}', None),
+    ('struct T{int v;};struct S{explicit operator T()const{return T{1};}};int f(S s){T t=s;return t.v;}', None),
+    ('struct S;struct T{int v;T(){}T(const S&);};struct S{operator T()const{return T();}};void f(S s){T t=s;}',
+     'cpp.ambiguous-overload'),
+    ('struct A{};struct B{};struct S{operator A()const{return A();}operator B()const{return B();}};'
+     'int g(A);int g(B);int f(S s){return g(s);}', 'cpp.ambiguous-overload'),
 )
 GAPS = (
-    ('struct S{int v;operator int&(){return v;}};', 'cpp.unsupported.classes'),
-    ('struct A{int a;};struct S{operator A()const{return A{1};}};', 'cpp.unsupported.classes'),
+    ('struct S{int v;operator int&(){return v;}};void g(int&);void f(S&s){g(s);}', None),
+    ('struct A;struct S{operator A()const;};', 'cpp.unsupported.classes'),
+    ('struct A{int v;};struct S{operator A()const{return A{1};}};int f(S s,A a,bool b){return(b?s:a).v;}',
+     'cpp.unsupported.class-conversions'),
     ('struct S{template<class T>operator T()const{return T();}};', None),
     ('struct S{operator int()=delete;};', 'cpp.unsupported.classes'),
 )

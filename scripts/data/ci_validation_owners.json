@@ -1153,6 +1153,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-destinations]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-operators]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1160,7 +1167,21 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-overloads]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constants]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constructor-or-conversion-function]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -1181,7 +1202,21 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[nontrivial-class-destinations]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operators]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -6516,6 +6551,48 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_thread_local_scalars.py::test_every_thread_starts_with_the_initial_values",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[built-in-operands]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[categories]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[results]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[rewritten-operators]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[without-the-header]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

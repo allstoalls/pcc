@@ -239,7 +239,8 @@ def compare(source, first, second, types, null_pointer=False):
         from pcc.frontends.cpp.conversion_functions import select
         chosen, other = select(source, a, types), select(source, b, types)
         if len(chosen) == 1 and len(other) == 1 and chosen[0] is other[0]:
-            return types.compare_conversions(chosen[0].conversion_type, a, b)
+            from pcc.frontends.cpp.conversion_functions import result_type
+            return compare(result_type(chosen[0].conversion_type), a, b, types)
         return 0
     if first_user or second_user:
         return int(first_user) - int(second_user)

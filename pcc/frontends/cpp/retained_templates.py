@@ -132,7 +132,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if not depth:
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
-                      "auto", "try", "throw", "noexcept")
+                      "auto", "try", "throw", "noexcept", "<=>")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if (value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None

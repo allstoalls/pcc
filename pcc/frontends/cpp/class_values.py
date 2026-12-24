@@ -200,6 +200,8 @@ def explicit_conversion(parser, dtype, expression, coord):
 def _from_arguments(parser, owner, arguments, coord):
     """`owner(arguments)` of a class that is copied trivially."""
     from pcc.frontends.cpp.constructors import constructor_call
+    from pcc.frontends.cpp.conversion_functions import argument
+    arguments = argument(parser, owner, arguments, coord, direct=True)
     definition = owner.definition
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer, statements = None, []
@@ -308,6 +310,8 @@ def copy_initialize_local(parser, symbol, equals):
     expression = parser._expression()
     if start.value == "(":
         parser._expect(")")
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, unqualified(symbol.dtype), start.coord, direct=equals is None)
     from pcc.frontends.cpp.class_result_guards import pending_node
     if pending_node(expression.node):
         from pcc.frontends.cpp.class_result_lifetimes import initialize_local
@@ -462,6 +466,8 @@ def _assigned_scalar(parser, lhs, rhs, coord):
     parameter, = select_member_overload(parser, group, parser._unary_expression("&", lhs, coord), [rhs],
                                         coord).parameters
     parameter = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
+    if is_class_type(parameter):
+        return None  # The caller converts the value.
     result = converted(parser, rhs, parameter, coord)
     return None if result is rhs else result
 
@@ -590,6 +596,11 @@ def assign(parser, lhs, rhs, coord):
         value = _memory_operand(parser, rhs, unqualified(lhs.dtype), coord)
     if value is None and is_class_type(lhs.dtype):
         from pcc.frontends.cpp.class_temporaries import converts
+        from pcc.frontends.cpp.conversion_functions import converted
+        value = converted(parser, rhs, unqualified(lhs.dtype), coord)
+        if value is not rhs:
+            return assign(parser, lhs, value, coord)
+        value = None
         if converts(rhs.dtype, lhs.dtype, rhs.lvalue, parser.types, rhs.null_pointer):
             return _assign_prvalue(parser, lhs, rhs, coord)
     if value is None or not assigned_trivially(lhs.dtype):

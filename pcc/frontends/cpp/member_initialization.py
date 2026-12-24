@@ -82,6 +82,10 @@ def initialize(parser, member, this, initializer):
     from pcc.frontends.cpp.anonymous_unions import field as member_field
     field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
     arguments = [] if initializer is None else list(initializer.expressions)
+    if initializer is not None and arguments:
+        from pcc.frontends.cpp.conversion_functions import argument
+        arguments = argument(parser, unqualified(member.dtype), arguments, member.coord, direct=True)
+        initializer = MemberArguments(arguments, initializer.direct_list)
     address = c_ast.UnaryOp("&", field, member.coord)
     if len(arguments) == 1 and unqualified(arguments[0].dtype) is unqualified(member.dtype):
         from pcc.frontends.cpp.class_result_guards import pending_node

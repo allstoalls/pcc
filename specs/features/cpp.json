@@ -876,13 +876,13 @@
     },
     {
       "id": "cpp.conversion-functions",
-      "title": "Conversion functions to scalar types",
+      "title": "Conversion functions",
       "chapter_ids": [
         "conv",
         "over",
         "over.match.oper"
       ],
-      "scope": "Implicit and explicit functions to arithmetic, enumeration and object pointer types, defined in the class or outside it, in initializers, arguments, results, assignments, conditions, casts, built-in operators and constant expressions. Not conversions to references or classes, conversion function templates, deleted ones, or a built-in operator without a single choice. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Implicit and explicit functions to arithmetic, enumeration, object pointer and class types and to references to them, defined in the class or outside it, in initializers, arguments, results, assignments, conditions, casts, built-in operators and constant expressions. A converting constructor and a conversion function to its class compete. Not a non-const reference that binds to the result, a class that is incomplete at the declaration, a conditional expression with a class operand, conversion function templates, deleted ones, or a built-in operator without a single choice. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_conversion_functions.py"
       ],
@@ -890,11 +890,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4008c8cf4dbf9f759e1080ce0682cd7dfbd704da2dc5bc681df19c661dbb7bdd",
+        "source_revision": "sha256:68e1735bfc09a48ee0a69a75a5e5045915a02a5d7971dd96ad7e2400008a3279",
         "sources": [
           {
             "path": "pcc/frontends/cpp/conversion_functions.py",
-            "sha256": "c0fd885f3f9611037c4df05f61b06806c6fdffbf37e916cb7fdd988ed303db1e"
+            "sha256": "2fcd022ecaf8f21cb46a6056bc50fa59bf9cf5bb913e2db60bc3309b39f79faa"
           },
           {
             "path": "pcc/frontends/cpp/dependent_template_values.py",
@@ -903,6 +903,39 @@
           {
             "path": "pcc/frontends/cpp/function_names.py",
             "sha256": "11c0c5c05c1f61a5f0498c3063304ca0ebcf078509a147ee9a327bcb12f959f9"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.three-way-comparison",
+      "title": "C++20 three-way comparison and rewritten operators",
+      "chapter_ids": [
+        "expr",
+        "over",
+        "over.match.oper"
+      ],
+      "scope": "With -std=c++20: <=> on arithmetic, enumeration and pointer operands, operator<=> of classes and class templates, the comparisons that operator<=> and operator== implement, also with reversed operands, and the owned <compare> with its category types, their conversions, the named comparison functions, common_comparison_category and compare_three_way_result. Not a defaulted comparison, a category value in a constant expression, a conditional expression of two category types, std::strong_order and the other algorithms, or the comparison concepts. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++20 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_three_way_comparison.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:9115f68c1619c3099e7093bf1b8fc60d0daf868ea8e19c00fb713d2973e5a527",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/compare",
+            "sha256": "fe726fc3c90c07bdfd5d1cf022755809c650a028c9f35359006bab0749e51cff"
+          },
+          {
+            "path": "pcc/frontends/cpp/rewritten_comparisons.py",
+            "sha256": "ce54605617acf0252a164d5c4a31ac0fb3deb2fe22b8a8bafe3e41977017c1fa"
+          },
+          {
+            "path": "pcc/frontends/cpp/three_way_comparisons.py",
+            "sha256": "f770e3a5129126cd239b9ec0b77386abc28bfae16c866135bf59a9c836131604"
           }
         ]
       }
