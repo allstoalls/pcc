@@ -4241,6 +4241,10 @@ def _class_getattr_found(cls, name):
             type_bound = py_instance_bind_method(type_member, cls, name)
             py_decref(type_member)
             return type_bound
+    if py_err_occurred() == 0 and _strs_eq(name, cstr("__text_signature__")) != 0:
+        none_obj = global_load_ptr("py_None")
+        py_incref(none_obj)
+        return none_obj
     return null()
 
 

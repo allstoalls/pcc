@@ -895,6 +895,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "atomic_fence": TYPE_NONE,
     "atomic_test_and_set": TYPE_INT,
     "atomic_clear": TYPE_NONE,
+    "publish_environ": TYPE_NONE,
     "windows_full_path": TYPE_DYN,
     "windows_real_path": TYPE_DYN,
     "windows_socket_poll_many": TYPE_INT,

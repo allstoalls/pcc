@@ -193,6 +193,7 @@ UNSAFE_INTRINSICS = frozenset(
         "getenv",
         "setenv",
         "unsetenv",
+        "publish_environ",
         "access",
         "stat_kind",
         "lstat_kind",
@@ -494,6 +495,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'setenv',
         'unsetenv',
         'initial_environ',
+        'publish_environ',
         'access',
         'stat_kind',
         'lstat_kind',
@@ -6453,6 +6455,12 @@ class UnsafeIntrinsicMixin:
                 _I64,
                 name=self._fresh("unsafe.unsetenv"),
             )
+        if intrinsic == "publish_environ":
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            entries = self._unsafe_ptr_arg(expr.args[0])
+            if self._target_sys_platform_text() == "darwin":
+                self.builder.store(entries, self._declare_external_global("environ", _CSTR))
+            return self._unsafe_void_result()
         if intrinsic == "initial_environ":
             self._unsafe_expect_arity(intrinsic, expr, 0)
             platform_name = self._target_sys_platform_text()

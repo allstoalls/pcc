@@ -962,6 +962,12 @@ def initial_environ() -> Any:
     _trap("initial_environ")
 
 
+def publish_environ(entries: Any) -> None:
+    """Make ``entries``, a NULL-terminated ``char**``, the environment that the
+    platform's C library reads. Only Darwin's is outside the runtime."""
+    _trap("publish_environ")
+
+
 def access(path: Any, mode: int) -> int:
     _trap("access")
 
@@ -1827,6 +1833,7 @@ __all__ = [
     "setenv",
     "unsetenv",
     "initial_environ",
+    "publish_environ",
     "access",
     "stat_kind",
     "lstat_kind",
