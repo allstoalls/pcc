@@ -25,7 +25,7 @@ _MAX_EXPORT_BYTES = 1024 * 1024
 _MAX_OPAQUE_SOURCE_BYTES = 128 * 1024
 _MAX_OPAQUE_AST_BYTES = 1024 * 1024
 _SMALL_COHORT = (_MAX_SOURCE_BYTES, _MAX_AST_BYTES)
-_MODEL = "host-codegen-module-v1"
+_MODELS = ("host-codegen-module-v1", "host-codegen-module-v2")
 _KEYS = frozenset(("class", "inputs", "estimate_bytes", "report_path", "observation_owner",
                    "diagnostic_phase", "diagnostic_modules", "diagnostic_indices",
                    "restartable", "source_identity", "startup_prior_model"))
@@ -41,9 +41,9 @@ def _signature(task, *, permit_opaque=False):
         # Other task protocols (dependencies, handoffs, retries, explicit
         # floors, callbacks) retain all original validation and admission.
         return None
-    for key, expected in (("startup_prior_model", _MODEL), ("diagnostic_phase", "codegen")):
+    for key, expected in (("startup_prior_model", _MODELS), ("diagnostic_phase", ("codegen",))):
         value = task.get(key)
-        if type(value) is not str or value != expected:
+        if type(value) is not str or value not in expected:
             return None
     estimate = task["estimate_bytes"]
     if type(estimate) is not int or estimate != 0 or task["restartable"] is not True:

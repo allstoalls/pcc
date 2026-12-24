@@ -1189,7 +1189,11 @@ def resource_tasks_for_commands(commands):
                 # Stage2 at 002aeff9d (766 workers, 48 MB exports): v1 held
                 # 2960 MB on average against 290 MB peaks; this model's
                 # worst padded peak was 1.24x, absorbed by completed samples.
-                tasks[-1]["startup_prior_model"] = "host-codegen-module-v1"
+                # The peaks of v2 are those of CPython workers.
+                tasks[-1]["startup_prior_model"] = (
+                    "host-codegen-module-v2" if sys.implementation.name == "cpython"
+                    else "host-codegen-module-v1"
+                )
                 if (guarded_direct and ast_dir and 0 < source_sizes[0] <= 128 * 1024
                         and 0 < ast_sizes[0] <= 1024 ** 2 and 1024 ** 2 < export_bytes <= 4 * 1024 ** 2):
                     tasks[-1]["startup_prior_model"] = "host-direct-module-v1"
