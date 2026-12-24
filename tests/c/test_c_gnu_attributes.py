@@ -253,6 +253,18 @@ def test_unmodeled_gnu_attributes_are_explicit_gaps(name):
         CEvaluator().evaluate(GAPS[name])
 
 
+def test_windows_import_and_export_attributes_leave_the_program_unchanged():
+    # Library headers put one of them on every public declaration of a Windows build.
+    source = """
+        #define API(kind) __attribute__((kind))
+        API(dllimport) int twice(int value);
+        API(dllexport) int shared = 40;
+        API(dllexport) int twice(int value) { return value * 2; }
+        int main(void) { return twice(1) + shared; }
+    """
+    assert CEvaluator().evaluate(source) == 42
+
+
 def test_aligned_typedef_that_lowers_alignment_is_an_explicit_gap():
     from pcc.frontends.c.codegen.c_declaration_state import CodegenError
     with pytest.raises(CodegenError, match="lowers its type's alignment"):
