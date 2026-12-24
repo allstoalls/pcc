@@ -2,6 +2,8 @@ import os
 import subprocess
 import tempfile
 
+import pytest
+
 import run as pcc_run
 
 
@@ -146,6 +148,28 @@ def pytest_configure(config):
             from tests.integration.test_nginx import _ensure_nginx_configured
 
             _ensure_nginx_configured()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collect_directory():
+    """List every directory once.
+
+    pytest lists the directory of a test file again for each file that the
+    command line names. tests/python has more than two thousand, so a CI shard
+    of a few hundred files spent minutes there in every worker.
+    """
+    directory = yield
+    if directory is not None:
+        collect = directory.collect
+        entries = []
+
+        def collect_once():
+            if not entries:
+                entries.append(list(collect()))
+            return entries[0]
+
+        directory.collect = collect_once
+    return directory
 
 
 def pytest_sessionfinish(session, exitstatus):
