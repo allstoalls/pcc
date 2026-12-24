@@ -2544,16 +2544,20 @@ _UNLINKED_PROVIDER_EDGES = {
     "functools": ("collections",),
     "operator": ("functools",),
     "random": ("hashlib",),  # the alternative to _sha2
+    "types": ("sys", "functools", "_collections_abc"),  # sys: without _types
     "weakref": ("atexit", "copy"),
 }
 
 # (library module, a name that a program writes to reach the import, the module
-# imported): these edges of the table above come back when it does. Whoever
-# calls copy.deepcopy links copy already.
+# imported): these edges of the table above come back when it does. A name
+# with a dot must be read from the module or imported from it. Whoever calls
+# copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = (
     ("contextlib", "chdir", "os"),
     ("functools", "cache_info", "collections"),
     ("operator", "methodcaller", "functools"),
+    ("types", ".coroutine", "functools"),
+    ("types", ".coroutine", "_collections_abc"),
     ("weakref", "finalize", "atexit"),
     ("weakref", "__deepcopy__", "copy"),
 )
@@ -2570,10 +2574,27 @@ def _named_provider_edges(module_name, source):
     found = []
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
-        if (name in source and module_name not in (provider, "_" + provider)
-                and provider in source.replace("__weakref__", "")):
+        if module_name in (provider, "_" + provider) or provider not in source.replace("__weakref__", ""):
+            continue
+        if (_reads_module_member(source, provider, name[1:]) if name[0] == "." else name in source):
             found.append(target)
     return found
+
+
+def _reads_module_member(source, module, name):
+    if module + "." + name in source:
+        return True
+    if "import " + module + " as " in source and "." + name in source:
+        return True
+    start = source.find("from " + module + " import ")
+    while start >= 0:
+        opening = start + len("from " + module + " import ")
+        closing = source.find(")" if source.startswith("(", opening) else "\n", opening)
+        names = source[opening:closing if closing >= 0 else len(source)]
+        if name in names or names.startswith("*"):
+            return True
+        start = source.find("from " + module + " import ", opening)
+    return False
 
 
 def _expand_recursive_stdlib(

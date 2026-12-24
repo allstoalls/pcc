@@ -150,6 +150,8 @@ py_obj_id = extern("py_obj_id", (c_ptr,), c_int64)
 py_func_display_name = extern("py_func_display_name", (c_ptr,), c_ptr)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
+py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
+py_member_owner = extern("py_member_owner", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
@@ -5401,6 +5403,43 @@ def _default_object_repr(o, tag: int):
             head = _cat_take(head, py_func_display_name(o))
             head = _cat_take(head, py_str_new(cstr(" of "), 4))
             head = _cat_take(head, owner)
+            head = _cat_take(head, py_str_new(cstr(" object at "), 11))
+            return _cat_take(_cat_take(head, where), _str_lit1(62))  # '>'
+        type_tag: int = py_func_type_tag(o)
+        if type_tag == -7 or type_tag == -9:
+            # <method 'append' of 'list' objects>
+            head = null()
+            if type_tag == -7:
+                head = py_str_new(cstr("<slot wrapper '"), 15)
+            else:
+                head = py_str_new(cstr("<method '"), 9)
+            head = _cat_take(head, py_func_display_name(o))
+            owner_class = py_member_owner(o)
+            if ptr_is_null(owner_class) == 0:
+                head = _cat_take(head, py_str_new(cstr("' of '"), 6))
+                head = _cat_take(head, py_obj_getattr(owner_class, cstr("__name__")))
+                return _cat_take(head, py_str_new(cstr("' objects>"), 10))
+            return _cat_take(head, py_str_new(cstr("'>"), 2))
+        if type_tag == -4 or type_tag == -8:
+            # <built-in method upper of str object at 0x...>
+            receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
+            if ptr_is_null(receiver) != 0:
+                head = py_str_new(cstr("<built-in method "), 17)
+                head = _cat_take(head, py_func_display_name(o))
+                return _cat_take(head, _str_lit1(62))  # '>'
+            where = _identity_hex(receiver)
+            head = null()
+            function = py_bound_method_function(o)
+            name = py_func_display_name(function)
+            py_decref(function)
+            if type_tag == -8:
+                head = py_str_new(cstr("<method-wrapper '"), 17)
+                name = _cat_take(name, py_str_new(cstr("'"), 1))
+            else:
+                head = py_str_new(cstr("<built-in method "), 17)
+            head = _cat_take(head, name)
+            head = _cat_take(head, py_str_new(cstr(" of "), 4))
+            head = _cat_take(head, py_obj_type_name(receiver))
             head = _cat_take(head, py_str_new(cstr(" object at "), 11))
             return _cat_take(_cat_take(head, where), _str_lit1(62))  # '>'
         if kind == 2:

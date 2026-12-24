@@ -23,7 +23,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_FUNC_ASYNC,
     PY_FLAG_FUNC_AUTO_PARK,
     PY_FLAG_FUNC_CONTINUATION_FACTORY,
-    PY_FLAG_FUNC_TRANSPARENT_CALL,
+    PY_FLAG_FUNC_NATIVE_MEMBER, PY_FLAG_FUNC_TRANSPARENT_CALL,
     PY_FLAG_FUNC_YIELDS,
     PY_TYPE_DICT,
     PY_TYPE_FUNC,
@@ -2703,6 +2703,15 @@ def _bind_signature_no_kwargs(sig, args_tuple, fn):
 
 @c_abi_export("py_func_new_bound")
 def py_func_new_bound(entry, captures_tuple, name, self_obj):
+    """A NEW function of the runtime's own: a method bound to ``self_obj``, or
+    the unbound method of a builtin type when that is NULL."""
+    fn = _func_new(entry, captures_tuple, name, self_obj)
+    if ptr_is_null(fn) == 0 and ptr_is_null(self_obj) != 0:
+        atomic_rmw_i32("or", fn, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FUNC_NATIVE_MEMBER, "relaxed")
+    return fn
+
+
+def _func_new(entry, captures_tuple, name, self_obj):
     if ptr_is_null(entry):
         return null()
     fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)
@@ -2734,7 +2743,7 @@ def py_func_new_bound(entry, captures_tuple, name, self_obj):
 
 @c_abi_export("py_func_new_named")
 def py_func_new_named(entry, captures_tuple, name):
-    return py_func_new_bound(entry, captures_tuple, name, null())
+    return _func_new(entry, captures_tuple, name, null())
 
 
 @c_abi_export("py_func_new")

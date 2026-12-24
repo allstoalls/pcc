@@ -30,6 +30,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_EXC_SUPPRESS_CONTEXT,
+    PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
@@ -474,6 +475,8 @@ py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, c_ptr), c_ptr)
 py_function_call_member = extern("py_function_call_member", (), c_ptr)
+py_member_owner_class = extern("py_member_owner_class", (c_ptr,), c_ptr)
+py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
 py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
@@ -549,7 +552,7 @@ pcc_diagnostics_runtime_log_event_code = extern(
 
 
 define_global_ptr_null("pcc_type_cls_none")
-# types.GenericAlias, the | of types and the union class (pcc/stdlib/types.py).
+# types.GenericAlias, the | of types and the union class (pcc/stdlib/_pcc_type_alias.py).
 define_global_ptr_null("pcc_type_alias_ctor")
 define_global_ptr_null("pcc_type_union_ctor")
 define_global_ptr_null("pcc_type_union_class")
@@ -558,6 +561,9 @@ define_global_ptr_null("pcc_type_cls_notimplemented")
 define_global_ptr_null("pcc_type_cls_function")
 define_global_ptr_null("pcc_type_cls_builtin_function")
 define_global_ptr_null("pcc_type_cls_method")
+define_global_ptr_null("pcc_type_cls_wrapper_descriptor")
+define_global_ptr_null("pcc_type_cls_method_wrapper")
+define_global_ptr_null("pcc_type_cls_method_descriptor")
 define_global_ptr_null("pcc_type_cls_bool")
 define_global_ptr_null("pcc_type_cls_int")
 define_global_ptr_null("pcc_type_cls_float")
@@ -595,6 +601,9 @@ define_global_struct_words(
     "pcc_type_cls_function",
     "pcc_type_cls_builtin_function",
     "pcc_type_cls_method",
+    "pcc_type_cls_wrapper_descriptor",
+    "pcc_type_cls_method_wrapper",
+    "pcc_type_cls_method_descriptor",
     "pcc_type_cls_bool",
     "pcc_type_cls_int",
     "pcc_type_cls_float",
@@ -1867,14 +1876,14 @@ def _registered_type_ctor(union: int):
 
 
 def _type_ctor(union: int):
-    """The types module's GenericAlias (``union`` 0) or ``|`` of types (1);
-    the first use imports the compiled ``types`` module, whose initialization
+    """types.GenericAlias (``union`` 0) or ``|`` of types (1); the first use
+    imports the compiled ``_pcc_type_alias`` module, whose initialization
     registers both. NULL without an exception when the program does not
     contain that module."""
     ctor = _registered_type_ctor(union)
     if ptr_is_null(ctor) == 0:
         return ctor
-    module = py_compiled_module_import_by_name(cstr("types"))
+    module = py_compiled_module_import_by_name(cstr("_pcc_type_alias"))
     if ptr_is_null(module) != 0:
         py_clear_exception()
         return null()
@@ -2223,6 +2232,12 @@ def _type_name_cstr_for_tag(tag: int):
         return cstr("method")
     if tag == -6:
         return cstr("frozenset")
+    if tag == -7:
+        return cstr("wrapper_descriptor")
+    if tag == -8:
+        return cstr("method-wrapper")
+    if tag == -9:
+        return cstr("method_descriptor")
     if tag == PY_TYPE_NOTIMPLEMENTED:
         return cstr("NotImplementedType")
     if tag == PY_TYPE_NONE:
@@ -2416,14 +2431,44 @@ def _c_type_name(type_obj):
     return name
 
 
+@c_abi_export("py_func_type_tag")
 def _func_type_tag(o) -> int:
-    """PY_TYPE_FUNC, or the synthetic builtin (-4) / bound method (-5) tag."""
+    """PY_TYPE_FUNC, or the synthetic tag of another function type: -4 for
+    builtin_function_or_method, -5 method, -7 wrapper_descriptor, -8
+    method-wrapper and -9 method_descriptor."""
     kind: int = py_func_kind(o)
     if kind == 1:
         return -4
     if kind == 2:
-        return -5
-    return PY_TYPE_FUNC
+        function = py_bound_method_function(o)
+        member: int = _native_member_tag(function)
+        if ptr_is_null(function) == 0:
+            py_decref(function)
+        if member == 0:
+            return -5
+        return -8 if member == -7 else -4
+    member = _native_member_tag(o)
+    return PY_TYPE_FUNC if member == 0 else member
+
+
+def _native_member_tag(function) -> int:
+    """The type tag of an unbound method of a builtin type; 0 for any other
+    object. CPython makes a wrapper_descriptor for a slot of the type."""
+    if ptr_is_null(function) != 0 or is_tagged_int(function) != 0 or load_i32(function, 8) != PY_TYPE_FUNC:
+        return 0
+    if (load_i32(function, 12) & PY_FLAG_FUNC_NATIVE_MEMBER) == 0:
+        return 0
+    name = load_ptr(function, 72)
+    if ptr_is_null(name) != 0:
+        return -9
+    if strcmp(name, cstr("__new__")) == 0 or strcmp(name, cstr("maketrans")) == 0:
+        return -4
+    if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        return -9
+    if (_names_contain(cstr(" __repr__ __hash__ __call__ __str__ __getattribute__ __setattr__ __delattr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __next__ __get__ __set__ __delete__ __init__ __del__ __buffer__ __release_buffer__ __await__ __aiter__ __anext__ __len__ __getitem__ __setitem__ __delitem__ __contains__ __bool__ __int__ __float__ __index__ "), name) != 0
+            or _names_contain(cstr(" __add__ __radd__ __iadd__ __sub__ __rsub__ __isub__ __mul__ __rmul__ __imul__ __mod__ __rmod__ __imod__ __divmod__ __rdivmod__ __pow__ __rpow__ __ipow__ __neg__ __pos__ __abs__ __invert__ __lshift__ __rlshift__ __ilshift__ __rshift__ __rrshift__ __irshift__ __and__ __rand__ __iand__ __xor__ __rxor__ __ixor__ __or__ __ror__ __ior__ __floordiv__ __rfloordiv__ __truediv__ __rtruediv__ __matmul__ __rmatmul__ "), name) != 0):
+        return -7
+    return -9
 
 
 @c_abi_export("py_obj_type_name")
@@ -3378,6 +3423,27 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_method", cls)
         return _return_builtin_type(cls)
+    if tag == -7:
+        cls = global_load_ptr("pcc_type_cls_wrapper_descriptor")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("wrapper_descriptor"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_wrapper_descriptor", cls)
+        return _return_builtin_type(cls)
+    if tag == -8:
+        cls = global_load_ptr("pcc_type_cls_method_wrapper")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("method-wrapper"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_method_wrapper", cls)
+        return _return_builtin_type(cls)
+    if tag == -9:
+        cls = global_load_ptr("pcc_type_cls_method_descriptor")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("method_descriptor"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_method_descriptor", cls)
+        return _return_builtin_type(cls)
     if tag == PY_TYPE_NONE:  # PY_TYPE_NONE
         cls = global_load_ptr("pcc_type_cls_none")
         if ptr_is_null(cls) != 0:
@@ -3724,6 +3790,12 @@ def py_builtin_type_class_tag(value) -> int:
         return -4
     if ptr_eq(value, global_load_ptr("pcc_type_cls_method")) != 0:
         return -5
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_wrapper_descriptor")) != 0:
+        return -7
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_method_wrapper")) != 0:
+        return -8
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_method_descriptor")) != 0:
+        return -9
     if ptr_eq(value, global_load_ptr("pcc_type_cls_none")) != 0:
         return PY_TYPE_NONE
     if ptr_eq(value, global_load_ptr("pcc_type_cls_bool")) != 0:
@@ -5666,6 +5738,7 @@ def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
     free(buf)
 
 
+@c_abi_export("pcc_unbound_method_entry")
 def _py_unbound_method_entry(captures, args):
     # ``set.intersection(a, *rest)``: the builtin type's method descriptor.
     # The first argument must be an instance of that builtin type; its bound
@@ -5749,7 +5822,8 @@ def _builtin_type_unbound_method(cls, name):
             return null()
         builtin_tag = PY_TYPE_SET
     operation: int = 0
-    if ((builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -4)
+    if ((builtin_tag == PY_TYPE_FUNC or builtin_tag == -4 or builtin_tag == -5
+            or builtin_tag == -7 or builtin_tag == -8 or builtin_tag == -9)
             and strcmp(name, cstr("__call__")) == 0):
         return py_function_call_member()
     if (builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == PY_TYPE_PROPERTY
@@ -6028,6 +6102,94 @@ def _builtin_type_special(o, name):
     return bound
 
 
+@c_abi_export("py_member_owner")
+def _member_owner(function):
+    """BORROWED class that an unbound method of a builtin type belongs to,
+    CPython's ``__objclass__``; NULL when pcc does not record it."""
+    entry = load_ptr(function, 56)
+    if ptr_eq(entry, function_addr("pcc_unbound_method_entry")) != 0:
+        captures = pcc_gc_load_ptr(function, ptr_add(function, 64))
+        return _builtin_type_class_for_tag(py_int_to_i64(py_tuple_get(captures, 0), null()))
+    if ptr_eq(entry, global_addr("pcc_str_method_entry")) != 0:
+        return _builtin_type_class_for_tag(PY_TYPE_STR)
+    owner = py_native_member_owner(function)
+    if ptr_is_null(owner) != 0:
+        return py_member_owner_class(function)
+    if strcmp(owner, cstr("str")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_STR)
+    if strcmp(owner, cstr("bytes")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_BYTES)
+    if strcmp(owner, cstr("bytearray")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_BYTEARRAY)
+    if strcmp(owner, cstr("memoryview")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_MEMORYVIEW)
+    if strcmp(owner, cstr("int")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_INT)
+    if strcmp(owner, cstr("float")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_FLOAT)
+    if strcmp(owner, cstr("complex")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_COMPLEX)
+    return null()
+
+
+def _native_function_lacks(tag: int, name) -> int:
+    """Whether a function type of ``tag``, neither function nor method, is
+    without the member ``name`` that pcc's one function layout could answer."""
+    if _names_contain(cstr(" __code__ __defaults__ __kwdefaults__ __annotations__ __annotate__ __type_params__ __globals__ __closure__ __builtins__ __dict__ __func__ "), name) != 0:
+        return 1
+    if tag == -4:
+        return 1 if strcmp(name, cstr("__objclass__")) == 0 else 0
+    return 1 if strcmp(name, cstr("__module__")) == 0 else 0
+
+
+def _native_function_attribute(o, tag: int, name):
+    """NEW ``__qualname__`` or ``__objclass__`` of a builtin type's method;
+    NULL without an exception for anything else."""
+    qualname: int = 1 if strcmp(name, cstr("__qualname__")) == 0 else 0
+    if qualname == 0 and strcmp(name, cstr("__objclass__")) != 0:
+        return null()
+    owner = null()
+    text = load_ptr(o, 72)
+    if tag == -7 or tag == -9:
+        owner = _member_owner(o)
+    elif ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
+        return null()
+    elif tag == -8:
+        function = py_bound_method_function(o)
+        owner = _member_owner(function)
+        text = load_ptr(function, 72)
+        py_decref(function)
+    else:
+        receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
+        if ptr_is_null(receiver) != 0:
+            return null()
+        if is_tagged_int(receiver) == 0 and _type_of(receiver) == PY_TYPE_CLASS:
+            owner = receiver
+        else:
+            owner = py_type_builtin(receiver)
+            if ptr_eq(owner, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+                return null()
+    if ptr_is_null(owner) != 0 or ptr_is_null(text) != 0:
+        return null()
+    if qualname == 0:
+        py_incref(owner)
+        return owner
+    result = py_obj_getattr(owner, cstr("__qualname__"))
+    dotted = py_str_new(cstr("."), 1)
+    tail = py_str_new(text, strlen(text))
+    if ptr_is_null(result) == 0:
+        joined = py_str_concat(result, dotted)
+        py_decref(result)
+        result = joined
+    if ptr_is_null(result) == 0:
+        joined = py_str_concat(result, tail)
+        py_decref(result)
+        result = joined
+    py_decref(dotted)
+    py_decref(tail)
+    return result
+
+
 def _getattr_missing(o, name, fallback):
     # Only a proven ordinary lookup miss can select this already-evaluated
     # Python object. A user exception or a broken producer's bare NULL
@@ -6134,7 +6296,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             func = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
             py_incref(func)
             return func
-        if _names_contain(cstr(" __module__ __name__ __qualname__ __doc__ __annotations__ "), name) != 0:
+        if _names_contain(cstr(" __module__ __name__ __qualname__ __doc__ __annotations__ __annotate__ "), name) != 0:
             # CPython copies these from the function when it wraps it.
             wrapped = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
             py_incref(wrapped)
@@ -6239,6 +6401,14 @@ def _py_obj_getattr_impl(o, name, fallback):
             return result
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
+        if load_i8(name, 0) == 95 and load_i8(name, 1) == 95:
+            native_tag: int = _func_type_tag(o)
+            if native_tag != PY_TYPE_FUNC and native_tag != -5:
+                if _native_function_lacks(native_tag, name) != 0:
+                    return _getattr_missing(o, name, fallback)
+                native_value = _native_function_attribute(o, native_tag, name)
+                if ptr_is_null(native_value) == 0 or py_err_occurred() != 0:
+                    return native_value
         if _cstr_is_dunder_dict(name) != 0:
             owner = null()
             if py_func_kind(o) == 2:
@@ -8950,12 +9120,17 @@ def _instance_of_class(o, cls) -> int:
         return 1 if tag == PY_TYPE_ELLIPSIS else 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_notimplemented")) != 0:
         return 1 if tag == PY_TYPE_NOTIMPLEMENTED else 0
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_function")) != 0:
-        return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 0 else 0
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_builtin_function")) != 0:
-        return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 1 else 0
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_method")) != 0:
-        return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 2 else 0
+    if tag == PY_TYPE_FUNC and ptr_is_null(cls) == 0:
+        wanted: int = py_builtin_type_class_tag(cls)
+        if wanted == PY_TYPE_FUNC or wanted == -4 or wanted == -5 or wanted == -7 or wanted == -8 or wanted == -9:
+            return 1 if _func_type_tag(o) == wanted else 0
+    if (ptr_eq(cls, global_load_ptr("pcc_type_cls_function")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_builtin_function")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_method")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_wrapper_descriptor")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_method_wrapper")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_method_descriptor")) != 0):
+        return 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_staticmethod")) != 0:
         if tag == PY_TYPE_STATICMETHOD:
             return 1

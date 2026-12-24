@@ -208,6 +208,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PY_FLAG_GEN_SOURCE": {"kind": "constant", "value_kind": "int", "value": 33554432},
         "PY_FLAG_FUNC_CONTINUATION_FACTORY": {"kind": "constant", "value_kind": "int", "value": 67108864},
         "PY_FLAG_EXC_SUPPRESS_CONTEXT": {"kind": "constant", "value_kind": "int", "value": 134217728},
+        "PY_FLAG_FUNC_NATIVE_MEMBER": {"kind": "constant", "value_kind": "int", "value": 134217728},
         "PY_FLAG_EXC_UNICODE_PAYLOAD": {"kind": "constant", "value_kind": "int", "value": 268435456},
         "PY_FLAG_CLASS_ATTRS_EXPOSED": {"kind": "constant", "value_kind": "int", "value": 536870912},
         "PY_FLAG_FUNC_BUILTIN": {"kind": "constant", "value_kind": "int", "value": 536870912},

@@ -203,7 +203,7 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
     """Whether ``source`` subscripts a builtin generic type (``tuple[...]``).
 
     Native ``list[int]``, ``tuple[A | B, ...]`` and unions of types are
-    built by the owned ``types`` module, which the runtime imports on first
+    built by the owned ``_pcc_type_alias``, which the runtime imports on first
     use (py_builtin_generic_alias); the module must be in the program.
     """
     if _source_uses_type_union(source):
@@ -684,7 +684,7 @@ def _iter_source_import_specs_with_scope_state(
     source: str, *, top_level_only: bool, scope_state=None,
 ) -> list[str]:
     """Return module names from simple ``import mod[, other]`` lines,
-    ``types`` for a module that builds builtin generic aliases,
+    ``_pcc_type_alias`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
     the modules of the other names of typing that it evaluates,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
@@ -697,7 +697,7 @@ def _iter_source_import_specs_with_scope_state(
     loader's ``exec_module``."""
     out: list[str] = []
     if _source_uses_builtin_generic_alias(source):
-        out.append("types")
+        out.append("_pcc_type_alias")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
     out.extend(_source_typing_value_modules(source))

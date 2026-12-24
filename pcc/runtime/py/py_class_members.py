@@ -2294,6 +2294,48 @@ def _builtin_namespace_index(m) -> int:
     return _container_namespace_index(m)
 
 
+@c_abi_export("py_member_owner_class")
+def py_member_owner_class(function):
+    """BORROWED class whose native namespace holds ``function``, an unbound
+    method; NULL when none does."""
+    text = load_ptr(function, 72)
+    if ptr_is_null(text) != 0:
+        return null()
+    key = py_str_new(text, strlen(text))
+    if ptr_is_null(key) != 0:
+        return null()
+    owner = null()
+    index: int = 0
+    while index <= 13 and ptr_is_null(owner) != 0:
+        namespace = null()
+        if index == 13:
+            namespace = pcc_gc_load_ptr(null(), global_addr("pcc_object_namespace"))
+        else:
+            namespace = pcc_gc_load_ptr(null(), _builtin_namespace_slot(index))
+        if ptr_is_null(namespace) == 0:
+            held = py_dict_get(namespace, key)
+            if ptr_eq(held, function) != 0:
+                owner = _namespace_class(index)
+            py_decref(held)
+        index = index + 1
+    py_decref(key)
+    return owner
+
+
+def _namespace_class(index: int):
+    if index == 13:
+        return global_load_ptr("py_object_root_cache")
+    if index == 2:
+        return global_load_ptr("pcc_type_cls_dict")
+    if index == 3:
+        return global_load_ptr("pcc_type_cls_list")
+    if index == 4:
+        return global_load_ptr("pcc_type_cls_set")
+    if index == 12:
+        return global_load_ptr("pcc_type_cls_frozenset")
+    return py_exc_builtin_class_if_made(_exception_namespace_tag(index))
+
+
 @c_abi_export("py_class_builtin_definer")
 def py_class_builtin_definer(cls, from_class, name) -> int:
     """Who answers ``name`` along the MRO of ``cls``, a subclass of dict or of

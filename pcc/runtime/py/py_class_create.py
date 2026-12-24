@@ -125,9 +125,7 @@ py_func_try_vector_call_method = extern(
 py_func_try_vector_call_snapshot = extern(
     "py_func_try_vector_call_snapshot", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
-py_func_new_bound = extern(
-    "py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
-)
+py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_frame_top = extern("py_frame_top", (), c_ptr)
@@ -2120,7 +2118,7 @@ def _abc_module_function(name, count: int, formal, entry) -> int:
     captures = _abc_captures(count, formal, null())
     if ptr_is_null(captures) != 0:
         return -1
-    function = py_func_new_bound(entry, captures, name, null())
+    function = py_func_new_named(entry, captures, name)
     py_decref(captures)
     if ptr_is_null(function) != 0:
         return -1

@@ -7,13 +7,14 @@ iter(), reversed(), repr(), the comparisons and the set operators reach the
 members through the ordinary special-method lookup, as they do range's.
 
 A dict subclass instance's view holds the dict that stores its items.
-``mapping`` answers a mappingproxy, a read-only instance over the same dict.
+``mapping`` answers a mappingproxy, a read-only instance over the same dict;
+types.MappingProxyType makes one over any mapping.
 """
 
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    C_POINTER_SIZE, PY_FLAG_IMMORTAL, PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_SET,
+    C_POINTER_SIZE, PY_FLAG_IMMORTAL, PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_SET,
     PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START, PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
@@ -30,6 +31,7 @@ py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_builtin_member_captures = extern("py_builtin_member_captures", (), c_ptr)
 py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
+py_builtin_member_args = extern("pcc_class_object_call_args", (c_ptr, c_ptr), c_void)
 py_builtin_member_receiver_error = extern(
     "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
@@ -40,12 +42,13 @@ py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_i
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_entries_iter = extern("py_dict_entries_iter", (c_ptr, c_int64), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
-py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
+py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
 py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_values = extern("py_dict_values", (c_ptr,), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
@@ -57,6 +60,9 @@ py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_eq_value = extern("py_obj_eq_value", (c_ptr, c_ptr), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
+py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_or = extern("py_obj_or", (c_ptr, c_ptr), c_ptr)
@@ -64,6 +70,8 @@ py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_richcompare = extern("py_obj_richcompare", (c_ptr, c_ptr, c_int64), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_property_new = extern("py_property_new", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_repr_enter = extern("py_repr_enter", (c_ptr, c_ptr), c_int64)
 py_repr_leave = extern("py_repr_leave", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_void)
@@ -81,6 +89,7 @@ py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_typed_loop_next = extern("py_typed_loop_next", (c_ptr,), c_ptr)
 
 _KEYS = 0
@@ -138,7 +147,10 @@ _PROXY_KEYS = 12
 _PROXY_VALUES = 13
 _PROXY_ITEMS = 14
 _PROXY_COPY = 15
-_PROXY_MEMBERS = 16
+_PROXY_HASH = 16
+_PROXY_IOR = 17
+_PROXY_NEW = 18
+_PROXY_MEMBERS = 19
 
 # py_obj_richcompare's operations.
 _OP_LT = 0
@@ -209,6 +221,18 @@ def py_dict_view_new(mapping, kind: int):
     if ptr_is_null(view) == 0:
         py_instance_set_field(view, 0, mapping)
     return view
+
+
+@c_abi_export("py_mappingproxy_type")
+def py_mappingproxy_type():
+    """types.MappingProxyType, BORROWED."""
+    return _class(_PROXY)
+
+
+@c_abi_export("py_mappingproxy_new")
+def py_mappingproxy_new(mapping):
+    """A NEW read-only view of ``mapping``."""
+    return py_dict_view_new(mapping, _PROXY)
 
 
 @c_abi_export("py_dict_view_len")
@@ -802,6 +826,12 @@ def _proxy_member_name(member: int):
         return cstr("values")
     if member == _PROXY_ITEMS:
         return cstr("items")
+    if member == _PROXY_HASH:
+        return cstr("__hash__")
+    if member == _PROXY_IOR:
+        return cstr("__ior__")
+    if member == _PROXY_NEW:
+        return cstr("__new__")
     return cstr("copy")
 
 
@@ -810,10 +840,10 @@ def _proxy_member_call(args, member: int):
     name = _proxy_member_name(member)
     slots = stack_alloc(3 * C_POINTER_SIZE)
     wrapper: int = 0
-    if member == _PROXY_REVERSED or member >= _PROXY_GET:
+    if member == _PROXY_REVERSED or (member >= _PROXY_GET and member <= _PROXY_COPY):
         wrapper = 1
     expected: int = 0
-    if member >= _PROXY_GETITEM and member <= _PROXY_ROR:
+    if (member >= _PROXY_GETITEM and member <= _PROXY_ROR) or member == _PROXY_IOR:
         expected = 1
     if member == _PROXY_GET:
         expected = -1  # one or two: dict.get checks them
@@ -833,7 +863,14 @@ def _proxy_member_call(args, member: int):
 
 def _proxy_answer(mapping, slots, member: int, name):
     if member == _PROXY_LEN:
-        return py_int_from_i64(py_dict_len(mapping))
+        length: int = py_obj_len(mapping)
+        return null() if py_err_occurred() != 0 else py_int_from_i64(length)
+    if member == _PROXY_HASH:
+        value: int = py_obj_hash(mapping)
+        return null() if py_err_occurred() != 0 else py_int_from_i64(value)
+    if member == _PROXY_IOR:
+        py_raise_owned(py_exc_new(3, cstr("'|=' is not supported by mappingproxy; use '|' instead")))
+        return null()
     if member == _PROXY_ITER:
         return py_obj_iter(mapping)
     if member == _PROXY_REVERSED:
@@ -854,7 +891,7 @@ def _proxy_answer(mapping, slots, member: int, name):
         return null()
     result = null()
     if member == _PROXY_GETITEM:
-        result = py_dict_getitem(mapping, other)
+        result = py_obj_getitem(mapping, other)
     elif member == _PROXY_CONTAINS:
         found: int = py_obj_contains(mapping, other)
         if py_err_occurred() == 0:
@@ -943,6 +980,65 @@ def _proxy_copy_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _proxy_member_call(args, _PROXY_COPY)
 
 
+def _proxy_hash_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _proxy_member_call(args, _PROXY_HASH)
+
+
+def _proxy_ior_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _proxy_member_call(args, _PROXY_IOR)
+
+
+def _proxy_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """mappingproxy(mapping): what a program calls types.MappingProxyType."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    py_builtin_member_args(args, slots)
+    given = load_ptr(slots, C_POINTER_SIZE)
+    keywords = load_ptr(slots, 2 * C_POINTER_SIZE)
+    count: int = py_tuple_len(given)
+    mapping = null()
+    result = null()
+    if count == 1:
+        mapping = py_tuple_get(given, 0)
+    elif count == 0 and ptr_is_null(keywords) == 0:
+        key = py_str_new(cstr("mapping"), 7)
+        mapping = py_dict_get(keywords, key)
+        py_decref(key)
+    if count > 1:
+        py_raise_owned(py_exc_new(3, cstr("mappingproxy() takes at most 1 argument")))
+    elif ptr_is_null(mapping) != 0:
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(3, cstr("mappingproxy() missing required argument 'mapping' (pos 1)")))
+    else:
+        if _is_mapping(mapping) != 0:
+            result = py_dict_view_new(mapping, _PROXY)
+        elif py_err_occurred() == 0:
+            py_raise_type_named_error(cstr("mappingproxy() argument must be a mapping, not "), mapping, cstr(""))
+        py_decref(mapping)
+    py_builtin_member_end(slots)
+    return result
+
+
+def _is_mapping(value) -> int:
+    """PyMapping_Check for what mappingproxy() accepts: anything with items
+    but a list or a tuple."""
+    if is_tagged_int(value) != 0:
+        return 0
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_DICT:
+        return 1
+    if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
+        return 0
+    cls = py_type_builtin(value)
+    if ptr_is_null(cls) != 0:
+        return 0
+    found = py_obj_getattr_maybe(cls, cstr("__getitem__"))
+    py_decref(cls)
+    if ptr_is_null(found) != 0:
+        return 0
+    py_decref(found)
+    return 1
+
+
 def _proxy_function(captures, member: int):
     # Each entry must appear in its own call: the compiler emits a function
     # address only there.
@@ -977,6 +1073,12 @@ def _proxy_function(captures, member: int):
         return py_func_new_bound(_proxy_values_entry, captures, name, null())
     if member == _PROXY_ITEMS:
         return py_func_new_bound(_proxy_items_entry, captures, name, null())
+    if member == _PROXY_HASH:
+        return py_func_new_bound(_proxy_hash_entry, captures, name, null())
+    if member == _PROXY_IOR:
+        return py_func_new_bound(_proxy_ior_entry, captures, name, null())
+    if member == _PROXY_NEW:
+        return py_func_new_bound(_proxy_new_entry, captures, name, null())
     return py_func_new_bound(_proxy_copy_entry, captures, name, null())
 
 
@@ -1003,6 +1105,9 @@ def _install(cls, kind: int, member: int) -> int:
     if ptr_is_null(function) != 0:
         return -1
     status: int = py_class_setattr_raw(cls, name, function)
+    if kind == _PROXY and member >= _PROXY_HASH:
+        # hash(), |= and a call of the class look in the method table.
+        py_class_add_method(cls, name, function)
     py_decref(function)
     return status
 
@@ -1025,7 +1130,10 @@ def _class_new(kind: int):
             py_runtime_error_if_unset(_class_name(kind), cstr("member installation failed"))
             return null()
         member = member + 1
-    if kind != _VALUES:
+    if kind == _PROXY:
+        # A match pattern takes the instances for mappings.
+        py_class_mark_pattern_kind(cls, 2)
+    elif kind != _VALUES:
         none = global_load_ptr("py_None")
         if py_class_setattr_raw(cls, cstr("__hash__"), none) != 0:
             return null()

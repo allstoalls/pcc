@@ -351,6 +351,7 @@ py_frozenset_from_iterable = extern("py_frozenset_from_iterable", (c_ptr,), c_pt
 _class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
+py_mappingproxy_new = extern("py_mappingproxy_new", (c_ptr,), c_ptr)
 _builtin_member_code = extern("pcc_class_builtin_member_code", (c_ptr, c_ptr), c_int64)
 _builtin_member = extern("pcc_class_builtin_member", (c_ptr, c_ptr, c_int64), c_ptr)
 
@@ -2764,7 +2765,7 @@ def py_obj_vars(o):
     if load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
         return py_obj_getattr(o, cstr("__dict__"))
     if _ptr_is_class(o):
-        attrs = _class_vars(o)
+        attrs = _class_vars_proxy(o)
         if ptr_is_null(attrs) == 0 or py_err_occurred() != 0:
             return attrs
     if _is_c_object(o) != 0 or pcc_capi_is_type_object_value(o) != 0:
@@ -2802,12 +2803,24 @@ def _public_members(attrs):
     return shown
 
 
+def _class_vars_proxy(cls):
+    """``cls.__dict__``: a read-only view of its namespace. NEW reference."""
+    namespace = _class_vars(cls)
+    if ptr_is_null(namespace) != 0:
+        return null()
+    view = py_mappingproxy_new(namespace)
+    py_decref(namespace)
+    return view
+
+
 def _class_vars(cls):
-    """``cls.__dict__``: its own namespace, the descriptors of its slots
-    included. NEW reference."""
+    """The class's own namespace, the descriptors of its slots included, as a
+    dict that nothing may write. NEW reference."""
     if pcc_class_slot_members_fill(cls) != 0:
         return null()
-    attrs = py_class_attrs_dict(cls, 1)
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        attrs = py_class_attrs_dict(cls, 1)
     if ptr_is_null(attrs) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
         if ptr_is_null(attrs) == 0:
             if _class_own_member(cls, cstr("__pcc_dataclass_fields__")) != 0:
@@ -4058,7 +4071,7 @@ def _class_getattr_found(cls, name):
         return null()
     cls = cls
     if _cstr_is_dunder_dict(name) != 0:
-        return _class_vars(cls)
+        return _class_vars_proxy(cls)
     metaclass = _metaclass(cls)
     meta_attr = null()
     if ptr_is_null(metaclass) == 0:
@@ -5084,7 +5097,7 @@ def py_class_metaclass_init(cls, unseen: int) -> int:
     if ptr_is_null(namespace) != 0:
         py_decref(args)
         return -1
-    own = py_obj_getattr(cls, cstr("__dict__"))
+    own = _class_vars(cls)
     if ptr_is_null(own) == 0:
         py_dict_update(namespace, own)
         py_decref(own)
