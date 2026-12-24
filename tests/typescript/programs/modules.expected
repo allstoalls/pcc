@@ -1,0 +1,10 @@
+state runs
+index runs
+shapes runs number
+odd runs true
+ReferenceError: Cannot access 'limit' before initialization
+effects run
+state of reset 0 3 6 6 1
+-1 -1 true
+9 12 Square,Circle area 1 5
+false true 100

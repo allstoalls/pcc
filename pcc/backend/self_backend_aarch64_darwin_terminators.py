@@ -15,6 +15,7 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_compare_register_line,
     emitted_fixed_instruction_line,
     emitted_frame_pair_line,
+    emitted_indirect_branch_line,
 )
 from .self_backend_aarch64_darwin_regalloc import (
     aarch64_zero_test_operand,
@@ -61,17 +62,27 @@ def emit_epilogue(func: ParsedFunction) -> list[str]:
     return lines
 
 
-def emit_tail_epilogue(func: ParsedFunction, target: str) -> list[str]:
-    """Restore the caller's frame/return address before a direct sibling jump."""
+def _sibling_jump(target: str | None) -> str:
+    if target is None:
+        return emitted_indirect_branch_line("br", "x16")
+    return emitted_branch_line("b", target)
+
+
+def emit_tail_epilogue(func: ParsedFunction, target: str | None) -> list[str]:
+    """Restore the caller's frame/return address before a sibling jump.
+
+    Without a ``target`` the call emission left the callee's address in x16,
+    which the frame restore does not touch.
+    """
     if func.aarch64_frameless:
-        return [emitted_branch_line("b", target)]
+        return [_sibling_jump(target)]
     total_frame = func.frame_size + callee_saved_area_size(func) + func.platform_frame_extra
     lines = _restore_fixed_frame_sp(func, total_frame)
     lines.extend(emit_callee_saved_frame(func, True))
     lines.append(emitted_frame_pair_line(True))
     if branch_protection_enabled():
         lines.append(emitted_fixed_instruction_line("autiasp"))
-    lines.append(emitted_branch_line("b", target))
+    lines.append(_sibling_jump(target))
     return lines
 
 

@@ -1,8 +1,12 @@
-# TypeScript syntax
+# TypeScript
 
-`parse_source(text, filename)` reads one TypeScript 6 file and returns its syntax tree. Nothing here
-resolves names, checks types or generates code. Every construct is in the tree or raises `SourceError` at its
-position. The classes `Node`, `Position` and `SourceError` are those of `pcc/frontends/source_tree.py`.
+`parse_source(text, filename)` reads one TypeScript 6 file and returns its syntax tree. Every construct is in
+the tree or raises `SourceError` at its position. The classes `Node`, `Position` and `SourceError` are those of
+`pcc/frontends/source_tree.py`.
+
+`lowering.compile_source(text, filename, target, load=None)` compiles a program to machine code through the
+functional layer (`pcc/ir/functional`). It removes the types and checks none of them, as `node` does: a program
+with a type error compiles and runs. No command of pcc reaches it yet; the tests do.
 
 | Module | Content |
 | --- | --- |
@@ -13,6 +17,15 @@ position. The classes `Node`, `Position` and `SourceError` are those of `pcc/fro
 | `expressions.py` | Expressions, arrow functions, assignment targets, object literals |
 | `declarations.py` | Variables, functions, classes, interfaces, enums, namespaces, imports and exports |
 | `statements.py` | Statements, the whole file and `parse_source` |
+| `modules.py` | The files of a program, their order and their exports |
+| `tree.py` | The program without types, with every name bound |
+| `names.py`, `resolution.py`, `resolution_functions.py`, `resolution_statements.py` | From the syntax tree to `tree.py` |
+| `blocks.py` | How values look in a running program, and blocks of terms |
+| `variable_lowering.py`, `expression_lowering.py`, `call_lowering.py`, `statement_lowering.py`, `frame_lowering.py`, `class_lowering.py` | From `tree.py` to terms, one part of the language each |
+| `lowering.py` | The whole program, the tables of its names and `compile_source` |
+| `builtins.py` | The part of the standard library that programs can use |
+| `runtime.py`, `runtime_*.py` | The routines behind it, in TypeScript with the operators of the layer |
+| `runtime_lowering.py` | The meaning of those operators |
 
 ## The tree
 
@@ -48,3 +61,66 @@ These errors depend on scopes, on the enclosing function or on the compiler opti
 
 `scripts/source_frontier.py typescript` parses the target sources and compares the result with
 `tests/typescript/source_frontier.json`.
+
+## What compiles
+
+A program does what the same text does as a module in Node.js 22, and `console.log` prints the same characters.
+
+- **Functions**: declarations, expressions, arrow functions, methods and closures, with default, rest and
+  destructured parameters, any number of arguments and recursion.
+- **Variables**: `var`, `let` and `const` with their scopes. Each round of a `for` has its own `let`. Reading a
+  variable before its initialization is a `ReferenceError`.
+- **Statements**: `if`, `while`, `do`, `for`, `for`-`of`, `for`-`in`, `switch`, labels, `break`, `continue`,
+  `return`, `throw`, and `try` with `catch` and `finally`.
+- **Operators**: all of them, with the conversions of JavaScript, and `?.`, `??`, `in`, `instanceof`, `typeof`,
+  `delete`, spread, destructuring and templates.
+- **Objects**: literals, computed names, accessors, methods with `super`, and the order of enumeration.
+- **Classes**: fields, methods, accessors, private names, static members and blocks, parameter properties,
+  `extends`, `super`, and classes that extend `Error`.
+- **Enums**, constant ones too, whose values are constants or earlier members.
+- **Imports** of other TypeScript files by relative names, with `export *`, default exports, namespaces whose
+  members are used by name, and cycles. The files run in the order of JavaScript.
+- **Errors**: those of the language have the class and, with rare exceptions, the message of V8. An error that
+  nothing catches prints `Uncaught` and its text to standard error, and the exit status is 1.
+
+Of the standard library, `builtins.py` is the exact list: most methods of arrays and strings, `Map`, `Set`,
+`Math` without `random` and `hypot`, `JSON`, `Number`, `Object`, the error classes, `Symbol.iterator`,
+`parseInt`, `parseFloat`, and `console.log` with its relatives.
+
+Values: a number is an integer word if it is integral, at most 2^53 - 1 and not `-0`, and otherwise a double.
+Digits are the shortest that read back as the number. A string holds UTF-16 code units. Objects are freed when
+the last reference goes. Objects that refer to each other in a cycle are left to a collector.
+
+## What does not compile
+
+`SourceError` has the code `typescript.unsupported.` and one of these words, at the position of the construct:
+
+| Code | Construct |
+| --- | --- |
+| `async`, `generator` | `async`, `await`, `for await`, `function*`, `yield` |
+| `regular-expression`, `bigint`, `tagged-template` | The literals |
+| `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |
+| `arguments`, `meta-property` | `arguments`, `new.target`, `import.meta` |
+| `import` | An import of a value that `load` does not find, a dynamic import, `export =` |
+| `import-assignment`, `namespace-object` | An assignment to an import, an imported namespace as a value |
+| `global`, `builtin`, `builtin-method` | A name, a member or a method of the standard library that is not in `builtins.py` |
+| `enum-value` | A member of an enum whose value needs a computation |
+| `super`, `super-call` | Assignments to `super.x`; `super(...)` that is not a statement of its own in the constructor |
+| `constructor-result`, `class-assignment`, `static-name` | A constructor that returns a value, an assignment to the name of a class, a static method `name` |
+| `prototype` | `__proto__` in a literal |
+| `parameter-scope`, `switch-scope`, `function-scope`, `delete` | Rare forms whose scope or effect differs from the plain ones |
+| `nesting-depth` | A program nested more deeply than the Python stack allows |
+
+Some constructs show only when they run. They stop the program with status 1 and the same kind of message, and
+no `catch` sees them:
+
+- `number-format`: a fraction in another radix than 10.
+- `error-stack`: the `stack` of an error, also through `console.log` of the error.
+- `function-text`, `function-constructor`: the text of a function, and `new` with a function that is no class.
+- `letter-case`: the upper or lower case of a letter beyond ASCII. `console-width`: a table of unusual characters.
+- `console-object`, `console-format`, `json-cycle`, `json-replacer`, `json-reviver`, `iterator-return`,
+  `sparse-array`, `prototype`, `computed-constructor`, `class-name`, `class-parent`, `builtin`,
+  `builtin-method`, `builtin-property`, `builtin-receiver`: values and methods that the runtime does not know.
+
+What differs without a message: `**` and the functions of `Math` that JavaScript leaves to the implementation come
+from the platform's mathematical library, whose last digit is not always that of V8. A recursion that is too deep ends the process instead of raising a `RangeError`, and a sort of 64 or more values may order them differently if the comparison contradicts itself.

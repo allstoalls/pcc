@@ -1,4 +1,4 @@
-"""The syntax-only Prolog frontend: README.md says what it reads."""
+"""The Prolog frontend: README.md says what it reads and what `lowering` compiles."""
 from pcc.frontends.prolog.operators import Operator
 from pcc.frontends.prolog.reader import Reader, module_operators
 

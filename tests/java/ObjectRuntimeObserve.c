@@ -64,7 +64,7 @@ static void *fresh(word size)
     if (used > ARENA / 2 && class_of < CLASSES && oldest[class_of]) {
         block = oldest[class_of];
         oldest[class_of] = block->next;
-        for (i = 0; i < size; i++) ((char *)(block + 1))[i] = 0;
+        for (i = 0; i < size / 8; i++) ((word *)(block + 1))[i] = 0;
         return block + 1;
     }
     if (used + size + 16 > ARENA) fail("arena exhausted");
@@ -79,7 +79,7 @@ static void retire(void *memory)
     Block *block = (Block *)memory - 1;
     word class_of = block->size / 16, i;
     /* Whatever still reads this memory sees neither its value nor a pointer. */
-    for (i = 0; i < block->size; i++) ((char *)memory)[i] = (char)0xDD;
+    for (i = 0; i < block->size / 8; i++) ((word *)memory)[i] = 0xDDDDDDDDDDDDDDDDLL;
     if (class_of >= CLASSES) return;
     block->next = 0;
     if (oldest[class_of]) newest[class_of]->next = block;

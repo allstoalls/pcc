@@ -1,0 +1,275 @@
+"""Routines of the runtime: `JSON.stringify` and `JSON.parse`, with the messages that V8 gives for wrong texts.
+
+The state of a reader is its text, the place of the next code unit and the number of units.
+"""
+
+SOURCE = r'''
+function json_stringify(self, value, replacer, space) {
+  if (is_object(replacer)) unsupported("json-replacer: JSON.stringify with a replacer")
+  const parts = new_list()
+  if (!json_write(parts, new_list(), value, "", "", json_gap(space))) return undefined
+  return array_join(parts, "")
+}
+
+function json_gap(space) {
+  if ($is_text(space)) return space.length > 20 ? slice_text(space, 0, 10) : space
+  if (!$is_integer(space) && !$is_float(space)) return ""
+  return text_repeat(" ", relative_count(space, 10))
+}
+
+function json_write(parts, around, value, key, indentation, gap) {
+  // Whether JSON has the value. `parts` gets its text.
+  let item = value
+  if (is_object(value)) {
+    const convert = get(value, $key("toJSON"))
+    if (is_function_object(convert)) item = call1(convert, value, $is_text(key) ? key : key_name(key))
+  }
+  if ($is_text(item)) return json_put(parts, json_quoted(item))
+  if (item === null || item === true || item === false) return json_put(parts, to_text(item))
+  if ($is_integer(item)) return json_put(parts, integer_text(item))
+  if ($is_float(item)) return json_put(parts, is_finite_number(item) ? to_text(item) : "null")
+  if (!is_object(item) || is_function_object(item)) return 0
+  if (place_in(around, item) >= 0) unsupported("json-cycle: JSON.stringify of an object that contains itself")
+  append(around, item)
+  const inner = concat(indentation, gap)
+  const start = gap.length === 0 ? "" : concat("\n", inner)
+  const list = $is(item, ARRAY)
+  append(parts, list ? "[" : "{")
+  let count = 0
+  if (list) for (let i = 0; i < item[1]; i++) {
+    append(parts, i === 0 ? start : concat(",", start))
+    if (!json_write(parts, around, element(item, i), i, inner, gap)) append(parts, "null")
+    count = count + 1
+  } else {
+    const names = visit_own(item, 0)
+    for (let i = 0; i < names[1]; i++) {
+      const name = names[0][i]
+      const before = parts[1]
+      append(parts, count === 0 ? start : concat(",", start))
+      append(parts, concat(json_quoted(name), gap.length === 0 ? ":" : ": "))
+      if (json_write(parts, around, get(item, key_of_text(name)), name, inner, gap)) count = count + 1
+      else set_length(parts, before)
+    }
+  }
+  if (count > 0 && gap.length > 0) append(parts, concat("\n", indentation))
+  set_length(around, around[1] - 1)
+  return json_put(parts, list ? "]" : "}")
+}
+
+function json_put(parts, text) {
+  append(parts, text)
+  return 1
+}
+
+function json_quoted(text) {
+  const count = text.length / 2
+  const parts = new_list()
+  append(parts, "\"")
+  let start = 0
+  for (let i = 0; i < count; i++) {
+    const unit = unit_at(text, i)
+    if (is_high(unit) && i + 1 < count) if (is_low(unit_at(text, i + 1))) {
+      i = i + 1
+      continue
+    }
+    if (unit < 32 || unit === 34 || unit === 92 || is_high(unit) || is_low(unit)) {
+      append(parts, slice_text(text, start, i))
+      append(parts, json_escaped(unit))
+      start = i + 1
+    }
+  }
+  append(parts, slice_text(text, start, count))
+  append(parts, "\"")
+  return array_join(parts, "")
+}
+
+function json_escaped(unit) {
+  if (unit > 31 && unit < 128 || unit > 7 && unit < 14 && unit !== 11) return escaped(unit)
+  return four_digits(unit)
+}
+
+function json_parse(self, text, reviver) {
+  if (is_function_object(reviver)) unsupported("json-reviver: JSON.parse with a function")
+  const source = to_text(text)
+  const state = [source, 0, source.length / 2]
+  const found = json_read(state)
+  if (json_peek(state) >= 0) json_wrong(state, "Unexpected non-whitespace character after JSON")
+  return found
+}
+
+function json_peek(state) {
+  // The next code unit behind white space, or -1.
+  while (state[1] < state[2]) {
+    const unit = unit_at(state[0], state[1])
+    if (unit !== 32 && unit !== 10 && unit !== 13 && unit !== 9) return unit
+    state[1] = state[1] + 1
+  }
+  return -1
+}
+
+function json_unit(state) {
+  return state[1] < state[2] ? unit_at(state[0], state[1]) : -1
+}
+
+function json_read(state) {
+  const unit = json_peek(state)
+  if (unit === 34) return json_text(state)
+  if (unit === 123) return json_object(state)
+  if (unit === 91) return json_array(state)
+  if (unit === 45 || is_digit(unit)) return json_number(state)
+  if (unit === 116) return json_word(state, "true", true)
+  if (unit === 102) return json_word(state, "false", false)
+  if (unit === 110) return json_word(state, "null", null)
+  json_unexpected(state)
+}
+
+function json_word(state, word, value) {
+  for (let i = 0; i < word.length / 2; i++) {
+    if (json_unit(state) !== unit_at(word, i)) json_unexpected(state)
+    state[1] = state[1] + 1
+  }
+  return value
+}
+
+function json_array(state) {
+  const found = new_list()
+  state[1] = state[1] + 1
+  if (json_peek(state) === 93) {
+    state[1] = state[1] + 1
+    return found
+  }
+  while (1) {
+    append(found, json_read(state))
+    const unit = json_peek(state)
+    if (unit !== 44 && unit !== 93) json_wrong(state, "Expected ',' or ']' after array element in JSON")
+    state[1] = state[1] + 1
+    if (unit === 93) return found
+  }
+}
+
+function json_object(state) {
+  const found = new_object(OBJECT_PROTOTYPE)
+  state[1] = state[1] + 1
+  let unit = json_peek(state)
+  if (unit === 125) {
+    state[1] = state[1] + 1
+    return found
+  }
+  if (unit !== 34) json_wrong(state, "Expected property name or '}' in JSON")
+  while (1) {
+    const key = key_of_text(json_text(state))
+    if (json_peek(state) !== 58) json_wrong(state, "Expected ':' after property name in JSON")
+    state[1] = state[1] + 1
+    define(found, key, json_read(state))
+    unit = json_peek(state)
+    if (unit !== 44 && unit !== 125) json_wrong(state, "Expected ',' or '}' after property value in JSON")
+    state[1] = state[1] + 1
+    if (unit === 125) return found
+    if (json_peek(state) !== 34) json_wrong(state, "Expected double-quoted property name in JSON")
+  }
+}
+
+function json_text(state) {
+  const parts = new_list()
+  state[1] = state[1] + 1
+  let start = state[1]
+  while (1) {
+    const unit = json_unit(state)
+    if (unit < 0) json_wrong(state, "Unterminated string in JSON")
+    if (unit < 32) json_wrong(state, "Bad control character in string literal in JSON")
+    if (unit === 34 || unit === 92) {
+      append(parts, slice_text(state[0], start, state[1]))
+      state[1] = state[1] + 1
+      if (unit === 34) return array_join(parts, "")
+      append(parts, unit_text(json_escape(state)))
+      start = state[1]
+    } else state[1] = state[1] + 1
+  }
+}
+
+function json_escape(state) {
+  const unit = json_unit(state)
+  if (unit < 0) json_unexpected(state)
+  const place = text_find("\"\\/bfnrt", unit_text(unit), 0)
+  if (place < 0 && unit !== 117) json_wrong(state, "Bad escaped character in JSON")
+  state[1] = state[1] + 1
+  if (place >= 0) return unit_at("\"\\/\b\f\n\r\t", place)
+  let value = 0
+  for (let i = 0; i < 4; i++) {
+    const digit = json_unit(state) < 0 ? -1 : digit_at(state[0], state[1], 16)
+    if (digit < 0) json_wrong(state, "Bad Unicode escape in JSON")
+    value = value * 16 + digit
+    state[1] = state[1] + 1
+  }
+  return value
+}
+
+function is_digit(unit) {
+  return unit >= 48 && unit <= 57
+}
+
+function json_digits(state) {
+  while (is_digit(json_unit(state))) state[1] = state[1] + 1
+  return undefined
+}
+
+function json_number(state) {
+  const start = state[1]
+  if (json_unit(state) === 45) {
+    state[1] = state[1] + 1
+    if (!is_digit(json_unit(state))) json_wrong(state, "No number after minus sign in JSON")
+  }
+  if (json_unit(state) === 48) {
+    state[1] = state[1] + 1
+    if (is_digit(json_unit(state))) json_unexpected(state)
+  } else json_digits(state)
+  if (json_unit(state) === 46) {
+    state[1] = state[1] + 1
+    if (!is_digit(json_unit(state))) json_wrong(state, "Unterminated fractional number in JSON")
+    json_digits(state)
+  }
+  if (json_unit(state) === 101 || json_unit(state) === 69) {
+    state[1] = state[1] + 1
+    if (json_unit(state) === 43 || json_unit(state) === 45) state[1] = state[1] + 1
+    if (!is_digit(json_unit(state))) json_wrong(state, "Exponent part is missing a number in JSON")
+    json_digits(state)
+  }
+  return text_to_number(slice_text(state[0], start, state[1]))
+}
+
+function json_wrong(state, message) {
+  const text = state[0]
+  let line = 1
+  let column = 1
+  for (let i = 0; i < state[1]; i++) {
+    const unit = unit_at(text, i)
+    column = column + 1
+    if (unit === 13 && i + 1 < state[1]) if (unit_at(text, i + 1) === 10) i = i + 1
+    if (unit === 13 || unit === 10) {
+      line = line + 1
+      column = 1
+    }
+  }
+  const place = join4(" (line ", integer_text(line), " column ", concat(integer_text(column), ")"))
+  syntax_error(join4(message, " at position ", integer_text(state[1]), place))
+}
+
+function json_unexpected(state) {
+  const text = state[0]
+  const at = state[1]
+  const count = state[2]
+  const unit = json_unit(state)
+  if (unit < 0) syntax_error("Unexpected end of JSON input")
+  if (unit === 45 || is_digit(unit)) json_wrong(state, "Unexpected number in JSON")
+  if (unit === 34) json_wrong(state, "Unexpected string in JSON")
+  if (text_equal(text, "NaN") || text_equal(text, "Infinity") || text_equal(text, "undefined") ||
+    text_equal(text, "[object Object]")) syntax_error(join4("\"", text, "\" is not valid JSON", ""))
+  // A long text is shown only around the place.
+  const cut = count > 20
+  const start = cut && at >= 10 ? at - 10 : 0
+  const end = cut && at < count - 10 ? at + 10 : count
+  const part = join4(cut && at >= 10 ? "...\"" : "\"", slice_text(text, start, end),
+    end < count ? "\"..." : "\"", " is not valid JSON")
+  syntax_error(join4("Unexpected token '", unit_text(unit), "', ", part))
+}
+'''
