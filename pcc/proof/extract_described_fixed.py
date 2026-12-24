@@ -18,6 +18,11 @@ header fields and table reads are from that descriptor. The accepted binding
 uses the computed extent (not a caller-provided successful extent).
 For the visitor total == fixed_refs and cursor < total excludes the repeated
 branch. A positive remaining budget corresponds to examined < limit.
+The V1 validator excludes the counted V2 version; the dispatch guard is
+projected from the actual visitor and its false result on the same immutable
+validated version is proved separately. The repeat-count word is the very
+owner+24 value written by the private binder; it is not a descriptor field.
+The projection does not admit V2 objects or prove the V2 helper.
 
 Read is the immutable descriptor's aligned word read, not an arbitrary
 mutable memory operation. The binding trace has ordered writes only; its
@@ -52,6 +57,10 @@ from pcc.extern import c_abi_export
 from pcc.unsafe import call_void_ptr_i64_ptr, load_i64, load_ptr, ptr_add, ptr_is_null, store_i64, store_ptr
 __pcc_freestanding__ = True
 _DESC_VERSION = 1
+_COUNTED_VERSION = 2
+_COUNTED_START = 24
+_COUNTED_SLOTS = 32
+_COUNTED_ELEMENT_SLOTS = 40
 _DESC_HEADER_BYTES = 40
 _OBJECT_DESCRIPTOR_OFFSET = 16
 _OBJECT_REPEAT_COUNT_OFFSET = 24
@@ -134,6 +143,22 @@ def pcc_gc_described_initialize_private(owner, allocation_extent: i64, descripto
     store_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET, descriptor)
     return 1
 
+@c_abi_export('pcc_gc_counted_visit_slots_slice')
+def _visit_counted_slots(owner, descriptor, cursor: i64, limit: i64, visitor, context, state_out) -> i64:
+    slots = ptr_add(owner, load_i64(descriptor, _COUNTED_START))
+    total: i64 = load_i64(descriptor, _COUNTED_SLOTS) + load_i64(descriptor, _COUNTED_ELEMENT_SLOTS) * load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)
+    examined: i64 = 0
+    while cursor < total and examined < limit:
+        value: i64 = load_i64(slots, cursor * 8)
+        if value != 0 and value & 3 == 0:
+            call_void_ptr_i64_ptr(visitor, ptr_add(slots, cursor * 8), 1, context)
+        cursor = cursor + 1
+        examined = examined + 1
+    if cursor < total:
+        store_i64(state_out, 0, cursor)
+    store_i64(state_out, 8, examined)
+    return 1
+
 @c_abi_export('pcc_gc_described_visit_slots_slice')
 def pcc_gc_described_visit_slots_slice(owner, cursor: i64, limit: i64, visitor, context, state_out) -> i64:
     if ptr_is_null(state_out) != 0:
@@ -145,12 +170,13 @@ def pcc_gc_described_visit_slots_slice(owner, cursor: i64, limit: i64, visitor, 
     descriptor = load_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET)
     if ptr_is_null(descriptor) != 0:
         return 0
-    repeats: i64 = load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)
+    if load_i64(descriptor, 0) == _COUNTED_VERSION:
+        return _visit_counted_slots(owner, descriptor, cursor, limit, visitor, context, state_out)
     prefix: i64 = load_i64(descriptor, 8)
     stride: i64 = load_i64(descriptor, 16)
     fixed_refs: i64 = load_i64(descriptor, 24)
     element_refs: i64 = load_i64(descriptor, 32)
-    total: i64 = fixed_refs + element_refs * repeats
+    total: i64 = fixed_refs + element_refs * load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)
     examined: i64 = 0
     while cursor < total and examined < limit:
         offset: i64 = 0
@@ -227,11 +253,35 @@ def _recognized(source):
     return tree
 
 
+def _v1_visitor_inputs(tree, visitor):
+    """Read the version dispatch and repeat word from the locked runtime."""
+    tests = [node.test for node in visitor.body if isinstance(node, ast.If)]
+    guard, = [test for test in tests if ast.unparse(test) ==
+              "load_i64(descriptor, 0) == _COUNTED_VERSION"]
+    total = next(n.value for n in visitor.body if isinstance(n, ast.AnnAssign)
+                 and n.target.id == "total")
+    repeat = total.right.right
+    binder = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "pcc_gc_described_initialize_private")
+    repeat_store = binder.body[-3].value
+    if (ast.unparse(repeat) != "load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)"
+            or ast.unparse(repeat_store) != "store_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET, repeat_count)"):
+        raise ValueError("unsupported described repeat word binding")
+    expression = ast.unparse(total).replace(ast.unparse(repeat), "repeats")
+    counted, = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                and n.targets[0].id == guard.comparators[0].id]
+    if not isinstance(counted, ast.Constant) or type(counted.value) is not int or counted.value < 0:
+        raise ValueError("unsupported described counted version")
+    return counted.value, expression
+
+
 def translate(source=SOURCE):
     tree = _recognized(source)
     visitor, = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == "pcc_gc_described_visit_slots_slice"]
     loop, = [node for node in visitor.body if isinstance(node, ast.While)]
+    counted_version, _ = _v1_visitor_inputs(tree, visitor)
     # Read the fixed-branch offset expression, callback role, loop guard and
     # cursor advance from the recognized source rather than a second formula.
     fixed_read = loop.body[1].body[0].value.args[1]
@@ -275,6 +325,10 @@ from pcc.proof.division import div, mod
 from pcc.proof.integer import pos
 from pcc.proof.prelude import Cons, List, Nil, monus
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, nonneg, negsuc
+
+
+def described_counted_branch(version: Nat) -> Bool:
+    return version == {counted_version}
 
 
 def fixed_visit(read: Fn[Nat, Nat], owner: Nat, total: Nat, cursor: Nat, budget: Nat) -> List[Slot]:
@@ -391,8 +445,7 @@ def translate_repeated(source=SOURCE):
     role = loop.body[2].value.args[2].value
     next_cursor = replace_constants(loop.body[3].value)
     next_examined = replace_constants(loop.body[4].value)
-    total_expr = next(replace_constants(n.value) for n in visitor.body
-                      if isinstance(n, ast.AnnAssign) and n.target.id == "total")
+    _, total_expr = _v1_visitor_inputs(tree, visitor)
     extent_expr = replace_constants(validator.body[-1].value).replace("repeat_count", "repeats")
     element_loop = [n for n in validator.body if isinstance(n, ast.While)][1]
     element_addr = replace_constants(element_loop.body[0].value.args[1])
