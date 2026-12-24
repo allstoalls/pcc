@@ -25,9 +25,9 @@ _UNCHANGED = (
     "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities",
     "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
     "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
-    "shlex", "shutil", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "tarfile",
-    "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "warnings", "wave",
-    "weakref", "webbrowser", "zipapp",
+    "shlex", "shutil", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
+    "tabnanny", "tarfile", "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse",
+    "uuid", "warnings", "wave", "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ("compression", "email", "encodings", "zipfile") for path in (_STDLIB / folder).rglob("*.py")))
@@ -209,8 +209,9 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
               "zipapp_module", "collections_module", "contextlib_module", "copy_module", "enum_module",
               "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
-              "builtin_docs", "complex_math", "float_signed_zeros", "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings",
-              "types_module", "warnings_module"):
+              "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
+              "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings", "types_module",
+              "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("file_control", "system_log", "terminal_control", "posix_subprocess"):

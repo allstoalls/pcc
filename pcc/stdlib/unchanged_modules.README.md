@@ -3,11 +3,10 @@
 These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
-`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma` and `_zstd`. `hashlib` itself is pcc's, because CPython's
-writes functions with `exec`. A program holds the single-byte codecs as
-tables (`_codec_tables`, `_codec_fallback`), so their `encodings.<name>`
-modules are not here.
+`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules. `hashlib`
+itself is pcc's, because CPython's writes functions with `exec`. A program
+holds the single-byte codecs as tables (`_codec_tables`, `_codec_fallback`),
+so their `encodings.<name>` modules are not here.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -37,8 +36,8 @@ modules are not here.
 | `Lib/gettext.py` | 21784 | `5883d7898b8b0600bdc817ac054b54612e19659485f6cb3ddfc42a912ad45ffd` |
 | `Lib/glob.py` | 20083 | `0ab5c8629500211f0e09d2855afda42e6df5a02702e80afd7241427df2dc4360` |
 | `Lib/graphlib.py` | 12482 | `905c5e625e19dd472d4e960518f51e640b7ee44788cab81cad5bc4a9baaa011b` |
-| `Lib/heapq.py` | 23398 | `70210fab9de1fef44b4ec7fe5ece39ec0d0d243edd80ea973f2c56515633a050` |
 | `Lib/gzip.py` | 27745 | `6a9f2ca536b1db70a773427952aee435a35fe8a8f4703facabe256918750e1c8` |
+| `Lib/heapq.py` | 23398 | `70210fab9de1fef44b4ec7fe5ece39ec0d0d243edd80ea973f2c56515633a050` |
 | `Lib/hmac.py` | 10399 | `534223e79f40ea3907652809850c7f8a4254d2e9816a10ff623a5abe75b0f397` |
 | `Lib/io.py` | 4736 | `1b75584d4efcc612dc0db2ae98619408276585a106f0544879edb5e25b55430a` |
 | `Lib/keyword.py` | 1085 | `c19283cfc26952b350c9dfb75c51bd7d2670c08587dd19b8c63f71179e836ea2` |
@@ -61,6 +60,7 @@ modules are not here.
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
+| `Lib/statistics.py` | 62238 | `a37d2238bf63d464b16aaa76e017061bd06061a56b7d49ebf9da987513382bc5` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
 | `Lib/tarfile.py` | 123255 | `f5bcac71ef3ffff786a92fabe16dfd93b9ef9497a39d2843ebecb99179fdaa26` |
@@ -71,12 +71,19 @@ modules are not here.
 | `Lib/trace.py` | 29631 | `914775ca3a1ddc86c3bbdeadeb0389d553c8d672517a8555fb70c494722e7839` |
 | `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
 | `Lib/types.py` | 11744 | `9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58` |
+| `Lib/uuid.py` | 38384 | `bab6d1ad54f2b6e7faaa8485404fd3a092aa05f1ff32c33fe3355c754de01758` |
 | `Lib/warnings.py` | 1966 | `142225786de63c593f1c9abdacf5b4fc0b05dd847f6bed0ebb4b4aa2d4d93b02` |
 | `Lib/wave.py` | 25114 | `880bdd3146b6a4a54a34b0f03412e8aba0f3ffd18d746773bbd4f34ae9f0fa0e` |
 | `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |
 | `Lib/webbrowser.py` | 30148 | `723aa8f2cfe4838d3710a448e821c7863caaf98f699e078a51a2c47f07a4f3cd` |
+| `Lib/zipapp.py` | 8722 | `5509b095419623128ba2378ceb8bd823d395516be928198a070a240be9873715` |
 | `Lib/__phello__/__init__.py` | 97 | `56f7ed595e767c558ded05def14b682893105daf504500c3443b458ca2431bc6` |
 | `Lib/__phello__/spam.py` | 97 | `56f7ed595e767c558ded05def14b682893105daf504500c3443b458ca2431bc6` |
+| `Lib/compression/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `Lib/compression/bz2.py` | 60 | `0179b1d941eb89941776a5a4a92108c2680cc3b9da614998ca5e621617ce8bf8` |
+| `Lib/compression/gzip.py` | 64 | `20c9914eeadab67976d460979f111c0679f6c515ad2430df605a592bac71f7e8` |
+| `Lib/compression/lzma.py` | 64 | `b9c1d0a5a84f0af8c022db06732a2a9331186cb1fc589123ab39d53525491352` |
+| `Lib/compression/zlib.py` | 64 | `421ce16560784b698eeda5052235308e80807889847393845eeec9ffc4f4f7d7` |
 | `Lib/email/__init__.py` | 1759 | `dafca994154b9a6eb2b69d0e6e69e7596f397c2aec9bc62702259f4b39bd111a` |
 | `Lib/email/_encoded_words.py` | 8542 | `a3c3de0ee744eef46a351d6b1eb21abd6c47aa1a534a52339bca4c6100c357d7` |
 | `Lib/email/_header_value_parser.py` | 115793 | `1d8984280159778b11e8da7824b146cbcd1b8ff0112778e83bfb84f4131b99b8` |
@@ -97,12 +104,6 @@ modules are not here.
 | `Lib/email/policy.py` | 10698 | `7d0ff920c898e682403d40e9131f07a390a0da0e9164b41c9987054f94166da2` |
 | `Lib/email/quoprimime.py` | 9866 | `d5cadc6903aa0e977d44b46d21608ed7dc4ba99ab6d910a052826402bbda8e14` |
 | `Lib/email/utils.py` | 16602 | `5d11b79625396853b83605ab88e5cea3cb2ede41b4c2b53228b13e38fbb557ea` |
-| `Lib/zipapp.py` | 8722 | `5509b095419623128ba2378ceb8bd823d395516be928198a070a240be9873715` |
-| `Lib/compression/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `Lib/compression/bz2.py` | 60 | `0179b1d941eb89941776a5a4a92108c2680cc3b9da614998ca5e621617ce8bf8` |
-| `Lib/compression/gzip.py` | 64 | `20c9914eeadab67976d460979f111c0679f6c515ad2430df605a592bac71f7e8` |
-| `Lib/compression/lzma.py` | 64 | `b9c1d0a5a84f0af8c022db06732a2a9331186cb1fc589123ab39d53525491352` |
-| `Lib/compression/zlib.py` | 64 | `421ce16560784b698eeda5052235308e80807889847393845eeec9ffc4f4f7d7` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |
 | `Lib/encodings/ascii.py` | 1248 | `578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3` |
@@ -153,16 +154,18 @@ modules are not here.
 | `Lib/encodings/utf_8_sig.py` | 4133 | `1ef3da8d8aa08149e7f274dc64dbfce2155da812e5258ca8e8f832428d3b5c2d` |
 | `Lib/encodings/uu_codec.py` | 2846 | `587d63e669a8f399ee7d5b12ec80a69472ca7e3ce96d851a5d8f76e6779b1963` |
 | `Lib/encodings/zlib_codec.py` | 2204 | `6ef01e8d3a5fe1cc52f7b5ae008df12f1dbce7304111bf8d4758f1bfc0115759` |
-| `Lib/compression/_common/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `Lib/compression/_common/_streams.py` | 8902 | `c09f01c7bec582849c0c7b3b35d67bd68ee61938d5d70be25c33821da19c0f76` |
-| `Lib/compression/zstd/__init__.py` | 8597 | `ebba0072efbdc07a7c4a9ea31d3314824d463e494609b248f44c939ab9dd2180` |
-| `Lib/compression/zstd/_zstdfile.py` | 12325 | `84da3160987a2ee10f3b99813a68e70f16ec42a52612fef32581eb628aabc720` |
 | `Lib/html/__init__.py` | 4775 | `923d82d821e75e8d235392c10c145ab8587927b3faf9c952bbd48081eebd8522` |
 | `Lib/html/entities.py` | 75512 | `d9c65fb2828dbc1f3e399058a341d51e9375ec5bca95a8e92599c41bd5b78bde` |
 | `Lib/html/parser.py` | 23058 | `5c5ed245889135564e75dfed9a47aeb6b4d3e5a2e9614d918a986767e3747539` |
 | `Lib/string/__init__.py` | 12659 | `76fa02fa29f029cf1b0a25ab635fe0d5b859c6981d8be9832636fd8d2a565ba5` |
 | `Lib/string/templatelib.py` | 956 | `cafa8b20e15ffc8839a93aacd64f9e28b6596055a04e0ece4d789575ab36b057` |
 | `Lib/urllib/parse.py` | 51074 | `178fce6bb504b9e544ac22015778554234c63865d94374913f988bb731e0d825` |
+| `Lib/zipfile/__init__.py` | 92928 | `210a63aaad3105c3c8d22cbe4abd6690407f3f9e220ab01eba232436a7394316` |
+| `Lib/zipfile/__main__.py` | 58 | `e418cdbb27adf0063e3cec28179ac6b7bdb6ac743bb49d157f450551fcf38be2` |
+| `Lib/compression/_common/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `Lib/compression/_common/_streams.py` | 8902 | `c09f01c7bec582849c0c7b3b35d67bd68ee61938d5d70be25c33821da19c0f76` |
+| `Lib/compression/zstd/__init__.py` | 8597 | `ebba0072efbdc07a7c4a9ea31d3314824d463e494609b248f44c939ab9dd2180` |
+| `Lib/compression/zstd/_zstdfile.py` | 12325 | `84da3160987a2ee10f3b99813a68e70f16ec42a52612fef32581eb628aabc720` |
 | `Lib/email/mime/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
 | `Lib/email/mime/application.py` | 1316 | `84cd51ceac08e42b7fd0af9dbaad59afee9a62fb7ba3adeb54c28728a32fcb87` |
 | `Lib/email/mime/audio.py` | 2999 | `5dcd137f6fa1548648c0a4120eebee5a5d0aee5329d3e33f5d7ae917574e1e7b` |
@@ -172,8 +175,6 @@ modules are not here.
 | `Lib/email/mime/multipart.py` | 1614 | `5be186cfbf465c7d6d523ccb8628057b7f774e247c4cf526dc40659bb5bd9742` |
 | `Lib/email/mime/nonmultipart.py` | 684 | `e93a956cf8cc781fc8c36e1fd2d2c3105f2e258df5465292c2980abef2f3d3ed` |
 | `Lib/email/mime/text.py` | 1389 | `214c42aa6c1d74320177d8bdc75de5a8490362b1fdd869e0327eb5ce17b3dc8c` |
-| `Lib/zipfile/__init__.py` | 92928 | `210a63aaad3105c3c8d22cbe4abd6690407f3f9e220ab01eba232436a7394316` |
-| `Lib/zipfile/__main__.py` | 58 | `e418cdbb27adf0063e3cec28179ac6b7bdb6ac743bb49d157f450551fcf38be2` |
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
 | `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |
