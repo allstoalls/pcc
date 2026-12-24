@@ -1,0 +1,20 @@
+import tempfile, os, sys, stat, warnings
+d = tempfile.mkdtemp(prefix="pre", suffix="suf"); n = os.path.basename(d); print(n.startswith("pre"), n.endswith("suf"), len(n), oct(stat.S_IMODE(os.stat(d).st_mode)), tempfile.gettempprefix(), tempfile.gettempprefixb(), type(tempfile.gettempdir()), type(tempfile.gettempdirb()))
+fd, p = tempfile.mkstemp(".txt", "a", d, text=True); os.write(fd, b"x\n"); os.close(fd); print(os.path.dirname(p) == d, p.endswith(".txt"), open(p).read(), oct(stat.S_IMODE(os.stat(p).st_mode)))
+with tempfile.TemporaryFile("w+", dir=d) as f: f.write("hello"); f.seek(0); print(f.read(), sorted(os.listdir(d)) == [os.path.basename(p)])
+with tempfile.NamedTemporaryFile(dir=d, suffix=".bin") as f: f.write(b"abc"); f.flush(); name = f.name; print(os.path.exists(name), open(name, "rb").read(), f.closed, f.seekable(), repr(f).startswith("<tempfile._TemporaryFileWrapper"))
+print(os.path.exists(name))
+f = tempfile.NamedTemporaryFile("w", dir=d, delete=False); f.write("kept"); f.close(); print(open(f.name).read(), os.path.exists(f.name))
+with tempfile.NamedTemporaryFile(dir=d, delete_on_close=False) as f: f.write(b"1"); f.close(); print(os.path.exists(f.name))
+print(os.path.exists(f.name))
+s = tempfile.SpooledTemporaryFile(max_size=10, mode="w+"); s.write("12345"); print(s._rolled, s.tell(), s.name); s.write("6789012"); print(s._rolled, s.seek(0), s.read(), s.closed); s.close(); print(s.closed)
+b = tempfile.SpooledTemporaryFile(dir=d); b.write(b"ab\ncd"); b.seek(0); print(b.readlines(), list(b), b.truncate(2), b.getvalue() if hasattr(b, "getvalue") else None, b.fileno() > 0)
+with tempfile.TemporaryDirectory(dir=d) as t:
+    os.mkdir(os.path.join(t, "sub")); open(os.path.join(t, "sub", "f"), "w").close(); print(os.path.isdir(t))
+print(os.path.exists(t))
+t = tempfile.TemporaryDirectory(dir=d); print(repr(t).startswith("<TemporaryDirectory"), os.path.isdir(t.name)); t.cleanup(); print(os.path.exists(t.name))
+print(tempfile.template, tempfile.TMP_MAX, os.path.dirname(tempfile.mktemp(dir=d)) == d)
+for c in (lambda: tempfile.mkstemp("a", b"b"), lambda: tempfile.mkstemp(dir="/no/such/dir"), lambda: tempfile.NamedTemporaryFile("r", dir=d).write(b"x")):
+    try: print(c())
+    except (TypeError, OSError, ValueError) as e: print(type(e).__name__, str(e).split(":")[0])
+import shutil; shutil.rmtree(d); print(os.path.exists(d))

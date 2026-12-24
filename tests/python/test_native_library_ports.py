@@ -20,17 +20,18 @@ _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "__hello__", "__phello__/__init__", "__phello__/spam", "_colorize", "_markupbase", "_opcode_metadata",
-    "_py_warnings", "_strptime", "_weakrefset", "antigravity", "argparse", "base64", "bz2", "calendar", "cmd",
-    "codecs", "colorsys", "configparser", "difflib", "dis", "filecmp", "fileinput", "fnmatch", "getopt",
-    "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities",
-    "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
-    "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
-    "selectors", "shlex", "shutil", "stat", "statistics", "string/__init__", "string/templatelib",
-    "stringprep", "tabnanny", "tarfile", "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types",
-    "urllib/parse", "uuid", "warnings", "wave", "weakref", "webbrowser", "zipapp",
+    "_py_warnings", "_strptime", "_weakrefset", "antigravity", "argparse", "base64", "bz2", "calendar",
+    "cmd", "codecs", "colorsys", "configparser", "difflib", "dis", "filecmp", "fileinput", "fnmatch",
+    "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__",
+    "html/entities", "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path",
+    "numbers", "opcode", "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter",
+    "sched", "secrets", "selectors", "shelve", "shlex", "shutil", "stat", "statistics", "string/__init__",
+    "string/templatelib", "stringprep", "subprocess", "tabnanny", "tarfile", "tempfile", "textwrap", "this",
+    "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "uuid", "warnings", "wave", "weakref",
+    "webbrowser", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ("compression", "email", "encodings", "zipfile") for path in (_STDLIB / folder).rglob("*.py")))
+    for folder in ("compression", "dbm", "email", "encodings", "zipfile", "zoneinfo") for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
     "random": r'''

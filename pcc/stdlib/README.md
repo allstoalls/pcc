@@ -78,6 +78,10 @@ that bring them back.
 | `fcntl`, `termios` | port | macOS and Linux |
 | `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
 | `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
+| `select`, `selectors` | port | `select` is Modules/selectmodule.c in Python over system calls: `select`, `poll` and `kqueue` on macOS, `select`, `poll` and `epoll` on Linux, `select` on Windows. `selectors` is CPython's file |
+| `subprocess`, `tempfile` | CPython's file | see `unchanged_modules.README.md`. `subprocess` runs over `_posixsubprocess`; on Windows a smaller module of pcc's (`_subprocess_windows`) stands in for it, because there is no `_winapi` |
+| `zoneinfo`, `_zoneinfo` | CPython's files | see `unchanged_modules.README.md`. `_zoneinfo` gives the class the texts of CPython's C module |
+| `dbm`, `shelve`, `_dbm` | CPython's files | see `unchanged_modules.README.md`. `_dbm` is Modules/_dbmmodule.c in Python over macOS's libSystem; there is no `_gdbm`, and `dbm.sqlite3` needs `sqlite3` |
 | `string`, `string.templatelib`, `_string`, `_templatelib` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_string`; `_templatelib` holds the `Template` and `Interpolation` that a t-string makes. Source text given to `exec` cannot hold a t-string yet |
 | `email` | CPython's files | see `unchanged_modules.README.md` |
 | `_uuid` | port | Modules/_uuidmodule.c in Python over macOS's libSystem |
