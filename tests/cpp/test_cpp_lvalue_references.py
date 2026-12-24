@@ -119,7 +119,6 @@ def test_copy_declarations_have_real_identity_without_copy_execution(access):
     ('struct S{static void operator=(int);};','cpp.invalid-assignment-operator'),
     ('struct S{void operator=(int=0);};','cpp.invalid-assignment-operator'),
     ('void operator=(int);','cpp.invalid-assignment-operator'),
-    ('int n;void f(int&r=n);','cpp.unsupported.default-argument-context'),
 ))
 def test_invalid_bindings_and_unimplemented_lifetimes_stay_explicit(source,code):
     with pytest.raises(CppDiagnostic) as caught:

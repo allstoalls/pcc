@@ -75,6 +75,49 @@ def named_function(parser, keyword):
     return token, name, symbol
 
 
+def qualified_identifier(parser, first):
+    """An identifier of a qualified name that starts at the position `first`, or `operator@` after a `::`."""
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if (parser._peek().value == 'operator' and parser.cursor.position != first
+            and ordinary_class_result_context(parser)):
+        return declaration_name(parser)
+    return parser._identifier()
+
+
+def named_assignment(parser, naming, receiver, coord):
+    """`C::operator=(argument)`, for the C subobject of the class lvalue `receiver` or of `*this`.
+
+    Each class has an `operator=`, so the name never means that of a base.
+    """
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.cpp.class_values import assign
+    from pcc.frontends.cpp.classes import require_complete
+    from pcc.frontends.cpp.implicit_members import assignment_candidates
+    from pcc.frontends.cpp.inheritance import base_subobject, require_accessible_base
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.types import unqualified
+    naming = unqualified(naming)
+    require_complete(naming, coord)
+    if receiver is None:
+        this = parser._implicit_object(naming, coord)
+        receiver = Expression(c_ast.UnaryOp('*', this.node, coord), unqualified(this.dtype).pointee, True,
+                              discarded_known=True)
+    owner = unqualified(receiver.dtype)
+    if owner is not naming:
+        require_accessible_base(parser.scope, owner, naming, coord)
+        receiver = base_subobject(parser, receiver, naming, coord)
+    parser._expect('(')
+    arguments = parser._call_arguments()
+    if len(arguments) != 1:
+        raise CppDiagnostic('cpp.no-viable-overload', "'operator=' takes one argument", coord)
+    group = assignment_candidates(parser, naming)
+    if (_observable(receiver.node) or getattr(arguments[0].dtype, 'cpp_braced_list', False)
+            or group is not None and any(getattr(method, 'method_virtual', False) for method in group.overloads)):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'this call of operator= by its qualified name is not implemented', coord)
+    return assign(parser, receiver, arguments[0], coord)
+
+
 def callable_object(dtype):
     """A function, a pointer to one or a class object: `x(...)` is no call of a function named x."""
     from pcc.frontends.cpp.classes import is_class_type
@@ -171,12 +214,15 @@ def _viable(resolve):
 def _observable(node):
     """Whether evaluating this address can have an effect or see one."""
     from pcc.frontends.c.ast import c_ast
-    while isinstance(node, (c_ast.UnaryOp, c_ast.StructRef)):
-        if isinstance(node, c_ast.StructRef):
+    while isinstance(node, (c_ast.UnaryOp, c_ast.StructRef, c_ast.Cast)):
+        if isinstance(node, c_ast.Cast):
+            node = node.expr
+        elif isinstance(node, c_ast.StructRef):
             if node.type == '->':
                 return True
             node = node.name
-        elif node.op in ('*', '&') and isinstance(node.expr, (c_ast.ID, c_ast.UnaryOp, c_ast.StructRef)):
+        elif (node.op in ('*', '&')
+                and isinstance(node.expr, (c_ast.ID, c_ast.UnaryOp, c_ast.StructRef, c_ast.Cast))):
             node = node.expr
         else:
             return True
@@ -189,13 +235,13 @@ def _shift_member_wins(parser, group, functions, operands, coord):
     [over.match.funcs]/4 models the implicit object as a reference. A pointer
     would give a different conversion rank when competing with a free function.
     """
-    from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.members import accepting_object, object_pointer_type
     from pcc.frontends.cpp.sema import Symbol, resolve_overload
     from pcc.frontends.cpp.types import ReferenceType
 
     combined = Symbol(group.name, "function", coord)
     combined.overloads.extend(functions.overloads)
-    for method in group.overloads:
+    for method in accepting_object(group.overloads, operands[0].rvalue_object):
         receiver = ReferenceType(object_pointer_type(method).pointee)
         candidate = Symbol(method.name, "function", method.coord, dtype=method.dtype,
                            parameters=(receiver,) + method.parameters)
@@ -247,6 +293,9 @@ def call(parser, operator, operands, coord, candidates=None):
             return None
         if _prefers_builtin(parser, operator, operands, group, functions, coord):
             return None
+    if group is not None and receiver.xvalue_object is not None:
+        from pcc.frontends.cpp.references import object_of_xvalue
+        return call(parser, operator, (object_of_xvalue(receiver), *arguments), coord, candidates)
     if group is not None and pending_node(receiver.node):
         return through_object(parser, receiver, coord,
                               lambda held: call(parser, operator, (held, *arguments), coord, candidates))
@@ -321,6 +370,7 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
     selected = parameters = None
     if group is not None:
         address = Expression(receiver.node, PointerType(receiver.dtype))
+        address.rvalue_object = receiver.rvalue_object or not receiver.lvalue
         selected = _selected(lambda: select_member_overload(parser, group, address, arguments, coord))
         if selected is not None:
             parameters = [ReferenceType(object_pointer_type(selected).pointee), *selected.parameters]

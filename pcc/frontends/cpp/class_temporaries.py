@@ -17,7 +17,7 @@ from pcc.frontends.cpp.class_values import trivially_copied
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, unqualified
+from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, array_type, unqualified
 
 ALWAYS, SOMETIMES, REPEATED = 0, 1, 2
 
@@ -33,14 +33,20 @@ class FullExpression:
         self.objects = {}  # The construction statement of each symbol.
 
 
+def _copied_to_functions(parser):
+    """Whether the nodes being bound are a default that several functions or calls copy."""
+    binding = getattr(parser, "default_argument_binding", None)
+    return (binding is not None and not binding.at_call
+            or getattr(parser, "default_initializer_receivers", None) is not None)
+
+
 def materialize(parser, expression, coord):
     """The object that holds a class prvalue, and the statement that constructs it."""
     from pcc.frontends.cpp.class_result_lifetimes import construct
     from pcc.frontends.cpp.parser import Expression
     owner = parser.full_expression
     evaluated = not parser.unevaluated_depth
-    if evaluated and (owner is None or getattr(parser, "default_argument_binding", None) is not None
-                      or getattr(parser, "default_initializer_receivers", None) is not None):
+    if evaluated and (owner is None or _copied_to_functions(parser)):
         unsupported(coord, "a class temporary here has no full-expression that destroys it")
     dtype = unqualified(expression.dtype)
     symbol = Symbol("<temporary>", "value", coord, dtype=dtype,
@@ -59,8 +65,7 @@ def own(parser, construction, symbol):
     if parser.unevaluated_depth:
         return
     owner = parser.full_expression
-    if (owner is None or getattr(parser, "default_argument_binding", None) is not None
-            or getattr(parser, "default_initializer_receivers", None) is not None):
+    if owner is None or _copied_to_functions(parser):
         unsupported(symbol.coord, "a class temporary here has no full-expression that destroys it")
     owner.objects[construction] = symbol
     parser.open_temporaries[construction] = symbol
@@ -70,6 +75,9 @@ def through_object(parser, expression, coord, use):
     """`use` the object of a class prvalue inside its full-expression."""
     from pcc.frontends.cpp.class_result_calls import CallResultPlan
     held, construction = materialize(parser, expression, coord)
+    held.rvalue_object = True
+    if expression.constant_object:
+        held.dtype = ConstType(held.dtype)
     result = use(held)
     if isinstance(result.node, CallResultPlan):
         result.node.preparation.insert(0, construction)
@@ -119,6 +127,9 @@ def extended(parser, expression, reference, coord):
     expression = converted_scalar(parser, expression, referent, coord)
     dtype = unqualified(expression.dtype)
     if not pending_node(expression.node):
+        held = _extended_value(parser, expression, referent, coord)
+        if held is not None:
+            return held
         if not converts(dtype, referent, expression.lvalue, parser.types, expression.null_pointer):
             return _extended_scalar(parser, expression, reference, coord)
         expression = converted(parser, referent, [parser._decay_array(expression)], coord, copy_initialization=True)
@@ -132,6 +143,23 @@ def extended(parser, expression, reference, coord):
     held = Expression(c_ast.ID(symbol.c_name, coord), dtype, True, discarded_known=True)
     held.materialized = True
     return held, statements
+
+
+def _extended_value(parser, expression, referent, coord):
+    """The object of a class prvalue that is a C value, and its declaration, or None. It needs no destructor."""
+    from pcc.frontends.cpp.class_values import available
+    from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    from pcc.frontends.cpp.parser import Expression
+    dtype = unqualified(expression.dtype)
+    if (expression.lvalue or expression.xvalue_object is not None or expression.assignment_result
+            or not is_class_type(dtype) or not (dtype is referent or derived_to_base(dtype, referent))
+            or not (available(parser, dtype) or empty_value(dtype))):
+        return None
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    held = Expression(c_ast.ID(name, coord), dtype, True, discarded_known=True)
+    held.materialized = True
+    return held, [parser._decl(name, dtype, coord, end_value(parser, expression.node, dtype, coord))]
 
 
 def _extended_scalar(parser, expression, reference, coord):

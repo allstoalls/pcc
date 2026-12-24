@@ -402,6 +402,8 @@ class ClassDefinition:
                              else member.dtype, member.coord),
                 None, c_ast.Constant("int", "1", member.coord)
                 if getattr(member, "bool_bit_field", False) else None, member.coord,
+                align=() if not member.member_alignment else (c_ast.Alignas(
+                    c_ast.Constant("int", str(member.member_alignment), member.coord), member.coord),),
             )
             for member in self.members
         ]
@@ -624,14 +626,14 @@ def _unnamed_typedef(parser, keyword, declarations):
     return dtype
 
 
-def _class_alignment(parser):
-    """[dcl.align] The strictest nonzero alignment applies to the record."""
+def _requested_alignment(parser, entity):
+    """[dcl.align] The strictest nonzero alignment applies to the record or the member."""
     from pcc.frontends.cpp.block_alignment import take_specifiers
     token = parser._peek()
     requested = take_specifiers(parser)
     if requested > 16:
         raise CppDiagnostic("cpp.unsupported.extended-alignment",
-                            "class alignment above 16 bytes requires extended storage support", token.coord)
+                            entity + " alignment above 16 bytes requires extended storage support", token.coord)
     return requested
 
 
@@ -645,7 +647,7 @@ def parse_class(parser):
         _unsupported(keyword, "class template semantics are not implemented")
     if parser.scope.kind not in ("namespace", "class"):
         _unsupported(keyword, "local and nested class semantics are not implemented")
-    requested = _class_alignment(parser) if parser._peek().value == "alignas" else 0
+    requested = _requested_alignment(parser, "class") if parser._peek().value == "alignas" else 0
     name = parser._identifier()
     dtype = _declare_class(parser, keyword, name)
     if requested:
@@ -796,6 +798,9 @@ def _parse_class_definition(parser, keyword, dtype):
             if token.value == "template":
                 parser._template(member_definition=definition)
                 continue
+            if token.value == "[":  # An attribute: `[[noreturn]]`.
+                _append_member(definition, parser._function(member_definition=definition))
+                continue
             if token.value in ("static", "constexpr", "inline"):
                 from pcc.frontends.cpp.static_data_members import declare_placeholder
                 if declare_placeholder(parser, definition):
@@ -813,8 +818,12 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(parser, definition))
                 continue
+            alignment = _requested_alignment(parser, "member") if token.value == "alignas" else 0
             member_start = parser.cursor.position
             mutable = parser._accept("mutable") is not None
+            if alignment and parser._peek().value in ("static", "extern", "inline", "constexpr", "class", "struct", "union"):
+                raise CppDiagnostic("cpp.unsupported.alignment",
+                                    "alignas is not implemented for this member", token.coord)
             if parser._peek().value in ("static", "extern", "inline"):
                 if mutable:
                     raise CppDiagnostic("cpp.invalid-mutable", "mutable applies only to non-static data members", token.coord)
@@ -870,6 +879,8 @@ def _parse_class_definition(parser, keyword, dtype):
                         _unsupported(member, "mixed data/function declarator lists are not implemented")
                     if mutable:
                         raise CppDiagnostic("cpp.invalid-mutable", "mutable applies only to data members", member.coord)
+                    if alignment:
+                        raise CppDiagnostic("cpp.invalid-alignment", "alignas applies only to data members", token.coord)
                     parser.cursor.position = member_start
                     _append_member(definition, parser._function(member_definition=definition))
                     function_member = True
@@ -881,6 +892,9 @@ def _parse_class_definition(parser, keyword, dtype):
                         _unsupported(bit_field, "only named one-bit bool fields in non-union classes are implemented")
                 symbol = definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
                 symbol.bool_bit_field = bit_field is not None
+                symbol.member_alignment = alignment
+                if alignment and bit_field is not None:
+                    raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
                 if dtype.is_union and parser._peek().value in ("=", "{"):
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
                 if parser._peek().value in ("=", "{"):
@@ -918,7 +932,8 @@ def _parse_class_definition(parser, keyword, dtype):
         # After every member prototype and before any published body.
         from pcc.frontends.cpp.virtual_functions import complete_class
         definition.method_declarations.extend(complete_class(parser, definition))
-    if dtype.requested_alignment or any(array_type(member.dtype) for member in definition.members):
+    if dtype.requested_alignment or any(array_type(member.dtype) or member.member_alignment
+                                        for member in definition.members):
         from pcc.frontends.cpp.size_queries import sizeof_type
         sizeof_type(dtype, parser.types, dtype.coord)
     # Complete deletion/triviality before binding any deferred expression:
@@ -1154,7 +1169,8 @@ def _member_of_xvalue(parser, result, member):
 def member_access(parser, expression, operator, member):
     """Resolve a data member, check access, then emit the shared C StructRef."""
     if operator == '.' and expression.xvalue_object is not None:
-        return _member_of_xvalue(parser, member_access(parser, expression.xvalue_object, operator, member), member)
+        from pcc.frontends.cpp.references import object_of_xvalue
+        return _member_of_xvalue(parser, member_access(parser, object_of_xvalue(expression), operator, member), member)
     if operator == '.' and pending_node(expression.node):
         from pcc.frontends.cpp.class_temporaries import through_object
         return through_object(parser, expression, member.coord,

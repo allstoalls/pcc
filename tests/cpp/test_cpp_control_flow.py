@@ -133,13 +133,6 @@ class ScalarControlFlowTests(unittest.TestCase):
         self.diagnostic("int run(){while(0){}continue;return 0;}", "cpp.jump-outside-loop")
         self.parse("void f(){while(0){while(1){break;}continue;}}")
 
-    def test_unimplemented_condition_declarations_and_init_are_explicit(self):
-        self.diagnostic("int run(){if(int x=2)return x;return 0;}",
-                        "cpp.unsupported.condition-declaration")
-        self.diagnostic("int run(){while(int x=2){return x;}return 0;}",
-                        "cpp.unsupported.condition-declaration")
-        self.diagnostic("int run(){if(1;true)return 1;return 0;}", "cpp.unsupported.syntax")
-
     def test_void_condition_and_void_logical_operand_are_rejected(self):
         for statement in ("if(f())return 1;", "while(f())return 1;", "!f();",
                           "f()&&true;", "f()==f();"):

@@ -48,7 +48,9 @@ def call(parser, expression, operator, first, object_class):
     if parser.cursor.tokens[parser.cursor.position - 1] is not first:
         fail(coord, 'qualified operator or reconstructed names require their own grammar')
     parser.cursor.position -= 1
-    name = parse_qualified_name(parser.cursor, parser._identifier)
+    from pcc.frontends.cpp.operators import named_assignment, qualified_identifier
+    start = parser.cursor.position
+    name = parse_qualified_name(parser.cursor, lambda: qualified_identifier(parser, start))
     if len(name.tokens) < 2:
         fail(coord, 'qualified member call requires a class qualifier')
     symbol = ordinary_qualifier(parser, name, object_class, coord)
@@ -60,6 +62,9 @@ def call(parser, expression, operator, first, object_class):
         raise CppDiagnostic('cpp.invalid-member-access', 'qualifying class is not the object class or its base', coord)
     if naming is not object_class:
         require_accessible_base(parser.scope, object_class, naming, coord)
+    if name.identifier.value == 'operator=' and (operator == '->' or expression.lvalue):
+        return named_assignment(parser, naming, expression if operator == '.' else parser._unary_expression(
+            '*', expression, coord), coord)
     group, declaring = find_member(naming, name.identifier.value)
     if group is None or group.kind != 'function':
         fail(coord, 'qualified data/member-type access is not implemented')

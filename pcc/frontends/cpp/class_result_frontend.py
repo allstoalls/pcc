@@ -16,6 +16,8 @@ def finish_return(parser, expression, coord):
     if expression is None:
         raise CppDiagnostic('cpp.return-value-required', 'class return needs a result object', coord)
     dtype = abi.result_type
+    from pcc.frontends.cpp.conversion_functions import converted as converted_class
+    expression = converted_class(parser, expression, dtype, coord)
     if unqualified(expression.dtype) is not dtype:
         if not converts(expression.dtype, dtype, expression.lvalue, parser.types, expression.null_pointer):
             raise CppDiagnostic('cpp.unsupported.class-result-prvalue',

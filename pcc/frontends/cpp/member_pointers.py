@@ -200,6 +200,8 @@ def parse_address(parser, coord):
     parser.uses_member_pointers = True
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, member.coord)
+    if selected.method_ref_qualifier:
+        unsupported(member.coord, "a pointer to a member function with a ref-qualifier is not implemented")
     dtype = MemberPointerType(declaring, FunctionType(selected.dtype, selected.parameters), selected.method_const)
     return _value(parser, c_ast.ID(selected.c_name, member.coord), dtype, coord)
 

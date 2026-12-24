@@ -151,8 +151,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    The corresponding `bytes` and `bytearray` methods use ASCII rules.
    **PyTorch has the same acceptance as NumPy.** pcc1 builds the unmodified 2.16.0 sources, links, imports
    `torch` and passes PyTorch's own CPU tests; pcc0 may come first. Host pcc0 compiles
-   [10 of the 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census). Next are `<tuple>`,
-   `<compare>` and `<variant>`, which stops 60 of them.
+   [12 of the 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census) at `d36bb8f02`. Next are
+   `<bit>`, `<ranges>`, `<chrono>`, the number conversions of `<string>` and `<iostream>`, which stop 57 of them.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit

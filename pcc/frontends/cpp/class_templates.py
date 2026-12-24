@@ -80,6 +80,8 @@ class ClassTemplatePattern:
         self.full_specialization = False
         # The tokens of a class body that each specialization binds.
         self.retained_body, self.definition_serial = None, 0
+        # Those of a class that has typed members too (retained_class_templates.binds_tokens).
+        self.member_tokens = None
 
     @property
     def declares_friends(self):
@@ -371,6 +373,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     if packs is not None or belongs(parser, pattern, partial):
         retain(parser, pattern, previous)
         return
+    start = parser.cursor.position
     base = None
     if parser._peek().value == ':':
         # [temp.dep]/3: a nondependent base is bound at the definition.
@@ -546,6 +549,10 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     pattern.class_key = keyword.value
     from pcc.frontends.cpp.class_template_members import bind_patterns
     bind_patterns(parser, pattern)
+    if not partial:
+        from pcc.frontends.cpp.sema import declaration_serial
+        pattern.member_tokens = tuple(parser.cursor.tokens[start:parser.cursor.position - 1])
+        pattern.definition_serial = declaration_serial()
 
 
 def parse_alias_pattern(parser, owner, access):
@@ -849,8 +856,8 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
     from pcc.frontends.cpp.constant_calls import resume, suspend
     evaluation = suspend(parser)
     try:
-        if pattern.retained_body is not None:
-            from pcc.frontends.cpp.retained_class_templates import instantiate
+        from pcc.frontends.cpp.retained_class_templates import binds_tokens, instantiate
+        if binds_tokens(pattern, arguments):
             instantiate(parser, dtype, pattern, arguments, coord)
             dtype.layout_state = 'complete'
             return

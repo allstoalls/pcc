@@ -29,14 +29,21 @@ def parse_switch(parser):
         raise CppDiagnostic("cpp.unsupported.switch-templates",
                             "dependent switch/case instantiation is not implemented", token.coord)
     parser._expect("(")
-    if parser._is_declaration():
-        raise CppDiagnostic("cpp.unsupported.switch-condition-declaration",
-                            "switch condition/init declarations require separate lifetime scopes", parser._peek().coord)
-    condition = parser._expression()
-    if parser._peek().value == ";":
-        raise CppDiagnostic("cpp.unsupported.switch-init-statement",
-                            "switch init-statements require separate lifetime scopes", parser._peek().coord)
-    parser._expect(")")
+    from pcc.frontends.cpp import condition_declarations
+    if not condition_declarations.has_init_statement(parser) and not condition_declarations.declared(parser):
+        condition = parser._expression()
+        parser._expect(")")
+        return _switch(parser, token, condition)
+    with condition_declarations.Block(parser) as block:
+        condition_declarations.init_statement(parser, block)
+        condition = (condition_declarations.declare(parser, block) if condition_declarations.declared(parser)
+                     else parser._expression())
+        parser._expect(")")
+        return block.statement(_switch(parser, token, condition), token.coord)
+
+
+def _switch(parser, token, condition):
+    """The rest of a switch statement after its condition."""
     from pcc.frontends.cpp.conversion_functions import constant_operand
     condition = constant_operand(parser, condition, token.coord)
     parser._require_value(condition, allow_class=True)

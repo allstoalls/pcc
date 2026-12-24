@@ -68,7 +68,8 @@ def instantiate_body(parser, instance, request_coord):
     scope = parameter_scope(origin.class_definition.scope, origin.template_parameters, arguments)
     body_scope = Scope(scope)
     body_scope.forbidden_redeclarations = frozenset(scope.names)
-    saved = enter(parser, origin.retained_body, body_scope, scope, origin.definition_serial)
+    tokens = origin.member_tokens if origin.retained_body is None else origin.retained_body
+    saved = enter(parser, tokens, body_scope, scope, origin.definition_serial)
     try:
         parameters, declarations, this = [], [], None
         if not instance.method_static:

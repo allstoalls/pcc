@@ -175,7 +175,7 @@ int cpp_test_entry() {
 '''),
 ]
 INVALID = [
-    ('#include <functional>\nint main(){std::function<int(int)> f=3;return 0;}', 'cpp.unsupported.syntax'),
+    ('#include <functional>\nint main(){std::function<int(int)> f=3;return 0;}', 'cpp.not-callable'),
     ('#include <functional>\nint main(){const std::function<int(int)> f;f=nullptr;return 0;}', 'cpp.no-viable-overload'),
     ('#include <functional>\nint main(){std::function<int(int)> f;return f(1,2);}', 'cpp.no-viable-overload'),
 ]

@@ -128,8 +128,6 @@ def test_cpp_control_host_owned_artifact_is_deterministic(owned_only, name, sour
 @pytest.mark.parametrize(
     "source,code",
     (
-        ("int cpp_test_entry(){if(int x=2)return x;return 0;}",
-         "cpp.unsupported.condition-declaration"),
         ("int cpp_test_entry(){int n=1;if constexpr(n)return 1;return 0;}",
          "cpp.unsupported.if-constexpr"),
         ("void f(){}int cpp_test_entry(){if(f())return 1;return 0;}", "cpp.void-value"),

@@ -26,7 +26,7 @@ def active_instance(parser):
 
 
 def select(parser, group, receiver, arguments, coord, explicit=None):
-    survey, binding_errors = candidates(parser, group, arguments, coord, explicit)
+    survey, binding_errors = candidates(parser, group, arguments, coord, explicit, rvalue=receiver.rvalue_object)
     if not survey.overloads and binding_errors and all(
             exc.code == binding_errors[0].code for exc in binding_errors):
         raise binding_errors[0]
@@ -37,15 +37,18 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
     return selected.member_origin
 
 
-def candidates(parser, group, arguments, coord, explicit=None):
-    """The candidates, with the object as first parameter, and the errors of those that were not examined."""
+def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
+    """The candidates, with the object as first parameter, and the errors of those that were not examined.
+
+    `rvalue`: the object is that of an rvalue.
+    """
     from pcc.frontends.cpp.member_template_instances import make_candidate
-    from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.members import accepting_object, object_pointer_type
     from pcc.frontends.cpp.parameter_packs import expanded
     survey = Symbol(group.name, 'function', coord)
     _types, arrays = separate(argument_types(arguments))
     binding_errors = []
-    for origin in expanded(group, _types, explicit).overloads:
+    for origin in accepting_object(expanded(group, _types, explicit).overloads, rvalue):
         method = origin
         defaults = tuple(getattr(origin, 'default_arguments', (None,) * len(origin.parameters)))
         if origin.template_parameters:
@@ -113,17 +116,16 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
         try:
             receiver = parser._implicit_object(group.class_owner, coord)
         except CppDiagnostic as exc:
-            if exc.code != 'cpp.nonstatic-member-without-object':
+            if exc.code not in ('cpp.nonstatic-member-without-object', 'cpp.lambda-uncaptured'):
                 raise
-            receiver = None
+            receiver, missing = None, exc
     actuals = [parser._decay_array(arg) for arg in arguments]
     probe = receiver if receiver is not None else Expression(None, PointerType(group.class_owner))
     selected = select(parser, group, probe, actuals, coord, explicit)
     parser.scope.check_member_access(selected, coord)
     is_static = getattr(selected, 'method_static', False)
     if receiver is None and not is_static:
-        raise CppDiagnostic('cpp.nonstatic-member-without-object',
-                            'a non-static member requires an object', coord)
+        raise missing
     parser._check_call_value_abi(selected, coord)
     if (parser.constant_manifest and selected.template_origin is not None
             and selected.template_origin.constexpr_function):

@@ -170,12 +170,6 @@ INVALID = (
 )
 # Valid C++17 that must stay diagnosed, never miscompiled.
 GAPS = (
-    ('destructor-by-value',
-     'struct S{int n;~S(){}};S f(S s){return s;}',
-     'cpp.unsupported.class-value-abi'),
-    ('copy-constructor-by-value',
-     'struct S{int n;S(const S&o):n(o.n){}S(int v):n(v){}};int f(S s){return s.n;}',
-     'cpp.unsupported.class-value-abi'),
     ('class-through-ellipsis',
      'struct S{int n;};int v(int,...);int f(){S s{1};return v(1,s);}',
      'cpp.unsupported.class-value-abi'),

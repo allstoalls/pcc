@@ -95,6 +95,12 @@ def static_value(parser, expression, dtype, coord):
     if array_type(expression.dtype) and expression.symbol is not None:
         expression = parser._decay_array(expression)
     converted = parser._convert(expression, dtype, coord)
+    if unqualified(dtype) == "nullptr":
+        # Its only value is a constant. An operand that has to be evaluated may not be one.
+        if not expression.null_pointer:
+            raise not_static(parser, expression, converted, "cpp.unsupported.static-initialization-analysis",
+                             "a nullptr_t static initializer requires a null pointer constant", coord)
+        return converted, None
     if pointer_type(dtype):
         from pcc.frontends.cpp.function_pointers import names_function
         if (expression.null_pointer or expression.static_address is not None

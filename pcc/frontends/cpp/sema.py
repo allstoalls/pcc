@@ -69,6 +69,9 @@ class Symbol:
         self.nonthrowing_condition = None
         self.bind_condition = None
         self.noreturn = False
+        self.address_name = None  # The C parameter that points to the object (class_parameters.py).
+        self.method_ref_qualifier = None  # "&" or "&&" after the parameters of a member function.
+        self.member_alignment = 0  # What `alignas` requests for a data member.
         self.overloads = []
         self.template_parameters = ()
         self.scalar_reference_template = False
@@ -78,6 +81,7 @@ class Symbol:
         self.pattern = None
         # The tokens of a template body that each instantiation binds.
         self.retained_body = None
+        self.member_tokens = None  # The body of a member template that is also bound to typed Patterns.
         # Substitutes template arguments into the signature. Only function
         # templates of that kind have it, defined or not.
         self.bind_signature_type = None
@@ -495,7 +499,7 @@ class Scope:
 
     def add_using_declaration(self, symbol, coord):
         if symbol.name in self.forbidden_redeclarations:
-            raise CppDiagnostic("cpp.redeclaration", "for-init name redeclared in outermost loop body", coord)
+            raise CppDiagnostic("cpp.redeclaration", "a name from the parentheses of the statement is redeclared in its outermost block", coord)
         if symbol.kind in ("namespace", "namespace-alias"):
             raise CppDiagnostic("cpp.using-namespace-name", "using-declaration cannot name a namespace", coord)
         if getattr(symbol, "class_owner", None) is not None:
@@ -542,7 +546,7 @@ class Scope:
 
     def declare(self, symbol):
         if symbol.name in self.forbidden_redeclarations:
-            raise CppDiagnostic("cpp.redeclaration", "for-init name redeclared in outermost loop body", symbol.coord)
+            raise CppDiagnostic("cpp.redeclaration", "a name from the parentheses of the statement is redeclared in its outermost block", symbol.coord)
         hidden = self.lookup_lexical(symbol.name)
         if hidden is not None and hidden.kind in ("template-type", "template-value"):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
@@ -846,7 +850,7 @@ def function_specialization(origin, bindings, explicit_arguments=None):
                             c_name=mangle_instance(origin, bindings),
                             arity=len(origin.parameters), dtype=bind(origin.dtype, bindings),
                             parameters=tuple(bind(p, bindings) for p in origin.parameters))
-    specialization.template_origin = origin
+    specialization.template_origin, specialization.noreturn = origin, origin.noreturn
     specialization.template_arguments = bindings
     specialization.explicit_template_arguments = explicit_arguments
     specialization.constexpr = origin.constexpr

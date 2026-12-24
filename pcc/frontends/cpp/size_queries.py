@@ -28,6 +28,20 @@ def _record_layout(dtype, size, alignment):
     return CAbiScalarLayout(-(-size // alignment) * alignment, alignment)
 
 
+def member_layout(member, types):
+    """The storage of a data member, with the alignment that its `alignas` requests ([dcl.align])."""
+    if isinstance(unqualified(member.dtype), ReferenceType):
+        layout = pointer_scalar_layout()
+    else:
+        layout = object_layout(member.dtype, types, member.coord)
+    if not member.member_alignment:
+        return layout
+    if member.member_alignment < layout.alignment:
+        raise CppDiagnostic("cpp.invalid-alignment",
+                            "alignas cannot weaken the alignment of the member's type", member.coord)
+    return CAbiScalarLayout(layout.size, member.member_alignment)
+
+
 def object_layout(dtype, types, coord):
     if isinstance(dtype, ReferenceType):
         return object_layout(dtype.referent, types, coord)
@@ -50,8 +64,7 @@ def object_layout(dtype, types, coord):
                 bits = (bits + 1) % 8
             else:
                 bits = 0
-                stored = PointerType("void") if isinstance(unqualified(member.dtype), ReferenceType) else member.dtype
-                fields.append(object_layout(stored, types, member.coord))
+                fields.append(member_layout(member, types))
         if plain.is_union:
             # [class.union]/2: every member starts at offset 0.
             alignment = max([1] + [field.alignment for field in fields])
