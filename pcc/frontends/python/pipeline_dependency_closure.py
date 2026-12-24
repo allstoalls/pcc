@@ -2873,6 +2873,7 @@ def _expand_recursive_stdlib(
         if _native_stdlib_root_for_path(cur_src) is not None:
             import_names = _linked_provider_edges(cur_mod, import_names)
         import_names.extend(_named_provider_edges(cur_mod, source))
+        import_names.extend(_pipeline_codec_links.needed_codec_modules(cur_mod))
         for import_name in import_names:
             top = import_name.split(".")[0]
             if (import_name in ("builtins", "weakref") and import_name not in seen
@@ -2974,6 +2975,7 @@ def _expand_required_native_builtin_providers(
         else:
             import_names = _linked_provider_edges(mod_name, import_names)
         import_names.extend(_named_provider_edges(mod_name, source))
+        import_names.extend(_pipeline_codec_links.needed_codec_modules(mod_name))
         for import_name in import_names:
             provider_name = import_name.split(".", 1)[0]
             component = (

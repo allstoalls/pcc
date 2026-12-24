@@ -25,10 +25,10 @@ _UNCHANGED = (
     "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__",
     "html/entities", "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path",
     "numbers", "opcode", "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter",
-    "sched", "secrets", "selectors", "shelve", "shlex", "shutil", "stat", "statistics", "string/__init__",
-    "string/templatelib", "stringprep", "subprocess", "tabnanny", "tarfile", "tempfile", "textwrap", "this",
-    "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "uuid", "warnings", "wave", "weakref",
-    "webbrowser", "zipapp",
+    "sched", "secrets", "selectors", "shelve", "shlex", "shutil", "socket", "stat", "statistics",
+    "string/__init__", "string/templatelib", "stringprep", "subprocess", "tabnanny", "tarfile", "tempfile",
+    "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "uuid", "warnings",
+    "wave", "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ("compression", "dbm", "email", "encodings", "zipfile", "zoneinfo") for path in (_STDLIB / folder).rglob("*.py")))
