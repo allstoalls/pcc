@@ -6,8 +6,9 @@ import pytest
 
 from pcc.proof import extract_described_fixed as extract
 from pcc.proof.described_fixed_slots import amd64_actual_slots, arm64_actual_slots
-from pcc.proof.memory import At, Field
+from pcc.proof.memory import At, Count, Field, Link, Null
 from pcc.proof.prelude import Cons, Nil
+from pcc.proof.described_fixed_slots_source import fixed_extent_projection, fixed_bind_trace, Write
 from pcc.proof.session import CheckError, Session
 from tests.proof.support import confirm_natively
 
@@ -60,6 +61,16 @@ def test_fixed_visitor_extraction_is_current():
     ("store_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET, descriptor)",
      "store_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET, owner)"),
     ("if offset < _OBJECT_FIELDS_OFFSET or offset > prefix - 8", "if offset < 0 or offset > prefix - 8"),
+    ("(descriptor_bytes % 8) != 0", "(descriptor_bytes % 8) != 1"),
+    ("fixed_refs > available", "fixed_refs >= available"),
+    ("element_refs != available - fixed_refs", "element_refs < available - fixed_refs"),
+    ("fixed_refs > (prefix - _OBJECT_FIELDS_OFFSET) // 8", "fixed_refs > prefix // 8"),
+    ("offset > prefix - 8", "offset > prefix"),
+    ("previous: i64 = _OBJECT_FIELDS_OFFSET - 8", "previous: i64 = 0"),
+    ("store_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET, repeat_count)",
+     "store_i64(owner, _OBJECT_FIELDS_OFFSET, repeat_count)"),
+    ("ptr_is_null(load_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET)) == 0",
+     "ptr_is_null(load_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET)) != 0"),
     ("__pcc_freestanding__ = True", "__pcc_freestanding__ = True\nload_i64 = lambda *args: 0"),
 ])
 def test_fixed_extractor_refuses_unreviewed_source(tmp_path, old, new):
@@ -94,4 +105,70 @@ def test_wrong_slot_or_role_has_no_proof(tmp_path, old, new):
     session = Session(roots=[str(tmp_path)])
     with pytest.raises(CheckError, match="is required") as wrong:
         session.check_file(str(path))
+    confirm_natively(path, wrong.value)
+
+
+def _fixed_extent(words, size, repeats=0):
+    # Checked descriptor read: malformed headers must reject before any slot
+    # table access they have not authorized. Null has no readable table.
+    fields = (0, 0, 0, 0, 0) if words is None else words[:5]
+    def read(address):
+        assert address >= 40 and address % 8 == 0
+        assert words is not None and address + 8 <= min(size, len(words) * 8)
+        return words[address // 8]
+    return fixed_extent_projection(words is None, size, *fields, repeats, read)
+
+
+@pytest.mark.parametrize("words,size,repeats", [
+    (None, 40, 0),
+    ([1, 64, 0, 0, 0], -1, 0),
+    ([1, 64, 0, 0, 0], 39, 0),
+    ([1, 64, 0, 0, 0], 41, 0),
+    ([1, 64, 0, 0, 0, 32], 48, 0),
+    ([2, 64, 0, 0, 0], 40, 0),
+    ([1, 31, 0, 0, 0], 40, 0),
+    ([1, 64, -1, 0, 0], 40, 0),
+    ([1, 64, 0, -1, 0], 40, 0),
+    ([1, 64, 0, 0, -1], 40, 0),
+    ([1, 64, 0, 0, 0], 40, -1),
+    ([1, 64, 0, 0, 0], 40, 1),
+    ([1, 64, 0, 1, 0], 40, 0),
+    ([1, 32, 0, 1, 0, 32], 48, 0),
+    ([1, 64, 0, 0, 1, 0], 48, 0),
+    ([1, 64, 0, 1, 0, -1], 48, 0),
+    ([1, 64, 0, 1, 0, 24], 48, 0),
+    ([1, 64, 0, 1, 0, 33], 48, 0),
+    ([1, 64, 0, 1, 0, 64], 48, 0),
+    ([1, 64, 0, 2, 0, 48, 32], 56, 0),
+    ([1, 64, 0, 2, 0, 32, 32], 56, 0),
+])
+def test_fixed_projection_rejects_bad_geometry(words, size, repeats):
+    extent = _fixed_extent(words, size, repeats)
+    assert extent == -1
+    assert fixed_bind_trace(At(1, 0), 64, extent, Null(), 0, At(2, 0)) == Nil()
+
+
+def test_fixed_projection_accepts_actual_maps_and_private_writes():
+    owner, descriptor = At(1, 0), At(2, 0)
+    for _, size, slots in pinned_regargs_layouts():
+        words = [1, size, 0, len(slots), 0, *slots]
+        extent = _fixed_extent(words, len(words) * 8)
+        assert extent == size
+        assert fixed_bind_trace(owner, size, extent, Null(), 0, descriptor) == Cons(
+            Write(24, Count(0)), Cons(Write(16, Link(descriptor)), Nil()))
+        for args in ((Null(), size, extent, Null(), 0),
+                     (owner, size - 1, extent, Null(), 0),
+                     (owner, size, extent, descriptor, 0),
+                     (owner, size, extent, Null(), 1)):
+            assert fixed_bind_trace(*args, descriptor) == Nil()
+
+
+def test_wrong_binding_write_has_no_proof(tmp_path):
+    source = (PROOF / "described_fixed_slots.py").read_text()
+    old = "Cons(Write(24, Count(nonneg(0))), Cons(Write(16, Link(descriptor)), Nil()))"
+    assert source.count(old) == 1
+    path = tmp_path / "wrong_binding.py"
+    path.write_text(source.replace(old, old.replace("Write(24,", "Write(32,")))
+    with pytest.raises(CheckError, match="is required") as wrong:
+        Session(roots=[str(tmp_path)]).check_file(str(path))
     confirm_natively(path, wrong.value)
