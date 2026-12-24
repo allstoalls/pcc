@@ -62,6 +62,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "memoryview_objects",
     "metaclass_instance_checks",
     "nested_starred_unpacking",
+    "new_returns_subclass",
     "none_special_members",
     "nested_unpacking",
     "percent_format_mappings",
