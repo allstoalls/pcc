@@ -7,6 +7,7 @@ import hashlib
 import os
 import stat
 import struct
+from dataclasses import replace
 
 import pytest
 
@@ -21,6 +22,7 @@ from pcc.backend.elf_x86_64 import (
     SHF_TLS,
     SHF_WRITE,
     SHT_NOBITS,
+    SHT_NOTE,
     SHT_PROGBITS,
     STB_GLOBAL,
     STT_FUNC,
@@ -326,6 +328,21 @@ def test_static_link_applies_plt32_and_has_no_dynamic_or_section_surface():
     assert image[40:48] == b"\0" * 8
 
 
+def test_static_link_leaves_out_the_gnu_property_note_of_a_c_object():
+    # What gcc -fcf-protection writes: IBT and SHSTK. The program would state
+    # them only if every object did.
+    properties = bytes.fromhex("04000000 10000000 05000000 474e5500 020000c0 04000000 03000000 00000000")
+    start = _exit_42_object()
+    note = ElfSection(".note.gnu.property", SHT_NOTE, SHF_ALLOC, 8, properties)
+    annotated = parse_relocatable(emit_relocatable(replace(start, sections=(*start.sections, note))))
+    assert annotated.sections[-1].data == properties
+    assert link_static_executable([annotated]) == link_static_executable([start])
+
+    other = replace(start, sections=(*start.sections, replace(note, name=".note.ABI-tag")))
+    with pytest.raises(ElfError, match=r"allocated NOTE section '\.note\.ABI-tag' is not proven"):
+        link_static_executable([other])
+
+
 def _archive_selection_fixture():
     start = ElfObject(
         sections=(ElfSection(
@@ -370,6 +387,63 @@ def _archive_selection_fixture():
         + _ar_member("unused.o", emit_relocatable(unused))
     )
     return start, archive
+
+
+def _call_object(name, target, *, returns=None, extra=()):
+    """One object: ``name`` calls ``target``, or returns ``returns``."""
+    code = (bytes.fromhex("e8 00 00 00 00 c3") if returns is None
+            else b"\xb8" + struct.pack("<I", returns) + b"\xc3")
+    text = ElfSection(".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 16, code,
+                      relocations=(ElfRelocation(1, 2, R_X86_64_PLT32, -4),) if returns is None else ())
+    symbols = [ElfSymbol.null(), ElfSymbol(name, 1, 0, 6, STB_GLOBAL, STT_FUNC)]
+    if returns is None:
+        symbols.append(ElfSymbol(target, 0, 0, 0, STB_GLOBAL, STT_FUNC))
+    symbols.extend(ElfSymbol(value, 1, 0, 6, STB_GLOBAL, STT_FUNC) for value in extra)
+    return ElfObject(sections=(text,), symbols=tuple(symbols))
+
+
+def _calls(image, objects):
+    """Follow the call each of ``objects`` makes to the constant it reaches."""
+    text = bytes(image)
+    reached = []
+    for returns in objects:
+        body = text.index(b"\xb8" + struct.pack("<I", returns) + b"\xc3")
+        reached.append(sum(
+            1 for at in range(len(text) - 5)
+            if text[at] == 0xE8 and at + 5 + struct.unpack_from("<i", text, at + 1)[0] == body))
+    return reached
+
+
+def test_program_replaces_a_c_function_and_the_library_keeps_its_own():
+    # The library holds memcpy and memmove in one object, and its printf calls
+    # memcpy. The program defines memcpy and calls memmove and printf.
+    library = b"!<arch>\n" + b"".join(
+        _ar_member(name, emit_relocatable(obj)) for name, obj in (
+            ("start.o", _call_object("_start", "main")),
+            ("memory.o", _call_object("memcpy", "", returns=0x1111, extra=("memmove",))),
+            ("stdio.o", _call_object("printf", "memcpy")),
+        ))
+    program = [_call_object("main", "printf"), _call_object("memcpy", "", returns=0x2222),
+               _call_object("copy", "memcpy"), _call_object("move", "memmove")]
+    image = link_static_executable(program, archives=[library])
+    parse_static_executable(image)
+    # printf and move reach the library's object, copy reaches the program's.
+    assert _calls(image, (0x1111, 0x2222)) == [2, 1]
+
+    # A name that is not a C library function, or an archive that is not the C
+    # library, still has two definitions.
+    helper = _call_object("helper", "", returns=0x3333, extra=("memmove",))
+    renamed = b"!<arch>\n" + b"".join(
+        _ar_member(name, emit_relocatable(obj)) for name, obj in (
+            ("start.o", _call_object("_start", "main")), ("helper.o", helper)))
+    with pytest.raises(ElfError, match="duplicate strong definition of 'helper'"):
+        link_static_executable([_call_object("main", "memmove"), _call_object("helper", "", returns=1)],
+                               archives=[renamed])
+    other = b"!<arch>\n" + _ar_member("memory.o", emit_relocatable(
+        _call_object("memcpy", "", returns=0x1111, extra=("memmove",))))
+    with pytest.raises(ElfError, match="duplicate strong definition of 'memcpy'"):
+        link_static_executable([_call_object("_start", "memmove"),
+                                _call_object("memcpy", "", returns=0x2222)], archives=[other])
 
 
 @pytest.mark.parametrize("compact", [False, True])

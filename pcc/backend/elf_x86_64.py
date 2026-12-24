@@ -1050,6 +1050,38 @@ def read_archive(data: bytes, *, compact_relocations: bool = False) -> tuple[Elf
     return tuple(members)
 
 
+def _with_library_copies(members, definitions, entry: str):
+    """Rename the C functions the program defines inside the C library archive."""
+    from .c_library_names import library_copies, replaced_c_functions
+    replaced = replaced_c_functions(definitions)
+    if not replaced or entry in definitions:
+        return members
+    archive_names = set()
+    for member in members:
+        archive_names.update(member.defines)
+    copies = library_copies(replaced, archive_names, entry)
+    if not copies:
+        return members
+    renamed = []
+    for member in members:
+        if not any(name in member.defines or name in member.undefined for name in copies):
+            renamed.append(member)
+            continue
+        obj = member.object
+        symbols = tuple([
+            ElfSymbol(copies[symbol.name], symbol.section_index, symbol.value, symbol.size,
+                      symbol.binding, symbol.type, symbol.visibility)
+            if symbol.binding != STB_LOCAL and symbol.name in copies else symbol
+            for symbol in obj.symbols
+        ])
+        renamed.append(ElfArchiveMember(
+            member.name, type(obj)(obj.sections, symbols, obj.machine),
+            frozenset([copies.get(name, name) for name in member.defines]),
+            frozenset([copies.get(name, name) for name in member.undefined]),
+        ))
+    return tuple(renamed)
+
+
 def select_archive_members(
     members: tuple[ElfArchiveMember, ...],
     undefined: set[str],
@@ -1447,8 +1479,10 @@ def _link_static_executable_image(
             undefined.add(entry)
         selected_names = [] if archive_selections is not None else None
         selected, _remaining = select_archive_members(
-            (read_archive(archive_data, compact_relocations=compact_archive_relocations)
-             if _input_store is None else _input_store.read_archive(archive_index)),
+            _with_library_copies(
+                (read_archive(archive_data, compact_relocations=compact_archive_relocations)
+                 if _input_store is None else _input_store.read_archive(archive_index)),
+                definitions, entry),
             undefined,
             already_defined=set(definitions),
             selected_names=selected_names,
@@ -1524,6 +1558,11 @@ def _link_static_executable_image(
                     raise ElfError(f"non-alloc section {section.name!r} is not proven")
                 continue
             if section.type == SHT_NOTE:
+                if section.name == ".note.gnu.property" and not section.relocations:
+                    # The features a C compiler's object supports (CET, BTI).
+                    # The image has one only when every input does, and pcc's
+                    # objects state none, so the image states none either.
+                    continue
                 raise ElfError(f"allocated NOTE section {section.name!r} is not proven")
             if section.type == SHT_NOBITS and not section.flags & SHF_WRITE:
                 raise ElfError(f"NOBITS section {section.name!r} must be writable")

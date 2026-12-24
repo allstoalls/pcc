@@ -4,6 +4,7 @@ import hashlib
 import pytest
 from tests.elf_direct_rela_preimage import (
     ARCHIVE_OWNER_SHA256, ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER,
+    LIBRARY_CALL, LIBRARY_COPIES, LIBRARY_OWNER_SHA256, PROPERTY_NOTE, without_library_copies,
     BLOCK_OWNER_SHA256, BLOCK_CHECK, BLOCK_IMPORT, without_bytearray_block_check,
     without_archive_sequence_annotations,
     BASE_SHA256 as DIRECT_BASE, OWNER_SHA256 as DIRECT_OWNER,
@@ -19,8 +20,19 @@ def _live_owner():
     return (Path(__file__).resolve().parents[1] / "pcc/backend/elf_x86_64.py").read_text()
 
 
-def test_bytearray_storage_check_restores_the_exact_previous_owner():
+def test_library_copies_restore_the_exact_previous_owner():
     live = _live_owner()
+    assert hashlib.sha256(live.encode()).hexdigest() == LIBRARY_OWNER_SHA256
+    previous = without_library_copies(live)
+    assert hashlib.sha256(previous.encode()).hexdigest() == BLOCK_OWNER_SHA256
+    assert without_library_copies(previous) == previous
+    for change in (LIBRARY_COPIES, LIBRARY_CALL, PROPERTY_NOTE):
+        with pytest.raises(AssertionError):
+            without_library_copies(live.replace(change, change + "# drift\n"))
+
+
+def test_bytearray_storage_check_restores_the_exact_previous_owner():
+    live = without_library_copies(_live_owner())
     assert hashlib.sha256(live.encode()).hexdigest() == BLOCK_OWNER_SHA256
     previous = without_bytearray_block_check(live)
     assert hashlib.sha256(previous.encode()).hexdigest() == ARCHIVE_OWNER_SHA256

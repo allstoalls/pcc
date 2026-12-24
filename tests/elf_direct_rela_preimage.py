@@ -19,8 +19,30 @@ ARCHIVE_PARAMETER = '    archives: list[bytes] | tuple[bytes, ...] = (),'
 PREVIOUS_ARCHIVE_PARAMETER = '    archives: list[bytes] = (),'
 
 
+# C library copies for replaced functions, and the GNU property note.
+LIBRARY_OWNER_SHA256 = '1ab850f350afae1ef55508cd1dfb9901e18f2a1558ba3704579e126c385b01e4'
+LIBRARY_COPIES = 'def _with_library_copies(members, definitions, entry: str):\n    """Rename the C functions the program defines inside the C library archive."""\n    from .c_library_names import library_copies, replaced_c_functions\n    replaced = replaced_c_functions(definitions)\n    if not replaced or entry in definitions:\n        return members\n    archive_names = set()\n    for member in members:\n        archive_names.update(member.defines)\n    copies = library_copies(replaced, archive_names, entry)\n    if not copies:\n        return members\n    renamed = []\n    for member in members:\n        if not any(name in member.defines or name in member.undefined for name in copies):\n            renamed.append(member)\n            continue\n        obj = member.object\n        symbols = tuple([\n            ElfSymbol(copies[symbol.name], symbol.section_index, symbol.value, symbol.size,\n                      symbol.binding, symbol.type, symbol.visibility)\n            if symbol.binding != STB_LOCAL and symbol.name in copies else symbol\n            for symbol in obj.symbols\n        ])\n        renamed.append(ElfArchiveMember(\n            member.name, type(obj)(obj.sections, symbols, obj.machine),\n            frozenset([copies.get(name, name) for name in member.defines]),\n            frozenset([copies.get(name, name) for name in member.undefined]),\n        ))\n    return tuple(renamed)\n\n\n'
+LIBRARY_CALL = '            _with_library_copies(\n                (read_archive(archive_data, compact_relocations=compact_archive_relocations)\n                 if _input_store is None else _input_store.read_archive(archive_index)),\n                definitions, entry),\n'
+PREVIOUS_LIBRARY_CALL = '            (read_archive(archive_data, compact_relocations=compact_archive_relocations)\n             if _input_store is None else _input_store.read_archive(archive_index)),\n'
+PROPERTY_NOTE = '                if section.name == ".note.gnu.property" and not section.relocations:\n                    # The features a C compiler\'s object supports (CET, BTI).\n                    # The image has one only when every input does, and pcc\'s\n                    # objects state none, so the image states none either.\n                    continue\n'
+
+
+def without_library_copies(source):
+    """Restore the exact owner from before a program could replace a C function."""
+    if LIBRARY_COPIES not in source:
+        return source
+    assert hashlib.sha256(source.encode()).hexdigest() == LIBRARY_OWNER_SHA256
+    for snippet in (LIBRARY_COPIES, LIBRARY_CALL, PROPERTY_NOTE):
+        assert source.count(snippet) == 1
+    source = source.replace(LIBRARY_COPIES, "").replace(PROPERTY_NOTE, "")
+    source = source.replace(LIBRARY_CALL, PREVIOUS_LIBRARY_CALL)
+    assert hashlib.sha256(source.encode()).hexdigest() == BLOCK_OWNER_SHA256
+    return source
+
+
 def without_bytearray_block_check(source):
     """Restore the exact inline-storage owner for historical controls."""
+    source = without_library_copies(source)
     if BLOCK_CHECK not in source:
         return source
     assert hashlib.sha256(source.encode()).hexdigest() == BLOCK_OWNER_SHA256

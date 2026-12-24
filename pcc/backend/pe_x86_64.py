@@ -10,6 +10,7 @@ from .coff_x86_64_layout import (
     CoffError, CoffObject, CoffSection, CoffSymbol, ADDR64, ADDR32, ADDR32NB,
     REL32, SECREL, SECTION, parse_object,
 )
+from .c_library_names import library_copies, replaced_c_functions
 from .elf_x86_64 import read_archive_payloads
 
 _KERNEL32 = frozenset("""
@@ -18,7 +19,7 @@ VirtualAlloc VirtualFree VirtualProtect GetSystemInfo GetNativeSystemInfo
 GetProcessHeap HeapAlloc HeapReAlloc HeapFree GetLastError SetLastError
 GetStdHandle SetStdHandle ReadFile WriteFile CloseHandle CreateFileW LockFileEx UnlockFileEx
 DeleteFileW MoveFileExW CreateSymbolicLinkW CreateDirectoryW RemoveDirectoryW GetFileAttributesW
-SetFileAttributesW SetFileTime GetFileInformationByHandle GetFileInformationByHandleEx SetFileInformationByHandle GetFileSizeEx SetFilePointerEx
+SetFileAttributesW SetFileTime GetFileInformationByHandle GetFileInformationByHandleEx SetFileInformationByHandle ReOpenFile GetFileSizeEx SetFilePointerEx
 SetEndOfFile FlushFileBuffers GetCurrentDirectoryW SetCurrentDirectoryW
 GetFullPathNameW GetFinalPathNameByHandleW GetTempPathW GetTempFileNameW
 FindFirstFileW FindNextFileW FindClose GetModuleFileNameW GetModuleHandleW
@@ -26,7 +27,7 @@ LoadLibraryW FreeLibrary GetProcAddress GetCommandLineW LocalFree
 GetEnvironmentStringsW FreeEnvironmentStringsW GetEnvironmentVariableW
 SetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte
 CompareStringOrdinal
-CreateProcessW CreatePipe SetHandleInformation DuplicateHandle
+CreateProcessW CreatePipe SetNamedPipeHandleState SetHandleInformation DuplicateHandle
 InitializeProcThreadAttributeList UpdateProcThreadAttribute DeleteProcThreadAttributeList
 WaitForSingleObject WaitForMultipleObjects GetExitCodeProcess TerminateProcess
 CreateJobObjectW AssignProcessToJobObject SetInformationJobObject
@@ -374,6 +375,30 @@ def _merge_stack_maps(objects, compact_budget=None):
     return payload, tuple((offset, *targets[fid]) for fid, offset in offsets)
 
 
+def _with_library_copies(pool, definitions, entry):
+    """Rename the C functions the program defines inside the C library archive."""
+    replaced = replaced_c_functions(definitions)
+    if not replaced or entry in definitions:
+        return pool
+    archive_names = set()
+    for obj in pool:
+        for symbol in obj.symbols:
+            if symbol.external and symbol.section:
+                archive_names.add(symbol.name)
+    copies = library_copies(replaced, archive_names, entry)
+    if not copies:
+        return pool
+    renamed = []
+    for obj in pool:
+        symbols = tuple([
+            CoffSymbol(copies[symbol.name], symbol.section, symbol.value, True, symbol.function)
+            if symbol.external and symbol.name in copies else symbol
+            for symbol in obj.symbols
+        ])
+        renamed.append(CoffObject(obj.sections, symbols))
+    return renamed
+
+
 def link_executable(objects, *, archives=(), entry="pcc_windows_start",
                     image_base=0x140000000, compact_budget=None) -> bytes:
     objects = list(objects)
@@ -384,6 +409,7 @@ def link_executable(objects, *, archives=(), entry="pcc_windows_start",
     needed = set()
     for oi, obj in enumerate(objects):
         _add_symbols(obj, oi, definitions, needed)
+    pool = _with_library_copies(pool, definitions, entry)
     # Select archive members in the order a rescan from the first member
     # would: the lowest-index member defining a name that is needed (or the
     # entry) and still undefined. A member can only start to qualify when a
@@ -487,7 +513,8 @@ def _link_selected_objects(objects, definitions, imports, boundary_names,
     groups = {}
     for oi, obj in enumerate(objects):
         for si, sec in enumerate(obj.sections, 1):
-            if sec.name in (".note.GNU-stack", ".comment", ".pcc_stackmaps"):
+            if sec.name in (".note.GNU-stack", ".comment", ".llvm_addrsig",
+                            ".pcc_stackmaps"):
                 continue
             base = sec.name.split("$", 1)[0]
             if base.startswith(".rodata"):
@@ -756,8 +783,10 @@ def _link_selected_objects(objects, definitions, imports, boundary_names,
         size = _align(len(payload), 512)
         chunks.append(payload)
         chunks.append(b"\0" * (size - len(payload)))
+        # Windows refuses an image with a section of no size. An empty one keeps
+        # its page, which the sections after it are laid out behind.
         struct.pack_into("<8sIIIIIIHHI", image, opt + 240 + index * 40,
-                         name.encode().ljust(8, b"\0"), len(payload), address, size, raw,
-                         0, 0, 0, 0, flags)
+                         name.encode().ljust(8, b"\0"), max(1, len(payload)), address, size,
+                         raw if size else 0, 0, 0, 0, 0, flags)
         raw += size
     return b"".join(chunks)
