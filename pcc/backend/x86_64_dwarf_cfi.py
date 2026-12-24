@@ -141,13 +141,15 @@ def annotate_pcc_frame(lines: list[str], symbol: str, frame_size: int,
     while i < len(lines) - 1:
         line = lines[i]
         if line == restores[0]:
-            if lines[i:i + len(epilogue)] != epilogue:
+            last = lines[i + len(epilogue) - 1:i + len(epilogue)]
+            if (lines[i:i + len(epilogue) - 1] != epilogue[:-1]
+                    or not last or last[0] != "  ret" and not last[0].startswith("  jmp ")):
                 raise X86EncodeError("DWARF CFI requires the canonical PCC epilogue")
             rows.append(".cfi_remember_state")
             for restore, (_, reg_number, _) in zip(restores, saved):
                 rows.extend((restore, f".cfi_restore {reg_number}"))
             rows.extend((epilogue[-3], epilogue[-2], ".cfi_def_cfa 7, 8",
-                         ".cfi_restore 6", epilogue[-1], ".cfi_restore_state"))
+                         ".cfi_restore 6", last[0], ".cfi_restore_state"))
             i += len(epilogue)
             continue
         # Suppress certification for an unknown frame teardown. RSP-only

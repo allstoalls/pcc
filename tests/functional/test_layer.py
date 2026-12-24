@@ -385,6 +385,18 @@ def test_every_target_with_owned_output_accepts_the_layer(target):
     assert emit_owned_object(str(compile_program(program, target)), target)
 
 
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin"])
+def test_every_target_has_files_and_an_end_of_the_program(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    here, text = V("d"), Text(b"part")
+    uses = in_order(p("write_text", here, text, I(0), I(4)), p("seek", here, I(0), I(0)),
+                    p("read_text", here, p("fill_text", text, I(0), I(4), I(46)), I(0), I(4)), p("close", here))
+    program = Program((
+        *((None, Let("d", p(name, Text(b"part.bin\0")), uses)) for name in ("open_input", "open_output", "open_append", "open_update")),
+        ("leave", L(("n",), p("exit", p("add", V("n"), I(1))))), (None, Call(Global("leave"), (I(2),)))))
+    assert emit_owned_object(str(compile_program(program, target)), target)
+
+
 CAUGHT = Try(Call(Global("find"), (V("l"),)), "e", p("add", Field(V("e"), 0), I(100)))
 FIND = ("find", L(("l",), Switch(V("l"), (
     (("int", 0), Raise(Make(7, (I(5), Text(b"lost"))))),
