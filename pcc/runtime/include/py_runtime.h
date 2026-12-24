@@ -2403,18 +2403,10 @@ PyObject *py_runtime_error_if_unset(const char *helper_name,
  * the unhandled-exception handler at program top level. */
 void py_exc_print_unhandled(PyObject *exc);
 
-/* traceback.format_exc(): CPython-style traceback text for the
- * exception being handled. `exc` is borrowed and may be NULL (no
- * exception being handled — formats as "NoneType: None\n" like
- * CPython). Returns a new owned PyStrObject reference. */
+/* The text that the interpreter prints for an exception, for library modules
+ * that do not import traceback. `exc` is borrowed; NULL formats as
+ * "NoneType: None\n". Returns a new owned PyStrObject reference. */
 PyObject *py_exc_traceback_format_exc(PyObject *exc);
-
-/* traceback.print_exc(): same text as py_exc_traceback_format_exc,
- * written to stderr. `exc` is borrowed and may be NULL. */
-void py_exc_traceback_print_exc(PyObject *exc);
-/* Owned provider entrypoints: use the dynamic handled-exception root. */
-PyObject *py_exc_traceback_format_current(void);
-void py_exc_traceback_print_current(void);
 
 /* exc.__traceback__: traceback -> frame -> code objects built from the
  * frame records; NEW reference, None when no frame was recorded. */

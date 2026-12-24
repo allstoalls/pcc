@@ -97,10 +97,9 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
     from pcc.backend import macho_exec, macho_obj
     from pcc.backend.arm64_asm_driver import assemble_file
     from pcc.backend.owned_object_emit import emit_owned_object
-    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
-    from pcc.frontends.c.passes.context import PassContext
+    from pcc.frontends.c.codegen.c_codegen import postprocess_ir_text
     from pcc.frontends.cpp import CppParser
-    from tests.cpp.owned_execution import entry_definition
+    from tests.cpp.owned_execution import entry_definition, generate_owned_cpp_unit
     objects, entry, support = [], None, []
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, 'Popen', lambda *a, **k: pytest.fail('owned compile/link invoked a tool'))
@@ -111,9 +110,7 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
             if selected is not None:
                 assert entry is None, 'cpp_test_entry is defined more than once'
                 entry = selected
-            generator = CCodeGenerator(translation_unit_name=filename,
-                                       pass_ctx=PassContext(opt_level=0, target_triple=TARGET))
-            generator.generate_code(ast)
+            generator = generate_owned_cpp_unit(ast, source, filename, TARGET)
             ir = postprocess_ir_text(str(generator.module))
             objects.append(emit_owned_object(ir, TARGET))
             support = support or allocation_support(ir)

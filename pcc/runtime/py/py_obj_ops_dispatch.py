@@ -6179,7 +6179,9 @@ def _member_owner(function):
             cls = py_iter_adapter_type(8)  # range
             py_decref(cls)
             if pcc_class_owns_function(cls, function) == 0:
-                return null()
+                cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+                if ptr_is_null(cls) != 0 or pcc_class_owns_function(cls, function) == 0:
+                    return null()
         return cls
     if strcmp(owner, cstr("str")) == 0:
         return _builtin_type_class_for_tag(PY_TYPE_STR)

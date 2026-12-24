@@ -4,7 +4,6 @@ import hashlib
 import inspect
 import time
 import os
-import multiprocessing
 import subprocess
 import shutil
 import sys
@@ -1317,40 +1316,41 @@ class CEvaluator(object):
             ]
 
         max_workers = min(jobs, len(units))
-        if sys.implementation.name == "pcc":
-            # Native threads execute independent frontend jobs concurrently.
-            # Use the same bounded, ordered join as native object emission.
-            # An explicit C worker count is independent of the link budget.
-            from pcc.backend.macho_parallel import ordered_parallel_map
+        import sys
+        if sys.implementation.name != "pcc":
+            # CPython uses processes for CPU-bound parsing and code generation.
+            from concurrent.futures import ProcessPoolExecutor
 
-            def compile_unit(unit):
-                return _compile_translation_unit_artifact_job(
-                    unit, base_dir, use_system_cpp, include_dirs, cpp_args,
-                    cache_dir, use_compile_cache, frontend_opt_level,
-                    self.backend_sig, self.target_triple,
+            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+                return list(
+                    executor.map(
+                        _compile_translation_unit_artifact_job,
+                        units,
+                        repeat(base_dir),
+                        repeat(use_system_cpp),
+                        repeat(include_dirs),
+                        repeat(cpp_args),
+                        repeat(cache_dir),
+                        repeat(use_compile_cache),
+                        repeat(frontend_opt_level),
+                        repeat(self.backend_sig),
+                        repeat(self.target_triple),
+                    )
                 )
 
-            return ordered_parallel_map(units, compile_unit, jobs=max_workers)
+        # Native threads execute independent frontend jobs concurrently.
+        # Use the same bounded, ordered join as native object emission.
+        # An explicit C worker count is independent of the link budget.
+        from pcc.backend.macho_parallel import ordered_parallel_map
 
-        # CPython uses processes for CPU-bound parsing and code generation.
-        from concurrent.futures import ProcessPoolExecutor
-
-        with ProcessPoolExecutor(max_workers=max_workers) as executor:
-            return list(
-                executor.map(
-                    _compile_translation_unit_artifact_job,
-                    units,
-                    repeat(base_dir),
-                    repeat(use_system_cpp),
-                    repeat(include_dirs),
-                    repeat(cpp_args),
-                    repeat(cache_dir),
-                    repeat(use_compile_cache),
-                    repeat(frontend_opt_level),
-                    repeat(self.backend_sig),
-                    repeat(self.target_triple),
-                )
+        def compile_unit(unit):
+            return _compile_translation_unit_artifact_job(
+                unit, base_dir, use_system_cpp, include_dirs, cpp_args,
+                cache_dir, use_compile_cache, frontend_opt_level,
+                self.backend_sig, self.target_triple,
             )
+
+        return ordered_parallel_map(units, compile_unit, jobs=max_workers)
 
     @staticmethod
     def _normalize_opt_level(optimize):

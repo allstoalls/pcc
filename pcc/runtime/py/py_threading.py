@@ -939,6 +939,12 @@ def py_threading_member(o, name):
             return lock
         if strcmp(name, cstr("_waiters")) == 0:
             return _condition_waiter_list(o)
+        if (strcmp(name, cstr("_is_owned")) == 0 or strcmp(name, cstr("_release_save")) == 0
+                or strcmp(name, cstr("_acquire_restore")) == 0):
+            # Condition.__init__ takes these from a lock that has them.
+            lock = load_ptr(o, 48)
+            if load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_THREAD_RLOCK:
+                return py_obj_getattr(lock, name)
     if kind == _SYNC_SEMAPHORE or kind == _SYNC_BOUNDED:
         if strcmp(name, cstr("_value")) == 0:
             return py_int_from_i64(load_i64(o, 32))

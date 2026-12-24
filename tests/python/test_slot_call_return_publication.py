@@ -78,18 +78,6 @@ def test_dataclass_replace_publishes_actual_new_instance(arguments, helper):
 
 
 
-def test_traceback_format_result_is_owned_at_runtime_return():
-    body = _probe_function(_emit(
-        "import traceback\n"
-        "def probe():\n"
-        "    return slot_operand_probe(traceback.format_exc())\n"
-    ))
-    _assert_immediate_publication(
-        body, r"call ptr (?:\([^\n]*?\) )?@py_exc_traceback_format_current\(",
-    )
-    assert "@py_cpy_" not in body
-
-
 @pytest.mark.parametrize("annotation", ("bytes", "bytearray", "memoryview"))
 def test_indexed_comprehension_elements_use_owned_loop_slots(annotation):
     body = _probe_function(_emit(

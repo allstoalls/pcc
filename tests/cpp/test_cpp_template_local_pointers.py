@@ -83,6 +83,11 @@ def test_local_pointer_and_cv_constraints_keep_exact_failures(name, source, code
 
 
 CASES = (
+    # Former gap bodies are now concrete Linux/reference execution witnesses.
+    # Keep the original declarations and instantiate every supported body.
+    ('function-template-pointer-local', 'template<class T>T f(T value){T*local=&value;return*local;}int cpp_test_entry(){return f(42);}'),
+    ('function-template-cv-local', 'template<class T>T f(T value){const T local=value;return local;}int cpp_test_entry(){return f(42);}'),
+    ('volatile-local', 'template<class T>struct S{int f(){volatile int local=0;return local;}};int g(S<int>*p){return p->f();}int cpp_test_entry(){S<int>s;return g(&s)+42;}'),
     ('reference-local', 'template<class T>struct S{T*p;T f(){T&local=*p;local+=2;return local;}};int cpp_test_entry(){int n=40;S<int>s{&n};return s.f();}'),
     ('array-local', 'template<class T>struct S{T f(){T local[2]{40,2};return local[0]+local[1];}};int cpp_test_entry(){S<int>s;return s.f();}'),
     ('dependent-class-local', 'struct Tag{int n;Tag():n(42){}};template<class T>struct S{int f(){const T local;return local.n;}};int cpp_test_entry(){S<Tag>s;return s.f();}'),
@@ -113,3 +118,15 @@ PROGRAMS = tuple((name, ((name + '.cpp', source),)) for name, source in CASES) +
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_template_local_pointer_owned_artifacts_are_byte_stable(owned_only, name, units):
     assert compile_host_cpp(units) == compile_host_cpp(units)
+
+
+def test_volatile_member_public_and_direct_codegen_keep_each_access(owned_only):
+    from pcc.frontends.c.evaluator.c_evaluator import _compile_preprocessed_translation_unit_artifact
+    from tests.cpp.owned_execution import unit_ir
+
+    source = dict(CASES)["volatile-local"]
+    public = _compile_preprocessed_translation_unit_artifact(
+        "volatile-local.cpp", source, target_triple=TARGET, frontend_opt_level=0,
+    )
+    for ir in (str(public["ir_text"]), unit_ir(source, TARGET)):
+        assert (ir.count("store volatile i32"), ir.count("load volatile i32")) == (1, 1)

@@ -482,7 +482,8 @@ class Condition:
         import warnings
         warnings.warn('notifyAll() is deprecated, use notify_all() instead',
                       DeprecationWarning, stacklevel=2)
-        self.notify_all()
+        # The runtime's own object has its own method.
+        getattr(self, 'notify_all')()
 
 
 class Semaphore:

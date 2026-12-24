@@ -407,11 +407,35 @@ def test_cpp_replay_uses_actual_campaign_reference_and_integration_policy(tmp_pa
     ordinary = coverage.read(directories[('ordinary', 'linux-x86_64')] / 'receipt.json')
     integration = coverage.read(directories[('integration', 'linux-x86_64')] / 'receipt.json')
     reference = coverage.read(directories[('reference', 'linux-x86_64')] / 'receipt.json')
-    assert [batch['workers'] for batch in ordinary['batches']] == [6]
+    assert [batch['workers'] for batch in ordinary['batches']] == [4]
     assert [batch['workers'] for batch in integration['batches']] == [2]
     assert [batch['workers'] for batch in reference['batches']] == [2, 2]
     assert [sorted(row['nodeid'] for row in batch['outcomes']) for batch in reference['batches']] == [
         sorted(nodes) for _, _, _, nodes in runner.CPP_REFERENCE_EXACT_OWNERS]
+    # The producer and aggregate must agree on the exact ordinary Linux
+    # width. Never accept the old six-worker evidence, partial inventories,
+    # or a larger process-tree budget to hide the documented pressure.
+    ordinary_dir = directories[('ordinary', 'linux-x86_64')]
+    ordinary_batch = ordinary_dir / 'batch-000'
+    ordinary_inventory = ordinary_batch / 'inventory/gw3.json'
+    original_inventory = ordinary_inventory.read_bytes()
+    extra = ordinary_inventory.with_name('gw4.json')
+    extra.write_bytes(original_inventory)
+    assert any('exact worker inventories required' in e for e in join(data)['errors'])
+    extra.unlink()
+    ordinary_inventory.unlink()
+    assert any('exact worker inventories required' in e for e in join(data)['errors'])
+    ordinary_inventory.write_bytes(original_inventory)
+    original_receipt = (ordinary_dir / 'receipt.json').read_bytes()
+    mutate(ordinary_dir / 'receipt.json', lambda row: row['batches'][0].update(workers=6))
+    assert any('campaign summary differs' in e for e in join(data)['errors'])
+    (ordinary_dir / 'receipt.json').write_bytes(original_receipt)
+    result_path = ordinary_batch / 'result.json'
+    original_result = result_path.read_bytes()
+    mutate(result_path, lambda row: row.update(max_tree_rss_bytes=2 * runner.RSS))
+    assert any('incomplete/resource/cleanup guard' in e for e in join(data)['errors'])
+    result_path.write_bytes(original_result)
+    assert join(data)['status'] == 'PASS'
     # Neither an extra inventory in a narrow reference batch nor an absent
     # inventory in an integration-only compile batch may become a PASS.
     reference_inventory = directories[('reference', 'linux-x86_64')] / 'batch-000/inventory/gw2.json'

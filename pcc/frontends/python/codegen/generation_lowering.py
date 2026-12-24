@@ -619,10 +619,6 @@ class GenerationLoweringMixin:
             debug_codegen,
             "vthread may-park end " + str(len(may_park_names)),
         )
-        # Modules importing ``traceback``: synthesize handler bindings so
-        # ``traceback.format_exc()``/``print_exc()`` can read the handled
-        # exception (see NativeModuleAliasMixin._rewrite_traceback_handler_bindings).
-        self._rewrite_traceback_handler_bindings()
 
         # ``def`` is an executable rebinding statement.  Distinct same-named
         # definitions need distinct native bodies, and all reads/calls of that
@@ -822,7 +818,6 @@ class GenerationLoweringMixin:
                         "contextvars",
                         "warnings",
                         "textwrap",
-                        "traceback",
                     ):
                         self._register_native_builtin_module_alias(
                             as_name or mod_name,

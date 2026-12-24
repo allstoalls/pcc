@@ -108,7 +108,10 @@ def test_dynamic_regex_compile_releases_pattern_and_argument(tmp_path, pcc_runti
     source = tmp_path / "dynamic_compile_owner.py"
     source.write_text('''import re
 from pcc.extern import extern, c_int64
+from pcc.unsafe import global_addr, atomic_load_i32
 live = extern("pcc_os_heap_in_use_bytes", (), c_int64)
+def young_log_chunks() -> int:
+    return atomic_load_i32(global_addr("pcc_gc_young_log_chunk_count"), 0, "acquire")
 def scan(prefix: str, count: int):
     index = 0
     hits = 0
@@ -121,12 +124,15 @@ def scan(prefix: str, count: int):
     return hits
 def main():
     scan("alpha", 8)
+    chunks0 = young_log_chunks()
     before = live()
     first = scan("alpha", 1000)
+    chunks1 = young_log_chunks()
     middle = live()
     second = scan("alpha", 1000)
+    chunks2 = young_log_chunks()
     after = live()
-    print(first, second, middle - before, after - middle)
+    print(first, second, middle - before, after - middle, chunks0, chunks1, chunks2)
 main()
 ''')
     binary = tmp_path / "dynamic_compile_owner"
@@ -136,10 +142,7 @@ main()
         ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
                              capture_output=True, text=True, timeout=20)
         assert ran.returncode == 0, ran.stdout + ran.stderr
-        first, second, growth1, growth2 = map(int, ran.stdout.split())
-        assert first == second == 1000
-        if backend == 0:
-            assert growth1 < 16384 and growth2 < 16384, (growth1, growth2)
+        _assert_match_object_ownership(ran.stdout, 1000)
 
 
 def test_regex_sub_consumes_temporary_operands(tmp_path, pcc_runtime_archive):

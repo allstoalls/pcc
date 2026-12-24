@@ -2652,8 +2652,12 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
-    # sys.settrace and the like; only the reference interpreter needs types.
-    "_pcc_eval": ("_pcc_watch", "types"),
+    "_ast_parser": ("_pcc_tree",),  # its text names what brings the module
+    "_pcc_compile": ("_pcc_tree",),
+    "_pcc_symbols": ("_pcc_tree",),
+    # sys.settrace and the like; compile() of a tree; only the reference
+    # interpreter needs types.
+    "_pcc_eval": ("_pcc_tree", "_pcc_watch", "types"),
     "_pcc_frames": ("_pcc_watch",),
     "_pcc_jumps": ("_pcc_compile",),
     "_pcc_watch": ("_pcc_eval", "_pcc_frames"),  # a program that runs source has them
@@ -2662,8 +2666,8 @@ _UNLINKED_PROVIDER_EDGES = {
     # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
     "_typing": ("_pcc_eval", "_pcc_type_alias", "annotationlib", "builtins"),
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
-    "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
-    "ast": ("inspect",),  # get_docstring
+    "annotationlib": ("_ast_unparse", "_pcc_eval", "_pcc_tree", "annotationlib", "builtins"),  # a text evaluated
+    "ast": ("_ast_unparse", "_colorize", "_pcc_tree", "argparse", "inspect", "re"),
     # TLS, which brings ssl. These modules spell the names of the edges below.
     "asyncio": ("asyncio.sslproto",),
     "asyncio.base_events": ("asyncio.sslproto",),
@@ -2727,6 +2731,12 @@ _UNLINKED_PROVIDER_EDGES = {
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
     "trace": ("runpy",),  # its command line, for a module
+    # Colours, FrameSummary with columns, the corrected keyword of a
+    # SyntaxError, wide characters, the names near that of a missing module.
+    "traceback": (
+        "_ast", "_ast_parser", "_colorize", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
+        "unicodedata",
+    ),
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
@@ -2750,6 +2760,10 @@ _SYS_TOOL_NAMES = (
 # stands for any import of it; another counts wherever it is a whole word.
 # Whoever calls copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = tuple([
+    ("traceback", name, target)
+    for name in ("SyntaxError", "exec")
+    for target in ("codeop", "difflib", "io", "keyword", "tokenize", "unicodedata")
+]) + tuple([
     (provider, name, target)
     for provider, name in (
         ("annotationlib", "evaluate"), ("annotationlib", "call_evaluate_function"),
@@ -2758,7 +2772,17 @@ _NAMED_PROVIDER_EDGES = tuple([
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
 ]) + (
+    ("ast", ".main", "argparse"),
+    ("ast", ".dump", "_colorize"),
     ("ast", "get_docstring", "inspect"),
+    ("ast", "get_source_segment", "re"),
+    ("ast", ".unparse", "_ast_unparse"),
+    # A tree that compile() gets, or changes for ast.parse(optimize=...).
+    ("ast.", "compile", "_pcc_tree"),
+    ("ast.", "optimize", "_pcc_tree"),
+    ("from ast import", "compile", "_pcc_tree"),
+    ("from ast import", "optimize", "_pcc_tree"),
+    ("compile", "PyCF_ONLY_AST", "_pcc_tree"),
     ("asyncio", "ssl", "asyncio.sslproto"),
     ("asyncio", "sslproto", "asyncio.sslproto"),
     ("asyncio", "start_tls", "asyncio.sslproto"),
@@ -2848,6 +2872,11 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),
     ("trace", ".main", "runpy"),
+    ("traceback", "colorize", "_colorize"),
+    ("traceback", "colorize", "unicodedata"),
+    ("traceback", "end_colno", "_ast"),
+    ("traceback", "end_colno", "_ast_parser"),
+    ("traceback", "end_colno", "unicodedata"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
@@ -2868,10 +2897,12 @@ _NAMED_PROVIDER_EDGES = tuple([
 ])
 
 
-# Modules that a provider imports by a name it computes.
+# Modules that a provider imports by a name it computes, or that importlib
+# imports in what the provider calls.
 _COMPUTED_PROVIDER_EDGES = {
     "dbm": ("dbm.dumb", "dbm.ndbm"),
     "importlib.resources": ("importlib.readers",),  # the reader of a loader, which it asks
+    "pyclbr": ("tokenize",),  # get_source; without it a module has no classes
 }
 
 
@@ -2894,12 +2925,13 @@ def _linked_provider_edges(module_name, names):
 
 
 def _named_provider_edges(module_name, source):
+    source = _without_inactive_runtime_imports(source)
     found = []
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
         if (module_name == provider or module_name.endswith("_" + provider)
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
-                or provider not in source.replace("__weakref__", "")):
+                or not _names_module(source.replace("__weakref__", ""), provider)):
             continue
         if name[0] == ".":
             used = _reads_module_member(source, provider, name[1:])
@@ -2907,15 +2939,25 @@ def _named_provider_edges(module_name, source):
             used = _imports_module(source, provider)
         else:
             used = _has_word(source, name)
-        if used:
+        # A library module that only writes about the other does not use it.
+        if used and (_locate_native_stdlib_module_source(module_name) is None or _imports_module(source, provider)):
             found.append(target)
     return found
 
 
+def _names_module(source, module):
+    package, _dot, name = module.rpartition(".")
+    return module in source or (
+        package != "" and "from " + package + " import " in source and _has_word(source, name))
+
+
 def _imports_module(source, module):
+    package, _dot, name = module.rpartition(".")
     for line in source.splitlines():
         line = line.strip()
-        if line.startswith(("import ", "from ")) and _has_word(line, module):
+        if line.startswith(("import ", "from ")) and (
+                _has_word(line, module)
+                or package != "" and line.startswith("from " + package + " import ") and _has_word(line, name)):
             return True
     return False
 

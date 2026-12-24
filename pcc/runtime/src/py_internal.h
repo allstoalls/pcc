@@ -1339,6 +1339,7 @@ typedef struct PyFrameRecord {
     int32_t     line;
     int32_t     flags;      /* bit 0 owned strings, bit 1 materialized */
     int64_t     carets;
+    const void *code;       /* the definition's descriptor or NULL */
 } PyFrameRecord;
 
 /* Exception object layout.

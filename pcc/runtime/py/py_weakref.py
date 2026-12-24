@@ -93,6 +93,8 @@ pcc_gc_backend0_is_weak_candidate = extern(
     "pcc_gc_backend0_is_weak_candidate", (c_ptr,), c_int64
 )
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
@@ -808,6 +810,26 @@ def py_weakref_refs_of(target, out) -> int:
 @c_abi_export("py_weakref_count")
 def py_weakref_count(target) -> int:
     return py_weakref_refs_of(target, null())
+
+
+@c_abi_export("py_weakref_first")
+def py_weakref_first(target):
+    """What the ``__weakref__`` of an instance reads, NEW: its first weak
+    reference or None; NULL when its class keeps none, with an exception only
+    if finding that out raised."""
+    cls = pcc_gc_load_ptr(target, ptr_add(target, PYINSTANCEOBJECT_CLS_OFFSET))
+    if py_class_takes_weakrefs(cls) == 0:
+        return null()
+    refs = py_list_new(0)
+    if ptr_is_null(refs) != 0:
+        return null()
+    if py_weakref_refs_of(target, refs) > 0:
+        first = py_list_get(refs, 0)
+    else:
+        first = _py_none()
+        py_incref(first)
+    py_decref(refs)
+    return first
 
 
 @c_abi_export("py_weakref_callback")
