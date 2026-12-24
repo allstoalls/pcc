@@ -105,7 +105,8 @@ def test_closure_heavy_runs_without_libpython(tmp_path):
             text=True,
             timeout=20,
         )
-        assert linked.returncode == 0
+        # ldd fails for a static program, which loads no library at all.
+        assert linked.returncode == 0 or "not a dynamic executable" in linked.stderr
         assert "libpython" not in linked.stdout + linked.stderr
 
 
