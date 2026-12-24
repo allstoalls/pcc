@@ -1305,7 +1305,7 @@ def py_dict_set(d, key, value) -> None:
         return
     kind: int = _dict_fast0_key_kind(key)
     if kind != 0:
-        if _dict_set_gc0_locked(d, key, value, kind) != 0:
+        if _dict_set_gc0_locked(d, key, value, kind, null()) != 0:
             return
     _dict_rooted_op(d, key, value, _DICT_OP_SET, null())
 
@@ -1342,7 +1342,7 @@ def _dict_gc0_admitted_locked() -> int:
     return 1
 
 
-def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
+def _dict_set_gc0_locked(d, key, value, kind: int, kept) -> int:
     """Threaded GC0 set for a str or tagged-int key in one transaction.
 
     The probe runs no callback; the new value (and on insert the key) is
@@ -1353,6 +1353,10 @@ def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
     the transaction neither replaces the tables (growth runs after it, in
     _rehash) nor touches another object's memory, and every reader of the
     tables holds that lock too. A class namespace keeps the graph lock.
+
+    With ``kept`` (NULL for a plain set) this is setdefault: a present value
+    stays, and the empty owner ``kept`` takes the value the dict holds in
+    the end. The caller owns ``value`` throughout.
     """
     hash_val: int = _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
@@ -1371,7 +1375,10 @@ def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
         entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
         if ix >= 0:
             field = ptr_add(entries, ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
-            if ptr_eq(load_ptr(field, 0), value) != 0:
+            if ptr_is_null(kept) == 0:
+                if ptr_is_null(load_ptr(field, 0)) == 0 and pcc_gc_try_init_ptr_locked(kept, field) != 0:
+                    done = 1
+            elif ptr_eq(load_ptr(field, 0), value) != 0:
                 done = 1
             elif pcc_gc_try_init_ptr_locked(retained, ptr_add(sources, C_POINTER_SIZE)) != 0:
                 released = load_ptr(field, 0)
@@ -1406,6 +1413,9 @@ def _dict_set_gc0_locked(d, key, value, kind: int) -> int:
     if ptr_is_null(released) == 0:
         py_decref(released)
     if done == 2:
+        if ptr_is_null(kept) == 0:
+            py_incref(value)
+            store_ptr(kept, 0, value)
         _maybe_grow(d)
     if done != 0:
         return 1
@@ -2969,6 +2979,21 @@ def py_dict_update_mapping(dst, src) -> int:
 
 @c_abi_export("py_dict_setdefault_slots")
 def py_dict_setdefault_slots(dict_slot, key_slot, default_slot, result_slot) -> int:
+    # A str or tagged-int key is found and inserted in one transaction
+    # (_dict_set_gc0_locked), as py_dict_set does; the caller's slots own all
+    # three operands meanwhile. Anything else takes the rooted transaction.
+    if (
+        ptr_is_null(dict_slot) == 0 and ptr_is_null(key_slot) == 0
+        and ptr_is_null(default_slot) == 0 and ptr_is_null(result_slot) == 0
+        and ptr_is_null(load_ptr(result_slot, 0)) != 0
+        and ptr_is_null(load_ptr(default_slot, 0)) == 0
+    ):
+        d = load_ptr(dict_slot, 0)
+        key = load_ptr(key_slot, 0)
+        if _ptr_is_dict(d) and ptr_is_null(key) == 0:
+            kind: int = _dict_fast0_key_kind(key)
+            if kind != 0 and _dict_set_gc0_locked(d, key, load_ptr(default_slot, 0), kind, result_slot) != 0:
+                return 0
     return _dict_slot_set_bound(dict_slot, key_slot, default_slot, 0, 0, 1, result_slot)
 
 
