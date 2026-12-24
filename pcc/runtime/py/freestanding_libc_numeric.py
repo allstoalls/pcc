@@ -5771,6 +5771,29 @@ def pcc_acoshf(value: float) -> float:
     return f32_narrow(pcc_acosh(f32_widen(value)))
 
 
+@c_abi_typed_export("sinf", "f32", ("f32",))
+def pcc_sinf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # The result is between x and the midpoint toward zero, as in asinhf.
+        return f32_narrow(wide - wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_sin(wide))
+
+
+@c_abi_typed_export("cosf", "f32", ("f32",))
+def pcc_cosf(value: float) -> float:
+    return f32_narrow(pcc_cos(f32_widen(value)))
+
+
+@c_abi_typed_export("tanf", "f32", ("f32",))
+def pcc_tanf(value: float) -> float:
+    wide: float = f32_widen(value)
+    if wide != 0.0 and _absolute(wide) <= 0.0001220703125:
+        # The result is between x and the midpoint away from zero, as in asinf.
+        return f32_narrow(wide + wide * 1.4901161193847656e-8)
+    return f32_narrow(pcc_tan(wide))
+
+
 @c_abi_typed_export("rintf", "f32", ("f32",))
 def pcc_rintf(value: float) -> float:
     return f32_narrow(pcc_rint(f32_widen(value)))

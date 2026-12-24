@@ -13,21 +13,21 @@ REPLACEABLE_C_FUNCTIONS = frozenset("""
 abort abs acos acosf acosh acoshf acoshl acosl asin asinf asinh asinhf asinl
 atan atan2 atan2f atan2l atanf atanh atanhf atanl atexit atoi atol atoll
 bsearch bzero cbrt ccos ccosh ceil ceilf cimag cimagf cimagl clock conj
-copysign copysignf copysignl cos cosh creal crealf creall csin csinh ctan
-ctanh difftime erf erfc exit exp exp2 explicit_bzero expm1 fabs fabsf fclose
-feclearexcept feraiseexcept ferror fetestexcept fflush fgetc fgets fileno
-floor floorf floorl fmod fmodf fmodl fopen fprintf fputs fread frexp fseek
-ftell fwrite getc getenv hypot isalnum isalpha isblank iscntrl isdigit
+copysign copysignf copysignl cos cosf cosh creal crealf creall csin csinh
+ctan ctanh difftime erf erfc exit exp exp2 explicit_bzero expm1 fabs fabsf
+fclose feclearexcept feraiseexcept ferror fetestexcept fflush fgetc fgets
+fileno floor floorf floorl fmod fmodf fmodl fopen fprintf fputs fread frexp
+fseek ftell fwrite getc getenv hypot isalnum isalpha isblank iscntrl isdigit
 isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
 iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp
 llabs localeconv localtime localtime_r log log10 log1p log1pf log2 log2f
-log2l logf logl memchr memcmp memcpy memmove memrchr memset modf modff modfl
-nextafter pow printf puts qsort rint rintf rintl round roundf scalbn setenv
-setlocale sin sinh snprintf sprintf sqrt sqrtf sqrtl strcat strchr strchrnul
-strcmp strcoll strcpy strcspn strerror strftime strlen strncmp strncpy
-strnlen strpbrk strrchr strspn strstr strtod strtol strtoll strtoul strtoull
-tan tanh time tolower toupper towlower towupper trunc truncf unsetenv
-vfprintf vprintf vsnprintf wcwidth
+log2l logf logl memchr memcmp memcpy memmove mempcpy memrchr memset modf
+modff modfl nextafter pow printf puts qsort rint rintf rintl round roundf
+scalbn setenv setlocale signal sin sinf sinh snprintf sprintf sqrt sqrtf
+sqrtl strcat strchr strchrnul strcmp strcoll strcpy strcspn strerror strftime
+strlen strncmp strncpy strnlen strpbrk strrchr strspn strstr strtod strtol
+strtoll strtoul strtoull tan tanf tanh time tolower toupper towlower towupper
+trunc truncf unsetenv vfprintf vprintf vsnprintf wcwidth
 """.split())
 
 
