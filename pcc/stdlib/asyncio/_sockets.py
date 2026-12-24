@@ -10,10 +10,11 @@ import sys
 
 from pcc.extern import c_int64, c_obj, c_ptr, c_rawptr, extern
 from pcc.unsafe import (
-    close, fd_control, load_i32, socket_accept, socket_bind,
-    socket_connect, socket_getsockopt, socket_listen, socket_open,
-    socket_peername, socket_setsockopt, socket_shutdown, socket_sockname,
-    stack_alloc, store_i32,
+    close, fd_control, free, load_i32, malloc, ptr_add, socket_accept,
+    socket_bind, socket_connect, socket_getsockopt, socket_listen,
+    socket_open, socket_peername, socket_recvfrom, socket_sendto,
+    socket_setsockopt, socket_shutdown, socket_sockname, stack_alloc,
+    store_i32,
 )
 
 _recv = extern("py_asyncio_fd_recv", (c_ptr, c_int64), c_obj)
@@ -36,6 +37,7 @@ else:
 SOCK_STREAM = 1
 SOCK_DGRAM = 2
 IPPROTO_TCP = 6
+IPPROTO_UDP = 17
 IPPROTO_IPV6 = 41
 TCP_NODELAY = 1
 SHUT_RD = 0
@@ -46,6 +48,7 @@ if sys.platform == 'linux':
     SOL_SOCKET = 1
     SO_REUSEADDR = 2
     SO_ERROR = 4
+    SO_BROADCAST = 6
     SO_KEEPALIVE = 9
     SO_REUSEPORT = 15
     IPV6_V6ONLY = 26
@@ -53,6 +56,7 @@ else:
     SOL_SOCKET = 0xffff
     SO_REUSEADDR = 4
     SO_ERROR = 0x1007
+    SO_BROADCAST = 0x20
     SO_KEEPALIVE = 8
     SO_REUSEPORT = 0x200
     IPV6_V6ONLY = 27
@@ -219,7 +223,7 @@ def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
             address = ('.'.join([str(byte) for byte in packed]), port)
         else:
             address = (_ipv6_text(packed), port, 0, 0)
-        for kind, protocol in ((SOCK_DGRAM, 17), (SOCK_STREAM, IPPROTO_TCP)):
+        for kind, protocol in ((SOCK_DGRAM, IPPROTO_UDP), (SOCK_STREAM, IPPROTO_TCP)):
             if type in (0, kind) and proto in (0, protocol):
                 result.append((entry_family, kind, protocol, '', address))
     if not result:
@@ -373,6 +377,32 @@ class Socket:
 
     def send(self, data):
         return _send(self._fd, data, 0)
+
+    def sendto(self, data, address):
+        if self.family != AF_UNIX and not isinstance(address, tuple):
+            name = 'AF_INET' if self.family == AF_INET else 'AF_INET6'
+            raise TypeError(f'sendto(): {name} address must be tuple, '
+                            f'not {type(address).__name__}')
+        target = _encode(self.family, address)
+        if isinstance(data, memoryview):
+            data = bytes(data)
+        return _check(socket_sendto(self._fd, _bytes_data(data), len(data), 0,
+                                    _bytes_data(target), len(target)))
+
+    def recvfrom(self, size):
+        """One datagram and its sender's address, None for a sender without."""
+        buffer = malloc(size)
+        address = stack_alloc(_ADDRESS_SIZE + 8)
+        # The address, then the 32-bit length of it.
+        store_i32(address, _ADDRESS_SIZE, _ADDRESS_SIZE)
+        try:
+            count = _check(socket_recvfrom(
+                self._fd, buffer, size, 0, address, ptr_add(address, _ADDRESS_SIZE)))
+            length = load_i32(address, _ADDRESS_SIZE)
+            sender = _decode(_bytes_new(address, length)) if length else None
+            return _bytes_new(buffer, count), sender
+        finally:
+            free(buffer)
 
     def shutdown(self, how):
         _check(socket_shutdown(self._fd, how))

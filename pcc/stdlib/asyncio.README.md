@@ -39,7 +39,7 @@ unchanged. Differences in the others:
   `cr_frame`, so `repr(task)` names the coroutine without its line, and
   `Task.get_stack()` is empty for a suspended task.
 
-Absent: subprocesses and pipes, datagram endpoints, `sendfile`, `getnameinfo`,
+Absent: subprocesses and pipes, `sendfile`, `getnameinfo`,
 `sock_recvfrom`, `sock_recvfrom_into`, `sock_sendto`, the call graph functions
 of `graph.py`, `python -m asyncio` and the Windows proactor loop. The loop's
 methods among them raise `NotImplementedError`, as in `AbstractEventLoop`.
