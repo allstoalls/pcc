@@ -2546,8 +2546,8 @@ class CppParser:
                 deduced_results.finish(self, symbol, declaration, coord)
                 result_plan = getattr(symbol, 'class_result_abi', None)
             if result_plan is not None:
-                from pcc.frontends.cpp.class_result_body import require_constructed_returns
-                require_constructed_returns(body, self.class_result_constructed_returns, coord)
+                from pcc.frontends.cpp.class_result_body import finish_body
+                finish_body(body, self.class_result_constructed_returns, coord)
                 if result_object.symbol is not None:
                     place(body, result_object.symbol, symbol.class_result_hidden_name)
                 body.block_items[:0] = result_plan.received(self, symbol.class_result_hidden_name, coord)

@@ -998,7 +998,9 @@ the Itanium convention can call each other. Windows is diagnosed.
 A local object that every `return` of the function names is built in the
 caller's storage (`class_result_objects.py`), so a class like `std::vector` can be
 returned without a copy. Any other object is copied or moved before the local
-objects are destroyed.
+objects are destroyed. A function whose end can be reached without a `return` compiles, as the
+standard asks. Reaching that end is undefined, and the program stops there
+([tests](../tests/cpp/test_cpp_result_paths.py)).
 
 `using Base::Base;` makes the constructors of the direct base candidates for the derived
 class. The base gets the caller's arguments without another copy. Constructor templates

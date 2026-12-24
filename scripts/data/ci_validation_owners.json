@@ -5983,6 +5983,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_result_paths.py::test_programs_run_natively_with_owned_compile_assemble_and_link[ends]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_retained_class_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-template-operators]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

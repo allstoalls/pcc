@@ -33,6 +33,8 @@ def parse(source):
     'int g(){return (f(),42);}',
     'H g(){return (0,f());}',
     'H g(){return (H(1),H(2));}',
+    'H g(int n){if(n)return H(n);}',
+    'H g(){while(true){return H(42);}}',
 ])
 def test_result_has_a_complete_destination(source):
     parse(source)
@@ -41,9 +43,7 @@ def test_result_has_a_complete_destination(source):
 @pytest.mark.parametrize('source,code', [
     ('int g(){return f()?1:2;}', 'class-result-context'),
     ('void g(){&f();}', 'class-result-context'),
-    ('H g(int n){if(n)return H(n);}', 'class-result-fallthrough'),
     ('H g(){goto e;e:return H(42);}', 'class-result-control-flow'),
-    ('H g(){while(true){return H(42);}}', 'class-result-fallthrough'),
 ])
 def test_missing_owner_is_a_typed_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:

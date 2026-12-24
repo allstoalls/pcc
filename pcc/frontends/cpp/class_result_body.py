@@ -1,6 +1,12 @@
-"""Fail-closed body completion proof for bounded constructed class results."""
+"""The end of a function whose result is an object in the caller's storage.
+
+Each `return` has to construct that object. N4659 [stmt.return]/2: flowing off
+the end is undefined behaviour, and the program is valid. The body then traps,
+so the caller never sees an object that nothing constructed.
+"""
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.noreturn import trap
 
 
 def record_constructed_return(parser, final_return):
@@ -18,12 +24,12 @@ def record_constructed_return(parser, final_return):
     proof.append(final_return)
 
 
-def require_constructed_returns(body, constructed_returns, coord):
-    """Recognize control flow, not physical return types or constructor names.
+def finish_body(body, constructed_returns, coord):
+    """Require that every return constructs the result, and trap at an end that control may reach.
 
-    Identities come only from the successful result-construction owner. Loops,
-    switch exhaustiveness, goto, exceptions and no-return call reasoning have
-    no completion proof here. Unreachable code may conservatively be rejected.
+    The returns come only from the successful result-construction owner. Loops,
+    switches, exceptions and calls that do not return have no proof here that
+    the end is unreachable. They get a trap that nothing executes.
     """
     allowed = {id(node) for node in constructed_returns}
     def check(node, in_statement_expression=False):
@@ -49,5 +55,4 @@ def require_constructed_returns(body, constructed_returns, coord):
         return False
     check(body)
     if not terminates(body):
-        raise CppDiagnostic('cpp.unsupported.class-result-fallthrough',
-                            'class result body is not proven to construct a result on every returning path', coord)
+        body.block_items = [*(body.block_items or ()), trap(coord)]
