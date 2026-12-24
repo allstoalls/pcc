@@ -1885,6 +1885,54 @@ def test_cpp_reference_group_allows_serial_module_batches():
     assert planned(small, "linux-x86_64") == [small[:10], small[10:]]
 
 
+@pytest.mark.parametrize("domain,lane,platform,expected", [
+    ("cpp", "ordinary", "linux-x86_64", 4),
+    ("cpp", "ordinary", "macos-arm64", 6),
+    ("cpp", "ordinary", None, 6),
+    ("cpp", "integration", "linux-x86_64", 6),
+    ("cpp", "reference", "linux-x86_64", 6),
+    ("go", "ordinary", "linux-x86_64", 6),
+    ("rust", "ordinary", "linux-x86_64", 6),
+    ("shared", "ordinary", "linux-x86_64", 6),
+])
+def test_linux_cpp_ordinary_worker_ceiling_preserves_other_policies(
+        domain, lane, platform, expected):
+    path = "tests/cpp/test_ordinary_model.py"
+    batch = [row(path, index, lane=lane) for index in range(8)]
+    original = json.dumps(batch, sort_keys=True)
+    assert run.campaign_batch_workers(batch, domain, lane, (), 2, platform=platform) == expected
+    assert run.campaign_batch_workers(batch, domain, lane, (path,), 2, platform=platform) == 2
+    assert run.campaign_batch_workers(batch, domain, lane, (path,), 1, platform=platform) == 1
+    assert json.dumps(batch, sort_keys=True) == original
+
+
+def test_linux_cpp_ordinary_worker_ceiling_preserves_batch_plan_and_guard(tmp_path):
+    # Retain every node, module, resource group, and existing compile width.
+    compile_file = "tests/cpp/test_compile_model.py"
+    ordinary_file = "tests/cpp/test_ordinary_model.py"
+    entries = [row(ordinary_file, i, group=("cpp-darwin-native",)) for i in range(318)]
+    entries += [row(compile_file, i) for i in range(9)]
+    resources = ("cpp-darwin-native",)
+    original = json.dumps(entries, sort_keys=True)
+    plan = run.campaign_batches(entries, "cpp", "ordinary", resource_groups=resources,
+                                compile_files=(compile_file,), platform="linux-x86_64")
+    assert plan == run.batches(entries, "ordinary", resource_groups=resources,
+                               compile_files=(compile_file,), ordinary_target=450)
+    assert len(plan) == 2
+    assert [r["canonical_nodeid"] for b in plan for r in b] == [
+        r["canonical_nodeid"] for r in entries]
+    assert json.dumps(entries, sort_keys=True) == original
+    assert [run.campaign_batch_workers(b, "cpp", "ordinary", (compile_file,), 2,
+                                        platform="linux-x86_64") for b in plan] == [4, 2]
+    command = run.pytest_command(tmp_path, [ordinary_file], workers=4)
+    assert command[command.index("-n") + 1] == "4"
+    guarded = run.guarded_command(tmp_path, command)
+    assert guarded[guarded.index("--timeout") + 1] == "90"
+    assert guarded[guarded.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
+    assert guarded[guarded.index("--min-tree-rss-bytes") + 1] == "1073741824"
+    assert "--performance-lock" in guarded and "--process-rss-history" in guarded
+
+
 @pytest.mark.parametrize("stop", [False, True])
 def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path, monkeypatch, stop):
     """Orchestration model only; real process-tree exclusion remains a CI gate."""
@@ -2472,7 +2520,7 @@ def test_cpp_algorithm_copy_original_integration_uses_bounded_workers_only():
                                        platform="linux-x86_64")
         scheduled = {entry["canonical_nodeid"]: run.campaign_batch_workers(batch, "cpp", lane, policy,
                         workers, platform="linux-x86_64") for batch in batches for entry in batch}
-        expected = {entry["canonical_nodeid"]: (2 if lane == "integration" and entry["file"] == path else 6)
+        expected = {entry["canonical_nodeid"]: (4 if lane == "ordinary" else 2 if entry["file"] == path else 6)
                     for entry in authored if entry["lane"] == lane}
         assert scheduled == expected
     assert run.RSS == 1073741824 and run.TIMEOUT == 90
@@ -2517,7 +2565,7 @@ def test_cpp_class_template_static_constants_native_integration_uses_bounded_wor
                                        platform="linux-x86_64")
         scheduled = {entry["canonical_nodeid"]: run.campaign_batch_workers(batch, "cpp", lane, policy,
                      workers, platform="linux-x86_64") for batch in batches for entry in batch}
-        expected = {entry["canonical_nodeid"]: (2 if lane == "integration" and entry["file"] == path else 6)
+        expected = {entry["canonical_nodeid"]: (4 if lane == "ordinary" else 2 if entry["file"] == path else 6)
                     for entry in authored if entry["lane"] == lane}
         assert scheduled == expected
     assert run.RSS == 1073741824 and run.TIMEOUT == 90
@@ -2611,7 +2659,7 @@ def test_cpp_reference_partial_owner_exact_two_worker_batch_and_prior_lanes():
     assert scheduled[authored[-2]["canonical_nodeid"]] == 6
     assert scheduled[authored[-1]["canonical_nodeid"]] == 2  # old compile owner unchanged
     assert run.campaign_batches(authored,"cpp","reference",compile_files=compile_files,platform="macos-arm64") == before
-    assert run.campaign_batch_workers([authored[-3]],"cpp","ordinary",compile_files,workers,platform="linux-x86_64") == 6
+    assert run.campaign_batch_workers([authored[-3]],"cpp","ordinary",compile_files,workers,platform="linux-x86_64") == 4
 
 
 @pytest.mark.parametrize("fault", ("missing","extra","group","deselected","wrong-function","mixed-width"))
