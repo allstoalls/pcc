@@ -71,8 +71,8 @@ def test_same_source_gcc_object_and_executable_return_42(tmp_path):
 ORIGINAL_SOURCE = 'extern "C" int printf(const char*, ...);\n\nstruct Maker {int f(int){return 11;}\ntemplate<class T> int f(T){return 22;}\ntemplate<class T> int f(T*){return 33;}\n};\nint main(){Maker m;int i=0;int a=m.f(2);int b=m.f<>(2);int c=m.f(&i);int d=m.f(2L);printf("%d %d %d %d\\n",a,b,c,d);}\n\n'
 
 @pytest.mark.integration
-# The compared symbol names are those of the Itanium C++ ABI.
-@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+# readelf reads the objects.
+@pytest.mark.pcc_gate(platforms=("linux",))
 def test_original_bytes_object_inspection(tmp_path):
     # The original program keeps its main and variadic printf. Compare actual
     # relocations without replacing its runtime or claiming it was executed.

@@ -1169,30 +1169,18 @@ def _runtime_signatures_part_27():
     "py_os_getpid": (_PYOBJ, [], False),
     "py_msvcrt_locking": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_os_kill": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_subprocess_check_output": (_PYOBJ, [_PYOBJ], False),
-    "py_subprocess_run": (_I64, [_PYOBJ, _I32], False),
-    "py_subprocess_run_timeout": (_I64, [_PYOBJ, _I32, _I64], False),
     "py_sysconfig_get_config_var": (_PYOBJ, [_PYOBJ], False),
     "py_os_listdir": (_PYOBJ, [_PYOBJ], False),
     "py_shlex_split": (_PYOBJ, [_PYOBJ], False),
-    "py_tempdir_type": (_PYOBJ, [], False),
-    "py_tempfile_mkdtemp_function": (_PYOBJ, [], False),
-    # tempfile.mkstemp(suffix, prefix, dir, text) and gettempdir(): NEW
-    # results; mkstemp borrows its arguments.
-    "py_tempfile_mkstemp": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_tempfile_gettempdir": (_PYOBJ, [], False),
     "py_file_fdopen_function": (_PYOBJ, [], False),
     "py_file_fdopen_options": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_file_close_checked": (_VOID, [_PYOBJ], False),
-    "py_namedtempfile_function": (_PYOBJ, [], False),
     "py_file_fspath": (_PYOBJ, [_PYOBJ], False),
     "py_os_open_function": (_PYOBJ, [], False),
     "py_os_close_function": (_PYOBJ, [], False),
     "py_os_pwrite_function": (_PYOBJ, [], False),
     "py_os_ftruncate_function": (_PYOBJ, [], False),
     "py_os_mkdir_function": (_PYOBJ, [], False),
-    "py_tempdir_new": (_PYOBJ, [_PYOBJ], False),
-    "py_tempdir_cleanup": (_VOID, [_PYOBJ], False),
     }
 
 
@@ -1222,9 +1210,6 @@ def _runtime_signatures_part_29():
     # behind it, so everything beyond getitem/setitem/get/contains had
     # no lowering and fell through to CPython.
     "py_os_environ_snapshot": (_PYOBJ, [], False),
-    # subprocess.run(env=...): CPython replaces the environment, which is
-    # `env -i K=V ... cmd` for the shell command the runtime builds.
-    "py_subprocess_run_env": (_I64, [_PYOBJ, _I32, _PYOBJ], False),
     "py_os_environ_setitem": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_os_environ_contains": (_I32, [_PYOBJ], False),
     "py_os_path_join": (_PYOBJ, [_PYOBJ], False),

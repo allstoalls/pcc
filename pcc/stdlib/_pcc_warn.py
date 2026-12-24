@@ -13,26 +13,30 @@ error_pending = extern("py_err_occurred", (), c_int64)
 
 _OWN_MODULES = (
     "_pcc_warn", "_posixcall", "posix", "nt", "os", "fcntl", "termios", "signal",
-    "_compression_library", "zlib",
+    "_compression_library", "zlib", "_socket", "_select_darwin",
+    "_select_linux", "_select_posix", "_select_windows",
 )
 _warned = []
 
 
-def warn(category, text):
+def warn(category, text, source=None):
     """Issue a warning at the line that called the standard library.
 
     A program without the ``warnings`` module has no filters. It gets what
-    the default ones do: one message for each line, on standard error.
+    the default ones do: one message for each line, on standard error. Those
+    ignore ResourceWarning, and DeprecationWarning outside the main program.
     """
     level = 1
     filename = "<sys>"
     line = 0
+    name = ""
     while True:
         try:
             frame = _sys._getframe(level)
         except ValueError:
             break
-        if frame.f_globals.get("__name__") not in _OWN_MODULES:
+        name = frame.f_globals.get("__name__")
+        if name not in _OWN_MODULES:
             filename = frame.f_code.co_filename
             line = frame.f_lineno
             break
@@ -41,7 +45,9 @@ def warn(category, text):
     if error_pending():
         raise
     if not ptr_is_null(module):
-        module.warn(text, category, level + 1)
+        module.warn(text, category, level + 1, source)
+        return
+    if category is ResourceWarning or category is DeprecationWarning and name != "__main__":
         return
     key = (text, category, filename, line)
     if key in _warned:

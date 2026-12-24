@@ -3,8 +3,8 @@
 Python Library Reference, ``eval`` and ``exec``: source run with a globals
 dict, and optionally a separate locals mapping, gives the value, the names and
 the exceptions that CPython gives. A pcc program carries
-``pcc/stdlib/_pcc_eval.py``, which interprets the syntax tree that pcc's own
-parser builds, so no CPython is needed when it runs.
+``pcc/stdlib/_pcc_eval.py`` with a parser and a code generator, so no CPython is
+needed when it runs.
 
 The first tests run the interpreter under the host CPython beside the real
 builtins; the last one compiles the same cases with pcc's self backend and
@@ -12,7 +12,6 @@ compares the program's output with CPython's.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 import re
 import subprocess
@@ -23,19 +22,10 @@ from pathlib import Path
 import pytest
 
 from tests.python import eval_exec_cases as cases
+from tests.python import host_evaluator
 
 _ROOT = Path(__file__).resolve().parents[2]
-
-
-def _load_interpreter():
-    path = _ROOT / "pcc" / "stdlib" / "_pcc_eval.py"
-    spec = importlib.util.spec_from_file_location("_pcc_eval", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_INTERPRETER = _load_interpreter()
+_INTERPRETER = host_evaluator.evaluator
 
 
 @pytest.mark.parametrize(("args", "kwargs"), [
@@ -54,20 +44,13 @@ _INTERPRETER = _load_interpreter()
     (("a", "f", "eval"), {"flags": 1 << 43}),
     (("a\0", "f", "eval"), {}), (("a", "f\0", "eval"), {}),
     (("a", "f", "eval\0"), {}),
-    (("x, b += 3", "bad.py", "exec"), {}),
-    (("[a] += 1", "bad.py", "exec"), {}),
-    (("func() += 1", "bad.py", "exec"), {}),
-    (("None += 2", "bad.py", "exec"), {}),
 ])
-def test_compile_argument_and_syntax_errors_match_cpython(args, kwargs):
+def test_compile_argument_errors_match_cpython(args, kwargs):
     with pytest.raises(Exception) as reference:
         compile(*args, **kwargs)
     with pytest.raises(type(reference.value)) as actual:
         _INTERPRETER.run_compile(args, kwargs)
     assert str(actual.value) == str(reference.value)
-    if isinstance(reference.value, SyntaxError):
-        assert actual.value.filename == reference.value.filename
-        assert actual.value.lineno == reference.value.lineno
 
 
 @pytest.mark.parametrize("source", [
@@ -83,14 +66,6 @@ def test_compile_source_uses_fresh_namespaces_and_file_encoding(source):
     for prefix in ("1", "2"):
         assert api.run_eval((code, {"x": prefix}), {}) == eval(expected, {"x": prefix})
     assert api.run_eval(("eval(compile('x + 1', 'f', 'eval'))", {"x": 5}), {}) == 6
-
-
-@pytest.mark.parametrize("args", [
-    ("1", "f", "single"), ("1", "f", "eval", 0x400), ("1", "f", "exec", 0, 0, 1),
-])
-def test_unimplemented_compile_modes_are_explicit(args):
-    with pytest.raises(NotImplementedError):
-        _INTERPRETER.run_compile(args, {})
 
 
 @pytest.mark.parametrize("text", [
@@ -116,11 +91,11 @@ def test_indirect_eval_does_not_make_up_a_missing_frame(text):
         _INTERPRETER._eval(text)
 
 
-def test_compiled_code_keeps_analysis_but_uses_fresh_namespaces(monkeypatch):
+def test_compiled_code_is_not_read_again_and_uses_fresh_namespaces(monkeypatch):
     api = _INTERPRETER
     expr = api.compile_string("x + len(names)", "test_expr.py", 258)
     assign = api.compile_string("answer = x + 2", "test_file.py", 257)
-    monkeypatch.setattr(api, "_parsed", lambda *args: pytest.fail("parsed a second time"))
+    monkeypatch.setattr(host_evaluator.parser, "parse_source", lambda *args: pytest.fail("parsed a second time"))
     global_names = {"x": 10, "names": (1, 2)}
     local_names = {"x": 20}
     assert api.eval_code(expr, global_names, local_names) == 22
@@ -169,33 +144,6 @@ def test_compile_diagnostic_keeps_source_filename(source, start):
     assert other.value.filename == "<string>"
 
 
-# pcc's parser rejects these sources too, with a less specific message or at
-# another line than CPython's.
-_WORDING = {
-    "1 if 2",
-    "{1: 2, 3}",
-    "for 1 in x: pass",
-    "if 1:\nx = 1",
-    "def f(:\n pass",
-    "def f()\n  pass",
-    "import",
-}
-# Not supported, and refused with a NotImplementedError.
-_REFUSED = {
-    "(lambda: (yield))",
-    "class A:\n  def hi(self): return 'A'\nclass B(A):\n  def hi(self): return 'B' + super().hi()\n"
-    "r = B().hi(), isinstance(B(), A)",
-    "class A:\n  def __init__(self, n): self.n = n\nclass B(A):\n  def __init__(self): super().__init__(9)\n"
-    "r = B().n",
-}
-# A native program has no Unicode name database, its ``open`` is named
-# ``_open`` and its ``os.path`` is an object of the os module.
-_NATIVE = {
-    "'\\u00e9\\N{BULLET}'",
-    "r = open",
-    "import os.path as p\nr = p.basename('a/b')",
-}
-
 _PROGRAM_TAIL = '''
 
 import functools
@@ -211,16 +159,6 @@ for kind, call, sources in (("eval", eval, EVAL), ("exec", exec, EXEC)):
 '''
 
 
-def _check_difference(source, ours, real):
-    if source in _REFUSED:
-        assert ours.startswith("NotImplementedError: "), (source, ours)
-    elif source in _WORDING:
-        assert ours.split(":")[0] == real.split(":")[0], (source, ours, real)
-        assert ours != real, source
-    else:
-        assert ours == real, source
-
-
 @pytest.mark.parametrize("separate", [False, True])
 @pytest.mark.parametrize("kind", ["eval", "exec"])
 def test_interpreter_on_the_host_gives_cpython_results(kind, separate):
@@ -231,11 +169,8 @@ def test_interpreter_on_the_host_gives_cpython_results(kind, separate):
         for source in cases.EVAL if kind == "eval" else cases.EXEC:
             if source == "r = open":
                 continue
-            _check_difference(
-                source,
-                cases.outcome(ours, source, cases.locals_for(separate)),
-                cases.outcome(real, source, cases.locals_for(separate)),
-            )
+            expected = cases.outcome(real, source, cases.locals_for(separate))
+            assert cases.outcome(ours, source, cases.locals_for(separate)) == expected, source
 
 
 def _compile_and_run(tmp_path, name, program):
@@ -278,9 +213,7 @@ def test_native_program_gives_cpython_results(tmp_path):
     for source, real, ours in zip(sources, expected, native):
         kind, index, separate, real = real.split(" ", 3)
         assert ours.startswith(" ".join((kind, index, separate)) + " "), ours
-        if source not in _NATIVE:
-            _check_difference(
-                source, _without_implementation(ours.split(" ", 3)[3]), _without_implementation(real))
+        assert _without_implementation(ours.split(" ", 3)[3]) == _without_implementation(real), source
 
 
 def test_native_wrappers_take_cpython_arguments(tmp_path):

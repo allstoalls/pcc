@@ -287,6 +287,123 @@ int main(void) {
     assert (result.returncode, result.stdout, result.stderr) == (42,b'',b'')
 
 
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if sys.platform == 'linux' and platform.machine().lower() in (
+    'x86_64', 'amd64') else 'requires native Linux x86-64 ELF')
+def test_regargs_fixed_proof_maps_execute_owned_private_visitor(tmp_path, monkeypatch):
+    """Exact callback trace on private bytes; not managed Go pointer lifetime."""
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.x86_64_asm_driver import assemble_file
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from tests.owned_runtime_c_fixture import runtime_ir
+    from tests.proof.test_described_fixed_slots import pinned_regargs_layouts
+
+    layouts = list(pinned_regargs_layouts())
+    # The proof's concrete callback traces were independently checked against
+    # official Go bitmaps before being turned into this descriptor payload.
+    # A real descriptor callback must clear only those words, not scalar bits
+    # that happen to equal an address (Ints, Floats, ReturnIsPtr, padding).
+    code = r"""#include "pcc_described_layout.h"
+typedef struct Trace { int64_t *base; int64_t *expected; int64_t count; int64_t total; int64_t bad; int64_t value; } Trace;
+static void record(void *slot, int64_t role, void *context) {
+    Trace *t=(Trace *)context; int64_t *p=(int64_t *)slot;
+    if (role!=1 || t->count>=t->total || (p-t->base)*8!=t->expected[t->count] || *p!=t->value) {t->bad=1;return;}
+    t->count++; *p=0;
+}
+static int reject(const int64_t *desc,int64_t size,int64_t repeats) {
+    int64_t owner[8]={11,12,0,0,13,14,15,16};
+    if(pcc_gc_described_extent(desc,size,repeats)!=-1 ||
+       pcc_gc_described_slot_count(desc,size,repeats)!=-1 ||
+       pcc_gc_described_slot_offset(desc,size,repeats,0)!=-1) return 1;
+    if(pcc_gc_described_initialize_private(owner,sizeof(owner),desc,size,repeats)) return 2;
+    return owner[0]!=11 || owner[1]!=12 || owner[2] || owner[3] ||
+           owner[4]!=13 || owner[5]!=14 || owner[6]!=15 || owner[7]!=16;
+}
+static int invalid_fixed(void) {
+    const int64_t good[]={1,64,0,2,0,32,56};
+    const int64_t bad_version[]={2,64,0,0,0};
+    const int64_t short_prefix[]={1,31,0,0,0};
+    const int64_t negative_count[]={1,64,0,-1,0};
+    const int64_t large_count[]={1,64,0,9223372036854775807LL,0};
+    const int64_t negative_offset[]={1,64,0,1,0,-1};
+    const int64_t unaligned[]={1,64,0,1,0,33};
+    const int64_t outside[]={1,64,0,1,0,64};
+    const int64_t duplicate[]={1,64,0,2,0,32,32};
+    const int64_t reversed[]={1,64,0,2,0,56,32};
+    const int64_t metadata[]={1,64,0,1,0,24};
+    const int64_t surplus[]={1,64,0,0,0,32};
+    const int64_t max_prefix[]={1,9223372036854775807LL,0,0,0};
+    if(reject(0,40,0) || reject(good,39,0) || reject(good,41,0) || reject(good,sizeof(good),-1) ||
+       reject(good,sizeof(good),1) || reject(bad_version,sizeof(bad_version),0) ||
+       reject(short_prefix,sizeof(short_prefix),0) || reject(negative_count,sizeof(negative_count),0) ||
+       reject(large_count,sizeof(large_count),0) || reject(negative_offset,sizeof(negative_offset),0) ||
+       reject(unaligned,sizeof(unaligned),0) || reject(outside,sizeof(outside),0) ||
+       reject(duplicate,sizeof(duplicate),0) || reject(reversed,sizeof(reversed),0) ||
+       reject(metadata,sizeof(metadata),0) || reject(surplus,sizeof(surplus),0)) return 1;
+    if(pcc_gc_described_extent(max_prefix,sizeof(max_prefix),0)!=9223372036854775807LL) return 2;
+    int64_t owner[8]={11,12,0,0,13,14,15,16};
+    if(pcc_gc_described_initialize_private(0,sizeof(owner),good,sizeof(good),0)) return 3;
+    owner[3]=1;
+    if(pcc_gc_described_initialize_private(owner,sizeof(owner),good,sizeof(good),0) || owner[2] || owner[3]!=1) return 4;
+    owner[3]=0;
+    if(!pcc_gc_described_initialize_private(owner,sizeof(owner),good,sizeof(good),0))return 5;
+    if(owner[0]!=11 || owner[1]!=12 || owner[2]!=(int64_t)(void*)good || owner[3] ||
+       owner[4]!=13 || owner[5]!=14 || owner[6]!=15 || owner[7]!=16)return 6;
+    if(pcc_gc_described_initialize_private(owner,sizeof(owner),good,sizeof(good),0) || owner[2]!=(int64_t)(void*)good)return 7;
+    return 0;
+}
+static int check(const int64_t *desc,int64_t desc_bytes,int64_t n,int64_t extent) {
+    int64_t owner[53]={0}; int64_t offsets[16]={0}; int64_t cursor=0; int64_t state[2]={0};
+    if (pcc_gc_described_extent(desc,desc_bytes,0)!=extent) return 1;
+    if (pcc_gc_described_slot_count(desc,desc_bytes,0)!=n) return 2;
+    if (pcc_gc_described_slot_offset(desc,desc_bytes,0,n)!=-1) return 3;
+    for(int64_t i=0;i<n;i++){offsets[i]=desc[5+i]; if(pcc_gc_described_slot_offset(desc,desc_bytes,0,i)!=offsets[i])return 4;}
+    if (pcc_gc_described_initialize_private(owner,extent-1,desc,desc_bytes,0) || owner[2] || owner[3]) return 5;
+    if (!pcc_gc_described_initialize_private(owner,extent,desc,desc_bytes,0)) return 6;
+    if (pcc_gc_described_initialize_private(owner,extent,desc,desc_bytes,0)) return 7;
+    int64_t value=(int64_t)(void*)owner;
+    for(int64_t i=4;i<extent/8;i++)owner[i]=value;
+    Trace t;t.base=owner;t.expected=offsets;t.count=0;t.total=n;t.bad=0;t.value=value;
+    int64_t calls=0;
+    while(cursor>=0) {
+      if (!pcc_gc_described_visit_slots_slice(owner,cursor,3,record,&t,state) || state[1]<=0 || state[1]>3) return 8;
+      cursor=state[0];calls++;if(calls>16)return 9;
+    }
+    if(t.bad || t.count!=n || calls!=(n+2)/3) return 10;
+    for(int64_t i=4;i<extent/8;i++) {
+      int traced=0;for(int64_t j=0;j<n;j++)if(offsets[j]==i*8)traced=1;
+      if(owner[i]!=(traced?0:value))return 11;
+    }
+    if(owner[0] || owner[1] || owner[2]!=(int64_t)(void*)desc || owner[3]) return 12;
+    return 0;
+}
+int main(void) {
+    int invalid=invalid_fixed(); if(invalid)return 60+invalid;
+"""
+    for index, (_arch, extent, offsets) in enumerate(layouts):
+        words = ",".join(map(str, descriptor(extent, 0, offsets)))
+        code += f"    const int64_t desc{index}[]={{{words}}};\n"
+        code += f"    int r{index}=check(desc{index},sizeof(desc{index}),{len(offsets)},{extent}); if(r{index})return r{index}+{index*20};\n"
+    code += "    return 42;\n}\n"
+    ir = tmp_path / 'descriptor.ll'
+    with monkeypatch.context() as guard:
+        guard.setattr(subprocess, 'Popen', lambda *a, **k: pytest.fail('external target tool invoked'))
+        runtime_ir(SOURCE, ir, TARGET)
+        obj = emit_owned_object(ir.read_text(), TARGET)
+        assert not {sym.name for sym in parse_relocatable(obj).symbols if sym.name and sym.section_index == 0}
+        caller = CEvaluator(backend='self', target_triple=TARGET).compile_translation_units(
+            [TranslationUnit('regargs.c', None, code)], use_system_cpp=False,
+            include_dirs=[str(HEADER.parent)], frontend_opt_level=0, use_compile_cache=False)
+        startup = assemble_file('.intel_syntax noprefix\n.text\n.globl _start\n_start:\n call main\n mov edi,eax\n mov eax,60\n syscall\n')
+        image = link_static_executable([startup, parse_relocatable(obj),
+            parse_relocatable(emit_owned_object(caller[0][1], TARGET))], entry='_start')
+    exe = tmp_path / 'regargs'; exe.write_bytes(image); exe.chmod(0o700)
+    result = subprocess.run([str(exe)], capture_output=True, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (42, b'', b'')
+
+
 @pytest.mark.parametrize('target', (
     'aarch64-unknown-linux-gnu', 'arm64-apple-darwin', 'x86_64-pc-windows-msvc',
 ))

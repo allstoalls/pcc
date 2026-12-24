@@ -18,6 +18,7 @@ that bring them back.
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
 | `sys` | partial | everything but import hooks (`meta_path`, `path_hooks`), the frames and exceptions of other threads and the allocator's statistics. `sys.monitoring`, lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`, linked by the programs that name them) |
+| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors. Refused: type parameters, `type` statements, template strings and `compile` of a tree; the module's docstring lists the rest |
 | `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
 | `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
@@ -104,7 +105,6 @@ that bring them back.
 | `_collections_abc` | names | the ABCs that `collections.abc` defines |
 | `dataclasses` | finite port | The compiler expands `@dataclass` and its field options; `fields`, `is_dataclass`, `asdict`, `astuple`, `replace`, `ClassVar`, `InitVar`, `KW_ONLY` and the generated docstring. A docstring needs every annotation to be a name, a subscript or a union the compiler can write; `__replace__` is missing. |
 | `ast` | finite port | Node classes, `parse` through `_ast_parser`, `dump`, `literal_eval`, walkers, visitors and location helpers for the Python 3.15 grammar. No `unparse`, type comments, `feature_version` or `optimize`. |
-| `builtins` | skeleton | int/str/bytes/bool/list/dict/... constructors |
 
 Each `status=skeleton` module has a real module file with API shape
 but bodies raising `NotImplementedError` on untested paths. `status=stub`

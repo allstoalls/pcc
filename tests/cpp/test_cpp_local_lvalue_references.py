@@ -120,7 +120,6 @@ INVALID = (
 DEFERRED = (
     ('parenthesized-initializer', 'void f(){int n=42;int&r(n);}', 'cpp.unsupported.references'),
     ('list-initializer', 'void f(){int n=42;int&r{n};}', 'cpp.unsupported.references'),
-    ('namespace-reference', 'int n;int&r=n;', 'cpp.unsupported.references'),
     ('template-local-reference', 'template<class T>int f(T n){T&r=n;return 0;}', 'cpp.unsupported.references'),
 )
 

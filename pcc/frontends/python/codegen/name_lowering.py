@@ -1055,8 +1055,6 @@ class NameLoweringMixin:
                 return self._emit_abc_value(builtin_value, expr)
             if builtin_value in ("typing.Generic", "typing.Protocol", "typing.TypeVar"):
                 return self._emit_typing_runtime_value(builtin_value, expr)
-            if builtin_value == "tempfile.TemporaryDirectory":
-                return self._emit_owned_namespace_runtime_value("py_tempdir_type", (), expr)
             if builtin_value in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
                 provider = {"os.fdopen": "py_file_fdopen_function", "os.open": "py_os_open_function",
                             "os.close": "py_os_close_function", "os.mkdir": "py_os_mkdir_function",
@@ -1066,10 +1064,6 @@ class NameLoweringMixin:
                 flag = native_os_descriptor_constant(builtin_value[3:], self._target_sys_platform_text(), self._target_machine_text())
                 if flag is not None:
                     return self._emit_native_module_constant({"value_kind": "int", "value": flag})
-            if builtin_value == "tempfile.mkdtemp":
-                return self._emit_owned_namespace_runtime_value("py_tempfile_mkdtemp_function", (), expr)
-            if builtin_value == "tempfile.NamedTemporaryFile":
-                return self._emit_owned_namespace_runtime_value("py_namedtempfile_function", (), expr)
             if builtin_value == "os.name":
                 return self._emit_str_literal("nt" if self._target_sys_platform_text() == "win32" else "posix")
             if builtin_value == "os.sep":

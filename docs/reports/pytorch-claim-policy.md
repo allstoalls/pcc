@@ -161,7 +161,7 @@ at each level. Each executable linked only libSystem.
 ### Strict-native c10 census
 
 The four directories below hold the 90 C++ sources of c10's CPU core. On macOS
-arm64, host pcc0 at `d36bb8f02` emits objects for **12 of 90** with the
+arm64, host pcc0 at `2b03d66d1` emits objects for **18 of 90** with the
 configured headers above and `-std=c++20`, which PyTorch requires. pcc1 has not
 been run on this set. With `CFG`, `SRC`, `PCC` and `OUT` as above, run this from
 the PCC checkout.
@@ -179,32 +179,26 @@ xargs -P 4 -I UNIT sh -c '
 ' sh UNIT <"$OUT/units.txt"
 ```
 
-Export the four variables first. The twelve are `AutogradState.cpp`,
-`GradMode.cpp`, `Optional.cpp`, `ParallelGuard.cpp`, `Type_no_demangle.cpp`,
-`Unicode.cpp`, `flags_use_gflags.cpp`, `thread_name.cpp` and the four
-`Float8_*.cpp`. The other 78 stop first at:
+Export the four variables first. The eighteen are `AutogradState.cpp`,
+`GradMode.cpp`, `DeadlockDetection.cpp`, `Optional.cpp`, `ParallelGuard.cpp`,
+`SmallVector.cpp`, `Type_no_demangle.cpp`, `Unicode.cpp`, `UniqueVoidPtr.cpp`,
+`flags_use_gflags.cpp`, `numa.cpp`, `safe_conv.cpp`, `thread_name.cpp` and five
+`Float8_*.cpp`. They have not been linked or run. The other 72 stop first at:
 
 | Sources | First missing piece |
 | ---: | --- |
-| 15 | `<bit>` |
-| 14 | `<ranges>` |
-| 10 | `<chrono>` |
-| 9 | The using-declarations of `std::stod` and its relatives in `c10/util/string_utils.h:10` |
-| 9 | `<iostream>` |
-| 4 | `arm_neon.h` |
-| 3 | A member of a class template that is defined outside its class, in `SmallVector.h:490` |
+| 16 | `arm_neon.h` |
+| 10 | A constant initializer that needs loops, in `DispatchKey.h:570` |
+| 9 | Deduction guides, in `ArrayRef.h:174` |
+| 8 | `<map>` |
+| 5 | A class object as an argument of a member template, in `Stream.h:126` |
 | 2 | A template template parameter, in `TypeTraits.h:53` |
 | 2 | `fmt/format.h`, a submodule that this source tree does not contain |
-| 5 | One each: `<condition_variable>`, `<map>`, `<thread>`, `<queue>`, `<cxxabi.h>` |
-| 5 | One each, in the language or an existing header |
+| 7 | One each: `<condition_variable>`, `<cxxabi.h>`, `<dlfcn.h>`, `<queue>`, `<regex>`, `<thread>`, `strerror_r` |
+| 13 | One each, in the language or an existing header |
 
-At `34cf7e29e` ten of these sources compiled with the same flags, and 60 stopped at
-`<variant>`, which `c10/util/Exception.h` includes. With that header, `<compare>`
-and `<optional>` for class values, none of the 90 stops at them. C++17 gives the
-same twelve.
-
-Next come `<bit>`, `<ranges>`, `<chrono>`, the conversions from strings to numbers
-in `<string>` and `<iostream>`, which stop 57 of the 78.
+At `d36bb8f02` twelve compiled. `<bit>`, `<ranges>`, `<chrono>`, the conversions from
+strings to numbers in `<string>` and `<iostream>` stopped 57 of the other 78.
 
 Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,

@@ -117,6 +117,7 @@ import cProfile
 import compileall
 import profiling.tracing
 import zipapp
+import zipfile
 
 print("cprofile-empty", cProfile.Profile().getstats())
 print("cprofile-label", profiling.tracing.label("native"))

@@ -533,8 +533,6 @@ class ImportLoweringMixin:
             "time",
             "string",
             "platform",
-            "subprocess",
-            "tempfile",
             "fileinput",
             "shlex",
             "math",

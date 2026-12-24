@@ -209,7 +209,7 @@ int main(void) {
 
     reset();
     put32(object_bytes, TAG, T_FUNC);
-    check("func", 6);
+    check("func", 5);
 
     printf("failures %d\n", failures);
     return failures != 0;

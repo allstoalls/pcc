@@ -111,6 +111,8 @@ pcc_gc_unregister_continuation_root = extern(
     c_void,
 )
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
+py_obj_raise_not_awaitable = extern("py_obj_raise_not_awaitable", (c_ptr,), c_void)
+py_obj_raise_not_exception = extern("py_obj_raise_not_exception", (c_ptr,), c_void)
 
 
 define_global_ptr_null("py_coroutine_class_cache")
@@ -558,7 +560,7 @@ def _coroutine_normalize_throw(slots, scratch, count: int) -> int:
             return -1
         _coroutine_slot_drop(slots, scratch, _CORO_AUX)
     if py_exc_matches(load_ptr(slots, _CORO_OPERAND), py_exc_builtin_class(0)) == 0:
-        _raise_typeerror(cstr("exceptions must be classes or instances deriving from BaseException"))
+        py_obj_raise_not_exception(load_ptr(slots, _CORO_OPERAND))
         return -1
     if count >= 2:
         store_ptr(slots, _CORO_AUX, py_tuple_get(load_ptr(slots, _CORO_ARGS), 1))
@@ -911,7 +913,8 @@ def py_await(awaitable):
         result = _await_iterator(iterator)
         py_decref(iterator)
         return result
-    return pcc_class_object_typed_error(cstr("'"), awaitable, cstr("' object can't be awaited"))
+    py_obj_raise_not_awaitable(awaitable)
+    return null()
 
 
 def _bad_await_result(awaitable, iterator, coroutine: int) -> None:
@@ -951,7 +954,8 @@ def py_await_iterator(awaitable):
         method = py_obj_getattr(awaitable, cstr("__await__"))
     if ptr_is_null(method):
         py_clear_exception()
-        return pcc_class_object_typed_error(cstr("'"), awaitable, cstr("' object can't be awaited"))
+        py_obj_raise_not_awaitable(awaitable)
+        return null()
     args = py_tuple_new(0)
     if ptr_is_null(args):
         py_decref(method)

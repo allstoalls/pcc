@@ -344,24 +344,12 @@ PCC_OWNED_COMPONENT_IMPORT_PREFIXES: tuple[str, ...] = (
     "pcc.stdlib._structseq",
 )
 
-# The Python parser. The owned ``_pcc_eval`` module parses the source text a
-# program gives eval and exec with it; these modules import nothing else of
-# the compiler.
-PCC_OWNED_PARSER_MODULES: tuple[str, ...] = (
-    "pcc.frontends.python.py_parse",
-    "pcc.frontends.python.py_lex",
-    "pcc.frontends.python.except_star",
-    "pcc.frontends.python.unicode_identifiers",
-    "pcc.frontends.python._unicode_identifier_data",
-    "pcc.frontends.python.string_escapes",
-)
-
 
 def is_pcc_owned_component(mod_name: str) -> bool:
     for prefix in PCC_OWNED_COMPONENT_IMPORT_PREFIXES:
         if mod_name == prefix or mod_name.startswith(prefix + "."):
             return True
-    return mod_name in PCC_OWNED_PARSER_MODULES
+    return False
 
 
 def is_component_without_package(mod_name: str) -> bool:
@@ -383,8 +371,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "time",
         "string",
         "platform",
-        "subprocess",
-        "tempfile",
         "shlex",
         "math",
         "gc",
@@ -444,7 +430,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # semaphores; Thread, its subclasses and the module functions are the
     # provider's.
     # gc: builtin dispatch owns the calls that need no argument check.
-    {"builtins", "copy", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "copy", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "inspect", "sys", "threading"}
 )
 
@@ -514,7 +500,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"builtins", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "threading"}
 )
 

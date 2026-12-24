@@ -19,7 +19,9 @@ from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
 from pcc.frontends.python.pipeline_freestanding import source_declares_runtime_port_module
-from pcc.frontends.python.provider_platform import provider_exists, without_other_platforms_imports
+from pcc.frontends.python.provider_platform import (
+    provider_exists, provider_file_name, without_other_platforms_imports,
+)
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
@@ -1419,7 +1421,7 @@ def _locate_native_stdlib_module_source(mod_name: str) -> Optional[str]:
     that the target platform does not have is not there."""
     if not provider_exists(mod_name):
         return None
-    rel = mod_name.replace(".", os.sep)
+    rel = provider_file_name(mod_name).replace(".", os.sep)
     for pcc_package_dir in _pcc_package_dir_candidates():
         for dirname in ("stdlib",):
             root = os.path.join(pcc_package_dir, dirname)
@@ -2605,12 +2607,14 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
+    "_pcc_eval": ("types",),  # only the reference interpreter needs it
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
     "_typing": ("_pcc_eval", "_pcc_type_alias", "annotationlib", "builtins"),
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
     "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
+    "ast": ("inspect",),  # get_docstring
     "base64": ("getopt", "io", "sys"),  # its command line
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
@@ -2662,6 +2666,7 @@ _NAMED_PROVIDER_EDGES = tuple([
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
 ]) + (
+    ("ast", "get_docstring", "inspect"),
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
     # The attribute's value is made by the module; the word itself holds "dataclass".
@@ -2703,7 +2708,7 @@ _NAMED_PROVIDER_EDGES = tuple([
 
 # Modules that a provider imports by a name it computes.
 _COMPUTED_PROVIDER_EDGES = {
-    "dbm": ("dbm.dumb",),
+    "dbm": ("dbm.dumb", "dbm.ndbm"),
 }
 
 

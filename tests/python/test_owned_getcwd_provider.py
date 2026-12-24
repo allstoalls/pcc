@@ -198,22 +198,40 @@ def test_windows_directory_change_reports_its_own_error(accepted, winerror, expe
     assert namespace["change_directory"](None) == -errno.EINVAL
 
 
-@pytest.mark.parametrize("accepted,winerror,expected", (
-    (1, 5, 0), (0, 5, -errno.EACCES), (0, 6, -errno.EBADF),
+@pytest.mark.parametrize("sizes,winerror,writes,expected", (
+    # The handle takes the size, or fails for a reason that says so.
+    ((1,), 5, None, 0), ((0,), 6, None, -errno.EBADF),
+    # Access denied: a handle that is only read stays an error, one opened to
+    # append gets the size through a second handle.
+    ((0,), 5, 0, -errno.EACCES), ((0, 1), 5, 1, 0), ((0, 0), 5, 1, -errno.EACCES),
 ))
-def test_windows_truncation_sets_the_end_of_the_open_file(accepted, winerror, expected):
-    calls, stored = [], {}
+def test_windows_truncation_sets_the_end_of_the_open_file(sizes, winerror, writes, expected):
+    calls, stored, answers, closed = [], {}, list(sizes), []
+
+    def set_size(*arguments):
+        calls.append(arguments)
+        return answers.pop(0)
+
+    def write(file, data, count, written, overlapped):
+        assert writes is not None and file == ("handle", 7) and count == 0 and overlapped is None
+        return writes
+
     namespace = {
         "GetLastError": lambda: winerror, "stack_alloc": lambda size: ("cell", size),
         "store_i64": lambda cell, offset, value: stored.update({(cell, offset): value}),
-        "handle": lambda descriptor: ("handle", descriptor),
-        "SetFileInformationByHandle": lambda *arguments: calls.append(arguments) or accepted,
+        "handle": lambda descriptor: ("handle", descriptor), "null": lambda: None,
+        "SetFileInformationByHandle": set_size, "WriteFile": write,
+        "ReOpenFile": lambda file, access, share, flags: ("writable", file, access, share, flags),
+        "ptr_to_int": lambda file: 1, "CloseHandle": closed.append,
     }
     _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code", "truncate_file"}, namespace)
     assert namespace["truncate_file"](7, 1 << 40) == expected
     # FileEndOfFileInfo with one 64-bit length.
-    assert calls == [(("handle", 7), 6, ("cell", 8), 8)] and stored == {(("cell", 8), 0): 1 << 40}
-    assert namespace["truncate_file"](7, -1) == -errno.EINVAL and len(calls) == 1
+    second = ("writable", ("handle", 7), 2, 7, 0)
+    files = [("handle", 7), second][:len(sizes)]
+    assert calls == [(file, 6, ("cell", 8), 8) for file in files] and stored == {(("cell", 8), 0): 1 << 40}
+    assert closed == files[1:]
+    assert namespace["truncate_file"](7, -1) == -errno.EINVAL and len(calls) == len(sizes)
 
 
 def test_platform_call_uses_named_standard_abi_and_matching_exports():

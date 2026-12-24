@@ -1,12 +1,11 @@
 """Public integer arguments run the real index and bigint conversion bodies."""
 import os
-import tempfile
 import warnings
 
 import pytest
 
 from tests.python.test_owned_fdopen_provider import FileRuntime
-from tests.python.test_owned_tempfile_provider import Obj
+from tests.python.owned_runtime_model import Obj
 
 
 INVALID_VALUES = ['', '12', 1.25, None, 1 << 100, -(1 << 100), 1 << 31, -(1 << 31) - 1]
@@ -28,11 +27,7 @@ def model_call(runtime, api, value, path):
         args[{'open_flags':1,'open_mode':2,'open_dir_fd':3}[api]]=value
         return runtime.ns['_os_open_entry'](None,Obj('tuple',args))
     if api == 'fdopen_fd':return runtime.fdopen(value,'rb',closefd=False)
-    if api == 'fdopen_buffer':return runtime.fdopen(123,'rb',closefd=False,buffering=value)
-    args=Obj('tuple',[runtime.string('w+b'),value,runtime.none,runtime.none,
-        runtime.none,runtime.none,runtime.string(str(path.parent)),runtime.true,
-        runtime.none,runtime.true])
-    return runtime.ns['_nt_entry'](None,args)
+    return runtime.fdopen(123,'rb',closefd=False,buffering=value)
 
 
 def oracle_call(api,value,path):
@@ -45,17 +40,14 @@ def oracle_call(api,value,path):
     if api=='fdopen_fd':
         with os.fdopen(value,'rb',closefd=False):pass
         return
-    if api=='fdopen_buffer':
-        fd=os.open(path,os.O_RDONLY)
-        try:
-            with os.fdopen(fd,'rb',buffering=value,closefd=False):pass
-        finally:os.close(fd)
-        return
-    with tempfile.NamedTemporaryFile(buffering=value,dir=path.parent):pass
+    fd=os.open(path,os.O_RDONLY)
+    try:
+        with os.fdopen(fd,'rb',buffering=value,closefd=False):pass
+    finally:os.close(fd)
 
 
 @pytest.mark.parametrize('api,value',[(api,value)
-    for api in ('close','open_flags','open_mode','open_dir_fd','fdopen_fd','fdopen_buffer','temp_buffer')
+    for api in ('close','open_flags','open_mode','open_dir_fd','fdopen_fd','fdopen_buffer')
     for value in INVALID_VALUES if not (api=='open_dir_fd' and value is None)])
 def test_invalid_public_integer_matches_cpython_without_any_descriptor_operation(tmp_path,api,value):
     path=tmp_path/'existing';path.write_bytes(b'keep')
@@ -64,14 +56,13 @@ def test_invalid_public_integer_matches_cpython_without_any_descriptor_operation
     runtime.ns['close']=lambda *args:events.append(('close',args)) or 0
     runtime.ns['open_file_flags']=lambda *args:events.append(('open',args)) or 123
     runtime.ns['fd_control']=lambda *args:events.append(('fd_control',args)) or -9
-    runtime.ns['mkstemps']=lambda *args:events.append(('mkstemps',args)) or -9
     assert model_call(runtime,api,boxed(runtime,value),path) is None
     assert runtime.error.value[0]=={TypeError:3,OverflowError:15}[type(expected.value)]
     assert events==[] and path.read_bytes()==b'keep' and sorted(p.name for p in tmp_path.iterdir())==['existing']
     assert not runtime.frames and not runtime.leases and not runtime.handles
 
 
-@pytest.mark.parametrize('api',('close','open_flags','open_mode','open_dir_fd','fdopen_buffer','temp_buffer'))
+@pytest.mark.parametrize('api',('close','open_flags','open_mode','open_dir_fd','fdopen_buffer'))
 @pytest.mark.parametrize('failure',('wrong_result','bigint_result','callback_error'))
 def test_index_callback_validation_has_real_owners_and_preserves_exception(tmp_path,api,failure):
     runtime=FileRuntime();original=Obj('exception',(2,'callback failure'));calls=[]
@@ -81,7 +72,6 @@ def test_index_callback_validation_has_real_owners_and_preserves_exception(tmp_p
     runtime.ns['close']=lambda *args:pytest.fail('invalid callback reached close')
     runtime.ns['open_file_flags']=lambda *args:pytest.fail('invalid callback reached open')
     runtime.ns['fd_control']=lambda *args:pytest.fail('invalid callback reached descriptor')
-    runtime.ns['mkstemps']=lambda *args:pytest.fail('invalid callback created file')
     assert model_call(runtime,api,operand,tmp_path/'unused') is None
     assert calls==['index']
     assert runtime.error is original if failure=='callback_error' else runtime.error.value[0]==(3 if failure=='wrong_result' else 15)
@@ -113,11 +103,11 @@ def test_fdopen_rejects_index_descriptor_without_invoking_it(tmp_path):
     with pytest.raises(TypeError):os.fdopen(Index())
 
 
-@pytest.mark.parametrize('api',('close','open_flags','open_mode','open_dir_fd','fdopen_buffer','temp_buffer'))
+@pytest.mark.parametrize('api',('close','open_flags','open_mode','open_dir_fd','fdopen_buffer'))
 def test_index_callback_success_matches_cpython(tmp_path,api):
     path=tmp_path/'file';path.write_bytes(b'keep')
     # -1 is valid for buffering and mode, and invalid only at the OS fd layer.
-    number=-1 if api in ('close','open_dir_fd','fdopen_buffer','temp_buffer') else 0
+    number=-1 if api in ('close','open_dir_fd','fdopen_buffer') else 0
     class Index:
         def __index__(self):return number
     if api=='close':
@@ -128,7 +118,6 @@ def test_index_callback_success_matches_cpython(tmp_path,api):
     runtime.ns['close']=lambda fd:events.append(('close',fd)) or 0
     runtime.ns['open_file_flags']=lambda *args:events.append(('open',args[1:])) or 123
     runtime.ns['fd_control']=lambda *args:events.append(('fd_control',args)) or -9
-    runtime.ns['mkstemps']=lambda *args:events.append(('mkstemps',args)) or -9
     model_call(runtime,api,operand,path)
     assert calls==['index'] and len(events)==1
     assert runtime.error is None or runtime.error.value[0] in (14,35)

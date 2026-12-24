@@ -121,7 +121,7 @@ def test_enum_exports_preserve_nominal_substitutions_against_cpp17_reference(tmp
     result = subprocess.run([compiler, "-std=c++17", "-pedantic-errors", "-O0",
                              "-S", str(unit), "-o", str(output)], capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
-    reference = set(re.findall(r"^\s*\.globl\s+(_Z\w+)", output.read_text(), re.MULTILINE))
+    reference = set(re.findall(r"^\s*\.globl\s+_?(_Z\w+)", output.read_text(), re.MULTILINE))
     actual = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
               if symbol.binding == 1 and symbol.section_index and symbol.name.startswith("_Z")}
     assert actual == reference

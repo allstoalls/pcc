@@ -190,7 +190,7 @@ def test_member_enum_class_prefix_substitutions_match_independent_symbols(tmp_pa
     result = subprocess.run([compiler, "-std=c++17", "-pedantic-errors", "-O0", "-S", str(unit),
                              "-o", str(assembly)], capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
-    reference = set(re.findall(r"^\s*\.globl\s+(_Z\w+)", assembly.read_text(), re.M))
+    reference = set(re.findall(r"^\s*\.globl\s+_?(_Z\w+)", assembly.read_text(), re.M))
     actual = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
               if symbol.binding == 1 and symbol.section_index and symbol.name.startswith("_Z")}
     assert actual == reference and len(actual) == 6

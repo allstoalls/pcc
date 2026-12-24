@@ -248,6 +248,9 @@ def _initial_config_vars():
         "installed_platbase": base_prefix,
         "projectbase": prefix + "/bin",
         "userbase": _runtime_userbase(),
+        # Where zoneinfo looks for the system's time zones.
+        "TZPATH": "" if sys.platform == "win32" else (
+            "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo"),
         "platlibdir": "lib",
         "abiflags": "",
         "ABIFLAGS": "",

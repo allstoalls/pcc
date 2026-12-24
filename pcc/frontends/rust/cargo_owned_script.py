@@ -47,6 +47,8 @@ class ScriptRun:
     source_sha256: str
     object_sha256: str
     executable_sha256: str
+    package_namespace: str
+    package_features: tuple[str, ...]
     returncode: int
     stdout: bytes
     stderr: bytes
@@ -55,6 +57,7 @@ class ScriptRun:
         return {
             'package':self.package,'archive_sha256':self.package_archive_sha256,
             'source':self.source_path,'source_sha256':self.source_sha256,
+            'package_namespace':self.package_namespace,'package_features':list(self.package_features),
             'object_sha256':self.object_sha256,'executable_sha256':self.executable_sha256,
             'owner':'PCC Rust frontend / owned Linux x86_64 ELF / actual host process',
             'returncode':self.returncode,'stdout_bytes':len(self.stdout),'stderr_bytes':len(self.stderr),
@@ -146,7 +149,10 @@ def run_locked_leaf_script(store, root_pin, package, *, original_files, namespac
     edition=pkg.manifest['package'].get('edition','2015')
     if edition not in ('2015','2018','2021','2024'):
         raise ScriptStageError('selection','unsupported Cargo package edition')
-    facts=TargetPlatformFacts()
+    # Compile the actual selected, authenticated package unit. Build scripts
+    # have their own package's resolved features before their own execution.
+    # No profile, target-feature, custom cfg or future script output is inferred.
+    facts=TargetPlatformFacts(package_features=match.features)
     env=CompileEnvironment.partial({'CARGO_PKG_NAME':pkg.name,'CARGO_PKG_VERSION':pkg.version})
     try:
         source=raw.decode('utf-8')
@@ -192,4 +198,5 @@ def run_locked_leaf_script(store, root_pin, package, *, original_files, namespac
         code,out,err=_process(image,timeout)
     except OSError as exc:
         raise ScriptStageError('host process',exc) from exc
-    return ScriptRun(pkg.name,pkg.archive_sha256,pkg.build_script,_sha(raw),_sha(obj),_sha(image),code,out,err)
+    return ScriptRun(pkg.name,pkg.archive_sha256,pkg.build_script,_sha(raw),_sha(obj),_sha(image),
+                     match.unit.namespace,match.features,code,out,err)

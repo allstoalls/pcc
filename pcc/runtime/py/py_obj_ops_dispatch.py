@@ -342,6 +342,7 @@ py_exc_set_traceback = extern("py_exc_set_traceback", (c_ptr, c_ptr), c_int64)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_get_legacy_value = extern("py_exc_get_legacy_value", (c_ptr,), c_ptr)
 py_file_getattr = extern("py_file_getattr", (c_ptr, c_ptr), c_ptr)
+py_file_store = extern("py_file_store", (c_ptr, c_ptr, c_ptr), c_int64)
 py_unicode_decode_error_new = extern("py_unicode_decode_error_new", (c_ptr,), c_ptr)
 py_unicode_encode_error_new = extern("py_unicode_encode_error_new", (c_ptr,), c_ptr)
 py_unicode_error_get_field = extern("py_unicode_error_get_field", (c_ptr, c_int64), c_ptr)
@@ -6550,10 +6551,14 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return value
         if strcmp(name, cstr("__get__")) == 0 and py_func_kind(o) != 1:
             return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
-        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2:
-            # A bound method answers __self__ and __func__ itself and every
-            # other attribute from its function, as CPython's method type
-            # does: __module__, __qualname__, __code__, __doc__ ...
+        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2 and _names_contain(
+            cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ "),
+            name,
+        ) == 0:
+            # A bound method answers __self__, __func__ and what every object
+            # has itself, and every other attribute from its function, as
+            # CPython's method type does: __module__, __qualname__, __code__,
+            # __doc__ ...
             original = py_bound_method_function(o)
             if ptr_is_null(original) == 0:
                 if strcmp(name, cstr("__func__")) == 0:
@@ -7594,7 +7599,19 @@ def py_obj_setattr(o, name, v) -> int:
         return _raise_attribute_status(o, name)
     if tag == PY_TYPE_PROPERTY:
         return _property_store(o, name, v)
+    if tag == PY_TYPE_FILE:
+        return _file_store(o, name, v)
     return _builtin_attribute_store_error(o, name)
+
+
+def _file_store(o, name, v) -> int:
+    """Store ``name`` on file ``o`` (NULL ``v``: delete it)."""
+    status: int = py_file_store(o, name, v)
+    if status == 1:
+        return _raise_attribute_status(o, name)
+    if status == 2:
+        return _builtin_attribute_store_error(o, name)
+    return status
 
 
 def _property_store(o, name, v) -> int:
@@ -7648,6 +7665,8 @@ def py_obj_delattr(o, name) -> int:
         return _func_delattr(o, name)
     if tag == PY_TYPE_PROPERTY:
         return _property_store(o, name, null())
+    if tag == PY_TYPE_FILE:
+        return _file_store(o, name, null())
     return _builtin_attribute_store_error(o, name)
 
 

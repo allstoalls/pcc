@@ -9,6 +9,7 @@ from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointe
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
 from pcc.frontends.python.private_names import source_name
+from pcc.frontends.python.py_ast import Assign, Name, StrLit, TupleExpr
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I1 = ir.IntType(1)
@@ -16,6 +17,25 @@ _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
+
+
+def recursion_counted_names(module):
+    """The functions that ``__pcc_recursion_counts__`` lists, or None.
+
+    A library module that stands for C code of CPython, such as the parser,
+    must not use up the program's recursion limit with its helper functions.
+    It names one function of every cycle of its calls; only those count.
+    """
+    for statement in module.body:
+        if isinstance(statement, Assign) and isinstance(statement.value, TupleExpr):
+            for target in statement.targets:
+                if isinstance(target, Name) and target.ident == "__pcc_recursion_counts__":
+                    names: set = set()
+                    for element in statement.value.elems:
+                        if isinstance(element, StrLit):
+                            names.add(element.value)
+                    return names
+    return None
 
 
 def _instruction_opname_text(instr) -> str:
@@ -231,7 +251,8 @@ class CoreHelperMixin:
         ``captured`` is its variables from around it, if the caller knows
         better than function_captures. A module body
         (``module_frame``) links its record without counting toward the
-        recursion limit, so its entry cannot fail.
+        recursion limit, so its entry cannot fail; so does a function that
+        the module's ``__pcc_recursion_counts__`` leaves out.
         """
         if (
             self._freestanding_module or self._runtime_port_module
@@ -256,7 +277,7 @@ class CoreHelperMixin:
             if captured is None:
                 captured = function_captures(self, fd)
         descriptor = code_descriptor_pointer(self, fd, qualname, captured)
-        if module_frame:
+        if module_frame or not self._counts_toward_recursion(qualname):
             builder.call(self.runtime["py_frame_push"], [record, descriptor])
             builder.branch(original_entry)
             entered = None
@@ -287,6 +308,15 @@ class CoreHelperMixin:
                     builder.call(self.runtime["py_frame_pop"], [record])
                 else:
                     builder.call(self.runtime["py_recursion_leave"], [record, entered])
+
+    def _counts_toward_recursion(self, qualname) -> bool:
+        names = self._recursion_counted_names
+        if names is None:
+            return True
+        fd = self.current_func_def
+        if not qualname:
+            qualname = self._hoisted_qualnames.get(fd.name) or fd.name
+        return qualname.rsplit(".", 1)[-1] in names
 
     def _open_python_activation(self, fn) -> None:
         """Let the body of ``fn``, about to be lowered, record its lines in
