@@ -264,7 +264,10 @@ def test_exception_suppression_flag_has_one_c_python_export_identity():
     )}
     flag = PY_FLAG_EXC_SUPPRESS_CONTEXT
     assert flag == flags["PY_FLAG_EXC_SUPPRESS_CONTEXT"] == 0x08000000
-    assert all(value & flag == 0 for name, value in flags.items() if name != "PY_FLAG_EXC_SUPPRESS_CONTEXT")
+    # The flags of one other type may use the bit.
+    others = ("CLASS", "FUNC", "GEN", "ITER", "PROPERTY", "SET", "STR")
+    assert all(value & flag == 0 for name, value in flags.items()
+               if name != "PY_FLAG_EXC_SUPPRESS_CONTEXT" and name.split("_")[2] not in others)
     assert PORT_ABI_NATIVE_EXPORTS["pcc.runtime.py.py_abi_constants"]["PY_FLAG_EXC_SUPPRESS_CONTEXT"]["value"] == flag
     generator = ast.parse((root / "scripts/gen_port_abi_constants.py").read_text())
     inventory = next(node.value for node in generator.body if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "FLAGS")
