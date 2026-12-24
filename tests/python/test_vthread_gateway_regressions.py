@@ -30,7 +30,7 @@ def worker():
     assert "worker" not in rejected, rejected
 
 
-def test_unknown_receiver_with_effectful_method_name_is_still_rejected():
+def test_unknown_receiver_with_effectful_method_name_needs_a_function_that_parks():
     module = parse('''import pcc.virtual_thread as vt
 class Parking:
     def close(self):
@@ -38,9 +38,13 @@ class Parking:
 def worker(resource):
     vt.yield_now()
     resource.close()
+def plain(resource):
+    resource.close()
 ''', "unknown_receiver.py")
     _, names = compute_vthread_may_park_functions(module)
-    assert "worker" in classify_vthread_park_boundaries(module, names)
+    rejected = classify_vthread_park_boundaries(module, names)
+    # worker finds the method at run time and parks in it.
+    assert "worker" not in rejected and "plain" in rejected, rejected
 
 
 def test_parking_finally_preserves_the_return_value(tmp_path: Path):
