@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 from pcc.frontends.python.codegen.call_arg_lowering import CallArgLoweringMixin
 from pcc.frontends.python.codegen.call_resolution_lowering import (
@@ -142,7 +143,7 @@ def _run(tmp_path, source):
     assert r.returncode == 0, r.stderr
     # Diff against CPython running the exact same source.
     ref = subprocess.run(
-        ["python3", str(src)],
+        [sys.executable, str(src)],
         text=True,
         capture_output=True,
         timeout=30,

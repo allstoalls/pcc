@@ -1638,6 +1638,12 @@ def _project_ordered_text_rows(data: bytes, start: int, count: int,
     """
     if start < 0 or count <= 0 or count > (len(data) - start) // 44:
         raise NativeObjectError("invalid ordered text relocation span")
+    import sys as execution_runtime
+    if execution_runtime.implementation.name == "cpython":
+        from .native_object_host_rows import project_ordered_text_rows
+        rows = project_ordered_text_rows(data, start, count, bias, names, symbols)
+        if rows is not None:
+            return rows
     total: int = count * 12
     native = _NATIVE_PAYLOAD_READS
     output: int = 0
@@ -2858,6 +2864,10 @@ def _ascending_symbol_targets(data: bytes, start: int, count: int,
     """
     if start < 0 or count <= 0 or count > (len(data) - start) // 44:
         return None
+    import sys as execution_runtime
+    if execution_runtime.implementation.name == "cpython":
+        from .native_object_host_rows import ascending_symbol_targets
+        return ascending_symbol_targets(data, start, count, data_size, symbol_count)
     native = _NATIVE_PAYLOAD_READS
     cursor: int = start
     if native:

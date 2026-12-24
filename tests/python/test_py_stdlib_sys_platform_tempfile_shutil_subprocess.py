@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import importlib
 import subprocess
 import sys as host_sys
 from pathlib import Path
 
-# pcc's sys takes SimpleNamespace from a module that CPython does not have.
-host_sys.modules.setdefault("_namespace", importlib.import_module("pcc.stdlib._namespace"))
-
+import tests.python.pcc_sys_port  # noqa: F401
 from pcc.stdlib import platform
 from pcc.stdlib import shlex
 from pcc.stdlib import shutil

@@ -8,7 +8,9 @@ _dict_table_lock), in container mode (GC0 without the provenance probe)
 every transaction on a set's table now holds the set's container lock, and
 a contains or an add of a tagged int or an exact str holds it alone: the
 probe and the equality of those keys run no callback, and an insert retains
-the key with pcc_gc_try_init_ptr_locked. Every other transaction keeps the
+the key with pcc_gc_try_init_ptr_locked. A remove of such a key and a pop of
+any key hold it alone too, and move the table's reference out. Every other
+transaction keeps the
 graph lock outside the container lock, so a table replacement (_rehash,
 which frees the old table) excludes both. An equal-hash key of another type
 (1 against True or 1.0, a user __eq__) and a table at its growth threshold
@@ -138,6 +140,11 @@ class Heap:
         self.store(destination, 0, value)
         return 1
 
+    def decref(self, value):
+        assert self.graph == 0 and not self.table, "a finalizer inside a transaction"
+        if not value & 1:
+            self.refs[value] -= 1
+
     def str_eq(self, left, right):
         assert self.locked(), "equality outside the set's transaction"
         return 1 if self.texts[left] == self.texts[right] else 0
@@ -202,6 +209,7 @@ def _functions(heap, names):
         "pcc_container_unlock_pair": heap.table_unlock_pair,
         "pcc_gc_try_init_ptr_locked": heap.try_init,
         "py_str_eq": heap.str_eq,
+        "py_decref": heap.decref,
         "_maybe_grow": lambda s: heap.calls.append(("grow", s)),
     })
     code = _source_functions(SET_SOURCE, names)
@@ -215,9 +223,10 @@ LOCK_NAMES = ["_set_table_lock", "_set_table_unlock", "_set_read_lock", "_set_re
               "_set_graph_table_lock", "_set_graph_table_unlock",
               "_set_graph_table_lock_pair", "_set_graph_table_unlock_pair"]
 SCALAR_NAMES = ["_set_gc0_admitted_locked", "_set_scalar_key_kind", "_set_scalar_gc0_locked",
+                "_set_take_entry_locked", "_set_pop_gc0_locked",
                 "_set_call_bump_version", "_perturb_shift5"] + LOCK_NAMES
 
-CONTAINS, ADD = 0, 2
+CONTAINS, REMOVE, ADD = 0, 1, 2
 
 
 def _alone(s):
@@ -298,6 +307,59 @@ def test_exact_str_keys_compare_by_content_and_retain_on_insert():
     assert heap.refs[other] == 2 and heap.load(s, SIZE) == 2
 
 
+def test_remove_leaves_a_tombstone_and_releases_the_key_after_the_transaction():
+    heap = Heap()
+    stored, equal = heap.string("alpha"), heap.string("alpha")
+    s = heap.set([(2, stored, 42), (3, heap.tagged(3), 3)])
+    before = heap.version(s)
+    ns = _functions(heap, SCALAR_NAMES)
+    assert ns["_set_scalar_gc0_locked"](s, equal, 2, 42, REMOVE) == 1
+    assert heap.refs == {stored: 0, equal: 1}
+    assert (heap.key_at(s, 2), heap.load(s, SIZE), heap.load(s, FILL)) == (heap.dummy, 1, 2)
+    assert heap.version(s) == before + 1
+    assert ns["_set_scalar_gc0_locked"](s, heap.tagged(3), 1, 3, REMOVE) == 1
+    assert (heap.load(s, SIZE), heap.load(s, FILL)) == (0, 2)
+    absent = heap.state(s)
+    assert ns["_set_scalar_gc0_locked"](s, equal, 2, 42, REMOVE) == 0
+    assert heap.state(s) == absent and heap.refs[equal] == 1
+    assert heap.calls == _alone(s) * 3
+
+
+def _finger(heap, s):
+    return heap.load(heap.load(s, ENTRIES), heap.load(s, CAPACITY) * 16 + 8)
+
+
+def test_pop_moves_the_reference_and_goes_on_after_the_last_pop():
+    heap = Heap()
+    key = heap.heap_int()  # a pop compares nothing: every key type qualifies
+    s = heap.set([(1, heap.tagged(1), 1), (4, key, 4), (6, heap.tagged(6), 6)], tombstones=(0,))
+    ns = _functions(heap, SCALAR_NAMES)
+    pop = ns["_set_pop_gc0_locked"]
+    assert (pop(s), _finger(heap, s)) == (heap.tagged(1), 2)
+    before = heap.version(s)
+    assert (pop(s), _finger(heap, s)) == (key, 5)
+    assert heap.refs[key] == 1 and heap.version(s) == before + 1
+    # An add behind the finger is found after the search wraps.
+    assert ns["_set_scalar_gc0_locked"](s, heap.tagged(2), 1, 2, ADD) == 0
+    assert (pop(s), pop(s)) == (heap.tagged(6), heap.tagged(2))
+    assert (heap.load(s, SIZE), heap.load(s, FILL)) == (0, 5)
+    empty = heap.state(s)
+    assert pop(s) == 0 and heap.state(s) == empty
+    assert heap.calls == _alone(s) * 6
+
+
+def test_an_unadmitted_pop_or_remove_changes_nothing():
+    heap = Heap()
+    item = heap.tagged(3)
+    s = heap.set([(3, item, 3)])
+    heap.flags["pcc_gc_refcount_atomic"] = 0
+    before = heap.state(s)
+    ns = _functions(heap, SCALAR_NAMES)
+    assert ns["_set_pop_gc0_locked"](s) == 0
+    assert ns["_set_scalar_gc0_locked"](s, item, 1, 3, REMOVE) == -1
+    assert heap.state(s) == before
+
+
 @pytest.mark.parametrize("kind_of_item", ["tagged", "str"])
 def test_an_equal_hash_key_of_another_type_takes_the_rooted_operation(kind_of_item):
     # 1 == True == 1.0 and a user __eq__: only the rooted path may compare.
@@ -309,6 +371,7 @@ def test_an_equal_hash_key_of_another_type_takes_the_rooted_operation(kind_of_it
     ns = _functions(heap, SCALAR_NAMES)
     assert ns["_set_scalar_gc0_locked"](s, item, kind, 3, CONTAINS) == -1
     assert ns["_set_scalar_gc0_locked"](s, item, kind, 3, ADD) == -1
+    assert ns["_set_scalar_gc0_locked"](s, item, kind, 3, REMOVE) == -1
     assert heap.state(s) == before
 
 

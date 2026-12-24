@@ -12,6 +12,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
+from pcc.frontends.python.module_inputs import note_function_object, note_source_file
 from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
@@ -1635,11 +1636,11 @@ class NativeModuleAliasMixin:
             # definition carries ``<sym>_native_adapter`` as its entry.
             static_entries = self._cross_module_static_entries
             if (self.current_func_def is None
-                    and bool(info.get("needs_object", False))
                     and bool(info.get("single_definition", False))
                     and not bool(info.get("manual_pointer_abi", False))
                     and not bool(info.get("is_async", False))
-                    and not bool(info.get("may_park", False))):
+                    and not bool(info.get("may_park", False))
+                    and note_function_object(src_module, attr_name, info.get("needs_object", False))):
                 static_entries[local_name] = sym + "_native_adapter"
             elif self.current_func_def is None:
                 static_entries.pop(local_name, None)
@@ -3371,12 +3372,12 @@ class NativeModuleAliasMixin:
                         and self._native_module_attr_global_if_exists(module_name, attr.name) is None):
                     return self._emit_extern_call(info["declaration"], expr.args, expr)
                 if (info.get("kind") == "function"
-                        and bool(info.get("needs_object", False))
                         and bool(info.get("single_definition", False))
                         and not bool(info.get("semantic_decorator", False))
                         and not bool(info.get("manual_pointer_abi", False))
                         and not bool(info.get("is_async", False))
-                        and not bool(info.get("may_park", False))):
+                        and not bool(info.get("may_park", False))
+                        and note_function_object(module_name, attr.name, info.get("needs_object", False))):
                     fn = self._declare_extern_user_function(module_name, attr.name, info)
                     fd = self._extern_info_to_funcdef(attr.name, info)
                     direct = self._emit_slot_call_guarded_native(

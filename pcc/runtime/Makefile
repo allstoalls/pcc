@@ -48,7 +48,9 @@ PCC_IR_TO_OBJ ?= $(PYTHON) -m pcc.tools.ir_to_obj
 # outline-slow-paths: a helper's null, tagged and immortal exits run with no
 # frame once the paths that call or need stack memory are outlined behind
 # tail calls (LLVM shrink-wraps the same exits).
-PCC_RUNTIME_IR_PASSES ?= mem2reg,sroa,instsimplify,inline-defined-wide,instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,outline-slow-paths,dce
+# share-tls-address: Darwin finds a thread-local address with a call; inlined
+# helpers repeated it for one variable (pcc_gc_store_field_ptr: 11 lookups).
+PCC_RUNTIME_IR_PASSES ?= mem2reg,sroa,instsimplify,inline-defined-wide,instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,outline-slow-paths,share-tls-address,dce
 PCC_REPO_ROOT ?= $(abspath ../..)
 
 CFLAGS   ?= -O2 -fPIC -Wall -Wextra -std=c11
@@ -91,6 +93,7 @@ PY_MODULES += py_class_members py_class_create py_class_special py_class_builtin
 PY_MODULES += py_sre_runtime
 PY_MODULES += py_virtual_thread_runtime freestanding_runtime_debug py_capi_core_runtime py_capi_memory_runtime py_capi_stdio_runtime py_capi_numeric_runtime py_capi_collections_runtime py_capi_exc_runtime py_capi_dict_runtime py_capi_object_runtime py_capi_type_runtime py_capi_unicode_runtime py_capi_capsule_runtime py_capi_set_runtime py_capi_misc_runtime py_capi_cfunction_runtime py_capi_object_call_runtime py_capi_method_bridge_runtime py_capi_method_entry py_capi_method_call_runtime py_capi_object_attr_runtime py_capi_number_runtime py_capi_sequence_runtime py_capi_mapping_runtime py_capi_import_runtime py_capi_unicode_search_runtime py_capi_unicode_ctype_runtime py_capi_unicode_writer_runtime py_capi_buffer_runtime py_capi_module_runtime py_capi_cext_runtime py_capi_module_state_runtime py_capi_private_runtime py_capi_slice_runtime py_capi_seqiter_runtime py_capi_contextvar_runtime py_capi_call_runtime py_capi_arg_runtime py_capi_str_conv_runtime py_capi_buildvalue_runtime py_capi_type_descriptor_runtime py_capi_visit_runtime
 PY_MODULES += py_capi_thread_runtime py_capi_datetime_runtime
+PY_MODULES += py_counted_objects
 PY_MODULES += py_capi_type_inherit_runtime py_capi_builtin_slots_runtime py_capi_slot_wrapper_runtime
 PY_MODULES += freestanding_thread_kernel_pthread
 

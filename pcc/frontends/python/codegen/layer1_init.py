@@ -132,8 +132,10 @@ class Layer1InitMixin:
         # call named before their class statement was lowered.
         self._native_adapter_bodies: dict[str, ir.Function] = {}
         self._declared_method_adapters: dict[str, tuple] = {}
-        # Set while the live arm of a checked method call is lowered.
+        # Set while the live arm of a checked call is lowered.
         self._live_method_dispatch = False
+        # The ``cls(...)`` call lowered where ``cls`` is the lexical class.
+        self._exact_class_call = None
         self._manual_pointer_abi_functions: set[str] = set()
         self._function_definition_ordinals: dict[str, int] = {}
         self._duplicate_module_function_names: set[str] = set()
@@ -348,10 +350,10 @@ class Layer1InitMixin:
         # id(value) -> (module-level source global, value): lets cleanup sites
         # re-derive a global-backed value that their block does not dominate.
         self._global_backed_values: dict = {}
-        self._sibling_module_inits: tuple[str, ...] = ()
+        self._sibling_module_inits: object = ()
         # A multi-module program's closure; empty where one module compiles
         # alone (native_modules._native_export_module_in_program).
-        self._program_module_names: set = set()
+        self._program_module_names: object = set()
         self._native_module_exports: Optional[dict] = _default_native_module_exports(
             module.name
         )

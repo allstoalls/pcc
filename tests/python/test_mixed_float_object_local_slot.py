@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_mixed_float_object_local_runs_and_matches_cpython(tmp_path):
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout
     assert run.stdout.splitlines() == ["1.5", "5.0", "7", "0.0"]
@@ -189,7 +190,7 @@ def test_other_mixed_scalar_object_locals_match_cpython(tmp_path, source, expect
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout
     assert run.stdout.splitlines() == expected

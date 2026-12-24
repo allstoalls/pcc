@@ -1,6 +1,8 @@
 """Exercise the production two-phase set transaction including failure/reentry."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from tests.python.test_set_call_slot_roots import Block, Memory, Object
@@ -109,17 +111,47 @@ def test_replacement_growth_preflights_before_any_public_change(failure):
     assert memory.values(source) == source_before
     assert memory.depth == 0 and not memory.root_groups
 
-@pytest.mark.parametrize("method", ["pop", "clear"])
-def test_typed_set_mutator_invokes_bound_method_into_consumer_output(method):
+
+def _probe(method):
     from tests.python.test_shared_call_binding import _emit, _function
 
-    fn = _function(_emit(
+    return _function(_emit(
         "def take(*, value, **rest):\n    return value\n"
         "def probe(shared: set):\n    return take(value=shared." + method + "())\n"
     ))
-    # The bound method and caller's result remain registered. No raw returned
+
+
+def _consumer_slot(fn):
+    """The registered slot that ``take`` reads its keyword value from."""
+    match = re.search(r"(%take\.bound\.kwargs\.value\.operand\.[\w.]+) = alloca ptr", fn)
+    assert match, fn
+    assert f"@pcc_gc_frame_enter_lifo_local(ptr @.pcc.gc.frame.map.1, ptr {match[1]})" in fn
+    return match[1]
+
+
+def test_typed_set_clear_invokes_its_method_into_consumer_output():
+    fn = _probe("clear")
+    slot = _consumer_slot(fn)
+    # The method and the caller's result remain registered. No raw returned
     # key, or pending mutation error, is exposed before argument disposal.
     assert "@py_obj_call_slots(" in fn
-    assert "set." + method + ".invoke" in fn
-    assert "set." + method + ".output" in fn
-    assert "@py_set_" + method + "(" not in fn
+    assert re.search(r"@py_obj_call_loaded_method_owned_roots\(.*, ptr " + re.escape(slot) + r"\)", fn)
+    assert "@py_set_clear(" not in fn
+
+
+def test_typed_set_pop_publishes_its_key_before_the_error_check():
+    fn = _probe("pop")
+    slot = _consumer_slot(fn)
+    assert "@py_obj_call_slots(" in fn
+    # A mutable set hands its key over without a method object. The slot owns
+    # the key before anything else can run.
+    lines = [line.strip() for line in fn.splitlines()]
+    at = next(index for index, line in enumerate(lines) if "@py_set_pop(" in line)
+    key = lines[at].split(" = ")[0]
+    assert lines[at + 1] == f"store ptr {key}, ptr {slot}"
+    assert "@py_err_occurred()" in lines[at + 2]
+    # An annotation does not prove a set: the tag and the frozen flag do, and
+    # every other receiver calls its own method into the same slot.
+    before = "\n".join(lines[:at])
+    assert "@py_obj_type_tag(" in before and "@py_set_is_frozen(" in before
+    assert re.search(r"@py_obj_call_value_roots\(.*, ptr " + re.escape(slot) + r"\)", fn)

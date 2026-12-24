@@ -73,6 +73,8 @@ class _Memory:
         self.retains, self.releases = Counter(), Counter()
         self.allocations, self.freed, self.tracked = [], [], []
         self.store_calls, self.resolved_slots = [], []
+        # Whether the one-step free takes a dead instance.
+        self.one_step = False
         self.container_mode, self.container_depth = 0, 0
         self.graph_locks, self.pair_locks = 0, []
         ns = dict(self.abi)
@@ -104,6 +106,8 @@ class _Memory:
             "py_user_del_dispatch": self.user_del,
             "pcc_gc_note_object_freeing": lambda _p: None,
             "pcc_gc_free_object_memory": self.free,
+            "pcc_gc_free_dead_instance": self.free_at_once,
+            "is_tagged_int": lambda p: int(isinstance(p, int) and p & 1),
             "pcc_gc_pointer_is_managed": lambda p: int(self.location(p)[0].alive),
             "pcc_gc_object_index_find": lambda p: p,
             "_gc_backend_selected_fast": lambda: self.backend,
@@ -277,6 +281,11 @@ class _Memory:
         if self.on_user_del is not None:
             self.on_user_del(inst)
 
+    def free_at_once(self, inst):
+        if self.one_step:
+            self.free(inst)
+        return int(self.one_step)
+
     def free(self, inst):
         block, _ = self.location(inst)
         assert block.alive, "double instance free"
@@ -332,6 +341,21 @@ def test_deallocation_clears_reserved_owner_before_reentrant_finalizer(n_fields,
     assert owner.data[0] == 0 and model.releases[owner] == 1
     assert all(value.data[0] == 0 and model.releases[value] == 1 for value in fields)
     assert (model.location(inst)[0], slot, None) in model.store_calls
+    assert model.freed == [model.location(inst)[0]]
+
+
+@pytest.mark.parametrize("one_step", [False, True])
+def test_deallocation_frees_once_and_touches_only_what_the_instance_owns(one_step):
+    """An instance that never had a dict stores nothing into its slot, a
+    small int field is no reference, and the free is one of the two kinds."""
+    model = _Memory(0)
+    model.one_step = one_step
+    inst, cls = model.instance(2, 0)
+    model.write(inst, model.abi["PYINSTANCEOBJECT_FIELDS_OFFSET"], 7)
+    model.write(inst, 0, 0)
+    model.ns["py_instance_dealloc"](inst)
+    assert model.store_calls == []
+    assert list(model.releases) == [cls]
     assert model.freed == [model.location(inst)[0]]
 
 

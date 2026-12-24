@@ -29,7 +29,7 @@ class MkdirRuntime(FileRuntime):
         self.calls = []
         self.ns.update(mkdir_at=self.mkdir_at, py_unicode_encode_error=self.encoding_error)
         self.load_selected(ROOT/'pcc/runtime/py/py_str_accessors.py', {
-            '_utf8_ord_at_byte', '_encode_width', '_encode_invalid',
+            '_utf8_ord_at_byte', '_str_known_cp_len', '_encode_width', '_encode_invalid',
             '_encode_raise_unicode', '_str_encode_codec',
             '_str_encode_guarded', 'py_text_encode_ids',
         })

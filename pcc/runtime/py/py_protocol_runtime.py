@@ -140,6 +140,7 @@ py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int32)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_floordiv = extern("py_int_floordiv", (c_ptr, c_ptr), c_ptr)
 py_int_mod = extern("py_int_mod", (c_ptr, c_ptr), c_ptr)
+py_int_divmod_slots = extern("py_int_divmod_slots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_neg = extern("py_int_neg", (c_ptr,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_sub = extern("py_int_sub", (c_ptr, c_ptr), c_ptr)
@@ -1376,13 +1377,11 @@ def _divmod_numeric(a, b, at: int, bt: int) -> c_ptr:
         if is_zero == 0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
-        q = py_int_floordiv(a, b)
-        if ptr_is_null(q) != 0:
-            return _protocol_require_result(null(), cstr("divmod"), cstr("integer quotient allocation failed"))
-        r = py_int_mod(a, b)
-        if ptr_is_null(r) != 0:
-            py_decref(q)
-            return _protocol_require_result(null(), cstr("divmod"), cstr("integer remainder allocation failed"))
+        pair = stack_alloc(16)
+        if py_int_divmod_slots(a, b, pair) != 0:
+            return _protocol_require_result(null(), cstr("divmod"), cstr("integer divmod allocation failed"))
+        q = load_ptr(pair, 0)
+        r = load_ptr(pair, 8)
     else:
         av: float = py_float_to_f64(a)
         bv: float = py_float_to_f64(b)

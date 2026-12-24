@@ -2946,6 +2946,30 @@ def _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out):
     return result
 
 
+@c_abi_export("py_func_vector_tuple_entry")
+def py_func_vector_tuple_entry(entry, captures, args, count: i64):
+    """Enter the vector body ``entry`` with the bound argument tuple ``args``.
+
+    The adapter of a function whose body reads a vector frame. The caller
+    owns ``captures`` and ``args`` for the whole call.
+    """
+    n: int = int(count)
+    if n < 0 or n > _VECTOR_FRAME_MAX_ARGS or py_tuple_len(args) != n:
+        return _func_type_error(cstr("function argument binding failed"))
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    memset(frame, 0, _VECTOR_FRAME_BYTES)
+    pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, captures)
+    index: int = 0
+    while index < n:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE,
+                  _tuple_borrow_known(args, index))
+        index = index + 1
+    result = call_ptr1(entry, frame)
+    pcc_gc_frame_leave(frame)
+    return result
+
+
 @c_abi_export("py_func_try_vector_call_method_roots")
 def py_func_try_vector_call_method_roots(method, self_obj, sources, count: i64, handled_out):
     store_i64(handled_out, 0, 0)

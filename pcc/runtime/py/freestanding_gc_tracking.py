@@ -387,7 +387,9 @@ def py_gc_track(obj: c_ptr) -> None:
     # Flag-only tracking needs that boundary too. An admitted caller's ID
     # lookup is TLS-only; a newcomer may wait for STW, so select the current
     # representation only AFTER it returns. No safepoint splits flag/count.
-    if pcc_current_thread_id() == 0:
+    # A thread with a young log has been admitted: this call gives it its
+    # log, and its exit takes the log away before its ID.
+    if ptr_is_null(global_load_ptr("pcc_tls_young_log_chunk")) != 0 and pcc_current_thread_id() == 0:
         pcc_platform_abort()
         return
     if _flag_only_tracking() != 0:
@@ -821,8 +823,9 @@ def py_gc_untrack(obj: c_ptr) -> None:
     if ptr_eq(obj, global_addr("pcc_empty_tuple_storage")) != 0:
         return
     # Admission can wait across materialization/dematerialization. Never
-    # retain a representation decision made before that wait.
-    if pcc_current_thread_id() == 0:
+    # retain a representation decision made before that wait. A young log
+    # says that this thread was admitted, as in py_gc_track.
+    if ptr_is_null(global_load_ptr("pcc_tls_young_log_chunk")) != 0 and pcc_current_thread_id() == 0:
         pcc_platform_abort()
         return
     # While a full collection in bounded stops has its nodes in the index,

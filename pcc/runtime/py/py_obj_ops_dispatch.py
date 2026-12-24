@@ -8588,6 +8588,31 @@ def py_builtin_type_construct(tag: int, args, kwargs):
     return _descriptor_type_call(args, kwargs, tag)
 
 
+@c_abi_export("py_builtin_type_call_one")
+def py_builtin_type_call_one(cls, value, handled):
+    """``cls(value)`` for the builtin int, str, float or bool: a NEW value,
+    or NULL with an error set. Stores 1 in ``handled``, or 0 and returns
+    NULL when ``cls`` is another class. The caller owns ``value``.
+    """
+    store_i64(handled, 0, 1)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_int")) != 0:
+        return py_obj_as_int_object(value, 10)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_str")) != 0:
+        return py_obj_str(value)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_float")) != 0:
+        number: float = py_float_value_of(value)
+        if py_err_occurred() != 0:
+            return null()
+        return py_float_from_f64(number)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_bool")) != 0:
+        truth: int = py_obj_truthy(value)
+        if py_err_occurred() != 0:
+            return null()
+        return py_bool_from_bit(truth)
+    store_i64(handled, 0, 0)
+    return null()
+
+
 def _metaclass_type_new(metatype, args, kwargs):
     """``type.__new__(metatype, name, bases, namespace, **kwargs)`` for a
     call of a metaclass: the new class records ``metatype`` as its metaclass."""

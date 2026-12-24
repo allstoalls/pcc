@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,15 @@ from test_exception_constructor_roots import _Memory, _Object, _Slots
 from tests.owned_ir_validation import verify_ir_text
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@lru_cache(maxsize=None)
+def _format_code():
+    """The runtime's error formatting functions, compiled once for every model."""
+    tree = ast.parse((ROOT / 'pcc/runtime/py/py_format_runtime.py').read_text())
+    funcs = [x for x in tree.body if isinstance(x, ast.FunctionDef) and
+             (x.name.startswith('_unicode_') or x.name == 'py_unicode_error_format')]
+    return compile(ast.Module(body=funcs, type_ignores=[]), 'unicode_format', 'exec')
 
 
 class _TextPointer:
@@ -51,9 +61,6 @@ class UnicodeMemory(_Memory):
                  pcc_gc_store_ptr_plan_commit_locked=self.plan_commit,
                  pcc_gc_store_ptr_plan_finish=self.plan_finish)
         self.format_namespace = n.copy()
-        tree = ast.parse((ROOT / 'pcc/runtime/py/py_format_runtime.py').read_text())
-        funcs = [x for x in tree.body if isinstance(x, ast.FunctionDef) and
-                 (x.name.startswith('_unicode_') or x.name == 'py_unicode_error_format')]
         f = self.format_namespace
         f.update(py_unicode_error_get_field=n['py_unicode_error_get_field'],
                  py_exc_new=n['py_exc_new'], _type_of=n['_type_of'],
@@ -68,7 +75,7 @@ class UnicodeMemory(_Memory):
                  _buffer_decimal=lambda s, x: s.append(str(x)),
                  _buffer_string=lambda s: self.string(''.join(s), 0),
                  _append_pystr=lambda s, x: s.append(self.read(x, 'text')) or 0)
-        exec(compile(ast.Module(body=funcs, type_ignores=[]), 'unicode_format', 'exec'), f)
+        exec(_format_code(), f)
 
     @property
     def error(self):

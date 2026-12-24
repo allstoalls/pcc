@@ -41,6 +41,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_generator_context_leaves, emit_generator_terminal_frame_clear, funcdef_has_source_yield,
 )
+from pcc.frontends.python.module_inputs import note_source_file
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
 from pcc.frontends.python.codegen.stmt_dispatch_lowering import statement_bound_names
@@ -1795,6 +1796,7 @@ class ExceptionLoweringMixin:
             # leaves `source_line` empty exactly as the OSError path did.
             cached_lines = self._source_file_lines_cache.get(file_name)
             if cached_lines is None:
+                note_source_file(file_name)
                 try:
                     with open(
                         file_name, "r", encoding="utf-8"

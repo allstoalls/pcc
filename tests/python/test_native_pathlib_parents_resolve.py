@@ -54,7 +54,7 @@ def test_parents_and_resolve_match_cpython(tmp_path):
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout
     assert run.stdout.splitlines() == [
@@ -103,7 +103,7 @@ main()
         cwd=str(workdir),
     )
     reference = subprocess.run(
-        ["python3", str(src)],
+        [sys.executable, str(src)],
         text=True,
         capture_output=True,
         timeout=180,
@@ -180,7 +180,7 @@ def test_resolve_does_not_follow_symlinks(tmp_path):
         check=True,
     )
     reference = subprocess.run(
-        ["python3", str(src), str(link)],
+        [sys.executable, str(src), str(link)],
         text=True,
         capture_output=True,
         timeout=180,

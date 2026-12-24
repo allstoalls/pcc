@@ -144,20 +144,32 @@ main()
 _TOTAL = sum((99 + k) * (100 + k) // 2 for k in range(20)) + 20 * 19900
 
 
-@pytest.fixture(scope="module")
-def frame_flag_program(tmp_path_factory):
-    work = tmp_path_factory.mktemp("frame_registry_flags")
+def _compile(tmp_path_factory, name, tables):
+    work = tmp_path_factory.mktemp(name)
     source = work / "frame_registry_flags.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     executable = work / "frame_registry_flags.out"
-    # Test the documented target publication policy, not the ambient
-    # experimental object-table setting or host-cc linker override.
+    # Test the documented publication policy, not the ambient object-table
+    # setting or host-cc linker override.
     with pytest.MonkeyPatch.context() as patch:
-        patch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
+        if tables is None:
+            patch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
+        else:
+            patch.setenv(PRECISE_STACKMAP_TABLES_ENV, tables)
         patch.setenv("PCC_SELF_LINK", "pcc")
         compile_python(str(source), str(executable), backend="self",
                        ir_scaffold_mode="on")
     return executable
+
+
+@pytest.fixture(scope="module")
+def frame_flag_program(tmp_path_factory):
+    return _compile(tmp_path_factory, "frame_registry_flags", None)
+
+
+@pytest.fixture(scope="module")
+def table_program(tmp_path_factory):
+    return _compile(tmp_path_factory, "frame_registry_tables", "1")
 
 
 def _run(executable, backend, **extra):
@@ -174,22 +186,26 @@ def _run(executable, backend, **extra):
 
 
 @pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
-def test_published_frame_flags_match_their_components(frame_flag_program, backend):
-    flags = _run(frame_flag_program, backend)
+@pytest.mark.parametrize("program", ("frame_flag_program", "table_program"))
+def test_published_frame_flags_match_their_components(request, program, backend):
+    flags = _run(request.getfixturevalue(program), backend)
     initialized, selected, roots, inactive = flags[:4]
     assert (initialized, selected) == (1, backend)
     assert inactive == int(initialized == 1 and selected == 0 and roots == 0)
     if backend == 0:
         assert (roots, inactive) == (0, 1)
-    _assert_application_stackmap_policy(flags)
+    _assert_application_stackmap_policy(flags, program == "table_program")
 
 
-def _assert_application_stackmap_policy(flags):
+def _assert_application_stackmap_policy(flags, tables):
+    """The collector counts references and reads no frame's slots, so a
+    program has a table only when its compile asked for one."""
     assert len(flags) == 10
     before, published, mode, after, setting, count = flags[4:]
     triple = host_target_triple()
-    expected_publication = "apple" in triple or "darwin" in triple
-    assert precise_stackmap_target_publishes_tables(triple) is expected_publication
+    publishes = "apple" in triple or "darwin" in triple
+    assert precise_stackmap_target_publishes_tables(triple) is publishes
+    expected_publication = tables and publishes
     assert published == int(expected_publication), "actual main publication must match target policy"
     assert setting == 1, "the requested 0 must never disable the policy"
     if expected_publication:
@@ -203,12 +219,12 @@ def _assert_application_stackmap_policy(flags):
         assert (before, mode, after, count) == (0, 0, 0, 0)
 
 
-def test_the_stack_walk_cannot_be_turned_off(frame_flag_program):
-    default = _run(frame_flag_program, 0)
-    requested_off = _run(frame_flag_program, 0, PCC_GC_STACKMAP_ROOTS="0")
+def test_the_stack_walk_cannot_be_turned_off(table_program):
+    default = _run(table_program, 0)
+    requested_off = _run(table_program, 0, PCC_GC_STACKMAP_ROOTS="0")
     assert default == requested_off
     assert default[:4] == [1, 0, 0, 1]
-    _assert_application_stackmap_policy(default)
+    _assert_application_stackmap_policy(default, True)
 
 
 # No collector forwards an object, so the read-barrier word is 0 from the

@@ -168,7 +168,7 @@ def test_linux_platform_system_uses_raw_syscalls(tmp_path, monkeypatch):
 def test_runtime_archive_plan_selects_platform_system_objects():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,

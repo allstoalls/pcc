@@ -71,10 +71,7 @@ def _requested(source):
 
 
 def _expected(names):
-    if not names:
-        return []
-    return (["__pcc_builtin_exactly_one"]
-            + ["__pcc_builtin_value_" + name for name in sorted(names)])
+    return ["__pcc_builtin_value_" + name for name in sorted(names)]
 
 
 @pytest.mark.parametrize("source, names, bound", _CASES)

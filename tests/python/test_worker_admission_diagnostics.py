@@ -144,15 +144,6 @@ def test_resource_task_diagnostics_retain_only_assigned_modules(tmp_path, monkey
     assert items[0]["diagnostic_modules"] == ["pkg.three", "pkg.one"]
     assert items[0]["diagnostic_indices"] == [2, 0]
     assert items[0]["estimate_bytes"] == 0
-    roots = tmp_path / "roots"
-    roots.write_text("pkg.one\npkg.three\n")
-    items = workers.resource_tasks_for_commands([
-        shlex.join([sys.executable, "--pcc-preload-delta-worker", "exports", str(roots), "output"]),
-    ])
-    assert items[0]["diagnostic_phase"] == "preload-delta"
-    assert items[0]["diagnostic_modules"] == ["pkg.one", "pkg.three"]
-    assert items[0]["diagnostic_indices"] == []
-    assert items[0]["estimate_bytes"] == 0
 
 
 

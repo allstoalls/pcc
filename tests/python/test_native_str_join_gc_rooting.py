@@ -34,6 +34,8 @@ def test_str_join_pins_sequence_across_allocating_runtime_call(tmp_path):
     # published in its own root before anything else can run.
     call = re.search(
         r"%(\S+) = load ptr, ptr %(\S+)\n\s+%(\S+) = load ptr, ptr %(\S+)\n"
+        # The running frame notes its line; that runs no other code.
+        r"(?:\s+store i64 \d+, ptr %activation\.frame\.\d+\n)?"
         r"\s+%(\S+) = call ptr \(ptr, ptr\) @py_str_join\(ptr %\1, ptr %\3\)\n"
         r"\s+store ptr %\5, ptr %(\S+)\n",
         body,

@@ -608,10 +608,7 @@ def test_cli_worker_static_exports_match_owned_provider_signatures():
         _PCC_FRONTEND_STATIC_NATIVE_EXPORTS,
     )
 
-    for module_name in (
-        "pcc.frontends.python.native_deferred",
-        "pcc.frontends.python.preload_delta_worker",
-    ):
+    for module_name in ("pcc.frontends.python.native_deferred",):
         source = _REPO_ROOT.joinpath(*module_name.split(".")).with_suffix(".py")
         definition = next(
             node

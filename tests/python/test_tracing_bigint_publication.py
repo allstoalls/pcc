@@ -19,17 +19,19 @@ SOURCE = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_int_core.py"
 
 
 class BigintMemory:
-    def __init__(self, initialized=True, fail_register=False):
+    def __init__(self, initialized=True, fail_register=False, cell=False):
         self.memory = {}
         self.next_address = 4096
         self.events = []
         self.fail_register = fail_register
+        self.cell = cell
         self.globals = {
             "pcc_gc_config_initialized": int(initialized),
         }
         self.ns = dict(vars(abi))
         self.ns.update(
-            malloc=self.scratch,
+            pcc_allocator_alloc_object=self.scratch,
+            pcc_allocator_object_publish_fresh=self.publish,
             free=lambda obj: self.events.append(("free", obj)),
             null=lambda: 0,
             ptr_is_null=lambda obj: obj == 0,
@@ -45,7 +47,7 @@ class BigintMemory:
         names = {
             "py_bigint_alloc", "py_bigint_from_i64", "py_bigint_to_pyobject",
             "py_int_new_heap", "_publish_heap_bigint", "_bigint_fits_tagged",
-            "_bigint_tagged_fit_value", "_load_u32", "_store_u32",
+            "_bigint_tagged_fit_value", "_bigint_write_i64", "_load_u32", "_store_u32",
         }
         functions = [node for node in ast.parse(SOURCE.read_text()).body
                      if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -67,6 +69,13 @@ class BigintMemory:
         self.events.append(("register", obj))
         return -1 if self.fail_register else 0
 
+    def publish(self, obj):
+        """A cell of the allocator needs no registry; a raw mapping (0) does."""
+        if not self.cell:
+            return 0
+        self.events.append(("publish", obj))
+        return -1 if self.fail_register else 1
+
     def configure(self):
         self.events.append(("configure",))
         self.globals["pcc_gc_config_initialized"] = 1
@@ -83,10 +92,11 @@ class BigintMemory:
 
 @pytest.mark.parametrize("sign", [-1, 1])
 @pytest.mark.parametrize("initialized", [False, True])
-def test_normalized_scratch_is_published_in_place_with_a_registered_header(sign, initialized):
+@pytest.mark.parametrize("cell", [False, True])
+def test_normalized_scratch_is_published_in_place_with_a_registered_header(sign, initialized, cell):
     # The one collector never moves an object: the private buffer becomes the
     # managed object, after the collector is configured.
-    model = BigintMemory(initialized=initialized)
+    model = BigintMemory(initialized=initialized, cell=cell)
     scratch = model.ns["py_bigint_alloc"](100)
     model.store(scratch, abi.PYINTOBJECT_SIGN_OFFSET, sign)
     model.store(scratch, abi.PYINTOBJECT_NDIGITS_OFFSET, 4)
@@ -97,9 +107,9 @@ def test_normalized_scratch_is_published_in_place_with_a_registered_header(sign,
     assert model.value(result) == sign * ((1 << 96) + 19)
     assert model.load(result, abi.PYOBJECTHEADER_REFCOUNT_OFFSET) == 1
     assert model.load(result, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET) == abi.PY_TYPE_INT
-    assert model.load(result, abi.PYOBJECTHEADER_FLAGS_OFFSET) == abi.PY_FLAG_GC_MALLOC_ALLOC
+    assert model.load(result, abi.PYOBJECTHEADER_FLAGS_OFFSET) == (0 if cell else abi.PY_FLAG_GC_MALLOC_ALLOC)
     configured = [] if initialized else [("configure",)]
-    assert model.events[1:] == configured + [("register", result)]
+    assert model.events[1:] == configured + [("publish" if cell else "register", result)]
 
 
 @pytest.mark.parametrize("value", [0, -7, 1 << 62, -(1 << 63)])
@@ -119,14 +129,15 @@ def test_tagged_result_discards_scratch_without_managed_allocation():
     assert [event[0] for event in model.events] == ["scratch", "free"]
 
 
+@pytest.mark.parametrize("cell", [False, True])
 @pytest.mark.parametrize("constructor", ["py_bigint_to_pyobject", "py_int_new_heap"])
-def test_registration_failure_frees_the_private_buffer(constructor):
-    model = BigintMemory(fail_register=True)
+def test_registration_failure_frees_the_private_buffer(constructor, cell):
+    model = BigintMemory(fail_register=True, cell=cell)
     if constructor == "py_int_new_heap":
         assert model.ns[constructor](1 << 62) == 0
     else:
         assert model.ns[constructor](model.ns["py_bigint_from_i64"](1 << 62)) == 0
-    assert [event[0] for event in model.events] == ["scratch", "register", "free"]
+    assert [event[0] for event in model.events] == ["scratch", "publish" if cell else "register", "free"]
 
 
 VALUES = '''

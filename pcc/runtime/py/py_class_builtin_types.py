@@ -37,6 +37,7 @@ from pcc.unsafe import (
     atomic_rmw_i32,
     cstr,
     define_global_i32,
+    define_global_i64_array,
     function_addr,
     global_addr,
     global_load_ptr,
@@ -139,6 +140,9 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_str_member_call = extern("py_str_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
+py_str_member_receiver_call = extern("py_str_member_receiver_call", (c_int64, c_ptr, c_ptr), c_ptr)
+py_str_member_takes_receiver = extern("py_str_member_takes_receiver", (c_int64,), c_int64)
+py_func_set_vector_entry = extern("py_func_set_vector_entry", (c_ptr, c_ptr), c_void)
 py_str_member_name = extern("py_str_member_name", (c_int64,), c_ptr)
 py_str_member_signature = extern("py_str_member_signature", (c_int64,), c_ptr)
 py_str_member_is_slot = extern("py_str_member_is_slot", (c_int64,), c_int64)
@@ -559,6 +563,28 @@ def _str_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+# The vector descriptor {entry(frame), arity} of the members that the str
+# alone can call: map(str.strip, lines) makes no tuple and binds no defaults.
+define_global_i64_array("pcc_str_member_receiver_descriptor", 0, 1)
+
+
+@c_abi_export("pcc_str_member_receiver_entry")
+def _str_member_receiver_entry(frame: c_ptr) -> c_ptr:
+    """pcc_str_member_entry for one argument, from the caller's vector frame:
+    word 0 is the captures tuple and word 1 the receiver."""
+    operation: int = py_int_value_i64(load_ptr(load_ptr(frame, 0), PYTUPLEOBJECT_ITEMS_OFFSET))
+    receiver = load_ptr(frame, C_POINTER_SIZE)
+    text = py_str_payload(receiver)
+    if ptr_is_null(text) != 0:
+        _member_receiver_error(1, cstr("str"), py_str_member_name(operation), receiver)
+        return null()
+    # The receiver keeps its payload; hold it across allocating helpers.
+    py_incref(text)
+    result = py_str_member_receiver_call(operation, text, receiver)
+    py_decref(text)
+    return result
+
+
 def _str_type_install_member(slots, tokens, operation: int) -> int:
     name = py_str_member_name(operation)
     if _special_tuple_new(slots, tokens, _STR_TYPE_CAPTURES, 1) != 0:
@@ -581,6 +607,10 @@ def _str_type_install_member(slots, tokens, operation: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("string member allocation failed"))
+    if py_str_member_takes_receiver(operation) != 0:
+        descriptor = global_addr("pcc_str_member_receiver_descriptor")
+        store_ptr(descriptor, 0, function_addr("pcc_str_member_receiver_entry"))
+        py_func_set_vector_entry(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), descriptor)
     if operation == _STR_MEMBER_MAKETRANS:
         # A staticmethod is a namespace entry only.
         store_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE,

@@ -61,7 +61,6 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
-    PY_TYPE_FROZENSET,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -1701,7 +1700,7 @@ def py_obj_sizeof(o) -> int:
         return PYLISTOBJECT_SIZE + load_i64(o, PYLISTOBJECT_CAPACITY_OFFSET) * C_POINTER_SIZE
     if tag == PY_TYPE_TUPLE:
         return PYTUPLEOBJECT_SIZE + load_i64(o, PYTUPLEOBJECT_LEN_OFFSET) * C_POINTER_SIZE
-    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET or tag == PY_TYPE_FROZENSET:
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
         # An index word and an entry for each place of the table.
         return PYDICTOBJECT_SIZE + load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) * (DICTENTRY_SIZE + 8)
     size: int = PYINSTANCEOBJECT_SIZE
