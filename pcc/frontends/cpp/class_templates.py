@@ -72,6 +72,8 @@ class ClassTemplatePattern:
         # The members that are defined after the class, and the complete specializations.
         self.outside_definitions, self.instantiations = [], []
         self.full_specialization = False
+        # The deduction guides, and the tokens `template <...>` of the declarations (deduction_guides.py).
+        self.guides, self.headers = [], []
         self.clear_definition()
 
     def clear_definition(self):
@@ -92,6 +94,7 @@ class ClassTemplatePattern:
         self.retained_body, self.definition_serial = None, 0
         # Those of a class whose definition was checked with typed members (parse_declaration).
         self.member_tokens = None
+        self.constructor_guides = None  # The deduction candidates of the definition, once they are declared.
 
     @property
     def declares_friends(self):
@@ -324,6 +327,7 @@ def named_template(parser, scope, path):
 
 def parse_declaration(parser, parameters, parent, *, explicit=False):
     from pcc.frontends.cpp.declarators import parse_qualified_name
+    header = parser.cursor.tokens[parser.template_header_start:parser.cursor.position]
     keyword = parser.cursor.take()
     start, tokens = parser.cursor.position, parser.cursor.tokens
     while parser._peek().value == 'alignas' and tokens[parser.cursor.position + 1].value == '(':
@@ -361,6 +365,8 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         merge_defaults(pattern.parameters, parameters)
     if pattern.variadic:
         raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
+    if not partial:
+        pattern.headers.append(header)
     if namespace is not parent:
         # [basic.lookup.unqual]/7: the definition sees the namespace of the template. Its arguments did not.
         parser.scope.parent = namespace

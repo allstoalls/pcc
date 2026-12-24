@@ -1068,7 +1068,9 @@ def best_viable(name, found, types, coord):
                 implicit_objects = len(candidate.parameters) - len(origin.parameters)
                 order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects,
                                                (rewritten == 2, other_rewritten == 2))
-                if order == -1 or order == 0 and rewritten < other_rewritten:
+                from pcc.frontends.cpp.deduction_guides import rank
+                if order == -1 or order == 0 and (rewritten < other_rewritten
+                                                  or rank(origin) < rank(other.template_origin)):
                     continue
                 if order is None:
                     # This unresolved tie could become a win, but a third

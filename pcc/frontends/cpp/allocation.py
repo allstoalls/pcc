@@ -147,7 +147,8 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
         raise CppDiagnostic('cpp.unsupported.new-type-id', 'parenthesized allocation type-ids are not implemented', coord)
     if parser.unevaluated_depth and not in_class_template:
         raise CppDiagnostic('cpp.unsupported.allocation', 'unevaluated new-expressions are not implemented', coord)
-    dtype = parser._abstract_pointer_type(parser._type(check_lowering=False))
+    from pcc.frontends.cpp.deduction_guides import allocated_type
+    dtype = allocated_type(parser) or parser._abstract_pointer_type(parser._type(check_lowering=False))
     if in_class_template and parser._peek().value == '[':
         from pcc.frontends.cpp.allocation_patterns import parse_array_new
         return parse_array_new(parser, global_only, coord, element=dtype)

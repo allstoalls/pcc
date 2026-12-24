@@ -908,6 +908,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_template_deduction.py::test_programs_run_natively_with_owned_compile_assemble_and_link[initializers]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_template_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link[members-of-every-kind]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

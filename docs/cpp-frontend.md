@@ -852,6 +852,15 @@ objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
 (`placeholder_types.py`). Objects declared `decltype(auto)` are diagnosed
 ([loop tests](../tests/cpp/test_cpp_range_loops.py)).
 
+The initializer of a block object, of `C(...)`, `C{...}` or of `new C(...)` can give
+the arguments of a class template, as in `std::lock_guard guard(mutex);`
+(`deduction_guides.py`). Overload resolution chooses among the deduction guides of
+the source, the constructors of the primary template and a copy. The declarators of
+one declaration have to deduce the same type. Objects with `static` or `constexpr`
+or at namespace scope, aggregates without a guide and alias templates are
+diagnosed. The library templates below have no guides yet
+([deduction tests](../tests/cpp/test_cpp_class_template_deduction.py)).
+
 A function can leave its result type to its first `return` statement
 (`deduced_results.py`): `auto`, `auto &`, `const auto &`, `auto *` and
 `decltype(auto)`, in functions, members, templates and class templates. The body

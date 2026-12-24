@@ -43,9 +43,11 @@ from pcc.frontends.cpp.arrays import (
     require_complete_array,
 )
 from pcc.frontends.cpp.objects import parse_namespace_object, parse_thread_local, thread_local_ahead
-from pcc.frontends.cpp.placeholder_types import (
-    ahead as placeholder_ahead, class_template_ahead, deduced_class_type, deduced_type,
+from pcc.frontends.cpp.deduction_guides import (
+    conversion_ahead, converted_type as deduced_conversion, declare_guide, declared_type as deduced_class_type, guide_ahead,
+    template_ahead as class_template_ahead,
 )
+from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead, deduced_type
 from pcc.frontends.cpp.types import (
     FLOAT_RANKS, ArithmeticTypes, ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
     composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
@@ -427,7 +429,10 @@ class CppParser:
             self._inert_attributes()
             value = self._peek().value
             first = len(declarations)
-            if (value == "extern" and
+            guided = guide_ahead(self)
+            if guided is not None:
+                declare_guide(self, guided)
+            elif (value == "extern" and
                     self.cursor.tokens[self.cursor.position + 1].kind == "STRING_LITERAL"):
                 declarations.extend(self._linkage_specification())
             elif value == "namespace" or (value == "inline" and self.cursor.tokens[self.cursor.position + 1].value == "namespace"):
@@ -1397,6 +1402,7 @@ class CppParser:
         parameter.default_value = convert_integral_argument(expression, parameter.dtype, self.types, coord)
 
     def _template(self, member_definition=None):
+        self.template_header_start = self.cursor.position
         keyword = self._expect("template")
         if self.language_linkage == "C":
             raise CppDiagnostic("cpp.template-c-linkage",
@@ -3760,7 +3766,7 @@ class CppParser:
             return False
         with self.cursor.tentative():
             self.cursor.take()
-            if not self._is_type(self._peek()):
+            if not self._is_type(self._peek()) or conversion_ahead(self) is not None:
                 return False
             requires_type = self._peek().value == "typename"
             try:
@@ -4747,6 +4753,8 @@ class CppParser:
                 return parse_member(self, symbol, token.coord)
             from pcc.frontends.cpp.template_id_members import member_expression
             return member_expression(self, symbol, token.coord)
+        if symbol is not None and symbol.kind == "class-template" and self._peek().value in ("(", "{"):
+            written_type = deduced_conversion(self, symbol, token.coord)
         if written_type is not None or token.value in TYPE_WORDS or symbol is not None and symbol.kind in (
                 "type", "template-type", "class-template"):
             dtype = (written_type if written_type is not None else
