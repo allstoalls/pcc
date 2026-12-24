@@ -264,9 +264,10 @@ def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
         raise TypeError("aggregate initializer lowering requires a braced initializer tree")
     require_complete(dtype, initializer.coord)
     from pcc.frontends.cpp.default_member_initializers import has_initializers, unsupported
-    if has_initializers(unqualified(dtype).definition):
+    initialized = has_initializers(unqualified(dtype).definition)
+    if initialized and not unqualified(dtype).definition.aggregate:
         unsupported(initializer.coord)
-    if not initializer.clauses:
+    if not initializer.clauses and not initialized:
         return empty_list_initialize(dtype, initializer.coord, scope=scope)
     definition = unqualified(dtype).definition
     if not definition.aggregate:
@@ -317,9 +318,16 @@ def _aggregate_members(dtype, clauses, types, convert, scope):
         # [dcl.init.aggr]/16: a union's list initializes its first member.
         require_union_list_storage(dtype, types, clauses.coord)
         members = members[:1]
+    from pcc.frontends.cpp.default_member_initializers import has_initializers, omitted
     values = []
     for member in members:
-        if clauses.peek() is None:
+        if clauses.peek() is None and getattr(member, "default_initializer_tokens", None) is not None:
+            values.append(omitted(member, clauses.coord))
+        elif clauses.peek() is None and is_class_type(member.dtype) and has_initializers(
+                unqualified(member.dtype).definition):
+            values.append(lower_aggregate_initializer(member.dtype, ListInitializer([], clauses.coord), types, convert,
+                                                      scope=scope))
+        elif clauses.peek() is None:
             values.append(empty_list_initialize(member.dtype, clauses.coord, scope=scope)
                           if is_class_type(member.dtype)
                           else _zero_initializer(member.dtype, clauses.coord))
@@ -375,7 +383,4 @@ def initialize_element(dtype, clauses, types, convert, scope):
         clauses.take()
         return convert(clause, dtype, clause.node.coord)
     check_aggregate_destructor_access(definition, scope)
-    from pcc.frontends.cpp.default_member_initializers import has_initializers, unsupported
-    if has_initializers(definition):
-        unsupported(clause.node.coord)
     return _aggregate_members(dtype, clauses, types, convert, scope)

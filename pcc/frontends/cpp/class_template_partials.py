@@ -66,7 +66,7 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
         elif getattr(arg, 'cpp_template_id_pattern', False):
             constrained = True
             pending.extend(arg.arguments)
-        elif getattr(arg, 'cpp_nondeduced_argument', False):
+        elif getattr(arg, 'cpp_nondeduced_argument', False) or getattr(arg, 'cpp_omitted_default', False):
             constrained = True
         elif isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
@@ -89,11 +89,26 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
     if packs is not None:
         return result
     result.full_specialization = not parameters
-    if any(key[0] is previous and match(result, key[1]) is not None
-           for key in parser.instance_registry.entries):
-        unsupported(name.coord, 'a specialization of a class template after a use that it matches '
-                                'requires instantiation-point tracking')
+    require_unused(parser, previous, lambda arguments: match(result, arguments) is not None, name.coord)
     return result
+
+
+def require_unused(parser, primary, matches, coord):
+    """[temp.expl.spec]/6, [temp.class.spec]/1: no class that the new specialization matches is instantiated yet."""
+    if any(key[0] is primary and entry.value.layout_state != 'incomplete' and matches(key[1])
+           for key, entry in list(parser.instance_registry.entries.items())):
+        raise CppDiagnostic('cpp.specialization-after-instantiation',
+                            "this specialization of '" + primary.name + "' follows the instantiation of a class that it "
+                            "matches", coord)
+
+
+def declared(parser, primary, partial, coord):
+    """Add a specialization, which also defines the classes that are only named so far."""
+    primary.dtype.partial_patterns.append(partial)
+    for key, entry in list(parser.instance_registry.entries.items()):
+        if key[0] is primary and entry.value.layout_state == 'incomplete' and any(
+                match(variant, key[1]) is not None for variant in partial.variants(key[1])):
+            entry.value.layout_pattern, entry.value.layout_arguments = select(primary.dtype, key[1], coord)
 
 
 def match(partial, arguments):
@@ -146,7 +161,12 @@ def match(partial, arguments):
             symbol, named = template_id(actual)
             if symbol is not pattern.symbol or len(named) != len(pattern.arguments):
                 return None
-            pending.extend(zip(pattern.arguments, named))
+            for expected, given in zip(pattern.arguments, named):
+                if not getattr(expected, 'cpp_omitted_default', False):
+                    pending.append((expected, given))
+                elif type_key(expected) != type_key(given) and (
+                        dependent(given) or not same_type(expected.value(named[:expected.index]), given)):
+                    return None
         elif isinstance(pattern, (TypeParameter, ValueParameter)):
             if isinstance(pattern, ValueParameter) != isinstance(actual, (IntegralArgument, ValueParameter)):
                 return None

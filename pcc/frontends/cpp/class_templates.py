@@ -541,7 +541,8 @@ def _parse_members(parser, pattern, previous, keyword, name, partial):
                 unsupported(name.coord, 'partial class template base requires a trivial empty template specialization')
         if pattern.members or pattern.methods or pattern.nested_classes:
             unsupported(name.coord, 'partial class templates with object storage or lifetime are not implemented')
-        previous.dtype.partial_patterns.append(pattern)
+        from pcc.frontends.cpp.class_template_partials import declared
+        declared(parser, previous, pattern, name.coord)
     pattern.class_key = keyword.value
     from pcc.frontends.cpp.class_template_members import bind_patterns
     bind_patterns(parser, pattern)
@@ -768,9 +769,9 @@ def specialization(parser, symbol, arguments, coord):
     # integral-argument type identity; it is not a source spelling cache key.
     from pcc.frontends.cpp.types import _mangle_type
     dtype.c_tag = '__pcc_cpp_class_template_' + _mangle_type(dtype, [])
-    dtype.layout_state, dtype.layout_pattern = 'incomplete', selected
+    dtype.layout_state, dtype.layout_pattern, dtype.layout_arguments = 'incomplete', selected, selected_arguments
     dtype.layout_failure = None
-    dtype.complete_layout = lambda at: complete_layout(parser, dtype, selected, selected_arguments, at)
+    dtype.complete_layout = lambda at: complete_layout(parser, dtype, dtype.layout_pattern, dtype.layout_arguments, at)
     parser.instance_registry.request(key, dtype, selected)
     return dtype
 

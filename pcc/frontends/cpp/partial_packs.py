@@ -112,12 +112,10 @@ class PartialPack:
         partials = self.primary.dtype.partial_patterns
         if any([getattr(other, "identity", None) == self.identity for other in partials]):
             raise CppDiagnostic("cpp.redeclaration", "duplicate class template partial specialization", self.name.coord)
-        from pcc.frontends.cpp.class_template_partials import match
-        for key in list(self.parser.instance_registry.entries):
-            if key[0] is self.primary and any([match(variant, key[1]) is not None for variant in self.variants(key[1])]):
-                raise CppDiagnostic("cpp.unsupported.class-templates", "a specialization of a class template after a use "
-                                    "that it matches requires instantiation-point tracking", self.name.coord)
-        partials.append(self)
+        from pcc.frontends.cpp.class_template_partials import declared, match, require_unused
+        require_unused(self.parser, self.primary, lambda arguments: any([
+            match(variant, arguments) is not None for variant in self.variants(arguments)]), self.name.coord)
+        declared(self.parser, self.primary, self, self.name.coord)
 
     def _bind(self, lengths):
         """The partial specialization with these numbers of elements."""

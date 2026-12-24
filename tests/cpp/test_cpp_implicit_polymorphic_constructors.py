@@ -18,7 +18,6 @@ then fails naming that function.
 """
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
@@ -107,16 +106,3 @@ def test_the_implicit_constructor_stores_the_table_pointer_in_its_c1():
     symbol, = parser.scope.lookup('V').dtype.definition.constructors.overloads
     assert (symbol.constructor_implicit, symbol.constructor_user_provided, symbol.constructor_trivial) == (True, False, False)
     assert symbol.c_name == '_ZN1VC1Ev' and symbol.access == 'public'
-
-
-@pytest.mark.parametrize('source,code', (
-    # Constructing a base that has a constructor from an implicit or
-    # defaulted constructor remains the existing base-subobject gap.
-    # Class-template specializations have no defaulted-constructor binding.
-    ('template<int N>struct T{virtual int f(){return N;}};int g(){T<1> t;return t.f();}',
-     'cpp.unsupported.virtual-functions'),
-))
-def test_remaining_constructor_shapes_stay_explicit(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp((('gap.cpp', source),))
-    assert error.value.code == code

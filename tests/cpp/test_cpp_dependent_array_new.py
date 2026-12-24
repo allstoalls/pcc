@@ -127,9 +127,9 @@ INVALID = (
     ('pointer-count', 'template<class T>struct S{T*f(int*n){return new T[n];}};int run(){S<int>s;s.f(nullptr);return 0;}', 'cpp.invalid-new-array-bound'),
 )
 SYNTAX_GAPS = (
-    ('initialized-array-new', 'template<class T>struct S{T*f(int n){return new T[n]();}};', 'cpp.unsupported.array-new'),
-    ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2];}};', 'cpp.unsupported.array-new'),
-    ('unevaluated-array-new', 'template<class T>struct S{int f(){return sizeof(new T[2]);}};', 'cpp.unsupported.array-new'),
+    ('initialized-array-new', 'template<class T>struct S{T*f(int n){return new T[n]();}};void run(S<int>*p){p->f(2);}', 'cpp.unsupported.allocation'),
+    ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2];}};void run(S<int>*p){p->f(2);}', 'cpp.unsupported.array-new'),
+    ('unevaluated-array-new', 'template<class T>struct S{int f(){return sizeof(new T[2]);}};void run(S<int>*p){p->f();}', 'cpp.unsupported.allocation'),
     ('function-template-new', 'template<class T>int f(){new T[2];return 0;}', 'cpp.unsupported.allocation-templates'),
 )
 

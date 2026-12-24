@@ -24,7 +24,7 @@ lifetimes, and deleting a polymorphic object remain explicit gaps.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.classes import is_class_type, require_complete
-from pcc.frontends.cpp.constants import not_constant
+from pcc.frontends.cpp.constants import KNOWN, not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, PointerType, array_type, function_type, unqualified, ReferenceType
 
@@ -139,6 +139,12 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
         if not parser.types.integral_operand(count.dtype):
             raise CppDiagnostic('cpp.invalid-new-array-bound', 'an array-new bound must have integral or unscoped enum type',
                                 coord)
+        fact = count.constant_fact
+        if fact is not None and fact.status == KNOWN and fact.value < 0:
+            raise CppDiagnostic('cpp.invalid-new-array-bound', 'a constant array-new bound cannot be negative', coord)
+        if isinstance(dtype, ConstType) and not (
+                is_class_type(unqualified(dtype)) and unqualified(dtype).definition.const_default_constructible):
+            raise CppDiagnostic('cpp.const-initializer', 'const objects require an initializer', coord)
         from pcc.frontends.cpp.types import is_enum_type
         count_base = unqualified(count.dtype)
         count_base = count_base.underlying if is_enum_type(count_base) else count_base

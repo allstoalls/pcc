@@ -104,11 +104,3 @@ def test_reference_compiler_rejects_the_same_sources(tmp_path):
         directory.mkdir()
         rejected, stderr = reference_rejects((('invalid.cpp', source),), directory)
         assert rejected, (source, stderr)
-
-
-def test_class_templates_keep_the_explicit_gap():
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-unknown-linux-gnu').parse(
-            'template<class T>struct S{int f(int x){return x;}static int f(long x){return 1;}int g(){return f(1);}};'
-            'int h(){S<int> s;return s.g();}', 'gap.cpp')
-    assert error.value.code == 'cpp.unsupported.mixed-static-overloads'

@@ -989,7 +989,24 @@ A default member initializer can be `= value`, `= {}` or `{...}`, also for
 arrays and for class members with a constructor. It is checked when the class is
 complete, and evaluated only by a constructor that does not initialize the
 member. An object of a class without a user-provided constructor whose members
-need it is still diagnosed.
+need it is initialized by its implicit default constructor. The list of an
+aggregate can leave out members with an initializer, unless that initializer has
+a class type or refers to another member. A `static const` member of integral
+or enumeration type can have its constant in the class; it needs a definition only
+if its address is used ([tests](../tests/cpp/test_cpp_named_class_specializations.py)).
+
+A class template specialization that is only named, as in `using X = A<int>;`, gets
+its definition from the partial or explicit specialization that is known when a complete class
+is needed. A specialization that comes after the class was instantiated is an error.
+
+Wide strings and the characters `L'a'`, `u'a'` and `U'a'` are implemented
+([tests](../tests/cpp/test_cpp_wide_string_literals.py)), and `u8` before a literal in
+C++17. `u""`, `U""` and raw strings are not.
+
+User-defined literals call the literal operator that their suffix names, also in
+constant expressions (`user_literals.py`,
+[tests](../tests/cpp/test_cpp_user_defined_literals.py)). Literal operator
+templates and digit separators are missing.
 
 The result of `a = b` on arithmetic, enumeration and pointer objects is the
 lvalue `a`, so `(a = b) += c`, `&(a = b)` and `int &r = (a = b)` work.
@@ -1141,7 +1158,8 @@ addresses against an independent C++17 build.
 Both files now preprocess `<stdexcept>`. The [error message tests](../tests/cpp/test_cpp_stdexcept.py)
 exercise construction from a C string, copy construction, reference assignment,
 virtual `what()` and normal cleanup. The message stays alive after the original
-buffer and exception go out of scope. Constructors from `std::string` remain open.
+buffer and exception go out of scope. The classes can also be constructed from a
+`std::string`.
 
 The AArch64 Linux ELF writer preserves weak definitions for functions and
 read-only objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
@@ -1209,24 +1227,16 @@ destructions and compare the results with a C++17 reference. Objects of both
 classes in constant expressions, `visit` with several variants, `std::hash` and
 deduction of `std::optional v(3)` are not implemented.
 
-The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
-and wide strings in independent, contiguous, null-terminated buffers.
-[String tests](../tests/cpp/test_cpp_string_storage.py) cover counted input,
-embedded zeros, copying, element and iterator access, swap, reserve and
-appending a range that aliases the old allocation, `find_last_of`, `substr`,
-`compare` and the comparison operators.
-The assignment operator
-captures its right operand before evaluating the destination. A reference
-keeps the source object live through the call. A pointer parameter receives
-the pointer value. Custom traits and allocators, static class lifetimes,
-checked access, and allocation failure exceptions remain open.
-
-The [view tests](../tests/cpp/test_cpp_string_view.py) exercise C++17
-borrowed narrow and wide ranges, embedded zeros, removal at either end,
-single-character search and swapping. Views retain their original pointers.
-An identical type imported again by a later header remains visible from
-the template definition that first saw it. This subset excludes checked
-access, custom traits, comparisons and conversion from an owning string.
+`std::basic_string` (`__pcc_string.h`,
+[tests](../tests/cpp/test_cpp_string_class.py)) has the C++17 members, the
+operators, `std::erase` and `std::hash`, and keeps up to 15 `char`s without an
+allocation. An argument can be a part of the string that a call changes.
+`std::basic_string_view` (`__pcc_string_view.h`) is complete apart from its
+stream operator. `<string>` also has `std::stoi` to `std::stold`, for wide strings too,
+`std::to_string` and `std::to_wstring`
+([tests](../tests/cpp/test_cpp_string_conversions.py)). Missing are the literals
+`""s` and `""sv`, deduction guides, `u8string`, custom allocators, and all of it for
+Windows, where class results are not implemented.
 
 The six original translation units now reach the compiler check at
 [`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).

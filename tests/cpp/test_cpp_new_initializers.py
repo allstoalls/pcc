@@ -56,7 +56,6 @@ INVALID = (
 GAPS = (
     ('struct A{int a;int b[2];};void f(){new A[2]{{1},{2}};}', 'cpp.unsupported.allocation'),
     ('void f(){new int[2]{1,2};}', 'cpp.unsupported.allocation'),
-    ('struct A{int*p=0;};void f(){new A();}', 'cpp.unsupported.default-member-initializer-path'),
 )
 
 

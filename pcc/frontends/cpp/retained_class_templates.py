@@ -302,7 +302,8 @@ def retain(parser, pattern, primary):
     parser._expect(";")
     if pattern is primary.dtype:
         return
-    primary.dtype.partial_patterns.append(pattern)
+    from pcc.frontends.cpp.class_template_partials import declared
+    declared(parser, primary, pattern, pattern.coord)
     if pattern.full_specialization:
         from pcc.frontends.cpp.class_templates import specialization
         dtype = specialization(parser, primary, pattern.partial_arguments, pattern.coord)

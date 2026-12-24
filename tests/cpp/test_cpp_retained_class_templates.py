@@ -287,7 +287,7 @@ INVALID = (
     ('template<class T,bool b>struct B{T v;};template<class T>struct B<T,true>{int w;};int f(){B<int,true> x;x.v=1;return 0;}', 'cpp.no-member'),
     ('template<class T,bool b>struct B{T v;};template<class T>struct B<T,true>{int w;};int f(){B<int,false> x;x.w=1;return 0;}', 'cpp.no-member'),
     ('template<class T>struct B{T v;};template<>struct B<int>{int w;};template<>struct B<int>{int z;};', 'cpp.redeclaration'),
-    ('template<class T>struct B{T v;};B<int> g;template<>struct B<int>{int w;};', 'cpp.unsupported.class-templates'),
+    ('template<class T>struct B{T v;};B<int> g;template<>struct B<int>{int w;};', 'cpp.specialization-after-instantiation'),
     ('template<class T,class U>struct B{};template<class T>struct B<T,int>{int a;};template<class T>struct B<int,T>{int b;};B<int,int> x;', 'cpp.unsupported.class-templates'),
     ('template<class T,class U>struct B{};template<class T>struct B<T,int>{int a;};B<int,char> x;int f(){return x.a;}', 'cpp.no-member'),
     ('template<class T>struct B{T v;};template<class T>struct B<T>{int a;};', 'cpp.unsupported.class-templates'),

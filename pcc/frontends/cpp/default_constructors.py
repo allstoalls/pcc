@@ -130,6 +130,8 @@ def require_usable(symbol, coord, *, object_type=None, initialization_kind='defa
                             'selected defaulted default constructor is deleted', coord)
     if (isinstance(object_type, ConstType)
             and not symbol.class_owner.definition.const_default_constructible):
+        if initialization_kind == 'value' and symbol.class_owner.definition.aggregate:
+            return  # [dcl.init.aggr]/8: each member has an initializer or is initialized from {}.
         if initialization_kind == 'value':
             # Preserve the existing const nonaggregate value-init capability
             # boundary instead of silently deciding its N4659/DR constraints.

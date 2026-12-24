@@ -157,6 +157,16 @@ def _clone(member, node, receiver):
     return deepcopy(node, replacements)
 
 
+def omitted(member, coord):
+    """[dcl.init.aggr]/8: the C initializer of a member for which an aggregate's list has no clause."""
+    from pcc.frontends.cpp.classes import is_class_type
+    if is_class_type(member.dtype) or member.default_initializer_receivers:
+        unsupported(coord)
+    if array_type(member.dtype):
+        return c_ast.InitList([c_ast.Constant('int', '0', coord)], coord)
+    return deepcopy(member.default_initializer_node)
+
+
 def value(member, receiver):
     return _clone(member, member.default_initializer_node, receiver)
 

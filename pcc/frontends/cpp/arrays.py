@@ -133,7 +133,7 @@ def string_initializer(dtype, expression, coord):
     The literal supplies an omitted bound, and zeros fill a larger array. The
     terminating null character must fit, which C does not require.
     """
-    if unqualified(dtype.element) not in _CHARACTERS:
+    if not _holds_string(dtype, expression):
         raise CppDiagnostic("cpp.invalid-array-initializer",
                             "a string literal initializes only an array of characters", coord)
     length = expression.dtype.bound
@@ -152,16 +152,32 @@ def string_initializer_ahead(parser):
     if tokens[index].value not in ("=", "("):
         return False
     end = index + 1
-    while tokens[end].kind == "STRING_LITERAL":
+    while tokens[end].kind in ("STRING_LITERAL", "WSTRING_LITERAL"):
         end += 1
     return end > index + 1 and tokens[end].value in ((";", ",") if tokens[index].value == "=" else (")",))
+
+
+def parse_string_initializer(parser, dtype, coord):
+    """The type and C initializer of the literal that string_initializer_ahead saw."""
+    direct = parser.cursor.take().value == "("
+    dtype, initializer = string_initializer(dtype, parser._expression(), coord)
+    if direct:
+        parser._expect(")")
+    parser._check_object_type(dtype, coord)
+    return initializer, dtype
 
 
 def takes_string(dtype, clause):
     """Whether `clause`, a string literal, initializes the whole character array."""
     node = clause.node
-    return (unqualified(dtype.element) in _CHARACTERS and isinstance(node, c_ast.Constant)
-            and node.type == "string" and array_type(clause.dtype))
+    return (isinstance(node, c_ast.Constant) and node.type in ("string", "wstring") and array_type(clause.dtype)
+            and _holds_string(dtype, clause))
+
+
+def _holds_string(dtype, literal):
+    """Whether an array of this element type can hold the characters of the literal."""
+    element = unqualified(dtype.element)
+    return element in _CHARACTERS if literal.node.type == "string" else element == "wchar_t"
 
 
 def _braced_string(dtype, initializer):

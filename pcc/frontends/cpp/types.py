@@ -500,6 +500,8 @@ OPERATOR_CODES = {
 
 def encoded_operator(name, operands):
     """The <operator-name> of an operator function that has this many operands."""
+    if name.startswith('operator""'):
+        return "li" + str(len(name) - len('operator""')) + name[len('operator""'):]
     codes = OPERATOR_CODES.get(name)
     return None if codes is None else codes[0 if operands < 2 else 1]
 

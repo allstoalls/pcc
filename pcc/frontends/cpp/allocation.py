@@ -23,6 +23,14 @@ OPERATOR_CODES = ALLOCATION_OPERATOR_CODES
 def validate_declaration(parser, name, result, parameters, nonthrowing,
                          defining, member, storage, template_parameters, variadic):
     from pcc.frontends.cpp.operators import validate
+    if name.value.startswith('operator""'):
+        from pcc.frontends.cpp import user_literals
+        if template_parameters:
+            raise CppDiagnostic('cpp.unsupported.user-defined-literals',
+                                'a literal operator template is not implemented', name.coord)
+        user_literals.validate(name, parameters, member=member is not None, variadic=variadic,
+                               linkage=parser.language_linkage)
+        return
     validate(name, parameters, member=member is not None,
              static=member is not None and storage is not None, variadic=variadic)
     if name.value == 'operator=':

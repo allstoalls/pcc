@@ -53,6 +53,8 @@ from pcc.frontends.cpp.types import (
 )
 from pcc.frontends.cpp.inline_methods import define_outside, static_definitions
 from pcc.frontends.cpp.parameter_packs import require_implemented
+from pcc.frontends.cpp.string_literals import encoding_prefix
+from pcc.frontends.cpp.user_literals import joined
 from pcc.frontends.cpp.retained_types import here as retained_type_ahead, take as take_retained_type
 from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
 from pcc.frontends.cpp.templates import (
@@ -627,8 +629,9 @@ class CppParser:
         # a physical newline inside an ordinary quoted literal stays invalid.
         # This private view leaves the caller's source/receipt bytes intact;
         # one LF per physical line also preserves line/column diagnostics.
-        lexer.input(text.replace("\r\n", "\n").replace("\r", "\n"))
-        tokens = []
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        lexer.input(text)
+        tokens, end = [], 0
         while True:
             token = lexer.token()
             if token is None:
@@ -638,16 +641,21 @@ class CppParser:
             if token.value == "restrict":
                 kind = "ID"
             coord = Coord(lexer.filename, token.lineno, lexer.find_tok_column(token))
+            adjacent, end = end == token.lexpos, token.lexpos + len(token.value)
+            if token.type in ("STRING_LITERAL", "CHAR_CONST"):
+                token.value = encoding_prefix(self, tokens, text[token.lexpos - 1:token.lexpos], token.value, adjacent, coord)
+            elif adjacent and tokens:
+                literal = joined(tokens[-1], token.value)
+                if literal is not None:
+                    tokens[-1] = CppToken("USER_LITERAL", literal, tokens[-1].coord)
+                    continue
             if self.cpp20:
                 previous = tokens[-1] if tokens else None
-                if (token.value == ">" and previous is not None and previous.value == "<=" and end == token.lexpos):
+                if (token.value == ">" and previous is not None and previous.value == "<=" and adjacent):
                     previous.value = "<=>"  # C++20 [lex.operators]; the lexer is the one of C.
                     continue
-                end = token.lexpos + len(token.value)
                 if token.value in _CPP20_KEYWORDS:
                     kind = "CPP20_KEYWORD"
-                elif token.value.startswith(("u8\"", "u8'")):
-                    raise CppDiagnostic("cpp.unsupported.char8-t", "char8_t literals are not implemented", coord)
             tokens.append(CppToken(kind, _ALTERNATIVE_TOKENS.get(token.value, token.value), coord))
         tokens.append(CppToken("EOF", "<eof>", Coord(lexer.filename, lexer.lineno)))
         return tokens
@@ -2025,8 +2033,11 @@ class CppParser:
             inline_specifiers.append(member_constexpr)  # [dcl.constexpr]/1
         if befriending and definition and not inline_specifiers:
             inline_specifiers.append(name)  # [class.friend]/7
+        defaulted = (self._peek().value == "="
+                     and self.cursor.tokens[self.cursor.position + 1].value == "default")
         if (not definition and not deleted and member_owner is not None
-                and (member_constexpr is not None or inline_specifiers and virtual_specifier is not None)):
+                and (member_constexpr is not None and not defaulted
+                     or inline_specifiers and virtual_specifier is not None)):
             raise CppDiagnostic("cpp.unsupported.inline-member-declarations",
                                 "a constexpr or virtual inline member function requires its definition in the class",
                                 name.coord)
@@ -2759,14 +2770,10 @@ class CppParser:
                 if not braced or not trivial_special_members(leaf):
                     raise CppDiagnostic("cpp.unsupported.class-array-initialization",
                                         "record arrays require a braced list and trivial special members", name.coord)
-            equals = self._accept("=")
+            equals = None if string_initialized else self._accept("=")
             if string_initialized:
-                from pcc.frontends.cpp.arrays import string_initializer
-                direct = self._accept("(")
-                dtype, init = string_initializer(dtype, self._expression(), name.coord)
-                if direct is not None:
-                    self._expect(")")
-                self._check_object_type(dtype, name.coord)
+                from pcc.frontends.cpp.arrays import parse_string_initializer
+                init, dtype = parse_string_initializer(self, dtype, name.coord)
                 symbol.dtype = dtype
             elif self._peek().value == "{":
                 initializer_list = parse_initializer_list(self)
@@ -2866,7 +2873,7 @@ class CppParser:
         from pcc.frontends.cpp.default_member_initializers import has_initializers, initialize_local, unsupported
         copied = self._peek().value in ("=", "(") and self.cursor.tokens[self.cursor.position + 1].value != "{"
         # A copy of another object does not use the initializers.
-        if has_initializers(unqualified(dtype).definition) and not copied:
+        if not definition.constructors.overloads and has_initializers(definition) and not copied:
             if self._peek().value != ";":
                 unsupported(self._peek().coord)
             statements = initialize_local(self, symbol)
@@ -3210,7 +3217,11 @@ class CppParser:
         if self._peek().value in ("+=", "-=", "*=", "/=", "%=", "<<=", ">>=",
                                   "&=", "^=", "|="):
             assignment = self.cursor.take()
-            rhs = self._expression(template_argument=template_argument)
+            if self._peek().value == "{" and is_class_type(lhs.dtype):
+                from pcc.frontends.cpp.braced_lists import parse_argument
+                rhs = parse_argument(self)  # [expr.ass]/9: the argument of the operator function
+            else:
+                rhs = self._expression(template_argument=template_argument)
             return self._compound_assignment_expression(assignment.value[:-1], lhs, rhs, assignment.coord)
         assignment = self._accept("=")
         if assignment:
@@ -4525,10 +4536,11 @@ class CppParser:
             from pcc.frontends.cpp.character_literals import character_expression
             return character_expression(self, token)
         if token.kind in ("STRING_LITERAL", "WSTRING_LITERAL"):
-            from pcc.frontends.cpp.string_literals import string_expression, unsupported
-            if token.kind != "STRING_LITERAL":
-                unsupported(token.coord, "prefixed and raw string literals require encoding semantics")
+            from pcc.frontends.cpp.string_literals import string_expression
             return string_expression(self, token)
+        if token.kind == "USER_LITERAL":
+            from pcc.frontends.cpp.user_literals import expression
+            return expression(self, token)
         if token.kind.startswith("INT_CONST_"):
             if (token.kind == "INT_CONST_DEC" and len(token.value) > 1
                     and token.value.startswith("0")):

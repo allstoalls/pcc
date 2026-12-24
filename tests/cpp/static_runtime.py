@@ -25,6 +25,17 @@ __attribute__((weak)) int strcmp(const char *a, const char *b) {
 }
 """
 
+# The copies that the headers of the library make.
+MEMORY = """
+__attribute__((weak)) void *memmove(void *to, const void *from, unsigned long size) {
+    unsigned char *t = to; const unsigned char *f = from;
+    if (t < f) while (size) { *t = *f; ++t; ++f; --size; }
+    else while (size) { --size; t[size] = f[size]; }
+    return to;
+}
+__attribute__((weak)) void *memcpy(void *to, const void *from, unsigned long size) { return memmove(to, from, size); }
+"""
+
 # The kernel leaves argc, argv, the environment and the auxiliary vector on the
 # stack. AT_PHDR (3) and AT_PHNUM (5) describe the program headers.
 THREAD_STORAGE = """
@@ -67,6 +78,17 @@ def exception_objects(target):
     from pcc.frontends.cpp.exception_runtime import support_units
     return (*[emit_owned_object(unit[1], target) for unit in support_units(target)],
             _compiled("cpp_test_library.c", LIBRARY, target))
+
+
+@functools.lru_cache(maxsize=None)
+def _memory_object(target):
+    return _compiled("cpp_test_memory.c", MEMORY, target)
+
+
+def memory_objects(target, ir_texts):
+    """The functions that copy memory, if a unit only declares them."""
+    lines = [line for ir_text in ir_texts for line in ir_text.splitlines() if line.startswith("declare ")]
+    return [_memory_object(target)] if any("@memcpy" in line or "@memmove" in line for line in lines) else []
 
 
 @functools.lru_cache(maxsize=None)

@@ -112,7 +112,6 @@ DEFERRED = (
     ('pointer-elements', 'void f(){static int*a[]={nullptr};}', GAP),
     ('floating-elements', 'void f(){static double a[]={1.5};}', GAP),
     ('class-elements', 'struct S{int n;};void f(){static S a[]={{42}};}', GAP),
-    ('string-initialization', 'void f(){static char a[]="x";}', GAP),
     ('brace-elision', 'void f(){static int a[][2]={1,2,3,4};}', 'cpp.unsupported.array-brace-elision'),
     # Namespace-scope inline functions stop at their own ODR boundary first;
     # an in-class member body reaches the inline local-static gate.

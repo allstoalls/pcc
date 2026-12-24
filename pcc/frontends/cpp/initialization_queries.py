@@ -140,6 +140,24 @@ def _default_class(parser, definition):
     return result
 
 
+def _conversion(parser, argument, owner, coord, direct):
+    """The conversion function that gives the `owner`, and whether several do so equally well."""
+    from pcc.frontends.cpp.conversion_functions import _callable, _constructed, select
+    _complete(argument.dtype, coord)
+    functions = select(argument.dtype, owner, parser.types, direct=direct) if _callable(argument.dtype) else []
+    if not functions or _constructed(parser, argument, owner, functions[0], coord, direct):
+        return None, False
+    return functions[0], len(functions) > 1
+
+
+def _converted_result(parser, function, dtype, ended, coord):
+    """The object that the result of a conversion function initializes: itself, or a copy of what it refers to."""
+    called = Operation(function.nonthrowing, False)
+    if isinstance(function.conversion_type, ReferenceType):
+        called = called.then(_class(parser, dtype, [_value(parser, function.conversion_type, coord)], coord, True))
+    return called and ended.then(called)
+
+
 def _class(parser, dtype, arguments, coord, direct):
     from pcc.frontends.cpp.implicit_members import copying_constructors
     from pcc.frontends.cpp.inheritance import derived_to_base
@@ -167,6 +185,12 @@ def _class(parser, dtype, arguments, coord, direct):
     elif not arguments and not group.overloads:
         made = _default_class(parser, definition)
         return made and ended.then(made)
+    elif source is not None and is_class_type(source):
+        function, ambiguous = _conversion(parser, arguments[0], owner, coord, direct)
+        if ambiguous or function is not None and not _usable(function):
+            return None
+        if function is not None:
+            return _converted_result(parser, function, dtype, ended, coord)
     if not direct:
         converting = Symbol(group.name, "function", group.coord)
         converting.class_owner, converting.access = owner, "public"

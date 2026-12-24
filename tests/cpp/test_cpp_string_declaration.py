@@ -40,7 +40,8 @@ using ExplicitWide = std::basic_string<wchar_t, std::char_traits<wchar_t>, std::
     assert string.template_arguments[2].template_origin is std.names["allocator"]
     assert string.template_arguments[1].template_arguments == ("char",)
     assert string.template_arguments[2].template_arguments == ("char",)
-    assert not string.complete and not wide.complete
+    # The conversions of <string> and the classes of <stdexcept> complete them.
+    assert string.complete is wide.complete is (target != "x86_64-pc-windows-msvc")
 
 
 def test_class_type_default_substitution_completes_concrete_ordinary_arguments():

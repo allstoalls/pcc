@@ -25,6 +25,9 @@ def declaration_name(parser):
         return parser._identifier()
     from pcc.frontends.cpp.parser import CppToken
     token = parser.cursor.take()
+    from pcc.frontends.cpp import user_literals
+    if user_literals.name_length(parser.cursor.tokens, parser.cursor.position - 1):
+        return CppToken('OPERATOR_FUNCTION_ID', user_literals.operator_name(parser), token.coord)
     operation = parser.cursor.take()
     if operation.value in ('[', '('):
         symbol = operation.value + parser._expect(']' if operation.value == '[' else ')').value
@@ -129,7 +132,8 @@ def callable_object(dtype):
 
 def name_end(tokens, index):
     """The token after the operator-function-id whose `operator` is at `index`."""
-    return index + (3 if tokens[index + 1].value in ('(', '[') else 2)
+    from pcc.frontends.cpp.user_literals import name_length
+    return index + 1 + (name_length(tokens, index) or (2 if tokens[index + 1].value in ('(', '[') else 1))
 
 
 def invalid_declaration(name, coord):

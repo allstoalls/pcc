@@ -502,7 +502,7 @@ def declare(parser, definition):
 
 
 def _needs_default_constructor(definition):
-    """Whether the implicit default constructor calls that of the base or of a member.
+    """Whether the implicit default constructor has a default member initializer or calls another constructor.
 
     The one of a polymorphic class also stores the table pointer; virtual_functions declares it.
     """
@@ -510,6 +510,8 @@ def _needs_default_constructor(definition):
             or names.COPY_CONSTRUCTOR in definition.defaulted_copies
             or names.MOVE_CONSTRUCTOR in definition.defaulted_copies):
         return False
+    if any(getattr(member, "default_initializer_tokens", None) is not None for member in definition.members):
+        return True
     owners = [_element_class(part.dtype) for part in _parts(definition)]
     return any(owner is not None and owner.definition.constructors.overloads for owner in owners)
 
