@@ -2063,11 +2063,9 @@ class CppParser:
         defaulted = (self._peek().value == "="
                      and self.cursor.tokens[self.cursor.position + 1].value == "default")
         if (not definition and not deleted and member_owner is not None
-                and (member_constexpr is not None and not defaulted
-                     or inline_specifiers and virtual_specifier is not None)):
+                and member_constexpr is not None and not defaulted):
             raise CppDiagnostic("cpp.unsupported.inline-member-declarations",
-                                "a constexpr or virtual inline member function requires its definition in the class",
-                                name.coord)
+                                "a constexpr member function requires its definition in the class", name.coord)
         if variadic and any(isinstance(t, ReferenceType) for _, t in params):
             raise CppDiagnostic("cpp.unsupported.references", "variadic reference signatures require dedicated va_start/ABI admission", name.coord)
         scalar_reference_template = bool(template_parameters and member_owner is None and not retained
@@ -3874,7 +3872,9 @@ class CppParser:
                 expression = call(self, expression, operator.coord)
                 continue
             if operator.value == "[":
-                index = self._expression()
+                # [expr.sub]/1: a braced list can be the argument of an operator function.
+                index = (self._call_argument(True) if self.template_function is None and is_class_type(expression.dtype)
+                         else self._expression())
                 self._expect("]")
                 expression = self._subscript_expression(expression, index, operator.coord)
                 continue
@@ -3936,7 +3936,8 @@ class CppParser:
         if is_class_type(left.dtype):
             owner = unqualified(left.dtype)
             require_complete(owner, coord)
-            group = owner.definition.scope.names.get('operator[]')
+            from pcc.frontends.cpp.inheritance import find_member
+            group = find_member(owner, 'operator[]')[0]
             if group is None or group.kind != 'function':
                 from pcc.frontends.cpp.conversion_functions import operand
                 pointer = operand(self, left, coord)

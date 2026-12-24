@@ -117,10 +117,15 @@ def test_target_capability_is_explicit(target):
     "weak_odr constant i32 poison", "weak_odr constant i32 4294967296",
     "weak_odr constant ptr null", 'weak_odr constant i32 7, section "foo"',
     "internal weak_odr constant i32 7", "external weak_odr constant i32 7",
-    "linkonce_odr constant i32 7", "weak_odr constant i32 7, align 8"])
+    "linkonce_odr constant i32 7", "weak_odr constant i32 7, align 2"])
 def test_ir_invalid_shape_not_silently_strong(body):
     with pytest.raises(BackendUnavailable, match="external_odr data"):
         emit_x86_64_linux_asm(f'target triple = "{TARGET}"\n@value = {body}\n')
+
+
+def test_a_definition_can_have_a_stricter_alignment():
+    text = f'target triple = "{TARGET}"\n@value = weak_odr constant i32 7, align 32\n'
+    assert ".p2align 5" in emit_x86_64_linux_asm(text)
 
 
 def _tu(suffix, linkage="weak_odr"):

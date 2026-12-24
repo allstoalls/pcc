@@ -47,7 +47,7 @@ def _arm_variant(parser, coord):
     return False
 
 
-def _separator_at(tokens, index):
+def separator_at(tokens, index):
     """The number of tokens of the `::` at `index`, or 0."""
     if tokens[index].value == "::":
         return 1
@@ -60,7 +60,7 @@ def _separator_at(tokens, index):
 
 def nested_name_end(tokens, index):
     """The index of the last `::` and that after it, of the nested-name at `index`."""
-    start = _separator_at(tokens, index)
+    start = separator_at(tokens, index)
     index += start
     found = None
     while tokens[index].kind == "ID":
@@ -75,7 +75,7 @@ def nested_name_end(tokens, index):
                 index += 1
                 if depth <= 0:
                     break
-        length = _separator_at(tokens, index)
+        length = separator_at(tokens, index)
         if not length:
             break
         found = index, index + length

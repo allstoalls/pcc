@@ -178,7 +178,7 @@ can instantiate the same function.
 
 Inline functions, functions that a class defines in its body and implicit
 instantiations are weak definitions. So is a member that is defined after its class
-and says `inline` in the class, at the definition or at both, except a virtual one
+and says `inline` in the class, at the definition or at both
 ([tests](../tests/cpp/test_cpp_inline_members_after_class.py)). A unit emits only those that it calls or
 whose address it needs, so a header adds no reference to what its unused inline
 functions call. An explicit instantiation is always emitted. A branch of an
@@ -341,6 +341,9 @@ a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noe
 
 ### Class templates and member templates bound per specialization
 
+A qualified name can declare a specialization or the definition of a class template in an
+enclosing namespace, as in `template<> struct std::hash<Key>`
+([tests](../tests/cpp/test_cpp_outer_specializations.py)).
 [Class partial specializations](../tests/cpp/test_cpp_compile_time_class_partials.py)
 can deduce a type through `const`, pointer and reference layers and compare
 repeated parameters by identity. For example, `const T*` wins over `T*`
@@ -1329,6 +1332,10 @@ stream operator. `<string>` also has `std::stoi` to `std::stold`, for wide strin
 and `""sv` exist ([tests](../tests/cpp/test_cpp_string_literal_operators.py)). Missing
 are deduction guides, `u8string`, custom allocators, and all of it for
 Windows, where class results are not implemented.
+
+`<system_error>` has the categories, codes, conditions and `system_error`. The constructor of
+`error_category` is not `constexpr`, since the class has virtual functions
+([tests](../tests/cpp/test_cpp_system_error_header.py)).
 
 `<ratio>` has the whole of [ratio]
 ([tests](../tests/cpp/test_cpp_ratio_header.py)). `<chrono>` has the durations,

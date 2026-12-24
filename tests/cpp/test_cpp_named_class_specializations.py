@@ -206,7 +206,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S { int a = 1, b = a; }; S f() { return S{2}; }', 'cpp.unsupported.default-member-initializer-path'),
-    ('struct S { int a = 1; int b = a; }; void f() { S s{2}; }', 'cpp.unsupported.default-member-initializer-path'),
 )
 
 

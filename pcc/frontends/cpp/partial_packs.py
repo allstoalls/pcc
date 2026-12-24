@@ -26,20 +26,31 @@ def ahead(parser):
     """Whether the template parameters at the cursor have a pack and those of a partial specialization follow."""
     tokens = parser.cursor.tokens
     after, pack = header_end(tokens, parser.cursor.position)
-    return (pack and tokens[after].value in ("class", "struct") and tokens[after + 1].kind == "ID"
-            and tokens[after + 2].value == "<")
+    if not pack or tokens[after].value not in ("class", "struct"):
+        return False
+    from pcc.frontends.cpp.member_pointers import separator_at
+    after += 1 + separator_at(tokens, after + 1)
+    while tokens[after].kind == "ID" and separator_at(tokens, after + 1):
+        after += 1 + separator_at(tokens, after + 1)
+    return tokens[after].kind == "ID" and tokens[after + 1].value == "<"
 
 
 def parse(parser):
     """The partial specialization whose `template` is before the cursor."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
+    from pcc.frontends.cpp.class_templates import named_template
+    from pcc.frontends.cpp.declarators import parse_qualified_name
     end = header_end(tokens, start)[0]
-    name = tokens[end + 1]
+    parser.cursor.position = end + 1
+    path = parse_qualified_name(parser.cursor, parser._identifier, reject_template_ids=False)
+    name = path.identifier
     while tokens[end].value not in ("{", ";") and tokens[end].kind != "EOF":
         end += 1
     if tokens[end].value != "{":
         unsupported(name.coord, "a partial specialization without a definition is not implemented")
-    primary = parser.scope.names.get(name.value)
+    primary = (named_template(parser, parser.scope, path)
+               if path.global_scope or len(path.parts) > 1 or name.value not in parser.scope.names
+               else parser.scope.names[name.value])
     if primary is None or primary.kind != "class-template":
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "partial class template requires its primary declaration in this namespace", name.coord)
@@ -56,7 +67,10 @@ class PartialPack:
         self.serial, self.variants_by_length = declaration_serial(), {}
         saved = self._enter(tokens)
         try:
-            self.keyword, self.header, self.key, self.name, self.arguments, *self.rest = read(parser, tokens)
+            self.keyword, self.header, self.key, *rest = read(parser, tokens)
+            at = [isinstance(item, Group) for item in rest].index(True)
+            self.path, self.name = rest[:at], rest[at - 1]
+            self.arguments, *self.rest = rest[at:]
         finally:
             self._leave(saved)
         self.packs, parameters = {}, clauses(self.header.items)
@@ -120,7 +134,7 @@ class PartialPack:
     def _bind(self, lengths):
         """The partial specialization with these numbers of elements."""
         expansion = Expansion(self.parser, lengths)
-        tokens = expansion.write_partial(self.keyword, self.header, [self.key, self.name, self.arguments], self.rest)
+        tokens = expansion.write_partial(self.keyword, self.header, [self.key, *self.path, self.arguments], self.rest)
         template = self.primary.dtype
         partials, template.partial_patterns = template.partial_patterns, []
         saved = self._enter(tokens)

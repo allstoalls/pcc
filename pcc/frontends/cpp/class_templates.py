@@ -309,21 +309,35 @@ def pattern_array_type(parser, element, expression, coord, nested_element=False)
     return make_array_type(element, expression, parser.types, coord, allow_class)
 
 
+def named_template(parser, scope, path):
+    """The class template that the qualified name of a declaration in `scope` names ([temp.expl.spec]/2)."""
+    from pcc.frontends.cpp.explicit_specializations import check_scope
+    symbol = scope.resolve_name(path)
+    if symbol is None or symbol.kind != 'class-template':
+        unsupported(path.coord, 'a qualified class template name must name a declared template')
+    check_scope(scope, path, symbol)
+    return symbol
+
+
 def parse_declaration(parser, parameters, parent, *, explicit=False):
+    from pcc.frontends.cpp.declarators import parse_qualified_name
     keyword = parser.cursor.take()
-    name = parser._identifier()
+    path = parse_qualified_name(parser.cursor, parser._identifier, reject_template_ids=False)
+    name, namespace = path.identifier, parent
+    if path.global_scope or len(path.parts) > 1 or parser._peek().value == '<' and name.value not in parent.names:
+        namespace = named_template(parser, parent, path).owner
     if any(parameter.name == name.value for parameter in parameters):
         raise CppDiagnostic('cpp.template-parameter-shadowing', 'a template parameter cannot have the template name', name.coord)
     if parent.kind != 'namespace':
         unsupported(keyword.coord, 'nested/local class templates are not implemented')
-    previous = parent.names.get(name.value)
+    previous = namespace.names.get(name.value)
     partial = parser._peek().value == '<'
     packs, parser.partial_variant = parser.partial_variant, None
     if explicit and not partial:
         unsupported(name.coord, 'explicit class specialization requires a complete template-id')
     if partial:
         from pcc.frontends.cpp.class_template_partials import parse_partial
-        pattern = parse_partial(parser, previous, parameters, parent, keyword, name, packs)
+        pattern = parse_partial(parser, previous, parameters, namespace, keyword, name, packs)
     elif previous is None:
         seen_default = False
         for parameter in parameters:
@@ -336,7 +350,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     elif previous.kind != 'class-template':
         raise CppDiagnostic('cpp.redeclaration', 'class template conflicts with another declaration', name.coord)
     else:
-        if previous.owner is not parent:
+        if previous.owner is not namespace:
             unsupported(name.coord, 'an imported class template cannot be redeclared in another namespace')
         pattern = previous.dtype
         if parameter_key(pattern.parameters) != parameter_key(parameters):
@@ -346,6 +360,9 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                                 'class template default redeclarations require a merge owner', name.coord)
     if pattern.variadic:
         raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
+    if namespace is not parent:
+        # [basic.lookup.unqual]/7: the definition sees the namespace of the template. Its arguments did not.
+        parser.scope.parent = namespace
     if parser._accept(';'):
         if partial:
             unsupported(name.coord, 'partial class template declarations require a definition')

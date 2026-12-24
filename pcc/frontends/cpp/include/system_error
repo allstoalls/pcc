@@ -1,0 +1,208 @@
+// C++17 [system.error.syn].
+#ifndef _PCC_CXX_SYSTEM_ERROR
+#define _PCC_CXX_SYSTEM_ERROR
+
+#pragma GCC system_header
+
+#include <__pcc_static_storage.h>
+#include <cerrno>
+#include <cstring>
+#include <iosfwd>
+#include <stdexcept>
+#include <string>
+
+namespace std {
+enum class errc {
+    address_family_not_supported = EAFNOSUPPORT, address_in_use = EADDRINUSE, address_not_available = EADDRNOTAVAIL,
+    already_connected = EISCONN, argument_list_too_long = E2BIG, argument_out_of_domain = EDOM, bad_address = EFAULT,
+    bad_file_descriptor = EBADF, bad_message = EBADMSG, broken_pipe = EPIPE, connection_aborted = ECONNABORTED,
+    connection_already_in_progress = EALREADY, connection_refused = ECONNREFUSED, connection_reset = ECONNRESET,
+    cross_device_link = EXDEV, destination_address_required = EDESTADDRREQ, device_or_resource_busy = EBUSY,
+    directory_not_empty = ENOTEMPTY, executable_format_error = ENOEXEC, file_exists = EEXIST, file_too_large = EFBIG,
+    filename_too_long = ENAMETOOLONG, function_not_supported = ENOSYS, host_unreachable = EHOSTUNREACH,
+    identifier_removed = EIDRM, illegal_byte_sequence = EILSEQ, inappropriate_io_control_operation = ENOTTY,
+    interrupted = EINTR, invalid_argument = EINVAL, invalid_seek = ESPIPE, io_error = EIO, is_a_directory = EISDIR,
+    message_size = EMSGSIZE, network_down = ENETDOWN, network_reset = ENETRESET, network_unreachable = ENETUNREACH,
+    no_buffer_space = ENOBUFS, no_child_process = ECHILD, no_link = ENOLINK, no_lock_available = ENOLCK,
+    no_message_available = ENODATA, no_message = ENOMSG, no_protocol_option = ENOPROTOOPT, no_space_on_device = ENOSPC,
+    no_stream_resources = ENOSR, no_such_device_or_address = ENXIO, no_such_device = ENODEV,
+    no_such_file_or_directory = ENOENT, no_such_process = ESRCH, not_a_directory = ENOTDIR, not_a_socket = ENOTSOCK,
+    not_a_stream = ENOSTR, not_connected = ENOTCONN, not_enough_memory = ENOMEM, not_supported = ENOTSUP,
+    operation_canceled = ECANCELED, operation_in_progress = EINPROGRESS, operation_not_permitted = EPERM,
+    operation_not_supported = EOPNOTSUPP, operation_would_block = EWOULDBLOCK, owner_dead = EOWNERDEAD,
+    permission_denied = EACCES, protocol_error = EPROTO, protocol_not_supported = EPROTONOSUPPORT,
+    read_only_file_system = EROFS, resource_deadlock_would_occur = EDEADLK, resource_unavailable_try_again = EAGAIN,
+    result_out_of_range = ERANGE, state_not_recoverable = ENOTRECOVERABLE, stream_timeout = ETIME,
+    text_file_busy = ETXTBSY, timed_out = ETIMEDOUT, too_many_files_open_in_system = ENFILE,
+    too_many_files_open = EMFILE, too_many_links = EMLINK, too_many_symbolic_link_levels = ELOOP,
+    value_too_large = EOVERFLOW, wrong_protocol_type = EPROTOTYPE
+};
+
+template<class T> struct is_error_code_enum : public false_type {};
+template<class T> struct is_error_condition_enum : public false_type {};
+template<> struct is_error_condition_enum<errc> : public true_type {};
+template<class T> inline constexpr bool is_error_code_enum_v = is_error_code_enum<T>::value;
+template<class T> inline constexpr bool is_error_condition_enum_v = is_error_condition_enum<T>::value;
+
+class error_category;
+inline const error_category &generic_category() noexcept;
+inline const error_category &system_category() noexcept;
+
+class error_condition {
+    int __number;
+    const error_category *__kind;
+
+public:
+    error_condition() noexcept : __number(0), __kind(&generic_category()) {}
+    error_condition(int __value, const error_category &__category) noexcept : __number(__value), __kind(&__category) {}
+    template<class E, enable_if_t<is_error_condition_enum<E>::value, int> = 0>
+    error_condition(E __e) noexcept : __number(0), __kind(nullptr) { *this = make_error_condition(__e); }
+    void assign(int __value, const error_category &__category) noexcept {
+        __number = __value;
+        __kind = &__category;
+    }
+    template<class E, enable_if_t<is_error_condition_enum<E>::value, int> = 0>
+    error_condition &operator=(E __e) noexcept { return *this = make_error_condition(__e); }
+    void clear() noexcept { assign(0, generic_category()); }
+    int value() const noexcept { return __number; }
+    const error_category &category() const noexcept { return *__kind; }
+    inline string message() const;
+    explicit operator bool() const noexcept { return __number != 0; }
+};
+
+class error_code {
+    int __number;
+    const error_category *__kind;
+
+public:
+    error_code() noexcept : __number(0), __kind(&system_category()) {}
+    error_code(int __value, const error_category &__category) noexcept : __number(__value), __kind(&__category) {}
+    template<class E, enable_if_t<is_error_code_enum<E>::value, int> = 0>
+    error_code(E __e) noexcept : __number(0), __kind(nullptr) { *this = make_error_code(__e); }
+    void assign(int __value, const error_category &__category) noexcept {
+        __number = __value;
+        __kind = &__category;
+    }
+    template<class E, enable_if_t<is_error_code_enum<E>::value, int> = 0>
+    error_code &operator=(E __e) noexcept { return *this = make_error_code(__e); }
+    void clear() noexcept { assign(0, system_category()); }
+    int value() const noexcept { return __number; }
+    const error_category &category() const noexcept { return *__kind; }
+    inline error_condition default_error_condition() const noexcept;
+    inline string message() const;
+    explicit operator bool() const noexcept { return __number != 0; }
+};
+
+class error_category {
+public:
+    error_category() noexcept {}
+    error_category(const error_category &) = delete;
+    error_category &operator=(const error_category &) = delete;
+    virtual ~error_category() {}
+    virtual const char *name() const noexcept = 0;
+    virtual error_condition default_error_condition(int __value) const noexcept;
+    virtual bool equivalent(int __value, const error_condition &__condition) const noexcept;
+    virtual bool equivalent(const error_code &__code, int __condition) const noexcept;
+    virtual string message(int __value) const = 0;
+    bool operator==(const error_category &__other) const noexcept { return this == &__other; }
+#if __cplusplus < 202002L
+    bool operator!=(const error_category &__other) const noexcept { return this != &__other; }
+#endif
+    bool operator<(const error_category &__other) const noexcept { return this < &__other; }
+};
+
+inline string error_condition::message() const { return __kind->message(__number); }
+inline string error_code::message() const { return __kind->message(__number); }
+inline error_condition error_code::default_error_condition() const noexcept {
+    return __kind->default_error_condition(__number);
+}
+
+inline error_condition error_category::default_error_condition(int __value) const noexcept {
+    return error_condition(__value, *this);
+}
+inline bool error_category::equivalent(int __value, const error_condition &__condition) const noexcept {
+    const error_condition __own = default_error_condition(__value);
+    return __own.category() == __condition.category() && __own.value() == __condition.value();
+}
+inline bool error_category::equivalent(const error_code &__code, int __condition) const noexcept {
+    return *this == __code.category() && __code.value() == __condition;
+}
+
+inline error_code make_error_code(errc __e) noexcept { return error_code(static_cast<int>(__e), generic_category()); }
+inline error_condition make_error_condition(errc __e) noexcept {
+    return error_condition(static_cast<int>(__e), generic_category());
+}
+
+inline bool operator==(const error_code &__a, const error_code &__b) noexcept {
+    return __a.category() == __b.category() && __a.value() == __b.value();
+}
+inline bool operator==(const error_code &__a, const error_condition &__b) noexcept {
+    return __a.category().equivalent(__a.value(), __b) || __b.category().equivalent(__a, __b.value());
+}
+inline bool operator==(const error_condition &__a, const error_condition &__b) noexcept {
+    return __a.category() == __b.category() && __a.value() == __b.value();
+}
+#if __cplusplus < 202002L
+inline bool operator==(const error_condition &__a, const error_code &__b) noexcept { return __b == __a; }
+inline bool operator!=(const error_code &__a, const error_code &__b) noexcept { return !(__a == __b); }
+inline bool operator!=(const error_code &__a, const error_condition &__b) noexcept { return !(__a == __b); }
+inline bool operator!=(const error_condition &__a, const error_code &__b) noexcept { return !(__b == __a); }
+inline bool operator!=(const error_condition &__a, const error_condition &__b) noexcept { return !(__a == __b); }
+#endif
+inline bool operator<(const error_code &__a, const error_code &__b) noexcept {
+    return __a.category() < __b.category() || __a.category() == __b.category() && __a.value() < __b.value();
+}
+inline bool operator<(const error_condition &__a, const error_condition &__b) noexcept {
+    return __a.category() < __b.category() || __a.category() == __b.category() && __a.value() < __b.value();
+}
+
+template<class CharT, class Traits>
+inline basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, const error_code &__code) {
+    return __out << __code.category().name() << ':' << __code.value();
+}
+
+template<> struct hash<error_code> {
+    size_t operator()(const error_code &__code) const noexcept {
+        return reinterpret_cast<size_t>(&__code.category()) * 31 + static_cast<unsigned>(__code.value());
+    }
+};
+template<> struct hash<error_condition> {
+    size_t operator()(const error_condition &__condition) const noexcept {
+        return reinterpret_cast<size_t>(&__condition.category()) * 31 + static_cast<unsigned>(__condition.value());
+    }
+};
+
+class __pcc_generic_category : public error_category {
+public:
+    const char *name() const noexcept override { return "generic"; }
+    string message(int __value) const override { return ::strerror(__value); }
+};
+// The numbers of the system are those of errno.
+class __pcc_system_category : public error_category {
+public:
+    const char *name() const noexcept override { return "system"; }
+    string message(int __value) const override { return ::strerror(__value); }
+    error_condition default_error_condition(int __value) const noexcept override {
+        return error_condition(__value, generic_category());
+    }
+};
+inline const error_category &generic_category() noexcept { return __pcc_permanent<__pcc_generic_category>(); }
+inline const error_category &system_category() noexcept { return __pcc_permanent<__pcc_system_category>(); }
+
+class system_error : public runtime_error {
+    error_code __code;
+
+public:
+    system_error(error_code __c, const string &__text) : runtime_error(__text + ": " + __c.message()), __code(__c) {}
+    system_error(error_code __c, const char *__text)
+        : runtime_error(string(__text) + ": " + __c.message()), __code(__c) {}
+    system_error(error_code __c) : runtime_error(__c.message()), __code(__c) {}
+    system_error(int __value, const error_category &__category, const string &__text)
+        : system_error(error_code(__value, __category), __text) {}
+    system_error(int __value, const error_category &__category, const char *__text)
+        : system_error(error_code(__value, __category), __text) {}
+    system_error(int __value, const error_category &__category) : system_error(error_code(__value, __category)) {}
+    const error_code &code() const noexcept { return __code; }
+};
+}
+#endif

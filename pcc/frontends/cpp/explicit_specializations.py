@@ -53,10 +53,10 @@ def _specifiers(parser):
     return inline is not None or constexpr is not None, constexpr is not None
 
 
-def _check_scope(parser, name, origin):
+def check_scope(scope, name, origin):
     """[temp.expl.spec]/2: an explicit specialization is declared in a namespace that encloses the template."""
     owner = origin.owner
-    while owner is not None and owner is not parser.scope:
+    while owner is not None and owner is not scope:
         if len(name.parts) == 1 and not name.global_scope and not owner.inline:
             owner = None
             break
@@ -81,7 +81,7 @@ def parse(parser):
         _unsupported(name.coord, "explicit specializations of members are not implemented")
     if group is not None and group.kind == "variable-template":
         from pcc.frontends.cpp.retained_variable_templates import specialize
-        _check_scope(parser, name, group)
+        check_scope(parser.scope, name, group)
         if inline and not constexpr:
             _unsupported(name.coord, "an inline specialization of this variable template is not implemented")
         return specialize(parser, group, name, result, constexpr)
@@ -119,7 +119,7 @@ def parse(parser):
 def _declare(parser, selected, name, inline, constexpr, nonthrowing, parameters, symbols, parameter_scope):
     from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, finish as finish_deleted
     origin, coord = selected.template_origin, name.coord
-    _check_scope(parser, name, origin)
+    check_scope(parser.scope, name, origin)
     if origin.noreturn:
         _unsupported(coord, "an explicit specialization of a function that does not return is not implemented")
     key = (origin, selected.template_arguments)

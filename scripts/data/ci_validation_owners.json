@@ -5521,6 +5521,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_outer_specializations.py::test_programs_run_natively_with_owned_compile_assemble_and_link[specializations-and-inline-virtual-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_overload_sets.py::test_programs_run_natively_with_owned_compile_assemble_and_link[overload-sets]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6915,6 +6922,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_string_view.py::test_native_view_borrows_the_input[wide]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_subscript_operators.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operands-and-arguments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_system_error_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[categories-codes-and-exceptions]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

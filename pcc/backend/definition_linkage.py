@@ -89,7 +89,8 @@ def checked_external_odr_data(global_, target_triple: str) -> bool:
                 not global_.is_constant and (global_.type.is_ptr or global_.type.is_fp) or
                 global_.type.is_int and global_.type.width in (1, 8, 16, 32, 64))):
         raise BackendUnavailable("unsupported external_odr data definition: " + global_.name)
-    if global_.alignment not in (0, global_.type.align) or (
+    # Every definition of one object has the same alignment, which can be stricter than that of its type.
+    if 0 < global_.alignment < global_.type.align or (
             global_.trailing_attributes and
             global_.trailing_attributes != ("align " + str(global_.alignment),)):
         raise BackendUnavailable("unsupported external_odr data attributes: " + global_.name)
