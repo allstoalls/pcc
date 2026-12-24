@@ -1246,7 +1246,8 @@ def member_access(parser, expression, operator, member):
             if operator == '.' and not expression.lvalue:
                 _unsupported(member, 'class temporary materialization is not implemented')
             receiver = parser._unary_expression('&', expression, member.coord) if operator == '.' else expression
-            return call_template(parser, symbol, receiver, arguments, member.coord, explicit=explicit)
+            return call_template(parser, symbol, receiver, arguments, member.coord, explicit=explicit,
+                                 object_class=object_class)
         if is_static_group(symbol):
             if not parser._accept("("):
                 raise CppDiagnostic("cpp.unsupported.function-pointers", "static function names require an immediate call", member.coord)

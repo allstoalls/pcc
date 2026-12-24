@@ -8,7 +8,7 @@ from pcc.frontends.cpp.array_references import argument_types, separate
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import deduce, names_member_types
-from pcc.frontends.cpp.types import PointerType
+from pcc.frontends.cpp.types import PointerType, unqualified
 
 
 def has_templates(group):
@@ -101,8 +101,21 @@ def selected_member(parser, group, receiver, arguments, coord):
     return choose(parser, group, receiver, arguments, coord)
 
 
+def _check_access(parser, selected, receiver, owner, coord):
+    """[class.access.base]/5, [class.protected]: through the class of the object, or of the qualified name."""
+    if receiver is None:
+        parser.scope.check_named_member_access(selected, coord)
+        return
+    owner = owner or unqualified(unqualified(receiver.dtype).pointee)
+    if owner is selected.class_owner:
+        parser.scope.check_member_access(selected, coord)
+        return
+    from pcc.frontends.cpp.inheritance import require_member_access
+    require_member_access(parser.scope, selected, owner, owner, coord)
+
+
 def call(parser, group, receiver, arguments, coord, *, explicit=None, named=False,
-         virtual_dispatch=True):
+         virtual_dispatch=True, object_class=None):
     from pcc.frontends.cpp.member_template_instances import request_selected
     from pcc.frontends.cpp.members import call_member, call_static_member, single_overload
     from pcc.frontends.cpp.parser import Expression
@@ -122,7 +135,7 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     actuals = [parser._decay_array(arg) for arg in arguments]
     probe = receiver if receiver is not None else Expression(None, PointerType(group.class_owner))
     selected = select(parser, group, probe, actuals, coord, explicit)
-    parser.scope.check_member_access(selected, coord)
+    _check_access(parser, selected, None if named else receiver, object_class, coord)
     is_static = getattr(selected, 'method_static', False)
     if receiver is None and not is_static:
         raise missing
@@ -137,7 +150,7 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
         return call_static_member(parser, single, actuals, coord,
                                   None if named or receiver is None else receiver.node)
     return call_member(parser, single, receiver, actuals, coord, True,
-                       virtual_dispatch=virtual_dispatch)
+                       virtual_dispatch=virtual_dispatch, check_access=False)
 
 
 def signature_operation(parser, operation, *args, **kwargs):

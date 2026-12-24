@@ -136,7 +136,9 @@ def through_temporary(parser, expression, coord, use):
     # other result may be an address inside the temporary.
     member_value = isinstance(result.node, c_ast.StructRef) and not array_type(result.dtype)
     dtype = unqualified(result.dtype)
-    if not member_value and (result.lvalue or may_refer_to_object(result.dtype)):
+    from pcc.frontends.cpp.class_result_calls import CallResultPlan
+    planned = isinstance(result.node, CallResultPlan)
+    if not member_value and (planned or result.lvalue or may_refer_to_object(result.dtype)):
         storage = full_expression_storage(parser)
         if storage is None or array_type(result.dtype) or result.assignment_result:
             raise CppDiagnostic("cpp.unsupported.class-temporaries",
@@ -144,6 +146,9 @@ def through_temporary(parser, expression, coord, use):
                                 coord)
         storage.append(parser._decl(name, unqualified(expression.dtype), coord))
         store = c_ast.Assignment("=", c_ast.ID(name, coord), expression.node, coord)
+        if planned:
+            result.node.preparation.insert(0, store)
+            return result
         if not result.lvalue:
             return value(c_ast.StmtExpr(c_ast.Compound([store, result.node], coord), coord), dtype, coord)
         node = result.node

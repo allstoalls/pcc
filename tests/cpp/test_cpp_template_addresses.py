@@ -241,8 +241,6 @@ GAPS = (
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),
     ('template<class T> extern int f(T *p); int run(){return 3;}', 'cpp.unsupported.function-storage'),
     ('template<class T>struct H{T v;}; int run(){::template H<int> h;h.v=3;return h.v;}', 'cpp.unsupported.templates'),
-    ('template<class T> int f(T*p){return 1;} int run(){int(&g)(int*)=f<int>;return 1;}', 'cpp.unsupported.references'),
-    ('template<class T> int g(T*,int(*)(T)); int run(){return 1;}', 'cpp.unsupported.function-pointers'),
 )
 
 

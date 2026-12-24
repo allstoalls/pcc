@@ -238,7 +238,6 @@ GAPS = [
     ('#include <vector>\nint main(){std::vector<int> v(3,4);auto f=[v]{return v[0];};v[0]=1;return f()-4;}', 'cpp.unsupported.lambda'),
     ('int main(){int a[2]={1,2};auto f=[a]{return a[1];};a[1]=5;return f()-2;}', 'cpp.unsupported.lambda'),
     ('int main(){static int k=3;auto f=[]{return ++k;};f();return f()-5;}', 'cpp.unsupported.lambda'),
-    ('struct S{int v=[]{return 3;}();};int main(){S s;return s.v-3;}', 'cpp.unsupported.lambda'),
     ('int f(int a=[]{return 3;}()){return a;}int main(){return f()-3;}', 'cpp.unsupported.lambda'),
     ('auto mk(int k){return [k](int a){return a+k;};}int main(){return mk(2)(3)-5;}', 'cpp.unsupported.syntax'),
     ('int main(){constexpr auto sq=[](int a){return a*a;};static_assert(sq(3)==9,"");return sq(2)-4;}', 'cpp.unsupported.constexpr-objects'),

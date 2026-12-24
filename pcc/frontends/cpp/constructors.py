@@ -19,7 +19,7 @@ from pcc.frontends.cpp.exception_specifications import parse_exception_specifica
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, array_type, contains_function,
+    ConstType, PointerType, ReferenceType, array_type, contains_function, function_type,
     unqualified,
 )
 
@@ -125,11 +125,11 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     for _, dtype in params:
         if contains_function(dtype):
             from pcc.frontends.cpp.function_pointers import pointer_to_function, require_class_operands
-            if not pointer_to_function(dtype):
+            referent = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
+            signature = unqualified(referent.pointee) if pointer_to_function(referent) else referent
+            if not function_type(signature):
                 raise CppDiagnostic("cpp.unsupported.function-pointers",
-                                    "constructor callback parameters require a function pointer passed by value",
-                                    name.coord)
-            signature = unqualified(unqualified(dtype).pointee)
+                                    "constructor callback parameters require a function pointer", name.coord)
             require_class_operands(parser, (signature.result, *signature.parameters), name.coord)
         from pcc.frontends.cpp.empty_values import left_out
         if is_class_type(dtype) and not left_out(parser, dtype, name.coord):

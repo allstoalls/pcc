@@ -573,6 +573,8 @@ def scalar_mangling_code(name):
 class ArithmeticTypes:
     def __init__(self, target_triple=None):
         self.target_triple = c_target_triple(target_triple)
+        # Whether the unit needs the record of class_result_abi.c_declaration().
+        self.uses_result_register = False
 
     def width(self, name):
         name = unqualified(name)

@@ -305,6 +305,15 @@ def _rename(node, name):
     node.declname = name
 
 
+def _prototype(parser, symbol):
+    """The C type of the function, whose class result can be complete only now."""
+    from pcc.frontends.cpp.class_result_declarations import DeferredClassResultDeclaration
+    prototype = symbol.virtual_prototype
+    if isinstance(prototype, DeferredClassResultDeclaration):
+        prototype = prototype.materialize(parser)
+    return deepcopy(prototype.type)
+
+
 def complete_class(parser, definition, *, synthesize_constructors=True):
     """Check construction rules, then project the table type and object.
 
@@ -336,7 +345,7 @@ def complete_class(parser, definition, *, synthesize_constructors=True):
     fields, values, functions = [], [], []
     for index, entry in enumerate(entries):
         name = _slot_name(index)
-        function = deepcopy(entry.overrider.virtual_prototype.type)
+        function = _prototype(parser, entry.overrider)
         _rename(function, name)
         field = c_ast.Decl(name, [], [], [], c_ast.PtrDecl([], function, coord), None, None, coord)
         fields.append(field)

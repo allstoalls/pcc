@@ -334,9 +334,10 @@ copyable, and one without a usable default constructor is not trivial
 
 `std::common_type` follows the type of a conditional expression and a program's
 specializations ([tests](../tests/cpp/test_cpp_common_type.py)). `<type_traits>`
-lacks `invoke_result`, `is_invocable`,
+lacks
 `aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `<utility>` lacks `move_if_noexcept`.
+`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to members, and the type of
+a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noexcept`.
 
 ### Class templates and member templates bound per specialization
 
@@ -409,9 +410,8 @@ parameters, `f(std::forward<A>(a)...)`, fold expressions, braced lists, template
 `sizeof...`. Overload resolution, partial ordering, explicit arguments and symbol names treat it as the
 one template that it is. It can be declared first and defined later, also outside its
 class. An expansion can name the pack of a class together with that of its member template, as in
-`g(T(u)...)`, and both must have the same length. Two function parameter packs in one function,
-and a pack in the type of a function pointer parameter are
-diagnosed; a template that is not implemented is diagnosed only where it is called
+`g(T(u)...)`, and both must have the same length. Two function parameter packs in one function
+are diagnosed; a template that is not implemented is diagnosed only where it is called
 ([pack tests](../tests/cpp/test_cpp_function_parameter_packs.py)).
 
 A class can declare or define friend functions and friend function templates, and name friend
@@ -607,10 +607,15 @@ status is 42. This probe covers only the state and guards.
 Pointers to functions are objects, members, array elements, parameters and
 results, also in tables at namespace scope (`function_pointers.py`). The target
 type selects one function of an overload set. No analysis assumes that a call
-through a pointer cannot throw. References to functions and functions with an
-ellipsis are diagnosed. In the type of a pointer to a function, classes by value work when they are passed as C
-aggregates, and empty classes in parameters, where they occupy nothing. In the templates that are bound per specialization, a pointer to
-function may also be a parameter or result if its type is not dependent.
+through a pointer cannot throw. Functions with an ellipsis are diagnosed. In the templates that
+are bound per specialization the type can be dependent, as in `R (*)(A...)`, and a call deduces it.
+A reference can refer to a function ([tests](../tests/cpp/test_cpp_function_references.py)), but it
+cannot select one of an overload set and cannot be a member.
+
+Classes by value work in calls through pointers and through virtual functions. The caller then
+follows the convention that the types give: the address of the result object, and the address of an
+argument that is not passed as a C aggregate
+([tests](../tests/cpp/test_cpp_indirect_class_calls.py)). An incomplete class in the type is diagnosed.
 
 A pointer to a non-static member function has the layout that the Itanium C++
 ABI gives it on each target (`member_pointers.py`). `&C::f`, null values, tables
@@ -688,7 +693,7 @@ A data member can be an lvalue reference (`reference_members.py`). The C record
 holds the address of the referent. The member is bound by a mem-initializer or
 an aggregate list and keeps its referent when the object is copied. Each
 mem-initializer is a full-expression, so its temporaries are destroyed before
-the next one starts. Rvalue reference members, references to functions and
+the next one starts. Rvalue reference members, members that refer to functions and
 default member initializers of references are diagnosed
 ([tests](../tests/cpp/test_cpp_reference_members.py)).
 
@@ -853,14 +858,14 @@ eight bytes, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
 functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
 least as strong as the order the caller names. The operators of `std::atomic`,
-`atomic_flag`, floating-point and class types are diagnosed. `<array>` and `<functional>` provide the parts that the
-comments at the top of each header list.
+`atomic_flag`, floating-point and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
 
-`std::function` takes up to five parameters (`__pcc_function.h`). It holds a copy
-of its target on the heap. An empty one throws `std::bad_function_call`. Its
-constructor accepts every type, so overloads that differ only in the signature
-of a `std::function` parameter are ambiguous. `target` and `target_type` are not
-provided ([tests](../tests/cpp/test_cpp_std_function.py)).
+`<functional>` has `std::function` (`__pcc_function.h`), `std::invoke`, `reference_wrapper`,
+`not_fn`, the function objects with their transparent forms, and `std::hash` for the arithmetic
+types, enumerations and pointers ([tests](../tests/cpp/test_cpp_functional_header.py)).
+`std::function` keeps its target on the heap and takes any copyable object that it can call.
+`bind`, `mem_fn`, the searchers, `target_type` and calls through pointers to members are not
+provided.
 
 `<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
 `at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
@@ -973,7 +978,7 @@ operators. A `constexpr` one also gives array bounds, template arguments,
 enumerators and case labels. An `explicit` one takes part in casts, direct
 initialization and, for `bool`, in conditions and logical operators. A
 conversion function to a class competes with the converting constructors of that
-class. Binding a non-const reference to the result, a class that is incomplete
+class. A function that gives a reference also binds a non-const reference. A class that is incomplete
 at the declaration, conversion function templates, and a built-in operator whose operand has several
 conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).

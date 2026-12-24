@@ -213,7 +213,6 @@ INVALID = (
     ('int f(int*const a[]);int g(const int**p){return f(p);}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('template<class T>int f(T (*p)(T)){return 0;}', 'cpp.unsupported.function-pointers'),
     ('int f(int (*p)(int,...));', 'cpp.unsupported.variadic-functions'),
     ('int (*f(int))(int);', 'cpp.unsupported.function-pointers'),
     ('int g(int);int (&f)(int)=g;', 'cpp.unsupported.references'),

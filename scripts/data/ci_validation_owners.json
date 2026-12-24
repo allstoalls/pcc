@@ -3932,6 +3932,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_references.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references-and-signatures]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_function_template_arguments.py::test_programs_run_natively_with_owned_compile_assemble_and_link[callbacks-defaults-and-specializations]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -4115,6 +4122,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_function_template_specializations.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deleted-primary-template]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_functional_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[function-objects]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4360,6 +4374,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_implicit_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[user-assignment-of-another-type-keeps-the-implicit-one]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_indirect_class_calls.py::test_programs_run_natively_with_owned_compile_assemble_and_link[protected-member-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_indirect_class_calls.py::test_programs_run_natively_with_owned_compile_assemble_and_link[results-and-arguments]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

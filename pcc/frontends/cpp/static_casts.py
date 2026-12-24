@@ -123,8 +123,10 @@ def parse(parser, token):
 def _convert_reference(parser, dtype, expression, coord):
     """/1, /2 and /4: an lvalue for `T &`, an xvalue for `T &&`. Neither makes an object."""
     from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.conversion_functions import referent as converted_referent
     from pcc.frontends.cpp.references import bind, direct_binding, xvalue
     referent = dtype.referent
+    expression = converted_referent(parser, expression, dtype, coord, direct=True)
     source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
     if not source.lvalue or source.bit_field:
         raise CppDiagnostic('cpp.unsupported.static-cast',

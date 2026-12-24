@@ -1,8 +1,8 @@
 // C++17 [meta]. The compiler answers the questions that no template can decide
 // (type_traits_queries.py). A use of the parts that are not provided is
-// diagnosed: result_of, invoke_result and is_invocable, aligned_storage and
-// aligned_union, the swappable traits, has_unique_object_representations,
-// has_virtual_destructor and is_literal_type.
+// diagnosed: aligned_storage and aligned_union, the swappable traits,
+// has_unique_object_representations, has_virtual_destructor and
+// is_literal_type. The traits for calls know no pointers to members.
 #ifndef _PCC_CXX_TYPE_TRAITS
 #define _PCC_CXX_TYPE_TRAITS
 namespace std {
@@ -293,6 +293,52 @@ template<class T, class U> struct common_type<T, U>
     : __pcc_common_pair<T, U, is_same<T, typename decay<T>::type>::value && is_same<U, typename decay<U>::type>::value> {};
 template<class T, class U, class V, class... Rest> struct common_type<T, U, V, Rest...>
     : __pcc_common_more<void, T, U, V, Rest...> {};
+
+// [meta.rel], [meta.trans.other]: a call of an object of type F.
+template<class Void, class F, class... Args> struct __pcc_call {
+    static constexpr bool value = false;
+    static constexpr bool nonthrowing = false;
+};
+template<class F, class... Args>
+struct __pcc_call<void_t<decltype(std::__pcc_operand<F>()(std::__pcc_operand<Args>()...))>, F, Args...> {
+    static constexpr bool value = true;
+    static constexpr bool nonthrowing = noexcept(std::__pcc_operand<F>()(std::__pcc_operand<Args>()...));
+    using type = decltype(std::__pcc_operand<F>()(std::__pcc_operand<Args>()...));
+};
+template<class To> void __pcc_convert(To) noexcept;
+// Whether the result converts to R as if by returning it.
+template<class R, class Call, bool = Call::value, bool = is_void<R>::value> struct __pcc_call_to {
+    static constexpr bool value = false;
+    static constexpr bool nonthrowing = false;
+};
+template<class R, class Call> struct __pcc_call_to<R, Call, true, true> {
+    static constexpr bool value = true;
+    static constexpr bool nonthrowing = Call::nonthrowing;
+};
+template<class R, class Call> struct __pcc_call_to<R, Call, true, false> {
+    static constexpr bool value = is_convertible<typename Call::type, R>::value;
+    static constexpr bool nonthrowing = Call::nonthrowing && is_nothrow_constructible<R, typename Call::type>::value && value;
+};
+template<class F, class... Args> struct invoke_result : __pcc_call<void, F, Args...> {};
+template<class F, class... Args> struct is_invocable
+    : integral_constant<bool, __pcc_call<void, F, Args...>::value> {};
+template<class R, class F, class... Args> struct is_invocable_r
+    : integral_constant<bool, __pcc_call_to<R, __pcc_call<void, F, Args...> >::value> {};
+template<class F, class... Args> struct is_nothrow_invocable
+    : integral_constant<bool, __pcc_call<void, F, Args...>::nonthrowing> {};
+template<class R, class F, class... Args> struct is_nothrow_invocable_r
+    : integral_constant<bool, __pcc_call_to<R, __pcc_call<void, F, Args...> >::nonthrowing> {};
+template<class F, class... Args> using invoke_result_t = typename invoke_result<F, Args...>::type;
+template<class F, class... Args> inline constexpr bool is_invocable_v = is_invocable<F, Args...>::value;
+template<class R, class F, class... Args> inline constexpr bool is_invocable_r_v = is_invocable_r<R, F, Args...>::value;
+template<class F, class... Args> inline constexpr bool is_nothrow_invocable_v = is_nothrow_invocable<F, Args...>::value;
+template<class R, class F, class... Args> inline constexpr bool is_nothrow_invocable_r_v =
+    is_nothrow_invocable_r<R, F, Args...>::value;
+#if __cplusplus < 202002L
+template<class> struct result_of;
+template<class F, class... Args> struct result_of<F(Args...)> : invoke_result<F, Args...> {};
+template<class T> using result_of_t = typename result_of<T>::type;
+#endif
 
 template<class... T> using common_type_t = typename common_type<T...>::type;
 template<class T> using add_const_t = typename add_const<T>::type;

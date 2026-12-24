@@ -10,8 +10,7 @@ no analysis may treat the call as one that cannot throw.
 
 Definition-time template Patterns have no replay rules for these values and
 keep their diagnostic. So do functions with an ellipsis and functions that
-take or return a class by value, unless the class is passed as a C aggregate
-(class_values.py) or is empty (empty_values.py).
+take or return a class by value for which class_result_abi.py has no convention.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -47,8 +46,6 @@ def require_object(parser, dtype, coord):
     while array_type(leaf):
         leaf = unqualified(leaf.element)
     if isinstance(leaf, ReferenceType):
-        if not pointer_to_function(leaf.referent):
-            unsupported(coord, "references to functions are not implemented")
         return
     if function_type(leaf):
         unsupported(coord, "a declaration through a function type alias is not implemented")
@@ -64,6 +61,7 @@ def require_class_operands(parser, types, coord):
 
     `types` are the result and the parameters.
     """
+    from pcc.frontends.cpp.class_result_abi import in_memory
     from pcc.frontends.cpp.class_values import available
     from pcc.frontends.cpp.empty_values import left_out, returned
     for position, dtype in enumerate(types):
@@ -74,15 +72,13 @@ def require_class_operands(parser, types, coord):
         if complete_layout is not None and not owner.complete:
             complete_layout(coord)
         if not available(parser, owner) and not (
-                left_out(parser, owner, coord) if position else returned(parser, owner)):
+                left_out(parser, owner, coord) if position else returned(parser, owner)) and not in_memory(owner, coord):
             unsupported(coord, "function types with by-value classes require their call ABI")
 
 
 def _type_of(parser, selected, coord):
     if selected.variadic:
         unsupported(coord, "pointers to functions with an ellipsis are not implemented")
-    if getattr(selected, "class_result_abi", None) is not None:
-        unsupported(coord, "function types with by-value classes require their call ABI")
     require_class_operands(parser, (selected.dtype,) + selected.parameters, coord)
     return FunctionType(selected.dtype, selected.parameters, selected.language_linkage or "C++")
 
@@ -91,8 +87,8 @@ def _designated(parser, selected, coord):
     from pcc.frontends.cpp.deleted_functions import require_usable
     from pcc.frontends.cpp.parser import Expression
     require_usable(selected, coord)
-    return Expression(c_ast.ID(selected.c_name, coord), _type_of(parser, selected, coord), True,
-                      static_address=selected)
+    dtype = _type_of(parser, selected, coord)
+    return Expression(c_ast.ID(selected.c_name, coord), dtype, True, static_address=selected, decltype_entity=dtype)
 
 
 def overloaded(expression):
@@ -189,6 +185,7 @@ def template_id_designator(parser, group, explicit, coord):
                             "selecting an overloaded function template-id by its target type is not implemented", coord)
     selected = found[0]
     if members:
+        parser.scope.check_named_member_access(selected, coord)
         selected = request_selected(parser, selected, coord)
         parser._check_call_value_abi(selected, coord)
         return _designated(parser, selected, coord)
@@ -238,8 +235,10 @@ def decay(parser, expression):
     node, dtype = expression.node, PointerType(unqualified(expression.dtype))
     if isinstance(node, c_ast.UnaryOp) and node.op == "*":
         node = node.expr
-    return Expression(node, dtype, static_address=expression.static_address, constant_fact=unmodeled(
+    result = Expression(node, dtype, static_address=expression.static_address, constant_fact=unmodeled(
         dtype, "function address constant proof is not implemented", expression.node.coord))
+    result.array_object = expression
+    return result
 
 
 def names_function(parser, expression, dtype, coord):
@@ -275,6 +274,14 @@ def _named_function(callee):
     return name if isinstance(node, c_ast.ID) and node.name == name else None
 
 
+def plan_result(parser, candidate, coord):
+    """Give the unnamed function behind a pointer the ABI of a class result in memory."""
+    from pcc.frontends.cpp.class_result_abi import in_memory
+    from pcc.frontends.cpp.class_result_declarations import plan_for
+    if in_memory(candidate.dtype, coord):
+        plan_for(parser, candidate, coord)
+
+
 def call(parser, callee, coord):
     """Call through `callee`; the opening parenthesis is already consumed."""
     if _in_pattern(parser):
@@ -289,6 +296,8 @@ def call(parser, callee, coord):
         declaration = parser._decl(name, callee.dtype, coord, callee.node)
     candidate = Symbol(name, "function", coord, dtype=target.result, parameters=target.parameters)
     candidate.language_linkage = target.language_linkage
+    require_class_operands(parser, (target.result, *target.parameters), coord)
+    plan_result(parser, candidate, coord)
     group = Symbol(name, "function", coord)
     group.overloads = [candidate]
     return parser._call_expression(group, arguments, coord, callee=[] if declaration is None else [declaration])

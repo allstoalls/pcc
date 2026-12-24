@@ -37,8 +37,8 @@ def test_pointer_and_full_width_integer_hash_lower():
     assert "ret i32 0" in ir
 
 
-def test_non_hashable_types_do_not_get_a_fallback():
-    with pytest.raises(CppDiagnostic, match="incomplete"):
+def test_a_class_without_a_hash_has_a_disabled_one():
+    with pytest.raises(CppDiagnostic, match="deleted"):
         lower("#include <functional>\nstruct X{}; int main(){ std::hash<X> h; }")
 
 

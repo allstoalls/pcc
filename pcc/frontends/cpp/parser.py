@@ -199,7 +199,7 @@ class Expression:
         self.rvalue_object = False
         # Whether this class prvalue is of the const type, which its object then has.
         self.constant_object = False
-        # The array lvalue that this pointer decayed from (array_references.py).
+        # The array or function lvalue that this pointer decayed from (array_references.py).
         self.array_object = None
         # The object that an xvalue denotes, as an lvalue. The expression
         # itself is the value of that object, so it is no lvalue.
@@ -235,7 +235,6 @@ class CppParser:
         self.full_expression = None
         self.class_result_projection = None
         self.open_temporaries = {}
-        self.uses_result_register = False
         self.return_type = None
         self.template_function = None
         self.member_function = None
@@ -370,7 +369,7 @@ class CppParser:
         if self.uses_member_pointers:
             from pcc.frontends.cpp.member_pointers import c_declaration
             declarations.insert(0, c_declaration(tokens[0].coord))
-        if self.uses_result_register:
+        if self.types.uses_result_register:
             from pcc.frontends.cpp.class_result_abi import c_declaration as result_register_record
             declarations.insert(0, result_register_record(tokens[0].coord))
         from pcc.frontends.cpp.inline_functions import drop_unused
@@ -1049,7 +1048,8 @@ class CppParser:
         while tokens[index].value in ("*", "const"):
             index += 1
         from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
-        if tokens[index].value != "(" or tokens[index + 1].value != "*" and not member_pointer_ahead(self, index + 1):
+        if tokens[index].value != "(" or tokens[index + 1].value not in ("*", "&", "&&") and (
+                not member_pointer_ahead(self, index + 1)):
             return False
         depth = 0
         while tokens[index].kind != "EOF":
@@ -1159,9 +1159,13 @@ class CppParser:
             qualifiers.append("restrict")
         dtype = unqualified(dtype)
         if isinstance(dtype, FunctionType):
+            from pcc.frontends.cpp.class_result_abi import function_type as result_in_memory, in_memory
             from pcc.frontends.cpp.empty_values import empty_value
-            parameters = [c_ast.Decl(None, [], [], [], CppParser._scalar_type(None, p, coord), None, None, coord)
+            parameters = [c_ast.Decl(None, [], [], [], CppParser._scalar_type(
+                None, PointerType(unqualified(p)) if in_memory(p, coord) else p, coord), None, None, coord)
                           for p in dtype.parameters if not empty_value(p)]
+            if in_memory(dtype.result, coord):
+                return result_in_memory(parameters, CppParser._scalar_type(name, dtype.result, coord), dtype.result, coord)
             if not parameters:
                 parameters = [c_ast.Typename(None, [], CppParser._scalar_type(None, "void", coord), coord)]
             return c_ast.FuncDecl(c_ast.ParamList(parameters, coord),
@@ -1548,6 +1552,7 @@ class CppParser:
         # Share the existing fixed-parameter grammar with sizeof type-id
         # parsing. A supplied list keeps the ordinary function's declaration
         # identities and parameter-scope point-of-declaration behavior.
+        nested = params is None  # The clause of a function type, whose expansions belong to the type.
         if params is None:
             params = []
         if parameter_symbols is None:
@@ -1593,6 +1598,9 @@ class CppParser:
                         Symbol(param.value, "value", param.coord, dtype=dtype)))
                 else:
                     parameter_symbols.append(None)
+                if nested and dtype_token.pack is not None:
+                    from pcc.frontends.cpp.parameter_packs import PackExpansion
+                    dtype = PackExpansion(dtype)
                 params.append((param, dtype))
                 record = None
                 if self._peek().value == "=":
@@ -2333,6 +2341,8 @@ class CppParser:
         if class_result_projection:
             from pcc.frontends.cpp.class_result_declarations import DeferredClassResultDeclaration
             pending_result = DeferredClassResultDeclaration(symbol, param_decls, name.coord)
+            if member_definition is not None and getattr(symbol, "method_virtual", False):
+                symbol.virtual_prototype = pending_result
             if member_definition is not None:
                 if not definition:
                     self._expect(';')
@@ -4309,7 +4319,7 @@ class CppParser:
         from pcc.frontends.cpp.references import call_result, ordinary_class_result_context
         if getattr(selected, 'class_result_abi', None) is not None:
             from pcc.frontends.cpp.class_result_calls import selected_call
-            return selected_call(self, selected, converted, coord, temporaries=bound)
+            return selected_call(self, selected, converted, coord, temporaries=[*(callee or ()), *bound])
         call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
         from pcc.frontends.cpp.references import check_bound_temporaries
         check_bound_temporaries(bound, selected.dtype, coord)
@@ -4382,7 +4392,8 @@ class CppParser:
             is_type_argument = False
             position = len(arguments)
             function_type_allowed = (isinstance(class_parameters[position], TypeParameter)
-                                     if position < len(class_parameters) else type_pack)
+                                     if position < len(class_parameters)
+                                     else type_pack or allow_class_types and not class_argument)
             if self.cursor.tokens[start + 1].value == "..." and self._peek().value != "sizeof":
                 from pcc.frontends.cpp.variadic_templates import reject_expansion
                 reject_expansion(self)

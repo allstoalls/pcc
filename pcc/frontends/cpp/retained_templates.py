@@ -22,7 +22,6 @@ diagnostic for it.
 A declaration with such a signature belongs here as well. When this unit has no
 definition for a specialization that it names, another unit must provide it.
 """
-from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.closures import introducer_ahead
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -234,7 +233,7 @@ def _signature_ahead(parser, parameters):
     tokens, index = parser.cursor.tokens, parser.cursor.position
     specifiers, depth, opening, closed = set(), 0, None, False
     if class_result_ahead(parser, index):
-        specifiers.add("class value")
+        specifiers.update(("class value", "class result"))
     list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
@@ -384,15 +383,14 @@ def require_parameter_lane(parser, parameters, member_definition, coord):
 
 
 def concrete_callbacks(types):
-    """Whether the function types in these types name no template parameter."""
+    """Whether this lane can bind the pointers to functions in these types."""
     for dtype in types:
         dtype = unqualified(dtype)
         while pointer_type(dtype) or isinstance(dtype, ReferenceType):
             dtype = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype.pointee)
         if contains_array(dtype) and contains_function(dtype):
             return False
-        if function_type(dtype) and any(dependent(operand) or contains_function(operand)
-                                        for operand in (dtype.result,) + dtype.parameters):
+        if function_type(dtype) and any(map(contains_function, (dtype.result,) + dtype.parameters)):
             return False
     return True
 
@@ -414,6 +412,9 @@ def external_declaration(parser, instance, coord):
     parameters = [parser._decl("__pcc_cpp_unnamed_" + str(index), dtype, coord)
                   for index, dtype in enumerate(instance.parameters)]
     parameters, _ = split_parameters(parser, parameters, [None] * len(parameters), instance.parameters)
+    if getattr(instance, "class_owner", None) is not None and not instance.method_static:
+        from pcc.frontends.cpp.members import object_pointer_type
+        parameters.insert(0, parser._decl("this", object_pointer_type(instance), coord))
     from pcc.frontends.cpp.class_result_declarations import specialized_declaration
     return specialized_declaration(parser, instance, parameters, coord)
 

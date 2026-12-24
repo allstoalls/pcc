@@ -1,101 +1,119 @@
+// [functional.syn]: function objects, std::invoke, std::function, reference
+// wrappers and std::hash. bind, mem_fn, the searchers and calls through
+// pointers to members are not provided.
 #ifndef _PCC_CXX_FUNCTIONAL
 #define _PCC_CXX_FUNCTIONAL
 
-// The function objects for comparisons, logical and arithmetic operations
-// ([comparisons], [logical.operations], [arithmetic.operations]) of a named
-// type, and the pointer and basic integer forms of [unord.hash].
-// __pcc_function.h defines function. Transparent comparisons, bind, reference
-// wrappers and the hashes of other types are not implemented here.
-
 #pragma GCC system_header
+
+#include <__pcc_function.h>
+#include <__pcc_hash.h>
+#include <__pcc_invoke.h>
+#include <__pcc_reference_wrapper.h>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
-#include "__pcc_function.h"
 #if __cplusplus >= 202002L
 #include <__pcc_projection.h>
 #endif
 
 namespace std {
 
-template<class _Tp> struct hash;
+// [func.invoke]
+template<class F, class... Args>
+constexpr invoke_result_t<F, Args...> invoke(F &&__f, Args &&...__args) noexcept(is_nothrow_invocable<F, Args...>::value) {
+    return std::__pcc_invoke(std::forward<F>(__f), std::forward<Args>(__args)...);
+}
 
-template<class _Tp>
-struct hash<_Tp *> {
-    size_t operator()(_Tp *__value) const noexcept {
-        return (uintptr_t)__value;
-    }
-};
-
-#define _PCC_INTEGER_HASH(_Type)                               \
-    template<> struct hash<_Type> {                            \
-        size_t operator()(_Type __value) const noexcept {      \
-            return static_cast<size_t>(__value);                \
-        }                                                       \
+// [arithmetic.operations], [comparisons], [logical.operations], [bitwise.operations].
+// The form for void takes operands of any types and is transparent.
+#if __cplusplus < 202002L
+#define _PCC_ARGUMENT_TYPES typedef T first_argument_type; typedef T second_argument_type;
+#define _PCC_ARGUMENT_TYPE typedef T argument_type;
+#else
+#define _PCC_ARGUMENT_TYPES
+#define _PCC_ARGUMENT_TYPE
+#endif
+#define _PCC_BINARY_FUNCTION(name, result, op) \
+    template<class T = void> struct name { \
+        _PCC_ARGUMENT_TYPES \
+        typedef result result_type; \
+        constexpr result operator()(const T &__x, const T &__y) const { return __x op __y; } \
+    }; \
+    template<> struct name<void> { \
+        using is_transparent = void; \
+        template<class T, class U> constexpr auto operator()(T &&__t, U &&__u) const \
+            noexcept(noexcept(std::forward<T>(__t) op std::forward<U>(__u))) \
+            -> decltype(std::forward<T>(__t) op std::forward<U>(__u)) { \
+            return std::forward<T>(__t) op std::forward<U>(__u); \
+        } \
     };
-_PCC_INTEGER_HASH(bool)
-_PCC_INTEGER_HASH(char)
-_PCC_INTEGER_HASH(signed char)
-_PCC_INTEGER_HASH(unsigned char)
-_PCC_INTEGER_HASH(wchar_t)
-_PCC_INTEGER_HASH(short)
-_PCC_INTEGER_HASH(unsigned short)
-_PCC_INTEGER_HASH(int)
-_PCC_INTEGER_HASH(unsigned int)
-_PCC_INTEGER_HASH(long)
-_PCC_INTEGER_HASH(unsigned long)
-_PCC_INTEGER_HASH(long long)
-_PCC_INTEGER_HASH(unsigned long long)
-#undef _PCC_INTEGER_HASH
-
-#define _PCC_BINARY_FUNCTION(_Name, _Result, _Operator)                  \
-    template <class _Tp>                                                 \
-    struct _Name {                                                       \
-        typedef _Tp first_argument_type;                                 \
-        typedef _Tp second_argument_type;                                \
-        typedef _Result result_type;                                     \
-        constexpr _Result operator()(const _Tp &__x, const _Tp &__y) const \
-        {                                                                \
-            return __x _Operator __y;                                    \
-        }                                                                \
+#define _PCC_UNARY_FUNCTION(name, result, op) \
+    template<class T = void> struct name { \
+        _PCC_ARGUMENT_TYPE \
+        typedef result result_type; \
+        constexpr result operator()(const T &__x) const { return op __x; } \
+    }; \
+    template<> struct name<void> { \
+        using is_transparent = void; \
+        template<class T> constexpr auto operator()(T &&__t) const noexcept(noexcept(op std::forward<T>(__t))) \
+            -> decltype(op std::forward<T>(__t)) { \
+            return op std::forward<T>(__t); \
+        } \
     };
-
-_PCC_BINARY_FUNCTION(less, bool, <)
-_PCC_BINARY_FUNCTION(less_equal, bool, <=)
-_PCC_BINARY_FUNCTION(greater, bool, >)
-_PCC_BINARY_FUNCTION(greater_equal, bool, >=)
+_PCC_BINARY_FUNCTION(plus, T, +)
+_PCC_BINARY_FUNCTION(minus, T, -)
+_PCC_BINARY_FUNCTION(multiplies, T, *)
+_PCC_BINARY_FUNCTION(divides, T, /)
+_PCC_BINARY_FUNCTION(modulus, T, %)
+_PCC_UNARY_FUNCTION(negate, T, -)
 _PCC_BINARY_FUNCTION(equal_to, bool, ==)
 _PCC_BINARY_FUNCTION(not_equal_to, bool, !=)
+_PCC_BINARY_FUNCTION(greater, bool, >)
+_PCC_BINARY_FUNCTION(less, bool, <)
+_PCC_BINARY_FUNCTION(greater_equal, bool, >=)
+_PCC_BINARY_FUNCTION(less_equal, bool, <=)
 _PCC_BINARY_FUNCTION(logical_and, bool, &&)
 _PCC_BINARY_FUNCTION(logical_or, bool, ||)
-_PCC_BINARY_FUNCTION(plus, _Tp, +)
-_PCC_BINARY_FUNCTION(minus, _Tp, -)
-_PCC_BINARY_FUNCTION(multiplies, _Tp, *)
-_PCC_BINARY_FUNCTION(divides, _Tp, /)
-_PCC_BINARY_FUNCTION(modulus, _Tp, %)
-
+_PCC_UNARY_FUNCTION(logical_not, bool, !)
+_PCC_BINARY_FUNCTION(bit_and, T, &)
+_PCC_BINARY_FUNCTION(bit_or, T, |)
+_PCC_BINARY_FUNCTION(bit_xor, T, ^)
+_PCC_UNARY_FUNCTION(bit_not, T, ~)
+#undef _PCC_UNARY_FUNCTION
 #undef _PCC_BINARY_FUNCTION
+#undef _PCC_ARGUMENT_TYPES
+#undef _PCC_ARGUMENT_TYPE
 
-template <class _Tp>
-struct negate {
-    typedef _Tp argument_type;
-    typedef _Tp result_type;
-    constexpr _Tp operator()(const _Tp &__x) const
-    {
-        return -__x;
+// [func.not_fn]
+template<class F> class __pcc_not_fn {
+public:
+    template<class G> constexpr explicit __pcc_not_fn(G &&__g, int) : __f(std::forward<G>(__g)) {}
+    template<class... Args> constexpr auto operator()(Args &&...__args) &
+        -> decltype(!std::declval<invoke_result_t<F &, Args...> >()) {
+        return !std::__pcc_invoke(__f, std::forward<Args>(__args)...);
     }
-};
-
-template <class _Tp>
-struct logical_not {
-    typedef _Tp argument_type;
-    typedef bool result_type;
-    constexpr bool operator()(const _Tp &__x) const
-    {
-        return !__x;
+    template<class... Args> constexpr auto operator()(Args &&...__args) const &
+        -> decltype(!std::declval<invoke_result_t<const F &, Args...> >()) {
+        return !std::__pcc_invoke(__f, std::forward<Args>(__args)...);
     }
-};
+    template<class... Args> constexpr auto operator()(Args &&...__args) &&
+        -> decltype(!std::declval<invoke_result_t<F, Args...> >()) {
+        return !std::__pcc_invoke(std::move(__f), std::forward<Args>(__args)...);
+    }
+    template<class... Args> constexpr auto operator()(Args &&...__args) const &&
+        -> decltype(!std::declval<invoke_result_t<const F, Args...> >()) {
+        return !std::__pcc_invoke(std::move(__f), std::forward<Args>(__args)...);
+    }
 
-}  // namespace std
+private:
+    F __f;
+};
+template<class F> constexpr __pcc_not_fn<decay_t<F> > not_fn(F &&__f) {
+    return __pcc_not_fn<decay_t<F> >(std::forward<F>(__f), 0);
+}
+
+}
 
 #endif

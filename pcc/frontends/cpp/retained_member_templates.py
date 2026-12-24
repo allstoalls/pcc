@@ -16,7 +16,6 @@ parameters declared between the class and the function parameters. One that no
 call instantiates is not checked ([temp.res]/8). A definition outside the class
 belongs here only if the template has a pack (parameter_packs.py).
 """
-from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 
@@ -31,7 +30,7 @@ def ahead(parser, definition, parameters):
         return False
     return (getattr(definition.dtype, "instantiation", None) is not None
             or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
-                                    "class object"})
+                                    "class object", "class result"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 

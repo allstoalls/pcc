@@ -192,8 +192,6 @@ def parse_address(parser, coord):
         unsupported(member.coord, "the address of a virtual function is not implemented")
     if selected.variadic:
         unsupported(member.coord, "member functions with an ellipsis are not implemented here")
-    if getattr(selected, "class_result_abi", None) is not None:
-        unsupported(member.coord, "this class result requires its own call ABI")
     from pcc.frontends.cpp.function_pointers import require_class_operands
     require_class_operands(parser, (selected.dtype,) + selected.parameters, member.coord)
     _arm_variant(parser, member.coord)
@@ -389,6 +387,8 @@ def call(parser, expression, coord):
     ]
     from pcc.frontends.cpp.parser import Expression
     candidate = Symbol(callee, "function", coord, dtype=dtype.function.result, parameters=parameters)
+    from pcc.frontends.cpp.function_pointers import plan_result
+    plan_result(parser, candidate, coord)
     group = Symbol(callee, "function", coord)
     group.overloads = [candidate]
     self_argument = Expression(c_ast.ID(this, coord), this_type)

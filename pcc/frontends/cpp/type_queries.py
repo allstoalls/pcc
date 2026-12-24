@@ -60,8 +60,8 @@ def parse_decltype(parser):
         from pcc.frontends.cpp.references import rvalue_reference
         return rvalue_reference(expression.xvalue_object.dtype, token.coord)
     if expression.lvalue or expression.assignment_result:
-        from pcc.frontends.cpp.types import ReferenceType, array_type, function_type
-        if array_type(expression.dtype) or function_type(expression.dtype) or getattr(expression, "bit_field", False):
+        from pcc.frontends.cpp.types import ReferenceType, array_type
+        if array_type(expression.dtype) or getattr(expression, "bit_field", False):
             raise CppDiagnostic("cpp.unsupported.references",
                                 "decltype of this glvalue requires another reference type", token.coord)
         return ReferenceType(expression.dtype)

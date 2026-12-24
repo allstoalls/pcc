@@ -17,7 +17,7 @@ from pcc.backend.self_backend_target_match import (
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.constructors import is_copy_constructor
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, contains_function, unqualified
+from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, unqualified
 
 
 def _unsupported(coord, message):
@@ -62,6 +62,32 @@ def classify_result(parser, dtype, coord):
     _unsupported(coord, 'non-trivial-for-calls status is not structurally proven')
 
 
+def in_memory(dtype, coord):
+    """Whether a function gets or gives an object of this complete class through its address.
+
+    The C type of a function type needs the answer without a parser.
+    """
+    from types import SimpleNamespace
+    from pcc.frontends.cpp.class_values import trivially_copied
+    from pcc.frontends.cpp.empty_values import empty_value
+    plain = unqualified(dtype)
+    if (not is_class_type(plain) or not plain.complete or trivial_special_members(plain)
+            or trivially_copied(plain) or empty_value(plain)):
+        return False
+    return classify_result(SimpleNamespace(types=plain.definition.layout_types), plain, coord) == 'indirect'
+
+
+def function_type(parameters, result, dtype, coord):
+    """The C type of a function whose result `dtype` is in memory."""
+    types = unqualified(dtype).definition.layout_types
+    hidden = c_ast.PtrDecl([], result, coord)
+    if _in_x8(types.target_triple):
+        types.uses_result_register = True
+        hidden = _record(None, coord)
+    parameters = [c_ast.Decl(None, [], [], [], hidden, None, None, coord), *parameters]
+    return c_ast.FuncDecl(c_ast.ParamList(parameters, coord), c_ast.PtrDecl([], result, coord), coord)
+
+
 def _copied_by_call(plain):
     """Whether a copy of the class runs a constructor, or no copy is possible."""
     definition = plain.definition
@@ -90,7 +116,10 @@ def class_parts(definition):
 
 def _result_register(parser):
     """AAPCS64 6.9: x8 holds the address of a result in memory."""
-    triple = parser.types.target_triple
+    return _in_x8(parser.types.target_triple)
+
+
+def _in_x8(triple):
     return is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)
 
 
@@ -118,21 +147,20 @@ class IndirectResult:
         origin = getattr(symbol, 'template_origin', None)
         if (getattr(symbol, 'variadic', False)
                 or getattr(symbol, 'template_parameters', ())
-                or origin is not None and getattr(origin, 'bind_signature_type', None) is None
-                or getattr(symbol, 'method_virtual', False)):
-            _unsupported(coord, 'variadic/template/virtual class result ABI is not owned')
+                or origin is not None and getattr(origin, 'bind_signature_type', None) is None):
+            _unsupported(coord, 'variadic/template class result ABI is not owned')
         from pcc.frontends.cpp.class_values import trivially_copied
         from pcc.frontends.cpp.class_parameters import indirect
         from pcc.frontends.cpp.empty_values import left_out
-        if any(contains_function(t) or is_class_type(t) and not (
+        if any(is_class_type(t) and not (
                 trivially_copied(t) or left_out(parser, t, coord) or indirect(parser, t, coord))
                for t in symbol.parameters):
-            _unsupported(coord, 'class by-value or callback arguments need separate ABI owners')
+            _unsupported(coord, 'this class argument needs its own calling convention')
         self.result_type = unqualified(symbol.dtype)
         self.pointer_type = PointerType(self.result_type)
         self.linkage_name = symbol.c_name
         self.in_register = _result_register(parser)
-        parser.uses_result_register = parser.uses_result_register or self.in_register
+        parser.types.uses_result_register = parser.types.uses_result_register or self.in_register
 
     def declaration(self, parser, parameter_declarations, hidden_name, coord):
         """Input parameters already include this FIRST when non-static.
@@ -159,7 +187,7 @@ class IndirectResult:
         address = c_ast.StructRef(c_ast.ID(hidden_name + '_register', coord), '.', c_ast.ID('address', coord), coord)
         return [parser._decl(hidden_name, self.pointer_type, coord, address)]
 
-    def call(self, result_address, projected_arguments, coord):
+    def call(self, result_address, projected_arguments, coord, function=None):
         """Arguments include this first; address is evaluated once in the call.
 
         The lifetime owner must supply fresh, aligned destination storage and
@@ -168,7 +196,7 @@ class IndirectResult:
         if self.in_register:
             result_address = c_ast.CompoundLiteral(c_ast.Typename(None, [], _record(None, coord), coord),
                                                    c_ast.InitList([result_address], coord), coord)
-        return c_ast.FuncCall(c_ast.ID(self.linkage_name, coord),
+        return c_ast.FuncCall(c_ast.ID(self.linkage_name, coord) if function is None else function,
                               c_ast.ExprList([result_address] + list(projected_arguments), coord), coord)
 
     def return_after_construction(self, hidden_name, coord):
