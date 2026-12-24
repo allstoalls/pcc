@@ -2677,7 +2677,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "datetime": ("_strptime",),
     # A member whose value is a dataclass has the module; __signature__, which inspect reads.
     "enum": ("dataclasses", "inspect"),
-    "functools": ("collections",),
+    "functools": ("collections", "threading"),  # RLock() and get_ident(), which the compiler lowers
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name

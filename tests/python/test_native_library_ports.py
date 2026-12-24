@@ -224,7 +224,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
-              "library_itertools", "warnings_module"):
+              "library_itertools", "warnings_module", "range_iterator_kinds"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener"):
