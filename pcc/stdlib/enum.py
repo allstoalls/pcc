@@ -551,13 +551,11 @@ class EnumType(type):
         return len(cls._member_names_)
 
     def __dir__(cls):
-        names = {"__class__", "__contains__", "__doc__", "__getitem__", "__iter__", "__len__",
+        names = {"__class__", "__contains__", "__doc__", "__getitem__", "__init_subclass__", "__iter__", "__len__",
                  "__members__", "__module__", "__name__", "__qualname__"}
         names.update(cls._member_map_ if _is_flag(cls) else cls._member_names_)
         if cls._new_member_ is not None or cls._member_type_ is not object:
             names.add("__new__")
-        if _definer(cls, "__init_subclass__") is not object:
-            names.add("__init_subclass__")
         if cls._member_type_ is not object:
             names.update(dir(cls._member_type_))
         return sorted(names)

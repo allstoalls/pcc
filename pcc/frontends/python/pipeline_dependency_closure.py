@@ -2560,7 +2560,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "functools": ("collections",),
     "operator": ("functools",),
     "random": ("hashlib",),  # the alternative to _sha2
-    "types": ("sys", "functools", "_collections_abc"),  # sys: without _types
+    "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
 }
 

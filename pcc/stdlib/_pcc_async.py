@@ -54,6 +54,8 @@ def _error_of(kind, value):
 
 
 class async_generator:
+    __module__ = "builtins"
+
     def __init__(self, function, arguments, name):
         self._function = function
         self._arguments = arguments
@@ -157,6 +159,8 @@ class async_generator_asend:
     """What ``__anext__()`` and ``asend(value)`` return: an awaitable whose
     result is the next value the generator yields."""
 
+    __module__ = "builtins"
+
     def __init__(self, generator, value):
         self._generator = generator
         self._value = value
@@ -214,6 +218,8 @@ class async_generator_asend:
 
 class async_generator_athrow:
     """What ``athrow(...)`` and ``aclose()`` return."""
+
+    __module__ = "builtins"
 
     def __init__(self, generator, error):
         self._generator = generator
