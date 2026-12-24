@@ -2294,13 +2294,7 @@ def py_class_builtin_definer(cls, from_class, name) -> int:
 def py_class_exception_override(cls, name) -> int:
     """Whether a class of the program defines ``name`` for exception class
     ``cls``, ahead of the builtin exception classes that have it."""
-    if ptr_is_null(_class_lookup_in_mro(cls, name)) == 0:
-        return 1
-    attribute = _class_attr_lookup_in_mro(cls, name)
-    if ptr_is_null(attribute) != 0:
-        return 0
-    py_decref(attribute)
-    return 1
+    return 1 if py_class_builtin_definer(cls, null(), name) < 0 else 0
 
 
 @c_abi_export("pcc_class_container_namespace_index")

@@ -328,7 +328,7 @@ def _affine_read_model(payload, *, origin=19, final=1, codec=0, pending_cr=0):
     ns.update(
         load_i32=load32,
         py_text_decode_buffer_spans=decode,
-        _checked_open_file=lambda value: value,
+        _file_open_for=lambda value, message: value,
         py_str_new=lambda data, count: runtime.raw_count(data, count),
         _file_error=lambda kind, message: -1,
     )
@@ -431,10 +431,12 @@ def test_file_affine_word_scan_exact_masks_and_bounds():
                         return int.from_bytes(rt.raw_count(rt.ptr_add(pointer, offset), 4), byte_order, signed=True)
 
                     ns["load_i32"] = load32
-                    expected = 0 if byte == 13 else (2 if byte >= 128 else 1)
-                    assert scan(raw, length) == expected
+                    kept = 2 if byte >= 128 else 1
+                    assert scan(raw, length, 1) == (0 if byte == 13 else kept)
+                    # Line ends that stay as they are need no search for CR.
+                    assert scan(raw, length, 0) == kept
             if length == 0:
-                assert scan(raw, 0) == 1
+                assert scan(raw, 0, 1) == scan(raw, 0, 0) == 1
             rt.free(raw)
 
 

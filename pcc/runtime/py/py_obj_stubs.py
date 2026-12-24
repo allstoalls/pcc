@@ -5719,9 +5719,6 @@ def py_obj_repr(o):
         # The module type's own tp_repr; object.__repr__(module) still
         # gives the default <module object at 0x..>.
         return _module_repr(o)
-    if tag == PY_TYPE_MEMORYVIEW:
-        head = py_str_new(cstr("<memory at "), 11)
-        return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
     if tag == PY_TYPE_WEAKREF:
         return py_weakref_repr(o)
     if tag == PY_TYPE_FILE:
