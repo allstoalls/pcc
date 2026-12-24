@@ -9,11 +9,28 @@ import struct
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.codegen.c_complex_lowering import ComplexInitializerError
+from pcc.frontends.c.codegen.c_declaration_state import CodegenError
 from pcc.frontends.c.codegen.c_layout import BitFieldRef
 from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
 from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t, voidptr_t
 from pcc.frontends.c.ast import c_ast as c_ast
+
+
+# The entry of a subobject that no initializer names; C zeroes it.
+UNINITIALIZED = c_ast.InitList([])
+
+
+class DesignatorError(CodegenError):
+    """An initializer list pcc cannot place; never a silent zero."""
+
+
+class _PlacedInitList(c_ast.InitList):
+    """A resolved list: entry i initializes subobject i, or the one union member it names."""
+
+
+class _UnionMember(c_ast.Constant):
+    """The index of the union member that a resolved initializer list sets."""
 
 
 class CInitializerLoweringMixin:
@@ -285,98 +302,143 @@ class CInitializerLoweringMixin:
         return index, index
 
     def _ordered_array_init_exprs(self, init_node, ir_type):
-        exprs = list(getattr(init_node, "exprs", None) or [])
-        if not exprs:
-            return exprs
+        """One initializer or None for each element, in order."""
+        exprs = self._resolve_designators(init_node, ir_type).exprs or []
+        return [None if expr is UNINITIALIZED else expr for expr in exprs]
 
-        if not any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
-            return exprs
+    def _initializer_subobjects(self, ir_type):
+        """The types an initializer list of this aggregate fills in order; None for a type without parts.
 
-        ordered = [None] * ir_type.count
-        cursor = 0
+        An unnamed bit-field takes no initializer (C11 6.7.9p9), so its entry is None.
+        """
+        if getattr(ir_type, "is_union", False):
+            return [self._refine_member_ir_type(ir_type, index, self._aggregate_member_ir_type(ir_type, index))
+                    for index in range(len(self._aggregate_member_names(ir_type)))]
+        if not _is_struct_ir_type(ir_type):
+            return None
+        layouts = getattr(ir_type, "field_layouts_by_index", None) or ()
+        if getattr(ir_type, "has_custom_layout", False) and layouts:
+            return [None if layout.is_bitfield and layout.name is None else layout.semantic_ir_type
+                    for layout in layouts]
+        return [self._refine_member_ir_type(ir_type, index, element) for index, element in enumerate(ir_type.elements)]
 
-        for expr in exprs:
-            target_expr = expr
-            if isinstance(expr, c_ast.NamedInitializer):
-                designators = getattr(expr, "name", None) or []
-                if not designators:
-                    continue
-                bounds = self._designator_index_bounds(designators[0])
-                if bounds is None:
-                    continue
-                start, end = bounds
-                if start < 0:
-                    continue
-                if end >= len(ordered):
-                    ordered.extend([None] * (end + 1 - len(ordered)))
-                cursor = start
-                if len(designators) > 1:
-                    target_expr = c_ast.InitList(
-                        [
-                            c_ast.NamedInitializer(
-                                designators[1:],
-                                expr.expr,
-                                expr.coord,
-                            )
-                        ],
-                        expr.coord,
-                    )
-                    normalized = self._normalize_initializer_for_type(
-                        target_expr, ir_type.element
-                    )
-                else:
-                    target_expr = expr.expr
-                    normalized = self._normalize_initializer_for_type(
-                        target_expr, ir_type.element
-                    )
-                for index in range(start, end + 1):
-                    if len(designators) == 1:
-                        ordered[index] = normalized
-                    elif ordered[index] is None:
-                        ordered[index] = normalized
-                    else:
-                        ordered[index] = self._merge_initializer_nodes(
-                            ordered[index],
-                            normalized,
-                            expr.coord,
-                        )
-                cursor = end + 1
+    def _subobject_type(self, ir_type, path):
+        for index in path:
+            ir_type = (ir_type.element if isinstance(ir_type, ir.ArrayType)
+                       else self._initializer_subobjects(ir_type)[index])
+        return ir_type
+
+    def _next_subobject(self, ir_type, path):
+        """The path of the subobject after ``path`` in the order of C11 6.7.9p17, or None at the end."""
+        while path:
+            path, index = path[:-1], path[-1] + 1
+            parent = self._subobject_type(ir_type, path)
+            if isinstance(parent, ir.ArrayType):
+                if parent.count == 0 or index < parent.count:
+                    return (*path, index)
+            elif index == 0 or not getattr(parent, "is_union", False):
+                parts = self._initializer_subobjects(parent)
+                while index < len(parts) and parts[index] is None:
+                    index += 1
+                if index < len(parts):
+                    return (*path, index)
+        return None
+
+    def _elided_brace_path(self, ir_type, path, expr):
+        """C11 6.7.9p20: an expression that is no initializer of an aggregate starts at its first part."""
+        while True:
+            current = self._subobject_type(ir_type, path)
+            if (isinstance(expr, c_ast.InitList) or self._is_array_string_initializer(expr, current)):
+                return path
+            if isinstance(current, ir.ArrayType):
+                first = 0 if current.count else None
+            else:
+                parts = self._initializer_subobjects(current)
+                if parts is None:
+                    return path
+                first = next((index for index, part in enumerate(parts) if part is not None), None)
+            if first is None or self._initializer_expr_matches_type(expr, current):
+                return path
+            path = (*path, first)
+
+    def _designated_paths(self, ir_type, designators):
+        """The subobjects a designator list names; a GNU range names several."""
+        paths = [()]
+        for designator in designators:
+            current = self._subobject_type(ir_type, paths[0])
+            if isinstance(current, ir.ArrayType):
+                bounds = self._designator_index_bounds(designator)
+                if bounds is None or bounds[0] < 0 or current.count and bounds[1] >= current.count:
+                    raise DesignatorError("array designator does not name an element")
+                paths = [(*path, index) for path in paths for index in range(bounds[0], bounds[1] + 1)]
                 continue
+            name = designator.name if isinstance(designator, c_ast.ID) else None
+            member = (self._aggregate_field_path(current, name)
+                      if name is not None and self._initializer_subobjects(current) is not None else None)
+            if member is None:
+                raise DesignatorError(f"designator '{name}' does not name a member")
+            paths = [(*path, *member) for path in paths]
+        return paths
 
-            while cursor < len(ordered) and ordered[cursor] is not None:
-                cursor += 1
-            if cursor >= len(ordered):
-                break
-            ordered[cursor] = self._normalize_initializer_for_type(
-                target_expr, ir_type.element
-            )
-            cursor += 1
+    def _resolve_designators(self, init_node, ir_type):
+        """Rewrite a list with designators as one initializer for each subobject.
 
-        return ordered
+        C11 6.7.9p17-20: a designator starts at the subobject it names, and
+        the expressions after it continue with the next subobject, also inside
+        a member. A later initializer replaces an earlier one of the same part.
+        """
+        if isinstance(init_node, _PlacedInitList) or not init_node.exprs or not (
+                any(isinstance(expr, c_ast.NamedInitializer) for expr in init_node.exprs)
+                or self._has_unnamed_bitfield(ir_type)):
+            return init_node
+        return self._initializer_from_parts(self._initializer_parts(init_node, ir_type), ir_type, init_node.coord)
 
-    def _merge_initializer_nodes(self, existing, new_expr, coord=None):
-        if existing is None:
-            return new_expr
-        if new_expr is None:
-            return existing
+    def _has_unnamed_bitfield(self, ir_type):
+        if isinstance(ir_type, ir.ArrayType):
+            return self._has_unnamed_bitfield(ir_type.element)
+        parts = self._initializer_subobjects(ir_type) or ()
+        return any(part is None or self._has_unnamed_bitfield(part) for part in parts)
 
-        merged_exprs = []
-        if isinstance(existing, c_ast.InitList):
-            merged_exprs.extend(list(existing.exprs or ()))
-        else:
-            merged_exprs.append(existing)
+    def _initializer_parts(self, init_node, ir_type):
+        parts, path = {}, self._next_subobject(ir_type, (-1,))
+        for expr in init_node.exprs or []:
+            if isinstance(expr, c_ast.NamedInitializer):
+                paths, expr = self._designated_paths(ir_type, expr.name), expr.expr
+            elif path is None:
+                break  # An excess initializer has no object.
+            else:
+                paths = [self._elided_brace_path(ir_type, path, expr)]
+            for path in paths:
+                self._set_initializer_part(parts, ir_type, path, expr)
+            path = self._next_subobject(ir_type, path)
+        return parts
 
-        if isinstance(new_expr, c_ast.InitList):
-            merged_exprs.extend(list(new_expr.exprs or ()))
-        else:
-            merged_exprs.append(new_expr)
+    def _set_initializer_part(self, parts, ir_type, path, expr):
+        for depth, index in enumerate(path):
+            if index not in parts and getattr(self._subobject_type(ir_type, path[:depth]), "is_union", False):
+                parts.clear()  # The union now holds another member.
+            if depth == len(path) - 1:
+                parts[index] = expr
+                return
+            inner = parts.get(index, {})
+            if isinstance(inner, c_ast.InitList):
+                inner = self._initializer_parts(inner, self._subobject_type(ir_type, path[:depth + 1]))
+            elif not isinstance(inner, dict):
+                raise DesignatorError("a designator for a part of an object that an expression initializes "
+                                      "is not implemented")
+            parts[index] = inner
+            parts = inner
 
-        merged_coord = (
-            coord
-            or getattr(existing, "coord", None)
-            or getattr(new_expr, "coord", None)
-        )
-        return c_ast.InitList(merged_exprs, merged_coord)
+    def _initializer_from_parts(self, parts, ir_type, coord):
+        if not isinstance(parts, dict):
+            return parts
+        if getattr(ir_type, "is_union", False):
+            (index, part), = parts.items()
+            part = self._initializer_from_parts(part, self._subobject_type(ir_type, (index,)), coord)
+            return _PlacedInitList([c_ast.NamedInitializer([_UnionMember("int", str(index))], part, coord)], coord)
+        return _PlacedInitList([
+            self._initializer_from_parts(parts[index], self._subobject_type(ir_type, (index,)), coord)
+            if index in parts else UNINITIALIZED for index in range(max(parts) + 1)], coord)
 
     def _aggregate_member_ir_types(self, ir_type):
         if getattr(ir_type, "is_union", False):
@@ -466,14 +528,9 @@ class CInitializerLoweringMixin:
         if normalized_member is member_init:
             return init_node
 
-        first_expr = exprs[0]
-        if isinstance(first_expr, c_ast.NamedInitializer):
-            rewritten = c_ast.NamedInitializer(
-                first_expr.name,
-                normalized_member,
-                first_expr.coord,
-            )
-            return c_ast.InitList([rewritten] + exprs[1:], init_node.coord)
+        if isinstance(exprs[0], c_ast.NamedInitializer):
+            return _PlacedInitList([c_ast.NamedInitializer(
+                exprs[0].name, normalized_member, exprs[0].coord)], init_node.coord)
 
         return normalized_member
 
@@ -522,13 +579,13 @@ class CInitializerLoweringMixin:
         ):
             return exprs[0]
 
-        if any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
-            if (
-                isinstance(ir_type, ir.ArrayType)
-                or getattr(ir_type, "is_union", False)
-                or _is_struct_ir_type(ir_type)
-            ):
-                return init_node
+        if isinstance(ir_type, ir.ArrayType) or self._initializer_subobjects(ir_type) is not None:
+            init_node = self._resolve_designators(init_node, ir_type)
+            if isinstance(init_node, _PlacedInitList) and not getattr(ir_type, "is_union", False):
+                return _PlacedInitList([
+                    expr if expr is UNINITIALIZED
+                    else self._normalize_initializer_for_type(expr, self._subobject_type(ir_type, (index,)))
+                    for index, expr in enumerate(init_node.exprs)], init_node.coord)
 
         if isinstance(ir_type, ir.ArrayType):
             grouped = self._normalize_array_init_list(init_node, ir_type.element)
@@ -557,65 +614,10 @@ class CInitializerLoweringMixin:
 
         return init_node
 
-    def _struct_field_names(self, ir_type):
-        member_names = list(getattr(ir_type, "members", ()) or [])
-        if member_names:
-            return member_names
-        member_types = getattr(ir_type, "member_types", None)
-        if isinstance(member_types, dict):
-            return list(member_types.keys())
-        return []
-
     def _ordered_struct_init_exprs(self, init_node, ir_type):
-        exprs = list(getattr(init_node, "exprs", None) or [])
-        field_names = self._struct_field_names(ir_type)
-        if not exprs or not field_names:
-            return exprs
-        if not any(isinstance(expr, c_ast.NamedInitializer) for expr in exprs):
-            return exprs
-
-        ordered = [None] * len(field_names)
-        cursor = 0
-        index_by_name = {name: i for i, name in enumerate(field_names)}
-
-        for expr in exprs:
-            if isinstance(expr, c_ast.NamedInitializer):
-                designators = getattr(expr, "name", None) or []
-                if designators and isinstance(designators[0], c_ast.ID):
-                    target = index_by_name.get(designators[0].name)
-                    if target is not None:
-                        if len(designators) == 1:
-                            ordered[target] = expr.expr
-                        else:
-                            target_expr = c_ast.InitList(
-                                [
-                                    c_ast.NamedInitializer(
-                                        designators[1:],
-                                        expr.expr,
-                                        expr.coord,
-                                    )
-                                ],
-                                expr.coord,
-                            )
-                            if ordered[target] is None:
-                                ordered[target] = target_expr
-                            else:
-                                ordered[target] = self._merge_initializer_nodes(
-                                    ordered[target],
-                                    target_expr,
-                                    expr.coord,
-                                )
-                        cursor = target + 1
-                continue
-
-            while cursor < len(ordered) and ordered[cursor] is not None:
-                cursor += 1
-            if cursor >= len(ordered):
-                break
-            ordered[cursor] = expr
-            cursor += 1
-
-        return ordered
+        """One initializer or None for each member, in order."""
+        exprs = self._resolve_designators(init_node, ir_type).exprs or []
+        return [None if expr is UNINITIALIZED else expr for expr in exprs]
 
     def _build_const_address(self, init_node):
         """The address constant of the object or function ``init_node`` names.
@@ -1201,7 +1203,7 @@ class CInitializerLoweringMixin:
                     tail_bytes = raw[head_size : head_size + tail_size]
                     fields.append(ir.Constant(tail_type, tail_bytes))
                 return ir.Constant(ir_type, fields)
-            except ComplexInitializerError:
+            except (ComplexInitializerError, DesignatorError):
                 raise
             except Exception:
                 return self._zero_initializer(ir_type)
@@ -1347,7 +1349,7 @@ class CInitializerLoweringMixin:
                             )
                         )
                     return ir.Constant(ir_type, values)
-                except ComplexInitializerError:
+                except (ComplexInitializerError, DesignatorError):
                     raise
                 except Exception:
                     return self._zero_initializer(ir_type)
@@ -1656,23 +1658,11 @@ class CInitializerLoweringMixin:
             if not exprs:
                 return field_index, field_type, None
 
-            first_expr = exprs[0]
+            init_node = self._resolve_designators(init_node, ir_type)
+            first_expr = init_node.exprs[0]
             if isinstance(first_expr, c_ast.NamedInitializer):
-                designators = getattr(first_expr, "name", None) or []
-                if len(designators) == 1 and isinstance(designators[0], c_ast.ID):
-                    candidate = designators[0].name
-                    named_member_indices = getattr(
-                        ir_type, "named_member_indices", None
-                    ) or {}
-                    if candidate in named_member_indices:
-                        field_index = named_member_indices[candidate]
-                        field_type = self._refine_member_ir_type(
-                            ir_type,
-                            field_index,
-                            self._aggregate_member_ir_type(ir_type, field_index),
-                        )
-                        return field_index, field_type, first_expr.expr
-                first_expr = first_expr.expr
+                field_index = int(first_expr.name[0].value)
+                return field_index, self._subobject_type(ir_type, (field_index,)), first_expr.expr
 
             if isinstance(field_type, ir.ArrayType) or _is_struct_ir_type(field_type):
                 member_init = (

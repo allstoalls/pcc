@@ -695,6 +695,8 @@ class CDeclarationLoweringMixin:
                             const_init = self._build_const_init(node.init, var_ir_type)
                             str(const_init)
                             var_addr.initializer = const_init
+                        except CodegenError:
+                            raise
                         except Exception as exc:
                             raise ValueError(
                                 "global array initializer could not be lowered as "
