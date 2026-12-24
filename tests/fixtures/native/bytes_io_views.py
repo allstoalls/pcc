@@ -8,6 +8,7 @@ def view():
 
 kept = view()
 print(bytes(kept), kept.nbytes)
+del kept
 stream = io.BytesIO(b"abc")
 inner = stream.getbuffer()
 for action in (stream.close, lambda: stream.truncate(1), lambda: stream.write(b"longer")):
