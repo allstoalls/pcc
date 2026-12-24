@@ -87,6 +87,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_planned_object_local_names",
     "_entry_alloca_insert_before_function",
     "_import_fallbacks",
+    "_module_assigned_names",
     "_definitely_bound_loads",
     "_entry_alloca_insert_index",
     "_entry_inline_edge_anchor_function",

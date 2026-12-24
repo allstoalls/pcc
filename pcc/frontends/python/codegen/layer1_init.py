@@ -214,6 +214,8 @@ class Layer1InitMixin:
         self._entry_alloca_insert_before_function = None
         # Lazily built map of ``except ImportError`` fallback imports.
         self._import_fallbacks: Optional[dict] = None
+        # Lazily built set of the names that the module's statements assign.
+        self._module_assigned_names: Optional[set] = None
         # Source keys of local loads bound on every path (no check needed).
         self._definitely_bound_loads: set = set()
         self._entry_alloca_insert_index = -1

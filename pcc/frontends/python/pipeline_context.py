@@ -158,8 +158,26 @@ def build_closed_world_context(
     from pcc.frontends.python.py_lift import finish_lifted_module as _finish_lifted_module
     from pcc.frontends.python.py_lift import lift_module as _lift_module
     from pcc.frontends.python.py_parse import parse as _parse_python_module
+    from pcc.frontends.python.star_import_names import StarImportNames
 
     _profile_end(profile, "build_closed_world_context_import_py_lift", import_t)
+    source_paths = {}
+    for source_path, source_module in zip(src_paths, module_names):
+        source_paths[source_module] = source_path
+
+    def read_star_source(name):
+        path = source_paths.get(name)
+        if path is None:
+            return None
+        with open(path, "r", encoding="utf-8") as stream:
+            text = stream.read()
+        try:
+            parsed = _parse_python_module(text, filename=path)
+        except Exception:
+            return None  # reported when the loop below reaches the module
+        return parsed, os.path.basename(path) == "__init__.py"
+
+    star_imports = StarImportNames(read_star_source)
 
     lift_index_set = None
     if lift_indices is not None:
@@ -201,6 +219,7 @@ def build_closed_world_context(
         # A method outside __init__ may tie two layouts together. Every
         # worker must export the same fields as the defining module.
         full_lift = lift_index_set is None or module_index in lift_index_set or changes_class
+        star_names = star_imports.names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -208,11 +227,12 @@ def build_closed_world_context(
             else:
                 ast_mod = _closed_world_shallow_lift_module(raw_mod, src, mod_name)
             _profile_end(profile, "build_closed_world_context_lift_raw", lift_t, mod_name)
-            ast_mod = _finish_lifted_module(ast_mod)
+            ast_mod = _finish_lifted_module(ast_mod, star_names)
         elif full_lift:
-            ast_mod = _finish_lifted_module(_lift_module(raw_mod, src, mod_name))
+            ast_mod = _finish_lifted_module(_lift_module(raw_mod, src, mod_name), star_names)
         else:
-            ast_mod = _finish_lifted_module(_closed_world_shallow_lift_module(raw_mod, src, mod_name))
+            ast_mod = _finish_lifted_module(
+                _closed_world_shallow_lift_module(raw_mod, src, mod_name), star_names)
         # The finished lifted module no longer needs the parser tree.
         # Release it before export discovery and the next module's parse.
         raw_mod = None

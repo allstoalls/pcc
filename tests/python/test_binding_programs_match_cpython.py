@@ -59,6 +59,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "thread_conditions",
     "thread_local_objects",
     "thread_objects",
+    "type_names_in_errors",
     "unhashable_classes",
     "unpacked_store_ownership",
     "yield_from_delegation",

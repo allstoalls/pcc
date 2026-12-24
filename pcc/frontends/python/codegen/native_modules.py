@@ -1811,6 +1811,17 @@ class NativeModuleAliasMixin:
                 shadowed.add(local_name)
         return shadowed
 
+    def _star_name_is_variable(self, name: str, info: dict) -> bool:
+        """Whether the module also assigns ``name`` of a star import, so
+        that its uses read the module's variable."""
+        if compile_time_export(info):
+            return False
+        if self._module_assigned_names is None:
+            from pcc.frontends.python.pipeline_exports import module_value_binding_names
+
+            self._module_assigned_names = module_value_binding_names(self.ast_module.body)
+        return name in self._module_assigned_names
+
     def _predeclare_native_cross_module(
         self,
         stmt: ImportFrom,
@@ -1832,6 +1843,12 @@ class NativeModuleAliasMixin:
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
                 for export_name, export_info in _native_star_export_items(exports):
+                    if self._star_name_is_variable(export_name, export_info):
+                        # Functions are lowered before the import runs, and
+                        # must read the binding that it makes.
+                        slot = self._native_extension_module_global(export_name)
+                        self._native_extension_modules()[export_name] = slot
+                        continue
                     self._bind_native_cross_module_export(
                         local_name=export_name,
                         src_module=src_module,
@@ -1918,6 +1935,9 @@ class NativeModuleAliasMixin:
             if attr_name == "*":
                 rebound: list[tuple[str, Optional[str]]] = []
                 for export_name, export_info in _native_star_export_items(exports):
+                    if self._star_name_is_variable(export_name, export_info):
+                        rebound.append((export_name, None))
+                        continue
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
                         src_module=src_module,
@@ -1935,17 +1955,7 @@ class NativeModuleAliasMixin:
                         self._copy_native_module_global_import(
                             export_name, src_module, export_name, export_info,
                         )
-                    elif (
-                        bound
-                        and self.builder is not None
-                        and self.current_func_def is None
-                        and export_name in self._module_globals
-                    ):
-                        # The module binds this name elsewhere too, so its
-                        # uses read the module's own cell, which the static
-                        # binding of a function or class does not fill.
-                        rebound.append((export_name, None))
-                if rebound:
+                if rebound and self.builder is not None:
                     self._emit_compiled_module_import_from(src_module, rebound)
                 if self.builder is not None:
                     self._emit_compiled_module_import_star(src_module)

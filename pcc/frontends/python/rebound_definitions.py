@@ -29,6 +29,10 @@ the same way. Functions alone are not: codegen reads a function name with
 several definitions as a variable. A name imported from a module whose
 members the compiler lowers itself (typing, threading's locks) has no value
 to assign, so its statements stay as they are.
+
+A star import binds names that only its module tells: ``star_names`` has them
+(star_import_names). It stays as it is, and codegen assigns its values to the
+module variables that the definitions of the same names became.
 """
 from __future__ import annotations
 
@@ -44,10 +48,14 @@ REBOUND_NAME_PREFIX = "__pcc_def"
 _DYN = DynType(name="dyn")
 
 
-def lower_rebound_definitions(module):
-    """``module`` with a name of its own for each ambiguous definition."""
+def lower_rebound_definitions(module, star_names):
+    """``module`` with a name of its own for each ambiguous definition;
+    ``star_names`` are those that its star imports can bind."""
     bindings = {}
     _collect_bindings(module.body, bindings)
+    for name in star_names:
+        if name in bindings:
+            bindings[name].append("import")
     names = set()
     for name in bindings:
         kinds = bindings[name]

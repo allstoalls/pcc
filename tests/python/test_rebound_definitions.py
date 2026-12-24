@@ -20,14 +20,18 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 
 
 @pytest.mark.integration
-def test_program_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
-    for module in ("rebound_definitions", "rebound_provider"):
+@pytest.mark.parametrize("program, provider", [
+    ("rebound_definitions", "rebound_provider"),
+    ("rebound_star_imports", "star_imported_names"),
+])
+def test_program_matches_cpython(program, provider, tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
+    for module in (program, provider):
         shutil.copy(PROGRAMS / (module + ".py"), tmp_path)
-    source = tmp_path / "rebound_definitions.py"
+    source = tmp_path / (program + ".py")
     expected = subprocess.run([sys.executable, "-B", str(source)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
     monkeypatch.setenv("PCC_SELF_LINK", "pcc")
-    binary = tmp_path / "rebound_definitions.bin"
+    binary = tmp_path / (program + ".bin")
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
@@ -63,5 +67,23 @@ def test_other_names_keep_their_statements(source):
     from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
 
     module = parse_and_lift(source, "p.py", "p")
-    assert lower_rebound_definitions(module) is module
+    assert lower_rebound_definitions(module, ()) is module
     assert "__pcc_def" not in repr(module)
+
+
+def test_names_of_star_imports_count_as_imports():
+    from pcc.frontends.python.py_parse import parse
+    from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
+    from pcc.frontends.python.star_import_names import StarImportNames
+
+    sources = {
+        "pkg": "from .inner import *\nfrom ..outside import *\nfrom pkg import *\nLIMIT = 3\n",
+        "pkg.inner": "try:\n    import os.path as paths\nexcept ImportError:\n    def late(): pass\nclass X: pass\n",
+    }
+    names = StarImportNames(
+        lambda name: (parse(sources[name], filename=name), name == "pkg") if name in sources else None)
+    text = "if 1:\n    from pkg import *\nclass X: pass\ndef other(): pass\n"
+    found = names.names(parse(text, filename="t.py"), "t", False)
+    assert found == {"LIMIT", "paths", "late", "X"}
+    module = lower_rebound_definitions(parse_and_lift(text, "t.py", "t"), found)
+    assert [stmt.name for stmt in module.body if hasattr(stmt, "name")] == ["__pcc_def1__X", "other"]

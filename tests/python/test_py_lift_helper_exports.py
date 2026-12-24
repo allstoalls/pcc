@@ -19,7 +19,7 @@ PROVIDERS = (
     # TypedDict class statements bound as typing forms (typeddict_classes.py).
     ("typeddict_classes", "lower_typeddict_classes", ("module",)),
     ("namedtuple_classes", "lower_namedtuple_classes", ("module",)),
-    ("rebound_definitions", "lower_rebound_definitions", ("module",)),
+    ("rebound_definitions", "lower_rebound_definitions", ("module", "star_names")),
     ("dataclass_bodies", "annotation_marker", ("node", "imports")),
     ("dataclass_bodies", "annotation_texts", ("class_name", "body", "imports", "lifter", "classes")),
     ("async_generators", "lower_async_generators", ("module", "filename")),
