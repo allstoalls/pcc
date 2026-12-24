@@ -439,6 +439,15 @@ class ModuleGlobalLoweringMixin:
                                 # A compile-time alias of builtin dispatch.
                                 continue
                             name = alias or imported
+                            export = exports.get(imported, {})
+                            if export.get("kind") == "module_global" and name not in self._module_globals:
+                                # A name of a module that builtin dispatch
+                                # also knows (from math import pi) has no
+                                # slot yet; it holds what the export stores.
+                                self._declare_native_module_extern_global(
+                                    name, export.get("owning_module", module_name),
+                                    export.get("export_name", imported), export,
+                                )
                             slot = self._native_extension_module_global(name)
                             self._native_extension_modules()[name] = slot
                 if isinstance(s, Assign):

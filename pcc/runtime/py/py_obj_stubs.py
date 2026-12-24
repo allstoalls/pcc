@@ -640,6 +640,32 @@ def py_float_pow(a, b):
     return py_float_from_f64(result)
 
 
+@c_abi_export("py_float_pow_double")
+def py_float_pow_double(x: float, y: float) -> float:
+    """``x ** y`` where the C function gave no finite value: the value Python
+    defines, or its exception pending."""
+    base = py_float_from_f64(x)
+    exponent = py_float_from_f64(y)
+    power = null()
+    if ptr_is_null(base) == 0 and ptr_is_null(exponent) == 0:
+        power = py_float_pow(base, exponent)
+    if ptr_is_null(base) == 0:
+        py_decref(base)
+    if ptr_is_null(exponent) == 0:
+        py_decref(exponent)
+    if ptr_is_null(power) != 0:
+        return 0.0
+    if load_i32(power, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FLOAT:
+        py_decref(power)
+        py_raise_owned(py_exc_new(11, cstr(
+            "a negative float to a fractional power is complex, which a value of type float cannot hold; "
+            "write complex(x) ** y")))
+        return 0.0
+    value: float = py_float_to_f64(power)
+    py_decref(power)
+    return value
+
+
 @c_abi_export("py_complex_pow")
 def py_complex_pow(a, b):
     """Complex exponentiation matching CPython's small-int and polar paths."""

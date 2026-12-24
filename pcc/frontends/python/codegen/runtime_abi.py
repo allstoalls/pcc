@@ -350,6 +350,7 @@ def _runtime_signatures_part_8():
     "py_builtin_callable": (_PYOBJ, [_PYOBJ], False),
     # ---- Float -----------------------------------------------------
     "py_float_from_f64": (_PYOBJ, [_DOUBLE], False),
+    "py_float_pow_double": (_DOUBLE, [_DOUBLE, _DOUBLE], False),
     "py_int_from_f64_exact": (_PYOBJ, [_DOUBLE], False),
     "py_float_to_i64_checked": (_I64, [_DOUBLE], False),
     "py_time_sleep": (_PYOBJ, [_PYOBJ], False),

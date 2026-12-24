@@ -2168,12 +2168,12 @@ def py_obj_truediv(a, b):
     if bt == PY_TYPE_INT or bt == PY_TYPE_BOOL or bt == PY_TYPE_FLOAT:
         b_num = 1
     if a_num == 1 and b_num == 1:
+        if at != PY_TYPE_FLOAT and bt != PY_TYPE_FLOAT:
+            return py_int_truediv(a, b)
         bd: float = py_float_to_f64(b)
         if bd == 0.0:
             py_raise_owned(py_exc_new(9, cstr("division by zero")))
             return null()
-        if at != PY_TYPE_FLOAT and bt != PY_TYPE_FLOAT:
-            return py_int_truediv(a, b)
         ad: float = py_float_to_f64(a)
         if py_err_occurred() != 0:
             return null()

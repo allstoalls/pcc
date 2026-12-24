@@ -189,6 +189,10 @@ _SOURCES = {
                 "    if args:\n"
                 "        raise TypeError(\"globals() takes no arguments (\" + str(len(args)) + \" given)\")\n"
                 "    return globals()\n"),
+    # Only a module that the program holds can be imported.
+    "__import__": ((),
+                   "def " + BUILTIN_VALUE_PREFIX + "__import__(name, globals=None, locals=None, fromlist=(), level=0):\n"
+                   "    return __import__(name, globals, locals, fromlist, level)\n"),
     "locals": ((),
                "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
                "    " + _no_frame("locals") + "\n"),

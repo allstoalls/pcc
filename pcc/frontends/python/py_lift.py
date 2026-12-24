@@ -1199,10 +1199,12 @@ class _Lifter:
     def _e_None(self, e: pp._None) -> pa.NoneLit:
         return pa.NoneLit(self._espan(e), pa.NoneType("None"))
 
-    def _e_Name(self, e: pp._Name) -> pa.Name:
+    def _e_Name(self, e: pp._Name) -> pa.Expr:
         ident = _node_ident(e)
         if ident == "__path__":
             self.names_package_path = True
+        if ident == "__debug__":
+            return pa.BoolLit(self._espan(e), pa.BoolType("bool"), True)
         return pa.Name(self._espan(e), _DYN, ident)
 
     def _e_BinOp(self, e: pp._BinOp) -> pa.BinOp:

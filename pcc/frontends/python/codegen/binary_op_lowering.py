@@ -1242,6 +1242,16 @@ class BinaryOpLoweringMixin:
                 "pcc.i64 or pcc.u64"
             )
 
+        if op in ("&", "|", "^") and isinstance(lhs_ty, BoolType) and isinstance(rhs_ty, BoolType) and (
+                isinstance(result_ty, BoolType) and self._ir_type_matches(lhs.type, _I1)
+                and self._ir_type_matches(rhs.type, _I1)):
+            # Two bools give a bool, held as one bit.
+            if op == "&":
+                return self.builder.and_(lhs, rhs, name=self._fresh("bool.and"))
+            if op == "|":
+                return self.builder.or_(lhs, rhs, name=self._fresh("bool.or"))
+            return self.builder.xor(lhs, rhs, name=self._fresh("bool.xor"))
+
         # Shortcut: bitwise ops + shifts are integer-only.
         if op in ("&", "|", "^", "<<", ">>"):
             lv = self._to_int64(lhs, lhs_ty)
@@ -2179,5 +2189,31 @@ class BinaryOpLoweringMixin:
             )
         if op == "**":
             pow_fn = self._get_pow_function()
-            return self.builder.call(pow_fn, [lv, rv], name=self._fresh("fpow"))
+            power = self.builder.call(pow_fn, [lv, rv], name=self._fresh("fpow"))
+            if getattr(self, "_freestanding_module", False) or getattr(self, "_runtime_port_module", False):
+                return power
+            return self._emit_checked_float_power(power, lv, rv)
         raise NotImplementedError(f"Layer 1 float binop {op!r} not supported")
+
+    def _emit_checked_float_power(self, power: ir.Value, lv: ir.Value, rv: ir.Value) -> ir.Value:
+        """``power``, or Python's exception where C gives infinity or NaN: an
+        overflow, zero to a negative power, a complex result."""
+        finite = self.builder.fcmp_ordered(
+            "==", self.builder.fsub(power, power, name=self._fresh("fpow.range")),
+            ir.Constant(_DOUBLE, 0.0), name=self._fresh("fpow.finite"),
+        )
+        start = self.builder.block
+        special_bb = self.current_function.append_basic_block(name=self._fresh("fpow.special"))
+        done_bb = self.current_function.append_basic_block(name=self._fresh("fpow.done"))
+        self.builder.cbranch(finite, done_bb, special_bb)
+        self.builder.position_at_end(special_bb)
+        special = self.builder.call(
+            self.runtime["py_float_pow_double"], [lv, rv], name=self._fresh("fpow.value"))
+        self._emit_post_call_err_check(None)
+        special_end = self.builder.block
+        self.builder.branch(done_bb)
+        self.builder.position_at_end(done_bb)
+        result = self.builder.phi(_DOUBLE, name=self._fresh("fpow"))
+        result.add_incoming(power, start)
+        result.add_incoming(special, special_end)
+        return result
