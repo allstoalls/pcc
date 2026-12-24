@@ -148,8 +148,6 @@ class AttrLoadLoweringMixin:
             access = {"F_OK": 0, "X_OK": 1, "W_OK": 2, "R_OK": 4}
             if module == "os" and expr.name in access:
                 return ("int", access[expr.name])
-        if module == "tempfile" and expr.name == "TemporaryDirectory":
-            return ("runtime", "py_tempdir_type", ())
         if module == "os":
             provider = {"fdopen": "py_file_fdopen_function", "open": "py_os_open_function",
                         "close": "py_os_close_function", "mkdir": "py_os_mkdir_function",
@@ -163,10 +161,6 @@ class AttrLoadLoweringMixin:
                 if "os" in getattr(self, "_sibling_module_inits", ()):
                     return ("module", "os", expr.name)
                 return ("int", flag)
-        if module == "tempfile" and expr.name == "mkdtemp":
-            return ("runtime", "py_tempfile_mkdtemp_function", ())
-        if module == "tempfile" and expr.name == "NamedTemporaryFile":
-            return ("runtime", "py_namedtempfile_function", ())
         return None
 
     def _native_sys_attribute_projection(self, name):

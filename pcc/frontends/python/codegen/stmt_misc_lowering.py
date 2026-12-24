@@ -30,8 +30,6 @@ class StmtMiscLoweringMixin:
             return
         if isinstance(expr, Call) and self._maybe_emit_static_test_runner_stmt(expr):
             return
-        if isinstance(expr, Call) and self._emit_native_subprocess_run_stmt(expr):
-            return
         if isinstance(expr, Call) and isinstance(expr.func, Attr):
             native_gc_callbacks_method = self._emit_native_gc_callbacks_method(expr)
             if native_gc_callbacks_method is not None:

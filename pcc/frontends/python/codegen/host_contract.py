@@ -613,7 +613,6 @@ L1_CODEGEN_HOST_METHODS = (
     "_store_module_global_root_value",
     "_clear_module_global_valueclass_payload_roots",
     "_refresh_module_global_valueclass_payload_roots",
-    "_subprocess_check_output_text_mode",
     "_threading_constructor_kind_for_expr",
     "_threading_list_elem_kind_for_expr",
     "_threading_list_elem_kind_for_type",

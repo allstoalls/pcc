@@ -342,6 +342,7 @@ py_exc_set_traceback = extern("py_exc_set_traceback", (c_ptr, c_ptr), c_int64)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_get_legacy_value = extern("py_exc_get_legacy_value", (c_ptr,), c_ptr)
 py_file_getattr = extern("py_file_getattr", (c_ptr, c_ptr), c_ptr)
+py_file_store = extern("py_file_store", (c_ptr, c_ptr, c_ptr), c_int64)
 py_unicode_decode_error_new = extern("py_unicode_decode_error_new", (c_ptr,), c_ptr)
 py_unicode_encode_error_new = extern("py_unicode_encode_error_new", (c_ptr,), c_ptr)
 py_unicode_error_get_field = extern("py_unicode_error_get_field", (c_ptr, c_int64), c_ptr)
@@ -7594,7 +7595,19 @@ def py_obj_setattr(o, name, v) -> int:
         return _raise_attribute_status(o, name)
     if tag == PY_TYPE_PROPERTY:
         return _property_store(o, name, v)
+    if tag == PY_TYPE_FILE:
+        return _file_store(o, name, v)
     return _builtin_attribute_store_error(o, name)
+
+
+def _file_store(o, name, v) -> int:
+    """Store ``name`` on file ``o`` (NULL ``v``: delete it)."""
+    status: int = py_file_store(o, name, v)
+    if status == 1:
+        return _raise_attribute_status(o, name)
+    if status == 2:
+        return _builtin_attribute_store_error(o, name)
+    return status
 
 
 def _property_store(o, name, v) -> int:
@@ -7648,6 +7661,8 @@ def py_obj_delattr(o, name) -> int:
         return _func_delattr(o, name)
     if tag == PY_TYPE_PROPERTY:
         return _property_store(o, name, null())
+    if tag == PY_TYPE_FILE:
+        return _file_store(o, name, null())
     return _builtin_attribute_store_error(o, name)
 
 

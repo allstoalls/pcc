@@ -383,8 +383,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "time",
         "string",
         "platform",
-        "subprocess",
-        "tempfile",
         "shlex",
         "math",
         "gc",
@@ -444,7 +442,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # semaphores; Thread, its subclasses and the module functions are the
     # provider's.
     # gc: builtin dispatch owns the calls that need no argument check.
-    {"builtins", "copy", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "copy", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "inspect", "sys", "threading"}
 )
 
@@ -514,7 +512,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"builtins", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "threading"}
 )
 

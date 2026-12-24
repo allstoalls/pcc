@@ -63,8 +63,6 @@ class AsyncWithLoweringMixin:
             )
         if self._emit_native_file_with(stmt):
             return
-        if self._emit_native_tempdir_with(stmt):
-            return
         if self._emit_native_generator_context_with(stmt):
             return
         if self._emit_native_user_context_with(stmt):
