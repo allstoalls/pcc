@@ -243,8 +243,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         docstring = flat[0].expr.value
     if L.names_package_path and os.path.basename(filename) == "__init__.py":
         flat = _with_package_path_binding(flat, filename, docstring is not None)
-    if any(isinstance(stmt, pa.AugAssign) and isinstance(stmt.target, pa.Name)
-           and stmt.target.ident == "__doc__" for stmt in flat):
+    if L.adds_to_docstring:
         flat = _with_docstring_binding(flat, filename, docstring)
     if L.lazy_imports.names:
         flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
@@ -341,6 +340,8 @@ class _Lifter:
         self.pcc_names: set[str] = set()
         # Whether the module names ``__path__`` (_with_package_path_binding).
         self.names_package_path = False
+        # Whether module-level code runs ``__doc__ += ...``.
+        self.adds_to_docstring = False
         self.typing_aliases: set[str] = set()
         # ``(is_class, bindings)`` of the scopes around the code being
         # lifted, innermost last. Annotations resolve machine-lane markers
@@ -621,6 +622,8 @@ class _Lifter:
         return [self.lift_expr(target)]
 
     def _s_AugAssign(self, s: pp._AugAssign) -> pa.AugAssign:
+        if self.function_depth == 0 and isinstance(s.target, pp._Name) and s.target.ident == "__doc__":
+            self.adds_to_docstring = True
         return pa.AugAssign(
             self._span(s.line),
             self.lift_expr(s.target),

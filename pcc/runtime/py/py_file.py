@@ -483,7 +483,8 @@ def _file_mode_has_access(mode) -> int:
         "Must have exactly one of create/read/write/append mode and at most one plus"))
 
 
-def _file_native_mode(mode, output) -> None:
+def _file_native_mode(mode, output) -> int:
+    """The letters fopen takes for ``mode``; returns their number."""
     data = py_str_utf8(mode)
     count: int = py_str_byte_len(mode)
     index: int = 0
@@ -508,6 +509,7 @@ def _file_native_mode(mode, output) -> None:
         store_i8(output, index, 43)
         index = index + 1
     store_i8(output, index, 0)
+    return index
 
 
 def _file_raise_errno(code: int, filename_slot) -> int:
@@ -1113,8 +1115,8 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         if policy < 0:
             policy = 8
     access: int = _mode_access_bits(mode)
-    mode_data = stack_alloc(4)
-    _file_native_mode(mode, mode_data)
+    mode_data = stack_alloc(8)
+    mode_length: int = _file_native_mode(mode, mode_data)
     opened = _file_opened_texts(path, mode, load_ptr(slots, _FILE_ENCODING * _FILE_BYTES),
                                 load_ptr(slots, _FILE_ERRORS * _FILE_BYTES))
     if ptr_is_null(opened):
@@ -1122,6 +1124,9 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     fp = null()
     out = null()
     if descriptor_mode == 0:
+        # "e": no child process inherits the descriptor.
+        store_i8(mode_data, mode_length, 101)
+        store_i8(mode_data, mode_length + 1, 0)
         fp = fopen(path_data, mode_data)
         if ptr_is_null(fp) == 0 and pcc_stdio_set_buffering(fp, buffering) != 0:
             fclose(fp)
