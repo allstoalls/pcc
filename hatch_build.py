@@ -39,8 +39,10 @@ import hashlib
 import importlib.util
 import os
 import platform
+import shutil
 import subprocess
 import sys
+import tempfile
 from types import ModuleType
 from pathlib import Path
 
@@ -173,7 +175,9 @@ class CustomBuildHook(BuildHookInterface):
         root = Path(self.root)
         runtime_dir = root / "pcc" / "runtime"
         target = os.environ.get("PCC_BUILD_TARGET", "libpy_runtime_pcc_py.a")
-        archive = runtime_dir / target
+        if not target or target in (".", "..") or Path(target).name != target or "/" in target or "\\" in target:
+            raise RuntimeError("PCC_BUILD_TARGET must name a runtime archive, not a path")
+        source_archive = runtime_dir / target
 
         if not runtime_dir.is_dir():
             self.app.display_warning(
@@ -192,17 +196,22 @@ class CustomBuildHook(BuildHookInterface):
         # The lazy pipeline path already stamps archives with a target
         # id; honour the same stamp here and force a rebuild on
         # mismatch. (docs/investigations/linux-x86-64-docker-harness-rot.md No.5)
-        self._discard_wrong_target_archives(runtime_dir)
+        # Only the explicitly selected Make reference owner writes archives
+        # in the runtime directory. The owned selector already checks target,
+        # source and configuration; deleting its source-side inventory here
+        # would contaminate a concurrent validation checkout.
+        if os.environ.get("PCC_RUNTIME_BUILD", "").strip().lower() == "make":
+            self._discard_wrong_target_archives(runtime_dir)
 
         # ---- 1. runtime archive (required for the wheel) ----
-        force_runtime_rebuild = self._runtime_archive_inputs_newer(root, archive)
-        ok = self._run_make(
+        force_runtime_rebuild = self._runtime_archive_inputs_newer(root, source_archive)
+        archive = self._run_make(
             runtime_dir,
             target,
             backend,
             force=force_runtime_rebuild,
         )
-        if ok and archive.is_file():
+        if archive is not None and archive.is_file():
             manifest = self._require_runtime_archive_manifest(archive)
             capi_inventory = capi_inventory_path_for_archive(archive)
             self._write_archive_target_stamp(archive)
@@ -242,9 +251,9 @@ class CustomBuildHook(BuildHookInterface):
                 )
             self.app.display_info(f"reusing verified native pcc1: {out_binary}")
         else:
-            out_binary = runtime_dir / "_native" / ("pcc1.exe" if os.name == "nt" else "pcc1")
+            out_binary = self._wheel_payload_dir(archive) / ("pcc1.exe" if os.name == "nt" else "pcc1")
             bin_backend = backend
-            ok = self._run_pcc_self_compile(root, out_binary, bin_backend)
+            ok = self._run_pcc_self_compile(root, out_binary, bin_backend, runtime_archive=archive)
             if not ok:
                 raise RuntimeError(
                     f"pcc self-compile failed under --backend={bin_backend}. "
@@ -256,6 +265,39 @@ class CustomBuildHook(BuildHookInterface):
         build_data["pure_python"] = False
         build_data["tag"] = _native_wheel_tag()
         self.app.display_info("bundled native pcc1 binary at .data/scripts/pcc1")
+
+    def _new_wheel_stage(self, *, external: bool = False) -> Path:
+        # The paths remain live through Hatch's force_include/shared_scripts
+        # walk, then finalize removes only this hook's private staging dirs.
+        root = Path(self.root).resolve()
+        if external:
+            # The configured wheel exclusion names only the standard runtime.
+            # For custom targets use Hatch's external force-include behavior,
+            # which reserves the target path instead of the source path.
+            parent = Path(tempfile.gettempdir()).resolve()
+            if parent.is_relative_to(root):
+                parent = root.parent
+            if parent.is_relative_to(root):
+                raise RuntimeError("custom wheel archive needs a staging directory outside the source checkout")
+            stage = Path(tempfile.mkdtemp(prefix="pcc-runtime-wheel-", dir=parent))
+        else:
+            parent = root / "build" / "pcc-runtime-wheel-stage"
+            parent.mkdir(parents=True, exist_ok=True)
+            stage = Path(tempfile.mkdtemp(prefix="wheel-", dir=parent))
+        if not hasattr(self, "_wheel_stages"):
+            self._wheel_stages = []
+        self._wheel_stages.append(stage)
+        return stage
+
+    def _wheel_payload_dir(self, archive: Path) -> Path:
+        if archive.parent in getattr(self, "_wheel_stages", ()):
+            return archive.parent
+        return self._new_wheel_stage()
+
+    def finalize(self, version, build_data, artifact_path):
+        for stage in getattr(self, "_wheel_stages", ()):
+            shutil.rmtree(stage, ignore_errors=True)
+        self._wheel_stages = []
 
     def _validate_prebuilt_pcc1(self, path: Path) -> bool:
         if not path.is_file() or not os.access(path, os.X_OK):
@@ -353,9 +395,7 @@ class CustomBuildHook(BuildHookInterface):
         # the PyPI upload fail with "InvalidDistribution: Unknown distribution
         # format". The marker only needs a real path on disk because it is
         # force_include-d into the artifact under pcc/runtime/.
-        marker_root = Path(self.root) / "build" / "pcc-runtime-wheel-markers"
-        marker_root.mkdir(parents=True, exist_ok=True)
-        marker = marker_root / (archive.name + ".wheel")
+        marker = self._wheel_payload_dir(archive) / (archive.name + ".wheel")
         marker.write_text(
             "pcc.runtime-wheel-artifact.v2\n"
             + "target="
@@ -375,7 +415,7 @@ class CustomBuildHook(BuildHookInterface):
         try:
             verify_runtime_archive_manifest(
                 archive,
-                runtime_root=archive.parent,
+                runtime_root=Path(self.root) / "pcc" / "runtime",
             )
         except (OSError, UnicodeError, subprocess.TimeoutExpired, ProvenanceError):
             return False
@@ -386,7 +426,7 @@ class CustomBuildHook(BuildHookInterface):
         try:
             verify_runtime_archive_manifest(
                 archive,
-                runtime_root=archive.parent,
+                runtime_root=Path(self.root) / "pcc" / "runtime",
             )
         except (
             OSError,
@@ -468,7 +508,7 @@ class CustomBuildHook(BuildHookInterface):
         backend: str,
         *,
         force: bool = False,
-    ) -> bool:
+    ) -> Path | None:
         """Select a source/configuration-verified owned runtime for the wheel.
 
         The legacy method name remains for build-hook consumers. Make is an
@@ -501,11 +541,12 @@ class CustomBuildHook(BuildHookInterface):
             # than accidentally importing an unrelated installed pcc here.
             # It admits the complete module inventory, threads/refcount,
             # target, source and codegen receipts, and reuses current builds.
+            archive = self._new_wheel_stage(external=target != "libpy_runtime_pcc_py.a") / target
             script = (
                 "import os, shutil, sys\n"
                 "from pcc.frontends.python.owned_runtime_build import ensure_target_runtime\n"
-                "runtime_dir, archive, target, explicit = sys.argv[1:]\n"
-                "selected = ensure_target_runtime(runtime_dir, target, packaged_archive=archive, explicit_archive=explicit or None)\n"
+                "runtime_dir, packaged, archive, target, explicit = sys.argv[1:]\n"
+                "selected = ensure_target_runtime(runtime_dir, target, packaged_archive=packaged, explicit_archive=explicit or None)\n"
                 "if os.path.abspath(selected) != os.path.abspath(archive):\n"
                 "    for suffix in ('.capi_syms', '', '.provenance.json'):\n"
                 "        shutil.copyfile(selected + suffix, archive + suffix + '.wheel-tmp')\n"
@@ -515,19 +556,20 @@ class CustomBuildHook(BuildHookInterface):
             environment["PCC_RUNTIME_DIR"] = str(runtime_dir.resolve())
             environment.pop("PCC_RUNTIME_ARCHIVE", None)
             command = [sys.executable, "-c", script, str(runtime_dir.resolve()),
-                       str((runtime_dir / target).resolve()), _build_targets.host_target_triple(),
-                       explicit_archive]
+                       str((runtime_dir / target).resolve()), str(archive.resolve()),
+                       _build_targets.host_target_triple(), explicit_archive]
             try:
                 subprocess.run(command, cwd=self.root, check=True, capture_output=True,
                                text=True, timeout=2400, env=environment)
                 if explicit_archive:
                     self.app.display_info("reusing verified owned runtime archive: " + explicit_archive)
-                return True
+                return archive
             except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 self.app.display_warning("owned runtime build failed: " + str(exc))
                 if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
                     self.app.display_warning(str(exc.stderr)[-2000:])
-                return False
+                shutil.rmtree(archive.parent, ignore_errors=True)
+                return None
         env = dict(os.environ)
         # Inject the backend flag directly into the PCC command so
         # the Makefile doesn't need to learn a new variable. The
@@ -548,25 +590,27 @@ class CustomBuildHook(BuildHookInterface):
                 text=True,
                 timeout=600,
             )
-            return True
+            return runtime_dir / target
         except FileNotFoundError:
             self.app.display_warning("make is not on PATH; cannot pre-build runtime")
-            return False
+            return None
         except subprocess.TimeoutExpired:
             self.app.display_warning("runtime build timed out after 10 minutes")
-            return False
+            return None
         except subprocess.CalledProcessError as exc:
             tail = (exc.stderr or exc.stdout or "")[-2000:]
             self.app.display_warning(
                 f"make {target} (backend={backend}) failed:\n{tail}"
             )
-            return False
+            return None
 
     def _run_pcc_self_compile(
         self,
         root: Path,
         out_binary: Path,
         backend: str,
+        *,
+        runtime_archive: Path,
     ) -> bool:
         """Compile pcc/__main__.py into a native pcc binary.
 
@@ -589,6 +633,8 @@ class CustomBuildHook(BuildHookInterface):
         env = dict(os.environ)
         env.setdefault("PCC_RUNTIME_CC", "pcc")
         env.setdefault("PCC_RUNTIME_HIGH", "py")
+        env["PCC_RUNTIME_ARCHIVE"] = str(runtime_archive.resolve())
+        env["PCC_RUNTIME_DIR"] = str((root / "pcc" / "runtime").resolve())
 
         cmd = [
             sys.executable,

@@ -136,6 +136,14 @@ def test_wheel_contract_exposes_native_pcc1_and_verified_reuse_input():
     metadata = tomllib.loads(pyproject)
     assert metadata["project"]["dependencies"] == []
     assert metadata["build-system"]["requires"] == ["hatchling"]
+    # Generated runtime payloads are exclusively force-included by the hook;
+    # only wheel selection excludes source-side archives/inventories.
+    targets = metadata["tool"]["hatch"]["build"]["targets"]
+    assert targets["wheel"]["exclude"] == [
+        "/pcc/runtime/libpy_runtime_pcc_py.a" + suffix
+        for suffix in ("", ".provenance.json", ".capi_syms", ".target", ".wheel")
+    ]
+    assert not any("pcc/runtime/" in pattern for pattern in targets["sdist"]["exclude"])
     assert '[project.scripts]\npcc = "pcc.driver.cli_launcher:main"' in pyproject
 
 
