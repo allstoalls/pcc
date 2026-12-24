@@ -34,19 +34,23 @@ class NativeWeakrefLoweringMixin:
         if kind == "weakref.WeakValueDictionary":
             if args:
                 return None
-            return self.builder.call(
+            made = self.builder.call(
                 self.runtime["py_weak_value_dict_new"],
                 [],
                 name=self._fresh("weak.value.dict"),
             )
+            self._note_owned_object_value(made)
+            return made
         if kind == "weakref.WeakKeyDictionary":
             if args:
                 return None
-            return self.builder.call(
+            made = self.builder.call(
                 self.runtime["py_weak_key_dict_new"],
                 [],
                 name=self._fresh("weak.key.dict"),
             )
+            self._note_owned_object_value(made)
+            return made
         if not (
             kind == "weakref.ref" and len(args) in (1, 2)
             or kind == "weakref.proxy" and len(args) == 1
