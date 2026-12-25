@@ -518,11 +518,11 @@ class MemberParser(ObjectParser):
         self.retain(program.name, program.token.text, "", "TYPE", uses)
         return program
 
-    def method_rest(self, program, name, result, mods, override, *, constructor=False):
+    def method_rest(self, program, name, result, mods, override, *, constructor=False, type_parameters=()):
         uses = tuple(self.annotations.values())
         self.check_annotations("a constructor" if constructor else "a method")
         method = super().method_rest(program, name, result, mods, override.token if override else None,
-                                     constructor=constructor)
+                                     constructor=constructor, type_parameters=type_parameters)
         if uses:
             if not isinstance(method.result, str) or method.result not in PRIMITIVES | {"void"} or any(
                     not isinstance(dtype, str) or dtype not in PRIMITIVES for dtype in method.parameter_types):
@@ -589,12 +589,12 @@ class ProductionAnnotationParser(ObjectParser):
         program.annotation_uses = uses
         return program
 
-    def method_rest(self, program, name, result, mods, override, *, constructor=False):
+    def method_rest(self, program, name, result, mods, override, *, constructor=False, type_parameters=()):
         uses = tuple(self.annotations.values())
         self.check_annotations("a constructor" if constructor else "a method")
         # An annotation spelled Override is not necessarily java.lang.Override.
         # Only the nominally resolved use in Project sets method.override.
-        method = super().method_rest(program, name, result, mods, None, constructor=constructor)
+        method = super().method_rest(program, name, result, mods, None, constructor=constructor, type_parameters=type_parameters)
         method.annotation_uses = uses
         return method
 

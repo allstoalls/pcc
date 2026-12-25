@@ -93,7 +93,7 @@ class GenericClassType(ClassType):
 
 @dataclass(frozen=True)
 class TypeVariable:
-    """A class type parameter (JLS 4.4) bounded by Object, erased to Object."""
+    """A class or method type parameter with a nominal owner, bounded by Object."""
     name: str
     owner: str
 

@@ -71,6 +71,8 @@ class Invocation:
     result: object
     variable_arity: bool = False
     mode: str = "static"  # static, special (exact) or virtual
+    explicit_types: tuple = ()
+    method_substitution: tuple = ()
 
 
 @dataclass
@@ -416,9 +418,24 @@ class ObjectHierarchy:
             return statement or method.result != "void"
         return returns_value(body) != (method.result == "void") or not contains_return(body)
 
-    def select(self, candidates, arguments, token, description):
-        """JLS 15.12.2: three phases, then the most specific applicable member."""
-        instances = [Invocation(method, *self.applied(method, owner)) for method, owner in candidates]
+    def select(self, candidates, arguments, token, description, *, explicit_types=()):
+        """JLS 15.12.2: substitute explicit method variables before applicability."""
+        instances = []
+        for method, owner in candidates:
+            variables = method.type_variables
+            if variables and not explicit_types:
+                token.error("generic method invocation without explicit type arguments requires method inference",
+                            code="java.unsupported.generic-declarations")
+            if variables and len(variables) != len(explicit_types):
+                continue
+            # The admitted method bounds are Object. Explicit type arguments
+            # were resolved as reference types before overload selection.
+            if variables and not all(self.subtype(actual, OBJECT) for actual in explicit_types):
+                continue
+            mapping = dict(zip(variables, explicit_types))
+            instance = Invocation(method, *self.applied(method, owner, mapping),
+                                  explicit_types=explicit_types, method_substitution=tuple(mapping.items()))
+            instances.append(instance)
         for conversion, variable in ((self.strict, False), (self.loose, False), (self.loose, True)):
             applicable = []
             for item in instances:
@@ -438,8 +455,10 @@ class ObjectHierarchy:
                 return chosen
         return None
 
-    def applied(self, method, owner):
+    def applied(self, method, owner, method_arguments=None):
         mapping = self.arguments_of(owner)
+        if method_arguments:
+            mapping.update(method_arguments)
         return (tuple(substitute(dtype, mapping) for dtype in method.parameter_types),
                 capture(substitute(method.result, mapping)))
 
@@ -447,6 +466,9 @@ class ObjectHierarchy:
         best = [item for item, parameters in applicable if all(
             len(parameters) != len(others) or all(self.strict(left, right) for left, right in zip(parameters, others))
             for _, others in applicable)]
+        if any(item.method.type_variables for item, _ in applicable) and len(best) != 1:
+            token.error("generic most-specific tie requires full generic method specificity rules",
+                        code="java.unsupported.generic-declarations")
         if len(best) > 1:
             # Override-equivalent members of several supertypes: prefer a body
             # (JLS 15.12.2.5); otherwise any of the abstract declarations.

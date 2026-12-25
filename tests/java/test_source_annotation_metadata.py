@@ -424,8 +424,10 @@ def test_original_source_compilation_annotation_boundary_progress_only():
     _,files=load_inputs(Path(os.environ["PCC_JAVA_PRIMES_PACKET"]))
     standard,declarations=pinned_packet()
     originals=original_sources(files,PRODUCTION+TESTS)
-    with pytest.raises(UnsupportedJava,match="explicit method type arguments") as error:
+    # Explicit type-argument syntax is now retained and checked. The unchanged
+    # whole original still cannot enter method checking without its real JUnit
+    # library closure; the original whole-project gate remains a strict failure.
+    with pytest.raises(UnsupportedJava,match=r"requires supplied source for org\.junit\.jupiter\.api\.Assertions$") as error:
         compile_sources(originals,**ENTRY,annotation_sources=declarations,standard_annotation_sources=standard)
-    assert "SmallPrimesTest.java:78:45:" in str(error.value)
-    assert error.value.code=="java.unsupported.object-expressions"
+    assert error.value.code=="java.unsupported.source-dependency"
     assert originals==original_sources(files,PRODUCTION+TESTS)

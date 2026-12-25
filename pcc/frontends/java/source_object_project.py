@@ -14,7 +14,7 @@ from .source_object_types import (
 )
 from .source_syntax import Node, SourceMethod
 from .source_types import (
-    ArrayType, ClassType, GenericClassType, NamedType, ObjectArrayType, Wildcard, descriptor,
+    ArrayType, ClassType, GenericClassType, NamedType, ObjectArrayType, TypeVariable, Wildcard, descriptor,
 )
 
 
@@ -302,20 +302,27 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
 
     # Types ---------------------------------------------------------------
 
-    def resolve_type(self, caller, dtype, *, raw=False, static=False):
+    def resolve_type(self, caller, dtype, *, raw=False, static=False, method=None):
         """Bind one parsed type; `raw` admits an erased name (instanceof, creation)."""
         if isinstance(dtype, (str, ArrayType)):
             return dtype
         if isinstance(dtype, ObjectArrayType):
-            component = self.resolve_type(caller, dtype.component, raw=raw, static=static)
+            component = self.resolve_type(caller, dtype.component, raw=raw, static=static, method=method)
             return array_of(component)
         if isinstance(dtype, Wildcard):
-            bound = self.resolve_type(caller, dtype.bound, static=static) if dtype.bound is not None else None
+            bound = self.resolve_type(caller, dtype.bound, static=static, method=method) if dtype.bound is not None else None
             return WildcardType(dtype.kind, bound)
         if not isinstance(dtype, NamedType):
             return dtype
         token, parts = dtype.tokens[0], [item.text for item in dtype.tokens]
         if len(parts) == 1:
+            # Method variables shadow class variables. A static method may
+            # mention its own variables but not those of its enclosing class.
+            for variable in method.type_variables if method is not None else ():
+                if variable.name == parts[0]:
+                    if dtype.arguments:
+                        token.error("a type variable cannot have type arguments")
+                    return variable
             for variable in self.variables(caller):
                 if variable.name == parts[0]:
                     if static:
@@ -338,7 +345,7 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         if len(dtype.arguments) != count:
             token.error("wrong number of type arguments for " + str(ClassType(target.name)))
         return GenericClassType(target.name, tuple(
-            self.resolve_type(caller, item, static=static) for item in dtype.arguments))
+            self.resolve_type(caller, item, static=static, method=method) for item in dtype.arguments))
 
     def resolve_header(self, program):
         """JLS 8.1.4/8.1.5/9.1.3, with cycle detection over the whole hierarchy."""
@@ -401,8 +408,8 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                 field.token.error("duplicate field name " + name)
             field.dtype = self.resolve_type(program, field.dtype, static="static" in field.modifiers)
             table.fields[name] = field
-        for method in program.methods:
-            self.bind_method(program, method)
+        for ordinal, method in enumerate(program.methods):
+            self.bind_method(program, method, ordinal=ordinal)
             others = table.methods.setdefault(method.token.text, [])
             for other in others:
                 if [erased(item) for item in other.parameter_types] == [erased(item) for item in method.parameter_types]:
@@ -421,11 +428,21 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
             table.constructors.append(constructor)
         return table
 
-    def bind_method(self, program, method):
+    def bind_method(self, program, method, *, ordinal=None):
         static = "static" in method.modifiers
-        method.result = self.resolve_type(program, method.result, static=static)
-        method.parameter_types = tuple(self.resolve_type(program, item, static=static) for item in method.parameter_types)
-        method.throws = tuple(self.resolve_type(program, item, static=static) for item in method.throws)
+        if method.type_parameters:
+            if ordinal is None or not static or method.is_constructor:
+                method.token.error("generic constructors and instance declarations require their own invocation rules",
+                                   code="java.unsupported.generic-declarations")
+            # This identity is tied to the declaration roster, before erasure.
+            # '#' cannot occur in a Java class name.
+            owner = program.name + "#method:" + str(ordinal) + ":" + method.token.text
+            method.type_variables = tuple(TypeVariable(token.text, owner) for token in method.type_parameters)
+        method.result = self.resolve_type(program, method.result, static=static, method=method)
+        method.parameter_types = tuple(self.resolve_type(program, item, static=static, method=method)
+                                       for item in method.parameter_types)
+        method.throws = tuple(self.resolve_type(program, item, static=static, method=method)
+                              for item in method.throws)
         for dtype in method.throws:
             if not self.subtype(dtype, ClassType("java/lang/Throwable")):
                 method.token.error("a throws clause requires Throwable types, got " + str(dtype))
@@ -486,6 +503,9 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
             if declaring is program:
                 continue
             for other in self.members(declaring).methods.get(method.token.text, ()):
+                if (method.type_variables or other.type_variables) and self.inheritable(other, program):
+                    method.token.error("generic method hiding or overriding requires generic signature adaptation",
+                                       code="java.unsupported.generic-declarations")
                 if not self.inheritable(other, program) or not self.same_signature(method, other, view):
                     if (self.inheritable(other, program)
                             and [erased(item) for item in method.parameter_types]

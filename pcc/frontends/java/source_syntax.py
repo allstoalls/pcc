@@ -94,6 +94,7 @@ class Node:
     current_receiver: object = None  # Original grouped this primary; not an argument or RHS.
     pattern: object = None  # The `pattern` node of an instanceof with a type pattern (JLS 14.30.1).
     introduced: object = None  # JLS 6.3: pattern variables that this expression or statement introduces.
+    explicit_type_arguments: tuple = ()  # Original explicit method type-argument syntax.
 
 
 @dataclass
@@ -122,6 +123,9 @@ class SourceMethod:
     # Raw immutable source occurrences, then the checked nominal uses.
     annotation_uses: tuple = ()
     annotations: tuple = ()
+    # Method variables have their own declaration identity, never the class's.
+    type_parameters: tuple = ()
+    type_variables: tuple = ()
 
     @property
     def descriptor(self):
@@ -1351,6 +1355,9 @@ class SourceParser:
         elif re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) and token.text not in _VALUE_KEYWORDS:
             parts = [token.text]
             while self.accept("."):
+                if self.peek().text == "<":
+                    self.peek().error("explicit method type arguments require the managed generic method domain",
+                                      code="java.unsupported.generic-declarations")
                 parts.append(self.identifier().text)
             if self.accept("("):
                 if parts == ["yield"]:
@@ -1401,6 +1408,9 @@ class SourceParser:
                 self.expect("]")
                 node = Node("array_access", postfix, children=[node, index])
             else:
+                if self.peek().text == "<":
+                    self.peek().error("explicit method type arguments require the managed generic method domain",
+                                      code="java.unsupported.generic-declarations")
                 member = self.identifier()
                 if self.class_model and _is_grouped_this(node):
                     # Retain the original primary separately; do not put it

@@ -72,6 +72,12 @@ def test_unreviewed_or_missing_ownership_routes_refused(tmp_path, owner, old, ne
     ('source_blank_final.py', 'blank_final',
      'point = self.point(incoming, kill=bit, da_generate=bit)',
      'point = self.point(incoming, da_generate=bit)'),
+    ('source_object_types.py', 'object_types',
+     'mapping = dict(zip(variables, explicit_types))', 'mapping = {}'),
+    ('source_object_project.py', 'object_project',
+     'owner = program.name + "#method:" + str(ordinal) + ":" + method.token.text', 'owner = program.name'),
+    ('source_types.py', 'types',
+     'return "Ljava/lang/Object;"', 'return "Ljava/lang/String;"'),
 ])
 def test_inherited_catch_flow_dependencies_are_locked(monkeypatch, file, key, old, new):
     # Change only an inherited source read. No changed program is compiled.

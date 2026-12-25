@@ -727,7 +727,7 @@ class ObjectAnalyzer(SourceAnalyzer):
 
     def resolve(self, dtype, *, raw=False):
         return self.project.resolve_type(self.program, dtype, raw=raw or self.trusted,
-                                         static=self.static_context and not self.before_super)
+                                         static=self.static_context and not self.before_super, method=self.method)
 
     def type_array_new(self, node, assigned):
         node.dtype = self.resolve(node.value)
@@ -1021,6 +1021,9 @@ class ObjectAnalyzer(SourceAnalyzer):
             self.simple_call(node, name, assigned)
             return
         receiver, used = self.name_prefix(qualifier, node.token, assigned)
+        if node.explicit_type_arguments and receiver is not None:
+            node.token.error("explicit method type arguments on a value qualifier require generic virtual invocation",
+                             code="java.unsupported.generic-declarations")
         if receiver is None:
             target, used = self.project.type_prefix(self.program, qualifier, node.token)
             if target is None:
@@ -1031,6 +1034,9 @@ class ObjectAnalyzer(SourceAnalyzer):
                 self.arguments(node.children, assigned)
                 self.invoke(node, ClassType(target.name), name, node.children, None, static_only=True)
                 return
+        if node.explicit_type_arguments:
+            node.token.error("explicit method type arguments on a non-type qualifier require generic virtual invocation",
+                             code="java.unsupported.generic-declarations")
         rest = Node("name", node.token, ".".join(qualifier))
         self.expression(rest, assigned)
         node.children = [rest, *node.children]
@@ -1089,7 +1095,11 @@ class ObjectAnalyzer(SourceAnalyzer):
 
     def finish_invocation(self, node, candidates, name, arguments, receiver, dtype, *, static_only=False,
                           lexical=None, through_super=False):
-        chosen = self.project.select(candidates, arguments, node.token, name)
+        explicit = tuple(self.resolve(dtype) for dtype in node.explicit_type_arguments)
+        if any(not is_reference(dtype) or dtype == "null" or isinstance(dtype, (WildcardType, CapturedType))
+               for dtype in explicit):
+            node.token.error("explicit method type arguments must be non-wildcard reference types")
+        chosen = self.project.select(candidates, arguments, node.token, name, explicit_types=explicit)
         if chosen is None:
             if any(self.project.is_library(self.project.program_of(method.owner)) for method, _ in candidates):
                 self.missing_member(node.token, dtype, name, "method")
@@ -1210,6 +1220,9 @@ class ObjectAnalyzer(SourceAnalyzer):
     # Lambda expressions --------------------------------------------------
 
     def type_lambda(self, node, assigned):
+        if self.method is not None and self.method.type_variables:
+            node.token.error("lambdas inside generic methods require method type-variable capture",
+                             code="java.unsupported.generic-declarations")
         node.dtype, node.managed_value = PendingType("lambda", node), frozenset(assigned)
 
     def function_type(self, target):
