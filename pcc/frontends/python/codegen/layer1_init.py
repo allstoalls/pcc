@@ -354,6 +354,7 @@ class Layer1InitMixin:
         # re-derive a global-backed value that their block does not dominate.
         self._global_backed_values: dict = {}
         self._sibling_module_inits: object = ()
+        self._program_start_calls: object = ()
         # A multi-module program's closure; empty where one module compiles
         # alone (native_modules._native_export_module_in_program).
         self._program_module_names: object = set()
