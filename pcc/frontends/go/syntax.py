@@ -414,6 +414,7 @@ class Function:
     native_byte_compare_binding: object = None
     native_cmpstring_binding: object = None
     native_count_binding: object = None
+    managed_count_fallback: object = None
     bounded_byte_proof: object = None
 
 

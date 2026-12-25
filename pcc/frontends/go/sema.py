@@ -451,6 +451,7 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
     seen = set()
     scalar_owner = None
     byte_owner = None
+    count_fallback = None
 
     def storage(dtype, token):
         if (scalar_owner is not None and dtype == SliceType(getattr(scalar_owner, "element", "uintptr")) or
@@ -462,6 +463,10 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
         if expr is None or id(expr) in seen:
             return
         seen.add(id(expr))
+        if count_fallback is not None and expr is count_fallback.range_expr:
+            if expr.kind != "managed_count_range" or expr.type != SliceType("uint8"):
+                raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage', "unproved Count fallback range")
+            return
         # A type operand denotes metadata, not an evaluated value.
         if getattr(expr, 'variadic_use', False):
             # Marked only at a specific borrow consumer, not on general loads.
@@ -499,14 +504,19 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
                         (function.scalar_slice_owner_proof or function.scalar_slice_consumer_proof)
                         if managed_scalar_execution else None)
         byte_owner = function.bounded_byte_proof if source_only else None
+        count_fallback = function.managed_count_fallback
         for i, (_, dtype) in enumerate(function.params):
             if function.variadic and i == len(function.params)-1:
                 require_variadic_element(dtype, function.token)
-            elif ((function.native_byte_compare_binding is None and function.native_count_binding is None)
-                  or dtype != SliceType("uint8")):
+            elif not (count_fallback is not None and i == 0 and dtype == SliceType("uint8")) and (
+                    (function.native_byte_compare_binding is None and function.native_count_binding is None)
+                    or dtype != SliceType("uint8")):
                 require_value_type(dtype, function.token)
         storage(function.result, function.token)
         for symbol in function.locals + function.result_symbols:
+            if (count_fallback is not None and function.parameters
+                    and symbol is function.parameters[0] and symbol.type == SliceType("uint8")):
+                continue
             if symbol.variadic_formal:
                 require_variadic_element(symbol.type, symbol.token)
             elif symbol.borrowed_slice:
@@ -517,7 +527,7 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
             expression(expr)
         for stmt in function.body:
             statement(stmt)
-    scalar_owner = byte_owner = None
+    scalar_owner = byte_owner = count_fallback = None
     for declaration in program.variables:
         statement(declaration)
 
@@ -582,7 +592,8 @@ class Analyzer:
                  static_option_catalogs=(), bounded_byte_callers=(), managed_scalar_execution=False,
                  managed_byte_binding=None, managed_byte_consumer=False,
                  managed_compare_binding=None, managed_compare_consumer=False,
-                 native_cmpstring_binding=None, native_count_bindings=None, managed_count_consumer=False):
+                 native_cmpstring_binding=None, native_count_bindings=None, managed_count_consumer=False,
+                 managed_count_fallback=None):
         self.program = program
         self.imports = imports or {}
         self.dot_imports = {}
@@ -597,6 +608,17 @@ class Analyzer:
         self.managed_compare_binding = managed_compare_binding
         self.native_cmpstring_binding = native_cmpstring_binding
         self.native_count_bindings = native_count_bindings or {}
+        self.managed_count_fallback = managed_count_fallback
+        if managed_count_fallback is not None:
+            from pcc.frontends.go.native_byte_count import CountFallbackProof, BYTEALG_PACKAGE, checked_count_fallback
+            if (type(managed_count_fallback) is not CountFallbackProof or package_path != BYTEALG_PACKAGE
+                    or not any(fn is managed_count_fallback.function for fn in program.functions)
+                    or managed_count_consumer or managed_byte_consumer):
+                raise ValueError("Count fallback requires its exact original ordinary function")
+            verified = checked_count_fallback(program, managed_count_fallback.original,
+                                              managed_count_fallback.assembly, target=managed_count_fallback.target)
+            if verified.function is not managed_count_fallback.function or verified.range_expr is not managed_count_fallback.range_expr:
+                raise ValueError("Count fallback proof does not identify its exact parsed range")
         if managed_count_consumer and (not managed_byte_consumer or managed_compare_consumer or self.native_count_bindings):
             raise ValueError("managed Count consumer requires its explicit ordinary component")
         if managed_compare_consumer and (not managed_byte_consumer or managed_compare_binding is not None):
@@ -840,9 +862,12 @@ class Analyzer:
                     raise UnsupportedGo(function.token, 'go.unsupported.external-function-owner',
                                         "managed compare requires a checked original read-only owner")
                 function.native_byte_compare_binding = owner
+            if self.managed_count_fallback is not None and function is self.managed_count_fallback.function:
+                function.managed_count_fallback = self.managed_count_fallback
             function.params = [(token, self.resolve_type(dtype, signature=(function.variadic and i == len(function.params)-1
                                       or function.native_byte_compare_binding is not None
-                                      or function.native_count_binding is not None)))
+                                      or function.native_count_binding is not None
+                                      or function.managed_count_fallback is not None and i == 0)))
                                for i, (token, dtype) in enumerate(function.params)]
             function.scalar_slice_owner_proof = self.scalar_slice_owners.get(function.token.text)
             if owner is not None and owner.result_carrier:
@@ -904,8 +929,9 @@ class Analyzer:
             for i, (_, dtype) in enumerate(function.params):
                 if function.variadic and i == len(function.params)-1:
                     require_variadic_element(dtype, function.token)
-                elif ((function.native_byte_compare_binding is None and function.native_count_binding is None)
-                  or dtype != SliceType("uint8")):
+                elif not (function.managed_count_fallback is not None and i == 0 and dtype == SliceType("uint8")) and (
+                        (function.native_byte_compare_binding is None and function.native_count_binding is None)
+                        or dtype != SliceType("uint8")):
                     require_value_type(dtype, function.token)
             if function.scalar_slice_owner_proof is None:
                 require_value_type(function.result, function.token)
@@ -1476,7 +1502,7 @@ class Analyzer:
             is_rest = function.variadic and i == len(function.params)-1
             if is_rest:
                 require_variadic_element(dtype, token)
-            else:
+            elif not (function.managed_count_fallback is not None and i == 0 and dtype == SliceType("uint8")):
                 require_value_type(dtype, token)
             self.check_name(token, local_value=True)
             if token.text in self.type_bindings:
@@ -1994,7 +2020,12 @@ class Analyzer:
                 statement.evaluate_range = True
                 value_types = ("int",) if copied is None else ("int", dtype.element)
             elif isinstance(dtype, SliceType):
-                if dtype == SliceType("uint8") and self.bounded_byte_local(ranged.token.text):
+                count_fallback = self.function.managed_count_fallback
+                if (count_fallback is not None and ranged is count_fallback.range_expr
+                        and ranged.kind == "name" and ranged.symbol is self.function.parameters[0]
+                        and dtype == SliceType("uint8")):
+                    ranged.kind = "managed_count_range"
+                elif dtype == SliceType("uint8") and self.bounded_byte_local(ranged.token.text):
                     ranged.kind = "bounded_byte_range"
                 else:
                     borrow_span(ranged)
@@ -3040,6 +3071,9 @@ class Analyzer:
                                 "copied string result requires an owned call boundary")
 
     def function_reference(self, expr, function):
+        if function.managed_count_fallback is not None:
+            raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
+                                "Count fallback has only its exact owned direct invocation")
         function.references.append(expr)
         self.require_copied_result_boundary(expr, function)
         sig = CallableType(tuple(t for _, t in function.params), function.result, function.variadic)
@@ -3060,6 +3094,9 @@ class Analyzer:
         expr.kind, expr.type = 'indirect_call', sig.result
 
     def call(self, expr, function, *, receiver=None, pointer_receiver_type=None):
+        if function.managed_count_fallback is not None:
+            raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
+                                "Count fallback has only its exact owned direct invocation")
         function.references.append(expr)
         self.require_copied_result_boundary(expr, function)
         consumer = getattr(self.function, "scalar_slice_consumer_proof", None)

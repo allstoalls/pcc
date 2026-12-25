@@ -7,10 +7,12 @@ from pcc.proof import extract_go_byte_compare as compare
 ROOT = Path(__file__).resolve().parents[2]
 EMITTER = ROOT / "pcc/frontends/go/native_byte_count.py"
 LOWERER = ROOT / "pcc/frontends/go/byte_count_group.py"
+ORDINARY = ROOT / "pcc/frontends/go/lowering.py"
+SEMA = ROOT / "pcc/frontends/go/sema.py"
 OUTPUT = Path(__file__).with_name("go_byte_count_source.py")
 
 
-def translate(emitter=EMITTER, lowerer=LOWERER):
+def translate(emitter=EMITTER, lowerer=LOWERER, ordinary=ORDINARY, sema=SEMA):
     if compare.OUTPUT.read_text() != compare.translate():
         raise ValueError("Count requires unchanged source-bound full-byte owner protocol")
     fns = owner.functions(emitter)
@@ -46,22 +48,89 @@ emit_count_loop(function, b, payload, length, needle)''')
     branch = [x for x in ast.walk(emit) if isinstance(x, ast.If) and ast.unparse(x.test) == "name == 'Count'"]
     if len(branch) != 1:
         raise ValueError("Count managed entry changed")
-    owner.require_run(branch[0].body, text='''count = ir.Function(module, ir.FunctionType(i64, [pointer]), "pcc_rt_managed_element_count")
-data = ir.Function(module, ir.FunctionType(pointer, [pointer]), "pcc_rt_managed_data")
+    owner.require_run(branch[0].body, text='''module, fallback = emit_original_count_fallback(original, assembly, target=target)
 fn = ir.Function(module, ir.FunctionType(i64, [pointer, i8]), symbol)
 handle, needle = fn.args
 b = ir.IRBuilder(fn.append_basic_block("entry"))
-empty = fn.append_basic_block("empty")
-setup = fn.append_basic_block("nonempty")
-length = b.call(count, [handle])
-b.cbranch(b.icmp_unsigned("==", length, ir.Constant(i64, 0)), empty, setup)
-b.position_at_end(empty)
-b.ret(ir.Constant(i64, 0))
-b.position_at_end(setup)
-payload = b.call(data, [handle])
-emit_count_loop(fn, b, payload, length, needle)''')
-    if sorted(compare.call_shapes(emit, "b", "call")) != sorted(["b.call(count, [handle])", "b.call(data, [handle])"]) or compare.call_shapes(emit, "b", "store"):
-        raise ValueError("Count managed owner must be only read, not retain or mutate")
+b.ret(b.call(fallback, [handle, needle]))''')
+    if compare.call_shapes(emit, "b", "call") != ["b.call(fallback, [handle, needle])"] or compare.call_shapes(emit, "b", "store"):
+        raise ValueError("Count entry must delegate to untouched owned scalar fallback")
+    owner.require_run(fns["emit_original_count_fallback"].body, text='''program, _, _ = locked_count_declarations(original, assembly, target=target)
+proof = checked_count_fallback(program, original, assembly, target=target)
+chosen = Program(program.token, [proof.function], [])
+analyzer = Analyzer(chosen, require_main=False, package_path=BYTEALG_PACKAGE,
+                    managed_count_fallback=proof)
+analyzer.analyze()
+validate_value_types(chosen)
+validate_pointer_flow(chosen)
+lowerer = Lowerer(chosen, target, "go_bytealg_count")
+module = lowerer.lower()
+fallback = module.globals[proof.function.abi_symbol]
+fallback.linkage = "internal"
+return module, fallback''')
+    # The source gate binds these exact source bytes and ASM, the checked AST
+    # recognizes the original three-statement count body and scalar equality.
+    check = fns["checked_count_fallback"]
+    if ast.unparse(check.body[-1]) != "return CountFallbackProof(fn, loop.exprs[0], original, assembly, target)":
+        raise ValueError("Count original source range identity changed")
+    owner.require_run(check.body, text="locked_count_declarations(original, assembly, target=target)\nmatches = [fn for fn in program.functions if fn.token.text == 'countGeneric']")
+    lower_methods = owner.functions(ordinary, "Lowerer")
+    capture = lower_methods["managed_count_range_inputs"]
+    owner.require_exact(capture, '''proof = self.source_function.managed_count_fallback
+if proof is None or ranged is not proof.range_expr or ranged.symbol is not self.source_function.parameters[0]:
+    raise ValueError("unproved managed Count fallback range")
+b = self.builder
+pointer, i64 = ir.IntType(8).as_pointer(), ir.IntType(64)
+count = ir.Function(self.module, ir.FunctionType(i64, [pointer]), "pcc_rt_managed_element_count")
+data = ir.Function(self.module, ir.FunctionType(pointer, [pointer]), "pcc_rt_managed_data")
+owner = b.load(self.slots[ranged.symbol])
+limit = b.call(count, [owner])
+origin = b.block
+get = self.function.append_basic_block("count_fallback_data")
+ready = self.function.append_basic_block("count_fallback_range_ready")
+b.cbranch(b.icmp_unsigned("!=", limit, ir.Constant(i64, 0)), get, ready)
+b.position_at_end(get)
+payload = b.call(data, [owner])
+b.branch(ready)
+b.position_at_end(ready)
+backing = b.phi(pointer)
+backing.add_incoming(ir.Constant(pointer, None), origin)
+backing.add_incoming(payload, get)
+return limit, backing''')
+    ranges = [node for node in ast.walk(lower_methods["statement"]) if isinstance(node, ast.If)
+              and ast.unparse(node.test) == "kind == 'range'"]
+    if len(ranges) != 1:
+        raise ValueError("Count original typed range changed")
+    ranged = ranges[0]
+    owner.require_run(ranged.body, text="managed_count = ranged.kind == 'managed_count_range'\nif managed_count:\n    limit, data = self.managed_count_range_inputs(ranged)" + (
+        "\nelif statement.evaluate_range or not array_range:\n"
+        "    value = self.expression(ranged)\n"
+        "    if uses_element and not span_range:\n"
+        "        self.builder.store(value, self.temps[id(ranged)])"))
+    owner.require_run(ranged.body, text='''self.builder.branch(check)
+self.builder.position_at_end(check)
+index = self.builder.load(index_slot)
+compare = (self.builder.icmp_signed if not (span_range or array_range) and integer_signed(ranged.type)
+           else self.builder.icmp_unsigned)
+self.builder.cbranch(compare("<", index, limit), body, done)
+self.builder.position_at_end(body)''')
+    reads = [n for n in ast.walk(ranged) if isinstance(n, ast.If)
+             and ast.unparse(n.test) == "span_range"]
+    if len(reads) != 1:
+        raise ValueError("Count loop must read the existing byte span only after the bounds check")
+    owner.require_run(reads[0].body, text="address = self.span_element_address(data, dtype.element, index)")
+    owner.require_run(ranged.body, text='''self.builder.position_at_end(post)
+self.builder.store(self.builder.add(index, ir.Constant(index_type, 1)), index_slot)
+self.builder.branch(check)
+self.builder.position_at_end(done)
+return''')
+    owner.require_exact(lower_methods["span_element_address"], "return data if zero_sized(element_type) else self.builder.gep(data, [index])")
+    # Keep the exact typed storage/read dispatch and the checked scalar body
+    # projection in the hash inventory, without changing the underlying proof
+    # assumptions about initialized live owner data.
+    semantic = owner.functions(sema, "Analyzer")
+    if "ranged is count_fallback.range_expr" not in ast.unparse(semantic["statement"]):
+        raise ValueError("Count fallback ordinary semantic range identity changed")
     methods = owner.functions(lowerer, "_ByteCountLowerer")
     if set(methods) != {"lower", "statement"}:
         raise ValueError("Count must inherit the checked acquisition/bounds/retirement methods")
@@ -80,7 +149,11 @@ self.builder.ret(result)
 return''')
     if ast.unparse(methods["statement"].body[-1]) != "super().statement(statement)":
         raise ValueError("Count acquisition/store route differs")
-    selected = [(name, fns[name]) for name in ("emit_count_loop", "emit_count_string_body", "emit_locked_count")]
+    selected = [(name, fns[name]) for name in ("checked_count_fallback", "emit_original_count_fallback",
+        "emit_count_loop", "emit_count_string_body", "emit_locked_count")]
+    selected += [("Lowerer.managed_count_range_inputs", capture), ("Lowerer.range", ranged),
+                 ("Lowerer.lower", lower_methods["lower"]), ("Lowerer.span_element_address", lower_methods["span_element_address"])]
+    selected += [("Analyzer." + name, semantic[name]) for name in ("__init__", "analyze", "analyze_function", "statement")]
     selected += [("byte_count_group." + name, methods[name]) for name in ("lower", "statement")]
     header = '''"""Projected Count owner/read states; generated, do not edit.
 

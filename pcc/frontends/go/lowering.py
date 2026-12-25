@@ -178,7 +178,10 @@ class Lowerer:
                     # //go:linkname: the definition's storage, one global.
                     self.globals[symbol] = self.globals[symbol.link_storage]
         for source in self.program.functions:
-            ftype = ir.FunctionType(ir_type(source.result), [ir_type(dtype) for _, dtype in source.params])
+            if source.managed_count_fallback is not None:
+                ftype = ir.FunctionType(ir_type(source.result), [ir.IntType(8).as_pointer(), ir_type(source.params[1][1])])
+            else:
+                ftype = ir.FunctionType(ir_type(source.result), [ir_type(dtype) for _, dtype in source.params])
             self.functions[source.abi_symbol] = ir.Function(self.module, ftype, source.abi_symbol)
             if source.token.text == "_" or (source.receiver is None and source.token.text == "init"):
                 self.functions[source.abi_symbol].linkage = "internal"
@@ -208,7 +211,9 @@ class Lowerer:
                 if id(expr) not in self.temps:
                     self.temps[id(expr)] = self.builder.alloca(ir_type(expr.type), name="array_temp_" + str(index))
             for index, symbol in enumerate(source.locals):
-                self.slots[symbol] = self.builder.alloca(ir_type(symbol.type), name="local_" + str(index))
+                dtype = (ir.IntType(8).as_pointer() if source.managed_count_fallback is not None
+                         and symbol is source.parameters[0] else ir_type(symbol.type))
+                self.slots[symbol] = self.builder.alloca(dtype, name="local_" + str(index))
             for symbol, argument in zip(source.parameters, self.function.args):
                 self.builder.store(argument, self.slots[symbol])
             self.source_function = source
@@ -404,7 +409,10 @@ class Lowerer:
             span_range = isinstance(dtype, SliceType)
             uses_element = len(statement.targets) == 2 and not (
                 statement.targets[-1].kind == "name" and statement.targets[-1].value == "_")
-            if statement.evaluate_range or not array_range:
+            managed_count = ranged.kind == "managed_count_range"
+            if managed_count:
+                limit, data = self.managed_count_range_inputs(ranged)
+            elif statement.evaluate_range or not array_range:
                 # Integer bounds are captured once, before any target address
                 # or body effects. Constants merely materialize a typed value.
                 value = self.expression(ranged)
@@ -415,11 +423,11 @@ class Lowerer:
                     self.builder.store(value, self.temps[id(ranged)])
             index_slot = self.temps[id(statement.range_index)]
             index_type = ir_type(statement.range_index.type)
-            if span_range:
+            if span_range and not managed_count:
                 # Capture the original span before the first iteration.
                 limit = self.builder.extract_value(value,1)
                 data = self.builder.extract_value(value,0) if uses_element else None
-            else:
+            elif not span_range:
                 limit = ir.Constant(index_type, dtype.count) if array_range else value
             self.builder.store(ir.Constant(index_type, 0), index_slot)
             check = self.function.append_basic_block("range_check")
@@ -1005,6 +1013,30 @@ class Lowerer:
         result.add_incoming(ir.Constant(ir.IntType(1), 1), equal_block)
         result.add_incoming(ir.Constant(ir.IntType(1), 0), unequal)
         return result
+
+    def managed_count_range_inputs(self, ranged):
+        """Only the source-proved full-byte formal can borrow its live backing."""
+        proof = self.source_function.managed_count_fallback
+        if proof is None or ranged is not proof.range_expr or ranged.symbol is not self.source_function.parameters[0]:
+            raise ValueError("unproved managed Count fallback range")
+        b = self.builder
+        pointer, i64 = ir.IntType(8).as_pointer(), ir.IntType(64)
+        count = ir.Function(self.module, ir.FunctionType(i64, [pointer]), "pcc_rt_managed_element_count")
+        data = ir.Function(self.module, ir.FunctionType(pointer, [pointer]), "pcc_rt_managed_data")
+        owner = b.load(self.slots[ranged.symbol])
+        limit = b.call(count, [owner])
+        origin = b.block
+        get = self.function.append_basic_block("count_fallback_data")
+        ready = self.function.append_basic_block("count_fallback_range_ready")
+        b.cbranch(b.icmp_unsigned("!=", limit, ir.Constant(i64, 0)), get, ready)
+        b.position_at_end(get)
+        payload = b.call(data, [owner])
+        b.branch(ready)
+        b.position_at_end(ready)
+        backing = b.phi(pointer)
+        backing.add_incoming(ir.Constant(pointer, None), origin)
+        backing.add_incoming(payload, get)
+        return limit, backing
 
     def string_range(self, statement):
         """Iterate the captured immutable bytes, not the source variable.

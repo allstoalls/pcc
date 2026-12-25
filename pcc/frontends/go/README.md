@@ -1526,5 +1526,8 @@ The exact Go 1.27.3 Linux/amd64 v1 `internal/bytealg.Count` and
 nil) and an ordinary immutable static string descriptor, respectively.
 Both count equal bytes under the logical length, not runes or substrings.
 Only the ordinary one-owner bounded initialization/call/retire component
-is admitted for managed Count; that is not general slice aliases/subviews
-or full original bytealg, bytes, strings, or math/bits qualification.
+is admitted for managed Count. The owned scalar Count symbol invokes the
+actual original Go `countGeneric` body through ordinary typed range
+lowering, using one proved borrowed live full-owner parameter, not a
+manufactured slice header. That is not general slice aliases/subviews or
+full original bytealg, bytes, strings, or math/bits qualification.

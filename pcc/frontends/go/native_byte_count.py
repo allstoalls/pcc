@@ -1,10 +1,11 @@
 """Exact original Go byte count owners, on checked full managed bytes/static strings."""
+from dataclasses import dataclass
 from hashlib import sha256
 from pcc.frontends.go.lowering import function_symbol, ir_type
 from pcc.frontends.go.native_bytealg import BYTEALG_PACKAGE
 from pcc.frontends.go.records import NativeFunctionBinding
 from pcc.frontends.go.source_plan import GoSourcePlanError, TRIPLE
-from pcc.frontends.go.syntax import GoParser, SliceSyntax
+from pcc.frontends.go.syntax import GoParser, Program, SliceSyntax
 from pcc.frontends.go.types import SliceType
 from pcc.ir.compat import ir
 
@@ -37,6 +38,83 @@ def locked_count_declarations(original, assembly, *, target):
                 or (kind == "string" and dtype != "string")):
             raise GoSourcePlanError("Go Count original input type differs")
     return program, functions["Count"], functions["CountString"]
+
+
+@dataclass(frozen=True)
+class CountFallbackProof:
+    function: object
+    range_expr: object
+    original: bytes
+    assembly: bytes
+    target: str
+
+
+def checked_count_fallback(program, original, assembly, *, target):
+    """Recognize only the unchanged original ordinary Count fallback body.
+
+    The locked source bytes and selected assembly are checked independently
+    before the ordinary AST is accepted. No arbitrary slice formal acquires
+    the full-owner borrow contract.
+    """
+    locked_count_declarations(original, assembly, target=target)
+    matches = [fn for fn in program.functions if fn.token.text == "countGeneric"]
+    if program.token.text != "bytealg" or len(matches) != 1:
+        raise GoSourcePlanError("Go countGeneric requires its original package/body")
+    fn = matches[0]
+    if (fn.token.filename != COUNT_SOURCE or (fn.token.line, fn.token.column) != (16, 6)
+            or fn.declaration_only or fn.receiver is not None or fn.type_parameters or fn.variadic
+            or fn.result != "int" or len(fn.params) != 2
+            or tuple(t.text for t, _ in fn.params) != ("b", "c")
+            or not isinstance(fn.params[0][1], SliceSyntax) or fn.params[0][1].element != "uint8"
+            or fn.params[1][1] != "uint8" or len(fn.body) != 3
+            or any(link.local == "countGeneric" for link in program.linknames)):
+        raise GoSourcePlanError("Go countGeneric exact original signature/body differs")
+    init, loop, finish = fn.body
+
+    def name(expr, text):
+        return expr.kind == "name" and expr.value == text and not expr.args
+
+    if (init.kind != ":=" or [t.text for t in init.names] != ["n"] or len(init.exprs) != 1
+            or init.exprs[0].kind != "integer" or init.exprs[0].value != "0"
+            or len(init.targets) != 1 or not name(init.targets[0], "n")
+            or loop.kind != "range" or not loop.range_declaration or len(loop.exprs) != 1
+            or not name(loop.exprs[0], "b") or len(loop.targets) != 2
+            or not name(loop.targets[0], "_") or not name(loop.targets[1], "x")
+            or [t.text for t in loop.names] != ["_", "x"] or len(loop.body) != 1
+            or finish.kind != "return" or len(finish.exprs) != 1 or not name(finish.exprs[0], "n")):
+        raise GoSourcePlanError("Go countGeneric original local/range/return shape differs")
+    branch = loop.body[0]
+    if (branch.kind != "if" or branch.init is not None or branch.otherwise or len(branch.exprs) != 1
+            or len(branch.body) != 1):
+        raise GoSourcePlanError("Go countGeneric original branch differs")
+    equality = branch.exprs[0]
+    inc = branch.body[0]
+    if (equality.kind != "binary" or equality.value != "==" or len(equality.args) != 2
+            or not name(equality.args[0], "x") or not name(equality.args[1], "c")
+            or inc.kind != "++" or len(inc.targets) != 1 or not name(inc.targets[0], "n")
+            or any(stmt.label is not None for stmt in (init, loop, branch, inc, finish))):
+        raise GoSourcePlanError("Go countGeneric original equality/increment differs")
+    return CountFallbackProof(fn, loop.exprs[0], original, assembly, target)
+
+
+def emit_original_count_fallback(original, assembly, *, target):
+    """Use the ordinary source analyzer and scalar/control lowering for Count."""
+    from pcc.frontends.go.lowering import Lowerer
+    from pcc.frontends.go.pointer_flow import validate_pointer_flow
+    from pcc.frontends.go.sema import Analyzer, validate_value_types
+    program, _, _ = locked_count_declarations(original, assembly, target=target)
+    proof = checked_count_fallback(program, original, assembly, target=target)
+    chosen = Program(program.token, [proof.function], [])
+    analyzer = Analyzer(chosen, require_main=False, package_path=BYTEALG_PACKAGE,
+                        managed_count_fallback=proof)
+    analyzer.analyze()
+    validate_value_types(chosen)
+    validate_pointer_flow(chosen)
+    lowerer = Lowerer(chosen, target, "go_bytealg_count")
+    module = lowerer.lower()
+    fallback = module.globals[proof.function.abi_symbol]
+    fallback.linkage = "internal"
+    return module, fallback
 
 
 def emit_count_loop(function, b, payload, length, needle):
@@ -84,20 +162,11 @@ def emit_locked_count(original, assembly, *, target, name):
         fn = ir.Function(module, ir.FunctionType(i64, [ir_type("string"), i8]), symbol)
         emit_count_string_body(fn)
     elif name == "Count":
-        count = ir.Function(module, ir.FunctionType(i64, [pointer]), "pcc_rt_managed_element_count")
-        data = ir.Function(module, ir.FunctionType(pointer, [pointer]), "pcc_rt_managed_data")
+        module, fallback = emit_original_count_fallback(original, assembly, target=target)
         fn = ir.Function(module, ir.FunctionType(i64, [pointer, i8]), symbol)
         handle, needle = fn.args
         b = ir.IRBuilder(fn.append_basic_block("entry"))
-        empty = fn.append_basic_block("empty")
-        setup = fn.append_basic_block("nonempty")
-        length = b.call(count, [handle])
-        b.cbranch(b.icmp_unsigned("==", length, ir.Constant(i64, 0)), empty, setup)
-        b.position_at_end(empty)
-        b.ret(ir.Constant(i64, 0))
-        b.position_at_end(setup)
-        payload = b.call(data, [handle])
-        emit_count_loop(fn, b, payload, length, needle)
+        b.ret(b.call(fallback, [handle, needle]))
     else:
         raise GoSourcePlanError("Go Count unknown owner")
     return module, symbol

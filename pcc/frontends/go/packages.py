@@ -243,14 +243,18 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
         managed_compare_binding = None
         native_cmpstring_binding = component_cmpstring
         native_count_bindings = component_count
+        managed_count_fallback = None
         if instances is not None and (instance.native_count_assembly or
                                      instance.logical == "internal/bytealg" and {"Count", "CountString"}.intersection(instance.native_functions)):
-            from pcc.frontends.go.native_byte_count import verify_count_source_bindings
+            from pcc.frontends.go.native_byte_count import COUNT_SOURCE, checked_count_fallback, verify_count_source_bindings
             if path != instance.logical:
                 raise ValueError("Go Count requires its exact original normal instance")
             native_count_bindings = verify_count_source_bindings(
                 units, instance.logical, instance.native_functions, target_triple,
                 instance.native_count_assembly, names=("Count", "CountString"))
+            originals = [source.encode() for name, source in units if name == COUNT_SOURCE]
+            managed_count_fallback = checked_count_fallback(
+                program, originals[0], instance.native_count_assembly, target=target_triple)
         compare_owners = ({} if instances is None else {name: binding for name, binding
                           in instance.native_functions.items() if name not in native_count_bindings})
         if any(binding.parameter_carrier for binding in compare_owners.values()):
@@ -279,7 +283,8 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                             managed_byte_binding=managed_byte_binding,
                             managed_compare_binding=managed_compare_binding,
                             native_cmpstring_binding=native_cmpstring_binding,
-                            native_count_bindings=native_count_bindings)
+                            native_count_bindings=native_count_bindings,
+                            managed_count_fallback=managed_count_fallback)
         if owned:
             analyzer.owned_surface = frozenset(
                 [dtype.token.text for dtype in program.types] + [function.token.text for function in program.functions]
@@ -367,6 +372,7 @@ def link_object_symbols(programs, analyzed):
                     or definition.native_byte_compare_binding is not None
                     or definition.native_cmpstring_binding is not None
                     or definition.native_count_binding is not None
+                    or definition.managed_count_fallback is not None
                     or lowered(function) != lowered(definition)):
                 raise UnsupportedGo(function.link_directive.token, "go.unsupported.linkname-directives",
                                     "linkname declaration " + function.token.text

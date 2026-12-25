@@ -76,10 +76,20 @@ def test_count_actual_owned_ir_and_existing_full_owner():
     assert "pcc_rt_managed_drop" in caller and "store i8" in caller and "icmp ult i64" in caller
     owner, native_symbol = emit_locked_count(declaration, assembly, target=TARGET, name="Count")
     body = owner.globals[native_symbol].render()
-    assert body.count("call i64 (ptr) @pcc_rt_managed_element_count") == 1
-    assert body.count("call ptr (ptr) @pcc_rt_managed_data") == 1
-    assert "icmp ult i64" in body and "icmp eq i8" in body and "store " not in body
-    assert "pcc_rt_managed_alloc" not in body and "pcc_rt_managed_drop" not in body
+    from pcc.frontends.go.lowering import function_symbol
+    from pcc.frontends.go.native_byte_count import emit_original_count_fallback
+    fallback_symbol = function_symbol("countGeneric", "internal/bytealg")
+    fallback = owner.globals[fallback_symbol].render()
+    separate, checked = emit_original_count_fallback(declaration, assembly, target=TARGET)
+    assert checked.name == fallback_symbol and fallback == separate.globals[fallback_symbol].render()
+    assert "call i64 (ptr, i8) @" + fallback_symbol in body
+    assert "pcc_rt_managed_data" not in body and "store " not in body
+    assert fallback.startswith("define internal i64")
+    assert fallback.count("call i64 (ptr) @pcc_rt_managed_element_count") == 1
+    assert fallback.count("call ptr (ptr) @pcc_rt_managed_data") == 1
+    assert "range_check" in fallback and "icmp ult i64" in fallback and "icmp eq i8" in fallback
+    assert "count_fallback_data" in fallback and "count_fallback_range_ready" in fallback
+    assert "pcc_rt_managed_alloc" not in fallback and "pcc_rt_managed_drop" not in fallback
     for item in (module, owner):
         verify_ir_text(str(item)); parse_relocatable(emit_owned_object(str(item), TARGET))
     assert emit_owned_object(str(owner),TARGET) == obj
@@ -103,6 +113,8 @@ def test_countstring_actual_ordinary_static_string_ir():
     for item in (module, body):
         verify_ir_text(str(item)); parse_relocatable(emit_owned_object(str(item),TARGET))
     assert emit_owned_object(str(body),TARGET) == obj
+    # Unchanged independently qualified static string Count object.
+    assert binding.object_sha256 == "1736e4d5f5fc3252ea684cb1a2ba5598275e53680b072b572a9e611ab04d74d0"
 
 
 @pytest.mark.parametrize("old,new",[
@@ -134,6 +146,31 @@ def test_count_locked_source_assembly_and_object_binding():
                     {name:mutant},TARGET,assembly,names=(name,))
     with pytest.raises(GoSourcePlanError):
         source_count_binding(declaration,assembly,target="arm64-apple-darwin",name="Count")
+
+
+def test_original_count_fallback_requires_exact_checked_typed_body():
+    from pcc.frontends.go.native_byte_count import checked_count_fallback, locked_count_declarations
+    from pcc.frontends.go.native_byte_compare import source_compare_binding,COMPARE_SOURCE,COMPARE_ASSEMBLY
+    from pcc.frontends.go.sema import Analyzer
+    from pcc.frontends.go.syntax import GoParser,Program
+    _,raw,assembly=count_inputs()
+    original,_,_=locked_count_declarations(raw,assembly,target=TARGET)
+    proof=checked_count_fallback(original,raw,assembly,target=TARGET)
+    chosen=Program(original.token,[proof.function],[])
+    # Exact ordinary source without the source-bound full-owner proof still
+    # lacks a general slice-parameter contract.
+    with pytest.raises(UnsupportedGo) as gap:
+        Analyzer(chosen,require_main=False,package_path="internal/bytealg").analyze()
+    assert gap.value.code == "go.unsupported.slice-storage"
+    assert (gap.value.filename,gap.value.line,gap.value.column)==(COUNT_SOURCE,16,21)
+    # A parsed AST changed independently of the locked bytes cannot claim it.
+    for old,new in ((b"n++",b"n--"),(b"x == c",b"x != c"),(b"n := 0",b"n := 1")):
+        bad=GoParser().parse(raw.replace(old,new,1).decode(),COUNT_SOURCE,require_main=False)
+        with pytest.raises(GoSourcePlanError):
+            checked_count_fallback(bad,raw,assembly,target=TARGET)
+    compare,_=source_compare_binding((UPSTREAM/COMPARE_SOURCE).read_bytes(),
+                                     (UPSTREAM/COMPARE_ASSEMBLY).read_bytes(),target=TARGET)
+    assert compare.object_sha256=="60e046563c898778d5775d901f0878ccd308190f83810b33390f9f9147a84b6b"
 
 
 def test_countstring_keeps_existing_string_and_alias_restrictions():
@@ -190,7 +227,28 @@ func TestPCCCount(t *testing.T) {
     }
 }
 '''
-    sources=(COUNT_CONSUMER,COUNT_NIL,driver)
+    # The reference test-only same-package wrapper calls the unchanged
+    # private upstream function (the test itself is in an external package,
+    # avoiding a testing -> internal/bytealg import cycle).
+    fallback_export='''package bytealg
+func PCCCountGenericForTest(b []byte,c byte) int {return countGeneric(b,c)}
+'''
+    fallback_driver='''package bytealg_test
+import ("testing"; "internal/bytealg")
+func TestPCCCountFallback(t *testing.T) {
+    if bytealg.PCCCountGenericForTest(nil,255)!=0 || bytealg.PCCCountGenericForTest([]byte{},0)!=0 {t.Fatal("nil/empty fallback")}
+    for _,n:=range []int{1,7,8,16,63,64,257,4096} {
+        b:=make([]byte,n)
+        for i:=range b { b[i]=byte(i*37) }
+        for j:=0;j<256;j++ {
+            want:=0
+            for i:=range b {if b[i]==byte(j) {want++}}
+            if bytealg.PCCCountGenericForTest(b,byte(j))!=want || bytealg.Count(b,byte(j))!=want {t.Fatal("original fallback")}
+        }
+    }
+}
+'''
+    sources=(COUNT_CONSUMER,COUNT_NIL,driver,fallback_driver,fallback_export)
     mapping={}
     for i,source in enumerate(sources):
         filename="pcc_count_"+str(i)+"_test.go"
@@ -203,7 +261,7 @@ func TestPCCCount(t *testing.T) {
     assert not string_virtual.exists()
     mapping[str(string_virtual)]=str(STRING_FIXTURE.resolve())
     overlay=tmp_path/"overlay.json";overlay.write_text(json.dumps({"Replace":mapping}))
-    inputs=(str(go),"test","-overlay",str(overlay),"-run","^TestPCCCount$","-count=1","-v","internal/bytealg")
+    inputs=(str(go),"test","-overlay",str(overlay),"-run","^TestPCCCount(Fallback)?$","-count=1","-v","internal/bytealg")
     first=subprocess.run(inputs,cwd=tmp_path,env=env,capture_output=True,timeout=120)
     second=subprocess.run([str(go),"run","-overlay",str(overlay),str(string_virtual)],
                           cwd=root/"src",env=env,capture_output=True,timeout=120)
@@ -211,7 +269,10 @@ func TestPCCCount(t *testing.T) {
         "go_sha256":sha256(go.read_bytes()).hexdigest(),"source_sha256":COUNT_SOURCE_SHA256,
         "assembly_sha256":COUNT_ASSEMBLY_SHA256,"consumer_sha256":[sha256(s.encode()).hexdigest() for s in sources[:2]],
         "countstring_consumer_sha256":sha256(STRING_FIXTURE.read_bytes()).hexdigest(),
+        "fallback_reference_driver_sha256":sha256(fallback_driver.encode()).hexdigest(),
+        "fallback_reference_wrapper_sha256":sha256(fallback_export.encode()).hexdigest(),
         "results":[{"status":r.returncode,"stdout":r.stdout.hex(),"stderr":r.stderr.hex()} for r in (first,second)]},indent=2))
-    assert first.returncode==0 and b"--- PASS: TestPCCCount" in first.stdout,first.stderr
+    assert first.returncode==0 and b"--- PASS: TestPCCCount " in first.stdout,first.stderr
+    assert b"--- PASS: TestPCCCountFallback " in first.stdout,first.stderr
     assert (second.returncode,second.stdout,second.stderr)==(0,b"",b"")
     assert not any(Path(name).exists() for name in mapping)

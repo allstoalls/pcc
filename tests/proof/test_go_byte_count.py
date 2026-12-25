@@ -16,7 +16,10 @@ def test_go_byte_count_kernel():
     ("emitter",'b.icmp_unsigned("<", index, length)','b.icmp_unsigned("<=", index, length)'),
     ("emitter",'b.icmp_unsigned("==", value, needle)','b.icmp_unsigned("!=", value, needle)'),
     ("emitter",'counted = b.add(total, increment)','counted = b.add(total, one)'),
-    ("emitter",'payload = b.call(data, [handle])','payload = b.call(data, [needle])'),
+    ("emitter",'b.ret(b.call(fallback, [handle, needle]))','b.ret(ir.Constant(i64, 0))'),
+    ("ordinary",'payload = b.call(data, [owner])','payload = b.call(data, [limit])'),
+    ("ordinary",'self.builder.cbranch(compare("<", index, limit), body, done)',
+                'self.builder.cbranch(compare("<=", index, limit), body, done)'),
     ("lowerer",'result = self.builder.call(self.functions[expr.symbol.abi_symbol], args)\n            self.retire()',
                'self.retire()\n            result = self.builder.call(self.functions[expr.symbol.abi_symbol], args)'),
 ])
