@@ -256,9 +256,9 @@ def test_unknown_raw_nodes_and_parser_field_drift_fail_closed():
     # Check the exact suffix on the reviewed nodes so new fields still fail.
     ranged_nodes = {
         "_Num", "_ComplexNum", "_Str", "_Bytes", "_Name", "_BinOp", "_Call",
-        "_Await", "_Assign", "_Attr", "_Subscript", "_Slice", "_List", "_Tuple",
-        "_UnaryOp", "_BoolOp", "_Compare", "_Bool", "_None", "_Dict", "_Set",
-        "_Lambda", "_Ternary", "_Comp", "_Yield", "_Starred",
+        "_Await", "_Assign", "_ClassDef", "_Raise", "_Attr", "_Subscript", "_Slice",
+        "_List", "_Tuple", "_UnaryOp", "_BoolOp", "_Compare", "_Bool", "_None",
+        "_Dict", "_Set", "_Lambda", "_Ternary", "_Comp", "_Yield", "_Starred",
     }
     assert ranged_nodes <= proof._RAW_FIELDS.keys()
     for name, expected in proof._RAW_FIELDS.items():
