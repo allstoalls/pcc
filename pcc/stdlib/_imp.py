@@ -39,7 +39,7 @@ check_hash_based_pycs = "default"
 # Of the .pyc files that this program reads and writes: 50000 and up, where
 # CPython has 3000 and up, before "\r\n". It is one more when a stored code
 # object (_pcc_compile.stored) or one of its instructions changes.
-pyc_magic_number_token = 50002 | 0x0A0D << 16
+pyc_magic_number_token = 50003 | 0x0A0D << 16
 
 # The modules that CPython always has as frozen ones.
 _FROZEN = ("_frozen_importlib", "_frozen_importlib_external")

@@ -57,7 +57,7 @@ _cell_variable: "extern" = extern("py_cell_variable", (c_obj,), c_obj)
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
     "function", "_build_class", "_generate", "_generate_async", "_await", "eval_code", "_handle", "resolve",
-    "_evaluate_arguments", "_add_leaves",
+    "_evaluate_arguments", "_add_leaves", "_fake_globals",
 )
 
 _FILENAME = "<string>"
@@ -1793,8 +1793,6 @@ def _build_class(frame, stack, arg):
     result = kind(name, bases, names, **keywords)
     if isinstance(result, type):
         if names_cell is not None:
-            if "__classdictcell__" in result.__dict__:
-                type.__delattr__(result, "__classdictcell__")
             names_cell[0] = result.__dict__
         if cell is not None:
             _check_class_cell(cell[0], name, result)
@@ -2003,10 +2001,47 @@ def _groups():
 # ------------------------------------------------------------------ annotations and type parameters
 
 
+class _StandIns(dict):
+    """The globals of an annotation function that runs without the values of
+    its names: of all, or of those that have none in ``frame``."""
+
+    def __init__(self, frame, given):
+        self.frame = frame
+        self.given = given
+
+    def __missing__(self, name):
+        if self.frame is not None:
+            try:
+                return _global(self.frame, name)
+            except NameError:
+                pass
+        return self.given[name]
+
+
 def _fake_globals(frame, stack, arg):
-    """An annotation function gives no text and no forward references."""
-    if frame.fast[0] > 2:
+    """Whether annotationlib asks an annotation function for its result with
+    stand-ins for names (annotationlib._FakeGlobals). That result is left in
+    the function's argument."""
+    asked = frame.fast[0]
+    if asked > 2:
         raise NotImplementedError
+    given = None if type(asked) is int else getattr(asked, "_pcc_names", None)
+    stack.append(given is not None)
+    if given is None:
+        return
+    every = asked.every
+    code = frame.code
+    fast = list(frame.fast)
+    fast[0] = 2
+    slot = code._size - len(code._freevars)
+    for name in code._freevars:
+        if name == "__classdict__":
+            if every:
+                fast[slot] = [{}]
+        elif every or fast[slot][0] is _UNBOUND:
+            fast[slot] = [given[name]]
+        slot += 1
+    frame.fast[0] = _start(_Frame(code, _StandIns(None if every else frame, given), None, frame.builtin_names, fast))
 
 
 def _make_type_parameter(frame, stack, arg):
