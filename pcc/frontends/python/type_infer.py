@@ -446,7 +446,6 @@ _CLASS_LOWERING_HOST_METHODS = (
     "emit_methods",
     "emit_self_attr_load",
     "emit_self_attr_store",
-    "emit_super_lookup",
     "lookup_class_attr",
     "lookup_field_index",
 )

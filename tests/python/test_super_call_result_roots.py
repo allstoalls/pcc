@@ -114,26 +114,18 @@ def _emit(source, monkeypatch):
     return text, parsed, blocks
 
 
-def _super_lookups(instructions):
-    return {ins.data[0] for ins in instructions
-            if ins.kind == "call" and ins.data[2] == "py_super_lookup"}
+def _is_super_invocation(ins):
+    # The declared parent's method is called directly. Whatever else the
+    # receiver's MRO has goes through the ordinary call protocol.
+    return ins.kind == "call" and ins.data[2] in (
+        "user_super_result_Base_value", "py_obj_call_method_kwargs")
 
 
-def _is_super_invocation(ins, looked_up):
-    # The native branch calls the looked-up function directly or through an
-    # identity-cast alias named ``.super.fn.``.
-    return ins.kind == "call" and (
-        ins.data[2] in ("py_func_call", "py_func_call_kwargs")
-        or ".super.fn." in ins.data[2]
-        or (ins.data[3] and ins.data[2] in looked_up))
-
-
-def _contract(parsed, blocks, *, static=False):
+def _contract(parsed, blocks):
     roots = RootSlotContract(blocks, parsed.globals_)
-    looked_up = _super_lookups(ins for _, _, ins in roots.rows)
     invocations = [(block, index, ins) for block, index, ins in roots.rows
-                   if _is_super_invocation(ins, looked_up)]
-    assert len(invocations) == (1 if static else 2)
+                   if _is_super_invocation(ins)]
+    assert len(invocations) == 2
     outputs = []
     for block, index, invoke in invocations:
         published = block.instructions[index + 1]
@@ -162,9 +154,11 @@ def test_original_super_arithmetic_result_is_an_authoritative_operand(monkeypatc
 def test_super_result_dispatch_branches_publish_into_same_root(monkeypatch, kind):
     source = "def keep(value):\n    return value\n" + CASES[kind]
     text, parsed, blocks = _emit(source, monkeypatch)
-    invocations, roots = _contract(parsed, blocks, static=kind == "staticmethod")
-    if kind in ("keywords", "variadic", "splats"):
-        assert any(ins.data[2] == "py_func_call_kwargs" for _, _, ins in invocations)
+    _contract(parsed, blocks)
+    operands = re.findall(
+        r"@py_obj_call_method_kwargs\(ptr (%[-.\w]+), ptr (%[-.\w]+), ptr (%[-.\w]+), ptr (%[-.\w]+|null)\)", text)
+    assert len(operands) == 1, text
+    assert (operands[0][3] != "null") == (kind in ("keywords", "variadic", "splats"))
     # One collector: the binder inputs stay owned references until the call
     # returns. They take no temporary root or pin, and the publication store
     # cannot raise, so it has no cleanup edge of its own.
@@ -172,22 +166,18 @@ def test_super_result_dispatch_branches_publish_into_same_root(monkeypatch, kind
                    for block in blocks)
     assert not re.search(r"super\.[-.\w]*\.tmp\.root", text)
     assert not re.search(r"\bcall [^\n]*@pcc_gc_unpin\(", text)
-    if kind != "staticmethod":
-        binder_calls = re.findall(
-            r"@py_func_call(?:_kwargs)?\(ptr %[-.\w]+((?:, ptr %[-.\w]+)+)\)", text)
-        assert binder_calls, text
-        for operands in binder_calls:
-            for operand in re.findall(r"%[-.\w]+", operands):
-                assert "@pcc_gc_release(ptr " + operand + ")" in text, operand
+    # The method, its receiver, the arguments and the keywords.
+    for operand in operands[0]:
+        if operand != "null":
+            assert "@pcc_gc_release(ptr " + operand + ")" in text, operand
 
 
-@pytest.mark.parametrize("branch", ["raw", "pyfunc"])
+@pytest.mark.parametrize("branch", ["raw", "found"])
 def test_result_contract_rejects_missing_publication(monkeypatch, branch):
     _text, parsed, blocks = _emit(ALIGNMENT, monkeypatch)
     block = next(block for block in blocks if ".super." + branch + "." in block.name)
-    looked_up = _super_lookups(ins for item in blocks for ins in item.instructions)
     index = next(index for index, ins in enumerate(block.instructions)
-                 if _is_super_invocation(ins, looked_up))
+                 if _is_super_invocation(ins))
     assert block.instructions[index + 1].kind == "store"
     blocks = [SimpleNamespace(name=item.name, instructions=list(item.instructions),
                               terminator=item.terminator) for item in blocks]
@@ -211,18 +201,15 @@ def test_super_scalar_and_void_results_keep_scalar_boxing(monkeypatch, annotatio
         assert "@py_float_from_f64" in text
 
 
-@pytest.mark.parametrize("kind,helper", [
-    ("instance", "_emit_direct_method_ptr_call"),
-    ("staticmethod", "_emit_static_method_ptr_call"),
-])
-def test_raw_method_results_cannot_be_published_as_managed_objects(monkeypatch, kind, helper):
-    original = getattr(L1CodeGen, helper)
+@pytest.mark.parametrize("kind", ["instance", "staticmethod"])
+def test_raw_method_results_cannot_be_published_as_managed_objects(monkeypatch, kind):
+    original = L1CodeGen._emit_super_method_call
 
-    def raw_method(self, method_ptr, method_fn, *args, **kwargs):
+    def raw_method(self, looked_up, method_fn, *args, **kwargs):
         self._manual_pointer_abi_functions.add(method_fn.name)
-        return original(self, method_ptr, method_fn, *args, **kwargs)
+        return original(self, looked_up, method_fn, *args, **kwargs)
 
-    monkeypatch.setattr(L1CodeGen, helper, raw_method)
+    monkeypatch.setattr(L1CodeGen, "_emit_super_method_call", raw_method)
     with pytest.raises(L1CodegenError, match="raw-pointer method ABI cannot publish"):
         _emit("def keep(value):\n    return value\n" + CASES[kind], monkeypatch)
 

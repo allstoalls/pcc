@@ -104,7 +104,7 @@ def test_unprovided_base_takes_the_run_time_super(name):
     header = "from .base import Base\n"
     body = _init_body(_emit(header + implicit))
     _assert_native_body(body)
-    assert "py_super_getattr" in _callees(body)
+    assert "py_super_method" in _callees(body)
     body = _init_body(_emit(header + explicit))
     _assert_native_body(body)
     # Base.__init__ is looked up on Base's value, then called.
@@ -116,7 +116,7 @@ def test_two_unprovided_bases_take_the_run_time_super():
               "    def __init__(self, x):\n        super().__init__(x)\n")
     body = _init_body(_emit(source))
     _assert_native_body(body)
-    assert "py_super_getattr" in _callees(body)
+    assert "py_super_method" in _callees(body)
 
 
 def test_owned_module_base_stays_an_explicit_error():
@@ -130,7 +130,7 @@ def test_assignment_bound_base_takes_the_run_time_super():
     source = ("import mod\nBase = mod.Base\n\n\nclass Derived(Base):\n    def __init__(self, x):\n"
               "        super().__init__(x)\n")
     callees = _callees(_init_body(_emit(source)))
-    assert "py_super_getattr" in callees
+    assert "py_super_method" in callees
     assert not any(callee.startswith("py_cpy_") for callee in callees)
 
 
@@ -158,7 +158,7 @@ def test_standalone_library_compile_of_the_package_module(tmp_path):
                             capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stderr
     callees = _callees(_init_body(output.read_text()))
-    assert "py_super_getattr" in callees
+    assert "py_super_method" in callees
     assert not any(callee.startswith("py_cpy_") for callee in callees)
     assert "no-libpython function unavailable" not in output.read_text()
 

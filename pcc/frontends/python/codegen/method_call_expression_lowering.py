@@ -48,6 +48,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_STR
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_SENTINELS
+from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
 from pcc.frontends.python.codegen.set_lowering import SET_ALGEBRA_METHOD_NAMES
 from pcc.frontends.python.codegen.text_method_contract import (
     text_method_operands_proven,
@@ -864,6 +865,18 @@ class MethodCallExpressionLoweringMixin:
                 found = True
         return provider if found else None
 
+    def _published_method_entry(self, owner, name, fn, fd):
+        """The native entry that ``owner``'s function object for the instance
+        method ``name`` has when a call may run its body ``fn`` directly
+        instead, or None."""
+        if (name in getattr(owner, "may_park_methods", set())
+                or owner.name + "." + name in getattr(self, "_vthread_may_park_method_keys", set())
+                or id(fd) in getattr(self, "_vthread_may_park_method_ids", set())):
+            return None
+        if owner.owning_module and owner.owning_module != self.ast_module.name:
+            return self._external_method_adapter(owner, fn, name)
+        return self._own_method_adapter(owner, name)
+
     def _external_method_adapter(self, info, fn, method_name):
         """The native entry another module published for this method, or None.
 
@@ -878,7 +891,7 @@ class MethodCallExpressionLoweringMixin:
         if (not owner or owner == self.ast_module.name or not class_name
                 or not isinstance(table, dict)
                 or not class_name.isascii() or not method_name.isascii()
-                or method_name.startswith("__")):
+                or method_name.startswith("__") and not method_name.endswith("__")):
             return None
         provider = table.get(owner)
         if not isinstance(provider, dict):
@@ -948,7 +961,8 @@ class MethodCallExpressionLoweringMixin:
                 or fd.is_async or fd.manual_pointer_abi or info.valueclass
                 or info.owning_module and info.owning_module != self.ast_module.name
                 or role is None
-                or method_name.startswith("__") or fn.name in self._manual_pointer_abi_functions
+                or method_name.startswith("__") and not method_name.endswith("__")
+                or fn.name in self._manual_pointer_abi_functions
                 or self.class_lowering.method_name_is_closure(info, method_name)):
             return None
         orig_name = info.name + "_" + method_name + role
@@ -1106,15 +1120,8 @@ class MethodCallExpressionLoweringMixin:
         adapter = None
         if (allow_direct and kind == "instance" and not self._live_method_dispatch
                 and not self._ordinary_call_needs_runtime_binding(expr, fd, True)
-                and attr.name not in getattr(owner, "may_park_methods", set())
-                and owner.name + "." + attr.name not in getattr(
-                    self, "_vthread_may_park_method_keys", set())
-                and id(fd) not in getattr(self, "_vthread_may_park_method_ids", set())
                 and _operands_can_lower_twice(operands)):
-            if owner.owning_module and owner.owning_module != self.ast_module.name:
-                adapter = self._external_method_adapter(owner, fn, attr.name)
-            else:
-                adapter = self._own_method_adapter(owner, attr.name)
+            adapter = self._published_method_entry(owner, attr.name, fn, fd)
         if adapter is not None and getattr(self, "_generator_ctx_stack", ()):
             from pcc.frontends.python.codegen.generator_lowering import (
                 _spill_function, generator_expr_suspends,
@@ -2130,105 +2137,44 @@ class MethodCallExpressionLoweringMixin:
                     operands = _literal_super_arguments(self, expr, parent_fd, skip_self)
                 elif self._super_call_needs_runtime_binding(expr.args, expr.kwargs, parent_fd, skip_self):
                     operands = None
-                if operands is None or self._super_receiver_needs_runtime_check(
-                    super_args, current_method_kind, receiver_name,
-                ) or (
-                    parent_info.method_kinds.get(attr.name, "instance") == "static"
-                    and self.class_lowering.method_name_is_closure(parent_info, attr.name)
-                ):
+                method_fn = parent_info.methods[attr.name]
+                kind = parent_info.method_kinds.get(attr.name, "instance")
+                code = method_fn
+                if kind == "instance":
+                    code = self._published_method_entry(parent_info, attr.name, method_fn, parent_fd)
+                if (operands is None or code is None or self._super_receiver_needs_runtime_check(
+                        super_args, current_method_kind, receiver_name)
+                        or self.class_lowering.method_name_is_closure(parent_info, attr.name)):
                     # CPython's supercheck decides from the receiver's value
-                    # whether it is an instance or a class; a closure
-                    # staticmethod's captures live in its published object.
+                    # whether it is an instance or a class; a closure method's
+                    # captures live in the object its class published.
                     # Dynamic packs also need the published signature.
                     # A missing **key can select a default, so reading every
                     # remaining parameter from the mapping is incorrect.
                     return self._emit_dynamic_super_call(
-                        expr, attr.name, from_class, super_args,
-                        declared=(
-                            parent_info.methods[attr.name],
-                            self.class_lowering._find_method_def(parent_info.name, attr.name),
-                        ),
+                        expr, attr.name, from_class, super_args, declared=(method_fn, parent_fd),
                     )
-                if len(super_args) == 2:
-                    recv_expr = super_args[1]
-                    recv_val = self._emit_expr(recv_expr)
-                    recv_class_name = (
-                        (
-                            getattr(self, "env_class_object_hint", {}).get(
-                                recv_expr.ident
-                            )
-                            or self._resolve_class_alias(recv_expr.ident)
-                        )
-                        if isinstance(recv_expr, Name)
-                        else None
-                    )
-                    receiver_is_local_class_object = isinstance(
-                        recv_expr, Name
-                    ) and recv_expr.ident in getattr(self, "env_class_object_hint", {})
-                    receiver_is_named_class = (
-                        isinstance(recv_expr, Name)
-                        and recv_class_name in self.class_lowering.classes
-                        and (
-                            recv_expr.ident not in self.env
-                            or receiver_is_local_class_object
-                        )
-                    )
-                    receiver_is_class = (
-                        current_method_kind == "classmethod"
-                        and isinstance(recv_expr, Name)
-                        and recv_expr.ident == receiver_name
-                    ) or receiver_is_named_class
-                else:
-                    recv_slot = self.env.get(receiver_name)
-                    if recv_slot is None:
-                        raise L1CodegenError(
-                            f"super() receiver {receiver_name!r} not bound in "
-                            f"{self.current_func_def.name!r}"
-                        )
-                    recv_val = self.builder.load(
-                        recv_slot[0], name=self._fresh(receiver_name)
-                    )
-                    receiver_is_class = current_method_kind == "classmethod"
-                super_start_cls = self.class_lowering.emit_super_start_class(
-                    recv_val,
-                    receiver_is_class,
+                span = getattr(expr, "span", None)
+                method, method_self, recv_val = self._emit_super_method_operands(
+                    (), attr.name, from_class, code, span,
                 )
-                method_ptr = self.class_lowering.emit_super_lookup_from_start(
-                    from_class,
-                    super_start_cls,
-                    attr.name,
-                    getattr(expr, "span", None),
-                )
-                self._emit_post_call_err_check(getattr(expr, "span", None))
-                kind = parent_info.method_kinds.get(attr.name, "instance")
+                receiver = recv_val
+                owns_receiver = False
                 if kind == "static":
-                    method_fn = parent_info.methods[attr.name]
-                    return self._emit_static_method_ptr_call(
-                        method_ptr,
-                        method_fn,
-                        parent_info,
-                        attr.name,
-                        operands[0],
-                        kwargs=operands[1],
-                        result_slot=self._slot_call_result_sink(expr),
-                    )
-                if kind == "classmethod":
-                    method_fn = parent_info.methods[attr.name]
-                    return self._emit_direct_method_ptr_call(
-                        method_ptr,
-                        method_fn,
-                        super_start_cls,
-                        parent_info,
-                        attr.name,
-                        operands[0],
-                        kwargs=operands[1],
-                        result_slot=self._slot_call_result_sink(expr),
-                    )
-                method_fn = parent_info.methods[attr.name]
-                return self._emit_direct_method_ptr_call(
-                    method_ptr,
+                    receiver = None
+                elif kind == "classmethod" and current_method_kind != "classmethod":
+                    receiver = self.class_lowering.emit_super_start_class(recv_val)
+                    owns_receiver = True
+                    self._emit_post_call_err_check(span, release_on_error=(method, method_self))
+                elif operand_can_lose_its_owner(
+                        self, Name(span=span, ty=DynType(name="dyn"), ident=receiver_name), recv_val,
+                        tuple(operands[0]) + tuple(value for _name, value in operands[1])):
+                    receiver = self._gc_retain(recv_val, name=self._fresh("super.receiver.owner"))
+                    owns_receiver = True
+                return self._emit_super_method_call(
+                    (method, method_self),
                     method_fn,
-                    recv_val,
+                    (receiver, owns_receiver),
                     parent_info,
                     attr.name,
                     operands[0],
@@ -3108,39 +3054,72 @@ class MethodCallExpressionLoweringMixin:
         """``super(...).name``: CPython's super lookup and binding, a NEW ref.
 
         Returns None after emitting ``RuntimeError("super(): no arguments")``
-        for a zero-argument ``super()`` without a positional parameter. The
-        name is mangled in the lexical class, as CPython compiles it.
+        for a zero-argument ``super()`` without a positional parameter.
         """
+        operands = self._emit_super_operands(super_args, from_class, span)
+        if operands is None:
+            return None
+        from_val, recv_val, owned = operands
+        return self._call_releasing_operands(
+            "py_super_getattr",
+            (ir.Constant(_CSTR, None), from_val, recv_val, self._super_attr_name_ptr(attr_name)),
+            owned, span, name="super.attr." + attr_name,
+        )
+
+    def _emit_super_method_operands(self, super_args, attr_name, from_class, code, span):
+        """What ``super(...).name(...)`` calls: ``(method, self, receiver)``.
+
+        ``method`` and ``self`` are NEW references. ``self`` is NULL when the
+        attribute is already bound, and ``method`` is NULL when it is the one
+        whose compiled entry is ``code`` (None to always load it). Returns
+        None as _emit_super_bound_attribute does.
+        """
+        operands = self._emit_super_operands(super_args, from_class, span)
+        if operands is None:
+            return None
+        from_val, recv_val, owned = operands
+        out_self = self._alloca_in_entry(_CSTR, name=self._fresh("super.self.slot"), init_null=True)
+        method = self._call_releasing_operands(
+            "py_super_method",
+            (
+                from_val, recv_val, self._super_attr_name_ptr(attr_name),
+                ir.Constant(_CSTR, None) if code is None else self.builder.bitcast(code, _CSTR),
+                out_self,
+            ),
+            owned, span, name="super.method." + attr_name,
+        )
+        return method, self.builder.load(out_self, name=self._fresh("super.self")), recv_val
+
+    def _super_attr_name_ptr(self, attr_name):
+        """The run-time name: mangled in the lexical class, as CPython compiles it."""
+        if self.current_class is not None:
+            attr_name = self.class_lowering.mangle_private_attr_name(self.current_class, attr_name)
+        return self._attr_name_ptr(attr_name)
+
+    def _emit_super_operands(self, super_args, from_class, span):
+        """The class and receiver of ``super(...)``, with the operands to
+        release after the lookup; None when ``super()`` has no receiver."""
         if len(super_args) == 2:
             from_val = self._emit_as_object(super_args[0])
             recv_val = self._emit_as_object(super_args[1])
-            operands = ((from_val, super_args[0]), (recv_val, super_args[1]))
-        else:
-            receiver_param = self._super_receiver_param(from_class)
-            if receiver_param is None:
-                self._emit_builtin_exception_and_branch("RuntimeError", "super(): no arguments", span)
-                return None
-            if self.env.get(receiver_param.name) is None:
-                raise L1CodegenError(
-                    "super() receiver " + receiver_param.name + " is not bound in "
-                    + self.current_func_def.name
-                )
-            recv_val = self._emit_name(Name(span=span, ty=DynType(name="dyn"), ident=receiver_param.name))
-            from_val, owned_from = self.class_lowering.emit_defining_class(from_class, span)
+            return from_val, recv_val, ((from_val, super_args[0]), (recv_val, super_args[1]))
+        receiver_param = self._super_receiver_param(from_class)
+        if receiver_param is None:
+            self._emit_builtin_exception_and_branch("RuntimeError", "super(): no arguments", span)
+            return None
+        if self.env.get(receiver_param.name) is None:
+            raise L1CodegenError(
+                "super() receiver " + receiver_param.name + " is not bound in "
+                + self.current_func_def.name
+            )
+        recv_val = self._emit_name(Name(span=span, ty=DynType(name="dyn"), ident=receiver_param.name))
+        from_val, owned_from = self.class_lowering.emit_defining_class(from_class, span)
+        if not owned_from:
             # A module-scope class's cell is borrowed: releasing it here
             # dropped the class once per super() call until it was freed.
-            operands = ()
-            if owned_from:
-                self._note_owned_object_value(from_val)
-                operands = ((from_val, None),)
-        runtime_name = attr_name
-        if self.current_class is not None:
-            runtime_name = self.class_lowering.mangle_private_attr_name(self.current_class, attr_name)
-        return self._call_releasing_operands(
-            "py_super_getattr",
-            (ir.Constant(_CSTR, None), from_val, recv_val, self._attr_name_ptr(runtime_name)),
-            operands, span, name="super.attr." + attr_name,
-        )
+            return from_val, recv_val, ()
+        self._note_owned_object_value(from_val)
+        return from_val, recv_val, ((from_val, None),)
 
     def _emit_super_attribute_value(self, expr):
         """``super(...).name`` read as a value: the bound attribute."""
@@ -3170,19 +3149,26 @@ class MethodCallExpressionLoweringMixin:
         result is unboxed as the direct call would return it.
         """
         span = getattr(expr, "span", None)
-        bound = self._emit_super_bound_attribute(super_args, attr_name, from_class, span)
-        if bound is None:
+        looked_up = self._emit_super_method_operands(super_args, attr_name, from_class, None, span)
+        if looked_up is None:
             return self._emit_none_literal()
+        method, method_self, _receiver = looked_up
         kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
         arg_exprs = expr.args
         kwargs_expr = None
         if kwdict_unpack is not None:
             arg_exprs, kwargs_expr = kwdict_unpack
-        args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-        kwargs_obj = self._emit_dynamic_call_kwargs_object(expr.kwargs, kwargs_expr, span)
+        held = ((method, True), (method_self, True))
+        args_tuple = self._emit_releasing_on_error(
+            held, "super.args", lambda: self._emit_dynamic_call_args_tuple(arg_exprs),
+        )
+        kwargs_obj = self._emit_releasing_on_error(
+            held + ((args_tuple, True),), "super.kwargs",
+            lambda: self._emit_dynamic_call_kwargs_object(expr.kwargs, kwargs_expr, span),
+        )
         result = self.builder.call(
             self.runtime["py_obj_call_method_kwargs"],
-            [bound, ir.Constant(_CSTR, None), args_tuple, kwargs_obj],
+            [method, method_self, args_tuple, kwargs_obj],
             name=self._fresh("super.call." + attr_name),
         )
         sink = self._slot_call_result_sink(expr)
@@ -3192,7 +3178,8 @@ class MethodCallExpressionLoweringMixin:
         self._gc_release(args_tuple)
         if expr.kwargs or kwargs_expr is not None:
             self._gc_release(kwargs_obj)
-        self._gc_release(bound)
+        self._gc_release(method)
+        self._gc_release(method_self)
         self._emit_post_call_err_check(span)
         if sink is not None:
             return self.builder.load(sink, name=self._fresh("super.call.current"))

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace as _dc_replace
 from typing import Optional
 
 from pcc.ir.compat import ir
@@ -22,11 +21,13 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _statically_bindable_call
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_FUNC
 from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_generator_may_park_child, funcdef_has_source_yield, function_qualname,
 )
+
+
+_CSTR = ir.IntType(8).as_pointer()
 
 
 def _method_param_ir_type(host, method_fn, index: int, label: str) -> ir.Type:
@@ -197,24 +198,6 @@ def _method_code(host, info, ast_fd):
         host, ast_fd, function_qualname(host, ast_fd, info), function_captures(host, ast_fd, info.name))
 
 
-def _method_strip_captures(host, class_name, ast_fd):
-    """A closure method's FuncDef without its trailing capture parameters.
-
-    Returns None for every other method. The function object published by
-    the class statement passes those parameters itself.
-    """
-    if ast_fd is None:
-        return None
-    captures, _sources = host.class_lowering.local_method_captures(class_name, ast_fd)
-    if not captures:
-        return None
-    kept = []
-    for arg in ast_fd.args:
-        if arg.name not in captures:
-            kept.append(arg)
-    return _dc_replace(ast_fd, args=tuple(kept))
-
-
 def _method_emit_ast_args(
     host,
     method_fn,
@@ -284,49 +267,36 @@ def _method_release_arg_provenance(host, provenance) -> None:
             raise L1CodegenError("raw method argument cannot carry pcc ownership")
 
 
-def _method_unflatten_call_shape(declared, arg_values):
-    """Recover a Python call shape from ABI-flattened method arguments.
+def _method_source_call_shape(declared, arg_values, count: int, keywords):
+    """The Python call that ``_resolve_call_kwargs`` flattened for ``declared``.
 
-    ``_resolve_call_kwargs`` hands back one value per declared formal in formal
-    order: a keyword-only formal lands in a positional slot, ``*args`` holds a
-    packed tuple and ``**kwargs`` a packed dict. That is exactly what the
-    native ABI wants. The dynamic ``py_func_call`` path re-packs those slots
-    into a Python argument tuple instead, where a keyword-only formal has to
-    arrive by name and the packed slots have to be splatted, or the runtime
-    binder rejects the call.
+    The resolver gives one value for each formal: a keyword-only formal is in a
+    positional slot, ``*args`` is one tuple, ``**kwargs`` one dict, and an
+    omitted argument has the declared function's default. Another callable
+    takes only what the source call wrote: ``count`` positional arguments and
+    the names in ``keywords``. The direct call admits keywords in the order of
+    their formals, with the ones ``**kwargs`` takes last.
 
-    Returns ``(positional, keywords, var_positional, var_keyword)``. Shapes
-    ``_resolve_call_kwargs`` does not produce one-to-one are returned flat and
-    unchanged, so the caller keeps its existing behaviour for them.
+    Returns ``(positional, named, rest, extra)``.
     """
-    flat = (list(arg_values), [], None, None)
-    if len(declared) != len(arg_values):
-        return flat
+    if not declared:
+        return arg_values, (), None, None
     positional: list = []
-    keywords: list = []
-    var_positional = None
-    var_keyword = None
+    named: list = []
+    rest = None
+    extra = None
     for formal, value in zip(declared, arg_values):
-        kind = formal.kind
-        if kind == "**kwargs":
-            if var_keyword is not None:
-                return flat
-            var_keyword = value
-        elif var_keyword is not None:
-            return flat
-        elif kind == "kw_only":
-            keywords.append((formal.name, value))
-        elif kind == "*args":
-            if var_positional is not None or keywords:
-                return flat
-            var_positional = value
-        elif kind in ("pos", "pos_only"):
-            if var_positional is not None or keywords:
-                return flat
+        if formal.kind == "*args":
+            if len(positional) < count:
+                rest = value
+        elif formal.kind == "**kwargs":
+            if len(named) < len(keywords):
+                extra = value
+        elif formal.kind != "kw_only" and len(positional) < count:
             positional.append(value)
-        else:
-            return flat
-    return positional, keywords, var_positional, var_keyword
+        elif formal.name in keywords:
+            named.append((formal.name, value))
+    return tuple(positional), tuple(named), rest, extra
 
 
 def _method_coerce_value_for_abi(
@@ -818,98 +788,29 @@ class MethodCallLoweringMixin:
         _method_release_arg_provenance(self, arg_provenance)
         return result
 
-    def _emit_static_method_ptr_call(
+    def _emit_super_method_call(
         self,
-        method_ptr: ir.Value,
+        looked_up,
         method_fn: ir.Function,
+        declared_receiver,
         info,
         method_name: str,
         arg_exprs: tuple[Expr, ...],
         kwargs: tuple = (),
         result_slot=None,
     ) -> ir.Value:
-        ast_fd = self.class_lowering._find_method_def(info.name, method_name)
-        if _method_strip_captures(self, info.name, ast_fd) is not None:
-            # super() resolves a closure staticmethod through the function
-            # object its class statement published (the captures' owner).
-            raise L1CodegenError(
-                "closure staticmethod " + info.name + "." + method_name
-                + " reached the direct super() call path"
-            )
-        if result_slot is not None and (
-            method_fn.name in self._manual_pointer_abi_functions
-            or ast_fd is not None and isinstance(ast_fd.return_ty, RawPointerType)
-        ):
-            raise L1CodegenError(
-                "raw-pointer method ABI cannot publish into a managed operand root"
-            )
-        if ast_fd is not None:
-            arg_exprs = tuple(
-                self._resolve_call_kwargs(
-                    arg_exprs,
-                    kwargs,
-                    ast_fd.args,
-                )
-            )
-        elif kwargs:
-            raise NotImplementedError(
-                f"staticmethod {info.name}.{method_name} with kwargs "
-                "needs a FuncDef to resolve parameter names"
-            )
-        declared = ast_fd.args if ast_fd else ()
-        label = f"staticmethod {info.name}.{method_name}"
-        args_ir, _, arg_provenance = _method_emit_ast_args(
-            self,
-            method_fn,
-            label,
-            arg_exprs,
-            declared,
-            param_offset=0,
-        )
-        callee = self.builder.bitcast(
-            method_ptr,
-            method_fn.type,
-            name=self._fresh(f"{info.name}.{method_name}.super.fn"),
-        )
-        ret_ty = method_fn.function_type.return_type
-        call_name = (
-            ""
-            if isinstance(ret_ty, ir.VoidType)
-            else self._fresh(f"{info.name}.{method_name}.ret")
-        )
-        result = self._call_user(
-            callee,
-            list(args_ir),
-            call_name,
-            root_result=ast_fd is not None and self._is_object(ast_fd.return_ty),
-            aggregate_result_ty=None if ast_fd is None else ast_fd.return_ty,
-            pinned_arg_temps=_method_pinned_arg_cleanup(arg_provenance),
-            result_slot=result_slot,
-        )
-        _method_release_arg_provenance(self, arg_provenance)
-        if result_slot is not None and isinstance(ret_ty, ir.PointerType):
-            return self.builder.load(result_slot, name=self._fresh("super.result.current"))
-        return result
+        """Call what py_super_method gave, or the declared parent's method.
 
-    def _emit_direct_method_ptr_call(
-        self,
-        method_ptr: ir.Value,
-        method_fn: ir.Function,
-        self_val: ir.Value,
-        info,
-        method_name: str,
-        arg_exprs: tuple[Expr, ...],
-        kwargs: tuple = (),
-        result_slot=None,
-    ) -> ir.Value:
-        args_ir: list[ir.Value] = [self_val]
+        ``looked_up`` is its ``(method, self)``, two owned references. A NULL
+        method says that the receiver's MRO leads to ``method_fn``, the method
+        of the declared parent ``info``: it is called directly, with the
+        ``(value, owned)`` of ``declared_receiver`` before its arguments (a
+        None value for a staticmethod). Any other method takes the same
+        arguments as Python values.
+        """
+        method, method_self = looked_up
+        receiver, owns_receiver = declared_receiver
         ast_fd = self.class_lowering._find_method_def(info.name, method_name)
-        # A function-local class closure method is always published as its
-        # function object, which supplies the trailing captures: bind only
-        # the source parameters and call through that object.
-        closure = _method_strip_captures(self, info.name, ast_fd)
-        if closure is not None:
-            ast_fd = closure
         if result_slot is not None and (
             method_fn.name in self._manual_pointer_abi_functions
             or ast_fd is not None and isinstance(ast_fd.return_ty, RawPointerType)
@@ -917,213 +818,150 @@ class MethodCallLoweringMixin:
             raise L1CodegenError(
                 "raw-pointer method ABI cannot publish into a managed operand root"
             )
+        skip = 0 if receiver is None else 1
+        count = len(arg_exprs)
+        keywords = tuple(name for name, _value in kwargs)
+        declared = ()
         if ast_fd is not None:
             arg_exprs = tuple(
-                self._resolve_call_kwargs(
-                    arg_exprs,
-                    kwargs,
-                    ast_fd.args,
-                    skip_self=True,
-                )
+                self._resolve_call_kwargs(arg_exprs, kwargs, ast_fd.args, skip_self=skip == 1)
             )
+            declared = tuple(a for a in ast_fd.args[skip:] if a.name != "")
         elif kwargs:
             raise NotImplementedError(
                 f"method {info.name}.{method_name} with kwargs needs a "
                 "FuncDef to resolve parameter names"
             )
-        declared = [a for a in ast_fd.args[1:] if a.name != ""] if ast_fd else []
-        label = f"method {info.name}.{method_name}"
-        receiver_provenance = _method_pin_arg_provenance(
-            self,
-            _method_managed_receiver_provenance(self, self_val),
-        )
+        label = f"{info.name}.{method_name}.super"
+        provenance = [(method, True, False, True), (method_self, True, False, True)]
+        args_ir: list[ir.Value] = []
+        if receiver is not None:
+            args_ir.append(receiver)
+            provenance.append(
+                (receiver, True, False, True) if owns_receiver
+                else _method_managed_receiver_provenance(self, receiver)
+            )
         emitted_args, emitted_types, arg_provenance = _method_emit_ast_args(
             self,
             method_fn,
-            label,
+            f"method {info.name}.{method_name}",
             arg_exprs,
             declared,
-            param_offset=1,
-            initial_provenance=(receiver_provenance,),
+            param_offset=skip,
+            initial_provenance=tuple(provenance),
         )
         args_ir.extend(emitted_args)
-        arg_values = list(zip(emitted_args, emitted_types))
-        callee = self.builder.bitcast(
-            method_ptr,
-            method_fn.type,
-            name=self._fresh(f"{info.name}.{method_name}.super.fn"),
-        )
         ret_ty = method_fn.function_type.return_type
-        if closure is not None or isinstance(ret_ty, (ir.PointerType, ir.VoidType)):
-            parent_fn = self.current_function
-            raw_bb = None
-            if closure is None:
-                is_func = self.builder.icmp_signed(
-                    "==",
-                    self.builder.call(
-                        self.runtime["py_obj_type_tag"],
-                        [method_ptr],
-                        name=self._fresh(f"{info.name}.{method_name}.super.tag"),
-                    ),
-                    ir.Constant(ir.IntType(64), PY_TYPE_FUNC),
-                    name=self._fresh(f"{info.name}.{method_name}.super.is_func"),
-                )
-                raw_bb = parent_fn.append_basic_block(
-                    name=self._fresh(f"{info.name}.{method_name}.super.raw")
-                )
-            func_bb = parent_fn.append_basic_block(
-                name=self._fresh(f"{info.name}.{method_name}.super.pyfunc")
-            )
-            done_bb = parent_fn.append_basic_block(
-                name=self._fresh(f"{info.name}.{method_name}.super.done")
-            )
-            if raw_bb is None:
-                self.builder.branch(func_bb)
-            else:
-                self.builder.cbranch(is_func, func_bb, raw_bb)
-
-            self.builder.position_at_end(func_bb)
-            (
-                pos_values,
-                kw_values,
-                var_pos_value,
-                var_kw_value,
-            ) = _method_unflatten_call_shape(declared, arg_values)
-            slot_prefix = f"{info.name}.{method_name}.super.pyfunc"
-
-            def _as_object(pair):
-                return marshal.marshal_to_object(
-                    self.builder, self.module, self.runtime, pair[0], pair[1]
-                )
-
-            full_args = self._emit_object_tuple_from_values(
-                ((self_val, DynType(name="dyn")),) + tuple(pos_values),
-                name=f"{slot_prefix}.args",
-            )
-            if var_pos_value is not None:
-                spread = self.builder.call(
-                    self.runtime["py_tuple_concat"],
-                    [full_args, _as_object(var_pos_value)],
-                    name=self._fresh(f"{slot_prefix}.args.spread"),
-                )
-                self._gc_release(full_args)
-                full_args = spread
-            kwargs_obj = None
-            if kw_values or var_kw_value is not None:
-                kwargs_obj = self.builder.call(
-                    self.runtime["py_dict_new"],
-                    [],
-                    name=self._fresh(f"{slot_prefix}.kwargs"),
-                )
-                if var_kw_value is not None:
-                    self.builder.call(
-                        self.runtime["py_dict_update"],
-                        [kwargs_obj, _as_object(var_kw_value)],
-                    )
-                for kw_name, kw_pair in kw_values:
-                    self.builder.call(
-                        self.runtime["py_dict_set"],
-                        [
-                            kwargs_obj,
-                            self._emit_str_literal(kw_name),
-                            _as_object(kw_pair),
-                        ],
-                    )
-            func_ret_name = (
-                ""
-                if isinstance(ret_ty, ir.VoidType)
-                else self._fresh(f"{slot_prefix}.ret")
-            )
-            # The binder inputs are owned references held until the call
-            # returns; the one collector needs no temporary root for them.
-            # Publication is a store and cannot raise: the error check below
-            # releases the pinned argument temporaries.
-            if kwargs_obj is None:
-                func_result = self.builder.call(
-                    self.runtime["py_func_call"],
-                    [method_ptr, full_args],
-                    name=func_ret_name,
-                )
-            else:
-                func_result = self.builder.call(
-                    self.runtime["py_func_call_kwargs"],
-                    [method_ptr, full_args, kwargs_obj],
-                    name=func_ret_name,
-                )
-            if result_slot is not None and isinstance(ret_ty, ir.PointerType):
-                self._publish_slot_call_owned(result_slot, func_result, label="super call")
-            if kwargs_obj is not None:
-                self._gc_release(kwargs_obj)
-            self._gc_release(full_args)
-            self._emit_post_call_err_check(
-                None,
-                pinned_release_on_error=_method_pinned_arg_cleanup(
-                    arg_provenance
-                ),
-            )
-            if isinstance(ret_ty, ir.VoidType):
-                self._gc_release(func_result)
-            func_exit = self.builder.block
-            self.builder.branch(done_bb)
-
-            if raw_bb is not None:
-                self.builder.position_at_end(raw_bb)
-                raw_call_name = (
-                    ""
-                    if isinstance(ret_ty, ir.VoidType)
-                    else self._fresh(f"{info.name}.{method_name}.ret")
-                )
-                raw_result = self._call_user(
-                    callee,
-                    args_ir,
-                    raw_call_name,
-                    root_result=ast_fd is not None and self._is_object(ast_fd.return_ty),
-                    aggregate_result_ty=None if ast_fd is None else ast_fd.return_ty,
-                    pinned_arg_temps=_method_pinned_arg_cleanup(arg_provenance),
-                    result_slot=result_slot,
-                )
-                raw_exit = self.builder.block
-                self.builder.branch(done_bb)
-
-            self.builder.position_at_end(done_bb)
-            if isinstance(ret_ty, ir.VoidType):
-                _method_release_arg_provenance(self, arg_provenance)
-                return self._emit_none_literal()
-            if result_slot is not None:
-                _method_release_arg_provenance(self, arg_provenance)
-                return self.builder.load(result_slot, name=self._fresh("super.result.current"))
-            if raw_bb is None:
-                _method_release_arg_provenance(self, arg_provenance)
-                if isinstance(ret_ty, ir.PointerType):
-                    return func_result
-                scalar = marshal.marshal_from_object(
-                    self.builder, self.module, self.runtime, func_result,
-                    ast_fd.return_ty,
-                )
-                self._gc_release(func_result)
-                return scalar
-            result = self.builder.phi(
-                ret_ty,
-                name=self._fresh(f"{info.name}.{method_name}.super.ret"),
-            )
-            result.add_incoming(func_result, func_exit)
-            result.add_incoming(raw_result, raw_exit)
-            _method_release_arg_provenance(self, arg_provenance)
-            return result
-        call_name = (
-            ""
-            if isinstance(ret_ty, ir.VoidType)
-            else self._fresh(f"{info.name}.{method_name}.ret")
+        returns_object = isinstance(ret_ty, ir.PointerType)
+        cleanup = _method_pinned_arg_cleanup(arg_provenance)
+        parent_fn = self.current_function
+        raw_bb = parent_fn.append_basic_block(name=self._fresh(label + ".raw"))
+        found_bb = parent_fn.append_basic_block(name=self._fresh(label + ".found"))
+        done_bb = parent_fn.append_basic_block(name=self._fresh(label + ".done"))
+        self.builder.cbranch(
+            self.builder.icmp_unsigned(
+                "==", method, ir.Constant(method.type, None), name=self._fresh(label + ".is_declared"),
+            ),
+            raw_bb, found_bb,
         )
-        result = self._call_user(
-            callee,
+
+        self.builder.position_at_end(raw_bb)
+        raw_result = self._call_user(
+            method_fn,
             args_ir,
-            call_name,
+            "" if isinstance(ret_ty, ir.VoidType) else self._fresh(f"{info.name}.{method_name}.ret"),
             root_result=ast_fd is not None and self._is_object(ast_fd.return_ty),
             aggregate_result_ty=None if ast_fd is None else ast_fd.return_ty,
-            pinned_arg_temps=_method_pinned_arg_cleanup(arg_provenance),
+            pinned_arg_temps=cleanup,
+            result_slot=result_slot,
         )
+        raw_exit = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(found_bb)
+        found_result = self._emit_method_value_call(
+            method, method_self,
+            _method_source_call_shape(
+                declared, tuple(zip(emitted_args, emitted_types)), count, keywords,
+            ),
+            label,
+            result_slot if returns_object else None,
+        )
+        self._emit_post_call_err_check(None, pinned_release_on_error=cleanup)
+        if isinstance(ret_ty, ir.VoidType):
+            self._gc_release(found_result)
+        elif not returns_object:
+            scalar = marshal.marshal_from_object(
+                self.builder, self.module, self.runtime, found_result, ast_fd.return_ty,
+            )
+            self._gc_release(found_result)
+            found_result = scalar
+        found_exit = self.builder.block
+        self.builder.branch(done_bb)
+
+        self.builder.position_at_end(done_bb)
+        if isinstance(ret_ty, ir.VoidType):
+            result = self._emit_none_literal()
+        elif result_slot is not None and returns_object:
+            result = None
+        else:
+            result = self.builder.phi(ret_ty, name=self._fresh(label + ".ret"))
+            result.add_incoming(raw_result, raw_exit)
+            result.add_incoming(found_result, found_exit)
         _method_release_arg_provenance(self, arg_provenance)
+        if result is None:
+            return self.builder.load(result_slot, name=self._fresh("super.result.current"))
+        return result
+
+    def _emit_method_value_call(self, method, method_self, shape, label, result_slot):
+        """Call ``method``, with ``method_self`` before its arguments unless
+        that is NULL, on arguments already evaluated: a NEW result."""
+        pos_values, kw_values, var_pos_value, var_kw_value = shape
+
+        def _as_object(pair):
+            return marshal.marshal_to_object(
+                self.builder, self.module, self.runtime, pair[0], pair[1]
+            )
+
+        # The binder inputs are owned references held until the call returns;
+        # the one collector needs no temporary root for them.
+        full_args = self._emit_object_tuple_from_values(pos_values, name=label + ".args")
+        if var_pos_value is not None:
+            spread = self.builder.call(
+                self.runtime["py_tuple_concat"],
+                [full_args, _as_object(var_pos_value)],
+                name=self._fresh(label + ".args.spread"),
+            )
+            self._gc_release(full_args)
+            full_args = spread
+        kwargs_obj = None
+        if kw_values or var_kw_value is not None:
+            kwargs_obj = self.builder.call(
+                self.runtime["py_dict_new"], [], name=self._fresh(label + ".kwargs"),
+            )
+            for kw_name, kw_pair in kw_values:
+                self.builder.call(
+                    self.runtime["py_dict_set"],
+                    [kwargs_obj, self._emit_str_literal(kw_name), _as_object(kw_pair)],
+                )
+            if var_kw_value is not None:
+                self.builder.call(
+                    self.runtime["py_dict_update"], [kwargs_obj, _as_object(var_kw_value)],
+                )
+        result = self.builder.call(
+            self.runtime["py_obj_call_method_kwargs"],
+            [
+                method, method_self, full_args,
+                ir.Constant(_CSTR, None) if kwargs_obj is None else kwargs_obj,
+            ],
+            name=self._fresh(label + ".call"),
+        )
+        if result_slot is not None:
+            # Publication is a store and cannot raise.
+            self._publish_slot_call_owned(result_slot, result, label="super call")
+        if kwargs_obj is not None:
+            self._gc_release(kwargs_obj)
+        self._gc_release(full_args)
         return result
 
     def _emit_direct_method_value_call(

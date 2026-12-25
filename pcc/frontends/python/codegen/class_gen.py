@@ -28,13 +28,10 @@ Codegen strategy (Phase 3 scope — see python-frontend-plan.md §3):
 * ``self.field = value`` stores similarly via
   ``py_instance_set_field`` or ``py_obj_setattr``.
 
-* ``super().method(args)`` lowers to
-  ``py_super_lookup(cls_global, <enclosing_class>, "method")`` —
-  currently we materialise the method PyObject* and then dispatch via
-  a generic call; for Phase 3 single-dispatch single-class hierarchies
-  this path is exercised but not fully tested end-to-end. Calling a
-  super-resolved method is done through ``py_obj_call`` after wrapping
-  self+args into a tuple.
+* ``super().method(args)`` lowers to ``py_super_method``, which searches the
+  receiver's MRO when the call runs. A class that comes in between, and that
+  the declared parents do not show, can hold any object under the name: only
+  the declared parent's own function is called directly.
 
 * ``isinstance(x, Cls)`` uses ``py_isinstance`` on the class global.
 
@@ -9383,51 +9380,6 @@ class ClassLowering:
         if not owned:
             parent._note_global_backed_value(value, cell_var)
         return value, owned
-
-    def emit_super_lookup_from_start(
-        self,
-        enclosing: ClassInfo,
-        start_cls: ir.Value,
-        method_name: str,
-        span=None,
-    ) -> ir.Value:
-        """Emit ``py_super_lookup(start_cls, __class__, method_name)``."""
-        builder = self.parent.builder
-        runtime = self.parent.runtime
-        from_cls, owned = self.emit_defining_class(enclosing, span)
-        name_ptr = self._cname_ptr(method_name)
-        method = builder.call(
-            runtime["py_super_lookup"],
-            [start_cls, from_cls, name_ptr],
-            name=self._fresh(f"super.{method_name}"),
-        )
-        if owned:
-            self.parent._gc_release(from_cls, self.parent._release_context_label("super.__class__"))
-        return method
-
-    def emit_super_lookup(
-        self,
-        enclosing: ClassInfo,
-        self_val: ir.Value,
-        method_name: str,
-        receiver_is_class: bool = False,
-    ) -> ir.Value:
-        """Emit ``py_super_lookup(start_cls, from_cls, method_name)``.
-
-        ``from_cls`` is the enclosing class at codegen time.
-        ``start_cls`` is the instance's actual class — we read it off
-        the instance's header, which is at offset 0 of the instance's
-        memory area, but for Phase 3 simplicity we take the slow path
-        and use the enclosing class's global as start_cls too. This is
-        only correct when ``self`` is actually an instance of the
-        enclosing class (and not a subclass that overrides); a future
-        phase should emit a load of ``inst->cls``.
-        """
-        start_cls = self.emit_super_start_class(
-            self_val,
-            receiver_is_class,
-        )
-        return self.emit_super_lookup_from_start(enclosing, start_cls, method_name)
 
     # ------------------------------------------------------ instantiation
 

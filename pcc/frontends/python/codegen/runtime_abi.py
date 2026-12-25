@@ -1432,7 +1432,9 @@ def _runtime_signatures_part_32():
     "py_dataclass_repr": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_dataclass_replace_from_dict": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_isinstance": (_I64, [_PYOBJ, _PYOBJ], False),
-    "py_super_lookup": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
+    # py_super_method(from_cls, receiver, name, code, out_self): NULL without
+    # an exception when the search ends at the method compiled as ``code``.
+    "py_super_method": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR, _PTR, _PTR], False),
     # ---- GC --------------------------------------------------------
     "py_gc_init": (_VOID, [], False),
     "py_gc_collect": (_I64, [], False),
