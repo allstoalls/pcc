@@ -300,6 +300,48 @@ def test_linux_shared_worker_count_matches_loadgroup_units():
     assert run.campaign_batch_workers(nodes, "shared", "integration", (), 2,
                                      platform="macos-arm64") == 6
 
+    # A real pressure batch has more useful keys than the worker ceiling.
+    # Model its original full selected counts (230/9), no node/group mutation.
+    pressure_file = "tests/python/test_compact_stackmap_processing_budget.py"
+    relocation_file = "tests/python/test_relocation_offset_validation.py"
+    relocation = relocation_file + "::test_dense_and_sparse_offset_tracking_execute_natively[pcc1]"
+    ordinary = [_row(pressure_file + f"::test_case[{i}]", lane="ordinary", groups=())
+                for i in range(136)]
+    ordinary += [_row(f"tests/example{i % 7}.py::test_case[{i}]", lane="ordinary", groups=())
+                 for i in range(94)]
+    ordinary_before = json.dumps(ordinary, sort_keys=True)
+    assert len(ordinary) == 230
+    assert run.campaign_batch_workers(ordinary, "shared", "ordinary", (), 2,
+                                     platform="linux-x86_64") == 4
+    assert run.campaign_batch_workers(ordinary, "shared", "ordinary", (pressure_file,), 2,
+                                     platform="linux-x86_64") == 2
+    assert run.campaign_batch_workers(ordinary[136:], "shared", "ordinary", (), 2,
+                                     platform="linux-x86_64") == 6
+    assert run.campaign_batch_workers(ordinary, "shared", "ordinary", (), 2,
+                                     platform="linux-aarch64") == 6
+    assert json.dumps(ordinary, sort_keys=True) == ordinary_before
+
+    integration = [_row(relocation, lane="integration", groups=())]
+    integration += [_row(f"tests/example{i % 3}.py::test_case[{i}]", lane="integration", groups=())
+                    for i in range(8)]
+    integration_before = json.dumps(integration, sort_keys=True)
+    assert run.campaign_batch_workers(integration, "shared", "integration", (), 2,
+                                     platform="linux-x86_64") == 2
+    assert run.campaign_batch_workers(integration, "shared", "integration", (), 1,
+                                     platform="linux-x86_64") == 1
+    with pytest.raises(ValueError, match="shared relocation owner requires compile-worker policy"):
+        run.campaign_batch_workers(integration, "shared", "integration", (), 6,
+                                   platform="linux-x86_64")
+    assert run.campaign_batch_workers(integration[1:], "shared", "integration", (), 2,
+                                     platform="linux-x86_64") == 6
+    different_owner = [_row(relocation.replace("[pcc1]", "[pcc0]"), lane="integration", groups=())] + integration[1:]
+    assert run.campaign_batch_workers(different_owner, "shared", "integration", (), 2,
+                                     platform="linux-x86_64") == 6
+    assert run.campaign_batch_workers(integration, "shared", "integration", (), 2,
+                                     platform="linux-aarch64") == 6
+    assert json.dumps(integration, sort_keys=True) == integration_before
+    assert run.DEFAULT_WORKERS == 6 and run.TIMEOUT == 90 and run.RSS == 1073741824
+
 
 @pytest.mark.parametrize("with_independent", [False, True])
 def test_shared_reduced_workers_keep_real_controller_inventory_and_loadgroup(tmp_path, with_independent):

@@ -712,6 +712,28 @@ def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, 
         # The aggregate replays exactly the same platform policy.
         return min(declared, 4)
     if domain == "shared" and platform == "linux-x86_64":
+        # Run 51754916067: ordinary batch-015 completed 228/230 calls
+        # before the controller and six pytest processes alone crossed 1GiB.
+        # Retain the exact module/group batch, but leave the same worker
+        # headroom as the pressure-qualified Linux C++ ordinary route.
+        if lane == "ordinary" and any(
+            row["file"] == "tests/python/test_compact_stackmap_processing_budget.py" for row in batch
+        ):
+            declared = min(declared, 4)
+        # The same run's integration batch-022 started real native compiler
+        # work alongside six independent pytest workers; the exact relocation
+        # pcc1 owner was refused and the outer 1GiB guard stopped the remaining
+        # obligations. Apply the already-declared compiler-worker width only
+        # to a batch containing that one owner. Never alter its inner compiler,
+        # group/selection, 90s deadline, memory floor or ceiling.
+        if lane == "integration" and any(
+            row["canonical_nodeid"] ==
+            "tests/python/test_relocation_offset_validation.py::test_dense_and_sparse_offset_tracking_execute_natively[pcc1]"
+            for row in batch
+        ):
+            if not 1 <= compile_workers < DEFAULT_WORKERS:
+                raise ValueError("shared relocation owner requires compile-worker policy")
+            declared = min(declared, compile_workers)
         return _useful_loadgroup_workers(batch, declared)
     return declared
 
