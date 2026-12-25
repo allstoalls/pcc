@@ -2409,9 +2409,7 @@ class _HoistLoweringPass:
             """Mark generator functions for lazy state-machine lowering."""
             if not body_has_yield(fd.body):
                 return fd
-            if class_name is None:
-                # These are names of the module: a method must not make a
-                # generator of the function that shares its name.
+            if class_name is None:  # a method is not the function of its name
                 generator_func_names.add(fd.name)
             return clone_funcdef(fd, fd.name, fd.args, _DYN, fd.body)
 

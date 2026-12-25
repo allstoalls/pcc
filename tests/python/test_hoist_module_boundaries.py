@@ -157,7 +157,15 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +15: a local import is a static alias only while one module or export
     # alone binds its name (function_binds_one_import).
     # +2: a bare annotation binds no value.
-    assert combined_lines <= 6071
+    # +60: a hoisted function takes the cells of its definition, which its
+    # __closure__ shows (captured_cells).
+    # +22: imports of one name in several functions can take it from several
+    # modules (module_import_conflict_names).
+    # +7: several statements can bind the name of a local class.
+    # +23: a code object's co_cellvars (function_cells).
+    # +9: a method keeps a generator function of its name; the NameError of a
+    # name that a class body deletes (NAME_UNDEFINED).
+    assert combined_lines <= 6192
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

@@ -198,7 +198,7 @@ def test_import_of_a_name_the_module_never_assigns_binds_no_global():
     assert "@.modvar.assigned.ABC" not in text
 
 
-def test_name_without_a_run_time_value_is_bound_checked():
+def test_name_without_a_compile_time_value_is_read_from_the_module():
     text = _codegen(
         "try:\n    from typing import Callable, TYPE_CHECKING\n"
         "except ImportError:\n    Callable = None\n    TYPE_CHECKING = True\n"
