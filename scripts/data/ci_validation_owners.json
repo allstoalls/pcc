@@ -1132,6 +1132,55 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[aggregate-array-new]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[class-array-lifetime]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[class-array-member]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[const-class-conditional]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[declared-d1-array]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[member-array-keeps-element-lifetime]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_completed_lifetime_rows.py::test_retired_gap_rows_execute_as_owned_darwin_artifacts[scalar-array-new]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_condition_declarations.py::test_programs_run_natively_with_owned_compile_assemble_and_link[conditions]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5305,6 +5354,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[virtual-base-is-shared]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mutex_and_vector_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[global-constexpr-mutex]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
