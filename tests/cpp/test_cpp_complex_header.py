@@ -5,6 +5,7 @@ complex<T> are tested in test_cpp_library_values.py.
 The reference compiles the *same* program against its own system headers.
 """
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -175,6 +176,21 @@ def test_two_original_translation_units_execute(tmp_path, monkeypatch):
     assert run_executable(output) == EXPECTED
 
 
+def _assert_external_syntax(result, accepts, context):
+    # Keep the oracle's acceptance rule. Report one compiler error, not the
+    # process environment, invocation, include stack or full source listing.
+    if (result.returncode == 0) == accepts:
+        return
+    match = re.search(rb'(?m)(?:^|(?::([0-9]+(?::[0-9]+)?))?: )((?:fatal )?error: [^\r\n]+)', result.stderr)
+    diagnostic = match.group(2).decode('utf-8', 'replace') if match else 'no compiler error line'
+    if match and match.group(1):
+        diagnostic = match.group(1).decode('ascii') + ': ' + diagnostic
+    diagnostic = re.sub(r"""(?<!\w)(?:[A-Za-z]:)?[/\\][^\s'"<>]+""", '<path>', diagnostic)
+    diagnostic = ''.join(c if c.isprintable() else ' ' for c in diagnostic)[:240]
+    expected = 'accept' if accepts else 'reject'
+    pytest.fail(f'{context}: expected {expected}, exit {result.returncode}; {diagnostic}', pytrace=False)
+
+
 @pytest.mark.integration
 # The Windows reference compiler follows the Microsoft C++ ABI and dialect.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
@@ -188,20 +204,21 @@ def test_scalar_complex_originals_match_separate_system_cxx17(tmp_path):
     # invocation checks its source-level (not just PCC-parser) semantics.
     from pathlib import Path
     owned_include = Path(__file__).resolve().parents[2] / 'pcc/frontends/cpp/include'
-    for settings in ((), ('-nostdinc++', '-I' + str(owned_include))):
-        def syntax_ok(source):
+    for label, settings in (('system', ()), ('owned', ('-nostdinc++', '-I' + str(owned_include)))):
+        def check_syntax(source, accepts, case):
             action = subprocess.run([compiler, '-std=c++17', *settings, '-x', 'c++',
                                      '-fsyntax-only', '-'], input=source.encode(),
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            return action.returncode == 0
-        assert syntax_ok(HEAD + 'double f(){return std::norm(true)+std::norm(-50000);}')
-        assert syntax_ok(HEAD + 'double f(char16_t x, char32_t y){return std::norm(x)+std::norm(y);}')
+            _assert_external_syntax(action, accepts, f'{label}/c++17/{case}')
+        check_syntax(HEAD + 'double f(){return std::norm(true)+std::norm(-50000);}', True, 'norm(bool,int)')
+        check_syntax(HEAD + 'double f(char16_t x, char32_t y){return std::norm(x)+std::norm(y);}',
+                     True, 'norm(char16_t,char32_t)')
         for invalid in (
             'void f(int *p){std::norm(p);}',
             'void f(int *p){decltype(std::norm(p))* q;}',
             'enum E{v=3}; double f(){return std::norm(v);}',
         ):
-            assert not syntax_ok(HEAD + invalid), (settings, invalid)
+            check_syntax(HEAD + invalid, False, invalid)
 
 
 # Only compile-time type questions; deliberately no destructor call or object
@@ -279,10 +296,10 @@ def test_external_type_traits_destructibility(standard):
         return subprocess.run([compiler, '-std=' + standard, '-pedantic-errors',
                                *settings, '-x', 'c++', '-fsyntax-only', '-'],
                               input=source.encode(), stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=15).returncode == 0
+                              stderr=subprocess.PIPE, timeout=15)
 
     for label, settings in (('system', ()), ('owned', ('-nostdinc++', '-I' + str(owned_include)))):
-        assert syntax(DESTRUCTOR_TRAITS, settings), (label, standard, 'destructibility')
+        _assert_external_syntax(syntax(DESTRUCTOR_TRAITS, settings), True, f'{label}/{standard}/destructibility')
 
     # Direct incomplete class is outside the standard trait precondition. The
     # legacy fallback deliberately diagnoses it instead of reporting false.
@@ -306,7 +323,8 @@ modern_or_other
         for trait in ('is_destructible', 'is_trivially_destructible', 'is_nothrow_destructible'):
             for dtype in ('Later', 'Later[2]'):
                 source = '#include <type_traits>\nstruct Later;\nconstexpr bool answer = std::' + trait + '_v<' + dtype + '>;'
-                assert not syntax(source, ('-nostdinc++', '-I' + str(owned_include))), (standard, trait, dtype)
+                _assert_external_syntax(syntax(source, ('-nostdinc++', '-I' + str(owned_include))),
+                                        False, f'owned/{standard}/{trait}<{dtype}>')
 
 
 @pytest.mark.parametrize('target', ('aarch64-apple-darwin', 'x86_64-unknown-linux-gnu'))
