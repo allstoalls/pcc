@@ -207,14 +207,20 @@ class ArchiveIndex:
         self.needs = needs
         self.member_count = len(needs)
 
-    def select(self, defined, pending) -> list[int]:
-        """Member positions ``macho_archive.select_members`` would pull."""
+    def select(self, defined, pending, already=()) -> list[int]:
+        """Member positions ``macho_archive.select_members`` would pull.
+
+        ``already`` lists members a library image holds. They are not in the
+        result, and what they need was selected with them.
+        """
         find = self.names.find
         ours = list(defined)
         members = self.names.find_all(ours)
         for position in range(len(ours)):
             _require(members[position] < 0, "an object replaces the runtime symbol " + ours[position])
         selected = [False] * self.member_count
+        for member in already:
+            selected[member] = True
         work = [member for member in self.names.find_all(list(pending)) if member >= 0]
         scanner = find(_RUNTIME_ROOT_SCANNER)
         startup = find(RUNTIME_MAIN_ENTRY)
@@ -228,6 +234,8 @@ class ArchiveIndex:
                     and scanner >= 0 and selected[scanner]
                     and ("_main" in defined or (main >= 0 and selected[main]))):
                 work.append(startup)
+        for member in already:
+            selected[member] = False
         return [index for index in range(self.member_count) if selected[index]]
 
 

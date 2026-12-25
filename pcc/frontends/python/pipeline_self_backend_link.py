@@ -308,6 +308,32 @@ def _owned_macho_link_covers_surface(
     return True
 
 
+def _write_executable(path, pieces) -> None:
+    temporary = str(path) + ".owned.tmp"
+    with open(temporary, "wb") as stream:
+        for piece in pieces:
+            stream.write(piece)
+    os.chmod(temporary, 0o755)
+    os.replace(temporary, str(path))
+
+
+def _write_link_profile(path: str, phases, total_ms: float, asm_count: int, native_count: int,
+                        object_count: int, archive_count: int) -> None:
+    payload = {
+        "schema": "pcc.macho-link-profile.v1",
+        "phases_ms": phases,
+        "total_ms": total_ms,
+        "inputs": {
+            "asm": asm_count,
+            "native_object": native_count,
+            "object": object_count,
+            "archive": archive_count,
+        },
+    }
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
+
+
 def _owned_macho_link_in_process(
     *,
     asm_path,
@@ -385,11 +411,30 @@ def _owned_macho_link_in_process(
             elif event == "sign_end":
                 sign_times[1] += (time.monotonic() - sign_times[0]) * 1000.0
 
-        # The runtime's own part of a link is the same for every program that
-        # selects the same members, so it is merged once and kept.
+        # The library modules' part of a link is the same for every program
+        # that imports them, and the runtime's own part for every program that
+        # selects the same members, so each is linked once and kept.
         image = None
-        if (runtime_archive is not None and not export_symbols and not extra_link_inputs
-                and os.environ.get("PCC_MACHO_LINK_PHASE_EVENTS", "") != "1"):
+        keeps_parts = (runtime_archive is not None and not export_symbols and not extra_link_inputs
+                       and os.environ.get("PCC_MACHO_LINK_PHASE_EVENTS", "") != "1")
+        if keeps_parts:
+            from pcc.frontends.python.pipeline_library_link import link_with_library
+            before_link = time.monotonic()
+            pieces = link_with_library(ordered, str(runtime_archive))
+            if pieces is not None:
+                if coordinator_timing is not None:
+                    coordinator_timing.complete("macho_stage_inputs", stage_started)
+                before_write = time.monotonic()
+                phases["prepare_link"] = (before_write - before_link) * 1000.0
+                _write_executable(tmp_out_path, pieces)
+                finished = time.monotonic()
+                phases["write"] = (finished - before_write) * 1000.0
+                if link_profile_path:
+                    asm_count = sum([1 for kind, _path in ordered if kind == "ASM"])
+                    _write_link_profile(link_profile_path, phases, (finished - started) * 1000.0,
+                                        asm_count, len(ordered) - asm_count, 0, 1)
+                return
+        if keeps_parts:
             from pcc.frontends.python.pipeline_runtime_prelink import link_with_prelinked_runtime
             before_link = time.monotonic()
             image = link_with_prelinked_runtime(
@@ -641,11 +686,7 @@ def _owned_macho_link_in_process(
                 phase_events("signature_verify_end")
                 phase_events("write_begin")
         phases["validate"] = (before_write - before_validate) * 1000.0
-        temporary = str(tmp_out_path) + ".owned.tmp"
-        with open(temporary, "wb") as stream:
-            stream.write(image)
-        os.chmod(temporary, 0o755)
-        os.replace(temporary, str(tmp_out_path))
+        _write_executable(tmp_out_path, [image])
         finished = time.monotonic()
         if coordinator_timing is not None:
             coordinator_timing.complete("macho_write_image", write_started)
@@ -655,19 +696,9 @@ def _owned_macho_link_in_process(
                 phase_events("write_end")
         phases["write"] = (finished - before_write) * 1000.0
         if link_profile_path:
-            payload = {
-                "schema": "pcc.macho-link-profile.v1",
-                "phases_ms": phases,
-                "total_ms": (finished - started) * 1000.0,
-                "inputs": {
-                    "asm": asm_count,
-                    "native_object": native_count,
-                    "object": len(extra_link_inputs or ()),
-                    "archive": 1 if runtime_archive is not None else 0,
-                },
-            }
-            with open(link_profile_path, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(payload, sort_keys=True) + "\n")
+            _write_link_profile(link_profile_path, phases, (finished - started) * 1000.0,
+                                asm_count, native_count, len(extra_link_inputs or ()),
+                                1 if runtime_archive is not None else 0)
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
             if phase_events is not None:

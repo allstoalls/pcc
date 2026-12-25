@@ -1327,29 +1327,25 @@ class _ImageLayout:
     debug_size: int
     linkedit_off: int
     linkedit_vm_off: int
+    # How much further from __TEXT the later segments are in memory than in
+    # the file. ``linkedit_vm_off`` includes it.
+    vm_gap: int = 0
 
 
 def _segment_command_size(sections: int) -> int:
     return spec.SEGMENT_COMMAND_64.size + sections * spec.SECTION_64.size
 
 
-def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
-                  *, frameworks: bool, exports: bool) -> _ImageLayout:
-    """Assign each output section its file offset and address."""
-    code_imports = len(stubs.data) > 0
-    veneer_island_count = len(veneer_islands)
-    # Load-command size is needed before addresses; compute it by counting.
-    sizeofcmds = (
-        _segment_command_size(0)                                   # __PAGEZERO
-        + _segment_command_size(
-            len(text_out)
-            + (1 if code_imports else 0)
-            + veneer_island_count
-        )
-        + _segment_command_size(1 if code_imports else 0)          # __DATA_CONST
-        + (_segment_command_size(len(data_out)) if data_out else 0)
-        + (_segment_command_size(len(debug_out)) if debug_out else 0)
-        + _segment_command_size(0)                                 # __LINKEDIT
+def _command_space(text_count: int, pointer_count: int, data_count: int, debug_count: int, *,
+                   frameworks: bool, exports: bool) -> tuple[int, int]:
+    """The size and number of an executable's load commands."""
+    size = (
+        _segment_command_size(0)                          # __PAGEZERO
+        + _segment_command_size(text_count)
+        + _segment_command_size(pointer_count)            # __DATA_CONST
+        + (_segment_command_size(data_count) if data_count else 0)
+        + (_segment_command_size(debug_count) if debug_count else 0)
+        + _segment_command_size(0)                        # __LINKEDIT
         + 16   # LC_DYLD_CHAINED_FIXUPS
         + spec.SYMTAB_COMMAND.size
         + spec.DYSYMTAB_COMMAND.size
@@ -1360,13 +1356,27 @@ def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
         + _align(24 + len(LIBSYSTEM) + 1, 8)              # LC_LOAD_DYLIB
         + (_align(24 + len(ACCELERATE) + 1, 8) if frameworks else 0)
         + 16                                              # LC_CODE_SIGNATURE
-        + (16 if exports else 0)                   # LC_DYLD_EXPORTS_TRIE
+        + (16 if exports else 0)                          # LC_DYLD_EXPORTS_TRIE
     )
-    ncmds = (
-        1 + 1 + 1 + (1 if data_out else 0) + (1 if debug_out else 0) + 1  # segments
+    count = (
+        1 + 1 + 1 + (1 if data_count else 0) + (1 if debug_count else 0) + 1  # segments
         + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1     # the nine others
         + (1 if frameworks else 0)
         + (1 if exports else 0)
+    )
+    return size, count
+
+
+def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
+                  *, frameworks: bool, exports: bool) -> _ImageLayout:
+    """Assign each output section its file offset and address."""
+    code_imports = len(stubs.data) > 0
+    veneer_island_count = len(veneer_islands)
+    # Load-command size is needed before addresses; compute it by counting.
+    sizeofcmds, ncmds = _command_space(
+        len(text_out) + (1 if code_imports else 0) + veneer_island_count,
+        1 if code_imports else 0, len(data_out), len(debug_out),
+        frameworks=frameworks, exports=exports,
     )
 
     cursor = spec.MACH_HEADER_64.size + sizeofcmds
@@ -1534,7 +1544,7 @@ def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, 
     cmds += segment("__PAGEZERO", 0, PAGEZERO_SIZE, 0, 0, 0, 0, [])
     cmds += segment("__TEXT", TEXT_BASE, layout.text_filesize, 0, layout.text_filesize,
                     RX, RX, layout.text_sections)
-    cmds += segment("__DATA_CONST", TEXT_BASE + layout.data_const_off,
+    cmds += segment("__DATA_CONST", TEXT_BASE + layout.vm_gap + layout.data_const_off,
                     layout.data_const_end - layout.data_const_off, layout.data_const_off,
                     layout.data_const_end - layout.data_const_off, RW, RW,
                     [got] if got is not None else [], flags=SG_READ_ONLY)
@@ -1545,7 +1555,8 @@ def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, 
         # file bytes instead of zero-fill made them read garbage at startup
         # (SIGBUS in run_compiled_module_init on the self-hosted pcc1).  The
         # dyld zero-fills everything beyond the file payload inside vmsize.
-        cmds += segment("__DATA", TEXT_BASE + layout.data_off, layout.data_end - layout.data_off,
+        cmds += segment("__DATA", TEXT_BASE + layout.vm_gap + layout.data_off,
+                        layout.data_end - layout.data_off,
                         layout.data_off, layout.data_content_end - layout.data_off,
                         RW, RW, data_out)
     if debug_out:

@@ -117,3 +117,36 @@ The least recently used objects are deleted first. `PCC_MODULE_OBJECT_CACHE_DIR`
 names another directory, and `off` turns the cache off. Builds that choose
 their own object cache or checkpoints, such as Stage1, do not use it.
 Deleting the directory is safe and only costs a compile.
+
+## Library images
+
+On Darwin arm64 a link keeps the library part of a program, already linked, in
+`~/.cache/pcc/library-link`. The library part is every module compiled from
+pcc's or CPython's standard library or from `site-packages`, with the runtime
+members they use. A later link with the same library modules, in any order,
+places the program's own objects behind that image. So an edit of a program's
+own module, or another program with the same imports, does not link the
+library again.
+
+An image is used again when the contents of its objects, the runtime archive
+and the linker are the same. The archive and the linker's files are compared
+by path, size, inode and times. A file carries a digest of its contents; a
+damaged one is removed and made again. When no image can hold a set of
+modules, a short file records that, and the ordinary link runs. The ordinary
+link also makes any program that the image cannot carry: one that replaces a
+library or runtime symbol, exports symbols, links other objects, has thread
+locals of its own, or has more than 64 MiB of its own objects.
+
+The executable has the segments of an ordinary link with the program's parts
+in sections of their own, such as `__text_program`, and 64 MiB of unused
+address space between code and data. That space takes no room in the file.
+
+| Limit | Value |
+|---|---:|
+| Library objects from which an image is made | 1 MiB |
+| Total size of the images | 512 MiB |
+
+An image takes about 40% of its objects' size, 105 MB for a program that
+imports `asyncio`. The least recently used images are deleted first.
+`PCC_LIBRARY_LINK_CACHE_DIR` names another directory, and `off` turns this
+off. Deleting the directory is safe and only costs a link.

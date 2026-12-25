@@ -9,8 +9,9 @@ import types
 import pytest
 
 from pcc.backend import indexed_phase_timing as timing_module
-# The owner imports this module on its first link. Do that before a test puts
-# a stub in place of ``sys``, which the module would keep for later tests.
+# The owner imports these modules on its first link. Do that before a test puts
+# a stub in place of ``sys``, which they would keep for later tests.
+from pcc.frontends.python import pipeline_library_link as _pipeline_library_link  # noqa: F401
 from pcc.frontends.python import pipeline_runtime_prelink as _pipeline_runtime_prelink  # noqa: F401
 
 
@@ -59,7 +60,8 @@ def _function(name, namespace, source=SOURCE):
 
 @pytest.fixture(autouse=True)
 def _ordinary_link(monkeypatch):
-    """These tests are about the ordinary link, which a prelinked runtime skips."""
+    """These tests are about the ordinary link, which kept parts skip."""
+    monkeypatch.setenv("PCC_LIBRARY_LINK_CACHE_DIR", "off")
     monkeypatch.setenv("PCC_RUNTIME_LINK_CACHE_DIR", "off")
 
 
@@ -201,12 +203,14 @@ def _owner(monkeypatch, timer, *, failure=None, error=None, host_owned=None,
               check_signature_verification=lambda *args, **kwargs: operation("verify_budget"))
     _stub(monkeypatch, "sys", implementation=types.SimpleNamespace(
         name="pcc" if host_owned is None else "cpython"))
-    invoke = _function("_owned_macho_link_in_process", dict(
+    namespace = dict(
         open=open_file, time=types.SimpleNamespace(monotonic=clock),
         os=types.SimpleNamespace(chmod=chmod, replace=replace, environ={}),
         SelfBackendLinkError=LinkError,
         traceback=types.SimpleNamespace(format_exc=lambda: "stub traceback"),
-    ))
+    )
+    _function("_write_executable", namespace)
+    invoke = _function("_owned_macho_link_in_process", namespace)
 
     def run():
         return invoke(asm_path=None, pcc_asm_inputs=(), pcc_native_object_inputs=(),
