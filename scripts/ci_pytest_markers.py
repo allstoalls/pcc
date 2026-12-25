@@ -16,6 +16,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,40 @@ def _save_inventory(path, value):
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()
+
+
+def _numeric_progress_hash(directory, source, producer, manifest, marker, partition, shard, workers):
+    """Bind only the controller's bounded optional checkpoint to this owner."""
+    # This helper is called during the guard's finally. If the guard already
+    # carries an explicit control exception, do no optional observation; leave
+    # that original cancellation alone. A new control exception during an
+    # ordinary observation must propagate, not be swallowed as a diagnostic fault.
+    if isinstance(sys.exc_info()[1], (KeyboardInterrupt, SystemExit)):
+        return None
+    try:
+        path = directory / "numeric-progress.json"
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size > 32768:
+            return None
+        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        with path.open("rb") as stream:
+            if identity(os.fstat(stream.fileno())) != identity(before):
+                return None
+            raw = stream.read(32769)
+            if identity(os.fstat(stream.fileno())) != identity(before):
+                return None
+        if len(raw) != before.st_size or identity(path.lstat()) != identity(before):
+            return None
+        row = json.loads(raw)
+        keys = ("schema", "source_commit", "run_id", "run_attempt", "manifest_sha256",
+                "marker", "partition", "shard", "workers", "qualification")
+        exact = ("pcc.ci.marker-observed-progress.v1", source["commit"], producer["run_id"],
+                 producer["run_attempt"], manifest, marker, partition, shard, workers, "NOT_EVALUATED")
+        if tuple(row.get(key) for key in keys) == exact:
+            return hashlib.sha256(raw).hexdigest()
+    except Exception:
+        pass
+    return None
 
 
 def worker_count(platform_id, partition="all"):
@@ -626,6 +661,14 @@ def run(args):
             receipt["guard_elapsed_s"] = time.monotonic() - started
             if (directory / "result.json").is_file():
                 receipt["guard_result_sha256"] = digest(directory / "result.json")
+            if shard and receipt.get("guard_result_sha256"):
+                try:
+                    progress = _numeric_progress_hash(directory, source, manifest["producer"], receipt["manifest_sha256"],
+                                                      args.marker, partition, shard, worker_count(args.platform, partition))
+                    if progress is not None:
+                        receipt["numeric_progress_sha256"] = progress
+                except Exception:
+                    pass
             if timing_fresh:
                 try:
                     from scripts.ci_bootstrap_timing_summary import retain
