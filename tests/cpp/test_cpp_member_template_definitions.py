@@ -98,6 +98,30 @@ template<class T>int f(T x){static int n=0;return n;}
 template<class T>int g(T x){static int n=40;return ++n+x;}
 int cpp_test_entry(){return g(1);}
 '''),
+    ('rebind-base', 16, r'''
+#include <memory>
+#include <utility>
+template<class T, class A> struct Tab : private A { using value = typename std::allocator_traits<A>::value_type;
+  int n = sizeof(value); T t{}; };
+  template<class K, class A = std::allocator<K>> struct Map : Tab<K, typename std::allocator_traits<A>::template rebind_alloc<std::pair<K, long>>> { using Table = Tab<K, typename std::allocator_traits<A>::template rebind_alloc<std::pair<K, long>>>; int size() { return this->n; } }; int cpp_test_entry() { Map<int> m; return m.size(); }
+'''),
+    ('overloaded-predicate', 6, r'''
+struct L { void wait(int &l) { l++; } template<class P> void wait(int &l, P ready) { while (!ready()) this->wait(l);
+  } }; int cpp_test_entry() { L l; int n = 0; l.wait(n, [&] { return n > 5; }); return n; }
+'''),
+    ('forwarded-predicate', 6, r'''
+struct L { void wait(int &l) { l++; } template<class P> void wait(int &l, P &&ready) { while (!ready()) wait(l); }
+  }; int cpp_test_entry() { L l; int n = 0; l.wait(n, [&] { return n > 5; }); return n; }
+'''),
+    ('nested-default', 3, r'''
+template<class T> struct A {}; template<class T, class Al = A<T>> class D { public: int v = 3; };
+  template<class T, class C = D<T>> struct Q { C c; }; int cpp_test_entry() { Q<int> q; return q.c.v; }
+'''),
+    ('nested-default-of-declaration', 3, r'''
+template<class T> struct A {}; template<class T, class Al> class D; template<class T, class Al = A<T>> class D {
+  public: int v = 3; }; template<class T, class C = D<T>> struct Q { C c; }; int cpp_test_entry() { Q<int> q;
+  return q.c.v; }
+'''),
 )
 INVALID = (
     'struct M{template<class T>int f(T);};template<>int M::f<int>(int){return 1;}template<>int M::f<int>(int){return 2;}',

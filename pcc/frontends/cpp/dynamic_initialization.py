@@ -18,8 +18,8 @@ the destruction with `atexit`, so the destructors run in the reverse order
 
 Explicit gaps: a constexpr constructor, whose call could be a constant
 initializer, arrays of classes with constructors or destructors, character
-arrays that a string literal initializes among such elements, thread storage,
-and objects of inline variables and of variable templates, which have no such
+arrays that a string literal initializes among such elements, and objects of
+inline variables and of variable templates, which have no such
 order.
 """
 from pcc.frontends.c.ast import c_ast
@@ -145,7 +145,8 @@ def define_object(parser, symbol, dtype):
         _reject_constant_construction(unqualified(dtype).definition, statements, coord)
     require_constant(symbol, bool(statements), coord)
     if cleanup:
-        statements.append(_destroy_at_exit(parser, [entry.stmt for entry in cleanup], coord))
+        statements.append(_destroy_at_exit(parser, [entry.stmt for entry in cleanup], coord,
+                                           thread=getattr(symbol, "thread_local", False)))
     if statements:
         parser.dynamic_initializers.append(c_ast.Compound([*(storage if initializer is None else []), *statements],
                                                           coord))
@@ -165,8 +166,11 @@ def _reject_constant_construction(definition, statements, coord):
         pending.extend([child for _name, child in node.children()])
 
 
-def _destroy_at_exit(parser, statements, coord):
+def _destroy_at_exit(parser, statements, coord, thread=False):
     """The call that registers a function with these statements."""
+    if thread:
+        from pcc.frontends.cpp.thread_objects import destroy_at_exit
+        return destroy_at_exit(parser, statements, coord)
     declaration = parser._decl(parser._fresh_projection_name("__pcc_cpp_destroy_object_"), "void", coord)
     declaration.type = c_ast.FuncDecl(c_ast.ParamList([], coord), declaration.type, coord)
     declaration.storage = ["static"]
@@ -181,7 +185,9 @@ def functions(parser):
     from pcc.frontends.c.parse import make_c_parser
     registered = parser.destroying_functions
     prototype = make_c_parser().parse("int atexit(void (*)(void));").ext if registered else []
-    return [*prototype, *registered, *([_constructor_function(parser)] if parser.dynamic_initializers else [])]
+    from pcc.frontends.cpp.thread_objects import functions as thread_functions
+    return [*prototype, *registered, *thread_functions(parser),
+            *([_constructor_function(parser)] if parser.dynamic_initializers else [])]
 
 
 def _constructor_function(parser):

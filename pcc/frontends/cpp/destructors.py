@@ -157,7 +157,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     outside = definition is None
     if outside:
         qualifier, name = _qualified_name(parser)
-        target = parent.resolve_name(qualifier)
+        target = parent.resolve_name(qualifier, qualifier_only=True)
         if target is None or target.kind != "type" or not is_class_type(target.dtype):
             raise CppDiagnostic("cpp.invalid-destructor", "destructor owner must name a class", name.coord)
         owner = unqualified(target.dtype)

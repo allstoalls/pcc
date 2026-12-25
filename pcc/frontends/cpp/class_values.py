@@ -98,10 +98,23 @@ def same_class_value(parser, expression, dtype):
 
 
 def _same_class(parser, expression, dtype):
-    if (not is_class_type(expression.dtype) or unqualified(expression.dtype) is not unqualified(dtype)
-            or not available(parser, dtype)):
+    if not is_class_type(expression.dtype) or not available(parser, dtype):
         return None
-    return expression.node
+    if unqualified(expression.dtype) is unqualified(dtype):
+        return expression.node
+    from pcc.frontends.cpp.inheritance import base_subobject, derived_to_base, require_accessible_base
+    source, owner = expression.xvalue_object or expression, unqualified(dtype)
+    if not derived_to_base(source.dtype, owner) or not source.lvalue and not trivially_copied(source.dtype):
+        return None
+    # [class.copy.ctor]: the implicit copy of a derived object reads its base subobject.
+    coord = expression.node.coord
+    require_accessible_base(parser.scope, unqualified(source.dtype), owner, coord)
+    if source.lvalue:
+        return base_subobject(parser, source, owner, coord).node
+    held = c_ast.ID(parser._fresh_projection_name("__pcc_cpp_derived_"), coord)
+    part = base_subobject(parser, type(source)(held, unqualified(source.dtype), True), owner, coord)
+    return c_ast.StmtExpr(c_ast.Compound(
+        [parser._decl(held.name, unqualified(source.dtype), coord, source.node), part.node], coord), coord)
 
 
 def may_refer_to_object(dtype):
@@ -258,9 +271,13 @@ def listed(parser, owner, clauses, coord, *, copy_initialization=False):
     """The class prvalue that a braced list initializes ([dcl.init.list]/3)."""
     from pcc.frontends.cpp.braced_lists import initialized, list_element
     from pcc.frontends.cpp.designated_initializers import ordered
+    from pcc.frontends.cpp.initializers import same_object
     clauses = ordered(clauses, owner)
     if list_element(owner) is not None:
         return initialized(parser, clauses, owner, coord)
+    copied = same_object(clauses, owner)
+    if copied is not None:
+        return explicit_conversion(parser, owner, copied, coord)
     if not available(parser, owner):
         from pcc.frontends.cpp.class_result_prvalues import list_prvalue
         from pcc.frontends.cpp.empty_values import listed as empty_listed
@@ -349,6 +366,11 @@ def copy_initialize_local(parser, symbol, equals):
     expression = parser._expression()
     if start.value == "(":
         parser._expect(")")
+    return copy_initialize(parser, symbol, expression, start, equals)
+
+
+def copy_initialize(parser, symbol, expression, start, equals):
+    """The same with the value that has been parsed."""
     from pcc.frontends.cpp.conversion_functions import converted
     expression = converted(parser, expression, unqualified(symbol.dtype), start.coord, direct=equals is None)
     from pcc.frontends.cpp.class_result_guards import pending_node
@@ -383,6 +405,9 @@ def assigned_trivially(dtype):
     from pcc.frontends.cpp.defaulted_copies import copy_assignment_deleted
     if "operator=" in definition.scope.names or copy_assignment_deleted(definition):
         return False
+    if definition.dtype.is_union:  # No member function takes part, so a member's other `operator=` does not matter.
+        from pcc.frontends.cpp.implicit_members import trivially_copies
+        return trivially_copies(definition, True)
     for member in definition.members:
         element = member.dtype
         while array_type(element):

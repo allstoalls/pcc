@@ -17,8 +17,8 @@ deduced_results.py finds a result type that is not written. The function of a ge
 lambda is a member template with a parameter for each `auto`.
 
 A lambda in a default argument or default member initializer, a pack or `*this` as a capture,
-the copy of an object whose class is empty or has a copy constructor or a
-destructor, and the conversion to a function pointer stay explicit gaps.
+and the copy of an object whose class is empty or has a copy constructor or a
+destructor stay explicit gaps. closure_pointers.py converts a closure to a function pointer.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, not_constant
@@ -363,11 +363,13 @@ def _class(parser, coord, captures, this, mutable, header, parameters, specifier
                 raise CppDiagnostic("cpp.lambda-capture-parameter",
                                     "a parameter cannot have the same name as a capture", coord)
     parser.retained_class_records = True
+    from pcc.frontends.cpp.closure_pointers import declare as declare_conversion
     for declaration in project_class_declarations(record, dtype.definition):
         if not isinstance(declaration, c_ast.FuncDef):
             parser.class_template_declarations.append(declaration)
         else:
             parser.closure_definitions.append(declaration)
+            declare_conversion(closure, declaration, coord)
     return closure
 
 
@@ -378,7 +380,9 @@ def _object(parser, closure, coord):
     from pcc.frontends.cpp.empty_values import empty_object
     members = closure.captures + ([] if closure.this is None else [closure.this])
     if not members:
-        return empty_object(parser, closure.dtype, coord)
+        result = empty_object(parser, closure.dtype, coord)
+        result.closure_object = True
+        return result
     if constructed_members(closure.dtype):
         from pcc.frontends.cpp.initializers import ListInitializer
         clauses = [parser._unary_expression("&", _initializer(parser, member), member.coord) if member.by_reference

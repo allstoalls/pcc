@@ -70,6 +70,8 @@ int cpp_test_entry() {
 '''),
 )
 VALID = (
+    'template<class T,class U=T*> struct S{U u;}; template<class T,class U=S<T>> struct X{U u;}; '
+    'static_assert(sizeof(X<char>)==sizeof(char*));',
     'template<class,int> struct S{static constexpr int v=3;}; static_assert(S<int,2>::v==3,"");',
     'template<class T,class=void> struct S{enum{v=1};}; template<class T> struct S<T*,void>{enum{v=2};}; '
     'static_assert(S<int>::v==1&&S<int*>::v==2,"");',
@@ -87,10 +89,6 @@ INVALID = (
     ('template<class T,int N=T::missing> struct S{int v[N];}; struct E{}; S<E> s;', 'cpp.undeclared'),
     ('int n; template<class T,int N=sizeof(T)+n> struct S{}; S<int> s;', 'cpp.nonconstant-template-argument'),
     ('template<class T,T v=> struct S;', 'cpp.invalid-template-default'),
-)
-GAPS = (
-    ('template<class T,class U=T*> struct S{U u;}; template<class T,class U=S<T>> struct X{U u;}; X<int> x;',
-     'cpp.unsupported.template-default-arguments'),
 )
 
 
@@ -131,14 +129,14 @@ def test_constant_assertions_hold(source, target):
     parse(source, target)
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         parse(source)
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source in VALID] + [(source, True) for source, _ in GAPS]
+@pytest.mark.parametrize('source,valid', [(source, True) for source in VALID]
                          + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)

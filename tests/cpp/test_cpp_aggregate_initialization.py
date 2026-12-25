@@ -168,10 +168,7 @@ DEFERRED_CASES = (('nonconstant-double-to-float',
   'cpp.unsupported.aggregate-brace-elision'),
  ('nonaggregate-needs-constructor',
   'class S{int x;};int f(){S s{42};return 0;}',
-  'cpp.unsupported.class-constructors'),
- ('aggregate-same-class-copy',
-  'struct I{int x;};int f(){I i{};I other{i};return 0;}',
-  'cpp.unsupported.class-initialization'))
+  'cpp.unsupported.class-constructors'))
 
 
 @pytest.mark.parametrize("name,source,value", AGGREGATE_CASES,

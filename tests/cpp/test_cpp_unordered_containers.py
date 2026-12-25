@@ -281,6 +281,35 @@ int cpp_test_entry() { std::unordered_map<Key, int, H, E> m; for (int i = 0; i <
   int r = 0; for (int i = 0; i < 40; i++) { auto it = m.find(i); if (it != m.end()) r += it->second; }
   return r * 10 + m.contains(Key{5, 1}) * 2 + m.contains(5); }
 '''),
+    ('map-emplace', 216144, r'''
+#include <unordered_map>
+#include <string>
+#include <memory>
+int cpp_test_entry() { std::unordered_map<std::string, std::unique_ptr<int>> m;
+  auto [a, ok] = m.emplace(std::string("x"), std::make_unique<int>(4));
+  auto [b, again] = m.emplace("x", std::make_unique<int>(9)); auto c = m.try_emplace("y", new int(6));
+  auto d = m.try_emplace("y", nullptr);
+  return *a->second + *b->second * 10 + ok * 100 + again * 200 + *c.first->second * 1000 + c.second * 10000 + d.second * 20000 + m.size() * 100000; }
+'''),
+    ('hash-moves', 1225038453, r'''
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
+#include <memory>
+int copies; struct K { int v; K(int v) : v(v) {} K(const K &o) : v(o.v) { copies++; } K(K &&o) noexcept : v(o.v) {
+  o.v = -1; } bool operator==(const K &o) const { return v == o.v; } }; struct H {
+  size_t operator()(const K &k) const { return k.v; } };
+int cpp_test_entry() { std::unordered_map<K, std::string, H> m; K a(1); m.emplace(std::move(a), "one");
+  m[K(2)] = "two"; m.insert({K(3), "three"}); m.insert(std::make_pair(4, "four")); m.insert_or_assign(K(2), "deux");
+  m.insert_or_assign(K(5), "cinq"); int n = copies; std::unordered_set<K, H> s;
+  for (int i = 0; i < 20; i++) s.emplace(i % 7); s.insert(K(30)); auto r = s.insert(K(3));
+  std::unordered_map<int, std::unique_ptr<int>> u;
+  for (int i = 0; i < 50; i++) u.emplace(i, std::make_unique<int>(i)); u.try_emplace(3, new int(9)); int t = 0;
+  for (auto &e : u) t += *e.second;
+  std::unordered_map<int, std::string> w{{1, "a"}, {2, "b"}}, x(w.begin(), w.end()); w.insert(x.begin(), x.end());
+  w.emplace_hint(w.end(), 3, "c");
+  return (n == copies) + a.v * -2 + m.size() * 10 + m[K(2)].size() * 100 + s.size() * 1000 + r.second * 100000 + t * 1000000 + w.size() * 10000; }
+'''),
 ]
 INVALID = [
     ('#include <unordered_map>\nint main(){const std::unordered_map<int,int> m;return m[1];}', 'cpp.no-viable-overload'),
@@ -289,7 +318,7 @@ INVALID = [
 ]
 # Valid C++17 that stays diagnosed.
 GAPS = [
-    ('#include <unordered_map>\nint main(){std::unordered_map<int,int> m;m.emplace(1,2);return 0;}', 'cpp.no-member'),
+    ('#include <unordered_map>\nint main(){std::unordered_map<int,int> m;m.extract(1);return 0;}', 'cpp.no-member'),
 ]
 
 

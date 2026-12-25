@@ -97,7 +97,16 @@ struct reserved { long used; long align; struct exception header; char object[12
 static struct reserved reserve[8];
 static _Thread_local struct exception *caught;
 
-void __pcc_cxx_terminate(void) { abort(); }
+/* [except.terminate], [terminate.handler]. Each executable and each shared library that pcc links has its own handler. */
+static void (*handler)(void);
+void (*_ZSt13set_terminatePFvvE(void (*next)(void)))(void) { return __atomic_exchange_n(&handler, next, __ATOMIC_ACQ_REL); }
+void (*_ZSt13get_terminatev(void))(void) { return __atomic_load_n(&handler, __ATOMIC_ACQUIRE); }
+void _ZSt9terminatev(void) {
+    void (*chosen)(void) = __atomic_load_n(&handler, __ATOMIC_ACQUIRE);
+    if (chosen) chosen();
+    abort();
+}
+void __pcc_cxx_terminate(void) { _ZSt9terminatev(); }
 
 void *__pcc_cxx_allocate_exception(unsigned long size) {
     struct exception *e = malloc(sizeof(struct exception) + size);

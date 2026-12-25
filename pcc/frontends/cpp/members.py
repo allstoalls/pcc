@@ -65,7 +65,7 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
         raise CppDiagnostic("cpp.static-member-cv", "a static member function cannot have cv-qualifiers or a ref-qualifier",
                             symbol.coord)
     scope = definition.scope
-    group = scope.names.get(symbol.name)
+    group = scope.hide_tag(symbol.name)
     if group is not None and (group.kind != "function"
                               or getattr(group, "class_owner", None) is not definition.dtype):
         raise CppDiagnostic("cpp.redeclaration", "member function conflicts with a member", symbol.coord)

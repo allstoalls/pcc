@@ -76,8 +76,8 @@ INVALID = (
 )
 GAPS = (
     ('struct H { int a; char b; H(int); }; struct R : H { char c; R(int); }; int g(R r) { return r.c; }', 'cpp.unsupported.class-value-abi'),
-    ('struct H { int n; H(int); }; struct R : H { int m; R(int); }; int g(H); int f(R r) { return g(r); }', 'cpp.unsupported.class-value-abi'),
-    ('struct H { int n; H(int); }; struct R : H { int m; R(int); }; H f(R r) { return r; }', 'cpp.unsupported.class-conversions'),
+    ('struct H { }; struct R : H { int m; }; H f(R r) { return r; }', 'cpp.unsupported.class-conversions'),
+    ('struct H { int n; }; struct R : H { R(int); ~R(); }; int f() { H h = R(3); return h.n; }', 'cpp.unsupported.class-result-lifetime'),
 )
 
 

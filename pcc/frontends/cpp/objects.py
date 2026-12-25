@@ -345,121 +345,6 @@ def _const_default_elements(dtype):
     return is_class_type(dtype) and unqualified(dtype).definition.const_default_constructible
 
 
-def _constant_class_initializer(parser, owner, coord):
-    """C++17 same-type prvalue initialization, with no temporary or copy."""
-    from pcc.frontends.cpp.constructors import parse_constructor_argument
-    from pcc.frontends.cpp.default_arguments import expand
-    from pcc.frontends.cpp.default_constructors import require_usable
-    from pcc.frontends.cpp.sema import resolve_overload
-
-    parser._expect("=")
-    constructed = parser._type(check_lowering=False)
-    if unqualified(constructed) is not owner:
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "constant construction requires a same-type initializer", coord)
-    parser._expect("(")
-    args = []
-    if parser._peek().value != ")":
-        while True:
-            args.append(parse_constructor_argument(parser))
-            if not parser._accept(","):
-                break
-    parser._expect(")")
-    definition = owner.definition
-    selected = resolve_overload(definition.constructors, [arg.dtype for arg in args],
-                                parser.types, coord, [arg.null_pointer for arg in args],
-                                [arg.lvalue or arg.assignment_result for arg in args])
-    parser.scope.check_member_access(selected, coord)
-    require_usable(selected, coord, object_type=owner)
-    bindings = getattr(selected, "constexpr_member_initializers", None)
-    if (not selected.constexpr or bindings is None or len(bindings) != len(definition.members)
-            or definition.calls_destructor()):
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "constant construction needs a proven constructor and trivial destruction", coord)
-    args = expand(parser, selected, args, coord)
-    # Every argument is evaluated, including ones unused by any member.
-    arguments = [static_value(parser, arg, target, coord)[1]
-                 for arg, target in zip(args, selected.parameters)]
-    values = []
-    for member, (index, fact) in zip(definition.members, bindings):
-        if index is not None:
-            fact = converted_fact(arguments[index], member.dtype, parser.types, member.coord)
-        if fact is None or fact.status != KNOWN:
-            raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
-                                "member value is not a target constant", member.coord)
-        values.append(parser._enum_constant_expression(member.dtype, fact.value, coord).node)
-    return c_ast.InitList(values, coord)
-
-
-_THREAD_SPECIFIERS = ("constinit", "static", "thread_local")
-
-
-def constinit_thread_local_ahead(parser):
-    """Whether `constinit` and `thread_local` start this declaration of no class member."""
-    from pcc.frontends.cpp.member_pointers import separator_at
-    tokens, index = parser.cursor.tokens, parser.cursor.position
-    found = set()
-    while tokens[index].value in _THREAD_SPECIFIERS:
-        found.add(tokens[index].value)
-        index += 1
-    if not found >= {"constinit", "thread_local"}:
-        return False
-    while tokens[index].value not in ("=", ";", "{", "(", "[") and tokens[index].kind != "EOF":
-        index += 1
-    # `T C::m`
-    return not (tokens[index - 1].kind == "ID" and tokens[index - 2].value in ("::", ":") and (
-        separator_at(tokens, index - 2) or separator_at(tokens, index - 3)))
-
-
-def parse_constinit_thread_local(parser):
-    """[basic.stc.thread], [dcl.constinit]: a definition in a namespace.
-
-    Only admit definitions with constant data and no exit action, and keep
-    thread duration distinct from ordinary static storage.
-    Without an initializer a scalar is zero ([basic.start.static]/2).
-    """
-    first, specifiers = parser._peek(), set()
-    while parser._peek().value in _THREAD_SPECIFIERS:
-        specifier = parser.cursor.take()
-        if specifier.value in specifiers:
-            raise CppDiagnostic("cpp.duplicate-specifier", "duplicate " + specifier.value, specifier.coord)
-        specifiers.add(specifier.value)
-    if parser.language_linkage == "C":
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "a constinit thread_local object with C linkage is not implemented", first.coord)
-    dtype = parser._type(check_lowering=False)
-    name, dtype = parser._declarator(dtype)
-    coord = name.coord
-    if is_class_type(dtype):
-        require_complete(dtype, coord)
-    elif array_type(dtype):
-        raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
-                            "a constinit thread_local array is not implemented", coord)
-    else:
-        parser._check_object_type(dtype, coord)
-    symbol = Symbol(name.value, "value", coord, dtype=dtype)
-    symbol.thread_local = True
-    symbol.requested_language_linkage = parser.language_linkage
-    fresh, symbol = symbol, parser.scope.declare_namespace_object(symbol, True, "static" if "static" in specifiers else None)
-    declaration = parser._decl(symbol.c_name, dtype, coord)
-    if symbol is fresh:
-        symbol.object_declaration = declaration
-        parser.namespace_objects.append(symbol)
-    if is_class_type(dtype):
-        if parser._peek().value != "=":
-            raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
-                                "a thread_local class object requires an explicit initializer", coord)
-        declaration.init = _constant_class_initializer(parser, unqualified(dtype), coord)
-    elif parser._peek().value == ";":
-        declaration.init = zero_initializer(parser, dtype, coord)
-    else:
-        declaration.init, _ = static_initializer(parser, dtype, coord)
-    parser._expect(";")
-    declaration.storage = _storage(symbol)
-    symbol.initialization_complete = True
-    return declaration
-
-
 def _storage(symbol):
     """The storage class of this object's C definition."""
     return (["static"] if symbol.internal_linkage else []) + (["thread_local"] if symbol.thread_local else [])
@@ -514,6 +399,17 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     fresh.thread_local = thread
     fresh.requested_language_linkage = parser.language_linkage
     symbol = parser.scope.declare_namespace_object(fresh, definition, specifier)
+    if thread and definition:
+        from pcc.frontends.cpp.thread_objects import define as define_thread_object
+        return define_thread_object(parser, symbol, lambda: _namespace_object(
+            parser, name, dtype, specifier, symbol, fresh, definition, constexpr, thread), symbol is fresh)
+    return _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition, constexpr, thread)
+
+
+def _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition, constexpr, thread):
+    """The declaration of `symbol`, whose initializer or end is ahead."""
+    coord = name.coord
+    has_initializer = parser._peek().value in ("=", "{", "(")
     first = symbol is fresh
     if first:
         symbol.object_declaration = parser._decl(symbol.c_name, dtype, coord)
@@ -538,10 +434,6 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             decl.init = constant_construction(parser, dtype, coord)
             if decl.init is None:
                 decl.init = define_object(parser, symbol, dtype)
-                if thread and len(parser.dynamic_initializers) != dynamic:
-                    raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                                        "a thread_local class object that needs code at the start or end of a thread "
-                                        "is not implemented", coord)
             symbol.initialization_complete = True
             parser.constinit = required if parser._peek().value == "," else None
             return defined(parser, symbol, decl, unqualified(dtype), first)
@@ -552,9 +444,6 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             dtype = symbol.dtype = completed
             symbol.object_declaration.type = parser._scalar_type(symbol.c_name, dtype, coord)
             decl.type = parser._scalar_type(symbol.c_name, dtype, coord)
-        if thread and len(parser.dynamic_initializers) != dynamic:
-            raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
-                                "dynamic initialization of a thread_local object is not implemented", coord)
     # A `,` is left for the caller: the next declarator is its own declaration.
     if parser._peek().value != ",":
         parser._expect(";")

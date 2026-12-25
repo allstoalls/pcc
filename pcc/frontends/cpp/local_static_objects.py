@@ -7,9 +7,12 @@ the Itanium C++ ABI 3.3.3, so all units share the object of an inline function
 or a template specialization. If the initialization throws, the next call
 tries again.
 
-local_statics.py keeps the objects that need no code. Explicit gaps: thread
-storage, a reference that extends the lifetime of a temporary object, and shared
-objects in constructors and destructors.
+An object with thread storage duration has a guard of its own thread, and its
+destruction is registered for the end of the thread (thread_objects.py).
+
+local_statics.py keeps the objects that need no code. Explicit gaps: a reference
+that extends the lifetime of a temporary object, and shared objects in
+constructors and destructors.
 """
 from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
 from pcc.frontends.c.ast import c_ast
@@ -54,7 +57,7 @@ def local_name(function, name):
     return _encoding(function), str(len(name)) + name, _numbered(seen)
 
 
-def declare(parser, owner, dtype, name, for_init, constinit=False):
+def declare(parser, owner, dtype, name, for_init, constinit=False, thread=False):
     """The declaration whose declarator, for the object `name`, is ahead. Returns its statements."""
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
     coord = name.coord
@@ -84,7 +87,7 @@ def declare(parser, owner, dtype, name, for_init, constinit=False):
         code = "cpp.unsupported.for-declaration-list" if for_init else "cpp.unsupported.init-declarator-list"
         raise CppDiagnostic(code, "multiple static init-declarators are not implemented", parser._peek().coord)
     symbol = parser.scope.names[name.value]
-    symbol.jump_entry = "static"
+    symbol.jump_entry, symbol.thread_local = "static", thread
     statements, initializer, proven = [], None, False
     items = items if isinstance(items, list) else [items]
     if is_class_type(symbol.dtype):
@@ -107,23 +110,29 @@ def declare(parser, owner, dtype, name, for_init, constinit=False):
     require_constant(symbol, bool(statements), coord)
     if cleanup:
         from pcc.frontends.cpp.dynamic_initialization import _destroy_at_exit
-        statements.append(_destroy_at_exit(parser, cleanup, coord))
-    _define_storage(parser, storage, _mutable(symbol.dtype), shared, coord, initializer)
+        statements.append(_destroy_at_exit(parser, cleanup, coord, thread))
+    _define_storage(parser, storage, _mutable(symbol.dtype), shared, coord, initializer, thread)
     if not statements:
         return c_ast.EmptyStatement(coord)
+    if thread:
+        from pcc.frontends.cpp.thread_objects import once
+        _define_storage(parser, guard, "unsigned char", shared, coord, thread=True)
+        return once(guard, statements, coord)
     _define_storage(parser, guard, "long long", shared, coord)
     return _once(parser, guard, statements, coord)
 
 
-def _define_storage(parser, name, dtype, shared, coord, initializer=None):
+def _define_storage(parser, name, dtype, shared, coord, initializer=None, thread=False):
     declaration = parser._decl(name, dtype, coord, None if shared else initializer)
-    declaration.storage = ["extern" if shared else "static"]
+    declaration.storage = ["extern" if shared else "static", *(["thread_local"] if thread else [])]
     if shared:
         definition = parser._decl(name, dtype, coord, initializer if initializer is not None else
                                   c_ast.InitList([], coord) if dtype != "long long"
                                   and not isinstance(dtype, (ReferenceType, PointerType)) else
                                   c_ast.Constant("int", "0", coord))
         definition.definition_linkage = "external_odr_data"
+        if thread:
+            definition.storage = ["thread_local"]
         parser.inline_constant_objects.append(definition)
     parser.static_storage.append(declaration)
 

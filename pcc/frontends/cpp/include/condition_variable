@@ -1,0 +1,104 @@
+/* PCC-owned C++17 <condition_variable> ([thread.condition]).
+ *
+ * A wait with a time limit gives the system the time of its real-time clock, so
+ * a change of that clock moves the end of the wait. The result of the wait
+ * compares the clock of the caller. condition_variable_any and
+ * notify_all_at_thread_exit are not provided.
+ */
+#ifndef PCC_OWNED_CPP_CONDITION_VARIABLE
+#define PCC_OWNED_CPP_CONDITION_VARIABLE
+
+#pragma GCC system_header
+
+#include <__pcc_threads.h>
+#include <chrono>
+#include <cstdlib>
+#include <mutex>
+
+namespace std {
+
+enum class cv_status { no_timeout, timeout };
+
+class condition_variable {
+ public:
+  typedef pthread_cond_t *native_handle_type;
+
+  constexpr condition_variable() noexcept
+      : __signature(_PCC_COND_SIGNATURE), __word1(0), __word2(0), __word3(0), __word4(0), __word5(0) {}
+  ~condition_variable() { ::pthread_cond_destroy(native_handle()); }
+  condition_variable(const condition_variable &) = delete;
+  condition_variable &operator=(const condition_variable &) = delete;
+
+  void notify_one() noexcept { ::pthread_cond_signal(native_handle()); }
+  void notify_all() noexcept { ::pthread_cond_broadcast(native_handle()); }
+
+  void wait(unique_lock<mutex> &__lock) noexcept {
+    if (!__lock.owns_lock() || ::pthread_cond_wait(native_handle(), __lock.mutex()->native_handle()))
+      ::abort();
+  }
+  template<class _Predicate>
+  void wait(unique_lock<mutex> &__lock, _Predicate __ready) {
+    while (!__ready())
+      wait(__lock);
+  }
+  template<class _Clock, class _Duration>
+  cv_status wait_until(unique_lock<mutex> &__lock, const chrono::time_point<_Clock, _Duration> &__end) {
+    typename _Clock::time_point __now = _Clock::now();
+    if (__now < __end)
+      __wait_at_most(__lock, chrono::duration_cast<chrono::duration<double> >(__end - __now).count(),
+                     __end - __now);
+    return _Clock::now() < __end ? cv_status::no_timeout : cv_status::timeout;
+  }
+  template<class _Clock, class _Duration, class _Predicate>
+  bool wait_until(unique_lock<mutex> &__lock, const chrono::time_point<_Clock, _Duration> &__end, _Predicate __ready) {
+    while (!__ready())
+      if (wait_until(__lock, __end) == cv_status::timeout)
+        return __ready();
+    return true;
+  }
+  template<class _Rep, class _Period>
+  cv_status wait_for(unique_lock<mutex> &__lock, const chrono::duration<_Rep, _Period> &__time) {
+    return wait_until(__lock, __end_of(__time));
+  }
+  template<class _Rep, class _Period, class _Predicate>
+  bool wait_for(unique_lock<mutex> &__lock, const chrono::duration<_Rep, _Period> &__time, _Predicate __ready) {
+    return wait_until(__lock, __end_of(__time), __ready);
+  }
+
+  native_handle_type native_handle() { return reinterpret_cast<pthread_cond_t *>(&__signature); }
+
+ private:
+  // The end of a time that starts now, at most the last time of the clock.
+  template<class _Rep, class _Period>
+  static chrono::steady_clock::time_point __end_of(const chrono::duration<_Rep, _Period> &__time) {
+    const chrono::steady_clock::time_point __now = chrono::steady_clock::now(), __last = chrono::steady_clock::time_point::max();
+    if (chrono::duration<double>(__time) >= chrono::duration<double>(__last - __now))
+      return __last;
+    return __now + chrono::ceil<chrono::steady_clock::duration>(__time);
+  }
+  // A wait can end early, so one of a day is as good as a longer one.
+  template<class _Duration>
+  void __wait_at_most(unique_lock<mutex> &__lock, double __seconds, const _Duration &__time) {
+    const long __nanoseconds = __seconds < 86400 ? static_cast<long>(chrono::ceil<chrono::nanoseconds>(__time).count())
+                                                 : 86400000000000;
+    ::timespec __end;
+    if (!__lock.owns_lock() || ::clock_gettime(CLOCK_REALTIME, &__end))
+      ::abort();
+    __end.tv_sec += __nanoseconds / 1000000000;
+    __end.tv_nsec += __nanoseconds % 1000000000;
+    if (__end.tv_nsec >= 1000000000) {
+      ++__end.tv_sec;
+      __end.tv_nsec -= 1000000000;
+    }
+    ::pthread_cond_timedwait(native_handle(), __lock.mutex()->native_handle(), &__end);
+  }
+
+  // The words of a pthread_cond_t, which a constexpr constructor can set.
+  long __signature, __word1, __word2, __word3, __word4, __word5;
+};
+static_assert(sizeof(condition_variable) == sizeof(pthread_cond_t),
+              "std::condition_variable has the size of the platform's condition");
+
+}
+
+#endif

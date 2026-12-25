@@ -1,0 +1,117 @@
+// C++17 [queue], [priority.queue].
+//
+// The constructors with an allocator and deduction guides are not provided.
+#ifndef _PCC_CXX_QUEUE
+#define _PCC_CXX_QUEUE
+
+#pragma GCC system_header
+
+#include <algorithm>
+#include <deque>
+#include <functional>
+#include <initializer_list>
+#include <utility>
+#include <vector>
+
+namespace std {
+inline namespace __pcc {
+
+template<class T, class Container = deque<T> > class queue {
+    static_assert(is_same<T, typename Container::value_type>::value, "the container holds another type");
+
+public:
+    using value_type = typename Container::value_type;
+    using reference = typename Container::reference;
+    using const_reference = typename Container::const_reference;
+    using size_type = typename Container::size_type;
+    using container_type = Container;
+
+    queue() : c() {}
+    explicit queue(const Container &__c) : c(__c) {}
+    explicit queue(Container &&__c) : c(std::move(__c)) {}
+
+    [[nodiscard]] bool empty() const { return c.empty(); }
+    size_type size() const { return c.size(); }
+    reference front() { return c.front(); }
+    const_reference front() const { return c.front(); }
+    reference back() { return c.back(); }
+    const_reference back() const { return c.back(); }
+    void push(const value_type &__value) { c.push_back(__value); }
+    void push(value_type &&__value) { c.push_back(std::move(__value)); }
+    template<class... Args> decltype(auto) emplace(Args &&...__args) { return c.emplace_back(std::forward<Args>(__args)...); }
+    void pop() { c.pop_front(); }
+    void swap(queue &__other) { c.swap(__other.c); }
+
+    template<class U, class C> friend bool operator==(const queue<U, C> &, const queue<U, C> &);
+    template<class U, class C> friend bool operator<(const queue<U, C> &, const queue<U, C> &);
+
+protected:
+    Container c;
+};
+
+template<class T, class C> bool operator==(const queue<T, C> &__a, const queue<T, C> &__b) { return __a.c == __b.c; }
+template<class T, class C> bool operator<(const queue<T, C> &__a, const queue<T, C> &__b) { return __a.c < __b.c; }
+template<class T, class C> bool operator!=(const queue<T, C> &__a, const queue<T, C> &__b) { return !(__a == __b); }
+template<class T, class C> bool operator>(const queue<T, C> &__a, const queue<T, C> &__b) { return __b < __a; }
+template<class T, class C> bool operator<=(const queue<T, C> &__a, const queue<T, C> &__b) { return !(__b < __a); }
+template<class T, class C> bool operator>=(const queue<T, C> &__a, const queue<T, C> &__b) { return !(__a < __b); }
+template<class T, class C> void swap(queue<T, C> &__a, queue<T, C> &__b) { __a.swap(__b); }
+
+template<class T, class Container = vector<T>, class Compare = less<typename Container::value_type> > class priority_queue {
+    static_assert(is_same<T, typename Container::value_type>::value, "the container holds another type");
+
+public:
+    using value_type = typename Container::value_type;
+    using reference = typename Container::reference;
+    using const_reference = typename Container::const_reference;
+    using size_type = typename Container::size_type;
+    using container_type = Container;
+    using value_compare = Compare;
+
+    priority_queue() : c(), comp() {}
+    explicit priority_queue(const Compare &__comp) : c(), comp(__comp) {}
+    priority_queue(const Compare &__comp, const Container &__c) : c(__c), comp(__comp) {
+        std::make_heap(c.begin(), c.end(), comp);
+    }
+    priority_queue(const Compare &__comp, Container &&__c) : c(std::move(__c)), comp(__comp) {
+        std::make_heap(c.begin(), c.end(), comp);
+    }
+    template<class I, class = typename iterator_traits<I>::iterator_category>
+    priority_queue(I __first, I __last, const Compare &__comp = Compare()) : c(__first, __last), comp(__comp) {
+        std::make_heap(c.begin(), c.end(), comp);
+    }
+
+    [[nodiscard]] bool empty() const { return c.empty(); }
+    size_type size() const { return c.size(); }
+    const_reference top() const { return c.front(); }
+    void push(const value_type &__value) {
+        c.push_back(__value);
+        std::push_heap(c.begin(), c.end(), comp);
+    }
+    void push(value_type &&__value) {
+        c.push_back(std::move(__value));
+        std::push_heap(c.begin(), c.end(), comp);
+    }
+    template<class... Args> void emplace(Args &&...__args) {
+        c.emplace_back(std::forward<Args>(__args)...);
+        std::push_heap(c.begin(), c.end(), comp);
+    }
+    void pop() {
+        std::pop_heap(c.begin(), c.end(), comp);
+        c.pop_back();
+    }
+    void swap(priority_queue &__other) {
+        using std::swap;
+        swap(c, __other.c);
+        swap(comp, __other.comp);
+    }
+
+protected:
+    Container c;
+    Compare comp;
+};
+template<class T, class C, class P> void swap(priority_queue<T, C, P> &__a, priority_queue<T, C, P> &__b) { __a.swap(__b); }
+
+}
+}
+#endif

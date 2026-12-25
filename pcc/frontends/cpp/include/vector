@@ -7,6 +7,7 @@
 
 #pragma GCC system_header
 
+#include <__pcc_algorithm_base.h>
 #include <__pcc_allocator.h>
 #include <__pcc_iterator.h>
 #include <__pcc_uninitialized.h>

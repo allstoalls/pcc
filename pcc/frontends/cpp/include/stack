@@ -1,0 +1,55 @@
+// C++17 [stack]. The constructors with an allocator and deduction guides are not provided.
+#ifndef _PCC_CXX_STACK
+#define _PCC_CXX_STACK
+
+#pragma GCC system_header
+
+#include <deque>
+#include <initializer_list>
+#include <utility>
+
+namespace std {
+inline namespace __pcc {
+
+template<class T, class Container = deque<T> > class stack {
+    static_assert(is_same<T, typename Container::value_type>::value, "the container holds another type");
+
+public:
+    using value_type = typename Container::value_type;
+    using reference = typename Container::reference;
+    using const_reference = typename Container::const_reference;
+    using size_type = typename Container::size_type;
+    using container_type = Container;
+
+    stack() : c() {}
+    explicit stack(const Container &__c) : c(__c) {}
+    explicit stack(Container &&__c) : c(std::move(__c)) {}
+
+    [[nodiscard]] bool empty() const { return c.empty(); }
+    size_type size() const { return c.size(); }
+    reference top() { return c.back(); }
+    const_reference top() const { return c.back(); }
+    void push(const value_type &__value) { c.push_back(__value); }
+    void push(value_type &&__value) { c.push_back(std::move(__value)); }
+    template<class... Args> decltype(auto) emplace(Args &&...__args) { return c.emplace_back(std::forward<Args>(__args)...); }
+    void pop() { c.pop_back(); }
+    void swap(stack &__other) { c.swap(__other.c); }
+
+    template<class U, class C> friend bool operator==(const stack<U, C> &, const stack<U, C> &);
+    template<class U, class C> friend bool operator<(const stack<U, C> &, const stack<U, C> &);
+
+protected:
+    Container c;
+};
+
+template<class T, class C> bool operator==(const stack<T, C> &__a, const stack<T, C> &__b) { return __a.c == __b.c; }
+template<class T, class C> bool operator<(const stack<T, C> &__a, const stack<T, C> &__b) { return __a.c < __b.c; }
+template<class T, class C> bool operator!=(const stack<T, C> &__a, const stack<T, C> &__b) { return !(__a == __b); }
+template<class T, class C> bool operator>(const stack<T, C> &__a, const stack<T, C> &__b) { return __b < __a; }
+template<class T, class C> bool operator<=(const stack<T, C> &__a, const stack<T, C> &__b) { return !(__b < __a); }
+template<class T, class C> bool operator>=(const stack<T, C> &__a, const stack<T, C> &__b) { return !(__a < __b); }
+template<class T, class C> void swap(stack<T, C> &__a, stack<T, C> &__b) { __a.swap(__b); }
+
+}
+}
+#endif

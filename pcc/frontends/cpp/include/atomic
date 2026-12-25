@@ -1,7 +1,7 @@
 /* PCC-owned C++17 atomic operations ([atomics]).
  *
  * `atomic<T>` holds a T that is an integer, bool or pointer of at most eight
- * bytes. Every operation is one of the compiler's `__atomic_` builtins, which
+ * bytes, a float or a double. Every operation is one of the compiler's `__atomic_` builtins, which
  * become atomic instructions. An order that reaches an operation as a
  * parameter has no constant value there, so the operation is sequentially
  * consistent, which satisfies every weaker order.
@@ -120,6 +120,85 @@ struct atomic<T *> {
 
  private:
   T *__value;
+};
+
+/* [atomics.types.float]: the operations use the bits of the value, so an exchange compares those. */
+template<class T, class _Bits>
+struct __atomic_float {
+  typedef T value_type;
+  typedef T difference_type;
+  static constexpr bool is_always_lock_free = true;
+
+  __atomic_float() = default;
+  constexpr __atomic_float(T __desired) noexcept : __value(__desired) {}
+  __atomic_float(const __atomic_float &) = delete;
+  __atomic_float &operator=(const __atomic_float &) = delete;
+
+  bool is_lock_free() const noexcept { return true; }
+  void store(T __desired, memory_order __order = memory_order_seq_cst) noexcept { __atomic_store_n(__bits(), __as_bits(__desired), __order); }
+  T load(memory_order __order = memory_order_seq_cst) const noexcept {
+    return __as_value(__atomic_load_n(reinterpret_cast<const _Bits *>(&__value), __order));
+  }
+  T exchange(T __desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return __as_value(__atomic_exchange_n(__bits(), __as_bits(__desired), __order));
+  }
+  bool compare_exchange_strong(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return compare_exchange_strong(__expected, __desired, __order, __order);
+  }
+  bool compare_exchange_strong(T &__expected, T __desired, memory_order __success, memory_order __failure) noexcept {
+    _Bits __found = __as_bits(__expected);
+    if (__atomic_compare_exchange_n(__bits(), &__found, __as_bits(__desired), false, __success, __failure)) return true;
+    __expected = __as_value(__found);
+    return false;
+  }
+  bool compare_exchange_weak(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return compare_exchange_strong(__expected, __desired, __order, __order);
+  }
+  bool compare_exchange_weak(T &__expected, T __desired, memory_order __success, memory_order __failure) noexcept {
+    return compare_exchange_strong(__expected, __desired, __success, __failure);
+  }
+#if __cplusplus >= 202002L
+  T fetch_add(T __operand, memory_order __order = memory_order_seq_cst) noexcept {
+    T __old = load(memory_order_relaxed);
+    while (!compare_exchange_weak(__old, __old + __operand, __order, memory_order_relaxed)) {}
+    return __old;
+  }
+  T fetch_sub(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return fetch_add(-__operand, __order); }
+  T operator+=(T __operand) noexcept { return fetch_add(__operand) + __operand; }
+  T operator-=(T __operand) noexcept { return fetch_sub(__operand) - __operand; }
+#endif
+  operator T() const noexcept { return load(); }
+  T operator=(T __desired) noexcept { store(__desired); return __desired; }
+
+ private:
+  _Bits *__bits() noexcept { return reinterpret_cast<_Bits *>(&__value); }
+  static _Bits __as_bits(T __v) noexcept {
+    _Bits __b;
+    __builtin_memcpy(&__b, &__v, sizeof(__b));
+    return __b;
+  }
+  static T __as_value(_Bits __b) noexcept {
+    T __v;
+    __builtin_memcpy(&__v, &__b, sizeof(__v));
+    return __v;
+  }
+  T __value;
+};
+template<>
+struct atomic<float> : __atomic_float<float, uint32_t> {
+  atomic() = default;
+  constexpr atomic(float __desired) noexcept : __atomic_float<float, uint32_t>(__desired) {}
+  atomic(const atomic &) = delete;
+  atomic &operator=(const atomic &) = delete;
+  float operator=(float __desired) noexcept { store(__desired); return __desired; }
+};
+template<>
+struct atomic<double> : __atomic_float<double, uint64_t> {
+  atomic() = default;
+  constexpr atomic(double __desired) noexcept : __atomic_float<double, uint64_t>(__desired) {}
+  atomic(const atomic &) = delete;
+  atomic &operator=(const atomic &) = delete;
+  double operator=(double __desired) noexcept { store(__desired); return __desired; }
 };
 
 using atomic_bool = atomic<bool>;

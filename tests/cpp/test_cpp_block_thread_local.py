@@ -46,7 +46,6 @@ INVALID = [
     ('constexpr int f(){thread_local int n=1;return n;}int main(){return 0;}', 'cpp.invalid-constexpr-function'),
 ]
 GAPS = [
-    ('int g();int f(){thread_local int n=g();return n;}int main(){return 0;}', 'cpp.unsupported.dynamic-initialization'),
     ('int f(){thread_local constexpr int c=4;return c;}', 'cpp.unsupported.syntax'),
 ]
 

@@ -65,7 +65,7 @@ def _qualifier(parser, tokens, name):
 
 def _of_this_lane(parser, parameters, index, specifiers, definition):
     from pcc.frontends.cpp.function_arguments import lane_parameter
-    from pcc.frontends.cpp.retained_templates import body_ahead
+    from pcc.frontends.cpp.retained_templates import _calls_parameter, _type_names, body_ahead
     from pcc.frontends.cpp.template_defaults import has_default
     tokens = parser.cursor.tokens
     if specifiers is None or tokens[index].value not in ("{", ";"):
@@ -74,7 +74,8 @@ def _of_this_lane(parser, parameters, index, specifiers, definition):
             or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
                                   "class object", "class result", "callback", "forwarding reference"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
-            or tokens[index].value == "{" and body_ahead(parser, index, parameters))
+            or tokens[index].value == "{" and (_calls_parameter(parser, index, _type_names(parameters))
+                                               or body_ahead(parser, index, parameters)))
 
 
 def retain(parser, definition, symbol, parameter_symbols, outside=False):

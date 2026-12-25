@@ -1,0 +1,369 @@
+// C++17 [deque], with C++20 [deque.erasure].
+//
+// The objects are in blocks of one size. A map holds the addresses of the
+// blocks in order. There is always room for one more object after the last
+// one, so the end iterator also points into a block. An insertion at either
+// end moves no object. The allocator parameter is allocator<T> only.
+// Deduction guides and shrink_to_fit's effect are not provided.
+#ifndef _PCC_CXX_DEQUE
+#define _PCC_CXX_DEQUE
+
+#pragma GCC system_header
+
+#include <__pcc_allocator.h>
+#include <__pcc_iterator.h>
+#include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <new>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+inline namespace __pcc {
+
+template<class T, class A> class deque;
+
+template<class T> struct __deque_block {
+    static constexpr ptrdiff_t __length = sizeof(T) < 32 ? 512 / sizeof(T) : 16;
+};
+
+// The object at `__at` in the block that starts at `*__node`.
+template<class T, class _Value> class __deque_iterator {
+    T **__node;
+    T *__at;
+    template<class, class> friend class __deque_iterator;
+    template<class, class> friend class deque;
+
+    __deque_iterator(T **__b, T *__a) noexcept : __node(__b), __at(__a) {}
+
+public:
+    using iterator_category = random_access_iterator_tag;
+    using value_type = T;
+    using difference_type = ptrdiff_t;
+    using pointer = _Value *;
+    using reference = _Value &;
+
+    __deque_iterator() noexcept : __node(nullptr), __at(nullptr) {}
+    template<class _Other, class = typename enable_if<is_convertible<_Other *, _Value *>::value>::type>
+    __deque_iterator(const __deque_iterator<T, _Other> &__i) noexcept : __node(__i.__node), __at(__i.__at) {}
+
+    reference operator*() const { return *__at; }
+    pointer operator->() const { return __at; }
+    reference operator[](difference_type __n) const { return *(*this + __n); }
+    __deque_iterator &operator++() {
+        if (++__at - *__node == __deque_block<T>::__length) __at = *++__node;
+        return *this;
+    }
+    __deque_iterator &operator--() {
+        if (__at == *__node) __at = *--__node + __deque_block<T>::__length;
+        --__at;
+        return *this;
+    }
+    __deque_iterator operator++(int) { __deque_iterator __old(*this); ++*this; return __old; }
+    __deque_iterator operator--(int) { __deque_iterator __old(*this); --*this; return __old; }
+    __deque_iterator &operator+=(difference_type __n) {
+        const difference_type __length = __deque_block<T>::__length;
+        if (!__n) return *this;  // Also an iterator of no container.
+        __n += __at - *__node;
+        const difference_type __blocks = __n >= 0 ? __n / __length : -((__length - 1 - __n) / __length);
+        __node += __blocks;
+        __at = *__node + (__n - __blocks * __length);
+        return *this;
+    }
+    __deque_iterator &operator-=(difference_type __n) { return *this += -__n; }
+    __deque_iterator operator+(difference_type __n) const { __deque_iterator __i(*this); __i += __n; return __i; }
+    __deque_iterator operator-(difference_type __n) const { __deque_iterator __i(*this); __i -= __n; return __i; }
+    template<class _Other> difference_type operator-(const __deque_iterator<T, _Other> &__o) const {
+        if (__at == __o.__at) return 0;
+        return (__node - __o.__node) * __deque_block<T>::__length + (__at - *__node) - (__o.__at - *__o.__node);
+    }
+    template<class _Other> bool operator==(const __deque_iterator<T, _Other> &__o) const { return __at == __o.__at; }
+    template<class _Other> bool operator!=(const __deque_iterator<T, _Other> &__o) const { return __at != __o.__at; }
+    template<class _Other> bool operator<(const __deque_iterator<T, _Other> &__o) const {
+        return __node < __o.__node || (__node == __o.__node && __at < __o.__at);
+    }
+    template<class _Other> bool operator>(const __deque_iterator<T, _Other> &__o) const { return __o < *this; }
+    template<class _Other> bool operator<=(const __deque_iterator<T, _Other> &__o) const { return !(__o < *this); }
+    template<class _Other> bool operator>=(const __deque_iterator<T, _Other> &__o) const { return !(*this < __o); }
+};
+template<class T, class _Value>
+__deque_iterator<T, _Value> operator+(ptrdiff_t __n, const __deque_iterator<T, _Value> &__i) { return __i + __n; }
+
+#define _PCC_ITERATOR(I) class = typename iterator_traits<I>::iterator_category
+
+template<class T, class Allocator = allocator<T> > class deque {
+    static_assert(is_same<Allocator, allocator<T> >::value, "custom deque allocators are not supported");
+
+    // The blocks in use are those from __map + __low to __map + __high.
+    T **__map;
+    size_t __limit, __low, __high, __start, __count;
+
+    static constexpr size_t __length = static_cast<size_t>(__deque_block<T>::__length);
+
+    size_t __after() const noexcept { return (__high - __low) * __length - __start - __count; }
+    T *__place(size_t __i) const noexcept { return __map[__low + (__start + __i) / __length] + (__start + __i) % __length; }
+    // Room in the map for one more block at the front or at the back.
+    void __widen(bool __front) {
+        if (__front ? __low > 0 : __high < __limit) return;
+        const size_t __used = __high - __low, __wanted = __used < 4 ? 8 : 2 * __used;
+        T **__next = __limit >= __wanted ? __map : new T *[__wanted];
+        if (__next != __map) __limit = __wanted;
+        const size_t __at = (__limit - __used) / 2;
+        if (__used && __next + __at != __map + __low) {
+            if (__next + __at < __map + __low)
+                for (size_t __i = 0; __i < __used; ++__i) __next[__at + __i] = __map[__low + __i];
+            else
+                for (size_t __i = __used; __i-- > 0;) __next[__at + __i] = __map[__low + __i];
+        }
+        if (__next != __map) delete[] __map;
+        __map = __next;
+        __low = __at;
+        __high = __at + __used;
+    }
+    // Room for an object before the first one, or for one after the last and the end after it.
+    void __room_before() {
+        if (__start) return;
+        if (__after() > __length) {
+            T *__free = __map[__high - 1];
+            __widen(true);
+            --__high;
+            __map[--__low] = __free;
+        } else {
+            __widen(true);
+            __map[__low - 1] = allocator<T>().allocate(__length);
+            --__low;
+        }
+        __start = __length;
+    }
+    void __room_after() {
+        if (__after() > 1) return;
+        if (__start >= __length) {
+            __widen(false);
+            __map[__high++] = __map[__low++];
+            __start -= __length;
+        } else {
+            __widen(false);
+            __map[__high] = allocator<T>().allocate(__length);
+            ++__high;
+        }
+    }
+    void __exchange(deque &__other) noexcept {
+        std::swap(__map, __other.__map);
+        std::swap(__limit, __other.__limit);
+        std::swap(__low, __other.__low);
+        std::swap(__high, __other.__high);
+        std::swap(__start, __other.__start);
+        std::swap(__count, __other.__count);
+    }
+    // Destroys the objects after the first `__n`.
+    void __cut(size_t __n) noexcept {
+        while (__count > __n) pop_back();
+    }
+
+public:
+    using value_type = T;
+    using allocator_type = Allocator;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T &;
+    using const_reference = const T &;
+    using pointer = T *;
+    using const_pointer = const T *;
+    using iterator = __deque_iterator<T, T>;
+    using const_iterator = __deque_iterator<T, const T>;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+    // [deque.cons]. The delegation makes a constructor that throws destroy the objects.
+    deque() noexcept : __map(nullptr), __limit(0), __low(0), __high(0), __start(0), __count(0) {}
+    explicit deque(const Allocator &) noexcept : deque() {}
+    explicit deque(size_type __n, const Allocator & = Allocator()) : deque() { resize(__n); }
+    deque(size_type __n, const T &__value, const Allocator & = Allocator()) : deque() { resize(__n, __value); }
+    template<class I, _PCC_ITERATOR(I)> deque(I __first, I __last, const Allocator & = Allocator()) : deque() {
+        for (; __first != __last; ++__first) emplace_back(*__first);
+    }
+    deque(const deque &__other) : deque(__other.begin(), __other.end()) {}
+    deque(deque &&__other) noexcept : deque() { __exchange(__other); }
+    deque(initializer_list<T> __list, const Allocator & = Allocator()) : deque(__list.begin(), __list.end()) {}
+    ~deque() {
+        clear();
+        for (size_t __i = __low; __i < __high; ++__i) allocator<T>().deallocate(__map[__i], __length);
+        delete[] __map;
+    }
+
+    deque &operator=(const deque &__other) {
+        if (this != &__other) assign(__other.begin(), __other.end());
+        return *this;
+    }
+    deque &operator=(deque &&__other) noexcept {
+        deque __taken(static_cast<deque &&>(__other));
+        __exchange(__taken);
+        return *this;
+    }
+    deque &operator=(initializer_list<T> __list) {
+        assign(__list.begin(), __list.end());
+        return *this;
+    }
+    template<class I, _PCC_ITERATOR(I)> void assign(I __first, I __last) {
+        size_t __i = 0;
+        for (; __i < __count && __first != __last; ++__i, (void)++__first) *__place(__i) = *__first;
+        __cut(__i);
+        for (; __first != __last; ++__first) emplace_back(*__first);
+    }
+    void assign(size_type __n, const T &__value) {
+        const T __copy(__value);
+        for (size_t __i = 0; __i < __count && __i < __n; ++__i) *__place(__i) = __copy;
+        resize(__n, __copy);
+    }
+    void assign(initializer_list<T> __list) { assign(__list.begin(), __list.end()); }
+    allocator_type get_allocator() const noexcept { return Allocator(); }
+
+    iterator begin() noexcept { return __map ? iterator(__map + __low + __start / __length, __place(0)) : iterator(); }
+    iterator end() noexcept {
+        return __map ? iterator(__map + __low + (__start + __count) / __length, __place(__count)) : iterator();
+    }
+    const_iterator begin() const noexcept { return const_cast<deque *>(this)->begin(); }
+    const_iterator end() const noexcept { return const_cast<deque *>(this)->end(); }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
+
+    // [deque.capacity]
+    size_type size() const noexcept { return __count; }
+    size_type max_size() const noexcept { return size_t(-1) / 2 / sizeof(T); }
+    [[nodiscard]] bool empty() const noexcept { return !__count; }
+    void resize(size_type __n) {
+        __cut(__n);
+        while (__count < __n) emplace_back();
+    }
+    void resize(size_type __n, const T &__value) {
+        __cut(__n);
+        while (__count < __n) emplace_back(__value);  // No insertion at the end moves `__value`.
+    }
+    void shrink_to_fit() {}
+
+    reference operator[](size_type __i) { return *__place(__i); }
+    const_reference operator[](size_type __i) const { return *__place(__i); }
+    reference at(size_type __i) {
+        if (__i >= __count) throw out_of_range("deque::at: the index is past the end");
+        return *__place(__i);
+    }
+    const_reference at(size_type __i) const {
+        if (__i >= __count) throw out_of_range("deque::at: the index is past the end");
+        return *__place(__i);
+    }
+    reference front() { return *__place(0); }
+    const_reference front() const { return *__place(0); }
+    reference back() { return *__place(__count - 1); }
+    const_reference back() const { return *__place(__count - 1); }
+
+    // [deque.modifiers]
+    template<class... Args> reference emplace_back(Args &&...__args) {
+        __room_after();
+        T *__to = __place(__count);
+        ::new (static_cast<void *>(__to)) T(std::forward<Args>(__args)...);
+        ++__count;
+        return *__to;
+    }
+    template<class... Args> reference emplace_front(Args &&...__args) {
+        __room_before();
+        T *__to = __map[__low + (__start - 1) / __length] + (__start - 1) % __length;
+        ::new (static_cast<void *>(__to)) T(std::forward<Args>(__args)...);
+        --__start;
+        ++__count;
+        return *__to;
+    }
+    void push_back(const T &__value) { emplace_back(__value); }
+    void push_back(T &&__value) { emplace_back(std::move(__value)); }
+    void push_front(const T &__value) { emplace_front(__value); }
+    void push_front(T &&__value) { emplace_front(std::move(__value)); }
+    void pop_back() {
+        __place(__count - 1)->~T();
+        --__count;
+        if (__after() > 2 * __length) allocator<T>().deallocate(__map[--__high], __length);
+    }
+    void pop_front() {
+        __place(0)->~T();
+        --__count;
+        if (++__start >= 2 * __length) {
+            allocator<T>().deallocate(__map[__low++], __length);
+            __start -= __length;
+        }
+    }
+    template<class... Args> iterator emplace(const_iterator __at, Args &&...__args) {
+        const ptrdiff_t __i = __at - cbegin();
+        if (static_cast<size_t>(__i) < __count / 2) {
+            emplace_front(std::forward<Args>(__args)...);
+            std::rotate(begin(), begin() + 1, begin() + __i + 1);
+        } else {
+            emplace_back(std::forward<Args>(__args)...);
+            std::rotate(begin() + __i, end() - 1, end());
+        }
+        return begin() + __i;
+    }
+    iterator insert(const_iterator __at, const T &__value) { return emplace(__at, __value); }
+    iterator insert(const_iterator __at, T &&__value) { return emplace(__at, std::move(__value)); }
+    iterator insert(const_iterator __at, size_type __n, const T &__value) {
+        const ptrdiff_t __i = __at - cbegin(), __old = static_cast<ptrdiff_t>(__count);
+        resize(__count + __n, __value);
+        std::rotate(begin() + __i, begin() + __old, end());
+        return begin() + __i;
+    }
+    template<class I, _PCC_ITERATOR(I)> iterator insert(const_iterator __at, I __first, I __last) {
+        const ptrdiff_t __i = __at - cbegin(), __old = static_cast<ptrdiff_t>(__count);
+        for (; __first != __last; ++__first) emplace_back(*__first);
+        std::rotate(begin() + __i, begin() + __old, end());
+        return begin() + __i;
+    }
+    iterator insert(const_iterator __at, initializer_list<T> __list) { return insert(__at, __list.begin(), __list.end()); }
+    iterator erase(const_iterator __at) { return erase(__at, __at + 1); }
+    iterator erase(const_iterator __first, const_iterator __last) {
+        const size_t __i = static_cast<size_t>(__first - cbegin()), __n = static_cast<size_t>(__last - __first);
+        if (!__n) return begin() + static_cast<ptrdiff_t>(__i);
+        if (__i < (__count - __n) / 2) {
+            for (size_t __j = __i; __j-- > 0;) *__place(__j + __n) = std::move(*__place(__j));
+            for (size_t __j = 0; __j < __n; ++__j) pop_front();
+        } else {
+            for (size_t __j = __i + __n; __j < __count; ++__j) *__place(__j - __n) = std::move(*__place(__j));
+            __cut(__count - __n);
+        }
+        return begin() + static_cast<ptrdiff_t>(__i);
+    }
+    void swap(deque &__other) noexcept { __exchange(__other); }
+    void clear() noexcept { __cut(0); }
+};
+
+template<class T, class A> bool operator==(const deque<T, A> &__a, const deque<T, A> &__b) {
+    return __a.size() == __b.size() && std::equal(__a.begin(), __a.end(), __b.begin());
+}
+template<class T, class A> bool operator<(const deque<T, A> &__a, const deque<T, A> &__b) {
+    return std::lexicographical_compare(__a.begin(), __a.end(), __b.begin(), __b.end());
+}
+template<class T, class A> bool operator!=(const deque<T, A> &__a, const deque<T, A> &__b) { return !(__a == __b); }
+template<class T, class A> bool operator>(const deque<T, A> &__a, const deque<T, A> &__b) { return __b < __a; }
+template<class T, class A> bool operator<=(const deque<T, A> &__a, const deque<T, A> &__b) { return !(__b < __a); }
+template<class T, class A> bool operator>=(const deque<T, A> &__a, const deque<T, A> &__b) { return !(__a < __b); }
+template<class T, class A> void swap(deque<T, A> &__a, deque<T, A> &__b) noexcept { __a.swap(__b); }
+
+#if __cplusplus >= 202002L
+template<class T, class A, class Predicate> size_t erase_if(deque<T, A> &__d, Predicate __p) {
+    const size_t __old = __d.size();
+    __d.erase(std::remove_if(__d.begin(), __d.end(), __p), __d.end());
+    return __old - __d.size();
+}
+template<class T, class A, class U> size_t erase(deque<T, A> &__d, const U &__value) {
+    return std::erase_if(__d, [&](const T &__x) { return __x == __value; });
+}
+#endif
+#undef _PCC_ITERATOR
+
+}
+}
+#endif

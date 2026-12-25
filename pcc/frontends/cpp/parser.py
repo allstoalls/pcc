@@ -19,7 +19,7 @@ from pcc.frontends.cpp.declarators import (
     DeclaratorParser, check_reference_chunks, parse_cv_qualifiers, parse_qualified_name,
 )
 from pcc.frontends.cpp.sema import (
-    Scope, Symbol, argument_dependent_lookup, resolve_overload,
+    HIDES_TAGS, Scope, Symbol, argument_dependent_lookup, resolve_overload,
 )
 from pcc.frontends.cpp.classes import (
     ClassType, c_class_type, default_initialize,
@@ -43,7 +43,7 @@ from pcc.frontends.cpp.arrays import (
     require_complete_array,
 )
 from pcc.frontends.cpp import constinit
-from pcc.frontends.cpp.objects import constinit_thread_local_ahead, parse_constinit_thread_local, parse_namespace_object
+from pcc.frontends.cpp.objects import parse_namespace_object
 from pcc.frontends.cpp.deduction_guides import (
     conversion_ahead, converted_type as deduced_conversion, declare_guide, declared_type as deduced_class_type, guide_ahead,
     template_ahead as class_template_ahead,
@@ -300,6 +300,8 @@ class CppParser:
         self.inline_constant_objects = []
         # The stores of the constructor function of this unit.
         self.dynamic_initializers = []
+        # The same for each thread, and the objects that it is for (thread_objects.py).
+        self.thread_initializers, self.thread_functions = [], []
         self.constinit = None  # The specifier of the declaration that is being parsed, until its variable claims it.
         # The C name of the static object whose declarator is next (local_static_objects.py).
         self.storage_name = None
@@ -357,7 +359,7 @@ class CppParser:
         declarations += self.variable_definitions
         if self.variadic_virtual_obligations is not None:
             self.variadic_virtual_obligations.finish()
-        if self.dynamic_initializers or self.destroying_functions:
+        if self.dynamic_initializers or self.destroying_functions or self.thread_functions:
             from pcc.frontends.cpp.dynamic_initialization import functions as initializer_functions
             declarations += initializer_functions(self)
         declarations = self.class_template_declarations + declarations
@@ -377,7 +379,7 @@ class CppParser:
         from pcc.frontends.cpp.static_data_members import define_addressed_constants
         declarations = define_addressed_constants(self, c_ast.FileAST(declarations + instances)) + declarations
         declarations += self.inline_constant_objects
-        if instances or self.inline_constant_objects or self.destroying_functions:
+        if instances or self.inline_constant_objects or self.destroying_functions or self.thread_functions:
             # Instances may call declarations appearing anywhere earlier in
             # the source definition context. Publish ordinary C prototypes,
             # not a second C++ ABI/code generator, before emitting any bodies.
@@ -456,8 +458,7 @@ class CppParser:
             if self._accept(";"):
                 continue
             self._inert_attributes()
-            if not constinit_thread_local_ahead(self):
-                constinit.take(self)
+            constinit.take(self)
             value = self._peek().value
             first = len(declarations)
             guided = guide_ahead(self)
@@ -476,8 +477,6 @@ class CppParser:
             elif value == "static_assert":
                 from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
                 parse_static_assert(self)
-            elif value in ("constinit", "static", "thread_local") and constinit_thread_local_ahead(self):
-                declarations.append(parse_constinit_thread_local(self))
             elif value in ("using", "typedef"):
                 self._alias(declarations)
             elif value == "template" and explicit_instantiation_ahead(self):
@@ -757,6 +756,9 @@ class CppParser:
                 return False
             symbol = self._type_symbol()
             return symbol is not None and symbol.kind in ("type", "template-type", "class-template", "alias-template")
+        if token.value in _CLASS_KEYS or token.value == "enum":  # [dcl.type.elab]
+            following = self.cursor.tokens[self.cursor.position + 1]
+            return following.kind == "ID" or following.value in (":", "::")
         return False
 
     def _check_value_type(self, dtype, token):
@@ -933,7 +935,11 @@ class CppParser:
                     symbol = self.scope.resolve_name(name_path)
                     if symbol is None:
                         raise CppDiagnostic("cpp.undeclared", "using-declaration target not found", name_path.coord)
+                    tag = (None if symbol.kind not in HIDES_TAGS else
+                           self.scope.resolve_name(name_path, elaborated_type=True))
                     self.scope.add_using_declaration(symbol, name_path.coord)
+                    if tag is not None and tag.kind == "type":
+                        self.scope.hidden_tags.setdefault(symbol.name, tag)
                     if not self._accept(","):
                         break
                     name_path = parse_qualified_name(self.cursor, lambda: declaration_name(self))
@@ -1097,7 +1103,7 @@ class CppParser:
         `int (*p)(&x)` it is the initializer of an ordinary pointer.
         """
         tokens, index = self.cursor.tokens, self.cursor.position
-        while tokens[index].value in ("*", "const"):
+        while tokens[index].value in ("*", "const", "&", "&&"):
             index += 1
         from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
         if tokens[index].value != "(" or tokens[index + 1].value not in ("*", "&", "&&") and (
@@ -3076,11 +3082,19 @@ class CppParser:
             if self.cursor.tokens[opening + 1].value == "}" and value_initializes(definition):
                 aggregate_list = False
         from pcc.frontends.cpp.aggregate_construction import constructed, initialize_local as initialize_aggregate
-        if aggregate_list and self.template_function is None and constructed(dtype):
-            self._accept("=")
-            statements = initialize_aggregate(self, symbol)
-            self.lifetimes.register(self, symbol)
-            return statements
+        clauses = None
+        if aggregate_list and self.template_function is None:
+            from pcc.frontends.cpp.initializers import same_object
+            equals, start = self._accept("="), self._peek()
+            clauses = parse_initializer_list(self)
+            copied = same_object(clauses, dtype)
+            if copied is not None:
+                from pcc.frontends.cpp.class_values import copy_initialize
+                return self._copied_object(symbol, copy_initialize(self, symbol, copied, start, equals))
+            if constructed(dtype):
+                statements = initialize_aggregate(self, symbol, clauses)
+                self.lifetimes.register(self, symbol)
+                return statements
         if definition.constructors.overloads and not aggregate_list:
             from pcc.frontends.cpp.constructors import construct_local
             statements = construct_local(self, symbol)
@@ -3090,15 +3104,15 @@ class CppParser:
         copied = self._peek().value in ("=", "(") and self.cursor.tokens[self.cursor.position + 1].value != "{"
         # A copy of another object does not use the initializers.
         if not definition.constructors.overloads and has_initializers(definition) and not copied:
-            if self._peek().value != ";":
+            if clauses is not None or self._peek().value != ";":
                 unsupported(self._peek().coord)
             statements = initialize_local(self, symbol)
             self.lifetimes.register(self, symbol)
             return statements
-        equals = self._accept("=")
+        equals = None if clauses is not None else self._accept("=")
         aggregate_initialization = False
-        if self._peek().value == "{":
-            initializer_list = parse_initializer_list(self)
+        if clauses is not None or self._peek().value == "{":
+            initializer_list = parse_initializer_list(self) if clauses is None else clauses
             from pcc.frontends.cpp.aggregate_construction import constructs
             from pcc.frontends.cpp.empty_values import element_conversion
             if aggregate_list and self.template_function is None and constructs(dtype, initializer_list):
@@ -3111,10 +3125,7 @@ class CppParser:
             aggregate_initialization = unqualified(dtype).definition.aggregate
         elif equals is not None or self._peek().value == "(":
             from pcc.frontends.cpp.class_values import copy_initialize_local
-            init = copy_initialize_local(self, symbol, equals)
-            if isinstance(init, list):
-                self.lifetimes.register(self, symbol)
-                return init
+            return self._copied_object(symbol, copy_initialize_local(self, symbol, equals))
         else:
             from pcc.frontends.cpp import implicit_construction
             if implicit_construction.needed(dtype):
@@ -3127,6 +3138,17 @@ class CppParser:
         declaration = self._decl(symbol.c_name, dtype, symbol.coord, init)
         self.lifetimes.register(self, symbol, init, aggregate_initialization=aggregate_initialization)
         return declaration
+
+    def _copied_object(self, symbol, init):
+        """The declaration of `symbol` with the initializer or the statements of class_values.copy_initialize()."""
+        if not isinstance(init, list):
+            self._end_init_declarator()
+            symbol.jump_entry = "initialized"
+            init = self._decl(symbol.c_name, symbol.dtype, symbol.coord, init)
+            self.lifetimes.register(self, symbol, init.init)
+            return init
+        self.lifetimes.register(self, symbol)
+        return init
 
     def _discarded_expression_sequence(self):
         from pcc.frontends.cpp.class_temporaries import end_discarded
@@ -4331,7 +4353,9 @@ class CppParser:
                 return Expression(Pattern('unary', coord, operator, [expression]), dtype, operator == '*')
             # Do not emit a load through the pointee merely to take its address.
             if operator == "&" and isinstance(expression.node, c_ast.UnaryOp) and expression.node.op == "*":
-                return Expression(expression.node.expr, dtype)
+                return Expression(expression.node.expr, dtype, constant_fact=(
+                    not_constant(dtype, "address depends on the current thread", coord)
+                    if getattr(expression.symbol, "thread_function", None) is not None else None))
             class_glvalue = operator == "*" and (is_class_type(dtype) or unqualified(dtype) == "nullptr")
             result = Expression(c_ast.UnaryOp(operator, expression.node, coord), dtype, operator == "*",
                               discarded_known=class_glvalue,
@@ -4356,6 +4380,10 @@ class CppParser:
             from pcc.frontends.cpp.bit_fields import promoted
             expression = promoted(self, expression, coord)
         if not dependent(expression.dtype):
+            if pointer_type(expression.dtype) and operator == "+" and self.template_function is None:
+                # [expr.unary.op]/7: the value of the pointer.
+                return Expression(expression.node, unqualified(expression.dtype), static_address=expression.static_address,
+                                  constant_fact=self._constant_fact(expression))
             if (pointer_type(expression.dtype) or unqualified(expression.dtype) == "nullptr") and operator != "!":
                 raise CppDiagnostic("cpp.unsupported.pointer-operators", "unary pointer operator is not implemented", coord)
             if operator == "~" and not self.types.integral_operand(expression.dtype):
@@ -5152,7 +5180,11 @@ class CppParser:
             result.decltype_entity = getattr(symbol, "bound_type", symbol.dtype)
             return result
         fact = self._symbol_constant_fact(symbol, token.coord)
-        return Expression(c_ast.ID(symbol.c_name, token.coord), symbol.dtype,
+        node = None
+        if getattr(symbol, "thread_local", False) and getattr(symbol, "namespace_object", False):
+            from pcc.frontends.cpp.thread_objects import used
+            node = used(self, symbol, token.coord)
+        return Expression(node or c_ast.ID(symbol.c_name, token.coord), symbol.dtype,
                           symbol.kind == "value", symbol,
                           constant_fact=fact,
                           discarded_known=symbol.kind == "value" and (is_class_type(symbol.dtype)

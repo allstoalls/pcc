@@ -13,4 +13,7 @@ using off_t = long long;
 using off_t = long;
 #endif
 using ssize_t = __PTRDIFF_TYPE__;
+using pid_t = int;
+using uid_t = unsigned int;
+using gid_t = unsigned int;
 #endif

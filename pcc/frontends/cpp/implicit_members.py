@@ -72,15 +72,32 @@ def copies_memory(definition, assignment):
             and _copies_memory(definition, assignment))
 
 
+def trivially_copies(definition, assignment):
+    """[class.copy.ctor]/11, [class.copy.assign]/9: whether the copy or assignment of this class is trivial.
+
+    Other `operator=` functions do not change that, but overload resolution has to choose the copy.
+    """
+    kind = "assignment" if assignment else "constructor"
+    return (not _copy_deleted(definition, assignment) and not copy_deleted(definition, assignment)
+            and not definition.dynamic
+            and not any(name.endswith(kind) for name in _declared(definition) - set(definition.defaulted_copies))
+            and _parts_copy(definition, assignment))
+
+
 def _copies_memory(definition, assignment):
     if definition.dynamic:
         return False
     if (definition.scope.names.get("operator=") is not None if assignment
             else any(name.endswith("constructor") for name in _declared(definition) - set(definition.defaulted_copies))):
         return False
+    return _parts_copy(definition, assignment)
+
+
+def _parts_copy(definition, assignment):
+    copies = trivially_copies if definition.dtype.is_union else copies_memory
     for part in _parts(definition, assignment):
         owner = element_class(part.dtype)
-        if owner is not None and not copies_memory(owner.definition, assignment):
+        if owner is not None and not copies(owner.definition, assignment):
             return False
         if assignment and _const_part(part.dtype):
             return False

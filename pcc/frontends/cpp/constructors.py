@@ -33,7 +33,8 @@ def constructor_ahead(parser):
             return False
         if len(name.parts) < 2 or parser._peek().value != "(":
             return False
-        owner = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord))
+        owner = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
+                                          qualifier_only=True)
         return (owner is not None and owner.kind == "type" and is_class_type(owner.dtype)
                 and name.parts[-1] == unqualified(owner.dtype).name)
 
@@ -87,7 +88,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     outside = definition is None
     name = parse_qualified_name(parser.cursor, parser._identifier)
     if outside:
-        target = parent.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord))
+        target = parent.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord), qualifier_only=True)
         owner = unqualified(target.dtype)
         require_complete(owner, name.coord)
         definition = owner.definition

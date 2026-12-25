@@ -281,7 +281,7 @@ INVALID = [
     ('int n=3;auto f=[=]{return n;};int main(){return f()-3;}', 'cpp.invalid-lambda-capture'),
 ]
 GAPS = [
-    ('int main(){int(*p)(int)=[](int a){return a;};return p(1)-1;}', 'cpp.unsupported.class-values'),
+    ('int main(){int(*p)(int)=[](auto a){return a;};return p(1)-1;}', 'cpp.unsupported.class-values'),
     ('auto f=[n=5]()mutable{return ++n;};int main(){return f()-6;}', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int v;int run(){auto f=[*this]{return v;};v=9;return f();}};int main(){S s{1};return s.run()-1;}', 'cpp.unsupported.lambda'),
     ('int main(){int a[2]={1,2};auto f=[a]{return a[1];};a[1]=5;return f()-2;}', 'cpp.unsupported.lambda'),

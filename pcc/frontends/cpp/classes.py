@@ -494,10 +494,7 @@ def _declare_class(parser, keyword, name):
     enclosing = getattr(parser.scope, "class_type", None)
     if enclosing is not None and name.value == enclosing.name:
         raise CppDiagnostic("cpp.class-name-member", "nested class cannot have its enclosing class name", name.coord)
-    previous = parser.scope.names.get(name.value)
-    if getattr(previous, "namespace_object", False):
-        raise CppDiagnostic("cpp.unsupported.tag-hiding",
-                            "class/object dual name lookup is not implemented", name.coord)
+    previous = parser.scope.tag(name.value)
     if previous is None:
         dtype = ClassType(
             name.value, (enclosing.qualified_name if enclosing is not None else parser.scope.namespace_path()) + (name.value,), name.coord,
@@ -509,8 +506,9 @@ def _declare_class(parser, keyword, name):
             # Itanium 5.1.2: a nested-name under this specialization.
             dtype.instantiation, dtype.enclosing_class = getattr(enclosing, "instantiation", None), enclosing
             dtype.c_tag = enclosing.c_tag + "_" + str(len(name.value)) + name.value
-        previous = parser.scope.declare(Symbol(name.value, "type", name.coord, dtype=dtype))
+        previous = Symbol(name.value, "type", name.coord, dtype=dtype)
         previous.class_declaration = True
+        previous = parser.scope.declare(previous)
         if enclosing is not None:
             previous.access = enclosing.definition.access
             previous.class_owner = enclosing
@@ -551,6 +549,18 @@ def elaborated_type_ahead(parser):
     return tokens[index].value not in (";", "{", "<", ":")
 
 
+def _allocated(tokens, index):
+    """Whether the type at `index` belongs to a new-expression."""
+    index -= 1
+    if tokens[index].value == ")":
+        depth = 1
+        while depth:
+            index -= 1
+            depth += {")": 1, "(": -1}.get(tokens[index].value, 0)
+        index -= 1
+    return tokens[index].value == "new"
+
+
 def parse_elaborated_type(parser):
     """[dcl.type.elab] in a decl-specifier-seq or a parameter declaration.
 
@@ -577,7 +587,7 @@ def parse_elaborated_type(parser):
         _unsupported(keyword, "a class definition is not implemented in this declaration")
     symbol = parser.scope.resolve_name(path, elaborated_type=True)
     if (parser._peek().value == ";" and parser.current_function is not None and parser.scope.kind == "block"
-            and len(path.parts) == 1 and not path.global_scope):
+            and len(path.parts) == 1 and not path.global_scope and not _allocated(tokens, position - 1)):
         symbol = None  # [basic.scope.pdecl]/7: `struct S;` declares the name in this scope.
     if symbol is not None:
         return _class_for_key(symbol, keyword, path.identifier)
@@ -797,7 +807,7 @@ def declared_member(parser, name):
     else:
         lookup = Scope(parser.scope)
         lookup.deferred_member_access = []  # [class.access]/6: the member that is defined can name them.
-        target = lookup.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord))
+        target = lookup.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord), qualifier_only=True)
     if target is not None and target.kind == "namespace":
         scope = target.namespace_scope
     elif target is not None and target.kind == "type" and is_class_type(target.dtype):

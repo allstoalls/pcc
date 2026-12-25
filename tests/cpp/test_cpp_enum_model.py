@@ -349,12 +349,13 @@ def test_duplicate_enumerators_and_redefinitions_are_not_alias_redeclarations():
         dtype.begin_definition()
 
 
-def test_unscoped_enumerator_tag_hiding_is_an_explicit_lookup_boundary():
-    dtype = make_enum()
-    dtype.begin_definition()
-    with pytest.raises(CppDiagnostic, match="cpp.unsupported.enum-tag-hiding"):
-        dtype.add_enumerator("E", COORD, None, LINUX)
-    assert dtype.declaration_scope.names["E"].dtype is dtype
+def test_enumerator_with_the_name_of_its_type_hides_the_type():
+    parser = CppParser(target_triple=LINUX.target_triple)
+    parser.parse("enum E { E = 3, F = E + 1 }; enum E value;")
+    scope = parser.scope
+    enumerator, declared = scope.names["E"], scope.tag("E")
+    assert enumerator.kind == "enumerator" and enumerator.enum_value == 3 and scope.names["F"].enum_value == 4
+    assert declared.kind == "type" and declared.dtype is scope.names["value"].dtype
 
 
 def test_parser_consumes_real_grammar_and_body_expression_facts():
@@ -400,7 +401,6 @@ def test_parser_explicit_unsigned_expression_wrap_is_not_implicit_successor_wrap
     ("enum {};", "cpp.enum-name-required"),
     ("enum E { A } object;", "cpp.unsupported.enum-declarators"),
     ("enum n::E {};", "cpp.no-matching-member"),
-    ("enum E { E };", "cpp.unsupported.enum-tag-hiding"),
 ))
 def test_parser_diagnostics_do_not_silently_flatten_unsupported_shapes(source, code):
     parser = parser_for(source)

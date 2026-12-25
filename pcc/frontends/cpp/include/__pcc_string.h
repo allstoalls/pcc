@@ -5,6 +5,7 @@
 
 #pragma GCC system_header
 
+#include <__pcc_algorithm_base.h>
 #include <__pcc_allocator.h>
 #include <__pcc_string_view.h>
 #include <initializer_list>

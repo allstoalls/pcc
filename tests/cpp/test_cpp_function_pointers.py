@@ -177,6 +177,16 @@ int cpp_test_entry() {
         + (bool)opaque + (int)(long)(char *)0 + (long)nullptr;
 }
 '''),
+    ('reference-results', 5, r'''
+int &same(int &v) { return v; } int cpp_test_entry() { int &(*r)(int &) = same; int q = 1; r(q) = 5; return q; }
+'''),
+    ('reference-result-object', 5, r'''
+int &same(int &v) { return v; } int &(*r)(int &) = same; int cpp_test_entry() { int q = 1; r(q) = 5; return q; }
+'''),
+    ('unary-plus', 129, r'''
+int cpp_test_entry() { int a[3] = {1, 2, 3}; const int *p = a; auto q = +p; auto r = +a; auto f = +cpp_test_entry;
+  return sizeof(+a) + *q + r[1] * 10 + (f == cpp_test_entry) * 100; }
+'''),
 )
 ADMITTED = (
     'using F=void(); F* value;',

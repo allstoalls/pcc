@@ -145,7 +145,6 @@ INVALID = (
     ('int f(float a,int b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.invalid-conversion'),
 )
 GAPS = (
-    ('#include <atomic>\nfloat f(std::atomic<float> *p){return p->load();}', 'cpp.unsupported.atomic-objects'),
     ('#include <atomic>\nstruct P{int a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.unsupported.atomic-objects'),
     ('int f(int a,long b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
     ('int f(short a,short b,short *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),

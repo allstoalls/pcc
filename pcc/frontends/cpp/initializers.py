@@ -257,6 +257,18 @@ def _copies(source, dtype):
     return unqualified(source) is unqualified(dtype) or derived_to_base(unqualified(source), unqualified(dtype))
 
 
+def same_object(initializer, dtype):
+    """[dcl.init.list]/3.1: the only clause of a list for an aggregate class, if it is an object of that class.
+
+    The object of a derived class counts too. It initializes the whole aggregate, not the first member.
+    """
+    if (len(initializer.clauses) != 1 or isinstance(initializer.clauses[0], ListInitializer)
+            or initializer.union_member is not None or not unqualified(dtype).definition.aggregate):
+        return None
+    clause = initializer.clauses[0]
+    return clause if is_class_type(clause.dtype) and _copies(clause.dtype, dtype) else None
+
+
 def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
     """Return ordered C InitList storage only after C++ list Sema succeeds.
 
@@ -287,9 +299,7 @@ def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
         )
     # An aggregate initialized from a single same-type class expression uses
     # copy semantics rather than an element list.
-    if (len(initializer.clauses) == 1
-            and not isinstance(initializer.clauses[0], ListInitializer)
-            and is_class_type(initializer.clauses[0].dtype) and _copies(initializer.clauses[0].dtype, dtype)):
+    if same_object(initializer, dtype) is not None:
         raise CppDiagnostic(
             "cpp.unsupported.class-initialization",
             "class-expression initializer clauses require copy/conversion semantics",
@@ -383,6 +393,10 @@ def initialize_element(dtype, clauses, types, convert, scope):
         if array_type(dtype):
             return lower_array_initializer(dtype, clause, types, convert, scope)
         if is_class_type(dtype):
+            copied = same_object(clause, dtype)
+            if copied is not None:
+                return initialize_element(dtype, InitializerClauses(ListInitializer([copied], clause.coord)), types,
+                                          convert, scope)
             return lower_aggregate_initializer(dtype, clause, types, convert, scope=scope)
         return _lower_scalar(dtype, clause, types, convert, clauses.coord)
     if array_type(dtype):

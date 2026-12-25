@@ -15,7 +15,7 @@ these types. Those in constructors and destructors stay gated.
 
 `thread_local` implies `static` at block scope ([dcl.stc]/4). Each thread's
 object starts from the constant initializer ([basic.start.static]/2), so
-reaching the declaration does nothing.
+reaching the declaration of one of these objects does nothing.
 """
 import copy
 
@@ -65,7 +65,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     except CppDiagnostic as error:
         # An object that a jump can pass has its constant value nevertheless ([basic.start.static]/2).
         unknown = parser.switch_contexts and not getattr(error, 'proven', False) and not is_class_type(dtype)
-        if constexpr or thread or unknown or not error.code.startswith('cpp.unsupported.'):
+        if constexpr or unknown or not error.code.startswith('cpp.unsupported.'):
             raise
         parser.cursor.position = position
         parser.scope.names.clear()
@@ -75,7 +75,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         parser.scope.names.clear()
         parser.scope.names.update(names)
         from pcc.frontends.cpp.local_static_objects import declare as declare_object
-        return declare_object(parser, owner, dtype, name, for_init, required)
+        return declare_object(parser, owner, dtype, name, for_init, required, thread)
 
 
 def _at_file_scope(parser, declaration):

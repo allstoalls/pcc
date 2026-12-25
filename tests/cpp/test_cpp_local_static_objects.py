@@ -168,7 +168,6 @@ INVALID = (
 GAPS = (
     ('struct S { S(); }; void f() { static const S &s = S(); }', 'cpp.unsupported.static-initialization-analysis'),
     ('struct S { S(); }; struct T { T() { static S s; } }; T t;', 'cpp.unsupported.static-initialization-analysis'),
-    ('struct S { S(); }; void f() { static thread_local S s; }', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 

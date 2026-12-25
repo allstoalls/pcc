@@ -104,6 +104,11 @@ struct P { int v; constexpr P(int v) : v(v) {} }; int f(int k) { switch (k) { ca
 struct L { static int k(int i) { static std::vector<int> v; v.push_back(i); return v.size(); } };
   int cpp_test_entry() { L::k(1); return L::k(1); }
 '''),
+    ('floating-point-atomics', 266, r'''
+#include <atomic>
+constinit std::atomic<double> a{2.5}; std::atomic<float> b(1.5f); extern int order; int cpp_test_entry() {
+  return int(a.load() * 100 + b.load() * 10 + (a.is_lock_free() && std::atomic<double>::is_always_lock_free)); }
+'''),
 )
 INVALID = (
     'int f();constinit int x=f();',

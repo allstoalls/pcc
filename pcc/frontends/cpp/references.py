@@ -488,11 +488,12 @@ def check_bound_temporaries(bound, dtype, coord):
 
 
 def declare_local(parser, name, dtype):
-    """Bind an automatic reference with '=' without owning the referent.
+    """Bind an automatic reference without owning the referent.
 
     The binding captures its address once. There is no temporary, object copy
     or new destructor obligation; the existing object's lifetime owner remains
-    responsible for cleanup. Other initialization forms keep their old gate.
+    responsible for cleanup. `= e`, `(e)` and `{e}` are implemented: [dcl.init.list]/3.9
+    binds to the only element of a list as `(e)` does.
     """
     from pcc.frontends.cpp.sema import Symbol
 
@@ -505,14 +506,19 @@ def declare_local(parser, name, dtype):
         name.value, 'value', name.coord, dtype=dtype,
         c_name=parser._object_projection_name(name.value),
     ))
+    closing = None
     if not parser._accept('='):
-        if parser._peek().value == ';':
+        if parser._peek().value not in ('(', '{'):
             raise CppDiagnostic('cpp.reference-initializer-required',
                                 'a local reference requires an initializer', name.coord)
-        raise CppDiagnostic('cpp.unsupported.references',
-                            'local references currently require an equals initializer', name.coord)
+        closing = {'(': ')', '{': '}'}[parser.cursor.take().value]
+        if parser._peek().value in (closing, '{'):
+            raise CppDiagnostic('cpp.unsupported.references',
+                                'this initializer of a reference is not implemented', name.coord)
     from pcc.frontends.cpp.function_pointers import select
     expression = select(parser, parser._expression(), dtype, name.coord)
+    if closing is not None:
+        parser._expect(closing)
     parser._require_value(expression, allow_class=True, object_address=True)
     from pcc.frontends.cpp.class_temporaries import end_value, extended
     statements = []

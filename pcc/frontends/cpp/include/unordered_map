@@ -1,9 +1,10 @@
 /* C++17 [unord.map]. __pcc_hash_table.h describes the table.
  *
  * contains and the keys of other types are those of C++20. There is no
- * allocator parameter. emplace, try_emplace, node handles, the bucket
- * interface, max_load_factor(float) and unordered_multimap are not provided.
- * operator[] copies its new element into the table.
+ * allocator parameter. Node handles, the bucket interface,
+ * max_load_factor(float) and unordered_multimap are not provided. Neither is
+ * piecewise construction, so operator[] and try_emplace move the new mapped
+ * value into its element.
  */
 #ifndef _PCC_CXX_UNORDERED_MAP
 #define _PCC_CXX_UNORDERED_MAP
@@ -62,16 +63,36 @@ public:
     bool empty() const noexcept { return !__table.__size; }
     size_type size() const noexcept { return __table.__size; }
 
-    pair<iterator, bool> insert(const value_type &__v) {
-        bool __inserted;
-        iterator __at(__table.__insert(__v, __inserted));
-        return pair<iterator, bool>(__at, __inserted);
+    pair<iterator, bool> insert(const value_type &__v) { return __placed(__table.__place(__v.first, __v)); }
+    pair<iterator, bool> insert(value_type &&__v) {
+        return __placed(__table.__place(__v.first, static_cast<value_type &&>(__v)));
     }
+    template<class _Pp, typename enable_if<is_constructible<value_type, _Pp &&>::value, int>::type = 0>
+    pair<iterator, bool> insert(_Pp &&__v) { return emplace(std::forward<_Pp>(__v)); }
+    iterator insert(const_iterator, const value_type &__v) { return insert(__v).first; }
+    iterator insert(const_iterator, value_type &&__v) { return insert(static_cast<value_type &&>(__v)).first; }
     void insert(initializer_list<value_type> __list) { insert(__list.begin(), __list.end()); }
     template<class _Ip> void insert(_Ip __from, _Ip __to) {
-        bool __inserted;
         for (; __from != __to; ++__from)
-            __table.__insert(*__from, __inserted);
+            emplace(*__from);
+    }
+    template<class... _Args> pair<iterator, bool> emplace(_Args &&...__args) {
+        return __placed(__table.__emplace(std::forward<_Args>(__args)...));
+    }
+    template<class... _Args> iterator emplace_hint(const_iterator, _Args &&...__args) {
+        return emplace(std::forward<_Args>(__args)...).first;
+    }
+    template<class... _Args> pair<iterator, bool> try_emplace(const _Kp &__key, _Args &&...__args) {
+        return __keyed(__key, std::forward<_Args>(__args)...);
+    }
+    template<class... _Args> pair<iterator, bool> try_emplace(_Kp &&__key, _Args &&...__args) {
+        return __keyed(static_cast<_Kp &&>(__key), std::forward<_Args>(__args)...);
+    }
+    template<class _Mp> pair<iterator, bool> insert_or_assign(const _Kp &__key, _Mp &&__value) {
+        return __assigned(__key, std::forward<_Mp>(__value));
+    }
+    template<class _Mp> pair<iterator, bool> insert_or_assign(_Kp &&__key, _Mp &&__value) {
+        return __assigned(static_cast<_Kp &&>(__key), std::forward<_Mp>(__value));
     }
     iterator erase(const_iterator __at) { return iterator(__table.__erase(__at.__get())); }
     iterator erase(iterator __at) { return iterator(__table.__erase(__at.__get())); }
@@ -116,14 +137,8 @@ public:
              class = typename _Ep::is_transparent>
     pair<const_iterator, const_iterator> equal_range(const _Key &__key) const { return __hash_range(find(__key)); }
 #endif
-    _Tp &operator[](const _Kp &__key) {
-        __hash_node<value_type> *__n = __table.__find(__key);
-        if (!__n) {
-            bool __inserted;
-            __n = __table.__insert(value_type(__key, _Tp()), __inserted);
-        }
-        return __n->__value.second;
-    }
+    _Tp &operator[](const _Kp &__key) { return try_emplace(__key).first->second; }
+    _Tp &operator[](_Kp &&__key) { return try_emplace(static_cast<_Kp &&>(__key)).first->second; }
     _Tp &at(const _Kp &__key) {
         __hash_node<value_type> *__n = __table.__find(__key);
         if (!__n)
@@ -148,6 +163,23 @@ public:
     key_equal key_eq() const { return __table.__equal; }
 
 private:
+    static pair<iterator, bool> __placed(const pair<__hash_node<value_type> *, bool> &__made) {
+        return pair<iterator, bool>(iterator(__made.first), __made.second);
+    }
+    template<class _Key, class... _Args> pair<iterator, bool> __keyed(_Key &&__key, _Args &&...__args) {
+        __hash_node<value_type> *__n = __table.__find(__key);
+        if (__n)
+            return pair<iterator, bool>(iterator(__n), false);
+        return emplace(std::forward<_Key>(__key), _Tp(std::forward<_Args>(__args)...));
+    }
+    template<class _Key, class _Mp> pair<iterator, bool> __assigned(_Key &&__key, _Mp &&__value) {
+        __hash_node<value_type> *__n = __table.__find(__key);
+        if (!__n)
+            return emplace(std::forward<_Key>(__key), std::forward<_Mp>(__value));
+        __n->__value.second = std::forward<_Mp>(__value);
+        return pair<iterator, bool>(iterator(__n), false);
+    }
+
     __hash_table<value_type, _Kp, __map_key<_Kp, _Tp>, _Hash, _Equal> __table;
 };
 

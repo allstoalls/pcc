@@ -73,6 +73,7 @@ class Symbol:
         self.nonthrowing_condition = None
         self.bind_condition = None
         self.noreturn = False
+        self.thread_function = None  # What a use of this thread_local object calls (thread_objects.py).
         self.address_name = None  # The C parameter that points to the object (class_parameters.py).
         self.method_ref_qualifier = None  # "&" or "&&" after the parameters of a member function.
         self.member_alignment = 0  # What `alignas` requests for a data member.
@@ -172,6 +173,10 @@ class Symbol:
         self._nonthrowing = value
 
 
+# What can have the name of a class or an enumeration of the same scope ([basic.scope.hiding]/2).
+HIDES_TAGS = ("value", "function", "member", "enumerator")
+
+
 class Scope:
     """Lexical scopes plus a namespace graph; directives do not copy names.
 
@@ -193,6 +198,7 @@ class Scope:
         self.kind = kind or ("namespace" if parent is None else "block")
         self.name = name
         self.names = {}
+        self.hidden_tags = {}  # Classes and enumerations whose name an object or a function also has here.
         self.forbidden_redeclarations = frozenset()
         self.using_directives = []
         self.inline_namespaces = []
@@ -229,8 +235,33 @@ class Scope:
             return ()
         return scope.parent.namespace_path() + (scope.name,)
 
-    def _declared(self, name, horizon):
-        """The declaration of `name` here, as ordinary lookup finds it."""
+    def tag(self, name):
+        """The declaration here that a class or an enumeration with this name repeats or conflicts with."""
+        found = self.hidden_tags.get(name) or self.names.get(name)
+        return None if found is not None and found.kind in HIDES_TAGS else found
+
+    def hide_tag(self, name):
+        """[basic.scope.hiding]/2: an object or a function hides a class or an enumeration of the same scope.
+
+        Returns another declaration of the name.
+        """
+        previous = self.names.get(name)
+        if previous is None or not (getattr(previous, "class_declaration", False)
+                                    or getattr(previous, "enum_declaration", False)):
+            return previous
+        self.hidden_tags[name] = self.names.pop(name)
+        return None
+
+    def _declared(self, name, horizon, kinds=None):
+        """The declaration of `name` here, as ordinary lookup finds it, or as one for certain kinds does."""
+        symbol = self._visible(name, horizon)
+        if self.hidden_tags and kinds is not None and not self._accepted(symbol, kinds):
+            hidden = self.hidden_tags.get(name)
+            if hidden is not None and (horizon is None or self.kind != "namespace" or hidden.serial <= horizon):
+                return hidden
+        return symbol
+
+    def _visible(self, name, horizon):
         symbol = self.names.get(name)
         if horizon is None or symbol is None or self.kind != "namespace":
             return symbol
@@ -296,7 +327,7 @@ class Scope:
         visited.add(self)
         scopes = self._inline_set()
         horizon = self.global_scope().definition_horizon
-        direct = [symbol for symbol in [scope._declared(name, horizon) for scope in scopes]
+        direct = [symbol for symbol in [scope._declared(name, horizon, kinds) for scope in scopes]
                   if self._accepted(symbol, kinds)]
         if direct:
             return direct
@@ -344,12 +375,12 @@ class Scope:
                     continue
                 visited.add(nominated)
                 common = self._common_namespace(scope.namespace(), nominated)
-                symbol = nominated._declared(name, horizon)
+                symbol = nominated._declared(name, horizon, kinds)
                 if self._accepted(symbol, kinds):
                     injected.setdefault(common, []).append(symbol)
                 pending.extend(nominated._nominated(horizon))
             found = list(injected.get(scope, ()))
-            direct = scope._declared(name, horizon) if members or scope.kind != "class" else None
+            direct = scope._declared(name, horizon, kinds) if members or scope.kind != "class" else None
             if direct is None and scope.kind == "class" and members:
                 # [class.member.lookup]: names of a base are members of the
                 # derived class scope unless hidden there.
@@ -583,10 +614,15 @@ class Scope:
                                    or hidden.template_parameter is not None):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
                                 f"declaration shadows template parameter '{symbol.name}'", symbol.coord)
-        previous = self.names.get(symbol.name)
+        previous = self.hide_tag(symbol.name) if symbol.kind in HIDES_TAGS else self.names.get(symbol.name)
         if previous is not None:
             if previous.kind == symbol.kind == "type" and same_type(previous.dtype, symbol.dtype):
                 return previous
+            if previous.kind in HIDES_TAGS and symbol.name not in self.hidden_tags and (
+                    getattr(symbol, "class_declaration", False) or getattr(symbol, "enum_declaration", False)):
+                symbol.owner = self
+                self.hidden_tags[symbol.name] = symbol
+                return symbol
             raise CppDiagnostic(
                 "cpp.redeclaration", f"redeclaration of '{symbol.name}'", symbol.coord
             )
@@ -599,7 +635,7 @@ class Scope:
             raise CppDiagnostic("cpp.unsupported.block-storage",
                                 "non-namespace object linkage is not implemented", symbol.coord)
         root = self.global_scope()
-        previous = self.names.get(symbol.name)
+        previous = self.hide_tag(symbol.name)
         if previous is not None:
             if (previous.owner is not self and self not in previous.declaration_scopes
                     and not (symbol.requested_language_linkage == "C"
@@ -607,11 +643,6 @@ class Scope:
                 raise CppDiagnostic("cpp.using-declaration-conflict",
                                     "object declaration conflicts with an imported entity", symbol.coord)
             if not getattr(previous, "namespace_object", False):
-                if (previous.kind == "type" and
-                        (getattr(unqualified(previous.dtype), "cpp_class_type", False)
-                         or is_enum_type(previous.dtype))):
-                    raise CppDiagnostic("cpp.unsupported.tag-hiding",
-                                        "object/tag dual name lookup is not implemented", symbol.coord)
                 raise CppDiagnostic("cpp.redeclaration", "object name conflicts with a declaration", symbol.coord)
             if getattr(previous, "thread_local", False) != getattr(symbol, "thread_local", False):
                 raise CppDiagnostic("cpp.invalid-storage-specifier",
@@ -703,7 +734,7 @@ class Scope:
         if self.hidden_functions:
             from pcc.frontends.cpp.block_functions import redeclare
             redeclare(self, symbol)
-        previous = self.names.get(symbol.name)
+        previous = self.hide_tag(symbol.name)
         if previous is not None:
             if previous.kind != "function":
                 raise CppDiagnostic(

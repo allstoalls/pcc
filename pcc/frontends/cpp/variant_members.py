@@ -51,11 +51,11 @@ def destroyed(definition):
 def copy_deleted(definition, assignment):
     """Whether a member of this union deletes its implicit copies and moves."""
     from pcc.frontends.cpp.classes import element_class
-    from pcc.frontends.cpp.implicit_members import copies_memory
+    from pcc.frontends.cpp.implicit_members import trivially_copies
     if not definition.dtype.is_union:
         return False
     owners = [element_class(member.dtype) for member in definition.members]
-    return any([owner is not None and not copies_memory(owner.definition, assignment) for owner in owners])
+    return any([owner is not None and not trivially_copies(owner.definition, assignment) for owner in owners])
 
 
 def destructor_deleted(definition):

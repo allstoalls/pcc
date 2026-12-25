@@ -241,7 +241,8 @@ def require_named_member(parser):
     with parser.cursor.tentative():
         name = parser._name()
     if len(name.parts) > 1:
-        owner = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord))
+        owner = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
+                                          qualifier_only=True)
         if owner is not None and owner.kind == 'type' and is_class_type(owner.dtype) and owner.dtype.complete:
             _select_member(owner.dtype, name.parts[-1], parser.scope, name.coord)
 

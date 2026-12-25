@@ -197,11 +197,6 @@ class EnumType:
             if self.enclosing_class is not None:
                 symbol.class_owner = self.enclosing_class
                 symbol.access = self.enclosing_class.definition.access
-            previous = parent.names.get(name)
-            if previous is not None and previous.kind == "type" and (
-                    getattr(previous, "class_declaration", False)
-                    or getattr(previous, "enum_declaration", False)):
-                raise CppDiagnostic("cpp.unsupported.enum-tag-hiding", "enumerator hiding a tag requires elaborated-type lookup", coord)
             parent.declare(symbol)
             self.scope.names[name] = symbol
         self.enumerators.append(symbol)
@@ -419,10 +414,7 @@ def parse_enum(parser, *, typedef=False, declared=False):
         if enclosing_class is not None and name.value == enclosing_class.name:
             raise CppDiagnostic("cpp.class-name-member",
                                 "a member enum cannot have its enclosing class name", name.coord)
-        previous = parent.names.get(name.value)
-        if getattr(previous, "namespace_object", False):
-            raise CppDiagnostic("cpp.unsupported.tag-hiding",
-                                "enum/object dual name lookup is not implemented", name.coord)
+        previous = parent.tag(name.value)
         if previous is not None:
             if not getattr(previous, "enum_declaration", False):
                 raise CppDiagnostic("cpp.redeclaration", "enum name conflicts with another declaration", name.coord)
@@ -445,8 +437,9 @@ def parse_enum(parser, *, typedef=False, declared=False):
             dtype = EnumType(name.value, owner_name + (name.value,), name.coord,
                              scoped=scoped, underlying=underlying, declaration_scope=parent,
                              internal_linkage=parent.namespace().internal_linkage, types=parser.types)
-            previous = parent.declare(Symbol(name.value, "type", name.coord, dtype=dtype))
+            previous = Symbol(name.value, "type", name.coord, dtype=dtype)
             previous.enum_declaration = True
+            previous = parent.declare(previous)
             if enclosing_class is not None:
                 previous.class_owner = enclosing_class
                 previous.access = enclosing_class.definition.access

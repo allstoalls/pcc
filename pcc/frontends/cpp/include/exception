@@ -1,5 +1,5 @@
-// C++17 [support.exception], [exception]. terminate(), exception_ptr and
-// uncaught_exceptions() require more of the runtime.
+// C++17 [support.exception], [exception]. exception_ptr and uncaught_exceptions() require more of
+// the runtime. get_terminate() returns null until a handler is set; terminate() then calls abort().
 #ifndef _PCC_CXX_EXCEPTION
 #define _PCC_CXX_EXCEPTION
 #include "__pcc_library_body.h"
@@ -13,5 +13,9 @@ class exception {
     virtual ~exception() _PCC_LIBRARY_BODY({})
     virtual const char *what() const _PCC_LIBRARY_BODY({ return "std::exception"; })
 };
+using terminate_handler = void (*)();
+terminate_handler set_terminate(terminate_handler) noexcept;
+terminate_handler get_terminate() noexcept;
+[[noreturn]] void terminate() noexcept;
 }
 #endif

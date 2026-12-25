@@ -29,8 +29,8 @@ struct __hash_node {
     size_t __hash;
     _Vp __value;
 
-    __hash_node(size_t __h, const _Vp &__v)
-        : __previous(nullptr), __next(nullptr), __chain(nullptr), __hash(__h), __value(__v) {}
+    template<class... _Args> explicit __hash_node(size_t __h, _Args &&...__args)
+        : __previous(nullptr), __next(nullptr), __chain(nullptr), __hash(__h), __value(std::forward<_Args>(__args)...) {}
 };
 
 template<class _Vp>
@@ -162,13 +162,25 @@ public:
     }
     __node *__find(const _Kp &__key) const { return __size ? __find_hashed(__key, __hash(__key)) : nullptr; }
 
-    /* The node of the element that has the key of __v, and whether it is new. */
-    __node *__insert(const _Vp &__v, bool &__inserted) {
-        const _Kp &__key = _Of::__key(__v);
+    /* The node of the element that has this key, and whether it is new. The arguments make a new element. */
+    template<class... _Args> pair<__node *, bool> __place(const _Kp &__key, _Args &&...__args) {
         size_t __h = __hash(__key);
         __node *__found = __find_hashed(__key, __h);
-        __inserted = !__found;
-        return __found ? __found : __append(__h, __v);
+        if (__found)
+            return pair<__node *, bool>(__found, false);
+        __grow();
+        return pair<__node *, bool>(__append(new __node(__h, std::forward<_Args>(__args)...)), true);
+    }
+    /* The same for the key of the element that the arguments make. */
+    template<class... _Args> pair<__node *, bool> __emplace(_Args &&...__args) {
+        __holder __held(new __node(0, std::forward<_Args>(__args)...));
+        const _Kp &__key = _Of::__key(__held.__n->__value);
+        size_t __h = __held.__n->__hash = __hash(__key);
+        __node *__found = __find_hashed(__key, __h);
+        if (__found)
+            return pair<__node *, bool>(__found, false);
+        __grow();
+        return pair<__node *, bool>(__append(__held.__release()), true);
     }
 
     /* Returns the node after the erased one. */
@@ -231,6 +243,19 @@ public:
     _Equal __equal;
 
 private:
+    /* A node that is not in the table yet. */
+    struct __holder {
+        __node *__n;
+        explicit __holder(__node *__p) : __n(__p) {}
+        __holder(const __holder &) = delete;
+        ~__holder() { delete __n; }
+        __node *__release() {
+            __node *__p = __n;
+            __n = nullptr;
+            return __p;
+        }
+    };
+
     size_t __bucket(size_t __h) const {
         /* 2**64 divided by the golden ratio, or its low half. */
         size_t __spread = __h * static_cast<size_t>(11400714819323198485ull);
@@ -249,10 +274,11 @@ private:
         __n->__chain = __buckets[__at];
         __buckets[__at] = __n;
     }
-    __node *__append(size_t __h, const _Vp &__v) {
+    void __grow() {
         if (__size >= __count)
             __rehash(2 * __size);
-        __node *__n = new __node(__h, __v);
+    }
+    __node *__append(__node *__n) {
         __n->__previous = __last;
         if (__last)
             __last->__next = __n;
@@ -267,7 +293,7 @@ private:
         if (__other.__size > __count)
             __rehash(__other.__size);
         for (__node *__n = __other.__first; __n; __n = __n->__next)
-            __append(__n->__hash, __n->__value);
+            __append(new __node(__n->__hash, __n->__value));
     }
     void __take(__hash_table &__other) {
         __first = __other.__first;

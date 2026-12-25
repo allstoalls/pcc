@@ -72,11 +72,6 @@ def test_native_thread_storage_matches_cpp20(tmp_path, monkeypatch, source):
     ("", "constinit thread_local State x=State(0,1);extern State x;"),
     ("", "constinit thread_local int x=1;constinit thread_local int x=2;"),
     ("", "constinit thread_local int x=1;constinit thread_local int y=x;"),
-    ("int load();", "thread_local int x=load();"),
-    ("int load();", "thread_local int x[2]={1,load()};"),
-    ("int load();", "thread_local State x=State(load(),true);"),
-    ("struct T{T();int i;};", "thread_local T x;"),
-    ("struct T{~T();int i;};", "thread_local T x;"),
     ("", "thread_local int &x=*new int;"),
     ("", "thread_local static thread_local int x;"),
 ))

@@ -1,0 +1,162 @@
+/* PCC-owned C++17 <thread> ([thread.threads]).
+ *
+ * A thread runs moved copies of the function and of its arguments. An exception
+ * that leaves the function ends the program. jthread and stop tokens are not
+ * provided.
+ */
+#ifndef PCC_OWNED_CPP_THREAD
+#define PCC_OWNED_CPP_THREAD
+
+#pragma GCC system_header
+
+#include <__pcc_hash.h>
+#include <__pcc_invoke.h>
+#include <__pcc_threads.h>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <exception>
+#include <memory>
+#include <ostream>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+
+// A value that names no thread is zero on each of these systems.
+class __thread_id {
+ public:
+  __thread_id() noexcept : __handle() {}
+  explicit __thread_id(pthread_t __t) noexcept : __handle(__t) {}
+  pthread_t __get() const noexcept { return __handle; }
+
+ private:
+  pthread_t __handle;
+};
+inline bool operator==(const __thread_id &__a, const __thread_id &__b) noexcept { return __a.__get() == __b.__get(); }
+inline bool operator!=(const __thread_id &__a, const __thread_id &__b) noexcept { return __a.__get() != __b.__get(); }
+inline bool operator<(const __thread_id &__a, const __thread_id &__b) noexcept { return __a.__get() < __b.__get(); }
+inline bool operator>(const __thread_id &__a, const __thread_id &__b) noexcept { return __b < __a; }
+inline bool operator<=(const __thread_id &__a, const __thread_id &__b) noexcept { return !(__b < __a); }
+inline bool operator>=(const __thread_id &__a, const __thread_id &__b) noexcept { return !(__a < __b); }
+template<class _Char, class _Traits>
+basic_ostream<_Char, _Traits> &operator<<(basic_ostream<_Char, _Traits> &__out, const __thread_id &__id) {
+  return __out << __id.__get();
+}
+template<> struct hash<__thread_id> {
+  size_t operator()(const __thread_id &__id) const noexcept { return hash<pthread_t>()(__id.__get()); }
+};
+
+template<class _Call, size_t... _I>
+inline void __run_in_thread(_Call &__call, index_sequence<_I...>) {
+  std::__pcc_invoke(std::move(std::get<_I>(__call))...);
+}
+template<class _Call>
+inline void *__thread_start(void *__argument) noexcept {
+  unique_ptr<_Call> __call(static_cast<_Call *>(__argument));
+  std::__run_in_thread(*__call, make_index_sequence<tuple_size<_Call>::value>());
+  return nullptr;
+}
+
+class thread {
+ public:
+  using id = __thread_id;
+  using native_handle_type = pthread_t;
+
+  thread() noexcept : __handle() {}
+  template<class _Function, class... _Args,
+           class = typename enable_if<!is_same<typename decay<_Function>::type, thread>::value>::type>
+  explicit thread(_Function &&__function, _Args &&...__args) : __handle() {
+    using _Call = tuple<typename decay<_Function>::type, typename decay<_Args>::type...>;
+    unique_ptr<_Call> __call(new _Call(std::forward<_Function>(__function), std::forward<_Args>(__args)...));
+    int __error = ::pthread_create(&__handle, nullptr, &std::__thread_start<_Call>, __call.get());
+    if (__error) {
+      __handle = pthread_t();
+      throw system_error(error_code(__error, system_category()), "a thread cannot be started");
+    }
+    __call.release();
+  }
+  ~thread() {
+    if (joinable())
+      std::terminate();
+  }
+  thread(const thread &) = delete;
+  thread &operator=(const thread &) = delete;
+  thread(thread &&__other) noexcept : __handle(__other.__handle) { __other.__handle = pthread_t(); }
+  thread &operator=(thread &&__other) noexcept {
+    if (joinable())
+      std::terminate();
+    pthread_t __taken = __other.__handle;
+    __other.__handle = pthread_t();
+    __handle = __taken;
+    return *this;
+  }
+
+  void swap(thread &__other) noexcept {
+    pthread_t __h = __handle;
+    __handle = __other.__handle;
+    __other.__handle = __h;
+  }
+  bool joinable() const noexcept { return __handle != pthread_t(); }
+  void join() {
+    __require_joinable();
+    __check(::pthread_join(__handle, nullptr), "thread::join failed");
+    __handle = pthread_t();
+  }
+  void detach() {
+    __require_joinable();
+    __check(::pthread_detach(__handle), "thread::detach failed");
+    __handle = pthread_t();
+  }
+  id get_id() const noexcept { return id(__handle); }
+  native_handle_type native_handle() { return __handle; }
+  static unsigned int hardware_concurrency() noexcept {
+    long __count = ::sysconf(_PCC_ONLINE_PROCESSORS);
+    return __count > 0 ? static_cast<unsigned int>(__count) : 0;
+  }
+
+ private:
+  static void __check(int __error, const char *__what) {
+    if (__error)
+      throw system_error(error_code(__error, system_category()), __what);
+  }
+  void __require_joinable() const {
+    if (!joinable())
+      throw system_error(make_error_code(errc::invalid_argument), "the thread object has no thread");
+  }
+  pthread_t __handle;
+};
+inline void swap(thread &__a, thread &__b) noexcept { __a.swap(__b); }
+
+namespace this_thread {
+
+inline thread::id get_id() noexcept { return thread::id(::pthread_self()); }
+inline void yield() noexcept { ::sched_yield(); }
+
+template<class _Rep, class _Period>
+inline void sleep_for(const chrono::duration<_Rep, _Period> &__time) {
+  // A sleep of any length is a number of sleeps of at most a day.
+  const chrono::duration<double> __day(86400.0);
+  for (chrono::duration<double> __left(__time); __left > chrono::duration<double>::zero(); __left -= __day) {
+    const long __nanoseconds = __left < __day ? static_cast<long>(chrono::ceil<chrono::nanoseconds>(__left).count())
+                                              : 86400000000000;
+    ::timespec __wanted, __rest;
+    __wanted.tv_sec = __nanoseconds / 1000000000;
+    __wanted.tv_nsec = __nanoseconds % 1000000000;
+    while (::nanosleep(&__wanted, &__rest) && errno == EINTR)
+      __wanted = __rest;
+  }
+}
+template<class _Clock, class _Duration>
+inline void sleep_until(const chrono::time_point<_Clock, _Duration> &__end) {
+  for (typename _Clock::time_point __now = _Clock::now(); __now < __end; __now = _Clock::now())
+    this_thread::sleep_for(__end - __now);
+}
+
+}
+
+}
+
+#endif

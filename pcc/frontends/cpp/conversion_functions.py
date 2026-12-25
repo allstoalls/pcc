@@ -273,8 +273,9 @@ def referent(parser, expression, reference, coord, *, direct=False):
 def _known(parser, dtype):
     """Whether the frontend sees each conversion of this class, so that finding none is an error."""
     from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.closure_pointers import modeled
     owner = complete_if_defined(dtype)
-    return owner.definition is not None and owner.closure is None and ordinary_class_result_context(parser)
+    return owner.definition is not None and modeled(owner) and ordinary_class_result_context(parser)
 
 
 def _call(parser, expression, function, coord):
@@ -282,7 +283,11 @@ def _call(parser, expression, function, coord):
     from pcc.frontends.cpp.class_temporaries import through_object
     from pcc.frontends.cpp.class_values import available, through_temporary
     from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.closure_pointers import pointer
     from pcc.frontends.cpp.members import call_member, single_overload
+    held = pointer(parser, expression, function, coord)
+    if held is not None:
+        return held
     if pending_node(expression.node):
         return through_object(parser, expression, coord, lambda held: _call(parser, held, function, coord))
     if expression.xvalue_object is not None:

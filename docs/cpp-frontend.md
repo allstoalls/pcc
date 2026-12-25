@@ -61,7 +61,10 @@ token spellings, but does not use the C LALR parser. Identifiers are buffered
 without typedef classification; `Scope` resolves their type/value role when
 consumed. `T(a);` is recognized tentatively as a declaration only when lookup
 finds a type; speculation restores the token cursor and makes no declarations.
-A local value hides an outer type, including in function parameter scopes.
+A local value hides an outer type, including in function parameter scopes. An
+object, a function or an enumerator also hides a class or an enumeration of its own scope,
+which `struct S`, `enum E` and `S::` still find
+([tests](../tests/cpp/test_cpp_hidden_class_names.py)).
 
 Named declarators now share a recursive syntax component. The public frontend
 admits redundant grouping around scalar, function, parameter and typedef names,
@@ -568,8 +571,8 @@ of every function it leaves, in the reverse order of construction. It also
 destroys the complete bases and members of an object whose constructor fails,
 and a new-expression frees its storage. Handlers match by type, by base class
 and by pointer conversion. An exception that leaves a `noexcept` function, or a
-destructor that runs because of another exception, ends the program through
-`abort`.
+destructor that runs because of another exception, calls the function that
+`std::set_terminate` has installed, or `abort`.
 
 The unwinder has no tables. The instructions at the return address of a call
 tell it what to do there: enter a landing in this function, pass on to the
@@ -599,7 +602,7 @@ These are diagnosed: function-try-blocks, the `noexcept` operator in a template
 definition that does not keep its tokens, `throw()` on
 a free function, exception objects aligned to more than 16 bytes, and all
 exceptions on Windows, where `__cpp_exceptions` is not defined.
-`std::exception_ptr` and `std::terminate` handlers do not exist.
+`std::exception_ptr` and `std::uncaught_exceptions` do not exist.
 
 The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
@@ -611,7 +614,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | Construction | Status | Boundary |
 | --- | --- | --- |
 | In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. |
-| `thread_local` objects | supported | A scalar, an array or a class object of any linkage, with a constant initializer or none, and no destructor to run. Each thread receives its own copy of the initializer data. |
+| `thread_local` objects | supported | A scalar, a class object or an array of scalars. Each thread has its own object, which code initializes and destroys if the constant initializer does not suffice. |
 | Constant objects of class type | supported | The constructor and the functions that it calls run in the compiler. A class with virtual functions, virtual bases or a base that reuses its tail padding, and an array of objects with constructors, are diagnosed. |
 
 Two evaluators give the value of a call in a constant expression. The first
@@ -666,19 +669,21 @@ with `static` ([scalar tests](../tests/cpp/test_cpp_thread_local_scalars.py)).
 The initializer
 binds the selected constructor by overload and uses its parameter positions
 and default member values in declaration order. A thread-local address is
-never a static address constant. A block may declare a scalar or an array of
-scalars `thread_local` with a constant initializer
-([block tests](../tests/cpp/test_cpp_block_thread_local.py)). `constinit` applies to
+never a static address constant ([block tests](../tests/cpp/test_cpp_block_thread_local.py)). `constinit` applies to
 each variable with static or thread storage duration: of a namespace, a class or a block. An
 initializer that code would run is diagnosed ([tests](../tests/cpp/test_cpp_constinit.py)). The object of an
 inline function or a template specialization is one weak definition for all
-units. A namespace object of any linkage and a static data member can be `thread_local`, with a
-constant initializer or none. Units access an external one
-directly, not through the wrapper function that the C++ ABI has for other
-compilers. Inline TLS, thread-exit actions and
-unproved class initializers remain `explicitly_unimplemented` under
-`cpp.unsupported.static-class-lifetime` or
-`cpp.unsupported.static-initialization-analysis`.
+units.
+
+Code initializes a `thread_local` object that needs it (`thread_objects.py`,
+[tests](../tests/cpp/test_cpp_thread_objects.py)). In a block the thread does it when it first
+reaches the declaration. In a namespace the first use of such an object by a thread
+initializes all those of the unit, in the order of their definitions: a use calls the wrapper function of
+the Itanium C++ ABI, which gives the address. Destructors run at the end of the thread, and those
+of the main thread before static objects are destroyed. An object whose class has a constructor or
+a destructor has the wrapper always, unless it is `constinit`. Units access every other external
+one directly, so code cannot initialize it. That case, inline variables, arrays of classes, data
+members that need code, and all these objects on Windows are diagnosed.
 
 The [gradient mode program](../tests/cpp/fixtures/pytorch_grad_mode.cpp)
 links with PyTorch's original `c10/core/AutogradState.cpp` and
@@ -689,7 +694,7 @@ status is 42. This probe covers only the state and guards.
 
 ### Pointers to functions
 
-Pointers to functions are objects, members, array elements, parameters and
+Pointers to functions, also of functions that return references, are objects, members, array elements, parameters and
 results, also in tables at namespace scope (`function_pointers.py`). The target
 type selects one function of an overload set or one specialization of a function
 template, also as an argument of an overloaded function (`overload_sets.py`,
@@ -743,8 +748,9 @@ block.
 A derived class whose copies are trivial is passed and returned as a C aggregate when each base
 that has data is a field of its own type in the C record (`class_values.py`). A class with a
 virtual base, or with a member in the tail padding of a base, uses the caller's storage or is
-diagnosed, as is the conversion of a derived class with constructors to a base by value
-([tests](../tests/cpp/test_cpp_derived_class_values.py)).
+diagnosed ([tests](../tests/cpp/test_cpp_derived_class_values.py)). An object of a derived class
+initializes a base object, a parameter, a member or a result of the base type with a copy of its base part.
+A derived prvalue whose class has a destructor is diagnosed in the same place.
 
 A conditional expression selects between objects, xvalues and class values of
 any kind. An operand of another type is converted to the class of the other one,
@@ -825,6 +831,8 @@ of these calls remains open.
 the numbers of comparisons are within the bounds of the standard also for
 adversarial input. The algorithms that may allocate a buffer fall back to a
 slower form without it. The overloads with an execution policy are missing.
+`<string>`, `<vector>` and `<memory>` also show `std::copy`, `std::fill`, `std::equal` and the other
+algorithms of `__pcc_algorithm_base.h`.
 Those that C++20 makes `constexpr` are declared so. `<numeric>` has the C++17 operations and
 `std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
 
@@ -961,8 +969,10 @@ Copies are constructed in the closure object, which then has the destructor and
 the copy and move constructors of a class with such members. The result type can
 be deduced. Closures can be template arguments, and a specialization for one is
 local to the unit. The function of a generic lambda is a member template with a
-parameter for each `auto`, also for a pack such as `auto... xs`. An `auto` inside
-another type, as in `Box<auto>`, conversion to a function pointer, `*this`
+parameter for each `auto`, also for a pack such as `auto... xs`. A closure without captures
+converts to a pointer to function, also in `+[] { ... }` (`closure_pointers.py`,
+[tests](../tests/cpp/test_cpp_closure_pointers.py)). An `auto` inside
+another type, as in `Box<auto>`, that conversion of a generic lambda, `*this`
 captures, copies of arrays, lambdas in default arguments and default member
 initializers, and static closure objects with init-captures are diagnosed
 ([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
@@ -1048,7 +1058,7 @@ does it while others wait, a later call tries again if it throws, and the destru
 exit. A class object that a constant initializes has its value before any code runs, and no guard. The
 guard variable follows the Itanium C++ ABI. All units share the object of an inline function
 or a template specialization, except in constructors and destructors, where it is diagnosed. So are a
-static reference to a temporary object, thread-local class objects, and such objects on Windows.
+static reference to a temporary object, and such objects on Windows.
 
 An integer converts to a pointer with its value: a narrower signed operand is
 sign-extended first, so `(void *)-1` has every bit set.
@@ -1057,12 +1067,12 @@ Integral constants use two's complement: `1 << 31`, `~0`, `-8 >> 1` and
 `(int)4294967295u` have the values that every supported target gives them.
 
 `<atomic>` provides `std::atomic<T>` for integers, `bool` and pointers of at most
-eight bytes, and enumerations, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
+eight bytes, enumerations, `float` and `double`, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
 functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
 least as strong as the order the caller names. The conversion, assignment and arithmetic
 operators work, for pointers too ([tests](../tests/cpp/test_cpp_atomic_header.py)). Volatile atomics,
-`atomic_flag`, floating-point and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
+`atomic_flag` and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
 
 `<functional>` has `std::function` (`__pcc_function.h`), `std::invoke`, `reference_wrapper`,
 `not_fn`, the function objects with their transparent forms, and `std::hash` for the arithmetic
@@ -1098,13 +1108,21 @@ order of insertion. The hash and the comparison can be closures. The containers
 have the default, size, list, range, copy and move constructors, assignment,
 `insert`, `erase`, `find`, `count`, `equal_range`, `clear`, `swap`, `rehash`, `reserve` and
 comparisons, and the map also `operator[]` and `at`. In C++20 they have `contains`, and the lookup
-functions take a key of another type if the hash and the comparison have `is_transparent`. `emplace`, allocators, node
+functions take a key of another type if the hash and the comparison have `is_transparent`. `emplace`
+constructs the element in its node, as do `try_emplace` and `insert_or_assign` of the map. Allocators, node
 handles, the bucket interface and the multi-containers are not provided
 ([tests](../tests/cpp/test_cpp_unordered_containers.py)).
 
 The layouts of these containers and of `std::function` differ from those of
 other standard libraries, so they live in an inline namespace, as
 `std::shared_ptr` does.
+
+### `<deque>`, `<queue>` and `<stack>`
+
+`std::deque` keeps its elements in blocks, so a reference stays valid while elements
+are added at the ends. `queue`, `stack` and `priority_queue` adapt it or another container
+([tests](../tests/cpp/test_cpp_deque_and_adapters.py)). Allocators other than `std::allocator` are
+not provided.
 
 ### Class results in the caller's storage
 
@@ -1151,6 +1169,12 @@ does not throw `std::system_error`. A mutex and a `std::atomic` at namespace sco
 value before any code runs. Smart pointers there are diagnosed, because that needs constant
 evaluation of their constructors. pcc's own Linux C library has no reader-writer locks, so a
 program that uses `std::shared_mutex` must link with the system's.
+
+`std::thread`, `std::this_thread` and `std::condition_variable` use the POSIX threads of the same
+targets ([tests](../tests/cpp/test_cpp_thread_and_system_headers.py)). `std::system_error` reports a thread
+that cannot start. `condition_variable_any`, `jthread` and `<future>` are not provided. `<csignal>`, `<signal.h>`, `<dirent.h>`, `<dlfcn.h>` and `<sys/time.h>` declare functions of
+the C library on macOS arm64 and 64-bit Linux. `<cxxabi.h>` declares `abi::__cxa_demangle` alone, which pcc does
+not define: a program that calls it has to link with a library that does.
 
 `std::vector<T>` and `std::vector<bool>` have the members of C++17, and
 `std::erase` and `std::erase_if` of C++20. An iterator of a vector is a pointer,
@@ -1299,6 +1323,8 @@ A reference at namespace scope binds to a constant address or runs its initializ
 (`static_references.py`, [tests](../tests/cpp/test_cpp_namespace_references.py)). One that would
 extend a temporary object, and `inline` and `constexpr` references, are diagnosed.
 
+A list with one object of the same class, or of a class derived from it, copies that object also into an
+aggregate or a member or element of one ([tests](../tests/cpp/test_cpp_same_object_initialization.py)).
 The list of an aggregate whose members have constructors constructs them in place, in
 order (`aggregate_construction.py`, [tests](../tests/cpp/test_cpp_aggregate_construction.py)).
 The value is a class prvalue: it can be returned, passed, or initialize a member without a

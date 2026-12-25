@@ -2,8 +2,9 @@
 
 N4659 [temp.param]/9-15, [temp.arg]/8. Most type defaults are bound once, where
 the template is declared (TypeParameter.default_type). A default that names an
-alias template, a compound type, `decltype`, a member type of a parameter, or a
-parameter in a constant expression keeps its tokens instead. A template-id that
+alias template, a class template with defaults, a compound type, `decltype`, a
+member type of a parameter, or a parameter in a constant expression keeps its
+tokens instead. A template-id that
 omits the argument parses them, with the parameters before it declared as their arguments.
 
 Lookup in namespaces sees only the declarations that precede the default, as
@@ -129,15 +130,21 @@ def _retain(parser, parameters):
     return RetainedDefault(tokens, parameters, parser.scope.parent)
 
 
+def _binds_later(symbol):
+    """Whether a template-id of this template can have no typed pattern."""
+    return symbol is not None and (symbol.kind == "alias-template" or symbol.kind == "class-template"
+                                   and any(map(has_default, symbol.dtype.parameters)))
+
+
 def retain_type(parser, parameter, parameters):
     """Keep the type default at the cursor if it needs its arguments.
 
-    It names an alias template, a compound type, `decltype` or a member type. A member of a
-    parameter also has a typed pattern, which function templates substitute.
+    It names an alias template, a class template with defaults, a compound type, `decltype` or a
+    member type. A member of a parameter also has a typed pattern, which function templates substitute.
     """
     tokens, (end, _) = parser.cursor.tokens, _end(parser)
     if not any(tokens[at].value in ("*", "&", "&&", "decltype") or tokens[at + 1].value == "<"
-               and getattr(named_symbol(parser, at), "kind", None) == "alias-template"
+               and _binds_later(named_symbol(parser, at))
                for at in range(parser.cursor.position, end)):
         if parser._peek().value == "typename" and not any(
                 token.value == "<" for token in tokens[parser.cursor.position:end]):

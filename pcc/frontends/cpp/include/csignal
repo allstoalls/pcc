@@ -1,0 +1,10 @@
+// PCC-owned C++17 declarations; N4659 [csignal.syn].
+#ifndef _PCC_CXX_CSIGNAL
+#define _PCC_CXX_CSIGNAL
+#include <signal.h>
+namespace std {
+using ::sig_atomic_t;
+using ::signal;
+using ::raise;
+}
+#endif

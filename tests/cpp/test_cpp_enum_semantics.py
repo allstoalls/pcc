@@ -192,7 +192,6 @@ INVALID_ENUM_CASES = (
 UNIMPLEMENTED_ENUM_CASES = (
     # Original class-member source moved verbatim to test_cpp_class_enums.
     ("cxx17-range-versus-storage-edge", "enum E{A=-2147483647-1};"),
-    ("unscoped-tag-hiding", "enum E{E};"),
     ("bare-unfixed-elaborated-declaration", "enum E;"),
 )
 
