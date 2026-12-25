@@ -1123,6 +1123,10 @@ class or outside it. They apply in initializers, arguments, results,
 assignments, conditions, `switch`, casts, subscripts and as operands of built-in
 operators. A `constexpr` one also gives array bounds, template arguments,
 enumerators and case labels. An `explicit` one takes part in casts, direct
+`offsetof` has a value from the same layout as `sizeof` (`member_offsets.py`). Its designator can
+name a member of a base class that is not virtual and of an anonymous union, and has constant array
+indexes ([tests](../tests/cpp/test_cpp_member_offsets.py)).
+
 initialization and, for `bool`, in conditions and logical operators. A
 conversion function to a class competes with the converting constructors of that
 class. A function that gives a reference also binds a non-const reference. A class that is incomplete

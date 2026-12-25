@@ -4729,6 +4729,9 @@ class CppParser:
             from pcc.frontends.cpp.const_casts import parse
             return parse(self, token)
         if token.value == "static_cast":
+        if token.value == "__builtin_offsetof":
+            from pcc.frontends.cpp.member_offsets import parse as parse_offsetof
+            return parse_offsetof(self, token)
             from pcc.frontends.cpp.static_casts import parse
             return parse(self, token)
         if token.value == "dynamic_cast":
