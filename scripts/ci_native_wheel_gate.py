@@ -29,6 +29,33 @@ RELEASE_TARGETS = {
 }
 
 
+_RUNTIME_ARCHIVE = "pcc/runtime/libpy_runtime_pcc_py.a"
+_RUNTIME_ABI_SOURCE = "pcc/runtime/py/py_abi_constants.py"
+_REQUIRED_RUNTIME_MEMBERS = (
+    _RUNTIME_ARCHIVE,
+    _RUNTIME_ARCHIVE + ".provenance.json",
+    _RUNTIME_ARCHIVE + ".capi_syms",
+    _RUNTIME_ARCHIVE + ".target",
+    _RUNTIME_ARCHIVE + ".wheel",
+    _RUNTIME_ABI_SOURCE,
+)
+
+
+def _wheel_abi_source_sha256(archive: zipfile.ZipFile) -> str:
+    """Require the canonical owned runtime payload and its ABI source.
+
+    The build hook owns these five archive member names. No substitute,
+    duplicate or missing ABI source can qualify through the install gate.
+    Native compile/execute and the archive's usual provenance checks remain
+    separate requirements.
+    """
+    names = archive.namelist()
+    for name in _REQUIRED_RUNTIME_MEMBERS:
+        if names.count(name) != 1:
+            raise RuntimeError(f"wheel must contain exactly one {name}")
+    return hashlib.sha256(archive.read(_RUNTIME_ABI_SOURCE)).hexdigest()
+
+
 def _release_version() -> str:
     project = Path(__file__).resolve().parents[1] / "pyproject.toml"
     return tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"]
@@ -130,15 +157,27 @@ def _installed_identity(
     cwd: Path,
     env: dict[str, str],
     wheel_version: str,
+    abi_source_sha256: str,
 ) -> tuple[int, int, int]:
     probe = (
-        "import importlib.metadata, json, pcc\n"
+        "import importlib.metadata, importlib.util, hashlib, json, pcc\n"
+        "from pathlib import Path\n"
         "from pcc.driver import python_target\n"
         "distribution = importlib.metadata.distribution('python-cc')\n"
+        "runtime = importlib.util.find_spec('pcc.runtime')\n"
+        "runtime_py = importlib.util.find_spec('pcc.runtime.py') if runtime else None\n"
+        "abi = importlib.util.find_spec('pcc.runtime.py.py_abi_constants') if runtime_py else None\n"
+        "abi_source = abi.origin if abi else None\n"
+        "def locations(spec):\n"
+        "    return list(spec.submodule_search_locations or []) if spec else []\n"
         "print(json.dumps({"
         "'package': pcc.__file__, "
         "'target_module': python_target.__file__, "
         "'distribution_root': str(distribution.locate_file('')), "
+        "'runtime_locations': locations(runtime), "
+        "'runtime_py_locations': locations(runtime_py), "
+        "'abi_source': abi_source, "
+        "'abi_source_sha256': hashlib.sha256(Path(abi_source).read_bytes()).hexdigest() if abi_source else None, "
         "'version': distribution.version, "
         "'target': python_target.PYTHON_TARGET_VERSION_INFO}))\n"
     )
@@ -149,6 +188,17 @@ def _installed_identity(
     for field in ("package", "target_module", "distribution_root"):
         if not Path(identity[field]).resolve().is_relative_to(root):
             raise RuntimeError(f"installed-wheel {field} escaped its venv: {identity[field]}")
+    installed_root = Path(identity["distribution_root"]).resolve()
+    for field, relative in (("runtime_locations", "pcc/runtime"),
+                            ("runtime_py_locations", "pcc/runtime/py")):
+        locations = identity[field]
+        if (not isinstance(locations, list) or len(locations) != 1
+                or Path(locations[0]).resolve() != installed_root / relative):
+            raise RuntimeError(f"installed-wheel {field} differs from its distribution: {locations!r}")
+    abi_source = identity["abi_source"]
+    if (not abi_source or Path(abi_source).resolve() != installed_root / _RUNTIME_ABI_SOURCE
+            or identity["abi_source_sha256"] != abi_source_sha256):
+        raise RuntimeError("installed-wheel runtime ABI source differs from the wheel")
     if identity["version"] != wheel_version:
         raise RuntimeError(
             f"installed distribution version {identity['version']!r} "
@@ -177,6 +227,7 @@ def main() -> None:
     wheel = wheels[0]
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
+        abi_source_sha256 = _wheel_abi_source_sha256(archive)
         wheel_metadata = [name for name in names if name.endswith(".dist-info/WHEEL")]
         if len(wheel_metadata) != 1:
             raise RuntimeError("wheel must contain exactly one WHEEL metadata file")
@@ -208,8 +259,6 @@ def main() -> None:
         )
     if not any(name.endswith((".data/scripts/pcc1", ".data/scripts/pcc1.exe")) for name in names):
         raise RuntimeError("wheel does not contain its native pcc1 script")
-    if "pcc/runtime/libpy_runtime_pcc_py.a" not in names:
-        raise RuntimeError("wheel does not contain the matching native runtime")
 
     with wheel.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -239,6 +288,7 @@ def main() -> None:
         )
         target_version = _installed_identity(
             python, venv_root, cwd=root, env=environment, wheel_version=wheel_version,
+            abi_source_sha256=abi_source_sha256,
         )
         host = _installed_command(venv_root, "pcc")
         native = _installed_command(venv_root, "pcc1")

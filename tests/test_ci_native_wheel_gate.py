@@ -55,6 +55,27 @@ def test_release_requires_the_exact_stage1_and_target(tmp_path, platform):
             gate._verify_release_wheel(archive, platform, version, [tag], compiler)
 
 
+
+@pytest.mark.parametrize("bad", [None, *gate._REQUIRED_RUNTIME_MEMBERS])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_wheel_runtime_payload_requires_exact_canonical_members(tmp_path, bad, duplicate):
+    wheel = tmp_path / "fixture.whl"
+    payload = b"ABI source fixture"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name in gate._REQUIRED_RUNTIME_MEMBERS:
+            if name != bad or duplicate:
+                archive.writestr(name, payload)
+        if bad is not None and duplicate:
+            with pytest.warns(UserWarning, match="Duplicate name"):
+                archive.writestr(bad, payload)
+    with zipfile.ZipFile(wheel) as archive:
+        if bad is None:
+            assert gate._wheel_abi_source_sha256(archive) == hashlib.sha256(payload).hexdigest()
+        else:
+            with pytest.raises(RuntimeError, match="exactly one"):
+                gate._wheel_abi_source_sha256(archive)
+
+
 def test_release_bundle_requires_all_four_tags_and_matching_sdist(tmp_path):
     names = ["python_cc-1.2.3.tar.gz"] + [
         f"python_cc-1.2.3-py3-none-{tag}.whl"
@@ -134,6 +155,10 @@ def installed_identity(tmp_path, monkeypatch):
         "package": str(root / "site-packages/pcc/__init__.py"),
         "target_module": str(root / "site-packages/pcc/driver/python_target.py"),
         "distribution_root": str(root / "site-packages"),
+        "runtime_locations": [str(root / "site-packages/pcc/runtime")],
+        "runtime_py_locations": [str(root / "site-packages/pcc/runtime/py")],
+        "abi_source": str(root / "site-packages" / gate._RUNTIME_ABI_SOURCE),
+        "abi_source_sha256": "a" * 64,
         "version": "1.2.3",
         "target": [3, 15, 3],
     }
@@ -149,6 +174,7 @@ def installed_identity(tmp_path, monkeypatch):
     def probe():
         return gate._installed_identity(
             root / "python", root, cwd=tmp_path, env={}, wheel_version="1.2.3",
+            abi_source_sha256="a" * 64,
         )
 
     return identity, probe
@@ -165,6 +191,23 @@ def test_installed_identity_rejects_checkout_or_external_modules(installed_ident
     identity, probe = installed_identity
     identity[field] = str(Path(identity["distribution_root"]).parent.parent / "outside")
     with pytest.raises(RuntimeError, match="escaped its venv"):
+        probe()
+
+
+
+@pytest.mark.parametrize("field,value", [
+    ("runtime_locations", []),
+    ("runtime_locations", ["/checkout/pcc/runtime"]),
+    ("runtime_py_locations", ["/checkout/pcc/runtime/py"]),
+    ("runtime_py_locations", ["/one", "/another"]),
+    ("abi_source", None),
+    ("abi_source", "/checkout/pcc/runtime/py/py_abi_constants.py"),
+    ("abi_source_sha256", "b" * 64),
+])
+def test_installed_runtime_source_identity_cannot_fall_back(installed_identity, field, value):
+    identity, probe = installed_identity
+    identity[field] = value
+    with pytest.raises(RuntimeError, match="installed-wheel"):
         probe()
 
 
@@ -199,6 +242,9 @@ def test_real_isolated_probe_ignores_checkout_pythonpath(tmp_path):
     (package / "__init__.py").write_text("")
     (driver / "__init__.py").write_text("")
     (driver / "python_target.py").write_text("PYTHON_TARGET_VERSION_INFO = (3, 27, 4)\n")
+    abi = purelib / gate._RUNTIME_ABI_SOURCE
+    abi.parent.mkdir(parents=True)
+    abi.write_bytes(b"ABI_SOURCE = 42\n")
     metadata = purelib / "python_cc-1.2.3.dist-info"
     metadata.mkdir()
     (metadata / "METADATA").write_text("Metadata-Version: 2.1\nName: python-cc\nVersion: 1.2.3\n")
@@ -208,4 +254,14 @@ def test_real_isolated_probe_ignores_checkout_pythonpath(tmp_path):
     env = dict(os.environ, PYTHONPATH=str(checkout))
     assert gate._installed_identity(
         python, root, cwd=checkout, env=env, wheel_version="1.2.3",
+        abi_source_sha256=hashlib.sha256(abi.read_bytes()).hexdigest(),
     ) == (3, 27, 4)
+    # No __init__.py file in either runtime namespace was required.
+    assert not (package / "runtime/__init__.py").exists()
+    assert not (package / "runtime/py/__init__.py").exists()
+    abi.unlink()
+    with pytest.raises(RuntimeError, match="runtime ABI source"):
+        gate._installed_identity(
+            python, root, cwd=checkout, env=env, wheel_version="1.2.3",
+            abi_source_sha256="a" * 64,
+        )
