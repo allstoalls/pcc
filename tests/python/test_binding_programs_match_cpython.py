@@ -50,6 +50,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "evaluated_traceback_reading",
     "evaluated_tracebacks",
     "evaluated_type_parameters",
+    "evaluated_typing",
     "exception_printing",
     "exception_subclass_members",
     "frozendict_classes",

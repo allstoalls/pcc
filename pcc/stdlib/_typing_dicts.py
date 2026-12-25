@@ -1,6 +1,8 @@
-"""The classes that TypedDict makes (pcc/frontends/python/typeddict_classes.py)."""
+"""The classes that TypedDict makes: for a class statement of compiled code
+the call of _typed_dict that pcc/frontends/python/typeddict_classes.py writes,
+for one of running source the metaclass."""
 
-from _typing import Generic, _GenericAlias, _type_check
+from _typing import Generic, _GenericAlias, _module_of_caller, _type_check
 from _typing_forms import NotRequired, ReadOnly, Required, _AnnotatedAlias
 
 
@@ -15,6 +17,12 @@ NoExtraItems = _NoExtraItemsType()
 
 
 class _TypedDictMeta(type):
+    def __new__(cls, name, bases, namespace, total=True, closed=None, extra_items=NoExtraItems):
+        if bases == (dict,) or bases == (Generic, dict):
+            # _typed_dict calls this with the finished namespace.
+            return type.__new__(cls, name, bases, namespace)
+        return _typed_dict_statement(name, bases, namespace, total, closed, extra_items)
+
     def __call__(self, *args, **kwargs):
         return dict(*args, **kwargs)
 
@@ -38,15 +46,67 @@ def _qualifiers(annotation):
             return found
 
 
-def _typed_dict(module, name, bases, keys, annotate, total=True):
+_TOTALITY_MESSAGE = "TypedDict('Name', {f0: t0, f1: t1, ...}); each t must be a type"
+
+
+def _typed_dict_statement(name, bases, namespace, total, closed, extra_items):
+    """The class of a statement in running source, which ran its body in
+    ``namespace``."""
+    names = dict(namespace)
+    types = names.pop("__annotations__", None)
+    if types is None:
+        import annotationlib
+
+        annotate = annotationlib.get_annotate_from_class_namespace(names)
+        types = {}
+        if annotate is not None:
+            types = annotationlib.call_annotate_function(annotate, annotationlib.Format.FORWARDREF)
+
+            def own_annotations(format):
+                return annotationlib.call_annotate_function(annotate, format)
+        else:
+            own_annotations = None
+    else:
+        def own_annotations(format):
+            return types
+    for key in ("__annotate_func__", "__annotate__", "__classcell__", "__classdictcell__"):
+        names.pop(key, None)
+    keys = _qualified_keys({key: _type_check(value, _TOTALITY_MESSAGE, True) for key, value in types.items()})
+    return _typed_dict(names.pop("__module__"), name, names.pop("__orig_bases__", bases), keys, own_annotations,
+                       total, closed, extra_items, names)
+
+
+def _qualified_keys(types):
+    """Each key with its qualifiers, as _typed_dict takes them."""
+    keys = []
+    for key, annotation in types.items():
+        qualifiers = _qualifiers(annotation)
+        is_required = None
+        if Required in qualifiers:
+            is_required = True
+        elif NotRequired in qualifiers:
+            is_required = False
+        keys.append((key, is_required, ReadOnly in qualifiers))
+    return tuple(keys)
+
+
+def _typed_dict(module, name, bases, keys, annotate, total=True, closed=None, extra_items=NoExtraItems, names=None):
     """The class of a TypedDict class statement. ``keys`` gives each key, its
     Required (True) or NotRequired (False) qualifier and whether it is
-    ReadOnly; ``annotate(1)`` gives the annotations of these keys."""
+    ReadOnly; ``annotate(1)`` gives the annotations of these keys, and
+    ``names`` holds what else the body made."""
+    if closed is not None and extra_items is not NoExtraItems:
+        raise TypeError("Cannot combine closed=" + repr(closed) + " and extra_items")
     parents = []
+    real_bases = (dict,)
     for base in bases:
         if isinstance(base, _GenericAlias):
             base = base.__origin__
-        if base is TypedDict or base is Generic:
+        if base is TypedDict:
+            continue
+        if isinstance(base, type) and issubclass(base, Generic):
+            real_bases = (Generic, dict)
+        if base is Generic:
             continue
         if not isinstance(base, _TypedDictMeta):
             raise TypeError("cannot inherit from both a TypedDict type and a non-TypedDict base class")
@@ -69,7 +129,7 @@ def _typed_dict(module, name, bases, keys, annotate, total=True):
             required.discard(key)
         if is_readonly:
             if key in mutable:
-                raise TypeError("Cannot redefine mutable key " + repr(key) + " as read-only")
+                raise TypeError("Cannot override mutable key " + repr(key) + " with read-only key")
             readonly.add(key)
         else:
             mutable.add(key)
@@ -78,14 +138,14 @@ def _typed_dict(module, name, bases, keys, annotate, total=True):
     def annotations(format):
         merged = {}
         for base in parents:
-            merged.update(base.__annotations__)
+            merged.update(base.__annotations__ if format == 1 else base.__annotate_func__(format))
         if annotate is not None:
-            message = "TypedDict('Name', {f0: t0, f1: t1, ...}); each t must be a type"
             for key, value in annotate(format).items():
-                merged[key] = _type_check(value, message, True)
+                merged[key] = value if format == 4 else _type_check(value, _TOTALITY_MESSAGE, True)
         return merged
 
-    return _TypedDictMeta(name, (dict,), {
+    return _TypedDictMeta(name, real_bases, {
+        **(names or {}),
         "__module__": module,
         "__annotate_func__": annotations,
         "__required_keys__": frozenset(required),
@@ -93,22 +153,16 @@ def _typed_dict(module, name, bases, keys, annotate, total=True):
         "__readonly_keys__": frozenset(readonly),
         "__mutable_keys__": frozenset(mutable),
         "__total__": total,
+        "__closed__": closed,
+        "__extra_items__": extra_items,
         "__orig_bases__": tuple(bases),
     })
 
 
-def _functional_typed_dict(module, typename, fields, *, total=True):
+def _functional_typed_dict(module, typename, fields, *, total=True, closed=None, extra_items=NoExtraItems):
     """``TypedDict(typename, fields)`` called in ``module``."""
-    keys = []
-    for key, annotation in fields.items():
-        qualifiers = _qualifiers(annotation)
-        is_required = None
-        if Required in qualifiers:
-            is_required = True
-        elif NotRequired in qualifiers:
-            is_required = False
-        keys.append((key, is_required, ReadOnly in qualifiers))
-    return _typed_dict(module, typename, (TypedDict,), tuple(keys), lambda format: fields, total)
+    return _typed_dict(module, typename, (TypedDict,), _qualified_keys(fields), lambda format: fields, total,
+                       closed, extra_items)
 
 
 class _TypedDictForm:
@@ -117,14 +171,19 @@ class _TypedDictForm:
     __name__ = "TypedDict"
     __qualname__ = "TypedDict"
 
-    def __call__(self, typename, fields, *, total=True):
-        return _functional_typed_dict("typing", typename, fields, total=total)
+    def __call__(self, typename, fields, /, *, total=True, closed=None, extra_items=NoExtraItems):
+        return _functional_typed_dict(_module_of_caller() or "typing", typename, fields, total=total,
+                                      closed=closed, extra_items=extra_items)
+
+    def __mro_entries__(self, bases):
+        return (_TypedDict,)
 
     def __repr__(self):
         return "<function TypedDict>"
 
 
 TypedDict = _TypedDictForm()
+_TypedDict = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 
 
 def is_typeddict(tp):
