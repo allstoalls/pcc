@@ -2232,6 +2232,20 @@ def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out)
     return value
 
 
+def _row_module_references(module_exports, known_modules, out):
+    """A module's exports, and in OUT the modules that they refer to. The
+    names of the exports themselves refer to none: ``ast`` has a class
+    ``keyword``."""
+    if not isinstance(module_exports, dict):
+        return module_exports
+    seen = set()
+    for name, exported in module_exports.items():
+        module_exports[name] = _native_export_from_owned_wire_collect_refs(
+            exported, known_modules, seen, out,
+        )
+    return module_exports
+
+
 def _native_export_wire_module_references(value, known_modules, out) -> None:
     """Collect conservative module-name references from one decoded shard.
 
@@ -2486,9 +2500,7 @@ def indexed_row_exports(row: str) -> dict:
 def indexed_row_references(row: str, known_modules) -> list:
     """The modules that a reader of this row follows from its exports."""
     referenced = []
-    _native_export_from_owned_wire_collect_refs(
-        indexed_row_exports(row), known_modules, set(), referenced,
-    )
+    _row_module_references(indexed_row_exports(row), known_modules, referenced)
     return referenced
 
 
@@ -2604,9 +2616,8 @@ def _indexed_native_export_view(metadata, module_payloads, module_order, root_mo
             )
         referenced = []
         try:
-            module_exports = _native_export_from_owned_wire_collect_refs(
-                _load_export_json(_indexed_module_row_payload(row)), known_modules,
-                set(), referenced,
+            module_exports = _row_module_references(
+                _load_export_json(_indexed_module_row_payload(row)), known_modules, referenced,
             )
         except Exception as exc:
             raise ValueError(
