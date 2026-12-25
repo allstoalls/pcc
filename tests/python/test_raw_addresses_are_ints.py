@@ -174,7 +174,7 @@ def test_every_non_freestanding_runtime_port_declares_the_directive() -> None:
 
 _PROBE = """
     from pcc.extern import c_int64, c_obj, c_ptr, c_rawptr, extern
-    from pcc.unsafe import free, load_i64, load_i8, malloc, ptr_add, ptr_is_null, store_i64
+    from pcc.unsafe import free, load_i64, load_i8, malloc, ptr_add, ptr_is_null, store_i64, strlen
 
     _bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
     _str_utf8 = extern("py_str_utf8", (c_ptr,), c_rawptr)
@@ -203,6 +203,10 @@ _PROBE = """
         return (malloc(size), malloc(size))
 
 
+    def lengths(base):
+        return (strlen(base), strlen(base + 1))
+
+
     def main() -> int:
         buf = malloc(64)
         if ptr_is_null(buf) != 0:
@@ -218,6 +222,7 @@ _PROBE = """
         print(a == b, a != b)
         text = _str_utf8("hey")
         print(load_i8(text, 0), load_i8(text, 2))
+        print(strlen(text), lengths(text))
         payload = _bytes_new(text, 3)
         print(payload == b"hey", len(payload))
         print(isinstance(buf, int))
@@ -230,7 +235,7 @@ _PROBE = """
     print("rc", main())
     """
 
-_PROBE_EXPECTED = "84 84\n3\n33\nFalse True\n104 121\nTrue 3\nTrue\nrc 0\n"
+_PROBE_EXPECTED = "84 84\n3\n33\nFalse True\n104 121\n3 (3, 2)\nTrue 3\nTrue\nrc 0\n"
 
 
 def test_raw_word_literals_use_immediates_and_keep_checked_offsets(tmp_path):
