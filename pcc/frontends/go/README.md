@@ -1512,3 +1512,11 @@ byte only below the smaller full length, returns -1/0/1, and neither allocates
 nor retains/drops either owner. The caller retires distinct registered cells
 on success and failure. It does not admit subviews, aliased slice storage,
 ordinary raw slice parameters, or the remainder of the original Go package.
+
+The pinned Go 1.27.3 Linux/amd64 `runtime.cmpstring` owner uses the ordinary
+immutable static string descriptor and the same unsigned lexicographic
+bounds-checked loop as the existing Boolean string operators. The exact
+original `CompareString` and `strings.Compare` wrappers use a three-way
+result -1/0/1. This finite source component does not grant general runtime
+`//go:linkname` access, transient string storage, or complete upstream package
+acceptance.

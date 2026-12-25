@@ -83,8 +83,20 @@ def parse_package(units, *, require_main):
 
 
 def _analyze_packages(packages, *, main_package, target_triple, standard_library=None, instances=None,
-                      prove_scalar_slice_owners=False):
+                      prove_scalar_slice_owners=False, cmpstring_assembly=None):
     from .source_plan import runtime_owner
+    if cmpstring_assembly is not None:
+        from .native_cmpstring import (BYTEALG_PACKAGE, COMPARE_SOURCE, STRINGS_COMPARE_SOURCE,
+                                       STRINGS_COMPARE_SHA256, locked_cmpstring_declarations)
+        from hashlib import sha256
+        if (instances is not None or standard_library is not None or main_package != "main"
+                or set(packages) != {"main", BYTEALG_PACKAGE, "strings"}
+                or len(packages[BYTEALG_PACKAGE]) != 1 or packages[BYTEALG_PACKAGE][0][0] != COMPARE_SOURCE
+                or len(packages["strings"]) != 1 or packages["strings"][0][0] != STRINGS_COMPARE_SOURCE
+                or sha256(packages["strings"][0][1].encode()).hexdigest() != STRINGS_COMPARE_SHA256):
+            raise ValueError("runtime.cmpstring requires its exact finite ordinary wrapper component")
+        locked_cmpstring_declarations(packages[BYTEALG_PACKAGE][0][1].encode(),
+                                      cmpstring_assembly,target=target_triple)
 
     standard_used=set()
     if standard_library is not None:
@@ -137,6 +149,15 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
         else:
             raise GoDiagnostic(import_token, "import source unavailable: " + path + "; provide original package sources")
         program = parse_package(units, require_main=path == main_package)
+        component_native = {}
+        component_cmpstring = None
+        if cmpstring_assembly is not None and path == "internal/bytealg":
+            from .native_cmpstring import (CMPSTRING_DECLARATION, locked_cmpstring_package,
+                                           source_cmpstring_binding)
+            original = units[0][1].encode()
+            program = locked_cmpstring_package(program, original, cmpstring_assembly,target=target_triple)
+            component_cmpstring, _ = source_cmpstring_binding(original,cmpstring_assembly,target=target_triple)
+            component_native[CMPSTRING_DECLARATION] = component_cmpstring
         if locked and not owned:
             standard_library.check_imports(path, (item.path for item in program.imports))
         if path != main_package and program.token.text == "main":
@@ -202,23 +223,33 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
             managed_byte_binding = verify_bytealg_source_binding(
                 units, instance.logical, instance.native_functions, target_triple)
         managed_compare_binding = None
-        if instances is not None and (instance.native_assembly or any(
-                binding.parameter_carrier for binding in instance.native_functions.values())):
+        native_cmpstring_binding = component_cmpstring
+        if instances is not None and any(binding.parameter_carrier for binding in instance.native_functions.values()):
             from pcc.frontends.go.native_byte_compare import verify_compare_source_binding
             if path != instance.logical:
                 raise ValueError("managed byte compare requires its exact original normal instance")
             managed_compare_binding = verify_compare_source_binding(
                 units, instance.logical, instance.native_functions, target_triple, instance.native_assembly)
+        if instances is not None and "abigen_runtime_cmpstring" in instance.native_functions:
+            from pcc.frontends.go.native_cmpstring import verify_cmpstring_source_binding
+            if path != instance.logical:
+                raise ValueError("runtime.cmpstring requires its exact original normal instance")
+            native_cmpstring_binding = verify_cmpstring_source_binding(
+                units, instance.logical, instance.native_functions, target_triple, instance.native_assembly)
+        if (instances is not None and instance.native_assembly and managed_compare_binding is None
+                and native_cmpstring_binding is None):
+            raise ValueError("native assembly has no checked original bytealg owner")
         analyzer = Analyzer(program, imports=imports, require_main=path == main_package,
                             package_path=None if path == main_package else path, generics=generics,
                             source_only=instances is not None,
                             prove_scalar_slice_owners=(prove_scalar_slice_owners or
                                 (instances is not None and instance.prove_scalar_slice_owners)),
-                            native_functions=instance.native_functions if instances is not None else None,
+                            native_functions=instance.native_functions if instances is not None else component_native,
                             static_option_catalogs=instance.static_option_catalogs if instances is not None else (),
                             bounded_byte_callers=instance.bounded_byte_callers if instances is not None else (),
                             managed_byte_binding=managed_byte_binding,
-                            managed_compare_binding=managed_compare_binding)
+                            managed_compare_binding=managed_compare_binding,
+                            native_cmpstring_binding=native_cmpstring_binding)
         if owned:
             analyzer.owned_surface = frozenset(
                 [dtype.token.text for dtype in program.types] + [function.token.text for function in program.functions]
@@ -265,6 +296,10 @@ def link_object_symbols(programs, analyzed):
     def require_supplied(owner):
         directive = owner.link_directive
         if directive is not None and directive.target is not None:
+            binding = getattr(owner, "native_cmpstring_binding", None)
+            if (binding is not None and directive.target == "runtime.cmpstring"
+                    and directive.local == "abigen_runtime_cmpstring" and owner.abi_symbol == binding.symbol):
+                return  # Exact original, separately source/assembly/object checked owner.
             if linkname_object(directive.target)[0] not in packages:
                 raise UnsupportedGo(directive.token, "go.unsupported.linkname-directives",
                                     "linkname target " + directive.target + " is not defined by a supplied package")
@@ -300,6 +335,7 @@ def link_object_symbols(programs, analyzed):
             from pcc.frontends.go.slice_proof import NativeByteSliceOwnerProof
             if (isinstance(definition.scalar_slice_owner_proof, NativeByteSliceOwnerProof)
                     or definition.native_byte_compare_binding is not None
+                    or definition.native_cmpstring_binding is not None
                     or lowered(function) != lowered(definition)):
                 raise UnsupportedGo(function.link_directive.token, "go.unsupported.linkname-directives",
                                     "linkname declaration " + function.token.text
@@ -362,10 +398,11 @@ def analyze_source_instances(instances, *, main_instance, target_triple, prove_s
     return analyzed
 
 
-def compile_packages(packages, *, main_package, target_triple, standard_library=None):
+def compile_packages(packages, *, main_package, target_triple, standard_library=None, cmpstring_assembly=None):
     main, analyzed, order, standard_used = _analyze_packages(packages, main_package=main_package,
                                                             target_triple=target_triple,
-                                                            standard_library=standard_library)
+                                                            standard_library=standard_library,
+                                                            cmpstring_assembly=cmpstring_assembly)
     init_functions = [function for path in initialization_order(analyzed)
                       for function in analyzed[path].init_functions]
     main_function = analyzed[main_package].functions["main"]

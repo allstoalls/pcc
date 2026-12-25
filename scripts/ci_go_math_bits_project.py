@@ -289,6 +289,7 @@ def analyze_bound_test_instances(bindings, plan, project_files, generated):
     from pcc.frontends.go.native_cpu import CPUID_PACKAGE, cpu_bindings_from_plan
     from pcc.frontends.go.native_bytealg import BYTEALG_PACKAGE, bytealg_bindings_from_plan
     from pcc.frontends.go.native_byte_compare import COMPARE_ASSEMBLY, compare_binding_from_plan
+    from pcc.frontends.go.native_cmpstring import cmpstring_binding_from_plan
     from pcc.frontends.go.packages import SourceInstance, analyze_source_instances
     from pcc.frontends.go.slice_proof import BoundedByteCallerRequest, StaticOptionCatalogRequest
     from pcc.frontends.go.source_plan import runtime_owner
@@ -325,7 +326,7 @@ def analyze_bound_test_instances(bindings, plan, project_files, generated):
         if key == BYTEALG_PACKAGE:
             if logical != BYTEALG_PACKAGE:
                 raise ValueError("MakeNoZero native owner requires the exact normal bytealg instance")
-            owners = bytealg_bindings_from_plan(plan) | compare_binding_from_plan(plan)
+            owners = bytealg_bindings_from_plan(plan) | compare_binding_from_plan(plan) | cmpstring_binding_from_plan(plan)
             native_assembly = plan.original_files[COMPARE_ASSEMBLY]
             native_objects[key] = {name: {"symbol": owner.symbol, "object_sha256": owner.object_sha256,
                                          "result_carrier": owner.result_carrier,

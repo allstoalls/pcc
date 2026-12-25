@@ -580,7 +580,8 @@ class Analyzer:
                  source_only=False, native_functions=None, prove_scalar_slice_owners=False,
                  static_option_catalogs=(), bounded_byte_callers=(), managed_scalar_execution=False,
                  managed_byte_binding=None, managed_byte_consumer=False,
-                 managed_compare_binding=None, managed_compare_consumer=False):
+                 managed_compare_binding=None, managed_compare_consumer=False,
+                 native_cmpstring_binding=None):
         self.program = program
         self.imports = imports or {}
         self.dot_imports = {}
@@ -593,6 +594,7 @@ class Analyzer:
         self.managed_scalar_execution = managed_scalar_execution
         self.managed_byte_binding = managed_byte_binding
         self.managed_compare_binding = managed_compare_binding
+        self.native_cmpstring_binding = native_cmpstring_binding
         if managed_compare_consumer and (not managed_byte_consumer or managed_compare_binding is not None):
             raise ValueError("managed compare consumer requires the explicit ordinary component")
         if managed_byte_consumer and (not managed_scalar_execution or managed_byte_binding is not None):
@@ -765,7 +767,9 @@ class Analyzer:
             owner = None
             if function.declaration_only:
                 owner = (self.native_functions.get(function.token.text)
-                         if self.source_only or self.managed_scalar_execution else None)
+                         if self.source_only or self.managed_scalar_execution or (
+                             self.native_cmpstring_binding is not None
+                             and function.token.text == "abigen_runtime_cmpstring") else None)
                 if owner is None and self.link_resolves(function):
                     # A //go:linkname declaration that a supplied package
                     # may define: packages.link_object_symbols resolves it.
@@ -799,6 +803,16 @@ class Analyzer:
             if function.variadic and (function.type_parameters or function.receiver is not None):
                 raise UnsupportedGo(function.token, 'go.unsupported.slice-storage',
                                     'variadic methods and generic variadic functions need a qualified call contract')
+            if (owner is not None and function.link_directive is not None
+                    and function.link_directive.target == "runtime.cmpstring"):
+                from pcc.frontends.go.native_cmpstring import CMPSTRING_DECLARATION, CMPSTRING_TARGET, COMPARE_SOURCE
+                if (owner != self.native_cmpstring_binding or self.package_path != "internal/bytealg"
+                        or function.token.text != CMPSTRING_DECLARATION or function.token.filename != COMPARE_SOURCE
+                        or owner.symbol != function_symbol("cmpstring", "runtime")
+                        or owner.target != CMPSTRING_TARGET or owner.result_carrier or owner.parameter_carrier):
+                    raise UnsupportedGo(function.token, 'go.unsupported.external-function-owner',
+                                        "runtime.cmpstring requires the checked original declaration and assembly")
+                function.native_cmpstring_binding = owner
             if owner is not None and owner.parameter_carrier:
                 from pcc.frontends.go.native_byte_compare import COMPARE_SOURCE, COMPARE_CARRIER
                 if (owner != self.managed_compare_binding or owner.parameter_carrier != COMPARE_CARRIER

@@ -186,6 +186,9 @@ class Lowerer:
             self.program_entry()
         for source in self.program.functions:
             self.function = self.functions[source.abi_symbol]
+            if source.native_cmpstring_binding is not None:
+                self.emit_cmpstring_body(self.function)
+                continue
             entry = self.function.append_basic_block("entry")
             self.builder = ir.IRBuilder(entry)
             self.labels = {id(statement): self.function.append_basic_block("source_label")
@@ -1120,6 +1123,13 @@ class Lowerer:
         left, right = [self.expression(item) for item in expr.args]
         return self.string_compare_values(expr.value, left, right)
 
+    def emit_cmpstring_body(self, function):
+        """Only the verified original runtime.cmpstring native owner uses order."""
+        self.function = function
+        self.builder = ir.IRBuilder(function.append_basic_block("entry"))
+        value = self.string_compare_values("order", *function.args)
+        self.builder.ret(value)
+
     def string_compare_values(self, op, left, right):
         """Lexicographic unsigned bytes, bounded by both live descriptor lengths.
 
@@ -1153,13 +1163,22 @@ class Lowerer:
         index.add_incoming(following, advance)
         self.builder.branch(check)
         self.builder.position_at_end(difference)
-        byte_result = self.builder.icmp_unsigned(op, a, b)
+        if op == "order":
+            order_type = ir.IntType(64)
+            minus, zero, plus = (ir.Constant(order_type, n) for n in (-1, 0, 1))
+            byte_result = self.builder.select(self.builder.icmp_unsigned("<", a, b), minus, plus)
+        else:
+            byte_result = self.builder.icmp_unsigned(op, a, b)
         self.builder.branch(done)
         self.builder.position_at_end(length)
-        length_result = self.builder.icmp_unsigned(op, left_length, right_length)
+        if op == "order":
+            length_result = self.builder.select(self.builder.icmp_unsigned("<", left_length, right_length), minus,
+                self.builder.select(self.builder.icmp_unsigned(">", left_length, right_length), plus, zero))
+        else:
+            length_result = self.builder.icmp_unsigned(op, left_length, right_length)
         self.builder.branch(done)
         self.builder.position_at_end(done)
-        result = self.builder.phi(ir.IntType(1))
+        result = self.builder.phi(ir.IntType(64) if op == "order" else ir.IntType(1))
         result.add_incoming(byte_result, difference)
         result.add_incoming(length_result, length)
         return result

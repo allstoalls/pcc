@@ -269,3 +269,135 @@ def test_official_go_rejects_the_same_retained_invalid_separator_originals(origi
                       compiler=os.environ["PCC_GO_REFERENCE"],cache=os.environ["PCC_GO_REFERENCE_CACHE"], diagnostics=reference_message)
     assert (tmp_path/"reference/invalid.go").read_bytes()==original.encode()
     assert not (tmp_path/"reference/oracle").exists()
+
+
+CMPSTRING_FIXTURE = Path(__file__).parent / "fixtures" / "cmpstring.go"
+CMPSTRING_UPSTREAM = Path(__file__).parent / "upstream" / "go1.27.3"
+
+
+def locked_cmpstring_inputs():
+    from pcc.frontends.go.native_cmpstring import (COMPARE_SOURCE,COMPARE_ASSEMBLY,STRINGS_COMPARE_SOURCE,
+        COMPARE_SOURCE_SHA256,COMPARE_ASSEMBLY_SHA256,STRINGS_COMPARE_SHA256)
+    files=(COMPARE_SOURCE,COMPARE_ASSEMBLY,STRINGS_COMPARE_SOURCE)
+    raw=tuple((CMPSTRING_UPSTREAM/name).read_bytes() for name in files)
+    assert tuple(hashlib.sha256(value).hexdigest() for value in raw)==(
+        COMPARE_SOURCE_SHA256,COMPARE_ASSEMBLY_SHA256,STRINGS_COMPARE_SHA256)
+    return raw
+
+
+def cmpstring_units():
+    return (("cmpstring.go",CMPSTRING_FIXTURE.read_bytes().decode()),)
+
+
+def compile_cmpstring_fixture():
+    from pcc.frontends.go.native_cmpstring import compile_locked_cmpstring_component
+    return compile_locked_cmpstring_component(*locked_cmpstring_inputs(),cmpstring_units())
+
+
+def test_locked_runtime_cmpstring_real_normal_string_function():
+    from pcc.frontends.go.native_cmpstring import emit_locked_cmpstring,source_cmpstring_binding
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.elf_x86_64 import parse_relocatable
+    from tests.owned_ir_validation import verify_ir_text
+    source,asm,_=locked_cmpstring_inputs()
+    module=compile_cmpstring_fixture()
+    native,symbol=emit_locked_cmpstring(source,asm,target="x86_64-unknown-linux-gnu")
+    binding,obj=source_cmpstring_binding(source,asm,target="x86_64-unknown-linux-gnu")
+    assert binding.symbol==function_symbol("cmpstring","runtime")==symbol
+    assert binding.parameters==("string","string") and binding.results==("int",)
+    assert binding.result_carrier==binding.parameter_carrier==""
+    assert hashlib.sha256(obj).hexdigest()==binding.object_sha256
+    body=module.globals[symbol].render()
+    assert body==native.globals[symbol].render()
+    assert "extractvalue { ptr, i64 }" in body and "icmp ult i8" in body and body.count("icmp ult i64")>=2
+    assert "phi i64" in body and "select i1" in body
+    assert "call " not in body and "store " not in body and "alloca" not in body
+    assert symbol in module.globals[function_symbol("CompareString","internal/bytealg")].render()
+    assert function_symbol("CompareString","internal/bytealg") in module.globals[function_symbol("Compare","strings")].render()
+    for item in (module,native):
+        verify_ir_text(str(item));parse_relocatable(emit_owned_object(str(item),"x86_64-unknown-linux-gnu"))
+
+
+def test_locked_runtime_cmpstring_source_is_not_a_generic_linkname_permission():
+    from dataclasses import replace
+    from pcc.frontends.go.native_cmpstring import (compile_locked_cmpstring_component,source_cmpstring_binding,
+        verify_cmpstring_source_binding,CMPSTRING_DECLARATION,COMPARE_SOURCE)
+    from pcc.frontends.go.source_plan import GoSourcePlanError
+    from pcc.frontends.go import UnsupportedGo
+    raw,asm,strings=locked_cmpstring_inputs()
+    binding,_=source_cmpstring_binding(raw,asm,target="x86_64-unknown-linux-gnu")
+    for supplied in ((raw+b"\n",asm,strings),(raw,asm+b"\n",strings),(raw,asm,strings+b"\n")):
+        with pytest.raises(GoSourcePlanError):
+            compile_locked_cmpstring_component(*supplied,cmpstring_units())
+    for mutant in (replace(binding,object_sha256="0"*64), replace(binding,source_sha256="0"*64),
+                   replace(binding,assembly_sha256="0"*64),replace(binding,symbol=function_symbol("notcmp","runtime"))):
+        with pytest.raises(GoSourcePlanError):
+            verify_cmpstring_source_binding(((COMPARE_SOURCE,raw.decode()),),"internal/bytealg",
+                {CMPSTRING_DECLARATION:mutant},"x86_64-unknown-linux-gnu",asm)
+    with pytest.raises(GoSourcePlanError):
+        verify_cmpstring_source_binding(((COMPARE_SOURCE,raw.decode()),),"foreign",
+            {CMPSTRING_DECLARATION:binding},"x86_64-unknown-linux-gnu",asm)
+    with pytest.raises((GoDiagnostic,UnsupportedGo)):
+        compile_go('''package main
+import _ "unsafe"
+//go:linkname unrelated runtime.cmpstring
+func unrelated(a,b string) int
+func main(){_=unrelated("a","b")}
+''')
+
+
+def test_cmpstring_existing_transient_string_and_dynamic_storage_restrictions_remain():
+    from pcc.frontends.go.native_cmpstring import compile_locked_cmpstring_component
+    from pcc.frontends.go import UnsupportedGo
+    raw,asm,strings=locked_cmpstring_inputs()
+    # The ordinary pointer-flow checker still refuses a transient string as
+    # an argument, even to a nonretaining operation. No new unsafe pathway.
+    for main in ('''package main
+import "strings"
+import "unsafe"
+func main(){ b:=byte(65); s:=unsafe.String(&b,1); _=strings.Compare(s,"a") }
+''','''package main
+import "strings"
+func main(){ a:="a";_=strings.Compare(a+"b","ab") }
+'''):
+        with pytest.raises(UnsupportedGo):
+            compile_locked_cmpstring_component(raw,asm,strings,(("m.go",main),))
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",),machines=("x86_64","amd64"))
+def test_cmpstring_ordinary_real_wrappers_execute_owned_native(tmp_path,monkeypatch):
+    from tests.go.owned_execution import compile_module
+    raw=locked_cmpstring_inputs()
+    with monkeypatch.context() as denied:
+        forbid_external_compiler(denied)
+        module=compile_cmpstring_fixture(); artifact=compile_module(module)
+    binary=tmp_path/"cmpstring-native";write_artifact(artifact,binary)
+    result=run(binary)
+    (tmp_path/"native-cmpstring.json").write_text(json.dumps({"originals_sha256":[hashlib.sha256(x).hexdigest() for x in raw],
+         "consumer_sha256":hashlib.sha256(CMPSTRING_FIXTURE.read_bytes()).hexdigest(),
+         "executable_sha256":hashlib.sha256(artifact.executable).hexdigest(),
+         "object_sha256":hashlib.sha256(artifact.object).hexdigest(),
+         "status":result.returncode,"stdout":result.stdout.hex(),"stderr":result.stderr.hex()},indent=2))
+    assert result==Execution(0,b"",b"")
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(env="PCC_GO_REFERENCE",platforms=("linux",),machines=("x86_64","amd64"))
+def test_cmpstring_same_original_wrappers_official_go(tmp_path):
+    import subprocess
+    from pcc.frontends.go.native_cmpstring import COMPARE_SOURCE,COMPARE_ASSEMBLY,STRINGS_COMPARE_SOURCE
+    go=Path(os.environ["PCC_GO_REFERENCE"]).resolve(strict=True)
+    env=dict(os.environ,GOTOOLCHAIN="local",GOOS="linux",GOARCH="amd64",GOAMD64="v1",GOPROXY="off",GOSUMDB="off")
+    assert subprocess.check_output([str(go),"version"],env=env,timeout=10)==b"go version go1.27.3 linux/amd64\n"
+    root=Path(subprocess.check_output([str(go),"env","GOROOT"],env=env,text=True,timeout=10).strip()).resolve(strict=True)
+    raw=locked_cmpstring_inputs()
+    assert raw==tuple((root/path).read_bytes() for path in (COMPARE_SOURCE,COMPARE_ASSEMBLY,STRINGS_COMPARE_SOURCE))
+    binary=compile_reference(cmpstring_units(),tmp_path/"reference",compiler=str(go),cache=os.environ["PCC_GO_REFERENCE_CACHE"])
+    result=run(binary)
+    assert (binary.parent/"cmpstring.go").read_bytes()==CMPSTRING_FIXTURE.read_bytes()
+    (tmp_path/"reference-cmpstring.json").write_text(json.dumps({"go_sha256":hashlib.sha256(go.read_bytes()).hexdigest(),
+        "originals_sha256":[hashlib.sha256(x).hexdigest() for x in raw],"consumer_sha256":hashlib.sha256(CMPSTRING_FIXTURE.read_bytes()).hexdigest(),
+        "status":result.returncode,"stdout":result.stdout.hex(),"stderr":result.stderr.hex()},indent=2))
+    assert result==Execution(0,b"",b"")
