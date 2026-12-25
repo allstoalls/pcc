@@ -65,8 +65,10 @@ def parse(parser, definition):
             initializers[key] = _class_arguments(parser, dtype, name.coord)
         else:
             from pcc.frontends.cpp.anonymous_unions import require_single_initializer
+            from pcc.frontends.cpp.variant_members import check_initializers
             require_single_initializer(target, initializers, name.coord)
             initializers[key] = _member_value(parser, target, name.coord)
+            check_initializers(definition, initializers, name.coord)
         if not parser._accept(","):
             break
     if owner in initializers and len(initializers) > 1:

@@ -53,6 +53,7 @@ class InjectedClassPattern:
         self.internal_linkage = owner.scope.internal_linkage
         self.declaration_scope = owner.scope
         self.bases = ()
+        self.is_union = owner.class_key == 'union'
 
 
 class ClassTemplatePattern:

@@ -524,12 +524,14 @@ def _needs_default_constructor(definition):
 
     The one of a dynamic class also stores the table pointers; virtual_functions declares it.
     """
-    if (definition.constructors.overloads or definition.dynamic or definition.dtype.is_union
+    if (definition.constructors.overloads or definition.dynamic
             or names.COPY_CONSTRUCTOR in definition.defaulted_copies
             or names.MOVE_CONSTRUCTOR in definition.defaulted_copies):
         return False
     if any(getattr(member, "default_initializer_tokens", None) is not None for member in definition.members):
         return True
+    if definition.dtype.is_union:  # An unnamed one is initialized by the class around it.
+        return definition.default_constructor_deleted and not definition.dtype.member_union
     owners = [element_class(part.dtype) for part in _parts(definition)]
     return any(owner is not None and owner.definition.constructors.overloads for owner in owners)
 

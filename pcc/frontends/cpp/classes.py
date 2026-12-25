@@ -267,10 +267,12 @@ class ClassDefinition:
         require_complete(dtype, symbol.coord)
         from pcc.frontends.cpp.virtual_functions import require_concrete
         require_concrete(dtype, symbol.coord)
-        if self.dtype.is_union and not trivial_special_members(symbol.dtype):
-            raise CppDiagnostic("cpp.unsupported.unions",
-                                "union members with non-trivial special members are not implemented",
-                                symbol.coord)
+        if self.dtype.is_union and element_class(symbol.dtype) is not None:
+            from pcc.frontends.cpp.variant_members import copies_and_dies_trivially
+            if not copies_and_dies_trivially(element_class(symbol.dtype)):
+                raise CppDiagnostic("cpp.unsupported.unions",
+                                    "union members with non-trivial copies or destructors are not implemented",
+                                    symbol.coord)
         from pcc.frontends.cpp.arrays import const_array_elements
         if mutable and const_array_elements(symbol.dtype):
             raise CppDiagnostic(
@@ -298,13 +300,15 @@ class ClassDefinition:
         return self.destructor is not None and not self.trivial_destructor
 
     def finish(self):
+        from pcc.frontends.cpp.anonymous_unions import is_unnamed
         from pcc.frontends.cpp.member_initialization import require_declared_constructor
         if self.destructor is not None and not getattr(self.destructor, 'destructor_defaulted', False):
             from pcc.frontends.cpp.destructors import member_destructors
             member_destructors(self)
         if self.constructors.overloads:
             for member in self.members:
-                if element_class(member.dtype) is not None:
+                # [class.base.init]/9: a constructor does not initialize a variant member that it does not name.
+                if element_class(member.dtype) is not None and not self.dtype.is_union and not is_unnamed(member):
                     require_declared_constructor(member)
                 if member.name == self.dtype.name and not all(
                         getattr(item, "constructor_implicit", False) for item in self.constructors.overloads):
@@ -407,6 +411,9 @@ class ClassDefinition:
             return True
         if any([specifier.dtype.definition.default_constructor_deleted for specifier in self.bases]):
             return True
+        if self.dtype.is_union:
+            from pcc.frontends.cpp.variant_members import default_constructor_deleted
+            return default_constructor_deleted(self)
         for member in self.members:
             if getattr(member, "default_initializer_tokens", None) is not None:
                 continue
@@ -681,8 +688,11 @@ def requested_alignment(parser, entity):
     return requested
 
 
-def parse_class(parser):
-    """Parse an ordinary namespace-scope or member class declaration."""
+def parse_class(parser, member=False):
+    """Parse an ordinary namespace-scope or member class declaration.
+
+    The caller reads what follows the definition of a `member` class, which can be its declarators.
+    """
     parser.last_class_definition = None
     keyword = parser.cursor.take()
     if keyword.value not in ("class", "struct", "union"):
@@ -706,7 +716,8 @@ def parse_class(parser):
     if parser._accept(";"):
         return _forward_declaration(dtype, name.coord)
     declaration = _parse_class_definition(parser, keyword, dtype)
-    parser._expect(";")
+    if not member:
+        parser._expect(";")
     return declaration
 
 
@@ -738,7 +749,7 @@ def _parse_class_definition(parser, keyword, dtype):
     parser.scope = definition.scope
     try:
         while not parser._accept("}"):
-            token = parser._peek()
+            token, specified = parser._peek(), None
             if token.kind == "EOF":
                 parser._expect("}")
             if parser._accept(";"):
@@ -750,13 +761,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 continue
             if dtype.is_union and token.value == "virtual":
                 raise CppDiagnostic("cpp.invalid-union-member", "a union cannot have virtual functions", token.coord)
-            if dtype.is_union and (token.value in ("~", "friend", "explicit", "static", "extern", "inline", "operator")
-                                   or token.value == dtype.name and parser.cursor.tokens[parser.cursor.position + 1].value == "("):
-                _unsupported(token, "union member functions, friends and static members are not implemented")
             if friend_ahead(parser):
                 from pcc.frontends.cpp.friend_functions import parse as parse_friend
-                if dtype.is_union:
-                    _unsupported(token, "union member functions, friends and static members are not implemented")
                 parse_friend(parser, definition)
                 continue
             if token.value == "static_assert":
@@ -830,12 +836,14 @@ def _parse_class_definition(parser, keyword, dtype):
                 _unnamed_member_class(parser, definition)
                 continue
             if token.value in ("class", "struct", "union") and not elaborated_type_ahead(parser):
-                declaration = parse_class(parser)
+                declaration = parse_class(parser, member=True)
                 nested = parser.last_class_definition
                 definition.nested_declarations.append(declaration)
                 if nested is not None:
                     definition.nested_definitions.append(nested)
-                continue
+                if nested is None or parser._accept(";"):
+                    continue
+                specified = nested.dtype
             if token.value == "__attribute__" and not _internal_linkage_ahead(parser):
                 parser._leading_member_attributes()
                 continue
@@ -875,8 +883,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 continue
             storage, inline_specifiers = [], []
             type_token = parser._peek()
-            base = parser._type(check_lowering=False, storage_specifiers=storage,
-                                inline_specifiers=inline_specifiers)
+            base = specified or parser._type(check_lowering=False, storage_specifiers=storage,
+                                             inline_specifiers=inline_specifiers)
             extended_storage = False
             if unqualified(base) == "long double" and not dtype.is_union:
                 from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
@@ -926,8 +934,6 @@ def _parse_class_definition(parser, keyword, dtype):
                 if member.kind == 'OPERATOR_FUNCTION_ID' and parser._peek().value != '(':
                     invalid_declaration(member.value, member.coord)
                 if parser._peek().value == "(":
-                    if dtype.is_union:
-                        _unsupported(member, "union member functions, friends and static members are not implemented")
                     if prior_data:
                         _unsupported(member, "mixed data/function declarator lists are not implemented")
                     if mutable:
@@ -945,15 +951,16 @@ def _parse_class_definition(parser, keyword, dtype):
                 symbol.member_alignment = alignment
                 if alignment and bit_field is not None:
                     raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
-                if dtype.is_union and parser._peek().value in ("=", "{") and not dtype.member_union:
-                    _unsupported(parser._peek(), "union default member initializers are not implemented")
                 if parser._peek().value in ("=", "{"):
                     if isinstance(unqualified(member_type), ReferenceType):
                         raise CppDiagnostic("cpp.unsupported.default-member-initializers",
                                             "the default member initializer of a reference is not implemented",
                                             member.coord)
                     from pcc.frontends.cpp.default_member_initializers import collect
-                    if dtype.is_union:  # The enclosing class binds it (anonymous_unions.py).
+                    if dtype.is_union and not dtype.member_union:
+                        from pcc.frontends.cpp.variant_members import check_default
+                        check_default(definition, symbol)
+                    if dtype.member_union:  # The enclosing class binds it (anonymous_unions.py).
                         symbol.variant_initializer_tokens = collect(parser)
                     else:
                         symbol.default_initializer_tokens = collect(parser)
@@ -1554,11 +1561,7 @@ def _empty_list_initialize(dtype, coord):
                             "const non-aggregate value-initialization constraints are not qualified", coord)
     members = definition.members
     if owner.is_union:
-        # Value-initialization zeroes the first member and the padding; the C
-        # initializer stores only the first member, which must cover the union.
-        from pcc.frontends.cpp.initializers import require_union_list_storage
-        require_union_list_storage(owner, definition.layout_types, coord)
-        members = members[:1]
+        members = members[:1]  # The C initializer zeroes the whole object before it stores the member.
     values = []
     for member in members:
         if is_class_type(member.dtype):

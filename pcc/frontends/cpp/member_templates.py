@@ -13,9 +13,6 @@ from pcc.frontends.cpp.templates import signature_key
 def declare_member_template(definition, symbol, const=False, outside=False, static=False):
     if not symbol.template_parameters:
         raise ValueError('member template requires template parameters')
-    if definition.dtype.is_union:
-        raise CppDiagnostic('cpp.unsupported.member-templates',
-                            'union member templates require lifetime-aware method support', symbol.coord)
     if static and const:
         raise CppDiagnostic('cpp.static-member-cv', 'a static member cannot have cv-qualifiers', symbol.coord)
     if symbol.name == definition.dtype.name:

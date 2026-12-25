@@ -47,6 +47,23 @@ def test_union_member_scalar_init_reaches_first_member():
     assert _evaluate(source) == 0
 
 
+def test_union_list_with_a_structure_value_initializes_the_first_member():
+    # C11 6.7.9p13. The list used to store the structure into its own first member.
+    source = r"""
+        struct P { int x; long y; };
+        union U { struct P p; int k; };
+        struct K { int z; union U u; };
+        int main(void) {
+            struct P q = {5, 6};
+            union U u = {q}, v[2] = {{q}, {{7, 8}}}, w = {1, 2};
+            struct K k = {3, {q}};
+            return u.p.x == 5 && u.p.y == 6 && v[0].p.y == 6 && v[1].p.y == 8 && w.p.y == 2
+                   && k.u.p.x == 5 && k.u.p.y == 6 && k.z == 3 ? 0 : 1;
+        }
+    """
+    assert _evaluate(source) == 0
+
+
 def test_union_variable_scalar_init_uses_first_member():
     source = r"""
         union U { int a; char b; };

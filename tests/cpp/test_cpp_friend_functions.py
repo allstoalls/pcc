@@ -309,7 +309,6 @@ INVALID = (
 GAPS = (
     ('class A { int v = 1; template<class T> friend int T::get(A&); }; int main() { return 0; }', 'cpp.unsupported.classes'),
     ('struct A { friend int f(...) { return 1; } }; int main() { return f(A()); }', 'cpp.unsupported.variadic-functions'),
-    ('union U { int v; friend int f(U u) { return u.v; } }; int main() { return 0; }', 'cpp.unsupported.classes'),
     ('template<class T> struct A { int f(); }; struct B { friend int A<int>::f(); }; int main() { return 0; }', 'cpp.unsupported.classes'),
     ('struct A { template<class T> int f(T); }; struct B { template<class T> friend int A::f(T); }; int main() { return 0; }', 'cpp.unsupported.classes'),
 )

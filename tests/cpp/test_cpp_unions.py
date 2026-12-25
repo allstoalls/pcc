@@ -3,12 +3,11 @@
 https://timsong-cpp.github.io/cppwp/n4659/class.union
 https://timsong-cpp.github.io/cppwp/n4659/dcl.init.aggr#16
 https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling-type
-A union is a class whose data members share offset 0. The frontend admits
-trivial members only, so the union's implicit special members are trivial,
-and projects it to the shared C union record. A list initializes the first
-member, which must cover the union so that zeroed padding is real. Member
-functions, non-trivial members and default member initializers remain
-explicit gaps. Original tests; no external compiler implementation is copied.
+A union is a class whose data members share offset 0. These programs have
+trivial members only, so the union's implicit special members are trivial.
+The frontend projects it to the shared C union record. A list initializes the
+first member after the whole object is zeroed. test_cpp_union_functions.py has
+functions, constructors and default member initializers. Original tests; no external compiler implementation is copied.
 """
 import pytest
 
@@ -60,18 +59,31 @@ def test_original_union_declaration_from_class_semantics_is_positive():
     assert union.is_union and [member.name for member in union.definition.members] == ['value']
 
 
+@pytest.mark.parametrize('source', (
+    # Former gaps of this file and of the anonymous union, class array and friend tests, verbatim.
+    'union U{int f(){return 1;}};',
+    'union U{U();int x;};',
+    'union U{~U();int x;};',
+    'union U{int x=1;};',
+    'struct S{S();int x;};union U{S s;};',
+    'union U{char c;int i;};int f(){U u{};return u.i;}',
+    'struct P { int x; P() : x(6) {} }; struct S { union { int a; P p{}; }; };',
+    'union U { int a = 5; long b; };',
+    'struct S { int n; union { int a = 3; long b; }; }; int f() { S s{1, {5}}; return s.a; }',
+    'union U{char a; int b;}; U u[2]={{1},{2}}; int main(){ return u[1].a-2; }',
+    'union U { int v; friend int f(U u) { return u.v; } }; int main() { return 0; }',
+))
+def test_former_union_gaps_are_admitted(source):
+    # test_cpp_union_functions.py executes such programs.
+    CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source)
+
+
 @pytest.mark.parametrize('source,code', (
     ('struct B{};union U:B{int x;};', 'cpp.invalid-union-base'),
     ('union U{virtual int f();};', 'cpp.invalid-union-member'),
     ('union U;struct U{int x;};', 'cpp.class-key-mismatch'),
     ('struct U;union U{int x;};', 'cpp.class-key-mismatch'),
     ('union U{int x;int y;};int f(){U u={1,2};return u.x;}', 'cpp.too-many-initializers'),
-    ('union U{int f(){return 1;}};', 'cpp.unsupported.classes'),
-    ('union U{U();int x;};', 'cpp.unsupported.classes'),
-    ('union U{~U();int x;};', 'cpp.unsupported.classes'),
-    ('union U{int x=1;};', 'cpp.unsupported.classes'),
-    ('struct S{S();int x;};union U{S s;};', 'cpp.unsupported.unions'),
-    ('union U{char c;int i;};int f(){U u{};return u.i;}', 'cpp.unsupported.unions'),
 ))
 def test_invalid_or_unimplemented_union_routes_are_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

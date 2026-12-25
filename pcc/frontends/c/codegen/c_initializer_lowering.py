@@ -1658,9 +1658,11 @@ class CInitializerLoweringMixin:
                 return field_index, self._subobject_type(ir_type, (field_index,)), first_expr.expr
 
             if isinstance(field_type, ir.ArrayType) or _is_struct_ir_type(field_type):
+                # C11 6.7.9p13: one expression can also give the value of the whole structure.
                 member_init = (
                     first_expr
-                    if len(exprs) == 1 and isinstance(first_expr, c_ast.InitList)
+                    if len(exprs) == 1 and (isinstance(first_expr, c_ast.InitList)
+                                            or self._initializer_expr_matches_type(first_expr, field_type))
                     else init_node
                 )
             else:

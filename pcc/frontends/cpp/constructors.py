@@ -257,7 +257,8 @@ def lower_member_initializers(parser, definition, this, initializers):
     from pcc.frontends.cpp.class_arrays import constructed as constructed_array, member as array_member
     from pcc.frontends.cpp.class_temporaries import end_statement
     from pcc.frontends.cpp.implicit_members import CopiedStorage
-    for member in definition.members:
+    from pcc.frontends.cpp.variant_members import initialized as initialized_members
+    for member in initialized_members(definition, initializers):
         given = initializers.get(member)
         if isinstance(given, CopiedStorage):
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)

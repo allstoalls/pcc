@@ -285,8 +285,6 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
         raise CppDiagnostic("cpp.invalid-member-storage", "a data member cannot be declared extern",
                             storage.coord if storage is not None else coord)
     owner = definition.dtype
-    if owner.is_union:
-        _gap("static data members of unions are not implemented", coord)
     internal = getattr(owner, "internal_linkage", False)
     if internal and constexpr is None:
         _gap("static data members of internal-linkage classes require ODR-use tracking", coord)

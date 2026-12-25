@@ -252,24 +252,6 @@ def _lower_scalar(dtype, initializer, types, convert, coord):
     return convert(initializer, dtype, coord)
 
 
-def require_union_list_storage(dtype, types, coord, member=None):
-    """A union list stores only one member, the first without a designator; the other bytes must be zero.
-
-    Zero-initialization also zeroes a union's padding ([dcl.init]/6.3), but the
-    C initializer stores only the member. Admit unions whose member covers
-    the whole object.
-    """
-    from pcc.frontends.cpp.size_queries import object_layout
-    definition = unqualified(dtype).definition
-    if not definition.members:
-        return
-    first = object_layout((member or definition.members[0]).dtype, types, coord).size
-    if first != object_layout(dtype, types, coord).size:
-        raise CppDiagnostic("cpp.unsupported.unions",
-                            "list-initialization of a union member that is smaller than the union "
-                            "is not implemented", coord)
-
-
 def _copies(source, dtype):
     from pcc.frontends.cpp.inheritance import derived_to_base
     return unqualified(source) is unqualified(dtype) or derived_to_base(unqualified(source), unqualified(dtype))
@@ -352,7 +334,6 @@ def _aggregate_members(dtype, clauses, types, convert, scope):
     if unqualified(dtype).is_union:
         # [dcl.init.aggr]/16: a union's list initializes its first member.
         chosen, clauses.union_member = clauses.union_member, None
-        require_union_list_storage(dtype, types, clauses.coord, chosen)
         if chosen is not None:
             value = initialize_element(chosen.dtype, clauses, types, convert, scope)
             return c_ast.InitList([c_ast.NamedInitializer([c_ast.ID(chosen.c_name, clauses.coord)], value)],

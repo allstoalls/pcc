@@ -993,8 +993,19 @@ variable that is not `const`, a pointer or an array of pointers is diagnosed
 A class may have anonymous unions of trivial members (`anonymous_unions.py`).
 Their members belong to the scope of the class. One of them can have a default member
 initializer, which a constructor or an aggregate uses if nothing else initializes the union
-([tests](../tests/cpp/test_cpp_anonymous_union_defaults.py)). Such an initializer in a union with a
-name, or in a nested anonymous union, is diagnosed. Copy and move members can be
+([tests](../tests/cpp/test_cpp_anonymous_union_defaults.py)). Such an initializer in
+`union { ... } u;`, or in a nested anonymous union, is diagnosed.
+
+A union with a name can have functions, constructors, a destructor, static members, friends, member
+templates and one default member initializer (`variant_members.py`). A member can have a class with
+constructors if its copies and its destruction are trivial. A constructor initializes the member
+that it names, or the one with the default member initializer, and no other one. The default
+constructor is deleted if a member has a constructor and none of these rules picks a member.
+A member with another copy constructor, copy assignment or destructor is diagnosed
+([tests](../tests/cpp/test_cpp_union_functions.py)). The definition of a member class can declare
+members too, as in `union V { ... } v;`.
+
+Copy and move members can be
 defaulted in the class (`defaulted_copies.py`). Anonymous structures are
 diagnosed.
 
