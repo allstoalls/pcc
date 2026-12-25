@@ -77,8 +77,7 @@ that bring them back.
 | `__future__` | copy | CPython 3.15 `Lib/__future__.py`, unchanged; bound by `import __future__` (a `from __future__` import stays a compiler directive) |
 | `unicodedata` | finite port | Complete Unicode 17.0.0 name lookup, general categories, combining classes, decompositions and NFC/NFD/NFKC/NFKD normalization; bounded East-Asian-width used by Meson terminal formatting |
 | `pyexpat`, `xml.parsers.expat` | port | Modules/pyexpat.c and the Expat 2.11.0 below it in Python (`_expat`, `_expat_scan`, `_expat_roles`); `xml.parsers.expat` is CPython's file. Handlers, positions, errors, encodings, entities and the limits on their expansion are Expat's. `SetAllocTrackerActivationThreshold` and `SetAllocTrackerMaximumAmplification` limit an estimate of what Expat would allocate, so the byte where a document is refused can differ. There is no `expat_CAPI` |
-| `xml.sax.saxutils` | finite port | `escape`, `unescape` and `quoteattr` with custom entities. SAX parsing and stream I/O are outside this port. |
-| `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
+| `xml`, `plistlib` | CPython's files | see `unchanged_modules.README.md`. `xml.etree.ElementTree` uses its Python classes, because there is no `_elementtree` |
 | `hashlib` | stub | binds OpenSSL via extern |
 | `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
 | `threading` | port | CPython 3.15's file over native threads; its header lists the differences. Direct calls such as `threading.Event()` make the runtime's own objects, whose types are `threading`'s and `_thread`'s classes. The trace and profile hooks see the source that `exec` runs in the thread. |

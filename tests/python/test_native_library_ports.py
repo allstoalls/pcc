@@ -28,7 +28,7 @@ _UNCHANGED = (
     "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__",
     "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__",
     "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
-    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil", "platform", "poplib", "pprint",
+    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil", "platform", "plistlib", "poplib", "pprint",
     "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
     "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched",
     "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket",
@@ -37,10 +37,10 @@ _UNCHANGED = (
     "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/request",
     "urllib/response", "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser",
     "wsgiref/__init__", "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types",
-    "wsgiref/util", "wsgiref/validate", "xml/parsers/__init__", "xml/parsers/expat", "zipapp", "zipimport",
+    "wsgiref/util", "wsgiref/validate", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ()
+    for folder in ("xml",)
     for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {

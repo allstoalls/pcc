@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 import unicodedata as host_unicodedata
-import xml.etree.ElementTree as host_etree
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,6 @@ import pcc.stdlib._unicodedata_properties as _unicodedata_properties
 # pcc's own library modules import one another by their plain names.
 sys.modules.setdefault("_unicodedata_properties", _unicodedata_properties)
 from pcc.stdlib import unicodedata as port_unicodedata
-from pcc.stdlib.xml.etree import ElementTree as port_etree
 
 
 @pytest.mark.parametrize(
@@ -64,78 +62,15 @@ def test_unicode_general_category_uses_underlying_character_for_str_subclass():
         port_unicodedata.category(MisleadingLength("ab"))
 
 
-def _tree(module):
-    root = module.Element("testsuites", tests="1", errors="0")
-    suite = module.SubElement(root, "testsuite", {"name": "native & owned"})
-    case = module.SubElement(suite, "testcase", name="case-1")
-    module.SubElement(case, "system-out").text = "left < right"
-    module.SubElement(case, "skipped")
-    return root
-
-
-def test_element_construction_and_serialization_match_cpython():
-    assert port_etree.tostring(_tree(port_etree), encoding="unicode") == (
-        host_etree.tostring(_tree(host_etree), encoding="unicode")
-    )
-    assert port_etree.tostring(
-        _tree(port_etree), encoding="utf-8", xml_declaration=True
-    ) == host_etree.tostring(
-        _tree(host_etree), encoding="utf-8", xml_declaration=True
-    )
-
-
-def test_element_parse_text_tail_and_xpath_subset_match_cpython():
-    source = (
-        "<?xml version='1.0' encoding='utf-8'?>"
-        "<testsuites><!--comment--><testsuite name='one'>"
-        "prefix<testcase result='ok'>value &amp; more</testcase>tail"
-        "<testcase timestamp='now' /></testsuite></testsuites>"
-    )
-    port_root = port_etree.fromstring(source)
-    host_root = host_etree.fromstring(source)
-    assert port_root.tag == host_root.tag
-    assert [item.tag for item in port_root.findall(".")] == [
-        item.tag for item in host_root.findall(".")
-    ]
-    assert [item.attrib for item in port_root.findall(".//testcase")] == [
-        item.attrib for item in host_root.findall(".//testcase")
-    ]
-    assert [item.text for item in port_root.findall(".//testcase[@result]")] == [
-        item.text for item in host_root.findall(".//testcase[@result]")
-    ]
-    assert port_root.find(".//testcase").tail == host_root.find(
-        ".//testcase"
-    ).tail
-
-
-def test_element_tree_file_roundtrip_matches_cpython(tmp_path):
-    port_path = tmp_path / "port.xml"
-    host_path = tmp_path / "host.xml"
-    port_etree.ElementTree(_tree(port_etree)).write(
-        port_path, encoding="utf-8", xml_declaration=True
-    )
-    host_etree.ElementTree(_tree(host_etree)).write(
-        host_path, encoding="utf-8", xml_declaration=True
-    )
-    assert port_path.read_bytes() == host_path.read_bytes()
-    reparsed = port_etree.parse(port_path)
-    assert reparsed.getroot().find(".//testcase").attrib == {"name": "case-1"}
-
-
-def test_unowned_xml_surfaces_fail_closed():
-    with pytest.raises(port_etree.ParseError, match="DTD"):
-        port_etree.fromstring("<!DOCTYPE root><root />")
-    with pytest.raises(NotImplementedError, match="XPath"):
-        port_etree.Element("root").findall(".//item[1]")
-    with pytest.raises(NotImplementedError, match="encoding"):
-        port_etree.tostring(port_etree.Element("root"), encoding="utf-16")
-
-
 @pytest.mark.parametrize(
     "module_name,suffix",
     [
         ("unicodedata", "/pcc/stdlib/unicodedata.py"),
         ("xml", "/pcc/stdlib/xml/__init__.py"),
+        ("pyexpat", "/pcc/stdlib/pyexpat.py"),
+        ("plistlib", "/pcc/stdlib/plistlib.py"),
+        ("xml.dom.minidom", "/pcc/stdlib/xml/dom/minidom.py"),
+        ("xml.parsers.expat", "/pcc/stdlib/xml/parsers/expat.py"),
         ("xml.sax", "/pcc/stdlib/xml/sax/__init__.py"),
         ("xml.sax.saxutils", "/pcc/stdlib/xml/sax/saxutils.py"),
         ("xml.etree", "/pcc/stdlib/xml/etree/__init__.py"),
