@@ -92,3 +92,52 @@ def leave_class_nested_scope(host, token) -> None:
             host.env[name] = value
     host._class_body_scope = scope
     host._class_namespace_context = token[1]
+
+
+def enter_class_body_frame(host, name, span):
+    """Give the errors of a class body the traceback entries CPython gives.
+
+    The body runs in the code of the function around it, not in a function
+    called ``name`` as in CPython. Until leave_class_body_frame, an error here
+    gets the entry of the body, and one of the class statement at ``span``
+    when it leaves the body. Returns what leave needs.
+    """
+    saved = (host._class_body_frame, host._try_err_block, host._cpy_operand_cleanup_block)
+    target = host._current_try_err_block()
+    if target is None:
+        target = host._ensure_fn_err_exit()
+    if span is not None:
+        target = host._ensure_post_call_frame_block(target, span)
+    host._try_err_block = target
+    host._cpy_operand_cleanup_block = target
+    host._class_body_frame = (host.current_function, name)
+    return saved
+
+
+def leave_class_body_frame(host, saved) -> None:
+    host._class_body_frame = saved[0]
+    host._try_err_block = saved[1]
+    host._cpy_operand_cleanup_block = saved[2]
+
+
+def delegate_class_frame(host):
+    """Let an error that passes on here get no entry of its own: a callee has
+    made it, or a block on its way out does. Returns the frame to put back."""
+    saved = host._class_body_frame
+    host._class_body_frame = (host.current_function, "")
+    return saved
+
+
+def class_frame_follows(host) -> bool:
+    """Whether delegate_class_frame is in force."""
+    frame = host._class_body_frame
+    return frame is not None and frame[0] is host.current_function and frame[1] == ""
+
+
+def class_body_frame_name(host) -> str:
+    """The name of the class whose body the code being emitted runs, or
+    ``""``."""
+    frame = host._class_body_frame
+    if frame is None or frame[0] is not host.current_function:
+        return ""
+    return frame[1]

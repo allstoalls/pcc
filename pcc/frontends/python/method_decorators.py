@@ -336,7 +336,7 @@ def split_general_method_decorators(body):
                         decorator_name(dec) in _ABSTRACT_DECORATORS and (unreceived or _splittable(stmt))):
                     # The value reads its own abstractness, so an abstract
                     # marker among general decorators has to run too.
-                    value = Call(stmt.span, dyn, dec, (value,))
+                    value = Call(dec.span, dyn, dec, (value,))
                 position = position - 1
             out.append(Assign(stmt.span, (Name(stmt.span, dyn, stmt.name),), value))
         else:

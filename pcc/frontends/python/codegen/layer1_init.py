@@ -67,6 +67,8 @@ class Layer1InitMixin:
         self._prefer_native_callable_values = True
         # The class body being emitted, while one is (class_body_scope.py).
         self._class_body_scope = None
+        # The traceback entry of its errors (enter_class_body_frame there).
+        self._class_body_frame = None
         # The ``__qualname__`` of the lambda whose body is being emitted.
         self._lambda_enclosing_qualname = ""
         self._cpy_values = set()
@@ -457,6 +459,8 @@ class Layer1InitMixin:
         self._hoisted_enclosing_method_kind = {}
         self._closure_boxed_params = {}
         self._hoisted_qualnames = {}
+        # Module class -> (name, span) of each class statement around its own.
+        self._outer_class_statements = {}
         self._hoist_wrap_caps = {}
 
 

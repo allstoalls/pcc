@@ -335,7 +335,7 @@ def _hoist_decorated_definition(fd, hoisted_name, decorators, scope_names):
     while index > 0:
         index -= 1
         value = _Call(
-            span=fd.span,
+            span=decorators[index].span,
             ty=_DYN,
             func=_Name(span=fd.span, ty=_DYN, ident=names[index]),
             args=(value,),
@@ -751,7 +751,7 @@ class _HoistLoweringPass:
             "sibling_effective_free_names_calls": 0,
             "sibling_effective_free_names_cache_hits": 0,
         }
-        flattened = lift_nested_classes(ast_module, hoisted_qualnames)
+        flattened = lift_nested_classes(ast_module, hoisted_qualnames, self._outer_class_statements)
         if flattened is not ast_module:
             ast_module = flattened
             setattr(self, "ast_module", ast_module)
