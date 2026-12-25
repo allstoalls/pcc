@@ -313,7 +313,7 @@ def is_character(code):
     return not (0xD800 <= code <= 0xDFFF or 0xFFFE <= code <= 0xFFFF)
 
 
-def _char(t, a, p, end, kind):
+def _char(t: bytes, a: bytes, p: int, end: int, kind: int):
     """Units of the character at p; 0 if it is cut short, -1 if it is invalid."""
     if kind == _LEADW:
         if end - p < 2:
@@ -349,7 +349,7 @@ def _char(t, a, p, end, kind):
     return 4
 
 
-def _name_char(t, a, p, end, kind, start):
+def _name_char(t: bytes, a: bytes, p: int, end: int, kind: int, start: int):
     """Like _char, and -1 for a character that a name cannot have there."""
     width = _char(t, a, p, end, kind)
     if width <= 0:
@@ -372,7 +372,7 @@ def _name_char(t, a, p, end, kind, start):
 # _name_start and _name_rest return the position after the name's characters,
 # -1 if a character is cut short, or -2 - p for an error at p.
 
-def _name_start(t, a, p, end):
+def _name_start(t: bytes, a: bytes, p: int, end: int):
     kind = t[p]
     if _WIDE_START <= kind <= _HEX:
         return p + 1
@@ -385,7 +385,7 @@ def _name_start(t, a, p, end):
     return -2 - p
 
 
-def _name_rest(t, a, p, end):
+def _name_rest(t: bytes, a: bytes, p: int, end: int):
     while p < end:
         kind = t[p]
         if _WIDE_START <= kind <= _WIDE_NAME:
@@ -402,19 +402,19 @@ def _name_rest(t, a, p, end):
     return p
 
 
-def _name_error(start, code):
+def _name_error(start: int, code: int):
     if code == -1:
         return start << 7 | PARTIAL_CHAR
     return (-2 - code) << 7 | INVALID
 
 
-def _skip_space(t, p, end):
+def _skip_space(t: bytes, p: int, end: int):
     while p < end and _CR <= t[p] <= _S:
         p += 1
     return p
 
 
-def _scan_comment(t, a, start, p, end):
+def _scan_comment(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "<!-".
     if p >= end:
         return start << 7 | PARTIAL
@@ -446,16 +446,17 @@ def _scan_comment(t, a, start, p, end):
     return start << 7 | PARTIAL
 
 
-def _pi_kind(a, p, end):
+def _pi_kind(a: bytes, p: int, end: int):
     """The token of a processing instruction, or INVALID for a target like XML."""
-    if end - p != 3 or a[p] | 0x20 != 0x78 or a[p + 1] | 0x20 != 0x6D or a[p + 2] | 0x20 != 0x6C:
+    if (end - p != 3 or a[p] | 0x20 != 0x78 or a[p + 1] | 0x20 != 0x6D
+            or a[p + 2] | 0x20 != 0x6C):
         return PI
     if a[p] == 0x78 and a[p + 1] == 0x6D and a[p + 2] == 0x6C:
         return XML_DECL
     return INVALID
 
 
-def _scan_pi(t, a, start, p, end):
+def _scan_pi(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "<?".
     if p >= end:
         return start << 7 | PARTIAL
@@ -503,7 +504,7 @@ def _scan_pi(t, a, start, p, end):
     return p << 7 | INVALID
 
 
-def _scan_reference(t, a, start, p, end):
+def _scan_reference(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "&".
     if p >= end:
         return start << 7 | PARTIAL
@@ -541,7 +542,7 @@ def _scan_reference(t, a, start, p, end):
     return p << 7 | INVALID
 
 
-def _scan_end_tag(t, a, start, p, end):
+def _scan_end_tag(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "</".
     if p >= end:
         return start << 7 | PARTIAL
@@ -568,7 +569,7 @@ def _scan_end_tag(t, a, start, p, end):
     return p << 7 | INVALID
 
 
-def _close_tag(a, start, p, end, token):
+def _close_tag(a: bytes, start: int, p: int, end: int, token: int):
     # p is after the "/" of an empty element.
     if p >= end:
         return start << 7 | PARTIAL
@@ -577,7 +578,7 @@ def _close_tag(a, start, p, end, token):
     return (p + 1) << 7 | token
 
 
-def _scan_start_tag(t, a, start, p, end, atts):
+def _scan_start_tag(t: bytes, a: bytes, start: int, p: int, end: int, atts: list):
     """Scan a start tag from its name on.
 
     Adds five numbers to ``atts`` for each attribute: where its name and its
@@ -711,7 +712,7 @@ def _scan_start_tag(t, a, start, p, end, atts):
         return p << 7 | INVALID
 
 
-def _data(t, a, p, end, content):
+def _data(t: bytes, a: bytes, p: int, end: int, content: bool):
     """Scan character data after its first character."""
     while p < end:
         kind = t[p]
@@ -740,7 +741,7 @@ def _data(t, a, p, end, content):
     return p << 7 | DATA_CHARS
 
 
-def content(t, a, p, end, atts):
+def content(t: bytes, a: bytes, p: int, end: int, atts: list):
     """The next token of an element's content."""
     if p >= end:
         return p << 7 | NONE
@@ -806,7 +807,7 @@ def content(t, a, p, end, atts):
     return _data(t, a, p + width, end, True)
 
 
-def cdata(t, a, p, end):
+def cdata(t: bytes, a: bytes, p: int, end: int):
     """The next token of a CDATA section."""
     if p >= end:
         return p << 7 | NONE
@@ -841,7 +842,7 @@ def cdata(t, a, p, end):
     return _data(t, a, p + width, end, False)
 
 
-def ignored(t, a, p, end):
+def ignored(t: bytes, a: bytes, p: int, end: int):
     """The rest of an ignored conditional section."""
     start = p
     level = 0
@@ -883,7 +884,7 @@ def ignored(t, a, p, end):
     return start << 7 | PARTIAL
 
 
-def _scan_declaration(t, a, start, p, end):
+def _scan_declaration(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "<!".
     if p >= end:
         return start << 7 | PARTIAL
@@ -912,7 +913,7 @@ def _scan_declaration(t, a, start, p, end):
     return start << 7 | PARTIAL
 
 
-def _scan_percent(t, a, start, p, end):
+def _scan_percent(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "%".
     if p >= end:
         return start << 7 | PARTIAL
@@ -931,7 +932,7 @@ def _scan_percent(t, a, start, p, end):
     return p << 7 | INVALID
 
 
-def _scan_pound_name(t, a, start, p, end):
+def _scan_pound_name(t: bytes, a: bytes, start: int, p: int, end: int):
     # p is after "#".
     if p >= end:
         return start << 7 | PARTIAL
@@ -949,7 +950,7 @@ def _scan_pound_name(t, a, start, p, end):
     return p << 7 | INVALID
 
 
-def _scan_literal(t, a, start, p, end, quote):
+def _scan_literal(t: bytes, a: bytes, start: int, p: int, end: int, quote: int):
     # p is after the opening quote.
     while p < end:
         kind = t[p]
@@ -974,7 +975,7 @@ def _scan_literal(t, a, start, p, end, quote):
     return start << 7 | PARTIAL
 
 
-def _scan_token(t, a, start, end):
+def _scan_token(t: bytes, a: bytes, start: int, end: int):
     """A name or name token of a declaration, with the mark that follows it."""
     p = start
     kind = t[p]
@@ -1040,7 +1041,7 @@ def _scan_token(t, a, start, end):
     return p << 7 | INVALID
 
 
-def prolog(t, a, p, end):
+def prolog(t: bytes, a: bytes, p: int, end: int):
     """The next token outside the document element."""
     if p >= end:
         return p << 7 | NONE
@@ -1117,7 +1118,7 @@ def prolog(t, a, p, end):
     return _scan_token(t, a, start, end)
 
 
-def attribute_value(t, a, p, end):
+def attribute_value(t: bytes, a: bytes, p: int, end: int):
     """The next token of an attribute value that needs normalizing."""
     if p >= end:
         return p << 7 | NONE
@@ -1148,7 +1149,7 @@ def attribute_value(t, a, p, end):
     return p << 7 | DATA_CHARS
 
 
-def entity_value(t, a, p, end):
+def entity_value(t: bytes, a: bytes, p: int, end: int):
     """The next token of an entity's value."""
     if p >= end:
         return p << 7 | NONE
@@ -1179,7 +1180,7 @@ def entity_value(t, a, p, end):
     return p << 7 | DATA_CHARS
 
 
-def name_end(t, p):
+def name_end(t: bytes, p: int):
     """Where the name that starts at p ends; the input holds more than the name."""
     while True:
         kind = t[p]
@@ -1189,13 +1190,13 @@ def name_end(t, p):
             return p
 
 
-def skip_space(t, p):
+def skip_space(t: bytes, p: int):
     while _CR <= t[p] <= _S:
         p += 1
     return p
 
 
-def reference_number(a, p):
+def reference_number(a: bytes, p: int):
     """The code point of the character reference at p, or -1."""
     p += 2
     code = 0
@@ -1216,7 +1217,7 @@ def reference_number(a, p):
     return code if is_character(code) else -1
 
 
-def bad_public_id(t, a, p, end):
+def bad_public_id(t: bytes, a: bytes, p: int, end: int):
     """The first position in a quoted public identifier that is not allowed."""
     p += 1
     end -= 1
@@ -1238,7 +1239,7 @@ def bad_public_id(t, a, p, end):
     return -1
 
 
-def advance(t, p, end, line, column):
+def advance(t: bytes, p: int, end: int, line: int, column: int):
     """The line and column after the units from p to end."""
     last = t.rfind(_LF, p, end)
     if t.find(_CR, p, end) >= 0:

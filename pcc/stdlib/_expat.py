@@ -1,39 +1,31 @@
-"""Python wrapper for Expat parser."""
+"""The parser of ``pyexpat``."""
 
-# This is a Python port of CPython's module of the same name and of the parser
-# in Expat 2.11.0, which are both written in C. ``pyexpat.LICENSE.txt`` has the
-# license of Expat, ``tokenize.LICENSE.txt`` that of CPython.
+# This is a Python port of the parser in Expat 2.11.0 and of the class in
+# CPython's module ``pyexpat`` that runs it, which are both written in C.
+# ``pyexpat.LICENSE.txt`` has the license of Expat, ``tokenize.LICENSE.txt``
+# that of CPython.
 #
 # The names of the parser's fields follow Expat where they have a counterpart
 # there, because an exact copy of its behavior includes its positions, its
 # state after an error, and when it reads a token that came in pieces.
 
-import sys
-
 import _expat_roles as _roles
 import _expat_scan as _scan
-
-EXPAT_VERSION = "expat_2.11.0"
-version_info = (2, 11, 0)
-native_encoding = "UTF-8"
+from _expat_scan import (
+    ATTRIBUTE_VALUE_S, AT_END, BOM, CDATA_SECT_CLOSE, CDATA_SECT_OPEN, CHAR_REF,
+    COMMENT, DATA_CHARS, DATA_NEWLINE, DECL_OPEN, EMPTY_ELEMENT_NO_ATTS,
+    EMPTY_ELEMENT_WITH_ATTS, END_TAG, ENTITY_REF, IGNORE_SECT, INSTANCE_START, INVALID,
+    NAME, NONE, PARAM_ENTITY_REF, PARTIAL, PARTIAL_CHAR, PI, POUND_NAME, PROLOG_S,
+    START_TAG_NO_ATTS, START_TAG_WITH_ATTS, TRAILING_CR, TRAILING_RSQB, XML_DECL,
+)
 
 XML_PARAM_ENTITY_PARSING_NEVER = 0
 XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE = 1
-XML_PARAM_ENTITY_PARSING_ALWAYS = 2
-
-features = [
-    ("sizeof(XML_Char)", 1), ("sizeof(XML_LChar)", 1), ("XML_DTD", 0),
-    ("XML_CONTEXT_BYTES", 1024), ("XML_NS", 0), ("XML_BLAP_MAX_AMP", 100),
-    ("XML_BLAP_ACT_THRES", 8388608), ("XML_GE", 0), ("XML_AT_MAX_AMP", 100),
-    ("XML_AT_ACT_THRES", 67108864),
-]
 
 
 class ExpatError(Exception):
     __module__ = "xml.parsers.expat"
 
-
-error = ExpatError
 
 _ERRORS = (
     None,
@@ -96,45 +88,45 @@ _ERRORS = (
     ("XML_ERROR_NOT_STARTED", "parser not started"),
 )
 
-_NO_MEMORY = 1
-_SYNTAX = 2
-_NO_ELEMENTS = 3
-_INVALID_TOKEN = 4
-_UNCLOSED_TOKEN = 5
-_PARTIAL_CHAR = 6
-_TAG_MISMATCH = 7
-_DUPLICATE_ATTRIBUTE = 8
-_JUNK_AFTER_DOC_ELEMENT = 9
-_PARAM_ENTITY_REF = 10
-_UNDEFINED_ENTITY = 11
-_RECURSIVE_ENTITY_REF = 12
-_ASYNC_ENTITY = 13
-_BAD_CHAR_REF = 14
-_BINARY_ENTITY_REF = 15
-_ATTRIBUTE_EXTERNAL_ENTITY_REF = 16
-_MISPLACED_XML_PI = 17
-_UNKNOWN_ENCODING = 18
-_INCORRECT_ENCODING = 19
-_UNCLOSED_CDATA_SECTION = 20
-_EXTERNAL_ENTITY_HANDLING = 21
-_NOT_STANDALONE = 22
-_UNEXPECTED_STATE = 23
-_ENTITY_DECLARED_IN_PE = 24
-_CANT_CHANGE_FEATURE_ONCE_PARSING = 26
-_UNBOUND_PREFIX = 27
-_UNDECLARING_PREFIX = 28
-_INCOMPLETE_PE = 29
-_XML_DECL = 30
-_TEXT_DECL = 31
-_PUBLICID = 32
-_ABORTED = 35
-_FINISHED = 36
-_RESERVED_PREFIX_XML = 38
-_RESERVED_PREFIX_XMLNS = 39
-_RESERVED_NAMESPACE_URI = 40
-_INVALID_ARGUMENT = 41
-_AMPLIFICATION_LIMIT_BREACH = 43
-_NOT_STARTED = 44
+_E_NO_MEMORY = 1
+_E_SYNTAX = 2
+_E_NO_ELEMENTS = 3
+_E_INVALID_TOKEN = 4
+_E_UNCLOSED_TOKEN = 5
+_E_PARTIAL_CHAR = 6
+_E_TAG_MISMATCH = 7
+_E_DUPLICATE_ATTRIBUTE = 8
+_E_JUNK_AFTER_DOC_ELEMENT = 9
+_E_PARAM_ENTITY_REF = 10
+_E_UNDEFINED_ENTITY = 11
+_E_RECURSIVE_ENTITY_REF = 12
+_E_ASYNC_ENTITY = 13
+_E_BAD_CHAR_REF = 14
+_E_BINARY_ENTITY_REF = 15
+_E_ATTRIBUTE_EXTERNAL_ENTITY_REF = 16
+_E_MISPLACED_XML_PI = 17
+_E_UNKNOWN_ENCODING = 18
+_E_INCORRECT_ENCODING = 19
+_E_UNCLOSED_CDATA_SECTION = 20
+_E_EXTERNAL_ENTITY_HANDLING = 21
+_E_NOT_STANDALONE = 22
+_E_UNEXPECTED_STATE = 23
+_E_ENTITY_DECLARED_IN_PE = 24
+_E_CANT_CHANGE_FEATURE_ONCE_PARSING = 26
+_E_UNBOUND_PREFIX = 27
+_E_UNDECLARING_PREFIX = 28
+_E_INCOMPLETE_PE = 29
+_E_XML_DECL = 30
+_E_TEXT_DECL = 31
+_E_PUBLICID = 32
+_E_ABORTED = 35
+_E_FINISHED = 36
+_E_RESERVED_PREFIX_XML = 38
+_E_RESERVED_PREFIX_XMLNS = 39
+_E_RESERVED_NAMESPACE_URI = 40
+_E_INVALID_ARGUMENT = 41
+_E_AMPLIFICATION_LIMIT_BREACH = 43
+_E_NOT_STARTED = 44
 
 # The handlers, in the order in which CPython numbers them.
 _HANDLERS = (
@@ -147,28 +139,28 @@ _HANDLERS = (
     "XmlDeclHandler", "ElementDeclHandler", "AttlistDeclHandler",
     "SkippedEntityHandler",
 )
-_START_ELEMENT = 0
-_END_ELEMENT = 1
-_PROCESSING_INSTRUCTION = 2
-_CHARACTER_DATA = 3
-_UNPARSED_ENTITY_DECL = 4
-_NOTATION_DECL = 5
-_START_NAMESPACE_DECL = 6
-_END_NAMESPACE_DECL = 7
-_COMMENT = 8
-_START_CDATA_SECTION = 9
-_END_CDATA_SECTION = 10
-_DEFAULT = 11
-_DEFAULT_EXPAND = 12
-_NOT_STANDALONE_ = 13
-_EXTERNAL_ENTITY_REF = 14
-_START_DOCTYPE_DECL = 15
-_END_DOCTYPE_DECL = 16
-_ENTITY_DECL = 17
-_XML_DECL_ = 18
-_ELEMENT_DECL = 19
-_ATTLIST_DECL = 20
-_SKIPPED_ENTITY = 21
+_H_START_ELEMENT = 0
+_H_END_ELEMENT = 1
+_H_PROCESSING_INSTRUCTION = 2
+_H_CHARACTER_DATA = 3
+_H_UNPARSED_ENTITY_DECL = 4
+_H_NOTATION_DECL = 5
+_H_START_NAMESPACE_DECL = 6
+_H_END_NAMESPACE_DECL = 7
+_H_COMMENT = 8
+_H_START_CDATA_SECTION = 9
+_H_END_CDATA_SECTION = 10
+_H_DEFAULT = 11
+_H_DEFAULT_EXPAND = 12
+_H_NOT_STANDALONE = 13
+_H_EXTERNAL_ENTITY_REF = 14
+_H_START_DOCTYPE_DECL = 15
+_H_END_DOCTYPE_DECL = 16
+_H_ENTITY_DECL = 17
+_H_XML_DECL = 18
+_H_ELEMENT_DECL = 19
+_H_ATTLIST_DECL = 20
+_H_SKIPPED_ENTITY = 21
 
 # States of a parser.
 _INITIALIZED = 0
@@ -769,18 +761,18 @@ class xmlparser:
     # Calls of handlers.
 
     def _set_handler(self, index, value):
-        if index == _CHARACTER_DATA and not self._flush():
+        if index == _H_CHARACTER_DATA and not self._flush():
             raise self._take()
         self._handlers[index] = value
-        if index == _CHARACTER_DATA:
+        if index == _H_CHARACTER_DATA:
             self._chars = value is not None or self._in_callback
-        elif index == _DEFAULT or index == _DEFAULT_EXPAND:
+        elif index == _H_DEFAULT or index == _H_DEFAULT_EXPAND:
             if value is not None:
                 self._default = index
             else:
                 self._default = -1 if self._in_callback else 0
-            self._expand = index == _DEFAULT_EXPAND
-        elif index == _EXTERNAL_ENTITY_REF:
+            self._expand = index == _H_DEFAULT_EXPAND
+        elif index == _H_EXTERNAL_ENTITY_REF:
             self._failed = False
 
     def _take(self):
@@ -808,9 +800,9 @@ class xmlparser:
         if self._state == _PARSING:
             self._state = _DONE
         elif self._state == _DONE:
-            self._error = _FINISHED
+            self._error = _E_FINISHED
         else:
-            self._error = _NOT_STARTED
+            self._error = _E_NOT_STARTED
         self._drop_handlers()
 
     def _ready(self, index):
@@ -862,7 +854,7 @@ class xmlparser:
 
     def _send(self, text):
         """Call the character data handler."""
-        handler = self._handlers[_CHARACTER_DATA]
+        handler = self._handlers[_H_CHARACTER_DATA]
         if handler is None:
             return False
         self._in_callback = True
@@ -888,13 +880,13 @@ class xmlparser:
     def _characters(self, text, size):
         """Report character data of size bytes in UTF-8."""
         handlers = self._handlers
-        if self._exc is not None or handlers[_CHARACTER_DATA] is None:
+        if self._exc is not None or handlers[_H_CHARACTER_DATA] is None:
             return
         if self._parts is None:
             self._send(text)
             return
         if size > self._size - self._used:
-            if not self._flush() or handlers[_CHARACTER_DATA] is None:
+            if not self._flush() or handlers[_H_CHARACTER_DATA] is None:
                 return
             if self._parts is None or size > self._size - self._used:
                 self._send(text)
@@ -907,7 +899,7 @@ class xmlparser:
         if index > 0 and self._ready(index):
             self._call(index, (text,))
 
-    def _report_default(self, source, start, end):
+    def _report_default(self, source: _Input, start, end):
         if source.encoding.direct:
             self._default_text(source.text(start, end))
             return
@@ -921,7 +913,7 @@ class xmlparser:
             if start == end or not self._default:
                 return
 
-    def _report_text(self, source, start, end, more_events):
+    def _report_text(self, source: _Input, start, end, more_events):
         """Report character data that has no line ends or references."""
         if source.encoding.direct:
             self._characters(source.text(start, end), end - start)
@@ -938,35 +930,35 @@ class xmlparser:
             if source.external:
                 self._event = source.offset(start)
 
-    def _report_pi(self, source, start, end):
-        if self._handlers[_PROCESSING_INSTRUCTION] is None:
+    def _report_pi(self, source: _Input, start, end):
+        if self._handlers[_H_PROCESSING_INSTRUCTION] is None:
             if self._default:
                 self._report_default(source, start, end)
             return
-        if not self._ready(_PROCESSING_INSTRUCTION):
+        if not self._ready(_H_PROCESSING_INSTRUCTION):
             return
         start += 2
         stop = _scan.name_end(source.kinds, start)
         target = self._name(source.text(start, stop))
         stop = _scan.skip_space(source.kinds, stop)
-        self._call(_PROCESSING_INSTRUCTION,
+        self._call(_H_PROCESSING_INSTRUCTION,
                    (target, _lines(source.text(stop, max(stop, end - 2)))))
 
-    def _report_comment(self, source, start, end):
-        if self._handlers[_COMMENT] is None:
+    def _report_comment(self, source: _Input, start, end):
+        if self._handlers[_H_COMMENT] is None:
             if self._default:
                 self._report_default(source, start, end)
             return
-        if self._ready(_COMMENT):
-            self._call(_COMMENT, (_lines(source.text(start + 4, end - 3)),))
+        if self._ready(_H_COMMENT):
+            self._call(_H_COMMENT, (_lines(source.text(start + 4, end - 3)),))
 
     def _skipped(self, name, is_param):
-        if self._ready(_SKIPPED_ENTITY):
-            self._call(_SKIPPED_ENTITY, (self._name(name), is_param))
+        if self._ready(_H_SKIPPED_ENTITY):
+            self._call(_H_SKIPPED_ENTITY, (self._name(name), is_param))
 
     def _external(self, context, entity):
         """Ask the application for an external entity."""
-        index = _EXTERNAL_ENTITY_REF
+        index = _H_EXTERNAL_ENTITY_REF
         if not self._ready(index):
             return False
         return self._ask(index, (
@@ -975,22 +967,22 @@ class xmlparser:
 
     def _has_external(self):
         # After an exception in a handler a function that returns 0 is left.
-        return self._handlers[_EXTERNAL_ENTITY_REF] is not None or self._failed
+        return self._handlers[_H_EXTERNAL_ENTITY_REF] is not None or self._failed
 
     def _standalone(self):
         """Whether the application accepts a document that is not standalone."""
-        if self._handlers[_NOT_STANDALONE_] is None:
+        if self._handlers[_H_NOT_STANDALONE] is None:
             return True
-        if not self._ready(_NOT_STANDALONE_):
+        if not self._ready(_H_NOT_STANDALONE):
             return False
-        return self._ask(_NOT_STANDALONE_, ())
+        return self._ask(_H_NOT_STANDALONE, ())
 
     # The amplification limit.
 
     def _tolerated(self, size, account):
         if account == _UNCOUNTED:
             return True
-        root = self._root
+        root: xmlparser = self._root
         if account == _DIRECT and root is self:
             root._direct += size
         else:
@@ -1010,7 +1002,7 @@ class xmlparser:
     # allocate for the same document.
 
     def _allocate(self, size):
-        root = self._root
+        root: xmlparser = self._root
         total = root._allocated + size
         if total >= root._alloc_threshold:
             direct = root._direct
@@ -1038,7 +1030,7 @@ class xmlparser:
         if self._running:
             return False
         if self._state == _DONE:
-            self._error = _FINISHED
+            self._error = _E_FINISHED
             return False
         self._request = size
         capacity = self._capacity
@@ -1053,7 +1045,7 @@ class xmlparser:
                 try:
                     self._allocate(capacity - self._capacity)
                 except _NoMemory:
-                    self._error = _NO_MEMORY
+                    self._error = _E_NO_MEMORY
                     return False
                 self._capacity = capacity
             drop = parsed - keep
@@ -1098,14 +1090,14 @@ class xmlparser:
         if self._running:
             return False
         if self._state == _DONE:
-            self._error = _FINISHED
+            self._error = _E_FINISHED
             return False
         if self._state == _INITIALIZED:
             if self._parent is None and self._ns:
                 try:
                     self._set_context("xml=" + _XML_NAMESPACE)
                 except _NoMemory:
-                    self._error = _NO_MEMORY
+                    self._error = _E_NO_MEMORY
                     return False
             self._state = _PARSING
         return True
@@ -1165,7 +1157,7 @@ class xmlparser:
             try:
                 self._allocate(capacity - buffer)
             except _NoMemory:
-                self._error = _NO_MEMORY
+                self._error = _E_NO_MEMORY
                 self._data = b""
                 self._parsed = 0
                 self._filled = 0
@@ -1227,7 +1219,7 @@ class xmlparser:
         source.next = parsed >> source.shift
         self._input = source
         self._running = True
-        problem = _NO_MEMORY
+        problem = _E_NO_MEMORY
         try:
             while True:
                 problem = self._run(self._input.next)
@@ -1239,7 +1231,7 @@ class xmlparser:
                 if problem:
                     break
         except _NoMemory:
-            problem = _NO_MEMORY
+            problem = _E_NO_MEMORY
         finally:
             self._running = False
         source = self._input
@@ -1317,17 +1309,21 @@ class xmlparser:
 
     def _unknown_encoding(self, name):
         if self._exc is not None:
-            return _UNKNOWN_ENCODING
+            return _E_UNKNOWN_ENCODING
         try:
             chars = bytes(range(256)).decode(name, "replace")
             if len(chars) != 256:
                 raise ValueError("multi-byte encodings are not supported")
         except Exception as problem:
+            if isinstance(problem, LookupError) and getattr(problem, "__notes__", None):
+                # A compiled program holds the multi-byte codecs that it names.
+                # The others need no table to be refused in the same way.
+                problem = ValueError("multi-byte encodings are not supported")
             self._exc = problem
-            return _UNKNOWN_ENCODING
+            return _E_UNKNOWN_ENCODING
         encoding = _scan.mapped(chars, self._ns)
         if encoding is None:
-            return _UNKNOWN_ENCODING
+            return _E_UNKNOWN_ENCODING
         self._use(encoding)
         return 0
 
@@ -1340,7 +1336,7 @@ class xmlparser:
         data = self._input.data
         size = len(data)
         if start >= size:
-            return start << 7 | _scan.NONE
+            return start << 7 | NONE
         name = self._init_name
         first = data[start]
         wide = name.startswith("UTF-16")
@@ -1350,17 +1346,17 @@ class xmlparser:
         if start + 1 == size:
             if wide or first == 0 or first == 0x3C or (first >= 0xEF and not plain
                                                        and first in (0xEF, 0xFE, 0xFF)):
-                return start << 7 | _scan.PARTIAL
+                return start << 7 | PARTIAL
         else:
             second = data[start + 1]
             if first == 0xFE and second == 0xFF:
                 if not plain:
                     self._use(family["UTF-16BE"])
-                    return (start + 2 >> 1) << 7 | _scan.BOM
+                    return (start + 2 >> 1) << 7 | BOM
             elif first == 0xFF and second == 0xFE:
                 if not plain:
                     self._use(family["UTF-16LE"])
-                    return (start + 2 >> 1) << 7 | _scan.BOM
+                    return (start + 2 >> 1) << 7 | BOM
             elif first == 0x3C and second == 0:
                 if not (in_content and (name == "UTF-16" or name == "UTF-16BE")):
                     self._use(family["UTF-16LE"])
@@ -1368,10 +1364,10 @@ class xmlparser:
             elif first == 0xEF and second == 0xBB:
                 if not (plain or (in_content and wide)):
                     if start + 2 == size:
-                        return start << 7 | _scan.PARTIAL
+                        return start << 7 | PARTIAL
                     if data[start + 2] == 0xBF:
                         self._use(family["UTF-8"])
-                        return (start + 3) << 7 | _scan.BOM
+                        return (start + 3) << 7 | BOM
             elif first == 0:
                 if not (in_content and name == "UTF-16LE"):
                     self._use(family["UTF-16BE"])
@@ -1389,7 +1385,7 @@ class xmlparser:
                 return token
         source = self._input
         if source.size <= start < source.limit:
-            return start << 7 | _scan.PARTIAL
+            return start << 7 | PARTIAL
         return _scan.prolog(source.kinds, source.codes, start, source.size)
 
     def _content_token(self, start):
@@ -1399,10 +1395,10 @@ class xmlparser:
                 return token
         source = self._input
         if source.size <= start < source.limit:
-            return start << 7 | _scan.PARTIAL
+            return start << 7 | PARTIAL
         return _scan.content(source.kinds, source.codes, start, source.size, [])
 
-    def _pseudo_attribute(self, source, p, end):
+    def _pseudo_attribute(self, source: _Input, p, end):
         """Parse one part of an XML declaration.
 
         Returns whether it is well-formed, the start and end of its name, the
@@ -1453,7 +1449,7 @@ class xmlparser:
                 return False, name, name_end, value, p
             p += 1
 
-    def _parse_declaration(self, source, p, end, in_text):
+    def _parse_declaration(self, source: _Input, p, end, in_text):
         """The version, the range of the encoding's name and the standalone flag.
 
         Returns the place of an error as an int.
@@ -1507,20 +1503,20 @@ class xmlparser:
     def _xml_declaration(self, in_text, start, end):
         source = self._input
         if not self._tolerated((end - start) << source.shift, _DIRECT):
-            return _AMPLIFICATION_LIMIT_BREACH
+            return _E_AMPLIFICATION_LIMIT_BREACH
         parts = self._parse_declaration(source, start, end, in_text)
         if isinstance(parts, int):
             self._event = source.offset(parts)
-            return _TEXT_DECL if in_text else _XML_DECL
+            return _E_TEXT_DECL if in_text else _E_XML_DECL
         version, first, last, standalone = parts
         if not in_text and standalone == 1:
             self._dtd.standalone = True
             if self._param_parsing == XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE:
                 self._param_parsing = XML_PARAM_ENTITY_PARSING_NEVER
         name = None if first < 0 else source.text(first, last)
-        if self._handlers[_XML_DECL_] is not None:
-            if self._ready(_XML_DECL_):
-                self._call(_XML_DECL_, (version, name, standalone))
+        if self._handlers[_H_XML_DECL] is not None:
+            if self._ready(_H_XML_DECL):
+                self._call(_H_XML_DECL, (version, name, standalone))
         elif self._default:
             self._report_default(source, start, end)
         if self._protocol is not None or name is None:
@@ -1537,7 +1533,7 @@ class xmlparser:
                 if encoding.shift != current.shift or (
                         current.shift and encoding is not current):
                     self._event = source.offset(first)
-                    return _INCORRECT_ENCODING
+                    return _E_INCORRECT_ENCODING
                 self._use(encoding)
                 return 0
         problem = self._unknown_encoding(name)
@@ -1559,21 +1555,21 @@ class xmlparser:
         token = found & 127
         source = self._input
         final = self._final
-        if token == _scan.BOM:
+        if token == BOM:
             after = found >> 7
             if not self._tolerated((after - start) << source.shift, _DIRECT):
-                return _AMPLIFICATION_LIMIT_BREACH
+                return _E_AMPLIFICATION_LIMIT_BREACH
             if after == source.limit and not final:
                 source.next = after
                 return 0
             start = after
-        elif token == _scan.PARTIAL or token == _scan.PARTIAL_CHAR:
+        elif token == PARTIAL or token == PARTIAL_CHAR:
             if not final:
                 source.next = start
                 return 0
             self._event = source.offset(start)
-            return _UNCLOSED_TOKEN if token == _scan.PARTIAL else _PARTIAL_CHAR
-        elif token == _scan.NONE:
+            return _E_UNCLOSED_TOKEN if token == PARTIAL else _E_PARTIAL_CHAR
+        elif token == NONE:
             if not final:
                 source.next = start
             return 0
@@ -1585,27 +1581,27 @@ class xmlparser:
         self._event = source.offset(start)
         found = self._content_token(start)
         token = found & 127
-        if token == _scan.XML_DECL:
+        if token == XML_DECL:
             after = found >> 7
             problem = self._xml_declaration(True, start, after)
             if problem:
                 return problem
             if self._state == _DONE:
-                return _ABORTED
+                return _E_ABORTED
             if self._reenter:
-                return _UNEXPECTED_STATE
+                return _E_UNEXPECTED_STATE
             start = after << source.shift >> self._input.shift
-        elif token == _scan.PARTIAL or token == _scan.PARTIAL_CHAR:
+        elif token == PARTIAL or token == PARTIAL_CHAR:
             if not self._final:
                 source.next = start
                 return 0
-            return _UNCLOSED_TOKEN if token == _scan.PARTIAL else _PARTIAL_CHAR
+            return _E_UNCLOSED_TOKEN if token == PARTIAL else _E_PARTIAL_CHAR
         self._processor = _P_ENTITY_CONTENT
         # The entity's content counts as one level.
         self._tags.append(None)
         return self._run_entity_content(start)
 
-    def _content(self, source, s, first_level, more, account):
+    def _content(self, source: _Input, s, first_level, more, account):
         dtd = self._dtd
         tags = self._tags
         handlers = self._handlers
@@ -1616,20 +1612,20 @@ class xmlparser:
         shift = source.shift
         size = source.size
         limit = source.limit
-        root = self._root
+        root: xmlparser = self._root
         counted = account == _DIRECT and root is self
         atts = []
         if external:
             self._event = source.offset(s)
         while True:
             if s >= size and s < limit:
-                found = s << 7 | _scan.PARTIAL
+                found = s << 7 | PARTIAL
             else:
                 found = _scan.content(kinds, codes, s, size, atts)
             token = found & 127
             after = found >> 7
-            if token > _scan.NONE:
-                if token < _scan.START_TAG_WITH_ATTS:
+            if token > NONE:
+                if token < START_TAG_WITH_ATTS:
                     # A carriage return or a bracket at the end of the input.
                     width = 0 if more else limit - s
                 else:
@@ -1637,17 +1633,17 @@ class xmlparser:
                 if counted and not root._indirect:
                     root._direct += width << shift
                     if root._direct >= root._act_threshold and not root._within(0):
-                        return _AMPLIFICATION_LIMIT_BREACH
+                        return _E_AMPLIFICATION_LIMIT_BREACH
                 elif not self._tolerated(width << shift, account):
-                    return _AMPLIFICATION_LIMIT_BREACH
+                    return _E_AMPLIFICATION_LIMIT_BREACH
 
-            if token == _scan.DATA_CHARS:
+            if token == DATA_CHARS:
                 if self._chars:
                     self._report_text(source, s, after, True)
                 elif self._default:
                     self._report_default(source, s, after)
 
-            elif token == _scan.START_TAG_NO_ATTS or token == _scan.START_TAG_WITH_ATTS:
+            elif token == START_TAG_NO_ATTS or token == START_TAG_WITH_ATTS:
                 tag = _Tag(source.raw(s + 1, _scan.name_end(kinds, s + 1)))
                 tag.bindings = []
                 tags.append(tag)
@@ -1658,24 +1654,24 @@ class xmlparser:
                 if problem:
                     return problem
                 atts = []
-                if handlers[_START_ELEMENT] is not None:
+                if handlers[_H_START_ELEMENT] is not None:
                     self._start_element(tag.name)
                 elif self._default:
                     self._report_default(source, s, after)
 
-            elif token == _scan.END_TAG:
+            elif token == END_TAG:
                 if len(tags) == first_level:
-                    return _ASYNC_ENTITY
+                    return _E_ASYNC_ENTITY
                 stop = _scan.name_end(kinds, s + 2)
                 tag = tags[-1]
                 if tag.raw != source.raw(s + 2, stop):
                     if external:
                         self._event = source.offset(s + 2)
-                    return _TAG_MISMATCH
+                    return _E_TAG_MISMATCH
                 tags.pop()
-                if handlers[_END_ELEMENT] is not None:
+                if handlers[_H_END_ELEMENT] is not None:
                     if self._exc is None and self._flush():
-                        self._call(_END_ELEMENT, (self._name(tag.name),))
+                        self._call(_H_END_ELEMENT, (self._name(tag.name),))
                 elif self._default:
                     self._report_default(source, s, after)
                 if tag.bindings:
@@ -1685,13 +1681,13 @@ class xmlparser:
                         return self._run_epilog(after)
                     self._processor = _P_EPILOG
 
-            elif token == _scan.DATA_NEWLINE:
+            elif token == DATA_NEWLINE:
                 if self._chars:
                     self._characters("\n", 1)
                 elif self._default:
                     self._report_default(source, s, after)
 
-            elif token == _scan.EMPTY_ELEMENT_NO_ATTS or token == _scan.EMPTY_ELEMENT_WITH_ATTS:
+            elif token == EMPTY_ELEMENT_NO_ATTS or token == EMPTY_ELEMENT_WITH_ATTS:
                 tag = _Tag(source.raw(s + 1, _scan.name_end(kinds, s + 1)))
                 tag.bindings = []
                 problem = self._start_tag(source, tag, atts, _UNCOUNTED)
@@ -1700,14 +1696,14 @@ class xmlparser:
                     return problem
                 atts = []
                 unseen = True
-                if handlers[_START_ELEMENT] is not None:
+                if handlers[_H_START_ELEMENT] is not None:
                     self._start_element(tag.name)
                     unseen = False
-                if handlers[_END_ELEMENT] is not None:
-                    if handlers[_START_ELEMENT] is not None and external:
+                if handlers[_H_END_ELEMENT] is not None:
+                    if handlers[_H_START_ELEMENT] is not None and external:
                         self._event = source.offset(after)
                     if self._exc is None and self._flush():
-                        self._call(_END_ELEMENT, (self._name(tag.name),))
+                        self._call(_H_END_ELEMENT, (self._name(tag.name),))
                     unseen = False
                 if unseen and self._default:
                     self._report_default(source, s, after)
@@ -1718,65 +1714,65 @@ class xmlparser:
                         return self._run_epilog(after)
                     self._processor = _P_EPILOG
 
-            elif token == _scan.ENTITY_REF:
+            elif token == ENTITY_REF:
                 problem = self._content_reference(source, s, after)
                 if problem:
                     return problem
 
-            elif token == _scan.CHAR_REF:
+            elif token == CHAR_REF:
                 code = _scan.reference_number(codes, s)
                 if code < 0:
-                    return _BAD_CHAR_REF
+                    return _E_BAD_CHAR_REF
                 if self._chars:
                     text = chr(code)
                     self._characters(text, len(text.encode()))
                 elif self._default:
                     self._report_default(source, s, after)
 
-            elif token == _scan.NONE:
+            elif token == NONE:
                 if more:
                     source.next = s
                     return 0
                 if first_level > 0:
                     if len(tags) != first_level:
-                        return _ASYNC_ENTITY
+                        return _E_ASYNC_ENTITY
                     source.next = s
                     return 0
-                return _NO_ELEMENTS
+                return _E_NO_ELEMENTS
 
-            elif token == _scan.INVALID:
+            elif token == INVALID:
                 if external:
                     self._event = source.offset(after)
-                return _INVALID_TOKEN
+                return _E_INVALID_TOKEN
 
-            elif token == _scan.PARTIAL or token == _scan.PARTIAL_CHAR:
+            elif token == PARTIAL or token == PARTIAL_CHAR:
                 if more:
                     source.next = s
                     return 0
-                return _UNCLOSED_TOKEN if token == _scan.PARTIAL else _PARTIAL_CHAR
+                return _E_UNCLOSED_TOKEN if token == PARTIAL else _E_PARTIAL_CHAR
 
-            elif token == _scan.TRAILING_CR or token == _scan.TRAILING_RSQB:
+            elif token == TRAILING_CR or token == TRAILING_RSQB:
                 if more:
                     source.next = s
                     return 0
                 if self._chars:
-                    if token == _scan.TRAILING_CR:
+                    if token == TRAILING_CR:
                         self._characters("\n", 1)
                     else:
                         self._report_text(source, s, size, False)
                 elif self._default:
                     self._report_default(source, s, limit)
                 if first_level == 0 or len(tags) != first_level:
-                    if token == _scan.TRAILING_RSQB and external:
+                    if token == TRAILING_RSQB and external:
                         self._event = source.offset(limit)
-                    return _NO_ELEMENTS if first_level == 0 else _ASYNC_ENTITY
+                    return _E_NO_ELEMENTS if first_level == 0 else _E_ASYNC_ENTITY
                 source.next = limit
                 return 0
 
-            elif token == _scan.CDATA_SECT_OPEN:
-                if handlers[_START_CDATA_SECTION] is not None:
-                    if self._ready(_START_CDATA_SECTION):
-                        self._call(_START_CDATA_SECTION, ())
+            elif token == CDATA_SECT_OPEN:
+                if handlers[_H_START_CDATA_SECTION] is not None:
+                    if self._ready(_H_START_CDATA_SECTION):
+                        self._call(_H_START_CDATA_SECTION, ())
                 elif self._default:
                     self._report_default(source, s, after)
                 problem = self._cdata(source, after, more, account)
@@ -1787,13 +1783,13 @@ class xmlparser:
                     return 0
                 after = source.next
 
-            elif token == _scan.XML_DECL:
-                return _MISPLACED_XML_PI
+            elif token == XML_DECL:
+                return _E_MISPLACED_XML_PI
 
-            elif token == _scan.PI:
+            elif token == PI:
                 self._report_pi(source, s, after)
 
-            elif token == _scan.COMMENT:
+            elif token == COMMENT:
                 self._report_comment(source, s, after)
 
             elif self._default:
@@ -1802,7 +1798,7 @@ class xmlparser:
             if self._state == _DONE:
                 if external:
                     self._event = source.offset(after)
-                return _ABORTED
+                return _E_ABORTED
             if self._reenter:
                 source.next = after
                 return 0
@@ -1811,7 +1807,7 @@ class xmlparser:
                 self._event = s << shift
 
     def _start_element(self, name):
-        if not self._ready(_START_ELEMENT):
+        if not self._ready(_H_START_ELEMENT):
             return
         attrs = self._attrs
         count = self._n_specified if self._specified else len(attrs)
@@ -1825,7 +1821,7 @@ class xmlparser:
             for index in range(0, count, 2):
                 found[self._name(attrs[index])] = attrs[index + 1]
         name = self._name(name)
-        handler = self._handlers[_START_ELEMENT]
+        handler = self._handlers[_H_START_ELEMENT]
         if handler is None:
             return
         self._in_callback = True
@@ -1837,7 +1833,7 @@ class xmlparser:
         else:
             self._in_callback = False
 
-    def _content_reference(self, source, s, after):
+    def _content_reference(self, source: _Input, s, after):
         dtd = self._dtd
         key = source.utf8(s + 1, after - 1)
         char = _PREDEFINED.get(key)
@@ -1851,23 +1847,23 @@ class xmlparser:
         entity = dtd.general.get(key)
         if not dtd.has_param_refs or dtd.standalone:
             if entity is None:
-                return _UNDEFINED_ENTITY
+                return _E_UNDEFINED_ENTITY
             if not entity.is_internal:
-                return _ENTITY_DECLARED_IN_PE
+                return _E_ENTITY_DECLARED_IN_PE
         elif entity is None:
-            if self._handlers[_SKIPPED_ENTITY] is not None:
+            if self._handlers[_H_SKIPPED_ENTITY] is not None:
                 self._skipped(key.decode(), 0)
             elif self._default:
                 self._report_default(source, s, after)
             return 0
         if entity.open:
-            return _RECURSIVE_ENTITY_REF
+            return _E_RECURSIVE_ENTITY_REF
         if entity.notation is not None:
-            return _BINARY_ENTITY_REF
+            return _E_BINARY_ENTITY_REF
         if entity.text is not None:
             if self._expand:
                 return self._open_entity(entity, False, self._open)
-            if self._handlers[_SKIPPED_ENTITY] is not None:
+            if self._handlers[_H_SKIPPED_ENTITY] is not None:
                 self._skipped(entity.name, 0)
             elif self._default:
                 self._report_default(source, s, after)
@@ -1876,14 +1872,14 @@ class xmlparser:
             context = self._get_context()
             entity.open = False
             if not self._external(context, entity):
-                return _EXTERNAL_ENTITY_HANDLING
+                return _E_EXTERNAL_ENTITY_HANDLING
         elif self._default:
             self._report_default(source, s, after)
         return 0
 
     # Tags, attributes and namespaces.
 
-    def _start_tag(self, source, tag, atts, account):
+    def _start_tag(self, source: _Input, tag: _Tag, atts, account):
         """Find a tag's name and attributes; an error or 0."""
         dtd = self._dtd
         direct = source.encoding.direct
@@ -1905,7 +1901,7 @@ class xmlparser:
             if attribute.mark:
                 if source.external:
                     self._event = source.offset(start)
-                return _DUPLICATE_ATTRIBUTE
+                return _E_DUPLICATE_ATTRIBUTE
             attribute.mark = 1
             start = atts[index + 2]
             end = atts[index + 3]
@@ -1961,10 +1957,10 @@ class xmlparser:
                 if attribute.mark == 2:
                     binding = attribute.prefix.binding
                     if binding is None:
-                        return _UNBOUND_PREFIX
+                        return _E_UNBOUND_PREFIX
                     name = binding.uri + attribute.local
                     if name in seen:
-                        return _DUPLICATE_ATTRIBUTE
+                        return _E_DUPLICATE_ATTRIBUTE
                     seen.add(name)
                     if self._triplets and self._separator:
                         name += self._separator + binding.prefix.name
@@ -1993,7 +1989,7 @@ class xmlparser:
             if prefix is not None:
                 binding = prefix.binding
                 if binding is None:
-                    return _UNBOUND_PREFIX
+                    return _E_UNBOUND_PREFIX
             else:
                 binding = dtd.default_prefix.binding
             if binding is not None:
@@ -2060,17 +2056,17 @@ class xmlparser:
         name = prefix.name
         if name is not None:
             if not uri:
-                return _UNDECLARING_PREFIX
+                return _E_UNDECLARING_PREFIX
             if name == "xmlns":
-                return _RESERVED_PREFIX_XMLNS
+                return _E_RESERVED_PREFIX_XMLNS
         separator = self._separator
         if separator and separator in uri and separator not in _URI_CHARS:
-            return _SYNTAX
+            return _E_SYNTAX
         if name == "xml":
             if uri != _XML_NAMESPACE:
-                return _RESERVED_PREFIX_XML
+                return _E_RESERVED_PREFIX_XML
         elif uri == _XML_NAMESPACE or uri == _XMLNS_NAMESPACE:
-            return _RESERVED_NAMESPACE_URI
+            return _E_RESERVED_NAMESPACE_URI
         self._allocate(_BINDING_SIZE + len(uri))
         binding = _Binding(prefix, uri + separator, attribute, prefix.binding)
         if not uri and prefix is self._dtd.default_prefix:
@@ -2078,8 +2074,8 @@ class xmlparser:
         else:
             prefix.binding = binding
         bindings.append(binding)
-        if attribute is not None and self._ready(_START_NAMESPACE_DECL):
-            self._call(_START_NAMESPACE_DECL, (
+        if attribute is not None and self._ready(_H_START_NAMESPACE_DECL):
+            self._call(_H_START_NAMESPACE_DECL, (
                 self._name(name),
                 self._name(uri if prefix.binding is not None else None)))
         return 0
@@ -2087,8 +2083,8 @@ class xmlparser:
     def _unbind(self, bindings):
         while bindings:
             binding = bindings.pop()
-            if self._ready(_END_NAMESPACE_DECL):
-                self._call(_END_NAMESPACE_DECL, (self._name(binding.prefix.name),))
+            if self._ready(_H_END_NAMESPACE_DECL):
+                self._call(_H_END_NAMESPACE_DECL, (self._name(binding.prefix.name),))
             binding.prefix.binding = binding.previous
             size = _BINDING_SIZE + len(binding.uri) - len(self._separator)
             self._root._allocated -= size
@@ -2143,7 +2139,7 @@ class xmlparser:
         self._processor = _P_ENTITY_CONTENT
         return self._run_entity_content(source.next)
 
-    def _cdata(self, source, s, more, account):
+    def _cdata(self, source: _Input, s, more, account):
         """Parse a CDATA section; -1 if it goes on after the input."""
         external = source.external
         kinds = source.kinds
@@ -2154,45 +2150,45 @@ class xmlparser:
             self._event = source.offset(s)
         while True:
             if s >= size and s < source.limit:
-                found = s << 7 | _scan.PARTIAL
+                found = s << 7 | PARTIAL
             else:
                 found = _scan.cdata(kinds, codes, s, size)
             token = found & 127
             after = found >> 7
-            if token > _scan.NONE and not self._tolerated((after - s) << shift, account):
-                return _AMPLIFICATION_LIMIT_BREACH
-            if token == _scan.CDATA_SECT_CLOSE:
-                if self._handlers[_END_CDATA_SECTION] is not None:
-                    if self._ready(_END_CDATA_SECTION):
-                        self._call(_END_CDATA_SECTION, ())
+            if token > NONE and not self._tolerated((after - s) << shift, account):
+                return _E_AMPLIFICATION_LIMIT_BREACH
+            if token == CDATA_SECT_CLOSE:
+                if self._handlers[_H_END_CDATA_SECTION] is not None:
+                    if self._ready(_H_END_CDATA_SECTION):
+                        self._call(_H_END_CDATA_SECTION, ())
                 elif self._default:
                     self._report_default(source, s, after)
                 source.next = after
-                return _ABORTED if self._state == _DONE else 0
-            if token == _scan.DATA_NEWLINE:
+                return _E_ABORTED if self._state == _DONE else 0
+            if token == DATA_NEWLINE:
                 if self._chars:
                     self._characters("\n", 1)
                 elif self._default:
                     self._report_default(source, s, after)
-            elif token == _scan.DATA_CHARS:
+            elif token == DATA_CHARS:
                 if self._chars:
                     self._report_text(source, s, after, True)
                 elif self._default:
                     self._report_default(source, s, after)
-            elif token == _scan.INVALID:
+            elif token == INVALID:
                 if external:
                     self._event = source.offset(after)
-                return _INVALID_TOKEN
+                return _E_INVALID_TOKEN
             else:
                 if more:
                     source.next = s
                     return -1
-                return (_PARTIAL_CHAR if token == _scan.PARTIAL_CHAR
-                        else _UNCLOSED_CDATA_SECTION)
+                return (_E_PARTIAL_CHAR if token == PARTIAL_CHAR
+                        else _E_UNCLOSED_CDATA_SECTION)
             if self._state == _DONE:
                 if external:
                     self._event = source.offset(after)
-                return _ABORTED
+                return _E_ABORTED
             s = after
             if external:
                 self._event = s << shift
@@ -2207,31 +2203,31 @@ class xmlparser:
         self._processor = _P_PROLOG
         return self._run_prolog(source.next)
 
-    def _ignore(self, source, s, more):
+    def _ignore(self, source: _Input, s, more):
         """Skip an ignored section; -1 if it goes on after the input."""
         if source.external:
             self._event = source.offset(s)
         if source.size <= s < source.limit:
-            found = s << 7 | _scan.PARTIAL
+            found = s << 7 | PARTIAL
         else:
             found = _scan.ignored(source.kinds, source.codes, s, source.size)
         token = found & 127
         after = found >> 7
-        if token == _scan.IGNORE_SECT:
+        if token == IGNORE_SECT:
             if not self._tolerated((after - s) << source.shift, _DIRECT):
-                return _AMPLIFICATION_LIMIT_BREACH
+                return _E_AMPLIFICATION_LIMIT_BREACH
             if self._default:
                 self._report_default(source, s, after)
             source.next = after
-            return _ABORTED if self._state == _DONE else 0
-        if token == _scan.INVALID:
+            return _E_ABORTED if self._state == _DONE else 0
+        if token == INVALID:
             if source.external:
                 self._event = source.offset(after)
-            return _INVALID_TOKEN
+            return _E_INVALID_TOKEN
         if more:
             source.next = s
             return -1
-        return _PARTIAL_CHAR if token == _scan.PARTIAL_CHAR else _SYNTAX
+        return _E_PARTIAL_CHAR if token == PARTIAL_CHAR else _E_SYNTAX
 
     # The prolog and what follows the document element.
 
@@ -2243,41 +2239,41 @@ class xmlparser:
             found = self._prolog_token(start)
             token = found & 127
             after = found >> 7
-            if token > _scan.NONE and not self._tolerated(
+            if token > NONE and not self._tolerated(
                     (after - start) << source.shift, _DIRECT):
-                return _AMPLIFICATION_LIMIT_BREACH
-            if token == _scan.PROLOG_S:
+                return _E_AMPLIFICATION_LIMIT_BREACH
+            if token == PROLOG_S:
                 if self._default:
                     self._report_default(source, start, after)
-            elif token == _scan.PROLOG_S | _scan.AT_END:
+            elif token == PROLOG_S | AT_END:
                 if self._default:
                     self._report_default(source, start, after)
                     if self._state == _DONE:
-                        return _ABORTED
+                        return _E_ABORTED
                 source.next = after
                 return 0
-            elif token == _scan.NONE:
+            elif token == NONE:
                 source.next = start
                 return 0
-            elif token == _scan.PI:
+            elif token == PI:
                 self._report_pi(source, start, after)
-            elif token == _scan.COMMENT:
+            elif token == COMMENT:
                 self._report_comment(source, start, after)
-            elif token == _scan.INVALID:
+            elif token == INVALID:
                 self._event = source.offset(after)
-                return _INVALID_TOKEN
-            elif token == _scan.PARTIAL or token == _scan.PARTIAL_CHAR:
+                return _E_INVALID_TOKEN
+            elif token == PARTIAL or token == PARTIAL_CHAR:
                 if not self._final:
                     source.next = start
                     return 0
-                return _UNCLOSED_TOKEN if token == _scan.PARTIAL else _PARTIAL_CHAR
+                return _E_UNCLOSED_TOKEN if token == PARTIAL else _E_PARTIAL_CHAR
             else:
-                return _JUNK_AFTER_DOC_ELEMENT
+                return _E_JUNK_AFTER_DOC_ELEMENT
             self._event = source.offset(after)
             if self._state == _DONE:
-                return _ABORTED
+                return _E_ABORTED
             if self._reenter:
-                return _UNEXPECTED_STATE
+                return _E_UNEXPECTED_STATE
             start = after
 
     def _run_prolog(self, start):
@@ -2286,29 +2282,29 @@ class xmlparser:
 
     def _token_problem(self, token, start):
         """What a scan without a token means; -1 to wait for more, 0 to go on."""
-        if token != _scan.INVALID and not self._final:
+        if token != INVALID and not self._final:
             self._input.next = start
             return -1
-        if token == _scan.INVALID:
-            return _INVALID_TOKEN
-        if token == _scan.PARTIAL:
-            return _UNCLOSED_TOKEN
-        if token == _scan.PARTIAL_CHAR:
-            return _PARTIAL_CHAR
+        if token == INVALID:
+            return _E_INVALID_TOKEN
+        if token == PARTIAL:
+            return _E_UNCLOSED_TOKEN
+        if token == PARTIAL_CHAR:
+            return _E_PARTIAL_CHAR
         return 0
 
     def _run_param(self, start):
         """Start on an external parameter entity."""
         found = self._prolog_token(start)
         token = found & 127
-        if token <= _scan.NONE or token >= _scan.AT_END:
+        if token <= NONE or token >= AT_END:
             problem = self._token_problem(token, start)
             if problem:
                 return max(problem, 0)
-        elif token == _scan.BOM:
+        elif token == BOM:
             after = found >> 7
             if not self._tolerated((after - start) << self._input.shift, _DIRECT):
-                return _AMPLIFICATION_LIMIT_BREACH
+                return _E_AMPLIFICATION_LIMIT_BREACH
             start = after
             found = self._prolog_token(start)
         self._processor = _P_PROLOG
@@ -2323,29 +2319,29 @@ class xmlparser:
             token = found & 127
             after = found >> 7
             source = self._input
-            if token <= _scan.NONE or token >= _scan.AT_END:
+            if token <= NONE or token >= AT_END:
                 problem = self._token_problem(token, first)
                 if problem:
                     return max(problem, 0)
                 return self._entity_value(source, first, source.limit, _DIRECT)
-            if token == _scan.XML_DECL:
+            if token == XML_DECL:
                 problem = self._xml_declaration(False, start, after)
                 if problem:
                     return problem
                 if self._state == _DONE:
-                    return _ABORTED
+                    return _E_ABORTED
                 after = after << source.shift >> self._input.shift
                 self._input.next = after
                 self._processor = _P_VALUE
                 return self._run_value(after)
-            if token == _scan.BOM:
+            if token == BOM:
                 if not self._tolerated((after - first) << source.shift, _DIRECT):
-                    return _AMPLIFICATION_LIMIT_BREACH
+                    return _E_AMPLIFICATION_LIMIT_BREACH
                 source.next = after
                 first = after
-            elif token == _scan.INSTANCE_START:
+            elif token == INSTANCE_START:
                 source.next = after
-                return _SYNTAX
+                return _E_SYNTAX
             start = after
             self._event = source.offset(start)
 
@@ -2355,17 +2351,17 @@ class xmlparser:
             found = self._prolog_token(start)
             token = found & 127
             source = self._input
-            if token <= _scan.NONE or token >= _scan.AT_END:
+            if token <= NONE or token >= AT_END:
                 problem = self._token_problem(token, first)
                 if problem:
                     return max(problem, 0)
                 return self._entity_value(source, first, source.limit, _DIRECT)
             start = found >> 7
-            if token == _scan.INSTANCE_START:
+            if token == INSTANCE_START:
                 source.next = start
-                return _SYNTAX
+                return _E_SYNTAX
 
-    def _role(self, source, token, start, end):
+    def _role(self, source: _Input, token, start, end):
         """What a token means in the current state of the prolog."""
         state = self._role_state
         if state == _roles.FAILED:
@@ -2373,15 +2369,15 @@ class xmlparser:
         if state == _roles.EXTERNAL_START:
             state = _roles.EXTERNAL_SUBSET
             self._role_state = state
-            if token == _scan.XML_DECL:
+            if token == XML_DECL:
                 return _roles.TEXT_DECL
         found = _roles.step(state, token)
         if found < 0:
-            if token == _scan.DECL_OPEN:
+            if token == DECL_OPEN:
                 found = _roles.step_word(state, token, bytes(source.codes[start + 2:end]))
-            elif token == _scan.POUND_NAME:
+            elif token == POUND_NAME:
                 found = _roles.step_word(state, token, bytes(source.codes[start + 1:end]))
-            elif token == _scan.NAME:
+            elif token == NAME:
                 found = _roles.step_word(state, token, bytes(source.codes[start:end]))
         if found >= 0:
             after = found >> 8 & 255
@@ -2412,12 +2408,12 @@ class xmlparser:
                              else _roles.EXTERNAL_SUBSET)
                 self._role_state = after
                 return found & 255
-        if token == _scan.PARAM_ENTITY_REF and not self._document:
+        if token == PARAM_ENTITY_REF and not self._document:
             return _roles.INNER_PARAM_ENTITY_REF
         self._role_state = _roles.FAILED
         return _roles.ERROR
 
-    def _prolog(self, source, s, found, more, may_close, account):
+    def _prolog(self, source: _Input, s, found, more, may_close, account):
         dtd = self._dtd
         handlers = self._handlers
         external = source.external
@@ -2428,40 +2424,40 @@ class xmlparser:
             resume = -1
             if external:
                 self._event = source.offset(s)
-            if token <= _scan.NONE or token >= _scan.AT_END:
-                if more and token != _scan.INVALID:
+            if token <= NONE or token >= AT_END:
+                if more and token != INVALID:
                     source.next = s
                     return 0
-                if token == _scan.INVALID:
+                if token == INVALID:
                     if external:
                         self._event = source.offset(after)
-                    return _INVALID_TOKEN
-                if token == _scan.PARTIAL:
-                    return _UNCLOSED_TOKEN
-                if token == _scan.PARTIAL_CHAR:
-                    return _PARTIAL_CHAR
-                if token == _scan.NONE:
+                    return _E_INVALID_TOKEN
+                if token == PARTIAL:
+                    return _E_UNCLOSED_TOKEN
+                if token == PARTIAL_CHAR:
+                    return _E_PARTIAL_CHAR
+                if token == NONE:
                     if external or self._open[-1].between:
                         if external and not self._is_param:
-                            return _NO_ELEMENTS
+                            return _E_NO_ELEMENTS
                         role = self._role(source, token, s, s)
                         if role == _roles.ERROR:
-                            return _INCOMPLETE_PE
+                            return _E_INCOMPLETE_PE
                     source.next = s
                     return 0
-                token -= _scan.AT_END
-                if token != _scan.PROLOG_S:
+                token -= AT_END
+                if token != PROLOG_S:
                     after = source.size
                     resume = source.limit
             role = self._role(source, token, s, after)
             if (role != _roles.INSTANCE_START and role != _roles.XML_DECL
                     and role != _roles.TEXT_DECL
                     and not self._tolerated((after - s) << source.shift, account)):
-                return _AMPLIFICATION_LIMIT_BREACH
+                return _E_AMPLIFICATION_LIMIT_BREACH
 
             handled = False
             if role == _roles.NONE:
-                handled = token == _scan.BOM
+                handled = token == BOM
 
             elif role == _roles.COMMENT:
                 self._report_comment(source, s, after)
@@ -2489,11 +2485,11 @@ class xmlparser:
                 return self._run_content(s)
 
             elif role == _roles.ERROR:
-                if token == _scan.PARAM_ENTITY_REF:
-                    return _PARAM_ENTITY_REF
-                if token == _scan.XML_DECL:
-                    return _MISPLACED_XML_PI
-                return _SYNTAX
+                if token == PARAM_ENTITY_REF:
+                    return _E_PARAM_ENTITY_REF
+                if token == XML_DECL:
+                    return _E_MISPLACED_XML_PI
+                return _E_SYNTAX
 
             elif role < _roles.GENERAL_ENTITY_NAME:
                 result = self._doctype_part(source, role, s, after, may_close)
@@ -2546,7 +2542,7 @@ class xmlparser:
             if not handled and self._default:
                 self._report_default(source, s, after)
             if self._state == _DONE:
-                return _ABORTED
+                return _E_ABORTED
             if resume >= 0:
                 after = resume
             if self._reenter:
@@ -2572,17 +2568,17 @@ class xmlparser:
                 entity.base = self._base
             dtd.param_read = False
             if not self._external(None, entity):
-                return _EXTERNAL_ENTITY_HANDLING
+                return _E_EXTERNAL_ENTITY_HANDLING
             if dtd.param_read:
                 if not dtd.standalone and not self._standalone():
-                    return _NOT_STANDALONE
+                    return _E_NOT_STANDALONE
             elif self._doctype_system is None:
                 dtd.has_param_refs = had
         return 0
 
-    def _doctype_part(self, source, role, s, after, may_close):
+    def _doctype_part(self, source: _Input, role, s, after, may_close):
         dtd = self._dtd
-        has_start = self._handlers[_START_DOCTYPE_DECL] is not None
+        has_start = self._handlers[_H_START_DOCTYPE_DECL] is not None
         if role == _roles.DOCTYPE_NONE:
             return -1 if has_start else 0
 
@@ -2623,7 +2619,7 @@ class xmlparser:
             self._doctype_system = text if has_start else "#"
             if (not dtd.standalone and not self._param_parsing
                     and not self._standalone()):
-                return _NOT_STANDALONE
+                return _E_NOT_STANDALONE
             if self._decl_entity is None:
                 self._decl_entity = self._entity(dtd.param, b"#")
                 self._decl_entity.public_id = None
@@ -2634,7 +2630,7 @@ class xmlparser:
 
         # The end of the declaration.
         if not may_close:
-            return _INVALID_TOKEN
+            return _E_INVALID_TOKEN
         result = 0
         if self._doctype_name is not None and has_start:
             self._start_doctype(0)
@@ -2644,15 +2640,15 @@ class xmlparser:
             if problem:
                 return problem
             self._foreign = False
-        if self._handlers[_END_DOCTYPE_DECL] is not None:
-            if self._ready(_END_DOCTYPE_DECL):
-                self._call(_END_DOCTYPE_DECL, ())
+        if self._handlers[_H_END_DOCTYPE_DECL] is not None:
+            if self._ready(_H_END_DOCTYPE_DECL):
+                self._call(_H_END_DOCTYPE_DECL, ())
             result = -1
         return result
 
     def _start_doctype(self, has_internal_subset):
-        if self._ready(_START_DOCTYPE_DECL):
-            self._call(_START_DOCTYPE_DECL, (
+        if self._ready(_H_START_DOCTYPE_DECL):
+            self._call(_H_START_DOCTYPE_DECL, (
                 self._name(self._doctype_name), self._name(self._doctype_system),
                 self._name(self._doctype_public), has_internal_subset))
 
@@ -2664,26 +2660,26 @@ class xmlparser:
             table[key] = entity
         return entity
 
-    def _check_public_id(self, source, s, after):
+    def _check_public_id(self, source: _Input, s, after):
         bad = _scan.bad_public_id(source.kinds, source.codes, s, after)
         if bad < 0:
             return 0
         if source.external:
             self._event = source.offset(bad)
-        return _PUBLICID
+        return _E_PUBLICID
 
     def _entity_declared(self, entity, value, base, system_id, public_id, notation):
-        if self._ready(_ENTITY_DECL):
-            self._call(_ENTITY_DECL, (
+        if self._ready(_H_ENTITY_DECL):
+            self._call(_H_ENTITY_DECL, (
                 self._name(entity.name), 1 if entity.is_param else 0, value,
                 self._name(base), self._name(system_id), self._name(public_id),
                 self._name(notation)))
 
-    def _entity_part(self, source, role, s, after):
+    def _entity_part(self, source: _Input, role, s, after):
         dtd = self._dtd
         entity = self._decl_entity
         keep = dtd.keep_processing
-        has_handler = self._handlers[_ENTITY_DECL] is not None
+        has_handler = self._handlers[_H_ENTITY_DECL] is not None
 
         if role == _roles.ENTITY_NONE:
             return -1 if keep and has_handler else 0
@@ -2750,9 +2746,9 @@ class xmlparser:
 
         # The name of its notation: the entity cannot be parsed.
         entity.notation = source.text(s, after)
-        if self._handlers[_UNPARSED_ENTITY_DECL] is not None:
-            if self._ready(_UNPARSED_ENTITY_DECL):
-                self._call(_UNPARSED_ENTITY_DECL, (
+        if self._handlers[_H_UNPARSED_ENTITY_DECL] is not None:
+            if self._ready(_H_UNPARSED_ENTITY_DECL):
+                self._call(_H_UNPARSED_ENTITY_DECL, (
                     self._name(entity.name), self._name(entity.base),
                     self._name(entity.system_id), self._name(entity.public_id),
                     self._name(entity.notation)))
@@ -2763,8 +2759,8 @@ class xmlparser:
             return -1
         return 0
 
-    def _notation_part(self, source, role, s, after):
-        has_handler = self._handlers[_NOTATION_DECL] is not None
+    def _notation_part(self, source: _Input, role, s, after):
+        has_handler = self._handlers[_H_NOTATION_DECL] is not None
         if role == _roles.NOTATION_NONE:
             return -1 if has_handler else 0
 
@@ -2791,16 +2787,16 @@ class xmlparser:
             wanted = self._decl_notation_public is not None
         if not wanted or not has_handler:
             return 0
-        if self._ready(_NOTATION_DECL):
-            self._call(_NOTATION_DECL, (
+        if self._ready(_H_NOTATION_DECL):
+            self._call(_H_NOTATION_DECL, (
                 self._name(self._decl_notation), self._name(self._base),
                 self._name(system_id), self._name(self._decl_notation_public)))
         return -1
 
-    def _attlist_part(self, source, role, s, after):
+    def _attlist_part(self, source: _Input, role, s, after):
         dtd = self._dtd
         keep = dtd.keep_processing
-        wanted = keep and self._handlers[_ATTLIST_DECL] is not None
+        wanted = keep and self._handlers[_H_ATTLIST_DECL] is not None
 
         if role == _roles.ATTRIBUTE_ENUM_VALUE or role == _roles.ATTRIBUTE_NOTATION_VALUE:
             if not wanted:
@@ -2837,8 +2833,8 @@ class xmlparser:
                     kind = self._decl_text + ")"
                     self._decl_type = kind
                 self._decl_text = ""
-                if self._ready(_ATTLIST_DECL):
-                    self._call(_ATTLIST_DECL, (
+                if self._ready(_H_ATTLIST_DECL):
+                    self._call(_H_ATTLIST_DECL, (
                         self._name(self._decl_element.name),
                         self._name(self._decl_attribute.name), kind, value,
                         1 if role == _roles.REQUIRED_ATTRIBUTE_VALUE
@@ -2881,9 +2877,9 @@ class xmlparser:
         if name not in element.first:
             element.first[name] = default
 
-    def _element_part(self, source, role, s, after):
+    def _element_part(self, source: _Input, role, s, after):
         dtd = self._dtd
-        has_handler = self._handlers[_ELEMENT_DECL] is not None
+        has_handler = self._handlers[_H_ELEMENT_DECL] is not None
         taken = -1 if has_handler else 0
         if role == _roles.ELEMENT_NONE:
             return taken
@@ -2923,14 +2919,14 @@ class xmlparser:
 
         if role == _roles.GROUP_SEQUENCE:
             if self._connectors[self._level] == 0x7C:
-                return _SYNTAX
+                return _E_SYNTAX
             self._connectors[self._level] = 0x2C
             return taken if dtd.in_element else 0
 
         if role == _roles.GROUP_CHOICE:
             connector = self._connectors[self._level]
             if connector == 0x2C:
-                return _SYNTAX
+                return _E_SYNTAX
             self._connectors[self._level] = 0x7C
             if dtd.in_element and not connector:
                 node = dtd.nodes[dtd.groups[-1]]
@@ -2988,12 +2984,12 @@ class xmlparser:
         return models[0]
 
     def _element_declared(self, model):
-        if self._ready(_ELEMENT_DECL):
-            self._call(_ELEMENT_DECL, (self._name(self._decl_element.name), model))
+        if self._ready(_H_ELEMENT_DECL):
+            self._call(_H_ELEMENT_DECL, (self._name(self._decl_element.name), model))
 
     # Entities.
 
-    def _param_reference(self, source, role, s, after):
+    def _param_reference(self, source: _Input, role, s, after):
         dtd = self._dtd
         dtd.has_param_refs = True
         result = 0
@@ -3004,18 +3000,18 @@ class xmlparser:
             entity = dtd.param.get(key)
             if self._document and dtd.standalone and not self._open:
                 if entity is None:
-                    return _UNDEFINED_ENTITY
+                    return _E_UNDEFINED_ENTITY
                 if not entity.is_internal:
-                    return _ENTITY_DECLARED_IN_PE
+                    return _E_ENTITY_DECLARED_IN_PE
             elif entity is None:
                 dtd.keep_processing = dtd.standalone
                 if (role == _roles.PARAM_ENTITY_REF
-                        and self._handlers[_SKIPPED_ENTITY] is not None):
+                        and self._handlers[_H_SKIPPED_ENTITY] is not None):
                     self._skipped(key.decode(), 1)
                     return -1
                 return 0
             if entity.open:
-                return _RECURSIVE_ENTITY_REF
+                return _E_RECURSIVE_ENTITY_REF
             if entity.text is not None:
                 problem = self._open_entity(entity, role == _roles.PARAM_ENTITY_REF,
                                             self._open)
@@ -3024,13 +3020,13 @@ class xmlparser:
                 dtd.keep_processing = dtd.standalone
                 return 0
             if not self._read_param(entity):
-                return _EXTERNAL_ENTITY_HANDLING
+                return _E_EXTERNAL_ENTITY_HANDLING
             if not dtd.param_read:
                 dtd.keep_processing = dtd.standalone
                 return -1
             result = -1
         if not dtd.standalone and not self._standalone():
-            return _NOT_STANDALONE
+            return _E_NOT_STANDALONE
         return result
 
     def _read_param(self, entity):
@@ -3048,7 +3044,7 @@ class xmlparser:
         if entity.text and not entity.expanded:
             self._measure(entity)
         if entity.expanded and not self._root._within(entity.expanded):
-            return _AMPLIFICATION_LIMIT_BREACH
+            return _E_AMPLIFICATION_LIMIT_BREACH
         entity.open = True
         entity.has_more = True
         entity.processed = 0
@@ -3144,7 +3140,7 @@ class xmlparser:
 
     def _run_internal_entity(self):
         if not self._open:
-            return _UNEXPECTED_STATE
+            return _E_UNEXPECTED_STATE
         opened = self._open[-1]
         entity = opened.entity
         source = entity.source
@@ -3163,7 +3159,7 @@ class xmlparser:
                 return 0
             entity.has_more = False
             if not entity.is_param and opened.level != len(self._tags):
-                return _ASYNC_ENTITY
+                return _E_ASYNC_ENTITY
             self._reenter = True
             return 0
         entity.open = False
@@ -3173,7 +3169,7 @@ class xmlparser:
         self._reenter = True
         return 0
 
-    def _attribute_value(self, source, cdata, start, end, pool, in_dtd, account):
+    def _attribute_value(self, source: _Input, cdata, start, end, pool, in_dtd, account):
         """Normalize an attribute value into pool; an error or 0."""
         opened = self._open_atts
         problem = 0
@@ -3205,7 +3201,7 @@ class xmlparser:
             pool.pop()
         return 0
 
-    def _append_value(self, source, cdata, p, end, pool, in_dtd, account):
+    def _append_value(self, source: _Input, cdata, p, end, pool, in_dtd, account):
         """Append to an attribute value up to the next entity in it."""
         dtd = self._dtd
         kinds = source.kinds
@@ -3215,28 +3211,28 @@ class xmlparser:
             found = _scan.attribute_value(kinds, codes, p, end)
             token = found & 127
             after = found >> 7
-            if token > _scan.NONE and not self._tolerated((after - p) << shift, account):
-                return _AMPLIFICATION_LIMIT_BREACH
-            if token == _scan.DATA_CHARS:
+            if token > NONE and not self._tolerated((after - p) << shift, account):
+                return _E_AMPLIFICATION_LIMIT_BREACH
+            if token == DATA_CHARS:
                 pool += source.utf8(p, after)
-            elif (token == _scan.ATTRIBUTE_VALUE_S or token == _scan.DATA_NEWLINE
-                    or token == _scan.TRAILING_CR):
-                if token == _scan.TRAILING_CR:
+            elif (token == ATTRIBUTE_VALUE_S or token == DATA_NEWLINE
+                    or token == TRAILING_CR):
+                if token == TRAILING_CR:
                     after = p + 1
                 if cdata or (pool and pool[-1] != 0x20):
                     pool.append(0x20)
-            elif token == _scan.NONE:
+            elif token == NONE:
                 self._value_next = after
                 return 0
-            elif token == _scan.CHAR_REF:
+            elif token == CHAR_REF:
                 code = _scan.reference_number(codes, p)
                 if code < 0:
                     if source.external:
                         self._event = source.offset(p)
-                    return _BAD_CHAR_REF
+                    return _E_BAD_CHAR_REF
                 if cdata or code != 0x20 or (pool and pool[-1] != 0x20):
                     pool += chr(code).encode()
-            elif token == _scan.ENTITY_REF:
+            elif token == ENTITY_REF:
                 key = source.utf8(p + 1, after - 1)
                 char = _PREDEFINED.get(key)
                 if char is not None:
@@ -3252,19 +3248,19 @@ class xmlparser:
                     check = not dtd.has_param_refs or dtd.standalone
                 if check:
                     if entity is None:
-                        return _UNDEFINED_ENTITY
+                        return _E_UNDEFINED_ENTITY
                     if not entity.is_internal:
-                        return _ENTITY_DECLARED_IN_PE
+                        return _E_ENTITY_DECLARED_IN_PE
                 elif entity is None:
                     p = after
                     continue
                 problem = 0
                 if entity.open:
-                    problem = _RECURSIVE_ENTITY_REF
+                    problem = _E_RECURSIVE_ENTITY_REF
                 elif entity.notation is not None:
-                    problem = _BINARY_ENTITY_REF
+                    problem = _E_BINARY_ENTITY_REF
                 elif entity.text is None:
-                    problem = _ATTRIBUTE_EXTERNAL_ENTITY_REF
+                    problem = _E_ATTRIBUTE_EXTERNAL_ENTITY_REF
                 if problem:
                     if source.external:
                         self._event = source.offset(p)
@@ -3274,11 +3270,11 @@ class xmlparser:
             else:
                 if source.external:
                     self._event = source.offset(
-                        after if token == _scan.INVALID else p)
-                return _INVALID_TOKEN
+                        after if token == INVALID else p)
+                return _E_INVALID_TOKEN
             p = after
 
-    def _declared_value(self, source, start, end):
+    def _declared_value(self, source: _Input, start, end):
         """Read the value of a declared entity into ``dtd.value``."""
         opened = self._open_values
         problem = 0
@@ -3306,7 +3302,7 @@ class xmlparser:
             if not opened and start == end:
                 return 0
 
-    def _entity_value(self, source, p, end, account):
+    def _entity_value(self, source: _Input, p, end, account):
         """Append to an entity value up to the next internal entity in it."""
         before = self._in_value
         self._in_value = True
@@ -3314,7 +3310,7 @@ class xmlparser:
         self._in_value = before
         return problem
 
-    def _append_entity(self, source, p, end, account):
+    def _append_entity(self, source: _Input, p, end, account):
         dtd = self._dtd
         kinds = source.kinds
         codes = source.codes
@@ -3326,27 +3322,27 @@ class xmlparser:
             token = found & 127
             after = found >> 7
             self._value_next = after
-            if token > _scan.NONE and not self._tolerated(
+            if token > NONE and not self._tolerated(
                     (after - p) << source.shift, account):
-                return _AMPLIFICATION_LIMIT_BREACH
-            if token == _scan.DATA_CHARS or token == _scan.ENTITY_REF:
+                return _E_AMPLIFICATION_LIMIT_BREACH
+            if token == DATA_CHARS or token == ENTITY_REF:
                 dtd.value += source.utf8(p, after)
-            elif token == _scan.DATA_NEWLINE:
+            elif token == DATA_NEWLINE:
                 dtd.value.append(0x0A)
-            elif token == _scan.TRAILING_CR:
+            elif token == TRAILING_CR:
                 after = p + 1
                 dtd.value.append(0x0A)
-            elif token == _scan.CHAR_REF:
+            elif token == CHAR_REF:
                 code = _scan.reference_number(codes, p)
                 if code < 0:
                     if source.external:
                         self._event = source.offset(p)
-                    return _BAD_CHAR_REF
+                    return _E_BAD_CHAR_REF
                 dtd.value += chr(code).encode()
-            elif token == _scan.PARAM_ENTITY_REF:
+            elif token == PARAM_ENTITY_REF:
                 if source.external and not self._is_param:
                     self._event = source.offset(p)
-                    return _PARAM_ENTITY_REF
+                    return _E_PARAM_ENTITY_REF
                 entity = dtd.param.get(source.utf8(p + 1, after - 1))
                 if entity is None:
                     dtd.keep_processing = dtd.standalone
@@ -3354,12 +3350,12 @@ class xmlparser:
                 if entity.open or entity is self._decl_entity:
                     if source.external:
                         self._event = source.offset(p)
-                    return _RECURSIVE_ENTITY_REF
+                    return _E_RECURSIVE_ENTITY_REF
                 if entity.system_id is None:
                     return self._open_entity(entity, False, self._open_values)
                 if self._has_external():
                     if not self._read_param(entity):
-                        return _EXTERNAL_ENTITY_HANDLING
+                        return _E_EXTERNAL_ENTITY_HANDLING
                     if not dtd.param_read:
                         dtd.keep_processing = dtd.standalone
                 else:
@@ -3367,8 +3363,8 @@ class xmlparser:
             else:
                 if source.external:
                     self._event = source.offset(
-                        after if token == _scan.INVALID else p)
-                return _INVALID_TOKEN
+                        after if token == INVALID else p)
+                return _E_INVALID_TOKEN
             p = after
 
     # The methods that Python programs call.
@@ -3377,7 +3373,7 @@ class xmlparser:
         line = self._line_number()
         column = self._column_number()
         if message is None:
-            message = f"{ErrorString(code)}: line {line}, column {column}"
+            message = f"{_ERRORS[code][1]}: line {line}, column {column}"
         problem = ExpatError(message)
         problem.code = code
         problem.lineno = line
@@ -3482,7 +3478,7 @@ class xmlparser:
         else:
             encoding = _string(encoding, "ExternalEntityParserCreate() argument 2",
                                False)
-        new = object.__new__(XMLParserType)
+        new = object.__new__(xmlparser)
         fine = True
         try:
             new._setup(encoding, None, self._intern, self)
@@ -3506,11 +3502,11 @@ class xmlparser:
         new._default = self._default
         new._expand = self._expand
         new._failed = self._failed
-        if handlers[_DEFAULT_EXPAND] is not None:
-            new._default = _DEFAULT_EXPAND
+        if handlers[_H_DEFAULT_EXPAND] is not None:
+            new._default = _H_DEFAULT_EXPAND
             new._expand = True
-        elif handlers[_DEFAULT] is not None:
-            new._default = _DEFAULT
+        elif handlers[_H_DEFAULT] is not None:
+            new._default = _H_DEFAULT
             new._expand = False
         new._decl_element = self._decl_element
         new._param_parsing = self._param_parsing
@@ -3555,12 +3551,12 @@ class xmlparser:
         not provided."""
         flag = bool(flag)
         if self._state == _PARSING:
-            raise self._problem(_CANT_CHANGE_FEATURE_ONCE_PARSING)
+            raise self._problem(_E_CANT_CHANGE_FEATURE_ONCE_PARSING)
         self._foreign = flag
 
     def _check_root(self):
         if self._parent is not None:
-            raise self._problem(_INVALID_ARGUMENT, "parser must be a root parser")
+            raise self._problem(_E_INVALID_ARGUMENT, "parser must be a root parser")
 
     def _factor(self, value):
         from math import isfinite, ldexp
@@ -3568,7 +3564,7 @@ class xmlparser:
         if isfinite(value):
             value = _f32(value)
         if not value >= 1.0:
-            raise self._problem(_INVALID_ARGUMENT,
+            raise self._problem(_E_INVALID_ARGUMENT,
                                 "'max_factor' must be at least 1.0")
         self._check_root()
         return value
@@ -3739,72 +3735,3 @@ class xmlparser:
     SkippedEntityHandler = _Handler("SkippedEntityHandler", 21)
 
 
-XMLParserType = xmlparser
-del xmlparser
-
-
-def ParserCreate(encoding=None, namespace_separator=None, intern=_LAZY):
-    """Return a new XML parser object."""
-    encoding = _string(encoding, "ParserCreate() argument 'encoding'", True)
-    separator = _string(namespace_separator,
-                        "ParserCreate() argument 'namespace_separator'", True)
-    if separator is not None and len(separator.encode()) > 1:
-        raise ValueError("namespace_separator must be at most one character, "
-                         "omitted, or None")
-    if intern is _LAZY:
-        intern = {}
-    elif intern is not None and not isinstance(intern, dict):
-        raise TypeError("intern must be a dictionary")
-    parser = object.__new__(XMLParserType)
-    parser._setup(encoding, separator, intern, None)
-    parser._dtd = _Dtd()
-    return parser
-
-
-def ErrorString(code, /):
-    """Returns string error for given number."""
-    code = _long(code, 63, "long") & 0xFFFFFFFF
-    if 0 < code < len(_ERRORS):
-        return _ERRORS[code][1]
-    return None
-
-
-def _submodule(name, doc):
-    module = type(sys)("pyexpat." + name)
-    module.__doc__ = doc
-    sys.modules["pyexpat." + name] = module
-    return module
-
-
-def _make_errors():
-    module = _submodule("errors", "Constants used to describe error conditions.")
-    codes = {}
-    messages = {}
-    for code in range(1, len(_ERRORS)):
-        name, message = _ERRORS[code]
-        setattr(module, name, message)
-        codes[message] = code
-        messages[code] = message
-    module.codes = codes
-    module.messages = messages
-    return module
-
-
-def _make_model():
-    module = _submodule("model",
-                        "Constants used to interpret content model information.")
-    module.XML_CTYPE_EMPTY = 1
-    module.XML_CTYPE_ANY = 2
-    module.XML_CTYPE_MIXED = 3
-    module.XML_CTYPE_NAME = 4
-    module.XML_CTYPE_CHOICE = 5
-    module.XML_CTYPE_SEQ = 6
-    module.XML_CQUANT_NONE = 0
-    module.XML_CQUANT_OPT = 1
-    module.XML_CQUANT_REP = 2
-    module.XML_CQUANT_PLUS = 3
-    return module
-
-
-errors = _make_errors()
-model = _make_model()
