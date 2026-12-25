@@ -1444,6 +1444,13 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         rn = _vreg8b(src.split(".")[0] + ".8b")
         return 0x0E013C00 | (rn << 5) | rd
 
+    if mn == "movi":  # movi vN.16b, #0
+        name = ops[0].strip().lower()
+        if len(ops) != 2 or not name.endswith(".16b") or ops[1].strip() != "#0":
+            raise EncodeError("movi only proven for sixteen zero bytes")
+        # Q=1, op=0, cmode=1110, imm8=0.
+        return 0x4F00E400 | _vreg8b(name.split(".")[0] + ".8b")
+
     if mn == "fcmp":
         rn, kn = _freg(ops[0])
         if kn not in ("d", "s"):
