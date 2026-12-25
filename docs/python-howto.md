@@ -82,10 +82,16 @@ A property or another data descriptor that the class or a subclass has under the
 name of a field answers for that field, also when it is added later.
 `@dataclass(frozen=True)` installs both methods, so a store from outside the
 class raises `dataclasses.FrozenInstanceError` too.
+A class whose `__bases__` the program assigns gets its method resolution order
+again, and its instances follow, as in CPython. The compiler has to see the
+assignment (`C.__bases__ = (B,)`, `setattr(C, "__bases__", bases)`): one with a
+computed attribute name raises `NotImplementedError`.
 
 The names of `typing` are resolved at compile time to objects like CPython's.
 A `TypeAlias` is its value, and calling a `TypedDict` class makes a dict.
 Source that `exec` runs can import `typing` if the program imports it too.
+The module can be used as a value too (`getattr(typing, name)`), which links all
+of its names.
 `float`, `bool` and `frozenset` parameters and the fields a dataclass
 `__init__` takes are not checked yet.
 

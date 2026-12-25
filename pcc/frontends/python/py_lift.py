@@ -56,6 +56,7 @@ from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
+from pcc.frontends.python.assigned_bases import lower_assigned_bases
 from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
 from pcc.frontends.python.vthread_loop_lowering import lower_vthread_loops
 from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
@@ -435,6 +436,16 @@ class _Lifter:
                     return bindings[name]
             index -= 1
         return None
+
+    def abstract_decorators(self) -> tuple:
+        """The spellings that name abc.abstractmethod in the scope being
+        lifted, by its imports (method_decorators.ABSTRACT_DECORATORS)."""
+        spellings = []
+        if self.marker_binding("abstractmethod") == _ABSTRACTMETHOD_BINDING:
+            spellings.append("abstractmethod")
+        if self.marker_binding("abc") == _ABC_BINDING:
+            spellings.append("abc.abstractmethod")
+        return tuple(spellings)
 
     def _lift_annotation(self, node) -> pa.Type:
         return _lift_type_in(node, self)
@@ -871,6 +882,7 @@ class _Lifter:
                 if self.dataclass_imports.member(base) == ("typing", "NamedTuple"):
                     refuse_conditional_fields(class_body)
         class_body = class_body + self._class_annotations(s)
+        abstract = self.abstract_decorators()
         self.exit_marker_scope()
         return pa.ClassDef(
             self._statement_span(s),
@@ -890,7 +902,8 @@ class _Lifter:
                             self.overload_names,
                             self.typing_aliases,
                         ),
-                    )
+                    ),
+                    abstract,
                 ),
                 self.function_depth > 0,
             ),
@@ -912,7 +925,10 @@ class _Lifter:
 
     def _s_ImportFrom(self, s: pp._ImportFrom) -> pa.ImportFrom:
         names_list = []
-        for m, a in s.names:
+        imported = s.names
+        if s.module == "abc" and not s.level and any(m == "*" for m, _alias in imported):
+            imported = [(name, None) for name in _ABC_PUBLIC_NAMES]
+        for m, a in imported:
             names_list.append((m, a))
             if not s.level:
                 self.dataclass_imports.note_import_from(s.module, m, a)
@@ -1883,6 +1899,14 @@ _TYPE_ALIAS_BINDING = "type alias"
 # typing forms. ``List`` bound to anything else is the program's own name.
 _TYPING_BINDING = "typing"
 _TYPING_MODULES = ("typing", "typing_extensions", "collections", "collections.abc", "types")
+# The marker_binding values of the module abc and of its abstractmethod.
+_ABC_BINDING = "abc"
+_ABSTRACTMETHOD_BINDING = "abc.abstractmethod"
+# ``from abc import *``: the compiler resolves abc's names one by one.
+_ABC_PUBLIC_NAMES = (
+    "ABC", "ABCMeta", "abstractclassmethod", "abstractmethod", "abstractproperty",
+    "abstractstaticmethod", "get_cache_token", "update_abstractmethods",
+)
 _TYPING_FORM_NAMES = ("List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable", "Any")
 
 
@@ -1955,10 +1979,14 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
             for module, alias in s.names:
                 if alias:
                     value = _PCC_PACKAGE_BINDING if module == "pcc" else ""
+                    if module == "abc":
+                        value = _ABC_BINDING
                     _bind_marker_name(bindings, alias, value)
                 else:
                     top = module.split(".")[0]
                     value = _PCC_PACKAGE_BINDING if top == "pcc" else ""
+                    if top == "abc":
+                        value = _ABC_BINDING
                     _bind_marker_name(bindings, top, value)
         elif isinstance(s, pp._ImportFrom):
             for name, alias in s.names:
@@ -1969,6 +1997,8 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
                     value = name
                 elif not s.level and s.module in _TYPING_MODULES:
                     value = _TYPING_BINDING
+                elif not s.level and s.module == "abc" and name == "abstractmethod":
+                    value = _ABSTRACTMETHOD_BINDING
                 _bind_marker_name(bindings, alias if alias else name, value)
         elif isinstance(s, pp._For):
             _bind_marker_target(s.target, bindings)
@@ -2282,13 +2312,15 @@ def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) ->
     ``asyncio.run(..., loop_factory=vt.event_loop)``, a
     TypedDict class statement makes its class, a name of typing used as a
     value reads the run-time object, an enum class statement
-    reports its members, a definition whose name an import also binds gets a
-    name of its own, freestanding integer constants fold to their values, and a
+    reports its members, a class whose bases the program assigns gets them as
+    values, a definition whose name an import also binds gets a name of its
+    own, freestanding integer constants fold to their values, and a
     builtin named as a value (``f = len``) gets its Python wrapper before
     inference (freestanding and runtime-port modules have none). Every path
     that lifts a module for compilation must finish it here. ``star_names``
     are the names that its star imports can bind, ``replaced_names`` those of
-    its definitions that other modules assign.
+    its definitions that other modules assign, with the marks of
+    assigned_bases.py.
     """
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_vthread_loops(lifted)
@@ -2297,6 +2329,7 @@ def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) ->
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)
+    lifted = lower_assigned_bases(lifted, replaced_names)
     lifted = lower_rebound_definitions(lifted, star_names, replaced_names)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))

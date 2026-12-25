@@ -11,7 +11,8 @@ from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS
-from pcc.frontends.python.inner_subclasses import subclass_rows
+from pcc.frontends.python.assigned_bases import BASES
+from pcc.frontends.python.inner_subclasses import ANY, subclass_rows
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 
@@ -1185,6 +1186,8 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
     that names no module write, which only keeps a global in object storage.
     The path is the module an import binds; the caller keeps the ones it
     compiles. An assignment to any object but ``self`` has the empty path.
+    ``C.__bases__ = value`` has the path of a class C of the module, and
+    ``type.__setattr__(C, "__bases__", value)`` counts too (assigned_bases.py).
     """
     from pcc.frontends.python.py_parse import _Assign as _PPAssign
     from pcc.frontends.python.py_parse import _Attr as _PPAttr
@@ -1261,16 +1264,23 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             pending.extend(stmt.body)
         elif stmt_type is _PPExpr:
             call = stmt.expr
-            if (type(call) is _PPCall and type(call.func) is _PPName
-                    and call.func.ident == "setattr" and len(call.args) == 3
-                    and type(call.args[1]) is _PPStr):
+            if type(call) is _PPCall and len(call.args) == 3 and type(call.args[1]) is _PPStr:
                 text = ""
                 for raw_text, _is_raw in call.args[1].parts:
                     text = text + raw_text
-                if text.isidentifier():
+                called = ""
+                if type(call.func) is _PPName:
+                    called = call.func.ident
+                elif type(call.func) is _PPAttr and text == BASES:
+                    called = call.func.name
+                if text.isidentifier() and (called == "setattr" or called == "__setattr__"):
                     setattr_writes.append((call.args[0], text))
     writes: list = []
     object_writes: dict = {}
+    classes = dict(aliases)
+    for stmt in raw_mod.body:
+        if type(stmt) is _PPClassDef:
+            classes.setdefault(stmt.name, module_name + "." + stmt.name)
     while targets:
         target = targets.pop()
         target_type = type(target)
@@ -1281,22 +1291,26 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
         elif target_type is _PPAttr:
             if target.name == "__class__":
                 needs_bodies = True
-            path = _closed_world_raw_dotted_path(target.obj, aliases)
+            path = _closed_world_raw_dotted_path(target.obj, classes if target.name == BASES else aliases)
             if path is not None:
                 writes.append((path, target.name))
-            elif type(target.obj) is not _PPName or target.obj.ident != "self":
+            elif target.name == BASES or type(target.obj) is not _PPName or target.obj.ident != "self":
                 object_writes[target.name] = True
     for receiver, name in setattr_writes:
         if name == "__class__":
             needs_bodies = True
-        path = _closed_world_raw_dotted_path(receiver, aliases)
+        path = _closed_world_raw_dotted_path(receiver, classes if name == BASES else aliases)
         if path is not None:
             writes.append((path, name))
         else:
             object_writes[name] = True
     for name in object_writes:
         writes.append(("", name))
-    return writes, needs_bodies, subclass_rows(raw_mod, module_name, aliases, library, source)
+    rows = subclass_rows(raw_mod, module_name, aliases, library, source)
+    if any(name == BASES for _path, name in writes):
+        # The new bases may be any classes.
+        rows.append((module_name, "", [""], [ANY], [ANY]))
+    return writes, needs_bodies, rows
 
 
 def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:

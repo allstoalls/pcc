@@ -51,6 +51,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from pcc.frontends.python.assigned_bases import BASES, assigned_bases
 from pcc.frontends.python.codegen.module_block_definitions import map_statement_blocks
 from pcc.frontends.python.pipeline_import_policy import owned_base
 from pcc.frontends.python.private_names import source_name
@@ -168,10 +169,11 @@ def _without_annotations(body, names):
 def replaced_definitions(attribute_writes, definitions) -> dict:
     """``{module: [name, ...]}`` for the definitions that other modules
     assign. ``attribute_writes`` has the assignments as ``(module, name)``;
-    ``definitions`` what defined_names gives for each module."""
-    replaced: dict = {}
+    ``definitions`` what defined_names gives for each module. Among them are
+    the classes that get other bases (assigned_bases)."""
+    replaced: dict = assigned_bases(attribute_writes, definitions)
     for module_name, name in attribute_writes:
-        if name in definitions.get(module_name, ()):
+        if name != BASES and name in definitions.get(module_name, ()):
             names = replaced.setdefault(module_name, [])
             if name not in names:
                 names.append(name)

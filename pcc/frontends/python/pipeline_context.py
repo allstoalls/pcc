@@ -176,6 +176,7 @@ def build_closed_world_context(
 
     _profile_end(profile, "build_closed_world_context_import_py_ast", import_t)
     import_t = _profile_begin(profile)
+    from pcc.frontends.python.assigned_bases import BASES
     from pcc.frontends.python.py_lift import finish_lifted_module as _finish_lifted_module
     from pcc.frontends.python.py_lift import lift_module as _lift_module
     from pcc.frontends.python.program_annotations import keeps_program_annotations
@@ -278,6 +279,8 @@ def build_closed_world_context(
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
         module_definitions[mod_name] = defined_names(ast_mod, star_names)
+        if _native_stdlib_root_for_path(src) is None and "class " in source:
+            module_definitions[mod_name].append(BASES)
         exports = {}
         module_annotated_globals = set()
         known_scalar_names = {}

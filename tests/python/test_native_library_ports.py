@@ -23,16 +23,17 @@ _UNCHANGED = (
     "_apple_support", "_ast_unparse", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
     "_opcode_metadata", "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio",
     "_pylong", "_pyrepl/__init__", "_pyrepl/pager", "_sitebuiltins", "_strptime", "_threading_local",
-    "_weakrefset", "antigravity", "argparse", "ast", "base64", "bdb", "bz2", "cProfile", "calendar", "cmd",
-    "code", "codecs", "codeop", "colorsys", "compileall", "configparser", "difflib", "dis", "doctest",
-    "filecmp", "fileinput", "fnmatch", "ftplib", "getopt", "getpass", "gettext", "glob", "graphlib", "gzip",
-    "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__", "http/client",
-    "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__", "json/tool",
-    "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc", "nturl2path", "numbers",
-    "opcode", "optparse", "pdb", "pickletools", "pkgutil", "platform", "plistlib", "poplib", "pprint",
-    "profile", "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
-    "profiling/tracing/_utils", "pstats", "pty", "py_compile", "pyclbr", "pydoc", "pydoc_data/__init__",
-    "pydoc_data/module_docs", "pydoc_data/topics", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
+    "_weakrefset", "abc", "antigravity", "argparse", "ast", "base64", "bdb", "bz2", "cProfile", "calendar",
+    "cmd", "code", "codecs", "codeop", "colorsys", "compileall", "configparser", "difflib", "dis",
+    "doctest", "filecmp", "fileinput", "fnmatch", "ftplib", "getopt", "getpass", "gettext", "glob",
+    "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__",
+    "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__",
+    "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
+    "nturl2path", "numbers", "opcode", "optparse", "pdb", "pickletools", "pkgutil", "platform", "plistlib",
+    "poplib", "pprint", "profile", "profiling/__init__", "profiling/tracing/__init__",
+    "profiling/tracing/__main__", "profiling/tracing/_utils", "pstats", "pty", "py_compile", "pyclbr",
+    "pydoc", "pydoc_data/__init__", "pydoc_data/module_docs", "pydoc_data/topics", "quopri", "reprlib",
+    "rlcompleter", "sched", "secrets",
     "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket", "socketserver", "ssl",
     "stat", "statistics", "string/__init__", "string/templatelib", "stringprep", "subprocess", "symtable",
     "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc",
@@ -231,7 +232,8 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "library_itertools", "warnings_module", "range_iterator_kinds", "bytes_io_views",
               "module_sys_attribute", "threading_replaced_class", "threading_native_members",
               "threading_deprecated_names", "file_state_checks", "replaced_import_function",
-              "asyncgen_hooks", "running_frames", "pyexpat_module", "module_type_calls"):
+              "asyncgen_hooks", "running_frames", "pyexpat_module", "module_type_calls",
+              "builtin_functions"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "multiprocessing_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):

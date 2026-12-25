@@ -386,6 +386,7 @@ py_func_get_defaults_metadata = extern(
 py_func_get_kwdefaults_metadata = extern(
     "py_func_get_kwdefaults_metadata", (c_ptr,), c_ptr
 )
+py_func_text_signature = extern("py_func_text_signature", (c_ptr,), c_ptr)
 pcc_capi_function_text = extern("pcc_capi_function_text", (c_ptr, c_int64), c_ptr)
 pcc_class_answers_dunder_class = extern("pcc_class_answers_dunder_class", (c_ptr,), c_int64)
 py_weakref_call_object = extern("py_weakref_call_object", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -6726,6 +6727,10 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return pcc_capi_function_text(o, 0)
             if strcmp(name, cstr("__text_signature__")) == 0:
                 return pcc_capi_function_text(o, 1)
+        elif strcmp(name, cstr("__text_signature__")) == 0 and _func_type_tag(o) == -4:
+            text_signature = py_func_text_signature(o)
+            if ptr_is_null(text_signature) == 0 or py_err_occurred() != 0:
+                return text_signature
         if _cstr_is_dunder_doc(name) != 0:
             none = global_load_ptr("py_None")
             py_incref(none)

@@ -293,6 +293,22 @@ def test_abstract_methods_are_computed_at_run_time_not_declared():
     assert "__abstractmethods__" not in text
 
 
+@pytest.mark.parametrize("header,decorator,marks", [
+    ("from abc import abstractmethod\n", "abstractmethod", True),
+    ("import abc\n", "abc.abstractmethod", True),
+    ("from elsewhere import abstractmethod\n", "abstractmethod", False),
+    ("def abstractmethod(f):\n    return f\n", "abstractmethod", False),
+    ("from abc import abstractmethod\nabstractmethod = print\n", "abstractmethod", False),
+    ("import abc\ntry:\n    import abc\nexcept ImportError:\n    abc = None\n", "abc.abstractmethod", False),
+    ("from abc import abstractproperty\n", "abstractproperty", False),
+])
+def test_the_import_says_whether_a_decorator_is_abstractmethod(header, decorator, marks):
+    """class lowering marks abc's own; any other one is called."""
+    module = parse_and_lift(header + "class A:\n    @" + decorator + "\n    def f(self): pass\n", "names.py", "names")
+    body = module.body[-1].body
+    assert [getattr(stmt, "name", None) for stmt in body] == (["f"] if marks else ["__pcc_decorated__f", None])
+
+
 @pytest.mark.parametrize("header,metaclass", [
     ("from abc import ABCMeta\n", "ABCMeta"),
     ("import abc\n", "abc.ABCMeta"),

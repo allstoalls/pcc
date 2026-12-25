@@ -5,6 +5,10 @@ from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i32, store_i64
 import _posixcall as _k
 from _posix_linux import _ARM
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 _page_size = extern("getpagesize", (), c_int)
 
 CLONE_FILES = 0x400

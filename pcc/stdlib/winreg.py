@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import sys
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if sys.platform != "win32":
     raise ModuleNotFoundError("No module named 'winreg'", name="winreg")
 

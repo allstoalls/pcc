@@ -3,6 +3,10 @@
 import _posixcall as _k
 from _posix_darwin import _filled_name
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 CLD_CONTINUED = 6
 CLD_DUMPED = 3
 CLD_EXITED = 1
