@@ -822,16 +822,16 @@ def _runtime_signatures_part_19():
     # In-place list.sort with a key callable over leased slots; 0 or -1.
     "py_list_sort_keyed": (_I64, [_PYOBJ, _PYOBJ, _I64], False),
     "py_list_sort_by_keys": (_I64, [_PYOBJ, _PYOBJ, _I64], False),
-    }
-
-
-def _runtime_signatures_part_20():
-    return {
     "py_obj_index_i64": (_I64, [_PYOBJ], False),
     "py_obj_index": (_PYOBJ, [_PYOBJ], False),
     "py_obj_index_slots": (_I64, [_PTR, _PTR], False),
     "py_obj_index_i64_slots": (_I64, [_PTR], False),
     "py_index_i64_checked_slots": (_I64, [_PTR], False),
+    }
+
+
+def _runtime_signatures_part_20():
+    return {
     "py_recursion_enter": (_I64, [_PTR, _PTR], False),
     "py_recursion_leave": (_VOID, [_PTR, _I64], False),
     "py_frame_push": (_VOID, [_PTR, _PTR], False),
