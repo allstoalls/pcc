@@ -210,6 +210,9 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
 # type.mro(C), int.__subclasses__(), dict.__call__(a=1).
 _NATIVE_METACLASS_TYPE_MEMBERS = frozenset((
     "__call__", "__instancecheck__", "__subclasscheck__", "__subclasses__", "mro"))
+# What every builtin type but type takes from object as it is, so object's
+# entry answers: tuple.__getattribute__(self, name) in a tuple subclass.
+_INHERITED_OBJECT_MEMBERS = frozenset(("__getattribute__", "__setattr__", "__delattr__"))
 
 
 def folded_int_literal(expr: Expr) -> object:
@@ -1221,6 +1224,7 @@ class UnaryCallLoweringMixin:
             # __init__ or __str__, or the one it inherits.
             native_members = NATIVE_EXCEPTION_NAMESPACE_MEMBERS
         if ((attr.name in native_members or attr.name in _NATIVE_METACLASS_TYPE_MEMBERS
+                or attr.name in _INHERITED_OBJECT_MEMBERS and builtin_name != "type"
                 # frozenset is native throughout: its type object answers a
                 # missing member with CPython's AttributeError.
                 or builtin_name == "frozenset")

@@ -329,6 +329,106 @@ def test_object_members_through_the_class_match_cpython(tmp_path, monkeypatch, p
     _run_on_five_collectors(tmp_path, "object_members", source, expected)
 
 
+def test_object_access_methods_through_builtin_types_match_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
+    # A subclass of any builtin type hands its lookups on to base.__getattribute__
+    # and its stores to base.__setattr__ and __delattr__, all of them object's.
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+
+    source = textwrap.dedent(
+        """
+        def attempt(action, *args):
+            try:
+                return repr(action(*args))
+            except Exception as error:
+                return type(error).__name__ + ": " + str(error)
+
+
+        def looked_up(base):
+            # One class below each builtin type, as mock's call lists are.
+            class Named(base):
+                def __getattribute__(self, name):
+                    if name.startswith("hidden"):
+                        raise AttributeError(name)
+                    return base.__getattribute__(self, name)
+            return Named
+
+
+        class Pair(tuple):
+            def __getattribute__(self, name):
+                if name in tuple.__dict__:
+                    raise AttributeError(name)
+                return tuple.__getattribute__(self, name)
+
+
+        class Items(list):
+            def __getattribute__(self, name):
+                return ("list", list.__getattribute__(self, name))
+
+            def __setattr__(self, name, value):
+                list.__setattr__(self, name, value * 2)
+
+            def __delattr__(self, name):
+                list.__delattr__(self, name)
+
+
+        class Table(dict):
+            def __getattribute__(self, name):
+                return ("dict", dict.__getattribute__(self, name))
+
+
+        class Text(str):
+            def __getattribute__(self, name):
+                return ("str", str.__getattribute__(self, name))
+
+
+        class Raw(bytes):
+            def __getattribute__(self, name):
+                return ("bytes", bytes.__getattribute__(self, name))
+
+
+        class Number(int):
+            def __getattribute__(self, name):
+                return ("int", int.__getattribute__(self, name))
+
+
+        class Real(float):
+            def __getattribute__(self, name):
+                return ("float", float.__getattribute__(self, name))
+
+
+        class Unique(set):
+            def __getattribute__(self, name):
+                return ("set", set.__getattribute__(self, name))
+
+
+        class Failure(Exception):
+            def __getattribute__(self, name):
+                return ("error", Exception.__getattribute__(self, name))
+
+
+        pair = Pair((1, 2))
+        pair.parent = 5
+        print(pair.parent, getattr(pair, "count", "no count"), attempt(lambda: pair.other))
+        items = Items([1])
+        items.size = 4
+        print(items.size, attempt(lambda: items.other), len(items))
+        del items.size
+        print(attempt(lambda: items.size))
+        for made in (Table(a=1), Text("t"), Raw(b"r"), Number(3), Real(2.5), Unique([1]), Failure("f")):
+            made.label = "x"
+            print(made.label, attempt(lambda: made.missing))
+        print(tuple.__getattribute__((1, 2, 1), "count")(1), str.__getattribute__("a", "upper")())
+        print(tuple.__getattribute__([1, 1], "count")(1))
+        print(attempt(lambda: tuple.__getattribute__((1,))))
+        print(attempt(lambda: tuple.__setattr__((1,), "a", 2)))
+        print(looked_up(tuple)((1, 2)).count(1))
+        """
+    )
+    _run_on_five_collectors(
+        tmp_path, "builtin_type_access_methods", source, _cpython_output(source),
+    )
+
+
 def test_codegen_member_tables_match_the_runtime_namespaces():
     # A call through a builtin type name (dict.get, Exception.__str__) takes
     # the native type object only for members its namespace provides; the
