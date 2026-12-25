@@ -117,6 +117,11 @@ INVALID = (
      "int f(){S s={42};return 0;}", "cpp.member-access"),
     ("copy-list-nonexplicit-narrowing", "struct S{S(int);};int f(){S s={1.0};return 0;}", "cpp.narrowing-conversion"),
     ("scalar-copy-nullptr-not-bool", "struct S{S(bool);};int f(){S s=nullptr;return 0;}", "cpp.no-viable-overload"),
+    # C++17 [dcl.constexpr]: a constexpr constructor definition must
+    # initialize every non-variant non-static data member. Keep the exact
+    # original and PCC's existing diagnostic; the strict reference rejects it.
+    ("constexpr-uninitialized-member", "struct S{constexpr S(int){}int value;};",
+     "cpp.unsupported.classes"),
     ("explicit-field", "struct S{explicit int n;};", "cpp.invalid-explicit"),
     ("explicit-ordinary-method", "struct S{explicit int f();};", "cpp.invalid-explicit"),
     ("explicit-destructor", "struct S{explicit ~S();};", "cpp.invalid-explicit"),
@@ -129,8 +134,6 @@ INVALID = (
 )
 
 DEFERRED = (
-    ("constexpr-uninitialized-member", "struct S{constexpr S(int){}int value;};",
-     "cpp.unsupported.classes"),
     ("constexpr-ctor-without-definition", "struct S{constexpr S(int);int n;};",
      "cpp.unsupported.classes"),
 )
