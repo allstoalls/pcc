@@ -257,7 +257,9 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
         elif pointer_type(first) or pointer_type(second):
             dtype = parser._composite_pointer_type(consequent, alternative, coord)
         elif parser.types.arithmetic_operand(first) and parser.types.arithmetic_operand(second):
-            dtype = parser.types.common(first, second)
+            from pcc.frontends.cpp.bit_fields import promoted
+            consequent, alternative = promoted(parser, consequent, coord), promoted(parser, alternative, coord)
+            dtype = parser.types.common(consequent.dtype, alternative.dtype)
         else:
             raise CppDiagnostic('cpp.invalid-operands', 'incompatible conditional operands', coord)
 

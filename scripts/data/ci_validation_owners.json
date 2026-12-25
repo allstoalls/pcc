@@ -411,6 +411,83 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[arrays]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[classes-and-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constant-evaluation]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[initialized]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[layout]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[library-calls]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[promotion]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[union-of-flags]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[updates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_bit_fields.py::test_programs_run_natively_with_owned_compile_assemble_and_link[variadic-arguments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_bit_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[counts-and-powers]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

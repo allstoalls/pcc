@@ -172,7 +172,7 @@ class Expression:
         self.assignment_result = assignment_result
         # The left operand and the converted value of that simple assignment.
         self.assigned = None
-        self.bit_field = False
+        self.bit_field = 0  # The width of the bit-field that this names.
         self.constant_fact = constant_fact
         # Typed evaluation plan for discarding a class/nullptr_t glvalue,
         # without fetching its stored value. None is a proven effect-free
@@ -3375,7 +3375,7 @@ class CppParser:
         if expression.symbol is not None and expression.symbol.kind == "function":
             self._unsupported(self._peek(), "function-to-pointer conversion")
 
-    def _expression(self, template_argument=False):
+    def _expression(self, template_argument=False, assignment=True):
         if self._peek().value == "throw":
             from pcc.frontends.cpp.exceptions import throw_expression
             return throw_expression(self)
@@ -3394,6 +3394,8 @@ class CppParser:
             finally:
                 self.constant_skipped = skipped
             return conditional_expression(self, lhs, consequent, alternative, question.coord)
+        if not assignment:
+            return lhs
         if self._peek().value in ("+=", "-=", "*=", "/=", "%=", "<<=", ">>=",
                                   "&=", "^=", "|="):
             assignment = self.cursor.take()
@@ -3413,8 +3415,6 @@ class CppParser:
         return lhs
 
     def _compound_assignment_expression(self, operator, lhs, rhs, coord):
-        if getattr(lhs, "bit_field", False):
-            raise CppDiagnostic("cpp.unsupported.classes", "compound bit-field assignment needs a single receiver", coord)
         if array_type(lhs.dtype):
             raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
@@ -3464,6 +3464,11 @@ class CppParser:
         ptr_name = self._fresh_projection_name("__pcc_cpp_compound_ptr_")
         rhs_type = self.types.promote(rhs.dtype) if pointer else unqualified(rhs.dtype)
         rhs_decl = self._decl(rhs_name, rhs_type, coord, self._convert(rhs, rhs_type, coord))
+        if lhs.bit_field:
+            self._convert(self._binary_expression(operator, lhs, rhs, coord), dtype, coord)
+            from pcc.frontends.cpp.bit_fields import update as update_bit_field
+            return update_bit_field(self, lhs, lambda node: c_ast.StmtExpr(c_ast.Compound([rhs_decl, c_ast.Assignment(
+                operator + "=", node, c_ast.ID(rhs_name, coord), coord)], coord), coord), coord)
         address = (lhs.node.expr if isinstance(lhs.node, c_ast.UnaryOp) and lhs.node.op == "*"
                    else c_ast.UnaryOp("&", lhs.node, coord))
         ptr_decl = self._decl(ptr_name, PointerType(dtype), coord, address)
@@ -3660,6 +3665,9 @@ class CppParser:
             if called is not None:
                 return called
         reject_pending('binary operator', coord, lhs, rhs)
+        if lhs.bit_field or rhs.bit_field:
+            from pcc.frontends.cpp.bit_fields import promoted
+            lhs, rhs = promoted(self, lhs, coord), promoted(self, rhs, coord)
         if operator == "<=>":
             from pcc.frontends.cpp.three_way_comparisons import compare
             return compare(self, lhs, rhs, coord)
@@ -4179,6 +4187,13 @@ class CppParser:
         if self.template_function is not None:
             return Expression(Pattern("increment", coord, (operator, postfix), [expression]),
                               dtype, not postfix)
+        if expression.bit_field:
+            from pcc.frontends.cpp.bit_fields import update as update_bit_field
+            updated = update_bit_field(self, expression, lambda node: c_ast.UnaryOp(
+                "p" + operator if postfix else operator, node, coord), coord)
+            if postfix:
+                updated.assignment_result, updated.bit_field = False, 0
+            return updated
         fact = not_constant(dtype, "modification of a runtime object", coord)
         # Capture the typed object's address once for both forms. In
         # particular a pointer-to-array formal can arrive through C's erased
@@ -4291,6 +4306,9 @@ class CppParser:
         if is_enum_type(expression.dtype) and unqualified(expression.dtype).scoped:
             raise CppDiagnostic("cpp.invalid-operands", "scoped enum has no builtin unary arithmetic conversion", coord)
         dtype = None
+        if operator != "!":
+            from pcc.frontends.cpp.bit_fields import promoted
+            expression = promoted(self, expression, coord)
         if not dependent(expression.dtype):
             if (pointer_type(expression.dtype) or unqualified(expression.dtype) == "nullptr") and operator != "!":
                 raise CppDiagnostic("cpp.unsupported.pointer-operators", "unary pointer operator is not implemented", coord)
@@ -5048,7 +5066,7 @@ class CppParser:
                 else:
                     result = member_access(self, this, "->", token)
             result.decltype_entity = symbol.dtype
-            result.bit_field = getattr(symbol, "bool_bit_field", False)
+            result.bit_field = symbol.bit_width
             if name.global_scope or len(name.parts) > 1:
                 result.qualified_member = symbol
             return result

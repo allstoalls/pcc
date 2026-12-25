@@ -156,7 +156,8 @@ def direct_binding(expression, destination):
 
 def referred_object(expression, destination):
     """[dcl.init.ref]/5.2.1: an xvalue gives its own object to a `const T &` or a `T &&`."""
-    expression = referenced(expression, destination)
+    from pcc.frontends.cpp.bit_fields import referred_value
+    expression = referred_value(referenced(expression, destination), destination)
     denoted = expression.xvalue_object
     if denoted is None or not (destination.rvalue or binds_temporary(destination.referent)) or not direct_binding(
             denoted, ReferenceType(destination.referent)):
@@ -295,7 +296,7 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
         if not expression.materialized:
             raise CppDiagnostic('cpp.invalid-reference-binding',
                                 'an rvalue reference cannot bind directly to an lvalue', coord)
-    if getattr(expression, "bit_field", False):
+    if expression.bit_field and expression.lvalue:
         if binds_temporary(destination.referent):
             raise CppDiagnostic('cpp.unsupported.reference-temporaries',
                                 'binding a bit-field requires a separate temporary', coord)

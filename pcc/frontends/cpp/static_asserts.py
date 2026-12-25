@@ -8,12 +8,12 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.string_literals import decode
 
 
-def constant_expression(parser):
+def constant_expression(parser, assignment=True):
     """An expression that is evaluated here, also in an operand that is not, as in `sizeof(char[N])`."""
     depth, parser.unevaluated_depth = parser.unevaluated_depth, 0
     parser.constant_manifest += 1
     try:
-        return parser._expression()
+        return parser._expression(assignment=assignment)
     finally:
         parser.constant_manifest -= 1
         parser.unevaluated_depth = depth

@@ -166,8 +166,9 @@ def _extended_value(parser, expression, referent, coord):
 def _extended_scalar(parser, expression, reference, coord):
     """[dcl.init.ref]/5.2.2: a scalar that is no lvalue of the referent's type gets an object."""
     from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.bit_fields import referred_value
     from pcc.frontends.cpp.references import conversion_rank, direct_binding, referred_object
-    referent = unqualified(reference.referent)
+    referent, expression = unqualified(reference.referent), referred_value(expression, reference)
     if (is_class_type(referent) or is_class_type(expression.dtype) or expression.assignment_result
             or referred_object(expression, reference) is not expression
             or direct_binding(expression, ReferenceType(reference.referent))

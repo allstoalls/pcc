@@ -642,17 +642,15 @@ objects stay under `cpp.unsupported.volatile`. Partial specializations also
 match `T[]` and `T[N]`, and `char16_t` and `char32_t` are distinct types
 ([tests](../tests/cpp/test_cpp_qualified_template_types.py)).
 
-For [class.bit], named `bool` fields of literal width one are supported in
-non-union classes. They share unsigned byte storage, starting with the low
-bit on the supported little-endian targets. Member expressions and assignment
-conversions retain the C++ type `bool`. The [layout and execution tests](../tests/cpp/test_cpp_boolean_bit_fields.py)
-compare size, bytes, constructors and updates with a C++17 reference. The
-default member initializer on a bit-field is a C++20 extension and has a
-separate C++20 reference. The preprocessor still advertises C++17.
-Other widths and types, compound updates, glvalue selection by address
-and temporary materialization for a const reference remain
-`explicitly_unimplemented`. The first three use `cpp.unsupported.classes`
-and the last uses `cpp.unsupported.reference-temporaries`.
+A bit-field ([class.bit], `bit_fields.py`) can have each integral and enumeration type of at most
+64 bits, a constant width up to the size of the type, and no name. A `bool` has the width one
+([layout and execution tests](../tests/cpp/test_cpp_boolean_bit_fields.py)). The layout is that of the
+Itanium C++ ABI on macOS and Linux ([tests](../tests/cpp/test_cpp_bit_fields.py)). A bit-field
+narrower than `int` is promoted to `int`, all updates work, and a reference to a const type binds
+to a temporary object. A default member initializer of a bit-field is a C++20 extension, and the
+preprocessor still advertises C++17. Diagnosed are wider widths, unnamed bit-fields of a
+union, `c ? s.a : s.b` between two bit-fields, the update of an update's result, and on Windows
+all but `bool`.
 
 The [thread storage tests](../tests/cpp/test_cpp_constinit_thread_local.py)
 use C++20 [dcl.constinit] as the reference for this extension. `static`,

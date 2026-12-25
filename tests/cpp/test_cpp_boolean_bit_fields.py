@@ -81,8 +81,6 @@ def test_bit_field_execution_against_reference(tmp_path, monkeypatch, name):
     "return sizeof(Flags::flag);",
     "bool *p = &(s.flag); return 0;",
     "bool &r = s.flag; return 0;",
-    "s.flag |= true; return 0;",
-    "const bool &r = s.flag; return 0;",
     "return sizeof(s.flag = true);",
     "return sizeof((s.flag, s.flag));",
     "return sizeof((s.other ? s.other : s.flag));",
@@ -96,8 +94,18 @@ def test_bit_fields_never_acquire_an_ordinary_address(body):
                                 "cpp.unsupported.reference-temporaries")
 
 
-@pytest.mark.parametrize("decl", ("unsigned a:1;", "bool a:0;", "bool a:2;", "bool a:1+0;"))
-def test_other_widths_and_types_stay_diagnosed(decl):
+@pytest.mark.parametrize("decl,code", (
+    ("bool a:0;", "cpp.invalid-bit-field"), ("bool a:2;", "cpp.unsupported.classes")))
+def test_other_widths_stay_diagnosed(decl, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser().parse("struct S {" + decl + "};")
-    assert error.value.code == "cpp.unsupported.classes"
+    assert error.value.code == code
+
+
+@pytest.mark.parametrize("source", (
+    "struct S { bool a:1+0; };",
+    "struct S { bool a:1; }; void test(S &s) { s.a |= true; }",
+    "struct S { bool a:1; }; int test(S &s) { const bool &r = s.a; return r; }",
+))
+def test_former_gaps_are_admitted(source):
+    CppParser().parse(source)

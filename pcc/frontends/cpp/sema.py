@@ -76,6 +76,7 @@ class Symbol:
         self.address_name = None  # The C parameter that points to the object (class_parameters.py).
         self.method_ref_qualifier = None  # "&" or "&&" after the parameters of a member function.
         self.member_alignment = 0  # What `alignas` requests for a data member.
+        self.bit_width = 0  # The width of a data member that is a bit-field.
         self.overloads = []
         self.template_parameters = ()
         self.scalar_reference_template = False

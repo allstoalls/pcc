@@ -189,6 +189,7 @@ class ClassDefinition:
         self.class_key = class_key
         self.access = "private" if class_key == "class" else "public"
         self.members = []
+        self.unnamed_bit_fields = []
         self.method_declarations = []
         self.awaited_declarations = []  # Of functions that are no members (pending_signatures.py).
         self.nested_definitions = []
@@ -436,20 +437,17 @@ class ClassDefinition:
 
     def c_declaration(self, project_type):
         require_complete(self.dtype, self.dtype.coord)
-        # The C frontend represents _Bool as an i1 value. A bool bit-field
-        # occupies one bit of an unsigned byte allocation unit. Its C++
-        # semantic type, member conversions and overloads remain bool.
+        from pcc.frontends.cpp.bit_fields import c_field, in_order
         declarations = [
+            c_field(project_type, member.c_name, member.dtype, member.bit_width, member.coord) if member.bit_width else
+            c_field(project_type, None, member.dtype, member.width, member.coord) if member.kind == "unnamed" else
             c_ast.Decl(
-                member.c_name, [], [], [],
-                project_type(member.c_name, "unsigned char" if getattr(member, "bool_bit_field", False)
-                             else member.dtype, member.coord),
-                None, c_ast.Constant("int", "1", member.coord)
-                if getattr(member, "bool_bit_field", False) else None, member.coord,
+                member.c_name, [], [], [], project_type(member.c_name, member.dtype, member.coord),
+                None, None, member.coord,
                 align=() if not member.member_alignment else (c_ast.Alignas(
                     c_ast.Constant("int", str(member.member_alignment), member.coord), member.coord),),
             )
-            for member in self.members
+            for member in in_order(self)
         ]
         if self.bases:
             from pcc.frontends.cpp.base_layout import base_fields
@@ -902,7 +900,16 @@ def _parse_class_definition(parser, keyword, dtype):
             prior_data = False
             function_member = False
             while True:
+                from pcc.frontends.cpp.bit_fields import declare_unnamed, width as bit_width
                 from pcc.frontends.cpp.operators import declaration_name, invalid_declaration
+                if parser._peek().value == ":":
+                    if alignment:
+                        raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
+                    declare_unnamed(parser, definition, base)
+                    prior_data = True
+                    if not parser._accept(","):
+                        break
+                    continue
                 # add_member() requires trivial special members of an array's class.
                 member, member_type = parser._declarator(
                     base, allow_class_element=True, parse_name=lambda: declaration_name(parser))
@@ -932,12 +939,9 @@ def _parse_class_definition(parser, keyword, dtype):
                     function_member = True
                     break
                 bit_field = parser._accept(":")
-                if bit_field is not None:
-                    if (dtype.is_union or unqualified(member_type) != "bool"
-                            or parser._accept("1") is None or parser._peek().value not in ("=", ",", ";")):
-                        _unsupported(bit_field, "only named one-bit bool fields in non-union classes are implemented")
+                bits = 0 if bit_field is None else bit_width(parser, member_type, bit_field, True)
                 symbol = definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
-                symbol.bool_bit_field = bit_field is not None
+                symbol.bit_width = bits
                 symbol.member_alignment = alignment
                 if alignment and bit_field is not None:
                     raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
@@ -1427,7 +1431,7 @@ def data_member(parser, expression, operator, symbol, dtype, coord):
         return named(type(expression), node, symbol, coord)
     result = type(expression)(node, result_type, lvalue=True, decltype_entity=symbol.dtype,
                               constant_fact=glvalue_fact(result_type, parser.types, coord))
-    result.bit_field = getattr(symbol, "bool_bit_field", False)
+    result.bit_field = symbol.bit_width
     if is_class_type(result_type) or unqualified(result_type) == "nullptr":
         # Selecting a class or nullptr_t subobject as a glvalue does not load that object.
         # Keep only evaluation required by its base, with the nominal/member

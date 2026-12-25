@@ -11,6 +11,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.backend.self_backend_target_match import (
     is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
 )
+from pcc.frontends.cpp.bit_fields import promoted
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
     ConstType, PointerType, array_type, contains_function, is_enum_type,
@@ -39,6 +40,7 @@ def convert_ellipsis_arguments(parser, arguments, coord):
     """
     converted = []
     for argument in arguments:
+        argument = promoted(parser, argument, coord)
         source = unqualified(argument.dtype)
         if is_enum_type(source) and source.scoped:
             raise CppDiagnostic("cpp.unsupported.variadic-argument",

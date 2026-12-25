@@ -51,7 +51,7 @@ def _member(parser, dtype):
     if symbol.used_member is not None:
         symbol = symbol.used_member
         declaring = symbol.class_owner
-    if getattr(symbol, "bool_bit_field", False):
+    if symbol.bit_width:
         raise CppDiagnostic("cpp.invalid-offsetof", "a bit-field has no offset", name.coord)
     position = 0
     if declaring is not owner:
