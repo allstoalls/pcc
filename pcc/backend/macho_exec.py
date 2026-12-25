@@ -2227,11 +2227,9 @@ def _prepare_executable_image(
                             relocations = _apply_native_text_rows(
                                 rows, text_runs, out.data, out.addr, native_targets, native_stubs,
                             )
-                        else:
-                            relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
                         import sys as execution_runtime
                         if execution_runtime.implementation.name == "cpython":
-                            from .macho_host_text import apply_defined_text_rows
+                            from .macho_host_text import apply_defined_text_rows, in_run_order
                             remaining = apply_defined_text_rows(
                                 rows, out.data, out.addr,
                                 [sym_addr.get(name) for name in names_all],
@@ -2239,8 +2237,9 @@ def _prepare_executable_image(
                                 stubs=[stub_addr.get(name) for name in names_all],
                             )
                             if remaining is not None:
-                                remaining = set(remaining)
-                                relocations = [row for row in relocations if row in remaining]
+                                relocations = in_run_order(remaining, text_runs)
+                        if relocations is None:
+                            relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
             else:
                 relocations = obj.iter_relocations(sec, ordered=True)
             import sys as execution_runtime

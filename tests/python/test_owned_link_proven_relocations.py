@@ -446,6 +446,19 @@ def test_host_text_pass_leaves_unusual_rows_to_the_general_loop():
         0x94000400, 0x90000021, 0x9119E022, 0x90000001, 0xF9400022)
 
 
+
+def test_rows_left_over_keep_the_general_order():
+    from types import SimpleNamespace
+    from pcc.backend.macho_host_text import in_run_order
+    from pcc.backend.native_object import OwnedMergedSourceView
+
+    runs = ((0, 3), (3, 0), (3, 4), (7, 2))
+    order = OwnedMergedSourceView._text_run_indices(SimpleNamespace(), runs)
+    assert order == [7, 8, 3, 4, 5, 6, 0, 1, 2]
+    for left in ([], [0, 2, 3, 6, 8], list(range(9))):
+        assert in_run_order(left, runs) == [row for row in order if row in left]
+
+
 _MACHO_ROW_PROGRAM = '''
 import struct
 from typing import cast
