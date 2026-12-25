@@ -228,9 +228,9 @@ def test_a_vector_shape_counts_the_keyword_only_formals():
     assert native_vector_shape(_formals("pos", "kw_only", "kw_only")) == 3 + 2 * 256
     assert native_vector_shape(_formals("kw_only")) == 1 + 256
     assert native_vector_shape(_formals(*["kw_only"] * (NATIVE_VECTOR_MAX_ARGS + 1))) is None
-    for kind in ("*args", "**kwargs"):
-        assert native_vector_shape(_formals("pos", kind)) is None
-    assert native_vector_shape(_formals("pos", "*args", "kw_only")) is None
+    assert native_vector_shape(_formals("pos", "*args")) == 2 + 65536
+    assert native_vector_shape(_formals("pos", "**kwargs")) == 2 + 2 * 65536
+    assert native_vector_shape(_formals("*args", "kw_only", "**kwargs")) == 3 + 256 + 3 * 65536
 
 
 def test_borrowing_requires_a_synchronous_pointer_abi(tmp_path):
@@ -431,7 +431,7 @@ def test_vector_method_call_allocates_no_argument_tuple(tmp_path, pcc_runtime_ar
     rows = {label: (total, float(per_call))
             for label, total, per_call in (line.split() for line in run.stdout.splitlines())}
     assert rows["VECTOR"][0] == rows["TUPLE"][0] == expected_total, run.stdout
-    # A keyword-only method needs both (self, r, 1) and the bound tuple.
-    # The vector entry needs at most the caller's (r, 1).
-    assert rows["TUPLE"][1] - rows["VECTOR"][1] >= 1.5, run.stdout
-    assert rows["VECTOR"][1] < 1.5, run.stdout
+    # A method with *args needs the one tuple that it receives. The other
+    # method needs at most the caller's (r, 1).
+    assert 0.9 < rows["TUPLE"][1] - rows["VECTOR"][1] < 1.5, run.stdout
+    assert rows["VECTOR"][1] < 0.5, run.stdout

@@ -1,18 +1,19 @@
 """Project the ownership mask of a vector call from py_func.py.
 
 ``_vector_bind_rest`` fills the words of the formals that got no positional
-argument. It sets the bit of a word that owns its value, which the value of a
-keyword from a mapping does. One loop releases those words when the call goes
+argument. It sets the bit of a word that owns its value: the value of a
+keyword from a mapping, the tuple made for ``*args`` and the dictionary made
+for ``**kwargs``. One loop releases those words when the call goes
 to the binder after all, and one in ``_vector_finish_owned`` when the function
 has returned.
 
 This translator reads from the source which bit the first loop sets, which
 bit and which word the other two take, where each loop starts and how it
-steps. A digest covers everything else in the two functions and in their
-caller. After a change there, review the projection and run this module with
+steps. A digest covers everything else in the two functions, in their caller
+and in the two functions that make a tuple and a dictionary. After a change there, review the projection and run this module with
 ``--locks``. A mask is a list of its set bits; it has room for them, because
 a frame has at most eight words. ``named`` and ``plain`` stand for what the
-lookup and the signature say, so the theorems hold for every call.
+kind of a formal, the lookup and the signature say, so the theorems hold for every call.
 """
 from __future__ import annotations
 
@@ -22,7 +23,8 @@ from pathlib import Path
 import sys
 
 SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_func.py'
-FUNCTIONS = ('_vector_bind_rest', '_vector_finish_owned', '_vector_call_bound')
+FUNCTIONS = ('_vector_bind_rest', '_vector_finish_owned', '_vector_call_bound',
+             '_vector_rest_tuple', '_vector_rest_mapping')
 CONSTANTS = ('_VECTOR_FRAME_BYTES', '_VECTOR_FRAME_CAPTURES_SLOT', '_VECTOR_FRAME_ARGS_SLOT')
 
 
@@ -58,7 +60,12 @@ def taken(parent, field):
 
 
 def bit(node):
-    """The position ``p`` of ``1 << p``."""
+    """The position ``p`` of ``1 << p``, which the runtime may spell with its intrinsic."""
+    if isinstance(node, ast.Call) and ast.unparse(node.func) == 'logical_shift_left_i64' and len(node.args) == 2:
+        require(ast.unparse(node.args[0]) == '1', 'bit')
+        term = number(node.args[1])
+        node.args[1] = ast.Constant(0)
+        return term
     require(isinstance(node, ast.BinOp) and isinstance(node.op, ast.LShift) and ast.unparse(node.left) == '1', 'bit')
     return taken(node, 'right')
 
@@ -134,9 +141,11 @@ def project(text=None):
 
 
 LOCKS = {
-    '_vector_finish_owned': 'ba5d6f2b3172af546c02a0f2f9321990a600ac8f18c8cb6bd84fd050b1c99d6a',
-    '_vector_bind_rest': '85f72007fad069ca5cb0c36839a0cb62859a65faf039f11e96596e029ebc7ee4',
-    '_vector_call_bound': 'e6b34642d12519b394f23b25adcdc9f78d27647cf7a8512efc45daae5b27a3ee',
+    '_vector_finish_owned': 'b1eacf05d3712aeb1351dd75a0b83617df031279651e744b6742e1418a39d307',
+    '_vector_rest_tuple': '9e88a8b447ec66a14281fe15b673365cb4966cbc0c4d5709069dea5b8efb7268',
+    '_vector_rest_mapping': 'd123c1de0d5a1a5f77c4dda80187f567a68b49b3eda69fd90718d8fd61630a1e',
+    '_vector_bind_rest': '30329ba6f697d70ca1a83b2f2478b815aef0d2be0bf35d2ea835ea641a72ecc3',
+    '_vector_call_bound': 'f36faa6b0f6867ebef1fbcb2af92d5aba7695a99f19be8cb7e6bb486d7f4417f',
     '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
     '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
     '_VECTOR_FRAME_ARGS_SLOT': 'dcce64221460ae02ade35eabf689c8afe44d59a36c7cf9a2a9db244a4284ded2',

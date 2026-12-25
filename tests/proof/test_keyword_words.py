@@ -9,17 +9,17 @@ from tests.proof.support import confirm_natively
 
 PROOF = Path(extract.__file__).parent
 
-OWNED = 'owned = owned | (1 << index)'
+OWNED = 'owned = owned | logical_shift_left_i64(1, index)'
 FINISH = '''    index: int = 0
     while index < _VECTOR_FRAME_MAX_ARGS:
-        if (owned & (1 << index)) != 0:
+        if (owned & logical_shift_left_i64(1, index)) != 0:
             pcc_gc_store_root(ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE), null())
         index = index + 1
 '''
 REFUSE = '''    index = given
     while index < arity:
         word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
-        if (owned & (1 << index)) != 0:
+        if (owned & logical_shift_left_i64(1, index)) != 0:
             pcc_gc_store_root(word, null())
         index = index + 1
 '''
@@ -42,15 +42,15 @@ def test_the_theorems_check():
 
 
 @pytest.mark.parametrize('old,new', [
-    (OWNED, 'owned = owned | (1 << index + 1)'),
+    (OWNED, 'owned = owned | logical_shift_left_i64(1, index + 1)'),
     (FINISH, FINISH.replace('index: int = 0', 'index: int = 1')),
     (FINISH, FINISH.replace('_SLOT + index)', '_SLOT + (index + 1))')),
-    (FINISH, FINISH.replace('1 << index)', '1 << index + 1)')),
+    (FINISH, FINISH.replace('(1, index)', '(1, index + 1)')),
     (FINISH, FINISH.replace('index = index + 1', 'index = index + 2')),
     ('_VECTOR_FRAME_MAX_ARGS = 8', '_VECTOR_FRAME_MAX_ARGS = 7'),
     (REFUSE, REFUSE.replace('index = given', 'index = given + 1')),
     (REFUSE, REFUSE.replace('_SLOT + index)', '_SLOT + (index + 1))')),
-    (REFUSE, REFUSE.replace('1 << index)', '1 << 0)')),
+    (REFUSE, REFUSE.replace('(1, index)', '(1, 0)')),
     (REFUSE, REFUSE.replace('index = index + 1', 'index = index + 2')),
 ])
 def test_a_wrong_release_has_no_proof(old, new):
@@ -65,17 +65,33 @@ def test_a_wrong_release_has_no_proof(old, new):
 
 @pytest.mark.parametrize('old,new', [
     (REFUSE, ''),
-    (OWNED, 'owned = 1 << index'),
-    ('''            if ptr_is_null(words) != 0:
+    (OWNED, 'owned = logical_shift_left_i64(1, index)'),
+    ('''            if owns != 0:
                 ''' + OWNED + '''
-''', ''),
-    ('''            if ptr_is_null(words) != 0:
+''', '''            if owns != 0:
+                pass
+'''),
+    ('''            if owns != 0:
                 ''' + OWNED, '            ' + OWNED),
+    ('_vector_rest_tuple(rest))\n            owns = 1', '_vector_rest_tuple(rest))'),
+    ('kwargs, words, count))\n            owns = 1', 'kwargs, words, count))'),
+    ('_tuple_borrow_known(names, index)))\n                owns = 1', '_tuple_borrow_known(names, index)))'),
+    ('        value = load_ptr(load_ptr(sources, (start + index) * C_POINTER_SIZE), 0)\n'
+     '        py_tuple_set_item(made, index, value)',
+     '        value = load_ptr(load_ptr(sources, (start + index) * C_POINTER_SIZE), 0)\n'
+     '        py_tuple_set_item(made, index, value)\n        py_decref(value)'),
+    ('        # The caller holds every key and value, so this frees no other object.\n        py_decref(made)\n', ''),
     (FINISH, FINISH.replace('!= 0', '== 0')),
     ('''    if owned != 0:
         _vector_finish_owned(frame, owned, entry_name, result)
 ''', ''),
-    ('given > arity - (shape >> 8) or arity > _VECTOR_FRAME_MAX_ARGS', 'given > arity - (shape >> 8)'),
+    ('n < 0 or arity > _VECTOR_FRAME_MAX_ARGS', 'n < 0'),
+    ('''    if given > positional:
+        if (stars & 1) == 0:
+            return null()
+        given = positional
+''', ''),
+    ('if first + index < given:', 'if first + index < arity:'),
     ('_VECTOR_FRAME_ARGS_SLOT = 1', '_VECTOR_FRAME_ARGS_SLOT = 0'),
 ])
 def test_other_changes_are_refused(old, new):

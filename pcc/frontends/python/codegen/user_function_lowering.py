@@ -134,20 +134,32 @@ def native_vector_arity(original_args) -> Optional[int]:
 def native_vector_shape(original_args) -> Optional[int]:
     """The word of a descriptor that says which formals its entry takes.
 
-    It is the number of formals, plus 256 for each keyword-only one. Those
-    follow the positional ones, and the runtime fills them from keywords and
-    defaults. Without any the word is the arity, which an exactly positional
-    call compares with its count.
+    It is the number of formals, plus 256 for each keyword-only one, 1 << 16
+    for ``*args`` and 1 << 17 for ``**kwargs``. Those follow the positional
+    ones, and the runtime fills them from keywords and defaults or makes the
+    tuple and the dictionary. Without any the word is the arity, which an
+    exactly positional call compares with its count.
     """
     if len(original_args) > NATIVE_VECTOR_MAX_ARGS:
         return None
     keyword_only = 0
+    stars = 0
     for arg in original_args:
-        if arg.kind == "kw_only":
-            keyword_only += 1
-        elif keyword_only or arg.kind not in ("pos", "pos_only"):
+        if arg.kind == "**kwargs":
+            stars += 2
+        elif stars > 1:
             return None
-    return len(original_args) + 256 * keyword_only
+        elif arg.kind == "kw_only":
+            keyword_only += 1
+        elif keyword_only or stars:
+            return None
+        elif arg.kind == "*args":
+            stars = 1
+        elif arg.kind not in ("pos", "pos_only"):
+            return None
+    if stars > 3:
+        return None
+    return len(original_args) + 256 * keyword_only + 65536 * stars
 
 
 def _vector_can_forward_borrowed(host, fd, full_fn, original_args, free_names) -> bool:
@@ -172,7 +184,8 @@ def _vector_can_forward_borrowed(host, fd, full_fn, original_args, free_names) -
         if name != fd.args[index].name or not isinstance(full_fn.args[index].type, ir.PointerType):
             return False
     for index, arg in enumerate(original_args):
-        if (arg.name != fd.args[index].name or arg.kind not in ("pos", "pos_only", "kw_only")
+        if (arg.name != fd.args[index].name
+                or arg.kind not in ("pos", "pos_only", "kw_only", "*args", "**kwargs")
                 or not isinstance(full_fn.args[index].type, ir.PointerType)
                 or isinstance(arg.annotation, (RawPointerType, ValueArrayType))):
             return False
@@ -2446,8 +2459,8 @@ class UserFunctionLoweringMixin:
         The vector entry takes one registered root frame: slot 0 is the
         callable's inner captures tuple, slots 1..arity the arguments. A
         synchronous managed body can borrow directly; otherwise retain each
-        input like the tuple adapter's `py_tuple_get_known`. Only adapters
-        without ``*args`` and ``**kwargs`` have one (native_vector_shape);
+        input like the tuple adapter's `py_tuple_get_known`. An adapter with
+        more formals than a frame has words has none (native_vector_shape);
         the runtime calls it when every formal has its value.
         """
         name = getattr(adapter, "name", None)
@@ -2566,7 +2579,8 @@ class UserFunctionLoweringMixin:
                 param_ir_ty = full_fn_arg_types[native_index]
             if ast_arg.kind == "*args":
                 arg_obj = load_arg(i, f"arg.varargs.{i}")
-                owned_inputs.append(arg_obj)
+                if not borrowed_inputs:
+                    owned_inputs.append(arg_obj)
                 if isinstance(param_ir_ty, ir.PointerType):
                     forwarded.append(arg_obj)
                 else:

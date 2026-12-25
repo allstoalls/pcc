@@ -64,6 +64,7 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
     null,
     ptr_eq,
     ptr_is_null,
@@ -2962,7 +2963,7 @@ def _vector_finish_owned(frame, owned: int, entry_name, result):
         py_tls_exc_swap_slot(outcome)
     index: int = 0
     while index < _VECTOR_FRAME_MAX_ARGS:
-        if (owned & (1 << index)) != 0:
+        if (owned & logical_shift_left_i64(1, index)) != 0:
             pcc_gc_store_root(ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE), null())
         index = index + 1
     py_clear_exception()
@@ -2987,12 +2988,94 @@ def _vector_named_word(words, count: int, name):
     return null()
 
 
-def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, count: int) -> int:
+_VECTOR_REST_WORDS = 6
+
+
+def _vector_rest_tuple(rest):
+    """A new tuple for ``*args``: the positional values after the formals.
+
+    ``rest`` has the call's argument tuple, or NULL and the address of its
+    value slots, then the first of these values and their end. Those before
+    the call's own values, the receiver and ``self``, have negative positions
+    and stand at the end of the record.
+    """
+    args = load_ptr(rest, 0)
+    sources = load_ptr(rest, C_POINTER_SIZE)
+    start: int = load_i64(rest, 2 * C_POINTER_SIZE)
+    count: int = load_i64(rest, 3 * C_POINTER_SIZE) - start
+    if count < 0:
+        count = 0
+    made = py_tuple_new(count)
+    index: int = 0
+    while index < count and ptr_is_null(made) == 0:
+        if start + index < 0:
+            value = load_ptr(rest, (_VECTOR_REST_WORDS + start + index) * C_POINTER_SIZE)
+        elif ptr_is_null(sources) != 0:
+            value = _tuple_borrow_known(args, start + index)
+        else:
+            value = load_ptr(load_ptr(sources, (start + index) * C_POINTER_SIZE), 0)
+        py_tuple_set_item(made, index, value)
+        index = index + 1
+    return made
+
+
+def _vector_takes_keyword(kind) -> int:
+    # PCC_FUNC_KIND_POS and PCC_FUNC_KIND_KW_ONLY.
+    if ptr_eq(kind, int_to_ptr(1)) != 0 or ptr_eq(kind, int_to_ptr(5)) != 0:
+        return 1
+    return 0
+
+
+def _vector_rest_mapping(names, kinds, given: int, arity: int, kwargs, words, count: int):
+    """A new dictionary for ``**kwargs``: the keywords that no formal takes.
+
+    NULL when one names a formal that has a positional argument, which the
+    binder reports, or with an exception.
+    """
+    made = py_dict_new()
+    if ptr_is_null(made) != 0:
+        return null()
+    refused: int = 0
+    index: int = 0
+    if ptr_is_null(words) == 0:
+        while index < count:
+            name = load_ptr(words, (count + index) * C_POINTER_SIZE)
+            formal: int = 0
+            while formal < arity:
+                if _vector_takes_keyword(_tuple_borrow_known(kinds, formal)) != 0:
+                    if py_str_eq(_tuple_borrow_known(names, formal), name) != 0:
+                        break
+                formal = formal + 1
+            if formal == arity:
+                py_dict_set(made, name, load_ptr(load_ptr(words, index * C_POINTER_SIZE), 0))
+            elif formal < given:
+                refused = 1
+            index = index + 1
+    elif _is_none_or_null(kwargs) == 0 and py_call_validate_kwargs(kwargs) == 0:
+        py_dict_update(made, kwargs)
+        while index < arity and py_dict_len(made) != 0:
+            name = _tuple_borrow_known(names, index)
+            if _vector_takes_keyword(_tuple_borrow_known(kinds, index)) != 0:
+                if py_dict_contains(made, name) != 0:
+                    if index < given:
+                        refused = 1
+                    py_dict_del(made, name)
+            index = index + 1
+    if refused != 0 or py_err_occurred() != 0:
+        # The caller holds every key and value, so this frees no other object.
+        py_decref(made)
+        return null()
+    return made
+
+
+def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, count: int, rest) -> int:
     """Fill the words of the formals that got no positional argument.
 
-    Each takes the keyword of its name or its plain default. Returns the mask
-    of the words that own their value, or -1 when the call needs the binder:
-    it reports what is missing or left over, and calls dataclass factories.
+    Each takes the keyword of its name or its plain default; ``*args`` takes
+    a new tuple of the values in ``rest`` and ``**kwargs`` a new dictionary.
+    Returns the mask of the words that own their value, or -1 when the call
+    needs the binder: it reports what is missing or left over, and calls
+    dataclass factories.
 
     The captures pair is written when a function is made and never replaced,
     and the caller owns the function, or the pair that it saved, until the
@@ -3029,16 +3112,26 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, co
     index: int = given
     while index < arity:
         word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
-        # PCC_FUNC_KIND_POS_ONLY takes no keyword.
-        if taken < keywords and ptr_eq(_tuple_borrow_known(kinds, index), int_to_ptr(3)) == 0:
+        kind = _tuple_borrow_known(kinds, index)
+        owns: int = 0
+        if ptr_eq(kind, int_to_ptr(7)) != 0:  # PCC_FUNC_KIND_VARARGS
+            store_ptr(word, 0, _vector_rest_tuple(rest))
+            owns = 1
+        elif ptr_eq(kind, int_to_ptr(9)) != 0:  # PCC_FUNC_KIND_VARKW
+            store_ptr(word, 0, _vector_rest_mapping(names, kinds, given, arity, kwargs, words, count))
+            owns = 1
+            taken = keywords
+        elif taken < keywords and _vector_takes_keyword(kind) != 0:
             if ptr_is_null(words) == 0:
                 store_ptr(word, 0, _vector_named_word(words, count, _tuple_borrow_known(names, index)))
             else:
                 store_ptr(word, 0, py_dict_get(kwargs, _tuple_borrow_known(names, index)))
+                owns = 1
+            if ptr_is_null(load_ptr(word, 0)) == 0:
+                taken = taken + 1
         if ptr_is_null(load_ptr(word, 0)) == 0:
-            taken = taken + 1
-            if ptr_is_null(words) != 0:
-                owned = owned | (1 << index)
+            if owns != 0:
+                owned = owned | logical_shift_left_i64(1, index)
         elif _signature_default_kind(_tuple_borrow_known(has_defaults, index)) == 1:
             store_ptr(word, 0, _tuple_borrow_known(defaults, index))
         if ptr_is_null(load_ptr(word, 0)) != 0:
@@ -3051,7 +3144,7 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, co
     index = given
     while index < arity:
         word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
-        if (owned & (1 << index)) != 0:
+        if (owned & logical_shift_left_i64(1, index)) != 0:
             pcc_gc_store_root(word, null())
         index = index + 1
     return -1
@@ -3060,12 +3153,12 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, co
 def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot, handled_out):
     """The vector call of a call that is not exactly positional.
 
-    It covers formals left to their defaults, keywords, and a bound method,
-    whose pair holds the function and the receiver. A bound method only
-    forwards the context of its call, so its function runs as if called
-    itself. The positional values are
-    ``self_obj``, unless that is NULL, and ``n`` more: the items of the tuple
-    ``args``, or what stands in the slots that ``sources`` points at. After
+    It covers formals left to their defaults, keywords, functions with
+    ``*args`` or ``**kwargs``, and a bound method, whose pair holds the
+    function and the receiver. A bound method only forwards the context of
+    its call, so its function runs as if called itself. The positional values
+    are ``self_obj``, unless that is NULL, and ``n`` more: the items of the
+    tuple ``args``, or what stands in the slots that ``sources`` points at. After
     those slots ``sources`` may have ``n >> 8`` keywords: the slots of their
     values, then their names. The caller has stored 0 in ``handled_out``.
     """
@@ -3112,11 +3205,18 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
     if ptr_is_null(self_obj) == 0:
         first = first + 1
     given: int = first + n
-    # The formals, and how many of them, the last ones, are keyword-only.
+    # The formals, and how many of them, after the positional ones, are
+    # ``*args``, keyword-only and ``**kwargs``.
     shape: int = load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET)
     arity: int = shape & 255
-    if n < 0 or given > arity - (shape >> 8) or arity > _VECTOR_FRAME_MAX_ARGS:
+    stars: int = shape >> 16
+    positional: int = arity - ((shape >> 8) & 255) - (stars & 1) - (stars >> 1)
+    if n < 0 or arity > _VECTOR_FRAME_MAX_ARGS:
         return null()
+    if given > positional:
+        if (stars & 1) == 0:
+            return null()
+        given = positional
     context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
     # Already-bound forwarding is a separate ABI, not a positional call.
     if (context & 2) != 0:
@@ -3135,9 +3235,9 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
     memset(frame, 0, _VECTOR_FRAME_BYTES)
     pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
     store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, _tuple_borrow_known(captures, 0))
-    if ptr_is_null(receiver) == 0:
+    if ptr_is_null(receiver) == 0 and given > 0:
         store_ptr(frame, _VECTOR_FRAME_ARGS_SLOT * C_POINTER_SIZE, receiver)
-    if ptr_is_null(self_obj) == 0:
+    if ptr_is_null(self_obj) == 0 and first <= given:
         store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + first - 1) * C_POINTER_SIZE, self_obj)
     index: int = 0
     while index < n:
@@ -3148,16 +3248,25 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
         if ptr_is_null(value) != 0:
             pcc_gc_frame_leave(frame)
             return null()
-        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + first + index) * C_POINTER_SIZE, value)
+        if first + index < given:
+            store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + first + index) * C_POINTER_SIZE, value)
         index = index + 1
     owned: int = 0
     named: int = 1 if _is_none_or_null(kwargs) == 0 else 0
     if given < arity or named != 0 or count > 0:
-        owned = _vector_bind_rest(frame, captures, given, arity, kwargs, words, count)
+        rest = stack_alloc(_VECTOR_REST_WORDS * C_POINTER_SIZE)
+        store_ptr(rest, 0, args)
+        store_ptr(rest, C_POINTER_SIZE, sources)
+        store_i64(rest, 2 * C_POINTER_SIZE, positional - first)
+        store_i64(rest, 3 * C_POINTER_SIZE, n)
+        store_ptr(rest, 4 * C_POINTER_SIZE, receiver)
+        store_ptr(rest, 5 * C_POINTER_SIZE, receiver if ptr_is_null(self_obj) != 0 else self_obj)
+        owned = _vector_bind_rest(frame, captures, given, arity, kwargs, words, count, rest)
         if owned < 0:
             pcc_gc_frame_leave(frame)
-            if named != 0 and py_err_occurred() != 0:
-                # A key's own comparison raised: that is the call's outcome.
+            if py_err_occurred() != 0:
+                # A key is no string, its own comparison raised, or memory
+                # ran out: that is the call's outcome.
                 store_i64(handled_out, 0, 1)
             return null()
     store_i64(handled_out, 0, 1)

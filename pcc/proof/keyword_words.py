@@ -2,8 +2,9 @@
 
 A frame word of ``_vector_call_bound`` either borrows its value (a positional
 argument, a default, a keyword whose value stands in a slot of the caller) or
-owns it (the value of a keyword from a mapping). Only a mask tells which.
-``named`` says which formals take the second kind of keyword. ``bound`` lists
+owns it (the value of a keyword from a mapping, the new tuple of ``*args``, the
+new dictionary of ``**kwargs``). Only a mask tells which. ``named`` says which
+formals get a value of the second kind. ``bound`` lists
 the words that ``_vector_bind_rest`` sets in the mask as it fills the formals
 from ``given`` on, whatever the keywords and defaults are. ``refused`` lists
 the words released when the call goes to the binder, ``finished`` those
@@ -13,7 +14,7 @@ Both lists equal ``bound``: the same words, in order, each once. So the counts
 of the values are what they were, and a borrowed word is never released.
 The terms come from the source of the two functions. That a set bit is an
 element of the list, that the frame stays registered meanwhile, and that the
-lookup returns an owned reference are premises.
+lookup and the two makers return an owned reference are premises.
 """
 from __future__ import annotations
 
