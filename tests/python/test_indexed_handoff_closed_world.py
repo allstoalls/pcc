@@ -25,13 +25,11 @@ SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
 WARNINGS_MODULES = {
     "warnings", "_py_warnings", "_warnings", "_contextvars", "_thread", "linecache", "_pcc_type_alias",
     # sys.implementation is built by the owned SimpleNamespace provider.
-    "sys", "_namespace", "_pcc_site", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
+    "sys", "_namespace", "pcc.driver.python_target", "_pcc_audit",
 }
-# What the first and the second need, functools and inspect with traceback,
-# is linked for a program that uses warnings.deprecated or runs coroutines.
-UNLINKED_IMPORT_FUNCTIONS = {
-    "user__py_warnings_deprecated___call__", "user__py_warnings__warn_unawaited_coroutine",
-}
+# What it needs, functools and inspect, is linked for a program that uses
+# warnings.deprecated.
+UNLINKED_IMPORT_FUNCTIONS = {"user__py_warnings_deprecated___call__"}
 HASH_MODULES = {"hashlib", "_hashlib", "_blake2", "_hash_blocks"}
 # json.encoder writes a frozendict as an object.
 JSON_MODULES = {"json", "json.decoder", "json.encoder", "json.scanner", "_pcc_frozendict"}
@@ -151,11 +149,11 @@ def test_handoff_owned_import_census_source_policy():
         "linecache": {"pcc.extern", "sys"},
         "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
-        # sys.__getattr__ imports _sys_tools; no provider here reads one of its names.
-        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "_sys_tools", "_sys_windows", "pcc.driver.python_target", "pcc.extern", "sys"},
+        # sys.__getattr__ imports _imp and _sys_tools, and settrace() _pcc_watch; no provider
+        # here reads one of their names.
+        "sys": {"__future__", "_imp", "_namespace", "_pcc_breakpoint", "_pcc_watch", "_sys_tools", "_sys_windows",
+                "pcc.driver.python_target", "pcc.extern", "sys"},
         "_namespace": {"__future__", "pcc.extern"},
-        "_pcc_site": {"_sitebuiltins", "sys"},
-        "_sitebuiltins": {"os", "pydoc", "pydoc", "sys", "_pyrepl.pager"},
         "_pcc_audit": set(),
         "pcc.driver.python_target": set(),
     }
