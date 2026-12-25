@@ -45,6 +45,7 @@ _PROVIDER_PLATFORMS = {
     "_time_posix": _POSIX,
     "_time_search": ("linux", "win32"),
     "_time_windows": ("win32",),
+    "_winreg_windows": ("win32",),
     "_users_darwin": ("darwin",),
     "_users_linux": ("linux",),
     "_uuid": ("darwin",),

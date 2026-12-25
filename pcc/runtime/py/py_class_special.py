@@ -122,6 +122,7 @@ py_func_new_bound = extern(
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_mark_class_namespace = extern("py_dict_mark_class_namespace", (c_ptr,), c_void)
+pcc_builtin_attributes = extern("pcc_builtin_attributes", (c_ptr,), c_ptr)
 pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
@@ -2304,6 +2305,20 @@ def _dir_add_declared(slots, tokens, name) -> int:
     return _dir_add_name(slots, tokens, name, size)
 
 
+def _dir_builtin_attributes(slots, tokens) -> int:
+    """Add the attributes of a builtin class that its namespace does not
+    hold: co_flags of code, tb_next of traceback."""
+    table = pcc_builtin_attributes(load_ptr(slots, _DIR_BASE * C_POINTER_SIZE))
+    if ptr_is_null(table) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    py_incref(table)
+    store_ptr(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE, table)
+    if _dir_adopt(slots, tokens, _DIR_ATTRIBUTES) != 0 or _dir_add_keys(slots, tokens, 1) != 0:
+        return -1
+    _special_drop(slots, tokens, _DIR_ATTRIBUTES)
+    return 0
+
+
 def _dir_class_body(slots, tokens) -> int:
     base = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
     if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
@@ -2327,13 +2342,13 @@ def _dir_class_body(slots, tokens) -> int:
     attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(attrs, 0)) != 0:
         if builtin != 0:
-            return 0
+            return _dir_builtin_attributes(slots, tokens)
         return _dir_add_layout_names(slots, tokens)
     if _dir_add_keys(slots, tokens, 1) != 0:
         return -1
     if builtin != 0:
         _special_drop(slots, tokens, _DIR_ATTRIBUTES)
-        return 0
+        return _dir_builtin_attributes(slots, tokens)
     key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
     store_ptr(key, 0, py_str_new(cstr("__slots__"), 9))
     if _dir_adopt(slots, tokens, _DIR_KEY) != 0:

@@ -11,9 +11,10 @@ later is compiled as one of the second kind::
 An assignment names its class through the module or its imports. One to any
 other expression (``cls.__bases__``, ``type(self).__bases__``) may reach every
 class of the program, though not those of the library. A class statement with a
-subscripted or an unpacked base stays as it is, and so does an assignment that
-no source shows (``setattr(cls, name, bases)``): it raises NotImplementedError
-when it runs (pcc/runtime/py/py_class_bases.py).
+subscripted or an unpacked base stays as it is. Where its bases are settled
+(``class C(list[int])``) the assignment raises NotImplementedError when it runs
+(pcc/runtime/py/py_class_bases.py), as one does that no source shows
+(``setattr(cls, name, bases)``).
 """
 from __future__ import annotations
 

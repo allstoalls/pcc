@@ -57,11 +57,15 @@ active use, a constant variable triggers nothing, a superclass comes first and a
 recursive request returns. An exception that leaves an initializer ends the program
 and is reported as `ExceptionInInitializerError`; an `Error` is reported as itself.
 
-There is no exception handling yet. `throw`, a failed run-time check or a failed
-initializer prints the standard report for an uncaught exception, with its causes
-but without stack-trace lines, and ends the program with status 1. For that reason
-`try`, `catch`, `finally` and `synchronized` are rejected. Handling them needs the
-shared unwinder. Running out of memory ends the program and is not an
+`throw` and failed run-time checks use the common owned frame walker. In this
+first phase the Java sites only pass an exception, without entering a handler.
+Every public object-domain ABI symbol is an unmarked, non-tail entry thunk into
+its private Java body; internal Java calls and dispatch use those private bodies
+rather than thunks. A marked foreign caller (including a C++ handler region)
+therefore cannot receive an opaque Java exception handle. The unchanged terminal
+report has its causes but no stack-trace lines and exits with status 1. `try`,
+`catch`, `finally`, exceptional initializer recovery and `synchronized` remain
+unimplemented. Running out of memory ends the program and is not an
 `OutOfMemoryError`.
 
 `java.*` types come from an owned library in Java source, held as text in

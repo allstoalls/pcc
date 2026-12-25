@@ -12,6 +12,9 @@ It emits one weak shared entry into a unit that needs the walker; no host
 unwinder, exception allocation, handler type matching or GC belongs here.
 """
 
+import functools
+
+
 # The entry point that the mark at a return address names, 1 if the exception
 # passes through, or 0 if it must not.
 _AARCH64_MARK = """
@@ -62,3 +65,28 @@ def source(target_triple):
     architecture = str(target_triple).lower().split("-")[0]
     mark = _X86_64_MARK if architecture in ("x86_64", "amd64") else _AARCH64_MARK
     return mark + _FRAME_WALKER
+
+
+@functools.lru_cache(maxsize=None)
+def support_object(target_triple):
+    """Owned object of the neutral walker, from the same source as C++."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.c.evaluator.c_evaluator import compile_support_unit
+
+    unit = compile_support_unit("__pcc_unwind.c", source(target_triple), target_triple)
+    return emit_owned_object(unit[1], target_triple)
+
+
+def add_support_object(program_object, target_triple):
+    """Merge the one weak walker into a complete owned relocatable object."""
+    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+
+    walker = support_object(target_triple)
+    if is_aarch64_darwin_triple(target_triple):
+        from pcc.backend.macho_link import link_relocatable
+
+        return link_relocatable([program_object, walker])
+    from pcc.backend.elf_x86_64 import emit_relocatable, parse_relocatable
+    from pcc.backend.relocatable_merge import merge_elf_objects
+
+    return emit_relocatable(merge_elf_objects([parse_relocatable(program_object), parse_relocatable(walker)]))
