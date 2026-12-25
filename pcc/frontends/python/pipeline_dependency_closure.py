@@ -3087,8 +3087,9 @@ def _named_provider_edges(module_name, source):
     if (_imports_module(source, "typing")
             and (_pipeline_import_scan._source_names_builtin(source, _pipeline_import_scan._EVALUATOR_BUILTINS)
                  or _pipeline_import_scan._source_reads_typing_module(source))):
-        # The source it runs, or getattr(), can read any name of typing.
-        found.extend(_TYPING_MODULES + ("annotationlib", "sys"))
+        # The source it runs, which may import typing, or getattr() can read
+        # any name of typing.
+        found.extend(("typing",) + _TYPING_MODULES + ("annotationlib", "sys"))
     return found
 
 
