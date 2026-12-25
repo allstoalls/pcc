@@ -9,7 +9,9 @@ import os
 import json
 import sys
 from pathlib import Path
-from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, target_os_name
+from pcc.backend.self_backend_target_match import (
+    is_x86_64_linux_triple, require_self_backend_target, target_os_name,
+)
 from pcc.driver.native_provisioning import require_native_provisioning_allowed
 from pcc.frontends.python.runtime_object_step import (
     OUTLINE_PASS,
@@ -636,12 +638,11 @@ def _manifest_matches_config(receipt: dict, runtime_dir: str, target: str, confi
 def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: str = "",
                           wheel_matches=None, explicit_archive: str | None = None) -> str:
     """Reuse only a source/codegen/target/configuration-matched owned archive."""
-    from pcc.backend.self_backend_targets import resolve_self_backend_target
     from pcc.tools.runtime_archive_provenance import (
         verify_runtime_archive_manifest, manifest_is_stale_for_current_codegen,
         manifest_codegen_staleness_reason,
     )
-    resolve_self_backend_target(target)
+    require_self_backend_target(target)
     if target_os_name(target) not in ("darwin", "linux", "win32"):
         raise ValueError("owned platform runtime builder target is unsupported: " + target)
     override = str(os.environ.get("PCC_RUNTIME_DIR", "") or "").strip()

@@ -17,6 +17,15 @@ def _try_metadata_worker():
     return handled, status
 
 
+def _start_compiler_workers():
+    """Keep the host compatibility entry outside native dependency discovery."""
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        from pcc.driver.cli_launcher import start_compiler_workers
+
+        start_compiler_workers(sys.argv[1:])
+
+
 _handled_metadata_worker = False
 if (
     __name__ == "__main__"
@@ -28,6 +37,8 @@ if (
         sys.exit(_worker_status)
 
 if not _handled_metadata_worker:
+    if __name__ == "__main__":
+        _start_compiler_workers()
     # Keep the direct module-scope import: the closed-world dependency
     # scanner uses this entry to discover the entire ordinary CLI closure.
     from pcc.driver.cli_bootstrap import bootstrap_cli_sys_argv_exit

@@ -108,6 +108,28 @@ def _bootstrap_subprocess_run(args, *, check=False):
     return None
 
 
+def _start_compiler_workers() -> None:
+    """Let the host's worker server import the compiler during the rest of
+    this command. See ``cli_launcher.start_compiler_workers``."""
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        from pcc.frontends.python.worker_process_fork_server import start_server
+
+        start_server()
+
+
+def _end_compiler_workers() -> None:
+    """Give back the memory of the host's worker server before a program runs.
+
+    The host compatibility entry stays outside native dependency discovery.
+    """
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        from pcc.frontends.python.worker_process_fork_server import close_server
+
+        close_server()
+
+
 def _native_bootstrap_executable() -> str:
     # Recognize this native runtime, not an explicitly selected compiler.
     # Installed CPython console scripts are also named ``pcc``; a filename
@@ -10866,6 +10888,7 @@ def _bootstrap_cli_main_impl(
             backend=backend,
         )
         if cache_path is not None and os.path.isfile(cache_path):
+            _end_compiler_workers()
             try:
                 _bootstrap_subprocess_run(
                     _python_program_command(
@@ -10879,6 +10902,7 @@ def _bootstrap_cli_main_impl(
             except Exception:
                 _write_text("Error: pcc1 cached program run failed", err=True)
                 return 1
+        _start_compiler_workers()
         if cache_path is not None:
             try:
                 os.makedirs(os.path.dirname(cache_path), exist_ok=True)
@@ -10908,6 +10932,7 @@ def _bootstrap_cli_main_impl(
                 os.replace(exe_path, cache_path)
             except Exception:
                 cache_path = exe_path
+            _end_compiler_workers()
             try:
                 _bootstrap_subprocess_run(
                     _python_program_command(
@@ -10943,6 +10968,7 @@ def _bootstrap_cli_main_impl(
             )
             if formatted_error is not None:
                 return 1
+            _end_compiler_workers()
             try:
                 _bootstrap_subprocess_run(
                     _python_program_command(

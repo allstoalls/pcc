@@ -2,9 +2,9 @@
 
 A host compile runs ``python -m pcc --pcc-...-worker ...`` once per module,
 and every fresh interpreter imported the compiler again before its first line
-of work. The first worker of a coordinator starts a server instead: a new
-interpreter that imports what the workers use, compiles nothing and forks one
-child per worker. A child so begins with the state a fresh worker has after
+of work. A coordinator starts a server instead, as its command begins or with
+its first worker: a new interpreter that imports what the workers use,
+compiles nothing and forks one child per worker. A child so begins with the state a fresh worker has after
 its imports, in its own process group and with the caller's environment,
 working directory and standard files. The server ends with its coordinator.
 
@@ -34,11 +34,15 @@ _WORKER_MODES = (
     "--pcc-self-backend-indexed-emit-worker",
     "--pcc-self-backend-split-worker",
 )
-# What differs between the workers of one compile. No module reads one of
-# these while it is imported; any other difference takes a new server.
+# What differs between the workers of one compile, or is set by the command
+# after its server has started. No module reads one of these while it is
+# imported; any other difference takes a new server.
 _WORKER_ENV = frozenset((
     "PCC_WORKER_RESOURCE_REPORT", "PCC_WORKER_RESOURCE_TOKEN",
     "PCC_WORKER_POOL_ADMISSION_STATE", "PCC_INDEXED_HANDOFF_SEAL_SHA256",
+    "PCC_PY_FRONTEND_JOBS", "PCC_PACKAGE_SITE",
+    "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
+    "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE",
 ))
 _GUARD_ENV = "PCC_WORKER_TREE_STATE_PATH"
 _OFF_ENV = "PCC_HOST_FORK_WORKERS"
@@ -149,6 +153,10 @@ class _Server:
 
     def close(self):
         self._socket.close()
+        if not self.resident_bytes:
+            # It answered nothing yet, so it has no workers. Do not wait for
+            # the rest of its imports.
+            self._process.kill()
         try:
             self._process.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -156,17 +164,41 @@ class _Server:
             self._process.wait()
 
 
+def _forks_workers(env):
+    return (sys.implementation.name == "cpython" and hasattr(os, "fork")
+            and hasattr(socket, "send_fds") and not env.get(_GUARD_ENV)
+            and env.get(_OFF_ENV, "").strip().lower() not in ("0", "false", "no", "off"))
+
+
+def _shared_env(env):
+    return {name: value for name, value in env.items() if name not in _WORKER_ENV}
+
+
+def start_server():
+    """Start the server before the first worker needs it.
+
+    It imports the compiler while its coordinator does the same and looks for
+    the program's modules. Workers that need another server still get it.
+    ``PCC_PY_FRONTEND_JOBS=1`` compiles without workers.
+    """
+    global _server
+    env = dict(os.environ)
+    if (_server is None and _forks_workers(env)
+            and env.get("PCC_PY_FRONTEND_JOBS", "").strip() != "1"):
+        try:
+            _server = _Server(sys.executable, _shared_env(env))
+        except (OSError, ValueError):
+            pass  # The first worker tries again.
+
+
 def fork_worker(argv, env):
     """The worker ``argv`` forked from the server, or None when it needs a
     fresh interpreter: another command, a guarded build or another host."""
     global _server
-    if (sys.implementation.name != "cpython" or not hasattr(os, "fork")
-            or not hasattr(socket, "send_fds") or env.get(_GUARD_ENV)
-            or env.get(_OFF_ENV, "").strip().lower() in ("0", "false", "no", "off")
-            or len(argv) < 5 or argv[0] != sys.executable
+    if (not _forks_workers(env) or len(argv) < 5 or argv[0] != sys.executable
             or list(argv[1:3]) != ["-m", "pcc"] or argv[3] not in _WORKER_MODES):
         return None
-    shared = {name: value for name, value in env.items() if name not in _WORKER_ENV}
+    shared = _shared_env(env)
     if _server is not None and _server.owner != os.getpid():
         _server = None  # Our parent's, inherited across a fork.
     if _server is not None and _server.key != (argv[0], os.getcwd(), shared):

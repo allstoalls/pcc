@@ -88,6 +88,17 @@ def is_x86_64_windows_triple(triple: str) -> bool:
     )
 
 
+def require_self_backend_target(triple: str) -> None:
+    """Refuse a triple that ``resolve_self_backend_target`` has no emitter
+    for, without importing the emitters."""
+    if (is_x86_64_windows_triple(triple) or is_aarch64_linux_triple(triple)
+            or is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple)):
+        return
+    from . import BackendUnavailable
+
+    raise BackendUnavailable("self backend has no emitter for target triple " + repr(triple))
+
+
 def target_os_name(triple: str) -> str:
     """Interpret the OS field without mistaking a vendor/environment for it."""
     parts = _target_components(triple)
