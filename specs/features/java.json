@@ -3613,7 +3613,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/artifact.py",
-            "sha256": "3fb5d4cd9627611a0d2815f5c1cc9247b7085b4e7186490b420b7b169a9578d1"
+            "sha256": "01c87d94f11b1b97bdb608ede0653a30e50983b90d05fc29c3cfd8f7ecf006a0"
           },
           {
             "path": "pcc/frontends/java/source_native_arrays.py",
@@ -3625,7 +3625,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_lowering.py",
-            "sha256": "29768a7e8b81d5f430d9bce3f6e86e3f58f480823806e8193761145e3453901e"
+            "sha256": "c071bc5a06bf943e7f83551f26d1408774b9390c617813e9880a471cbdbf42aa"
           },
           {
             "path": "pcc/frontends/java/source_sema.py",
@@ -3867,7 +3867,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/artifact.py",
-            "sha256": "3fb5d4cd9627611a0d2815f5c1cc9247b7085b4e7186490b420b7b169a9578d1"
+            "sha256": "01c87d94f11b1b97bdb608ede0653a30e50983b90d05fc29c3cfd8f7ecf006a0"
           }
         ]
       },
@@ -3881,7 +3881,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/artifact.py",
-            "sha256": "3fb5d4cd9627611a0d2815f5c1cc9247b7085b4e7186490b420b7b169a9578d1"
+            "sha256": "01c87d94f11b1b97bdb608ede0653a30e50983b90d05fc29c3cfd8f7ecf006a0"
           }
         ]
       },

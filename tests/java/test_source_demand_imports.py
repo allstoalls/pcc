@@ -8,6 +8,7 @@ import re
 import pytest
 
 from pcc.frontends.java import JavaError, compile_sources
+from pcc.frontends.java.artifact import method_body_symbol, method_symbol
 
 
 def main(imports, body, members=""):
@@ -75,7 +76,18 @@ def test_an_inaccessible_absent_or_ambiguous_name_is_rejected(name):
 ])
 def test_an_on_demand_import_shadows_nothing(name, owner):
     """JLS 6.4.1: a nearer declaration or a single-type import comes first."""
-    module = str(compiled(*VALID[name]).module)
-    run = module[module.index("define i32 @pcc_java_" + b"app/M".hex() + "_" + b"run".hex()):]
-    called = set(re.findall(r"call i32 \(\) @pcc_java_([0-9a-f]+)_" + b"f".hex() + "_", run[:run.index("\n}")]))
-    assert {bytes.fromhex(item).decode() for item in called} == {owner}
+    module = compiled(*VALID[name]).module
+    public_name = method_symbol("app/M", "run", "()I")
+    private_name = method_body_symbol("app/M", "run", "()I")
+    public, private = module.globals[public_name], module.globals[private_name]
+    assert public.linkage != "internal" and private.linkage == "internal"
+    assert public.function_type == private.function_type
+    # The public ABI boundary must call this exact private body, never a
+    # different import's method or a tail/marked call into a Java handler.
+    wrapper = public.render()
+    assert "@llvm.pcc.unwind.site(i32 -1)" in wrapper and "tail call" not in wrapper
+    assert re.findall(r"call i32 \(\) @(pcc_java_[A-Za-z0-9_]+)\(\)", wrapper) == [private_name]
+    # Imported member resolution is in the real Java body, not the thunk.
+    called = re.findall(r"call i32 \(\) @(pcc_java_[0-9a-f]+_" + b"f".hex() + r"_[0-9a-f]+(?:_body)?)\(\)",
+                        private.render())
+    assert called == [method_body_symbol(owner, "f", "()I")]
