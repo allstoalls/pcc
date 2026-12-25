@@ -52,8 +52,8 @@ from _pcc_frames import waiting as _waiting
 from pcc.extern import c_obj, c_str, extern
 
 _publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
-_cell_of: "extern" = extern("py_cell_of", (c_obj,), c_obj)
-_cell_variable: "extern" = extern("py_cell_variable", (c_obj,), c_obj)
+_source_cell: "extern" = extern("py_source_cell_of", (c_obj, c_obj), c_obj)
+_source_variable: "extern" = extern("py_source_cell_variable", (c_obj,), c_obj)
 
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
@@ -826,7 +826,7 @@ class _Function:
         """``__closure__``, which the runtime asks for."""
         if not self.cells:
             return None
-        return tuple([_new_cell() if cell[0] is _UNBOUND else _cell_of(cell) for cell in self.cells])
+        return tuple([cell.cell if type(cell) is _GivenCell else _source_cell(cell, _UNBOUND) for cell in self.cells])
 
 
 def _entered(record: _Function, args, kwargs):
@@ -1724,8 +1724,8 @@ def _get_anext(frame, stack, arg):
 # ------------------------------------------------------------------ classes
 
 
-class _HostCell:
-    """A cell of the reference interpreter, whose type.__new__ fills no list."""
+class _GivenCell:
+    """A cell that the evaluator has not made, in place of a list."""
 
     def __init__(self, cell=None):
         import types
@@ -1739,7 +1739,10 @@ class _HostCell:
             return _UNBOUND
 
     def __setitem__(self, index, value):
-        self.cell.cell_contents = value
+        if value is _UNBOUND:
+            del self.cell.cell_contents
+        else:
+            self.cell.cell_contents = value
 
 
 def _resolved_bases(bases):
@@ -1812,7 +1815,7 @@ def _build_class(frame, stack, arg):
     for slot in code._cells:
         fast[slot] = [_UNBOUND]
         if not _NATIVE and code._slot_names[slot] in ("__class__", "__classdict__"):
-            fast[slot] = _HostCell()
+            fast[slot] = _GivenCell()
     fast.extend(cells)
     cell, names_cell = _start(_Frame(code, frame.global_names, names, frame.builtin_names, fast))
     if bases != original:
@@ -2524,20 +2527,9 @@ def _are_cells(values):
 
 
 def _variable(cell):
-    """The list that holds the variable of ``cell``."""
-    if not _NATIVE:
-        return _HostCell(cell)
-    try:
-        cell.cell_contents
-    except ValueError:
-        raise NotImplementedError("exec() with an empty cell in its closure") from None
-    return _cell_variable(cell)
-
-
-def _new_cell():
-    from types import CellType
-
-    return CellType()
+    """The list that holds the variable of ``cell``, or what stands for it."""
+    held = _source_variable(cell) if _NATIVE else None
+    return _GivenCell(cell) if held is None else held
 
 
 def run_source_file(source, filename, namespace):
