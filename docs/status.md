@@ -228,7 +228,7 @@ commit and creates no standalone reconciliation round.
 
 Use `scripts/pcc_perf.py`, five alternating pairs and a duplicate base arm.
 Apply the control noise floor and the stopping criteria in
-[AGENTS.md](../AGENTS.md#runtime-performance-measure-with-scriptspcc_perfpy-and-keep-it-current).
+the [performance workflow](performance-workflow.md#runtime-performance-measure-with-scriptspcc_perfpy-and-keep-it-current).
 Freeze optimization after three consecutive conclusive candidates below 5%
 gain or 10% ceiling. Keep unmeasured slices inert. Collector and allocator
 changes also need the existing local Mac focused native checks, arm, A/B and
