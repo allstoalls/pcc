@@ -16,6 +16,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,7 @@ from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
 )
 from scripts.ci_pytest_shards import (
-    DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard, shard_files,
+    DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard,
     torture_shard, torture_partition_inventory, validate_torture_inventory,
 )
 from scripts.ci_test_temp import fixture_directory
@@ -88,6 +89,40 @@ def _save_inventory(path, value):
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()
+
+
+def _numeric_progress_hash(directory, source, producer, manifest, marker, partition, shard, workers):
+    """Bind only the controller's bounded optional checkpoint to this owner."""
+    # This helper is called during the guard's finally. If the guard already
+    # carries an explicit control exception, do no optional observation; leave
+    # that original cancellation alone. A new control exception during an
+    # ordinary observation must propagate, not be swallowed as a diagnostic fault.
+    if isinstance(sys.exc_info()[1], (KeyboardInterrupt, SystemExit)):
+        return None
+    try:
+        path = directory / "numeric-progress.json"
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size > 32768:
+            return None
+        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        with path.open("rb") as stream:
+            if identity(os.fstat(stream.fileno())) != identity(before):
+                return None
+            raw = stream.read(32769)
+            if identity(os.fstat(stream.fileno())) != identity(before):
+                return None
+        if len(raw) != before.st_size or identity(path.lstat()) != identity(before):
+            return None
+        row = json.loads(raw)
+        keys = ("schema", "source_commit", "run_id", "run_attempt", "manifest_sha256",
+                "marker", "partition", "shard", "workers", "qualification")
+        exact = ("pcc.ci.marker-observed-progress.v1", source["commit"], producer["run_id"],
+                 producer["run_attempt"], manifest, marker, partition, shard, workers, "NOT_EVALUATED")
+        if tuple(row.get(key) for key in keys) == exact:
+            return hashlib.sha256(raw).hexdigest()
+    except Exception:
+        pass
+    return None
 
 
 def worker_count(platform_id, partition="all"):
@@ -253,8 +288,9 @@ def pytest_configure(config):
     if shard:
         marker = config.getoption("markexpr")
         require(partition not in OWNERS, "an owner of single tests has no shards")
-        files = shard_files(config.rootpath, shard, marker)
-        config.pluginmanager.register(ShardCollection(config.rootpath, shard, marker), "pcc-marker-shard")
+        owner = ShardCollection(config.rootpath, shard, marker)
+        files = list(owner.files)
+        config.pluginmanager.register(owner, "pcc-marker-shard")
     if hasattr(config, "workerinput"):
         os.environ.pop("PCC_MARKER_SHARD", None)  # not for a pytest that a test starts
         cache = _marker_go_reference_cache(directory, config.workerinput.get("workerid"))
@@ -608,8 +644,16 @@ def run(args):
             reports = directory / "pressure"
             reports.mkdir()
             env = pressure_test_environment(reports, env)
-        save(directory / "command.json", {"argv": execution_command(directory, args.marker, partition, args.platform),
+        command = execution_command(directory, args.marker, partition, args.platform)
+        save(directory / "command.json", {"argv": command,
                                           "timeout": TIMEOUTS[args.marker], "outer_performance_lock": False})
+        timing_fresh = {}
+        if partition == "bootstrap" and args.platform in ("linux-x86_64", "linux-aarch64"):
+            try:
+                from scripts.ci_bootstrap_timing_summary import fresh_stages
+                timing_fresh = fresh_stages(ROOT, args.platform)
+            except BaseException:
+                pass
         started = time.monotonic()
         try:
             run_guarded(directory, args.marker, env, args.platform, partition=partition)
@@ -617,6 +661,22 @@ def run(args):
             receipt["guard_elapsed_s"] = time.monotonic() - started
             if (directory / "result.json").is_file():
                 receipt["guard_result_sha256"] = digest(directory / "result.json")
+            if shard and receipt.get("guard_result_sha256"):
+                try:
+                    progress = _numeric_progress_hash(directory, source, manifest["producer"], receipt["manifest_sha256"],
+                                                      args.marker, partition, shard, worker_count(args.platform, partition))
+                    if progress is not None:
+                        receipt["numeric_progress_sha256"] = progress
+                except Exception:
+                    pass
+            if timing_fresh:
+                try:
+                    from scripts.ci_bootstrap_timing_summary import retain
+                    retain(ROOT, out, source, manifest["producer"], receipt["manifest_sha256"],
+                           directory / "result.json", receipt.get("guard_result_sha256"),
+                           command, TIMEOUTS[args.marker], args.platform, timing_fresh)
+                except BaseException:
+                    pass
         if partition == "pressure":
             require(json.loads((reports / "receipt.json").read_text())["status"] == "PASS",
                     "the pressure owner did not finish its own checks")

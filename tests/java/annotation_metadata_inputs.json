@@ -142,5 +142,23 @@
     "repo": "apiguardian-team/apiguardian",
     "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
     "size": 11357
+  },
+  {
+    "blob": "520713de1c3b9bcde051c7c5c707a94c3014572b",
+    "kind": "notice",
+    "path": "junit/LICENSE-notice.md",
+    "ref": "659137a9dfeeea7c44abd87039710190abbfd02b",
+    "repo": "junit-team/junit-framework",
+    "sha256": "c7d843e0faf8a251278c9220f6b5326a42a01f08b855c1ec871bcef6211a7e2a",
+    "size": 316
+  },
+  {
+    "blob": "3216125e41116977d5b1642d9b2f9da73c5c4883",
+    "kind": "notice",
+    "path": "jdk8u/THIRD_PARTY_README",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "ded88776c93aaf687a6d6ff7a8faa94532f1d2c00f315814820a8cea36f83d91",
+    "size": 191611
   }
 ]

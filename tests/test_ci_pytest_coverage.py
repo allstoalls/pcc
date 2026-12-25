@@ -25,9 +25,11 @@ def test_shards_own_every_test_file_exactly_once(marker):
     count = shards.SHARD_COUNTS[marker]
     parts = [shards.shard_files(markers.ROOT, f"{index}/{count}", marker) for index in range(1, count + 1)]
     if marker == "integration":
-        # Exactly the historical file assignments, except the one named file.
-        previous = shards.assign(files, marker)
-        assert parts == [[path for path in part if path != shards.TORTURE_FILE] for part in previous]
+        # The sole separately owned source must be excluded BEFORE balancing.
+        # Every other file retains its measured weight, exactly one owner and
+        # the deterministic longest-first policy.
+        remaining = [path for path in files if path != shards.TORTURE_FILE]
+        assert parts == shards.assign(remaining, marker)
         assert all(shards.shard_files(markers.ROOT, name, marker) == [shards.TORTURE_FILE]
                    for name in shards.TORTURE_SHARDS)
         assert sorted([path for part in parts for path in part] + [shards.TORTURE_FILE]) == files
@@ -37,8 +39,65 @@ def test_shards_own_every_test_file_exactly_once(marker):
     measured, default = shards.MEASURED[marker]
     # The weights name real files; a renamed file would lose its weight silently.
     assert set(measured) <= set(files)
-    loads = [sum(measured.get(path, default) for path in part) for part in shards.assign(files, marker)]
+    loads = [sum(measured.get(path, default) for path in part) for part in parts]
     assert max(loads) - min(loads) <= default
+
+
+def test_dedicated_torture_weight_does_not_claim_numbered_owner(monkeypatch):
+    # This independent counterexample detects assigning the dedicated file
+    # before removing it, even if a future timing table happens to be balanced.
+    files = [f"tests/test_case_{index}.py" for index in range(64)]
+    expected = sorted(files)
+    files += [shards.TORTURE_FILE]
+    owners = {}
+    for weight in (0, 1000000):
+        monkeypatch.setitem(shards.MEASURED, "integration", ({shards.TORTURE_FILE: weight}, 1))
+        plan = shards.file_plan(files, "integration")
+        numbered = [rows for name, rows in plan.items() if name not in shards.TORTURE_SHARDS]
+        assert all(len(rows) == 4 for rows in numbered)
+        assert sorted(path for rows in numbered for path in rows) == expected
+        assert all(plan[name] == [shards.TORTURE_FILE] for name in shards.TORTURE_SHARDS)
+        owners[weight] = plan
+    assert owners[0] == owners[1000000]
+
+
+def test_marker_builds_one_snapshot_and_one_plan_per_pytest_process(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    corpus = tmp_path / "tests"
+    corpus.mkdir()
+    for index in range(48):
+        (corpus / f"test_case_{index:02}.py").write_text("def test_dummy(): pass\n")
+    (corpus / shards.TORTURE_FILE.rsplit("/", 1)[-1]).write_text("def test_dummy(): pass\n")
+    original_files, original_plan = shards.test_files, shards.files_for_shard
+    known = original_files(tmp_path)
+    expected = original_plan(known, "1/24", "not integration")
+    count = {"inventory": 0, "plan": 0}
+    def inventory(root):
+        count["inventory"] += 1
+        return original_files(root)
+    def plan(files, shard, marker):
+        count["plan"] += 1
+        return original_plan(files, shard, marker)
+    monkeypatch.setattr(shards, "test_files", inventory)
+    monkeypatch.setattr(shards, "files_for_shard", plan)
+    monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(tmp_path / "report"))
+    monkeypatch.setenv("PCC_MARKER_PARTITION", "all")
+    monkeypatch.setenv("PCC_MARKER_SHARD", "1/24")
+    registered = {}
+    options = {"markexpr": "not integration", "numprocesses": 6, "dist": "loadgroup"}
+    config = SimpleNamespace(rootpath=tmp_path, getoption=options.__getitem__,
+                             pluginmanager=SimpleNamespace(register=lambda plugin, name: registered.update({name: plugin})))
+    markers.pytest_configure(config)
+    assert count == {"inventory": 1, "plan": 1}
+    owner = registered["pcc-marker-shard"]
+    assert owner.files == expected and owner.known == set(known) and owner.owned == set(expected)
+    for path in known:
+        assert owner.pytest_ignore_collect(tmp_path / path) is (None if path in expected else True)
+    new = corpus / "test_unplanned.py"
+    new.touch()
+    with pytest.raises(ValueError, match="outside the pytest shard inventory"):
+        owner.pytest_ignore_collect(new)
 
 
 @pytest.mark.parametrize("text", ["", None, "0/24", "25/24", "1", "1/0", "a/24", "1/24 ", "-1/24",

@@ -28,7 +28,7 @@ FRONTIER = {
     "CountMinSketchImpl": ("321:5", "runtime-statements"),  # try
     "IncompatibleMergeException": None,
     "Murmur3_x86_32": None,
-    "Platform": ("151:5", "runtime-statements"),  # try
+    "Platform": ("152:34", "object-expressions"),  # class literal
     "Utils": None,
 }
 

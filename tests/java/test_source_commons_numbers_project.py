@@ -12,6 +12,7 @@ import pytest
 from scripts.ci_java_primes_project import (
     ENTRY, FIXTURE, LOCK_SHA256, PRODUCTION, REVISION, TESTS,
     compile_original_stages, initial_report, load_inputs, main, original_sources, run_worker,
+    prepare_annotation_sources, verify_annotation_sources,
 )
 from scripts.ci_source_frontier_support import materialize_snapshot, sha256, verify_snapshot
 
@@ -121,6 +122,69 @@ def test_successful_production_stage_submits_all_three_original_test_classes(tmp
     assert report["owned"]["upstream_test_execution"]["status"] == "UNRUN"
     assert report["reference"]["production_compile"]["status"] == "UNRUN"
     assert report["complete_build_closure"] is False and report["project_accepted"] is False
+
+
+def test_actual_annotation_maps_are_submitted_only_to_original_upstream_compile(tmp_path, monkeypatch):
+    # The genuine tracked packet is an input, not a replacement Assertions
+    # class or a JUnit runner. This tests the argument boundary with a recorder.
+    monkeypatch.delenv("PCC_JAVA_ANNOTATION_PACKET", raising=False)
+    monkeypatch.delenv("PCC_JAVA_PRIMES_PACKET", raising=False)
+    context = prepare_annotation_sources(tmp_path)
+    assert len(context["files"]) == 18
+    assert len(context["standard_annotation_sources"]) == 8
+    assert len(context["annotation_sources"]) == 3
+    _, files = load_inputs()
+    report = initial_report()
+    calls = []
+
+    def record(sources, **options):
+        calls.append((sources, options))
+
+    compile_original_stages(report, tmp_path / "frontier.json", files, record, Rejection, Unsupported,
+                            annotation_sources=context["annotation_sources"],
+                            standard_annotation_sources=context["standard_annotation_sources"])
+    assert calls == [
+        (original_sources(files, PRODUCTION), ENTRY),
+        (original_sources(files, PRODUCTION + TESTS),
+         dict(ENTRY, annotation_sources=context["annotation_sources"],
+              standard_annotation_sources=context["standard_annotation_sources"])),
+    ]
+    assert verify_annotation_sources(context) == context["before"]
+    assert report["owned"]["upstream_test_execution"]["status"] == "UNRUN"
+    assert report["project_accepted"] is False and report["complete_build_closure"] is False
+
+
+def test_missing_annotation_prerequisite_preserves_no_metadata_route(tmp_path, monkeypatch):
+    monkeypatch.delenv("PCC_JAVA_ANNOTATION_PACKET", raising=False)
+    monkeypatch.delenv("PCC_JAVA_PRIMES_PACKET", raising=False)
+    context = prepare_annotation_sources(tmp_path, root=tmp_path)
+    assert context["before"]["annotation"]["status"] == "UNAVAILABLE"
+    assert context["snapshot"] is None and context["annotation_sources"] is None
+    assert context["standard_annotation_sources"] is None
+    assert verify_annotation_sources(context) == context["before"]
+
+
+@pytest.mark.parametrize("mutate", ("snapshot", "original"))
+def test_original_annotation_inputs_or_consumed_snapshot_changes_fail_closed(tmp_path, monkeypatch, mutate):
+    from scripts.ci_java_annotation_inputs import ROOT, PACKET
+
+    original = tmp_path / "original"
+    shutil.copytree(ROOT / PACKET, original)
+    monkeypatch.setenv("PCC_JAVA_ANNOTATION_PACKET", str(original))
+    monkeypatch.delenv("PCC_JAVA_PRIMES_PACKET", raising=False)
+    context = prepare_annotation_sources(tmp_path)
+    assert verify_annotation_sources(context) == context["before"]
+    target = (context["snapshot"] if mutate == "snapshot" else original) / "junit/LICENSE-notice.md"
+    before = target.read_bytes()
+    target.write_bytes(bytes((before[0] ^ 1,)) + before[1:])
+    with pytest.raises(ValueError, match="checksum|changed"):
+        verify_annotation_sources(context)
+
+
+def test_explicit_invalid_annotation_prerequisite_does_not_fall_back(tmp_path, monkeypatch):
+    monkeypatch.setenv("PCC_JAVA_ANNOTATION_PACKET", str(tmp_path / "absent"))
+    with pytest.raises((ValueError, FileNotFoundError)):
+        prepare_annotation_sources(tmp_path)
 
 
 def test_internal_failure_cannot_be_relabelled_as_an_expected_project_frontier(tmp_path):

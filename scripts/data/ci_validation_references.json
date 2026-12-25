@@ -79,6 +79,22 @@
         ]
       }
     },
+    "tests/cpp/test_cpp_unit_local_classes.py": {
+      "test_original_local_get_is_valid_cxx17_reference_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.darwin_execution.reference_rejects on the unchanged original local-class member source using C++17 syntax-only reference validation. The two-target owned AST and IR checks remain separate ordinary tests."
+        ]
+      }
+    },
+    "tests/cpp/test_cpp_qualified_member_access.py": {
+      "test_class_head_reference_syntax_only": {
+        "activity": "external-reference",
+        "reason": [
+          "Calls tests.cpp.darwin_execution.reference_rejects on four unchanged class-head syntax cases in each of C++17 and C++20. Owned parser and IR controls remain separate ordinary tests."
+        ]
+      }
+    },
     "tests/cpp/test_cpp_protected_base_constructors.py": {
       "test_reference_compiler_returns_the_same_value": {
         "activity": "external-reference",
@@ -3137,6 +3153,12 @@
       }
     },
     "tests/cpp/test_cpp_complex_header.py": {
+      "test_external_type_traits_destructibility": {
+        "activity": "external-reference",
+        "reason": [
+          "Compile-only type-trait assertions against independent system and owned header settings using the selected external C++ compiler. No product is executed."
+        ]
+      },
       "test_scalar_complex_originals_match_separate_system_cxx17": {
         "activity": "external-reference",
         "reason": [

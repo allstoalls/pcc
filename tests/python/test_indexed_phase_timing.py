@@ -929,7 +929,19 @@ def test_mock_elf_tail_keeps_operation_and_cleanup_error_precedence(
         if name == failure:
             raise error
 
-    staged, thread, intrinsic, image = types.SimpleNamespace(machine=62), object(), object(), bytearray()
+    from pcc.backend.elf_x86_64 import ElfObject, ElfSymbol, SHN_UNDEF, STB_GLOBAL, STT_NOTYPE
+
+    def staged_input(label):
+        # The owned linker now inspects real symbol tables before linking.
+        # Different inert unresolved names preserve the exact input order and
+        # do not request any shared-library exports.
+        return ElfObject((), (ElfSymbol.null(),
+                             ElfSymbol(label, SHN_UNDEF, 0, 0, STB_GLOBAL, STT_NOTYPE)))
+
+    staged = staged_input("fixture_staged")
+    thread = staged_input("fixture_thread")
+    intrinsic = staged_input("fixture_intrinsic")
+    image = bytearray()
     manifest_reads = []
 
     def manifest_hash(path):

@@ -39,7 +39,8 @@ def test_keywords_use_shared_slot_call_and_source_order(tmp_path):
     body=emit(tmp_path,'return receiver(s).other(end=end(s), text=text(s), start=start(s))')
     order=[body.index('@user_method_slots_'+n+'(') for n in ('receiver','end','text','start')]
     assert order==sorted(order)
-    assert '@py_obj_call_slots(' in body
+    assert '@py_obj_call_keywords_borrowed_roots(' in body
+    assert '@py_obj_call_slots(' not in body
     assert '@py_obj_call(' not in body
 
 def test_unrelated_dynamic_method_gets_same_generic_fix(tmp_path):

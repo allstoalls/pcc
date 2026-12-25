@@ -155,15 +155,20 @@ def test_method_operand_calls_the_method_and_publishes_at_return(tmp_path: Path)
     body = _main_ir(tmp_path)
     # Every Vec method no subclass overrides and nothing rebinds is called
     # directly on a receiver of known class, once the live method matches;
-    # none is bound. ``name`` (Scaled
-    # overrides it) and ``ratio`` (an instance attribute shadows it) keep
-    # the run-time lookup, as does ``dot`` on ``Vec.unit(5)``, whose class
-    # the compiler does not know.
-    for method in ("add", "dot", "big", "positive", "nothing", "fail"):
-        assert re.search(r"\bcall [^\n]*@user_method_operands_Vec_" + method + r"\(", body), method
-    for method in ("name", "ratio"):
-        assert not re.search(r"\bcall [^\n]*@user_method_operands_Vec_" + method + r"\(", body), method
-    assert not re.search(r"@py_obj_getattr\([^\n]*@\.pyattr\.(add|dot|big|positive|nothing|fail)\b",
+    # none is bound. ``name`` (Scaled overrides it) keeps the run-time
+    # lookup, as does ``dot`` on ``Vec.unit(5)``, whose class the compiler
+    # does not know. ``ratio`` is also stored as an attribute of an instance:
+    # the check on the live receiver sees such a value, so the others still
+    # get the direct call.
+    direct = ("add", "dot", "big", "positive", "nothing", "fail", "ratio")
+    for method in direct:
+        call = re.search(r"\bcall [^\n]*@user_method_operands_Vec_" + method + r"\(", body)
+        assert call is not None, method
+        checks = re.findall(r"@py_obj_method_has_native_entry\([^\n]*@\.pyattr\." + method + r"\b",
+                            body[:call.start()])
+        assert checks, method
+    assert not re.search(r"\bcall [^\n]*@user_method_operands_Vec_name\(", body)
+    assert not re.search(r"@py_obj_getattr\([^\n]*@\.pyattr\.(" + "|".join(direct) + r")\b",
                          body)
     # ``o.dot(other) % 7`` on receivers of unknown class loads the method
     # (py_obj_load_method) before the arguments and calls it with the

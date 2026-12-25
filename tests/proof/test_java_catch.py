@@ -84,6 +84,17 @@ def test_unreviewed_or_missing_ownership_routes_refused(tmp_path, owner, old, ne
      'return self.solve_implicit(pending.node.symbol, target, pending.node.token) is not None', 'return True'),
     ('source_object_sema.py', 'sema',
      'self.complete_implicit_call(node, target)', 'self.complete_implicit_call(node, OBJECT)'),
+    ('source_object_project.py', 'object_project',
+     'self.check_generic_varargs_declaration(method)', 'pass'),
+    ('source_object_types.py', 'object_types',
+     'fixed = len(actual) == 1 and (actual[0] == "null" or isinstance(actual[0], ObjectArrayType))',
+     'fixed = False'),
+    ('source_object_types.py', 'object_types',
+     'if lower is not None and lower != concrete:', 'if False:'),
+    ('source_object_types.py', 'object_types',
+     'if plan.method.is_varargs and not self.reifiable_scalar(binding):', 'if False:'),
+    ('source_object_types.py', 'object_types',
+     'variable_arity=plan.variable_arity,', 'variable_arity=False,'),
 ])
 def test_inherited_catch_flow_dependencies_are_locked(monkeypatch, file, key, old, new):
     # Change only an inherited source read. No changed program is compiled.

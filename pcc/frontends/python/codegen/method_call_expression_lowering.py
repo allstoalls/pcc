@@ -1074,9 +1074,11 @@ class MethodCallExpressionLoweringMixin:
             )
         return True
 
-    def _maybe_emit_checked_method_call(self, expr: Call, owner, allow_direct=True, open_class=False):
+    def _maybe_emit_checked_method_call(self, expr: Call, owner, allow_direct=True, open_class=False,
+                                        reassigned=False):
         """Call a method whose receiver class is a hint, not a proof, or an
-        ``open_class`` that a class made at run time can derive from.
+        ``open_class`` that a class made at run time can derive from, or one
+        whose method an assignment may have ``reassigned``.
 
         Compare the live method with the hinted class's published native
         entry. A match calls that body directly. Any other receiver (an
@@ -1093,12 +1095,13 @@ class MethodCallExpressionLoweringMixin:
         operands = expr.args + tuple(value for _, value in expr.kwargs)
         kind = owner.method_kinds.get(attr.name, "instance")
         if (fn is None or fd is None or owner.valueclass
-                or not open_class and self._receiver_class_is_proven(attr.obj)
+                or not open_class and not reassigned and self._receiver_class_is_proven(attr.obj)
                 or self._resumable_may_park_method(owner, attr.name)
                 or self._expr_looks_cpython(attr.obj)
                 or self._expr_returns_unsafe_raw_pointer(attr.obj)
                 or any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands)
-                or not self._ordinary_call_needs_runtime_binding(expr, fd, True, True)):
+                or not self._ordinary_call_needs_runtime_binding(expr, fd, True, True)
+                and not (reassigned and self._binds_value_records(expr, fd))):
             return None
         adapter = None
         if (allow_direct and kind == "instance" and not self._live_method_dispatch
@@ -1125,14 +1128,16 @@ class MethodCallExpressionLoweringMixin:
                 loaded_positional_method=(
                     kind == "instance" and self._call_loads_positional_method(expr, owner, fd)),
             )
-        return self._emit_checked_method_call(expr, owner, fd, fn, adapter)
+        return self._emit_checked_method_call(expr, owner, fd, fn, adapter, reassigned)
 
-    def _emit_checked_method_call(self, expr: Call, owner, fd, fn, adapter) -> ir.Value:
+    def _emit_checked_method_call(self, expr: Call, owner, fd, fn, adapter, any_result=False) -> ir.Value:
         """Lower both arms of a call whose operands may be lowered twice.
 
         The receiver is evaluated once. Each arm evaluates the arguments
         itself, after the method is decided, so the direct arm keeps the
         static argument ABI and Python's lookup-before-arguments order holds.
+        With ``any_result`` the live arm may yield an object of another type
+        than the method declares.
         """
         attr = expr.func
         label = "method." + attr.name + ".checked"
@@ -1147,7 +1152,7 @@ class MethodCallExpressionLoweringMixin:
         output = sink
         roots = []
         if sink is None:
-            if isinstance(return_type, (ir.IntType, ir.DoubleType)):
+            if isinstance(return_type, (ir.IntType, ir.DoubleType)) and not any_result:
                 # Both arms yield the declared machine scalar.
                 scalar_slot = self._alloca_in_entry(return_type, name=self._fresh(label + ".scalar"))
             else:
@@ -1583,14 +1588,17 @@ class MethodCallExpressionLoweringMixin:
                 # A class hint is not a proof about the live receiver.
                 overridden = receiver_info is not None and (
                     self.class_lowering.method_overridden_in_program(receiver_info, attr.name))
+                reassigned = overridden and self.class_lowering.method_only_reassigned(
+                    receiver_info, attr.name)
                 if (class_object is None and receiver_info is not None
                         and not (isinstance(attr.obj, Name)
                                  and self._name_holds_class_object(attr.obj.ident))
-                        and (not overridden or binding_owner.owning_module
+                        and (not overridden or reassigned or binding_owner.owning_module
                              and binding_owner.owning_module != self.ast_module.name)):
                     checked = self._maybe_emit_checked_method_call(
-                        expr, binding_owner, allow_direct=not overridden,
-                        open_class=self.class_lowering.class_open_at_run_time(receiver_info))
+                        expr, binding_owner, allow_direct=not overridden or reassigned,
+                        open_class=self.class_lowering.class_open_at_run_time(receiver_info),
+                        reassigned=reassigned)
                     if checked is not None:
                         return checked
                 if self._ordinary_call_needs_runtime_binding(

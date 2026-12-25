@@ -196,3 +196,62 @@ def test_class_constants_of_an_unnamed_namespace_are_internal():
     objects = [item for item in tree.ext if isinstance(item, c_ast.Decl) and item.name
                and item.name.endswith(('1A1nE', '1A1mE'))]
     assert objects and all(item.storage == ['static'] for item in objects)
+
+
+# Preserve the exact C++17 local-class source formerly listed in GAPS.
+# The same source is checked here once, not duplicated in the C++20 corpus.
+ORIGINAL_LOCAL_GET = 'int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}'
+
+
+@pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'))
+def test_original_local_get_has_typed_cxx17_compile_only_ir(target):
+    import re
+
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.frontends.c.codegen.c_codegen import postprocess_ir_text
+    from pcc.ir import ir
+    from tests.cpp.owned_execution import generate_owned_cpp_unit
+
+    source = preprocess_cpp(ORIGINAL_LOCAL_GET, target_triple=target,
+                            source_name='unit.cpp', cpp_args=['-std=c++17'])
+    tree = CppParser(target_triple=target).parse(source, 'unit.cpp')
+    method_name = '_ZZ1fvEN1L3getEv'
+    functions = {node.decl.name: node for node in tree.ext
+                 if isinstance(node, c_ast.FuncDef)}
+    assert set(functions) == {'_Z1fv', method_name}
+
+    def walk(node):
+        yield node
+        for _, child in node.children():
+            yield from walk(child)
+
+    # The original scalar initializer and call survive typed projection.
+    caller = functions['_Z1fv']
+    assert any(isinstance(node, c_ast.Constant) and node.value == '1'
+               for node in walk(caller.body))
+    assert any(isinstance(node, c_ast.FuncCall)
+               and isinstance(node.name, c_ast.ID) and node.name.name == method_name
+               for node in walk(caller.body))
+
+    generator = generate_owned_cpp_unit(tree, source, 'unit.cpp', target)
+    entry = generator.module.get_global('_Z1fv')
+    # The shared C lowering gives internal definitions a per-unit symbol.
+    internal_name = "__pcc_internal_unit_cpp_" + method_name
+    member = generator.module.get_global(internal_name)
+    assert isinstance(entry, ir.Function) and isinstance(member, ir.Function)
+    assert entry.function_type.return_type == member.function_type.return_type == ir.IntType(32)
+    assert not entry.function_type.args and len(member.function_type.args) == 1
+    assert isinstance(member.function_type.args[0], ir.PointerType)
+    assert member.linkage == 'internal'
+    text = postprocess_ir_text(str(generator.module))
+    body = re.search(r'(?m)^define[^\n]*@"?_Z1fv"?\([^\n]*\{\n(.*?)\n\}', text, re.S)
+    assert body is not None and internal_name in body[1] and 'call i32' in body[1]
+    assert 'ret i32' in body[1]
+    parse_self_backend_module(text)
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_original_local_get_is_valid_cxx17_reference_only(tmp_path):
+    rejected, message = reference_rejects((('unit.cpp', ORIGINAL_LOCAL_GET),), tmp_path, 'c++17')
+    assert not rejected, message

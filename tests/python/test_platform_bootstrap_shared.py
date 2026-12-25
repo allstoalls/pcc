@@ -464,6 +464,8 @@ def test_failed_stage1_canary_preserves_marker_without_qualifying(tmp_path, monk
             base = Path(env["PCC_COMPILE_PROGRESS_FILE"])
             Path(str(base) + ".42").write_text("canary\n", newline="\n")
             Path(str(base) + ".fail.42").write_text("Exception: packed failure\n", newline="\n")
+            Path(log_path).write_bytes((str(command[1]) + ":3:5: error: PCC-PY-COMPILE-001: "
+                "[python-frontend] ordinary private message\r\n").encode("utf-8"))
             error = subprocess.CalledProcessError(1, command)
             failed.append(error)
             raise error
@@ -477,10 +479,146 @@ def test_failed_stage1_canary_preserves_marker_without_qualifying(tmp_path, monk
     assert not (directory / "receipt.json").exists()
     failure = json.loads((directory / "failure.json").read_text())
     assert failure["stages"] == [] and failure["incomplete_stage"]["canary_status"] == "pending"
+    summary = failure["incomplete_stage"]["canary_compile_diagnostic_summary"]
+    assert summary["status"] == "OBSERVED" and summary["returncode"] == 1
+    assert summary["diagnostic"] == {"code": "PCC-PY-COMPILE-001", "severity": "error",
+        "phase": "python-frontend", "location": {"fixture": "generated_bootstrap_canary", "line": 3, "col": 5}}
+    assert summary["diagnostic_only"] and not summary["qualified"] and not summary["admissible"]
+    assert "ordinary private message" not in json.dumps(summary) and str(directory) not in json.dumps(summary)
     [path] = directory.glob("canary1-worker-progress-*.json")
     diagnostic = json.loads(path.read_text())
     assert diagnostic["diagnostic_only"] and not diagnostic["qualified"] and not diagnostic["admissible"]
     assert any(row["text"] == "Exception: packed failure\n" for row in diagnostic["markers"])
+
+
+
+def _make_canary_diagnostic_case(directory, payload=None):
+    import subprocess
+
+    directory.mkdir(exist_ok=True)
+    source = directory / "canary.py"
+    source.write_text("value = 1\nprint(value)\n", encoding="utf-8")
+    suffix = ".exe" if platform.os.name == "nt" else ""
+    compiler = str(directory / ("pcc1" + suffix))
+    command = [compiler, str(source), "-o", str(directory / ("canary1" + suffix)), "--backend", "self"]
+    incomplete = {"stage": 1, "canary_status": "pending", "image": {"path": compiler}}
+    log = directory / "canary1-compile.log"
+    if payload is not None:
+        log.write_bytes(payload)
+    return source, command, incomplete, log, subprocess.CalledProcessError(1, command)
+
+
+@pytest.mark.parametrize("mode,status,headers", (
+    ("missing", "UNAVAILABLE", 0), ("unknown", "UNAVAILABLE", 0),
+    ("wrong-source", "UNAVAILABLE", 0), ("partial-line", "UNAVAILABLE", 0),
+    ("duplicate", "AMBIGUOUS", 2), ("partial-tail", "AMBIGUOUS", 1), ("truncated", "TRUNCATED", 1),
+    ("ordinary", "OBSERVED", 1), ("minimal", "OBSERVED", 1),
+    ("wrong-coordinate", "OBSERVED", 1), ("public-coordinate", "OBSERVED", 1),
+    ("modified-fixture", "OBSERVED", 1),
+))
+def test_canary_compile_diagnostic_summary_bounded_known_headers(tmp_path, mode, status, headers):
+    source, command, incomplete, log, error = _make_canary_diagnostic_case(tmp_path)
+    header = b"error: PCC-PY-COMPILE-001: [python-frontend] hidden synthetic message\n"
+    known_location = str(source).encode("utf-8") + b":9999:1: " + header
+    public_location = str(source).encode("utf-8") + b":3:5: " + header
+    if mode in ("public-coordinate", "wrong-coordinate"):
+        source.write_text(platform._PUBLIC_BOOTSTRAP_CANARY, encoding="utf-8")
+    elif mode == "modified-fixture":
+        # Preserve coordinate bounds but change the public fixture bytes.
+        source.write_text(platform._PUBLIC_BOOTSTRAP_CANARY.replace("value: int", "value: str"), encoding="utf-8")
+    payloads = {
+        "unknown": b"error: OTHER-CODE: [internal] hidden synthetic message\n",
+        "wrong-source": b"private-file.py:1:1: " + header,
+        "partial-line": header[:-1], "duplicate": header + header, "partial-tail": header + header[:-1],
+        "truncated": b"unrecognized line\n" * 2048 + header,
+        "ordinary": header, "minimal": b"error: PCC-PY-COMPILE-001: compile failed\n",
+        "wrong-coordinate": known_location, "public-coordinate": public_location,
+        "modified-fixture": public_location,
+    }
+    if mode in payloads:
+        log.write_bytes(payloads[mode])
+    result = platform._canary_compile_diagnostic_summary(
+        tmp_path, source, incomplete, "canary_compile", command, error)
+    assert result["status"] == status and result["recognized_headers"] == headers
+    assert result["stage"] == 1 and result["phase"] == "canary_compile" and result["returncode"] == 1
+    assert result["diagnostic_only"] and not result["qualified"] and not result["admissible"]
+    assert result["scanned_bytes"] <= platform._CANARY_DIAGNOSTIC_READ_LIMIT
+    if mode == "missing":
+        assert result["log_bytes"] is None and result["truncated"] is None
+    else:
+        assert result["log_bytes"] == len(payloads[mode])
+        assert result["scanned_bytes"] == min(len(payloads[mode]), platform._CANARY_DIAGNOSTIC_READ_LIMIT)
+        assert result["truncated"] is (mode == "truncated")
+    if status == "OBSERVED":
+        location = ({"fixture": "generated_bootstrap_canary", "line": 3, "col": 5}
+                    if mode == "public-coordinate" else None)
+        assert result["diagnostic"] == {"code": "PCC-PY-COMPILE-001", "severity": "error",
+            "phase": None if mode == "minimal" else "python-frontend", "location": location}
+    else:
+        assert result["diagnostic"] is None
+    assert "hidden synthetic message" not in json.dumps(result) and str(tmp_path) not in json.dumps(result)
+
+
+def test_canary_compile_diagnostic_summary_refuses_nonregular_and_denied(tmp_path, monkeypatch):
+    import stat
+    from types import SimpleNamespace
+
+    source, command, incomplete, log, error = _make_canary_diagnostic_case(
+        tmp_path, b"error: PCC-PY-COMPILE-001: [python-frontend] hidden synthetic message\n")
+    original_lstat = Path.lstat
+    def modeled_symlink(path):
+        return SimpleNamespace(st_mode=stat.S_IFLNK) if path == log else original_lstat(path)
+    def deny_read(*args, **kwargs):
+        raise OSError("denied synthetic read")
+    for owner, name, replacement in ((Path, "lstat", modeled_symlink), (platform.os, "open", deny_read)):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(owner, name, replacement)
+            result = platform._canary_compile_diagnostic_summary(
+                tmp_path, source, incomplete, "canary_compile", command, error)
+        assert result["status"] == "UNAVAILABLE" and result["diagnostic"] is None
+        assert result["scanned_bytes"] == 0 and result["recognized_headers"] == 0
+
+
+def test_canary_compile_diagnostic_summary_skips_nonordinary_and_other_phases(tmp_path, monkeypatch):
+    import subprocess
+
+    source, command, incomplete, log, error = _make_canary_diagnostic_case(tmp_path)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("nonordinary status must not inspect the log")
+    monkeypatch.setattr(platform, "_bounded_regular_bytes", forbidden)
+    cases = (("canary_run", command, error), ("canary_compile", command, TimeoutError("fixture")),
+        ("canary_compile", command, subprocess.CalledProcessError(2, command)),
+        ("canary_compile", command, subprocess.CalledProcessError(-1, command)),
+        ("canary_compile", ["wrong-command"], error))
+    for phase, argv, failure in cases:
+        assert platform._canary_compile_diagnostic_summary(tmp_path, source, incomplete, phase, argv, failure) is None
+
+
+def test_canary_compile_diagnostic_summary_failure_cannot_replace_original(tmp_path, monkeypatch):
+    import subprocess
+
+    _fake_platform(tmp_path, monkeypatch)
+    original = platform.run
+    failed = []
+    def run(command, *, env, log_path, **options):
+        if Path(log_path).name == "canary1-compile.log":
+            assert options["timeout"] == 90 and options["native"] is True
+            error = subprocess.CalledProcessError(1, command)
+            failed.append(error)
+            raise error
+        return original(command, env=env, log_path=log_path, **options)
+    def denied(*args, **kwargs):
+        raise OSError("denied optional summary")
+    monkeypatch.setattr(platform, "run", run)
+    monkeypatch.setattr(platform, "_canary_compile_diagnostic_summary", denied)
+    directory = tmp_path / "shared"
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        platform.run_chain("0", directory, stage_limit=1, jobs=1, timeout=90)
+    assert caught.value is failed[0]
+    failure = json.loads((directory / "failure.json").read_text())
+    assert failure["stages"] == [] and failure["incomplete_stage"]["canary_status"] == "pending"
+    assert "canary_compile_diagnostic_summary" not in failure["incomplete_stage"]
+    assert not (directory / "receipt.json").exists()
 
 
 def _same_image_from_every_compiler(monkeypatch):

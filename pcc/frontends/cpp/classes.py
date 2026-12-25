@@ -791,9 +791,15 @@ def parse_class(parser, member=False):
 
 
 def _qualified_ahead(parser):
+    from pcc.frontends.cpp.declarators import separator_at
+
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    return tokens[index].value in ("::", ":") or tokens[index].kind == "ID" and (
-        tokens[index + 1].value == "::" or tokens[index + 1].value == tokens[index + 2].value == ":")
+    if tokens[index].value == "::" or separator_at(tokens, index):
+        return True
+    # The inheritance colon in `struct D : ::B` is not part of a scope
+    # operator. Use the same adjacency rule as the qualified-name parser.
+    return tokens[index].kind == "ID" and (
+        tokens[index + 1].value == "::" or separator_at(tokens, index + 1))
 
 
 def declared_member(parser, name):

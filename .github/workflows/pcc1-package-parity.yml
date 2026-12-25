@@ -2494,6 +2494,7 @@ jobs:
             build/pytest-markers/**/junit.xml
             build/pytest-markers/**/inventory-*.json
             build/pytest-markers/**/configuration.json
+            build/pytest-markers/**/numeric-progress.json
             build/pytest-markers/decimal-oracle.json
             build/pytest-markers/**/weakset-owners/**
 

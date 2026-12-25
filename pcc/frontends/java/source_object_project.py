@@ -443,6 +443,8 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                                        for item in method.parameter_types)
         method.throws = tuple(self.resolve_type(program, item, static=static, method=method)
                               for item in method.throws)
+        if method.type_variables and method.is_varargs:
+            self.check_generic_varargs_declaration(method)
         for dtype in method.throws:
             if not self.subtype(dtype, ClassType("java/lang/Throwable")):
                 method.token.error("a throws clause requires Throwable types, got " + str(dtype))

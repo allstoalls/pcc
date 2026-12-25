@@ -679,7 +679,7 @@ def test_optional_identity_cleanup_must_not_change_primary_outcome(tmp_path, mon
 
 
 
-def _modeled_producer(case, monkeypatch, *, child_fails):
+def _modeled_producer(case, monkeypatch, *, child_fails, ordinary_diagnostic=False):
     root = case["root"]
     events = _fake_platform(root, monkeypatch)
     monkeypatch.setattr(producer, "source_identity", lambda _dirty=False: dict(SOURCE_IDENTITY))
@@ -696,7 +696,12 @@ def _modeled_producer(case, monkeypatch, *, child_fails):
     def run(command, **options):
         state["calls"].append((list(command), options["timeout"], options["rss_limit"], options.get("native", False)))
         if child_fails and Path(options["log_path"]).name == "canary1-compile.log":
-            state["error"] = subprocess.CalledProcessError(-6, command, stderr=PRIVATE)
+            if ordinary_diagnostic:
+                Path(options["log_path"]).write_text(str(command[1]) + ":3:5: error: PCC-PY-COMPILE-001: "
+                    "[python-frontend] " + PRIVATE + "\n", encoding="utf-8")
+                state["error"] = subprocess.CalledProcessError(1, command, stderr=PRIVATE)
+            else:
+                state["error"] = subprocess.CalledProcessError(-6, command, stderr=PRIVATE)
             raise state["error"]
         result = modeled_run(command, **options)
         if "--ir-scaffold=on" in command:
@@ -712,6 +717,43 @@ def _run_modeled_producer(case):
     return producer.run_chain("0", case["out_dir"], stage_limit=1, lock_held=True,
         runtime_archive=Path(case["runtime_identity"]["path"]), timeout=321,
         stage1_timeout=654, rss_limit=1073741824)
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_ordinary_canary_summary_is_bound_by_one_original_failure_receipt(fixture, monkeypatch):
+    case = fixture(returncode=1)
+    state = _modeled_producer(case, monkeypatch, child_fails=True, ordinary_diagnostic=True)
+    original_capture = diagnostic.capture
+    captured = []
+
+    def capture(*args, **kwargs):
+        value = original_capture(*args, **kwargs)
+        captured.append(value)
+        return value
+
+    monkeypatch.setattr(diagnostic, "capture", capture)
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        _run_modeled_producer(case)
+    assert raised.value is state["error"] and raised.value.returncode == 1
+    assert state["failure_writes"] == 1
+    assert [item[1:] for item in state["calls"]] == [(654, 1073741824, False), (321, 1073741824, True)]
+    assert len(captured) == 1 and captured[0] is not None
+    out = case["out_dir"]
+    failure = json.loads((out / "failure.json").read_text())
+    assert failure["stages"] == [] and failure["incomplete_stage"]["canary_status"] == "pending"
+    assert set(failure) == {"source", "stages", "incomplete_stage", "error", diagnostic.ASSOCIATION_FIELD}
+    summary = failure["incomplete_stage"]["canary_compile_diagnostic_summary"]
+    assert summary["status"] == "OBSERVED" and summary["diagnostic"]["code"] == "PCC-PY-COMPILE-001"
+    assert summary["diagnostic"]["location"] == {"fixture": "generated_bootstrap_canary", "line": 3, "col": 5}
+    assert not summary["qualified"] and not summary["admissible"]
+    assert PRIVATE not in json.dumps(summary) and str(out) not in json.dumps(summary)
+    expected_invocation = captured[0][diagnostic.ASSOCIATION_FIELD]
+    value = diagnostic.verify_current_identity(case["root"], out, expected_invocation=expected_invocation)
+    assert value["failure"] == {"phase": "canary_compile", "returncode": 1, "exit_code": 1, "signal": None}
+    assert value["hashes"]["failure_receipt_sha256"] == sha(out / "failure.json")
+    assert not value["qualified"] and not value["admissible"]
+    assert PRIVATE.encode() not in output(case).read_bytes()
+    assert not (out / "receipt.json").exists()
 
 
 @pytest.mark.parametrize("child_fails", [False, True])

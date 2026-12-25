@@ -401,7 +401,18 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     assert len(grouped_native) == 1137 and len(vararg_native) == 15 and len(sdk_native) == 1
     assert len(native) == 1190 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 408
-    assert sum(entry["lane"] == "reference" for entry in reference) == 18
+    assert sum(entry["lane"] == "reference" for entry in reference) == 20
+    # These independently reviewed external syntax-only functions add one
+    # model row each; their original parametrizations and gates stay intact.
+    reviewed_reference_ids = sorted((
+        "tests/cpp/test_cpp_unit_local_classes.py::test_original_local_get_is_valid_cxx17_reference_only",
+        "tests/cpp/test_cpp_qualified_member_access.py::test_class_head_reference_syntax_only",
+    ))
+    reviewed_reference_rows = [entry for entry in reference
+                               if entry["canonical_nodeid"] in reviewed_reference_ids]
+    assert sorted(entry["canonical_nodeid"] for entry in reviewed_reference_rows) == reviewed_reference_ids
+    assert all(entry["lane"] == "reference" and entry["reference_activity"]["activity"] == "external-reference"
+               for entry in reviewed_reference_rows)
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}
     assert len(with_reference) == 11
@@ -453,6 +464,14 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
         dict(domain="cpp", lane="ordinary", nodeid=node, platform=MAC, tools=required[node]) for node in native_ids]
     assert [entry for entry in linux["transfers"] if entry["platform"] != MAC] == [
         dict(domain="cpp", lane="ordinary", nodeid=node, platform="linux-aarch64", tools=[]) for node in elsewhere]
+    # Both reference-only functions must retain their default Linux owner and
+    # may not disappear from the union by being relabelled or transferred.
+    assert not set(reviewed_reference_ids) & {entry["nodeid"] for entry in linux["obligations"]}
+    reference_owner = owners.partition(all_rows, actual, "cpp", "reference", LINUX)
+    assert [entry for entry in reference_owner["obligations"] if entry["nodeid"] in reviewed_reference_ids] == [
+        dict(domain="cpp", lane="reference", nodeid=node, platform=LINUX, tools=[])
+        for node in reviewed_reference_ids]
+    assert set(reviewed_reference_ids) <= set(reference_owner["local_nodeids"])
     assert all_rows == frozen
     # Collect every node of each owned module, including other lanes.
     ordinary_modules = {entry["file"] for entry in native}

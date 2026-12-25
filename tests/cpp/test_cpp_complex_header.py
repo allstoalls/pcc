@@ -202,3 +202,130 @@ def test_scalar_complex_originals_match_separate_system_cxx17(tmp_path):
             'enum E{v=3}; double f(){return std::norm(v);}',
         ):
             assert not syntax_ok(HEAD + invalid), (settings, invalid)
+
+
+# Only compile-time type questions; deliberately no destructor call or object
+# execution. The entire source is checked against each independent header set.
+DESTRUCTOR_TRAITS = r'''
+#include <type_traits>
+struct Incomplete;
+struct Plain { int value; };
+struct CtorOnly { CtorOnly(); };
+struct Defaulted { ~Defaulted() = default; };
+struct Nontrivial { ~Nontrivial() noexcept; };
+struct Throwing { ~Throwing() noexcept(false); };
+struct MemberThrow { Throwing value; };
+struct BaseThrow : Throwing {};
+struct Deleted { ~Deleted() = delete; };
+class Private { ~Private() = default; };
+class Protected { protected: ~Protected() = default; };
+struct PrivateBase : Private {};
+struct ProtectedBase : Protected {};
+struct MemberDeleted { Deleted value; };
+struct MemberPrivate { Private value; };
+struct VirtualMethod { virtual int method(); };
+struct Abstract { virtual int method() = 0; };
+struct VirtualDestructor { virtual ~VirtualDestructor() = default; };
+union PlainUnion { int value; double other; };
+union DeletedUnion { Deleted value; int other; };
+enum Example { first };
+using Function = int(char);
+using QualifiedFunction = int(char) const;
+
+template<class T, bool D, bool Trivial, bool Nothrow>
+constexpr bool destruction =
+    std::is_destructible<T>::value == D && std::is_destructible_v<T> == D &&
+    std::is_trivially_destructible<T>::value == Trivial &&
+    std::is_trivially_destructible_v<T> == Trivial &&
+    std::is_nothrow_destructible<T>::value == Nothrow &&
+    std::is_nothrow_destructible_v<T> == Nothrow &&
+    std::is_same_v<typename std::is_destructible<T>::type, std::integral_constant<bool, D>> &&
+    std::is_same_v<typename std::is_trivially_destructible<T>::type, std::integral_constant<bool, Trivial>> &&
+    std::is_same_v<typename std::is_nothrow_destructible<T>::type, std::integral_constant<bool, Nothrow>>;
+#define YES(T) static_assert(destruction<T, true, true, true>)
+#define NO(T) static_assert(destruction<T, false, false, false>)
+#define NONTRIVIAL(T) static_assert(destruction<T, true, false, true>)
+#define MAYTHROW(T) static_assert(destruction<T, true, false, false>)
+YES(bool); YES(int); YES(const volatile int); YES(decltype(nullptr)); YES(Example);
+YES(Plain); YES(CtorOnly); YES(Defaulted); YES(ProtectedBase);
+YES(PlainUnion); YES(VirtualMethod); YES(Abstract);
+YES(int&); YES(const Plain&&); YES(Incomplete&); YES(Incomplete&&);
+YES(Deleted&); YES(Private&&); YES(Function&); YES(Function*);
+YES(int[2]); YES(const Plain[2][3]); YES(Plain(&)[2]);
+NO(void); NO(const volatile void); NO(Function); NO(QualifiedFunction);
+NO(int[]); NO(Plain[][2]); NO(Incomplete[]);
+NO(Deleted); NO(Private); NO(Protected); NO(PrivateBase);
+NO(MemberDeleted); NO(MemberPrivate); NO(DeletedUnion); NO(Deleted[2]); NO(Private[2][3]);
+NONTRIVIAL(Nontrivial); NONTRIVIAL(VirtualDestructor); NONTRIVIAL(Nontrivial[2]);
+MAYTHROW(Throwing); MAYTHROW(MemberThrow); MAYTHROW(BaseThrow);
+MAYTHROW(const Throwing[2][3]);
+#undef YES
+#undef NO
+#undef NONTRIVIAL
+#undef MAYTHROW
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+@pytest.mark.parametrize("standard", ("c++17", "c++20"))
+def test_external_type_traits_destructibility(standard):
+    from pathlib import Path
+    compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
+    assert compiler, 'explicit C++ reference is required'
+    owned_include = Path(__file__).resolve().parents[2] / 'pcc/frontends/cpp/include'
+
+    def syntax(source, settings=()):
+        return subprocess.run([compiler, '-std=' + standard, '-pedantic-errors',
+                               *settings, '-x', 'c++', '-fsyntax-only', '-'],
+                              input=source.encode(), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=15).returncode == 0
+
+    for label, settings in (('system', ()), ('owned', ('-nostdinc++', '-I' + str(owned_include)))):
+        assert syntax(DESTRUCTOR_TRAITS, settings), (label, standard, 'destructibility')
+
+    # Direct incomplete class is outside the standard trait precondition. The
+    # legacy fallback deliberately diagnoses it instead of reporting false.
+    # Probe the actual capability rather than guessing from compiler version:
+    # modern compiler intrinsics keep their pre-existing behavior.
+    features = subprocess.run([compiler, '-std=' + standard, '-E', '-P', '-x', 'c++', '-'],
+                              input=b'''
+#if defined(__GNUC__) && !defined(__clang__) && defined(__has_builtin)
+#if __has_builtin(__has_trivial_destructor) && (!__has_builtin(__is_destructible) || !__has_builtin(__is_trivially_destructible) || !__has_builtin(__is_nothrow_destructible))
+#define LEGACY 1
+#endif
+#endif
+#ifdef LEGACY
+legacy
+#else
+modern_or_other
+#endif
+''', stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    assert features.returncode == 0 and features.stdout.strip() in (b'legacy', b'modern_or_other')
+    if features.stdout.strip() == b'legacy':
+        for trait in ('is_destructible', 'is_trivially_destructible', 'is_nothrow_destructible'):
+            for dtype in ('Later', 'Later[2]'):
+                source = '#include <type_traits>\nstruct Later;\nconstexpr bool answer = std::' + trait + '_v<' + dtype + '>;'
+                assert not syntax(source, ('-nostdinc++', '-I' + str(owned_include))), (standard, trait, dtype)
+
+
+@pytest.mark.parametrize('target', ('aarch64-apple-darwin', 'x86_64-unknown-linux-gnu'))
+@pytest.mark.parametrize('standard', ('c++17', 'c++20'))
+def test_owned_destructibility_keeps_intrinsics_with_gnu_compat_macro(target, standard):
+    source = '''#include <type_traits>
+struct Deleted { ~Deleted() = delete; };
+struct Throwing { ~Throwing() noexcept(false); };
+static_assert(std::is_destructible_v<int[2]> && std::is_trivially_destructible_v<int>);
+static_assert(!std::is_destructible_v<Deleted> && !std::is_nothrow_destructible_v<Throwing>);
+'''
+    def preprocessed(extra):
+        return preprocess_cpp(source, target_triple=target,
+                              cpp_args=['-std=' + standard, *extra], line_markers=False)
+    plain = preprocessed([])
+    compat = preprocessed(['-D__GNUC__=14'])
+    assert [line for line in plain.splitlines() if line.strip()] == [
+        line for line in compat.splitlines() if line.strip()]
+    for name in ('__is_destructible', '__is_trivially_destructible', '__is_nothrow_destructible'):
+        assert name in compat
+    assert '__pcc_destruct_query' not in compat
+    CppParser(target_triple=target).parse(compat)

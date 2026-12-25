@@ -627,6 +627,59 @@ def _cpp_reference_owner_batches(plan, rows, label, file, function, nodes):
     return result
 
 
+# Runs 51754916067 and 51797347027 failed the same Linux shared ordinary
+# batch. In #54 all 230 nodes reported, but the four-worker tree reached
+# 920,682,496 bytes and the 90s guard expired before pytest's terminal
+# receipt. Preserve whole modules. Isolate the leading complete component
+# from the other seven, with the same worker headroom for both sessions.
+# This is an incident-specific partition, not a per-node timing estimate.
+SHARED_LINUX_ORDINARY_PRESSURE_COMPONENTS = (
+    ("tests/python/test_compact_stackmap_processing_budget.py", 136),
+    ("tests/python/test_cross_module_inherited_field_abi.py", 6),
+    ("tests/python/test_cross_module_valueclass_abi.py", 5),
+    ("tests/python/test_cross_module_valueclass_free_function_abi.py", 4),
+    ("tests/python/test_darwin_tls_leaf_protection.py", 35),
+    ("tests/python/test_direct_indexed_atomic_memory.py", 33),
+    ("tests/python/test_direct_indexed_cmpxchg.py", 9),
+    ("tests/python/test_direct_indexed_owned_passes.py", 2),
+)
+
+
+def _matches_shared_ordinary_pressure_components(batch, components):
+    """Recognize only the observed, ordered, ungrouped module components."""
+    if len(batch) != sum(count for _, count in components):
+        return False
+    offset = 0
+    for path, count in components:
+        stop = offset + count
+        if any(row["file"] != path or row["lane"] != "ordinary"
+               or row["selected_by_repository"] is not True or row["groups"]
+               for row in batch[offset:stop]):
+            return False
+        offset = stop
+    return len({row["canonical_nodeid"] for row in batch}) == len(batch)
+
+
+def _split_shared_ordinary_pressure_batch(plan, rows):
+    """Keep the original guarded plan if the incident's structure has drifted."""
+    components = SHARED_LINUX_ORDINARY_PRESSURE_COMPONENTS
+    for index, batch in enumerate(plan):
+        if not _matches_shared_ordinary_pressure_components(batch, components):
+            continue
+        files = {path for path, _ in components}
+        selected = [row for row in rows if row["file"] in files
+                    and row["lane"] == "ordinary" and row["selected_by_repository"]]
+        # Do not split a partial module or a component linked through a group.
+        # Compare actual full rows, not reconstructed nodes or gate decisions.
+        if (len(selected) != len(batch)
+                or {row["canonical_nodeid"]: row for row in selected}
+                != {row["canonical_nodeid"]: row for row in batch}):
+            return plan
+        cut = components[0][1]
+        return plan[:index] + [batch[:cut], batch[cut:]] + plan[index + 1:]
+    return plan
+
+
 def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=(), platform=None):
     """Schedule only explicitly independent native compiler witnesses separately."""
     # Linux C++ spent most of its job starting fresh workers across 48
@@ -688,6 +741,8 @@ def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=()
     # exact ordered union and do not change any row or prerequisite.
     if [row for batch in result for row in batch] != [row for batch in plan for row in batch]:
         raise ValueError("CI integration singleton batch union changed")
+    if domain == "shared" and lane == "ordinary" and platform == "linux-x86_64":
+        result = _split_shared_ordinary_pressure_batch(result, rows)
     return result
 
 
@@ -733,10 +788,12 @@ def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, 
             return 0
         # Run 51754916067: ordinary batch-015 completed 228/230 calls
         # before the controller and six pytest processes alone crossed 1GiB.
-        # Retain the exact module/group batch, but leave the same worker
-        # headroom as the pressure-qualified Linux C++ ordinary route.
-        if lane == "ordinary" and any(
-            row["file"] == "tests/python/test_compact_stackmap_processing_budget.py" for row in batch
+        # Preserve the existing worker headroom, including the residual
+        # complete components isolated by the explicit #54 partition.
+        if lane == "ordinary" and (
+            any(row["file"] == SHARED_LINUX_ORDINARY_PRESSURE_COMPONENTS[0][0] for row in batch)
+            or _matches_shared_ordinary_pressure_components(
+                batch, SHARED_LINUX_ORDINARY_PRESSURE_COMPONENTS[1:])
         ):
             declared = min(declared, 4)
         # The same run's integration batch-022 started real native compiler
@@ -1226,6 +1283,7 @@ def run(args):
     tool_receipt_path = None
     tool_receipt_sha = None
     consumed_rust_receipt = None
+    annotation_inputs = None
     native_inputs = managed_input = managed_error = receipt_compiler = None
     manifest = manifest_digest = required_tools = None
     platform = getattr(args, "platform", None)
@@ -1328,6 +1386,12 @@ def run(args):
             receipt["packed_link_trace_requested"] = True
         if args.domain == "java":
             bind_java_darwin_clang(env, tool_receipt)
+            try:
+                from .ci_java_annotation_inputs import bind_java_annotation_inputs
+            except ImportError:
+                from ci_java_annotation_inputs import bind_java_annotation_inputs
+            annotation_inputs = bind_java_annotation_inputs(ROOT, env)
+            save(args.out / "java-annotation-inputs-before.json", annotation_inputs)
         env.update(native_updates)
         if args.domain == "shared" and args.lane == "integration" and platform == "linux-x86_64":
             # Outside the evidence directory, which is uploaded with every file in it.
@@ -1473,6 +1537,15 @@ def run(args):
             except Exception as error:
                 receipt.update(status="INFRASTRUCTURE_OR_RESOURCE_FAILURE",
                                java_managed_input_error=type(error).__name__ + ": " + str(error))
+        if annotation_inputs is not None:
+            try:
+                checked = bind_java_annotation_inputs(ROOT, env)
+                save(args.out / "java-annotation-inputs-after.json", checked)
+                if checked != annotation_inputs:
+                    raise ValueError("Java annotation prerequisite changed during source campaign")
+            except Exception as error:
+                receipt.update(status="INFRASTRUCTURE_OR_RESOURCE_FAILURE",
+                               java_annotation_inputs_error=type(error).__name__ + ": " + str(error))
         if tool_receipt is not None:
             try:
                 if hashlib.sha256(tool_receipt_path.read_bytes()).hexdigest() != tool_receipt_sha:

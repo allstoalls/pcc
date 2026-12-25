@@ -43,6 +43,7 @@ ENTRY = {"entry_class": "org.apache.commons.numbers.primes.Primes",
          "entry": "isPrime", "descriptor": "(I)Z", "target": TARGET}
 DRIVERS = (
     "scripts/ci_java_primes_project.py", "scripts/ci_source_frontier_support.py",
+    "scripts/ci_java_annotation_inputs.py", "tests/java/annotation_metadata_inputs.json",
     "scripts/ci_validation_run.py", "scripts/run_process_tree_sample.py",
     "scripts/platform_process_watchdog.py",
     "tests/java/test_source_commons_numbers_project.py",
@@ -118,13 +119,67 @@ def original_sources(files, names):
     return {name: files[name].decode("utf-8") for name in names}
 
 
-def compile_original_stages(report, receipt, files, compile_sources, java_error, unsupported_java):
+def prepare_annotation_sources(directory, *, root=ROOT):
+    """Snapshot only the admitted original metadata inputs, never JUnit execution."""
+    # Local import avoids a module cycle: the shared binder verifies Commons
+    # source inputs using load_inputs() above.
+    from scripts.ci_java_annotation_inputs import (
+        ANNOTATION_ENV, PRIMES_ENV, bind_java_annotation_inputs,
+        load_pinned_packet, regular_bytes,
+    )
+    from scripts.ci_source_frontier_support import input_path
+
+    binding = {key: os.environ[key] for key in (ANNOTATION_ENV, PRIMES_ENV) if key in os.environ}
+    before = bind_java_annotation_inputs(root, binding)
+    context = {"root": root, "binding": binding, "before": before, "snapshot": None,
+               "files": {}, "annotation_sources": None, "standard_annotation_sources": None}
+    admitted = before["annotation"]
+    if admitted["status"] != "AVAILABLE":
+        return context
+    original = Path(admitted["directory"])
+    files = {row["path"]: regular_bytes(input_path(original, row["path"]), row["size"])
+             for row in admitted["inputs"]}
+    snapshot = directory / "annotation-source"
+    materialize_snapshot(snapshot, files)
+    standard, declarations, consumed = load_pinned_packet(snapshot, root)
+    if consumed != dict(admitted, directory=str(snapshot.absolute())):
+        raise ValueError("annotation snapshot differs from the verified original inputs")
+    context.update(snapshot=snapshot, files=files, annotation_sources=declarations,
+                   standard_annotation_sources=standard)
+    return context
+
+
+def verify_annotation_sources(context):
+    from scripts.ci_java_annotation_inputs import bind_java_annotation_inputs, load_pinned_packet
+
+    checked = bind_java_annotation_inputs(context["root"], context["binding"])
+    if checked != context["before"]:
+        raise ValueError("original annotation prerequisites changed during the project attempt")
+    snapshot = context["snapshot"]
+    if snapshot is not None:
+        verify_snapshot(snapshot, context["files"])
+        standard, declarations, consumed = load_pinned_packet(snapshot, context["root"])
+        if (consumed != dict(checked["annotation"], directory=str(snapshot.absolute()))
+                or standard != context["standard_annotation_sources"]
+                or declarations != context["annotation_sources"]):
+            raise ValueError("consumed annotation snapshot changed during the project attempt")
+    return checked
+
+
+def compile_original_stages(report, receipt, files, compile_sources, java_error, unsupported_java,
+                            *, annotation_sources=None, standard_annotation_sources=None):
+    if (annotation_sources is None) != (standard_annotation_sources is None):
+        raise ValueError("both verified annotation source roles must be supplied together")
     for stage, names in (("production_compile", PRODUCTION),
                          ("upstream_test_compile", PRODUCTION + TESTS)):
         report["owned"][stage] = {"status": "RUNNING", "units": list(names)}
         save(receipt, report)
         try:
-            compile_sources(original_sources(files, names), **ENTRY)
+            options = ENTRY
+            if stage == "upstream_test_compile" and annotation_sources is not None:
+                options = dict(ENTRY, annotation_sources=annotation_sources,
+                               standard_annotation_sources=standard_annotation_sources)
+            compile_sources(original_sources(files, names), **options)
         except java_error as error:
             report["owned"][stage].update(
                 status="UNSUPPORTED" if isinstance(error, unsupported_java) else "FAIL",
@@ -214,16 +269,33 @@ def run_worker(directory):
     snapshot = directory / "source"
     materialize_snapshot(snapshot, files)
     report["source_integrity"] = {"status": "PASS", "scope": "preflight", "files": len(files)}
+    annotation = None
     save(receipt, report)
     try:
+        try:
+            annotation = prepare_annotation_sources(directory)
+        except Exception as error:
+            report["annotation_inputs"] = {"status": "FAIL", "diagnostic": str(error)}
+            save(receipt, report)
+            raise
+        report["annotation_inputs"] = {
+            "status": annotation["before"]["annotation"]["status"], "before": annotation["before"],
+            "snapshot": str(annotation["snapshot"]) if annotation["snapshot"] is not None else None,
+            "claim": "verified annotation metadata only; no complete JUnit source or execution closure",
+        }
+        save(receipt, report)
         # Compiler imports occur only in the bounded, CI-authorized worker.
         from pcc.frontends.java import JavaError, UnsupportedJava, compile_sources
-        compile_original_stages(report, receipt, files, compile_sources, JavaError, UnsupportedJava)
+        compile_original_stages(report, receipt, files, compile_sources, JavaError, UnsupportedJava,
+                                annotation_sources=annotation["annotation_sources"],
+                                standard_annotation_sources=annotation["standard_annotation_sources"])
         # Independent reference stages never consume or replace owned output.
         reference_production(report, receipt, snapshot, directory)
     finally:
         try:
             verify_snapshot(snapshot, files)
+            if annotation is not None:
+                report["annotation_inputs"]["after"] = verify_annotation_sources(annotation)
             if source_identity(ROOT, DRIVERS) != before or load_inputs()[1] != files:
                 raise ValueError("source/compiler inputs changed")
         except Exception as error:

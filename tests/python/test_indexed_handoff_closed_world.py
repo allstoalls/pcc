@@ -179,36 +179,98 @@ def _check_coroutine_warning_import_branch(text):
     failed, imported = edges[lookup_label]
     assert "err.exit" in reachable(failed)
 
-    # Follow the actual owned module receiver into its warning method
-    # snapshot, then both concrete invoke paths using that same callable slot.
+    # The explicit keyword call now uses the single rooted keyword ABI.
+    # Follow the actual receiver, callable and lookup-time signature snapshot
+    # through that call rather than requiring the former packed-argument pair.
     (receiver_label, receiver), = [(label, m.group(1)) for label, block in blocks.items()
         for m in re.finditer(r"@pcc_gc_root_copy\(ptr (%[\w.$]+), ptr @\.modvar\._py_warnings\._wm\)", block)]
     (method_label, lookup), = [(label, match) for label, block in blocks.items()
         for match in re.finditer(
             r"(?P<owner>%[\w.$]+) = load ptr, ptr " + re.escape(receiver) + r"\n"
-            r"(?:[^\n]*\n)*?  (?P<fun>%[\w.$]+) = call ptr \(ptr, ptr, ptr, ptr\) @py_obj_load_method_snapshot\(ptr (?P=owner), ptr getelementptr inbounds \(\[5 x i8\], ptr @\.pyattr\.warn, i32 0, i32 0\),[^\n]*\)\n"
+            r"(?:[^\n]*\n)*?  (?P<fun>%[\w.$]+) = call ptr \(ptr, ptr, ptr, ptr\) @py_obj_load_method_snapshot\(ptr (?P=owner), ptr getelementptr inbounds \(\[5 x i8\], ptr @\.pyattr\.warn, i32 0, i32 0\), ptr (?P<loaded_self>%[\w.$]+), ptr (?P<snapshot>%[\w.$]+)\)\n"
             r"  store ptr (?P=fun), ptr (?P<slot>%[\w.$]+)", block)]
-    slot = re.escape(lookup.group("slot"))
-    snapshot, = [label for label, block in blocks.items()
-        if re.search(r"(?P<fun>%[\w.$]+) = load ptr, ptr " + slot + r"\n"
-                     r"(?:[^\n]*\n)*?[^\n]*@py_obj_call_method_snapshot\(ptr (?P=fun),", block)]
-    ordinary, = [label for label, block in blocks.items()
-        if re.search(r"@py_obj_call_slots\(ptr " + slot + r",", block)]
-    assert {receiver_label, method_label, snapshot, ordinary} <= no
-    assert {receiver_label, method_label, snapshot, ordinary} <= reachable(imported)
-    assert not ({receiver_label, snapshot, ordinary} & reachable(next(iter(blocks)), (identity_label,)))
-    assert method_label in reachable(receiver_label)
-    assert {snapshot, ordinary} <= reachable(method_label)
-    assert not ({snapshot, ordinary} & reachable(failed))
-    return identity.group(0), module_name, receiver, lookup.group(0)
+    (invoke_label, invoke), = [(label, match) for label, block in blocks.items()
+        for match in re.finditer(
+            r"(?P<status>%[\w.$]+) = call i64 \(ptr, ptr, ptr, i64, ptr, ptr\) @py_obj_call_keywords_borrowed_roots\(ptr (?P<callable>%[\w.$]+), ptr (?P<self>%[\w.$]+), ptr (?P<array>%[\w.$]+), i64 (?P<count>\d+), ptr (?P<output>%[\w.$]+), ptr (?P<snapshot>%[\w.$]+)\)", block)]
+    assert invoke.group("callable") == lookup.group("slot")
+    assert invoke.group("snapshot") == lookup.group("snapshot")
+    assert int(invoke.group("count")) == 1 + 256 * 3
+    assert len({invoke.group(name) for name in ("callable", "self", "array", "output", "snapshot")}) == 5
+
+    # Look up _wm.warn once. Only a bound lookup transfers the original
+    # receiver to the same separately initialized self slot passed to invoke.
+    # The no-receiver alternative leaves that slot empty and rejoins the call.
+    loaded_self = re.escape(lookup.group("loaded_self"))
+    bound_self = re.escape(invoke.group("self"))
+    entry = next(iter(blocks))
+    allocation_label, = [label for label, block in blocks.items()
+        if re.search(bound_self + r" = alloca ptr\n  store ptr null, ptr " + bound_self + r"\n", block)]
+    assert allocation_label in reachable(entry)
+    assert invoke_label not in reachable(entry, (allocation_label,))
+    (bind_label, bind), = [(label, match) for label, block in blocks.items()
+        for match in re.finditer(
+            r"(?P<active>%[\w.$]+) = load ptr, ptr " + loaded_self + r"\n"
+            r"  (?P<bound>%[\w.$]+) = icmp ne ptr (?P=active), null\n"
+            r"  store ptr null, ptr " + loaded_self + r"\n"
+            r"  br i1 (?P=bound), label %(?P<yes>[\w.$]+), label %(?P<no>[\w.$]+)", block)]
+    bound, ready = bind.group("yes"), bind.group("no")
+    assert bound in reachable(bind_label) and ready in reachable(bound)
+    (move_label, move), = [(label, match.group(0)) for label, block in blocks.items()
+        for match in re.finditer(r"@pcc_gc_root_move\(ptr " + bound_self + r", ptr " + re.escape(receiver) + r"\)", block)]
+    loaded_receiver, = re.findall(r"(%[\w.$]+) = load ptr, ptr " + re.escape(receiver) + r"\n", blocks[bound])
+    (scalar_label, scalar), = [(label, match.group(0)) for label, block in blocks.items()
+        for match in re.finditer(r"store ptr " + re.escape(loaded_receiver) + r", ptr " + bound_self
+            + r"\n  store ptr null, ptr " + re.escape(receiver) + r"\n", block)]
+    assert {move_label, scalar_label} <= reachable(bound, (ready,))
+    assert not ({move_label, scalar_label} & reachable(ready))
+    assert all(ready in reachable(label) for label in (move_label, scalar_label))
+    assert invoke_label in reachable(ready)
+    assert method_label in reachable(receiver_label) and bind_label in reachable(method_label)
+    assert invoke_label not in reachable(entry, (method_label,))
+
+    # The packed argument count is not sufficient: prove that the actual
+    # seven-entry vector passed to invoke carries four distinct value roots
+    # followed by the three keyword names in the exact source order.
+    array = re.escape(invoke.group("array"))
+    assert re.search(array + r" = alloca \[7 x ptr\]\n", blocks[allocation_label])
+    writes = list(re.finditer(
+        r"(?P<cell>%[\w.$]+) = getelementptr \[7 x ptr\], ptr " + array + r", i32 0, i32 (?P<index>\d+)\n"
+        r"  store ptr (?P<value>[^\n]+), ptr (?P=cell)\n", blocks[invoke_label]))
+    assert [int(w.group("index")) for w in writes] == list(range(7))
+    assert len(re.findall(r"getelementptr \[7 x ptr\], ptr " + array + r",", body)) == 7
+    assert all(w.end() <= invoke.start() for w in writes)
+    roots = [w.group("value") for w in writes[:4]]
+    assert len(set(roots)) == 4 and all(re.fullmatch(r"%[\w.$]+", root) for root in roots)
+    assert all(re.search(re.escape(root) + r" = alloca ptr\n", blocks[allocation_label]) for root in roots)
+    keyword_globals = []
+    keyword_symbols = []
+    for name, write in zip(("category", "stacklevel", "source"), writes[4:]):
+        symbol, = re.findall(r"^bitcast \(ptr (@[\w.$]+) to ptr\)$", write.group("value"))
+        global_line, = re.findall(r"^" + re.escape(symbol) + r" = internal global [^\n]+$", text, re.M)
+        encoded = "".join("\\%02X" % ord(c) for c in name + "\0")
+        assert re.search(r"\[" + str(len(name) + 1) + r" x i8\] c\"" + re.escape(encoded) + r"\" \}$", global_line)
+        keyword_globals.append(global_line)
+        keyword_symbols.append(symbol)
+    assert len(set(keyword_symbols)) == 3
+
+    required = {receiver_label, method_label, bind_label, invoke_label}
+    assert required <= no and required <= reachable(imported)
+    assert not (required & reachable(entry, (identity_label,)))
+    assert invoke_label not in reachable(failed)
+    return identity.group(0), module_name, receiver, lookup.group(0), {
+        "invoke": invoke.group(0), "callable": invoke.group("callable"), "snapshot": invoke.group("snapshot"),
+        "self": invoke.group("self"), "move": move, "scalar": scalar, "bind": bind.group(0),
+        "keyword_globals": keyword_globals, "keyword_symbols": keyword_symbols,
+        "first_keyword_write": writes[4].group(0),
+    }
 
 
 def _check_coroutine_warning_negative_controls(text):
     body = _function(text, COROUTINE_WARNING).group(0)
-    identity, module_name, receiver, lookup = _check_coroutine_warning_import_branch(text)
-    # Retain actual body and exact referenced constant for compact mutants.
+    identity, module_name, receiver, lookup, route = _check_coroutine_warning_import_branch(text)
+    # Retain the actual body and all referenced constants for compact mutants.
     module_global, = re.findall(r"^" + re.escape(module_name) + r" = [^\n]+$", text, re.M)
-    witness = module_global + "\n" + body
+    witness = "\n".join([module_global] + route["keyword_globals"] + [body])
     assert _check_coroutine_warning_import_branch(witness)
     _check_strict_stub_inventory(body)
     with pytest.raises(AssertionError):
@@ -225,6 +287,17 @@ def _check_coroutine_warning_negative_controls(text):
         (module_global, module_global.replace("\\74\\72", "\\70\\71", 1)),
         ("ptr " + receiver + ", ptr @.modvar._py_warnings._wm", "ptr " + receiver + ", ptr @wrong_owner"),
         (lookup, lookup.replace("@.pyattr.warn", "@.pyattr.wrong")),
+        (route["invoke"], route["invoke"].replace("ptr " + route["callable"], "ptr %wrong_callable", 1)),
+        (route["invoke"], route["invoke"].replace("ptr " + route["snapshot"], "ptr %wrong_snapshot", 1)),
+        (route["invoke"], route["invoke"].replace("ptr " + route["self"], "ptr %wrong_self", 1)),
+        (route["invoke"], route["invoke"].replace("i64 769,", "i64 513,", 1)),
+        (route["invoke"], route["invoke"].replace("@py_obj_call_keywords_borrowed_roots", "@wrong_invoke", 1)),
+        (route["invoke"], route["invoke"] + "\n  " + route["invoke"]),
+        (route["move"], route["move"].replace("ptr " + receiver, "ptr %wrong_receiver", 1)),
+        (route["scalar"], route["scalar"].replace("ptr " + receiver, "ptr %wrong_receiver", 1)),
+        (route["bind"], route["bind"].replace("icmp ne ptr", "icmp eq ptr", 1)),
+        (route["first_keyword_write"], route["first_keyword_write"].replace(route["keyword_symbols"][0], route["keyword_symbols"][1], 1)),
+        (route["first_keyword_write"], route["first_keyword_write"].replace("i32 0, i32 4", "i32 0, i32 5", 1)),
     )
     for original, replacement in mutations:
         assert original != replacement and witness.count(original) == 1

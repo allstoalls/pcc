@@ -9,8 +9,6 @@ import pytest
 from pcc.frontends.java import JavaError, UnsupportedJava, compile_sources
 from pcc.frontends.java.source_annotation_metadata import analyze_annotation_metadata
 
-HERE = Path(__file__).parent
-LOCK = HERE / "annotation_metadata_inputs.json"
 TEST = "org.junit.jupiter.api.Test"
 TESTABLE = "org.junit.platform.commons.annotation.Testable"
 API = "org.apiguardian.api.API"
@@ -133,17 +131,59 @@ def test_missing_mandatory_element_and_wrong_enum_identity():
 
 
 def pinned_packet():
-    root=Path(os.environ["PCC_JAVA_ANNOTATION_PACKET"])
-    standard, declarations = {}, {}
-    for item in json.loads(LOCK.read_text()):
-        data=(root/item["path"]).read_bytes()
-        assert len(data)==item["size"] and hashlib.sha256(data).hexdigest()==item["sha256"]
-        assert hashlib.sha1(("blob "+str(len(data))+"\0").encode()+data).hexdigest()==item["blob"]
-        if item["kind"]=="standard":
-            standard[item["path"]]=data.decode("utf-8")
-        elif item["kind"]=="declaration":
-            declarations[item["path"]]=data.decode("utf-8")
-    return standard,declarations
+    from scripts.ci_java_annotation_inputs import load_pinned_packet
+    standard, declarations, _ = load_pinned_packet(Path(os.environ["PCC_JAVA_ANNOTATION_PACKET"]))
+    return standard, declarations
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if os.environ.get("PCC_JAVA_ANNOTATION_PACKET") else
+                      "requires actual pinned annotation source/license/notice packet")
+def test_actual_packet_notice_provenance_fails_closed(tmp_path):
+    # Use the genuine input bytes, not a locally fabricated sealed packet.
+    # This is an independent admission control, not a JUnit execution.
+    import shutil
+    from scripts.ci_java_annotation_inputs import (
+        load_pinned_packet, bind_java_annotation_inputs, ANNOTATION_ENV, NOTICES,
+    )
+    root = Path(__file__).resolve().parents[2]
+    original = Path(os.environ["PCC_JAVA_ANNOTATION_PACKET"]).absolute()
+    standard, declarations, receipt = load_pinned_packet(original)
+    assert len(standard) == 8 and len(declarations) == 3
+    assert receipt["roles"] == {"standard": 8, "declaration": 3, "inventory": 1, "license": 4, "notice": 2}
+    packet = tmp_path / "packet"
+    shutil.copytree(original, packet)
+    env = {ANNOTATION_ENV: str(packet)}
+    bound_before = bind_java_annotation_inputs(root, env)
+    assert bound_before["annotation"]["status"] == "AVAILABLE"
+    for name in sorted(NOTICES):
+        notice = packet / name
+        before = notice.read_bytes()
+        notice.write_bytes(bytes((before[0] ^ 1,)) + before[1:])
+        with pytest.raises(ValueError, match="checksum"):
+            load_pinned_packet(packet)
+        with pytest.raises(ValueError, match="checksum"):
+            bind_java_annotation_inputs(root, env)
+        notice.unlink()
+        with pytest.raises(ValueError, match="missing exact inputs"):
+            load_pinned_packet(packet)
+        if os.name != "nt":
+            notice.symlink_to(original / name)
+            with pytest.raises(ValueError, match="symlink"):
+                load_pinned_packet(packet)
+            notice.unlink()
+        notice.write_bytes(before)
+    extra = packet / "extra-notice"
+    extra.write_text("not a pinned upstream notice")
+    with pytest.raises(ValueError, match="unpinned"):
+        load_pinned_packet(packet)
+    extra.unlink()
+    restored = load_pinned_packet(packet)
+    assert restored[:2] == (standard, declarations)
+    assert {k: v for k, v in restored[2].items() if k != "directory"} == {
+        k: v for k, v in receipt.items() if k != "directory"}
+    assert bind_java_annotation_inputs(root, env) == bound_before
+    assert load_pinned_packet(original) == (standard, declarations, receipt)
 
 
 @pytest.mark.integration

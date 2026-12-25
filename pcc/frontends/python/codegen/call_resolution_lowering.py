@@ -156,6 +156,25 @@ class CallResolutionLoweringMixin:
                 return True
         return False
 
+    def _binds_value_records(self, expr, fd) -> bool:
+        """Whether only parameters that are value records keep the method
+        ``fd`` from an ordinary call, and ``expr`` binds to it statically. The
+        call of a looked-up method boxes those records."""
+        if self._is_low_level_call_target(fd):
+            return False
+        types = [fd.return_ty]
+        for formal in fd.args:
+            types.append(formal.annotation)
+        for ty in types:
+            if (isinstance(ty, (RawPointerType, ValueArrayType))
+                    or isinstance(ty, IntType) and ty.name != "int"):
+                return False
+        if fd.return_ty is not None and self._is_valueclass_payload_type(fd.return_ty):
+            return False
+        return _statically_bindable_call(
+            expr.args, expr.kwargs, fd.args, True, funcdef_defined_here(self, fd),
+        )
+
     def _super_call_needs_runtime_binding(self, args, kwargs, fd, skip_self) -> bool:
         """Whether only the published parent method can bind this super() call.
 
