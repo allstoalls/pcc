@@ -9,6 +9,7 @@ image writer is introduced here.
 import struct
 
 from . import elf_x86_64 as elf
+from .elf_aarch64_relocations import R_AARCH64_ABS64
 
 
 HOST_EXPORT_SYMBOL = "__pcc_elf_host_exports"
@@ -23,9 +24,8 @@ def host_export_object(export_symbols, *, machine=elf.EM_X86_64):
     """Return a read-only table whose explicit undefined symbols root exports.
 
     Inventory order is preserved. Each row is ``(name_pointer, address_pointer)``;
-    both pointers remain ordinary R_X86_64_64 relocations until the existing ELF
-    linker assigns addresses. An empty inventory still publishes a valid header;
-    AArch64 permits only that empty, relocation-free form, not extension loading.
+    both pointers remain ordinary absolute relocations until the existing ELF
+    linker assigns addresses. An empty inventory still publishes a valid header.
     """
     if type(machine) is not int or machine not in (elf.EM_X86_64, elf.EM_AARCH64):
         raise elf.ElfError("unsupported host export table machine")
@@ -43,9 +43,7 @@ def host_export_object(export_symbols, *, machine=elf.EM_X86_64):
             raise elf.ElfError("host exports contain a duplicate symbol: " + name)
         seen.add(name)
         names.append(name)
-    if names and machine != elf.EM_X86_64:
-        raise elf.ElfError("nonempty host export tables currently require Linux x86_64")
-
+    absolute = elf.R_X86_64_64 if machine == elf.EM_X86_64 else R_AARCH64_ABS64
     name_chunks = []
     name_offsets = []
     names_size = 0
@@ -70,10 +68,10 @@ def host_export_object(export_symbols, *, machine=elf.EM_X86_64):
         ))
         row_offset = _HEADER.size + index * _ROW_SIZE
         relocations.append(elf.ElfRelocation(
-            row_offset, 1, elf.R_X86_64_64, name_offsets[index],
+            row_offset, 1, absolute, name_offsets[index],
         ))
         relocations.append(elf.ElfRelocation(
-            row_offset + 8, len(symbols) - 1, elf.R_X86_64_64, 0,
+            row_offset + 8, len(symbols) - 1, absolute, 0,
         ))
     sections = (
         elf.ElfSection(".rodata.pcc.host_exports", elf.SHT_PROGBITS,

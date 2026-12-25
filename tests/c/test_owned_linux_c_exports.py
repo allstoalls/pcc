@@ -305,18 +305,26 @@ class _RawMemory:
                     store_ptr=self.store, store_i64=self.store, malloc=self.malloc,
                     free=self.freed.append, ptr_add=lambda pointer, offset: pointer + offset,
                     ptr_diff=lambda left, right: left - right, null=lambda: 0,
-                    ptr_is_null=lambda pointer: pointer == 0, atomic_cas_i32=self.cas)
+                    ptr_is_null=lambda pointer: pointer == 0, ptr_eq=lambda left, right: left == right,
+                    atomic_cas_i32=self.cas)
+
+
+_EXIT_HANDLERS = ("atexit_c", "cxa_atexit_c", "cxa_finalize_c")
+
+
+def _exit_model(memory, *functions, **bindings):
+    return _model("freestanding_linux_libc", _EXIT_HANDLERS + functions,
+                  **memory.bindings(), _EXIT_NODE=40, _EXIT_RESERVE=32,
+                  _atexit_acquire=memory.acquire, _atexit_release=memory.release,
+                  call_void_ptr1=lambda callback, argument: callback(argument), **bindings)
 
 
 def test_atexit_reserve_failure_and_callback_registration_during_teardown():
     memory = _RawMemory()
     calls = []
-    ns = _model("freestanding_linux_libc", ("atexit_c", "_run_exit_callbacks"),
-                **memory.bindings(), _atexit_acquire=memory.acquire,
-                _atexit_release=memory.release,
-                call_void_ptr0=lambda callback: callback())
+    ns = _exit_model(memory)
     def callback(value):
-        def run():
+        def run(_argument):
             assert not memory.locked
             calls.append(value)
         return run
@@ -327,14 +335,29 @@ def test_atexit_reserve_failure_and_callback_registration_during_teardown():
     assert ns["atexit_c"](callback(999)) == -1
     assert not memory.locked
     memory.fail_allocation = None
-    def registering_callback():
+    def registering_callback(_argument):
         calls.append(32)
         assert ns["atexit_c"](callback(33)) == 0
     assert ns["atexit_c"](registering_callback) == 0
-    ns["_run_exit_callbacks"]()
+    ns["cxa_finalize_c"](0)
     assert calls == [32, 33, *range(31, -1, -1)]
     assert len(memory.freed) == 2 and not memory.locked
     assert memory.load(memory.global_addr("pcc_c_atexit_head"), 0) == 0
+
+
+def test_a_library_takes_only_its_own_exit_handlers_with_it():
+    memory = _RawMemory()
+    calls = []
+    ns = _exit_model(memory)
+    program, first, second = 0, 111, 222
+    for order, library in enumerate((program, first, second, first, program, second)):
+        assert ns["cxa_atexit_c"](lambda argument, order=order: calls.append((order, argument)), order * 10, library) == 0
+    ns["cxa_finalize_c"](first)
+    assert calls == [(3, 30), (1, 10)]
+    ns["cxa_finalize_c"](first)
+    ns["cxa_finalize_c"](program)
+    assert calls == [(3, 30), (1, 10), (5, 50), (4, 40), (2, 20), (0, 0)]
+    assert memory.load(memory.global_addr("pcc_c_atexit_head"), 0) == 0 and not memory.locked
 
 
 def test_exit_runs_callbacks_reverse_finalizers_new_callbacks_then_flush_even_on_error():
@@ -349,19 +372,17 @@ def test_exit_runs_callbacks_reverse_finalizers_new_callbacks_then_flush_even_on
         assert stream == 0
         events.append("flush-error")
         return -1
-    ns = _model("freestanding_linux_libc", ("atexit_c", "_run_exit_callbacks", "exit_c"),
-                **memory.bindings(), _atexit_acquire=memory.acquire,
-                _atexit_release=memory.release, call_void_ptr0=lambda callback: callback(),
-                c_fflush=flush, immediate_exit=terminate)
+    ns = _exit_model(memory, "exit_c", call_void_ptr0=lambda callback: callback(),
+                     c_fflush=flush, immediate_exit=terminate)
     def finalizer_one():
         events.append("fini-first")
-        ns["atexit_c"](lambda: events.append("registered-by-fini"))
+        ns["atexit_c"](lambda _: events.append("registered-by-fini"))
     begin = memory.global_addr("__fini_array_start")
     memory.symbols["__fini_array_end"] = begin + 16
     memory.store(begin, 0, finalizer_one)
     memory.store(begin, 8, lambda: events.append("fini-second"))
-    ns["atexit_c"](lambda: events.append("first"))
-    ns["atexit_c"](lambda: events.append("second"))
+    ns["atexit_c"](lambda _: events.append("first"))
+    ns["atexit_c"](lambda _: events.append("second"))
     with pytest.raises(Exited):
         ns["exit_c"](-19)
     assert events == ["second", "first", "fini-second", "fini-first",

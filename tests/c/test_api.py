@@ -8,9 +8,10 @@ import tempfile
 import pytest
 
 
-_SHARED_HOST = os.sys.platform == "darwin" and platform.machine() == "arm64"
+_SHARED_HOST = (os.sys.platform, platform.machine()) in (
+    ("darwin", "arm64"), ("linux", "x86_64"), ("linux", "aarch64"))
 _OWNED_SHARED_GATE = pytest.mark.pcc_gate(
-    unavailable=None if _SHARED_HOST else "owned shared libraries currently require Darwin arm64"
+    unavailable=None if _SHARED_HOST else "owned shared libraries require Darwin arm64 or Linux"
 )
 
 

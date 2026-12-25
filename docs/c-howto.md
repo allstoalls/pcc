@@ -101,6 +101,30 @@ uv run pcc hello.c --emit-obj hello_c.o --target x86_64-unknown-linux-gnu
 The IR uses LLVM syntax; no external LLVM is involved. `--target` requires an
 emit option or `--system-link`.
 
+### Shared libraries
+
+```bash
+uv run pcc plugin.c --emit-shared plugin.so
+```
+
+pcc's own linker writes the library: Mach-O on macOS arm64, ELF on Linux
+x86-64 and arm64. `pcc.build(..., kind="sharedlib")` does the same from Python.
+
+A Linux program that pcc links is static, so its runtime has its own
+`dlopen`, `dlsym`, `dlclose` and `dlerror`:
+
+- The library uses the C library of the program that opens it. A program that
+  calls `dlopen` publishes those functions; the library is refused while it is
+  built if it needs any other undefined name.
+- `dlopen` takes a path. It does not search for a name without a slash.
+- A library that needs another library, thread-local storage or an indirect
+  function is refused, and `dlerror` gives the reason.
+- C++ sources and thread-local variables are not supported in Linux shared
+  libraries yet.
+
+The host's loader opens the same files, for example through `ctypes`. The
+[tests](../tests/c/test_linux_shared_library.py) check both.
+
 For ownership boundaries and what each route proves, see
 [C compilation and ownership](developer-reference.md#c-compilation-and-ownership-boundaries).
 

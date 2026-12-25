@@ -53,6 +53,7 @@ Options:
   --target TRIPLE           LLVM target triple for cross-compilation.
   --emit-obj PATH           Emit object file instead of running.
   --emit-asm PATH           Emit assembly instead of running.
+  --emit-shared PATH        For C, link a shared library instead of running.
   --emit-llvm[=PATH]        Emit LLVM IR instead of running.
   -o PATH                   Output path for Python inputs.
   --backend BACKEND         self (default).
@@ -586,6 +587,7 @@ def parse_cli_args(argv=None):
     emit_obj = None
     emit_asm = None
     emit_llvm = None
+    emit_shared = None
     output_path = None
     backend = None
     gpu_backend = None
@@ -807,6 +809,16 @@ def parse_cli_args(argv=None):
             emit_asm = argv[i + 1]
             i += 2
             continue
+        if arg.startswith("--emit-shared="):
+            emit_shared = _option_value(arg, "--emit-shared=")
+            i += 1
+            continue
+        if arg == "--emit-shared":
+            if i + 1 >= len(argv):
+                return None, 2, "--emit-shared requires a value"
+            emit_shared = argv[i + 1]
+            i += 2
+            continue
         if arg.startswith("--emit-llvm="):
             emit_llvm = _option_value(arg, "--emit-llvm=") or _DEFAULT_EMIT_LL
             i += 1
@@ -929,6 +941,7 @@ def parse_cli_args(argv=None):
             emit_obj,
             emit_asm,
             emit_llvm,
+            emit_shared,
             output_path,
             backend,
             gpu_backend,
@@ -1175,6 +1188,7 @@ def execute_cli(
     emit_obj=None,
     emit_asm=None,
     emit_llvm=None,
+    emit_shared=None,
     output_path=None,
     backend=None,
     gpu_backend=None,
@@ -1200,9 +1214,10 @@ def execute_cli(
         return 1
 
     if isinstance(path, str) and path.endswith(".py"):
-        if freestanding_libc:
+        if freestanding_libc or emit_shared:
             _write_text(
-                "Error: --freestanding-libc is only valid for C inputs",
+                "Error: " + ("--freestanding-libc" if freestanding_libc else "--emit-shared")
+                + " is only valid for C inputs",
                 err=True,
             )
             return 1
@@ -1227,7 +1242,7 @@ def execute_cli(
         )
         return 1
 
-    if freestanding_libc and (emit_obj or emit_asm or emit_llvm):
+    if freestanding_libc and (emit_obj or emit_asm or emit_llvm or emit_shared):
         _write_text(
             "Error: --freestanding-libc requires a final link/run, not an emit-only mode",
             err=True,
@@ -1316,10 +1331,10 @@ def execute_cli(
         _write_text("Error: " + str(exc), err=True)
         return 1
 
-    emit_mode = emit_obj or emit_asm or emit_llvm
+    emit_mode = emit_obj or emit_asm or emit_llvm or emit_shared
     if target_triple and not emit_mode and not (system_link or freestanding_libc):
         _write_text(
-            "Error: --target requires --emit-obj, --emit-asm, --emit-llvm, or --system-link",
+            "Error: --target requires --emit-obj, --emit-asm, --emit-llvm, --emit-shared, or --system-link",
             err=True,
         )
         return 1
@@ -1374,6 +1389,12 @@ def execute_cli(
                         compiled_units, output_path, optimize=opt_level,
                         link_args=effective_link_args,
                         freestanding_libc=freestanding_libc,
+                    )
+                    return 0
+                if emit_shared:
+                    pcc.emit_shared_library(
+                        compiled_units, emit_shared, optimize=opt_level,
+                        link_args=effective_link_args,
                     )
                     return 0
                 pcc.emit_compiled_units(
@@ -1529,6 +1550,7 @@ def _cli_main_impl(argv=None) -> int:
         emit_obj_raw,
         emit_asm_raw,
         emit_llvm_raw,
+        emit_shared_raw,
         output_path_raw,
         backend_raw,
         gpu_backend_raw,
@@ -1763,6 +1785,7 @@ def _cli_main_impl(argv=None) -> int:
     target_triple = _normalize_cli_optional_text(target_triple_raw)
     emit_obj = _normalize_cli_optional_text(emit_obj_raw)
     emit_asm = _normalize_cli_optional_text(emit_asm_raw)
+    emit_shared = _normalize_cli_optional_text(emit_shared_raw)
     backend = _normalize_cli_optional_text(backend_raw)
     gpu_backend = _normalize_cli_optional_text(gpu_backend_raw)
     python_library = _normalize_cli_flag(python_library_raw)
@@ -1791,6 +1814,7 @@ def _cli_main_impl(argv=None) -> int:
         emit_obj=emit_obj,
         emit_asm=emit_asm,
         emit_llvm=emit_llvm,
+        emit_shared=emit_shared,
         output_path=output_path,
         backend=backend,
         gpu_backend=gpu_backend,

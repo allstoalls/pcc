@@ -4,8 +4,10 @@ import os
 import hashlib
 
 from .elf_x86_64 import (
-    EM_AARCH64, EM_X86_64, ElfError, _link_static_executable_image, parse_static_executable,
+    EM_AARCH64, EM_X86_64, ElfError, _global_state, _link_static_executable_image,
+    parse_static_executable,
 )
+from .linux_c_library import exports_for_libraries
 from .owned_elf_inputs import ElfInputStore, file_sha256
 from .macho_internal_inputs import read_internal_input_manifest
 from .self_backend_target_match import is_aarch64_linux_triple, is_x86_64_linux_triple
@@ -52,6 +54,15 @@ def assemble(text: str, target: str, *, phase_timing=None):
         return assemble_x86_64(text)
     else:
         raise ElfError("unsupported owned ELF target: " + target)
+
+
+def assemble_position_independent(ir_text: str, target: str):
+    """Assemble one prepared unit whose code may load at any address."""
+    if is_x86_64_linux_triple(target):
+        from .self_backend_x86_64_linux import _emit_x86_64_module
+        return assemble(_emit_x86_64_module(ir_text, pic=True), target)
+    from .self_backend_dispatch import emit_self_asm
+    return assemble(emit_self_asm(ir_text, target), target)
 
 
 def _thread_pointer_object(target: str):
@@ -228,6 +239,8 @@ def link_inputs(*, target: str, output: str, assembly=(), objects=(),
         inputs.append(_thread_pointer_object(target))
         from .linux_thread_intrinsics import assembly as thread_assembly
         inputs.append(assemble(thread_assembly(expected == EM_AARCH64), target))
+        library_exports = exports_for_libraries(_global_state(inputs)[1], expected)
+        export_symbols += tuple(name for name in library_exports if name not in export_symbols)
         if coordinator_timing is not None:
             coordinator_timing.complete("elf_stage_inputs", stage_started)
         image_started = 0

@@ -9704,6 +9704,7 @@ def _is_host_cli_c_indicator(arg) -> bool:
         "--system-link",
         "--emit-obj",
         "--emit-asm",
+        "--emit-shared",
         "--link-arg",
         "--cpp-arg",
         "--include-dir",
@@ -9763,7 +9764,7 @@ def _requires_full_compile_cli(argv) -> bool:
     """Keep existing full-CLI compiler controls effective for Python too."""
     takes_value = (
         "--target", "--gpu-backend", "--link-arg", "--pass", "--disable-pass",
-        "--jobs", "--cache-dir", "--emit-obj", "--emit-asm",
+        "--jobs", "--cache-dir", "--emit-obj", "--emit-asm", "--emit-shared",
     )
     for arg in argv:
         if arg == "--":

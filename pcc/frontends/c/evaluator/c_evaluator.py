@@ -1548,6 +1548,16 @@ class CEvaluator(object):
         from pcc.frontends.cpp.exception_runtime import support_units
         return list(support_units(self.target_triple))
 
+    def emit_shared_library(self, compiled_units, output: str, *, optimize=True, link_args=()):
+        """Publish a shared library with the target's owned linker."""
+        from pcc.backend.owned_shared_link import validate_shared_request, write_shared_library
+
+        link_args = [os.fspath(argument) for argument in link_args or ()]
+        validate_shared_request(self.target_triple, compiled_units, link_args)
+        prepared = (self._prepare_self_backend_units(compiled_units, optimize=optimize)
+                    if self._normalize_opt_level(optimize) > 0 else compiled_units)
+        write_shared_library(prepared, output, target=self.target_triple, link_args=link_args)
+
     def emit_executable(self, compiled_units, output: str, *, optimize=True,
                         link_args=None, freestanding_libc=False):
         """Publish a C executable with the explicitly selected backend owner."""
@@ -1791,19 +1801,16 @@ class CEvaluator(object):
                         object_bytes = native_object.to_macho()
                 elif target_identity in ("self-x86_64-linux-v0", "self-aarch64-linux-v0"):
                     from pcc.backend.elf_x86_64 import emit_relocatable
-                    from pcc.backend.owned_elf_link import assemble
+                    from pcc.backend.owned_elf_link import assemble, assemble_position_independent
                     from pcc.backend.relocatable_merge import merge_elf_objects
 
                     if pic:
-                        from pcc.backend.self_backend_x86_64_linux import _emit_x86_64_module
                         from pcc.backend.x86_64_pic import validate_pic_relocations
 
                         objects = []
                         for text in ir_texts:
-                            native = assemble(
-                                _emit_x86_64_module(text, pic=True),
-                                parse_self_backend_target_triple(text),
-                            )
+                            native = assemble_position_independent(
+                                text, parse_self_backend_target_triple(text))
                             validate_pic_relocations(native)
                             objects.append(native)
                     else:
@@ -2003,6 +2010,15 @@ class CEvaluator(object):
             with open(asm_path, "w", encoding="utf-8") as f:
                 f.write(emit_self_asm(startup_ir, self.target_triple))
             startup_inputs = [asm_path]
+        # The loader reads the program's table of exported names. The owned
+        # linker adds it by itself; the host linker needs the empty one.
+        from pcc.backend.elf_host_exports import host_export_object
+        from pcc.backend.elf_x86_64 import EM_AARCH64, EM_X86_64, emit_relocatable
+
+        exports_obj = os.path.join(tmpdir, "freestanding_host_exports.o")
+        with open(exports_obj, "wb") as f:
+            f.write(emit_relocatable(host_export_object((), machine=EM_AARCH64 if arm else EM_X86_64)))
+        startup_inputs.append(exports_obj)
 
         libc_objects = []
         for module_name in FREESTANDING_C_LIBC_PY_MODULES:

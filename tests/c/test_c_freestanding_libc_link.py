@@ -302,11 +302,12 @@ def test_linux_freestanding_c_archive_closes_explicit_symbol_dependencies():
         assert exports[symbol] == "freestanding_libc_numeric"
     assert exports["pcc_process_call_main"] == exports["pcc_process_main_boundary"] == "freestanding_process_main"
     assert exports.keys().isdisjoint(globals_)
-    # GNU ld supplies these bounds. All other global references must resolve
-    # inside this standalone archive, not through the separate full runtime.
+    # GNU ld supplies these bounds, and the driver the table of exported names.
+    # All other global references must resolve inside this standalone archive,
+    # not through the separate full runtime.
     assert global_refs - globals_.keys() == {
         "__init_array_start", "__init_array_end",
-        "__fini_array_start", "__fini_array_end",
+        "__fini_array_start", "__fini_array_end", "__pcc_elf_host_exports",
     }
     assert globals_["pcc_errno_storage"] == "freestanding_errno"
     assert globals_["pcc_process_main_anchor"] == "freestanding_process_main"
@@ -652,8 +653,8 @@ def test_linux_aarch64_freestanding_archive_uses_owned_object_route(tmp_path, mo
         startup, flags, archives = evaluator._freestanding_link_inputs(
             str(tmp_path), enabled=True, timeout=30)
     assert flags == ["-nostdlib", "-static", "-no-pie", "-Wl,-e,_start"]
-    assert len(startup) == 2 and len(archives) == 1
-    start, thread = [elf.parse_relocatable(Path(p).read_bytes()) for p in startup]
+    assert len(startup) == 3 and len(archives) == 1
+    start, thread, _exports = [elf.parse_relocatable(Path(p).read_bytes()) for p in startup]
     assert start.machine == thread.machine == elf.EM_AARCH64
     assert {s.name for s in start.symbols if s.section_index} >= {"_start"}
     assert {s.name for s in thread.symbols if s.section_index} == {"pcc_linux_set_thread_pointer"}
@@ -752,7 +753,7 @@ def test_linux_aarch64_freestanding_system_link_executes_main_and_errno(tmp_path
 
     def observe(tmpdir, *, enabled, timeout):
         startup, flags, archives = original(tmpdir, enabled=enabled, timeout=timeout)
-        assert enabled and len(startup) == 2 and len(archives) == 1
+        assert enabled and len(startup) == 3 and len(archives) == 1
         assert all(parse_relocatable(Path(path).read_bytes()).machine == EM_AARCH64
                    for path in startup)
         for member, symbol in (

@@ -3609,12 +3609,10 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             r"phi i64 \[.*sext.*%ternary_true\.",
         )
 
-    @pytest.mark.pcc_gate(platforms=("darwin",))
+    @pytest.mark.pcc_gate(platforms=("darwin", "linux"))
     def test_variadic_dynamic_call_intrinsics_match_c_va_arg(self):
         from pcc.frontends.python.pipeline import compile_python
 
-        # A Linux program is static and its runtime loads no shared library
-        # (freestanding_linux_static_loader), so only macOS can run this.
         helper_c = self._write(
             "variadic_helper.c",
             r"""
@@ -3639,15 +3637,22 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             }
             """,
         )
-        helper_library = os.path.join(self.td, "libvariadic_helper.dylib")
-        command = ["clang", "-dynamiclib", helper_c, "-o", helper_library]
-        built = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        self.assertEqual(built.returncode, 0, msg=built.stdout + built.stderr)
+        if sys.platform == "darwin":
+            helper_library = os.path.join(self.td, "libvariadic_helper.dylib")
+            command = ["clang", "-dynamiclib", helper_c, "-o", helper_library]
+            built = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(built.returncode, 0, msg=built.stdout + built.stderr)
+        else:
+            # A static Linux program provides the C library to the libraries
+            # it opens, and a host compiler's library asks for another one.
+            from pcc import build
+
+            helper_library = build(helper_c, kind="sharedlib", out_dir=self.td).output_path
 
         src = self._write(
             "variadic_call_run.py",

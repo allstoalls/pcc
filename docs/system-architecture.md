@@ -98,7 +98,7 @@ It is responsible for:
   - `--depends-on`
   - `--cpp-arg`
   - `--link-arg`
-  - `--emit-obj` / `--emit-asm` / `--emit-llvm`
+  - `--emit-obj` / `--emit-asm` / `--emit-llvm` / `--emit-shared`
 - calling project/source collection helpers
 - invoking the evaluator or Python pipeline
 

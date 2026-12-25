@@ -207,8 +207,13 @@ def build(
 
 def _link_exe(ev, compiled_units, out_dir, link_args, opt_level):
     """Link compiled units into an executable."""
-    from .backend.self_backend_target_match import is_aarch64_darwin_triple
+    from .backend.linux_c_library import C_LIBRARY_ARGUMENTS
+    from .backend.self_backend_target_match import (
+        is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
+    )
 
+    if is_aarch64_linux_triple(ev.target_triple) or is_x86_64_linux_triple(ev.target_triple):
+        link_args = [argument for argument in link_args if argument not in C_LIBRARY_ARGUMENTS]
     if is_aarch64_darwin_triple(ev.target_triple):
         from .backend.macho_shared import validate_link_args
 
@@ -230,31 +235,10 @@ def _link_exe(ev, compiled_units, out_dir, link_args, opt_level):
 
 def _link_shared(ev, compiled_units, out_dir, link_args, opt_level):
     """Publish a real shared-library artifact through the owned linker."""
-    from .backend.macho_shared import link_shared_library, validate_link_args, validate_target
-    from .backend.owned_object_emit import emit_owned_object
-    from .frontends.cpp.driver import is_cpp_path
+    from .backend.owned_shared_link import shared_library_suffix
 
-    validate_target(ev.target_triple)
-    validate_link_args(link_args)
-    prepared = ev._prepare_self_backend_units(compiled_units, optimize=opt_level) if opt_level else compiled_units
-    objects = [emit_owned_object(text, ev.target_triple) for _name, text, _return, _definitions in prepared]
-    exports = ()
-    if any(is_cpp_path(unit[0]) for unit in compiled_units):
-        from .frontends.cpp.shared import darwin_shared_inputs
-
-        objects, exports = darwin_shared_inputs(objects, ev.target_triple)
-    lib_path = os.path.join(out_dir, "libpcc_module.dylib")
-    data = link_shared_library(objects, target=ev.target_triple, identity=lib_path,
-                               link_args=link_args, export_symbols=exports)
-    descriptor, temporary = tempfile.mkstemp(dir=out_dir, prefix=".pcc-shared-")
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-        os.chmod(temporary, 0o755)
-        os.replace(temporary, lib_path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    lib_path = os.path.join(out_dir, "libpcc_module" + shared_library_suffix(ev.target_triple))
+    ev.emit_shared_library(compiled_units, lib_path, optimize=opt_level, link_args=link_args)
     return lib_path
 
 

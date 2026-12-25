@@ -13,11 +13,11 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     syscall6, target_platform_machine, load_i8, load_i64, store_i64,
-    ptr_add, ptr_is_null, stack_alloc, mkdir, null,
+    ptr_add, ptr_eq, ptr_is_null, stack_alloc, mkdir, null,
     close, read, write, socket_open, socket_connect, socket_send, socket_recv,
     waitpid, load_i32, process_exit, va_arg_i32, va_arg_i64, va_arg_ptr,
     va_start, va_end,
-    atomic_cas_i32, atomic_store_i32, call_void_ptr0,
+    atomic_cas_i32, atomic_store_i32, call_void_ptr0, call_void_ptr1,
     define_global_i32, define_global_i64, define_global_ptr_null,
     define_global_null_ptr_array, free, global_addr, load_ptr, malloc,
     ptr_diff, store_ptr, open_file_flags, seek_file, cstr,
@@ -35,9 +35,12 @@ c_fflush = extern("fflush", (c_ptr,), c_int32)
 strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
 errno_c_locale_message = extern("pcc_errno_linux_c_locale_message", (c_int32,), c_ptr)
 
-# atexit node: next@0, callback@8, dynamically_allocated@16; 24-byte LP64.
+# An exit handler: the next node, the function, its argument, the library that
+# registered it (NULL for the program), and whether the node was allocated.
 # C requires at least 32 registrations: provide that many without allocation.
-define_global_null_ptr_array("pcc_c_atexit_reserve", 96)
+_EXIT_NODE = 40
+_EXIT_RESERVE = 32
+define_global_null_ptr_array("pcc_c_atexit_reserve", 160)
 define_global_i64("pcc_c_atexit_reserve_used", 0)
 define_global_ptr_null("pcc_c_atexit_head")
 define_global_i32("pcc_c_atexit_lock", 0)
@@ -675,46 +678,62 @@ def _atexit_release() -> None:
     atomic_store_i32(global_addr("pcc_c_atexit_lock"), 0, 0, "release")
 
 
-@c_abi_typed_export("atexit", "i32", ("ptr",))
-def atexit_c(callback: c_ptr) -> i64:
-    # Callbacks are void(void) native function pointers. Registration is
-    # serialized, and callbacks execute outside this lock so they may register
-    # another callback, which becomes the next callback to run.
+@c_abi_typed_export("__cxa_atexit", "i32", ("ptr", "ptr", "ptr"))
+def cxa_atexit_c(callback: c_ptr, argument: c_ptr, library: c_ptr) -> i64:
+    """Run callback(argument) at exit, or before the library's image goes.
+
+    Registration is serialized, and callbacks execute outside this lock so
+    they may register another callback, which becomes the next callback to run.
+    """
     _atexit_acquire()
     used: i64 = load_i64(global_addr("pcc_c_atexit_reserve_used"), 0)
     dynamic: i64 = 0
-    if used < 32:
-        node = ptr_add(global_addr("pcc_c_atexit_reserve"), used * 24)
+    if used < _EXIT_RESERVE:
+        node = ptr_add(global_addr("pcc_c_atexit_reserve"), used * _EXIT_NODE)
         store_i64(global_addr("pcc_c_atexit_reserve_used"), 0, used + 1)
     else:
-        node = malloc(24)
+        node = malloc(_EXIT_NODE)
         if ptr_is_null(node):
             _atexit_release()
             return -1
         dynamic = 1
     store_ptr(node, 0, load_ptr(global_addr("pcc_c_atexit_head"), 0))
     store_ptr(node, 8, callback)
-    store_i64(node, 16, dynamic)
+    store_ptr(node, 16, argument)
+    store_ptr(node, 24, library)
+    store_i64(node, 32, dynamic)
     store_ptr(global_addr("pcc_c_atexit_head"), 0, node)
     _atexit_release()
     return 0
 
 
-@c_abi_export("pcc_c_run_exit_callbacks")
-def _run_exit_callbacks() -> None:
+@c_abi_typed_export("atexit", "i32", ("ptr",))
+def atexit_c(callback: c_ptr) -> i64:
+    # A void(void) function ignores the argument register.
+    return cxa_atexit_c(callback, null(), null())
+
+
+@c_abi_typed_export("__cxa_finalize", "void", ("ptr",))
+def cxa_finalize_c(library: c_ptr) -> None:
+    """Run the handlers a library registered, or all of them for NULL, newest first."""
     while True:
         _atexit_acquire()
-        node = load_ptr(global_addr("pcc_c_atexit_head"), 0)
+        slot = global_addr("pcc_c_atexit_head")
+        node = load_ptr(slot, 0)
+        while not ptr_is_null(node) and not ptr_is_null(library) and not ptr_eq(load_ptr(node, 24), library):
+            slot = node
+            node = load_ptr(slot, 0)
         if ptr_is_null(node):
             _atexit_release()
             break
-        store_ptr(global_addr("pcc_c_atexit_head"), 0, load_ptr(node, 0))
+        store_ptr(slot, 0, load_ptr(node, 0))
         callback = load_ptr(node, 8)
-        dynamic: i64 = load_i64(node, 16)
+        argument = load_ptr(node, 16)
+        dynamic: i64 = load_i64(node, 32)
         _atexit_release()
         if dynamic != 0:
             free(node)
-        call_void_ptr0(callback)
+        call_void_ptr1(callback, argument)
 
 
 @c_abi_typed_export("exit", "void", ("i32",))
@@ -724,7 +743,7 @@ def exit_c(status: i64) -> None:
     if atomic_cas_i32(global_addr("pcc_c_exit_started"), 0, 0, 1,
                       "acq_rel", "acquire") != 0:
         immediate_exit(status)
-    _run_exit_callbacks()
+    cxa_finalize_c(null())
     # The owned ELF linker supplies these bounds, including for empty arrays.
     # Both direct exit and return from C main reach this same finalizer path.
     finalizers = global_addr("__fini_array_start")
@@ -733,7 +752,7 @@ def exit_c(status: i64) -> None:
         remaining = remaining - 1
         call_void_ptr0(load_ptr(finalizers, remaining * 8))
     # A finalizer may register an atexit callback, just like an exit callback.
-    _run_exit_callbacks()
+    cxa_finalize_c(null())
     c_fflush(null())
     # The kernel closes descriptors; no wait for children or stdio flush is
     # part of _Exit itself. An output error does not change the requested code.
