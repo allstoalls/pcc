@@ -889,7 +889,8 @@ and parameters bind to its object, and `decltype` gives `T &&`
 
 `static_cast<T>(x)` and `(T)x` for a class `T` construct the value of `T(x)`.
 A using-declaration can name an
-operator, as in `using a::operator<<`. `std::is_standard_layout` follows
+operator, as in `using a::operator<<`. A template definition in front of a
+using-declaration keeps the meaning that its names had there. `std::is_standard_layout` follows
 [class]/7 ([class query tests](../tests/cpp/test_cpp_class_casts_and_queries.py)).
 
 A braced list can be an argument, a returned value or the initializer of a
@@ -940,7 +941,9 @@ by copy or by reference, and a capture default captures what the body names.
 Copies are constructed in the closure object, which then has the destructor and
 the copy and move constructors of a class with such members. The result type can
 be deduced. Closures can be template arguments, and a specialization for one is
-local to the unit. Generic lambdas, conversion to a function pointer, `*this`
+local to the unit. The function of a generic lambda is a member template with a
+parameter for each `auto`, also for a pack such as `auto... xs`. An `auto` inside
+another type, as in `Box<auto>`, conversion to a function pointer, `*this`
 captures, copies of arrays, and lambdas outside functions are diagnosed
 ([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
 
@@ -1313,7 +1316,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
-| Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |
+| Statements | Remaining control flow, structured bindings and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |
 

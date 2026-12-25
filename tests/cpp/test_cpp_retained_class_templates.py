@@ -223,6 +223,11 @@ template <E e> struct B { using T = F *; };
 template <E e> static inline typename B<e>::T get(int *d, S2 s) { return s == x ? f1 : f2; }
 int cpp_test_entry() { int z = 0; return get<a>(&z, x)(5) * 100 + get<b>(&z, y)(5); }
 '''),
+    ('later-using', 93390722, r'''
+namespace c10 { struct complex { int v; }; inline complex operator+(complex a, complex b) { return {a.v + b.v}; } inline int polar(int v) { return v * 3; } inline int polar(long v) { return int(v) * 4; } typedef short Size; }
+namespace torch { inline int polar(char v) { return v + 1; } typedef int Size2; template <class T> struct Box { T v; T sum(T o) const { return v + o; } int size() const { return sizeof(Size2); } }; template <class T> int twice(T v) { return polar(v) + polar(char(2)); } template <class T> inline T plus(T a, T b) { return a + b; } using c10::operator+; using c10::polar; using c10::Size; template <class T> int after(T v) { return polar(v) + int(sizeof(Size)); } inline int polar(double v) { return int(v) * 9; } template <class T> int last(T v) { return polar(v); } }
+int cpp_test_entry() { torch::Box<c10::complex> b{{4}}; int r = b.sum({5}).v; r = r * 10 + torch::plus(c10::complex{1}, c10::complex{2}).v; r = r * 100 + torch::after(5) + torch::after(5L); r = r * 100 + torch::twice(3) ; r = r * 100 + torch::last(2.5); return r + b.size(); }
+'''),
 )
 ADMITTED = (
     'template<class...T>int f(T...t){return sizeof...(t);}int g(){return f(1,2);}',
@@ -358,7 +363,14 @@ int f() { return sizeof(owner::View<int>); }
 """
     with pytest.raises(CppDiagnostic) as rejected:
         CppParser().parse(source)
-    assert rejected.value.code == "cpp.unsupported.dependent-lookup"
+    assert rejected.value.code == "cpp.unsupported.syntax"  # The code of every type name that is not declared.
+
+
+def test_using_after_a_template_definition_does_not_declare_a_function_for_it():
+    source = 'namespace common{int g(int);}template<class T>int f(T v){return g(1);}using common::g;int h(){return f(2);}'
+    with pytest.raises(CppDiagnostic) as rejected:
+        CppParser().parse(source)
+    assert rejected.value.code == "cpp.undeclared"
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

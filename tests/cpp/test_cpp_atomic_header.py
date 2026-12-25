@@ -87,6 +87,12 @@ int cpp_test_entry() { std::atomic<int> i{INT_MAX}; int a = ++i; std::atomic<sig
 struct Wide { long a, b, c; }; static_assert(std::is_same<std::atomic<Wide *>::difference_type, std::ptrdiff_t>::value, ""); static int at(int *p, int *base) { return int(p - base); } static void *erase(std::atomic<void *> &v, void *n) { void *old = v; v = n; return old; }
 int cpp_test_entry() { int c[10] = {}; std::atomic<int *> p{c + 2}; int r = at(p++, c); r = r * 10 + at(++p, c); r = r * 10 + at(p += 3, c); r = r * 10 + at(p -= 2, c); r = r * 10 + at(p--, c); r = r * 10 + at(--p, c); r = r * 10 + at(p.fetch_add(4), c); r = r * 10 + at(std::atomic_fetch_sub(&p, 5), c); int *seen = c; r = r * 10 + p.compare_exchange_strong(seen, c + 9) + at(seen, c); Wide w[3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}; std::atomic<Wide *> q{w}; ++q; long mid = q.load()->b; q += 1; std::atomic<const int *> k{c}; ++k; std::atomic<void *> v{c}; bool same = erase(v, w) == c && v.load() == w; return r + int(mid) + int((*q).c) * 10 + (k == c + 1) * 100 + same * 1000; }
 '''),
+    ('extern-array', 112, r'''
+#include <array>
+#include <atomic>
+struct Item { int k; }; extern std::array<std::atomic<const Item *>, 3> registry; struct Registrar { Registrar(int i, const Item *p) { registry[i].store(p); } }; const Item *get(int i) { auto p = registry[i].load(); return p; } std::array<std::atomic<const Item *>, 3> registry; static Item one{11}; static Registrar reg(1, &one);
+int cpp_test_entry() { return get(1)->k * 10 + (get(0) == nullptr) + (get(2) == nullptr); }
+'''),
 )
 ADMITTED = (
     '#include <atomic>\nint f(){static std::atomic<int> g; return g.load();}',

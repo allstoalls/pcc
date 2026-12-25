@@ -490,12 +490,12 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
         # define an object. Bind its real class/cv/name identity without
         # allocating storage or requesting initialization/destruction. Neither
         # constructor accessibility, abstractness nor completeness constrains
-        # this declaration ([basic.types]/5). Template/internal types and
-        # dependent contexts retain their separate owners.
+        # this declaration ([basic.types]/5), and it completes no template
+        # specialization. Internal types and dependent contexts retain their
+        # separate owners.
         if (parser.scope.kind != "namespace" or parser.parsing_template or parser.template_function is not None
                 or parser.instantiating_template or not definition and (
-                    owner.internal_linkage or parser.scope.internal_linkage
-                    or getattr(owner, "template_origin", None) is not None)):
+                    owner.internal_linkage or parser.scope.internal_linkage)):
             raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                                 "namespace class objects require lifetime/static initialization semantics", coord)
         if definition:

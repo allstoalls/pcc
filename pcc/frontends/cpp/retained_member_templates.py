@@ -118,7 +118,7 @@ def instantiate_body(parser, instance, request_coord):
     origin, arguments = instance.template_origin, instance.template_arguments
     types = (arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
              + (instance.dtype,) + instance.parameters)
-    if not instance.internal_linkage and has_tu_local_type(types):
+    if not instance.internal_linkage and (instance.class_owner.closure is not None or has_tu_local_type(types)):
         # No other unit can name this specialization. A local class has no unique name even here.
         instance.internal_linkage = True
     if has_tu_local_type(types, unnamed_namespaces=False):

@@ -206,6 +206,25 @@ struct M{int a;M(int a):a(a){}M(M&&o):a(o.a){o.a=0;}};
 static int check(){M m(3);auto f=[&m]{return m.a;};return f()-3;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('generic-forms', 572047, r'''
+#include <cstddef>
+struct P { int a; int id() const { return a; } };
+int cpp_test_entry() { auto twice = [](auto v) { return v + v; }; auto add = [](auto a, auto b) { return a + b; }; auto id = [](const auto &p) { return p.id(); }; auto bump = [](auto &x) { x += 1; }; auto fwd = [](auto &&x) { return sizeof(x); }; auto ptr = [](const auto *p) { return *p; }; int n = 4; long l = 5; bump(n); bump(l); P p{9}; int r = twice(3) + int(twice(2.5)) * 10; r = r * 10 + int(add(n, l)); r = r * 10 + id(p); r = r * 10 + int(fwd(l)) + int(fwd('c')) + ptr(&n); auto mixed = [](int k, auto v, double d) -> long { return long(k * v + d); }; return r * 10 + int(mixed(2, 3u, 1.5)); }
+'''),
+    ('generic-captures', 45819, r'''
+struct S { int base = 7; int run(int k) { auto f = [this, k](auto v) { return base * k + int(v); }; auto g = [&](auto v) mutable { k += int(v); base++; return k; }; int r = f(2) + f(1.5); r = r * 100 + g(3) + g(2L); return r * 10 + base + k; } };
+int cpp_test_entry() { S s; int total = 0; const int fixed = 6; auto acc = [&total](auto v, bool twice) { total += int(v) * (twice ? 2 : 1); }; acc(3, true); acc(4L, false); acc('a', false); auto by = [=](auto v) { return v * total + fixed; }; int r = by(2); total = 0; r += by(1L); auto init = [q = r + 1](auto v) { return q - v; }; return s.run(3) + r + int(init(5)); }
+'''),
+    ('generic-algorithms', 2510, r'''
+#include <algorithm>
+#include <utility>
+struct Item { int id; int w; }; template <class F, class... A> auto apply(F &&f, A &&...a) { return f(std::forward<A>(a)...); }
+int cpp_test_entry() { Item items[4] = {{4, 1}, {8, 2}, {15, 3}, {16, 4}}; int wanted = 15; auto *it = std::find_if(items, items + 4, [wanted](const auto &m) { return m.id == wanted; }); int n = int(it - items); auto none = std::find_if(items, items + 4, [&](const auto &m) { return m.w > 9; }); auto sum = [](auto... xs) { return (xs + ... + 0); }; auto count = [](auto &&...xs) { return sizeof...(xs); }; int r = apply([](auto a, auto b) { return a * b; }, 6, 7L); auto nested = [](auto a) { return [a](auto b) { return a - b; }; }; return n * 1000 + int(none - items) * 100 + sum(1, 2L, 3) * 10 + int(count(1, 'c', 2.0)) + r + int(nested(9)(4)); }
+'''),
+    ('generic-results', 5424, r'''
+#include <type_traits>
+int cpp_test_entry() { auto pick = [](auto a) { if constexpr (std::is_pointer_v<decltype(a)>) return *a; else return a; }; int x = 5; static_assert(std::is_same_v<decltype(pick(&x)), int>, ""); static_assert(std::is_same_v<decltype(pick(1.5)), double>, ""); static_assert(std::is_invocable_v<decltype(pick), int>, ""); auto fact = [](auto self, int n) -> int { return n < 2 ? 1 : n * self(self, n - 1); }; auto nothing = [](auto) {}; nothing(3); nothing("s"); static_assert(noexcept(nothing) , ""); return pick(&x) * 1000 + int(pick(2.5)) * 200 + fact(fact, 4); }
+'''),
 ]
 INVALID = [
     ('int main(){int x=3;int secret=4;auto f=[x](int y){return x+y+secret;};return f(1);}', 'cpp.lambda-uncaptured'),
@@ -228,10 +247,15 @@ INVALID = [
     ('int main(){const int x=3;auto f=[&x]{x=4;};f();return 0;}', 'cpp.const-assignment'),
     ('int main(){auto f=[]{return 1;};decltype(f) g{};return g();}', 'cpp.deleted-function'),
     ('int main(){auto f=[](int a)->void{return a;};f(1);return 0;}', 'cpp.return-value-in-void'),
+    ('int main(){auto f=[](auto a,auto b){return a+b;};return f(1);}', 'cpp.no-viable-overload'),
+    ('int main(){int x=3;auto f=[x](auto x){return x;};return f(1);}', 'cpp.lambda-capture-parameter'),
+    ('template<class T>struct B{T v;};int main(){auto f=[](B<auto> b){return b.v;};return f(B<int>{0});}',
+     'cpp.unsupported.lambda'),
+    ('int main(){int x=3;auto f=[](auto a){return a+x;};return f(1);}', 'cpp.lambda-uncaptured'),
+    ('int main(){int x=3;auto f=[x](auto a){x=a;return x;};return f(1);}', 'cpp.const-assignment'),
     ('struct S{int v;int run()const{auto f=[this]{v=2;};f();return 1;}};int main(){S s{1};return s.run();}', 'cpp.const-assignment'),
 ]
 GAPS = [
-    ('int main(){auto f=[](auto a){return a;};return f(1)-1;}', 'cpp.unsupported.lambda'),
     ('int main(){int(*p)(int)=[](int a){return a;};return p(1)-1;}', 'cpp.unsupported.class-values'),
     ('auto f=[](int a){return a;};int main(){return f(1)-1;}', 'cpp.unsupported.lambda'),
     ('struct S{int v;int run(){auto f=[*this]{return v;};v=9;return f();}};int main(){S s{1};return s.run()-1;}', 'cpp.unsupported.lambda'),

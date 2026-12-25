@@ -198,7 +198,7 @@ class Scope:
         self.inline = inline
         self.anonymous = anonymous
         self.unnamed_namespace = None
-        self.using_serials = {}
+        self.using_history = {}  # For each name the serials of its using-declarations and what it denoted before.
         self.directive_serials = {}
         # Functions of this namespace that only blocks and friend declarations have declared.
         self.hidden_functions = []
@@ -233,9 +233,9 @@ class Scope:
         symbol = self.names.get(name)
         if horizon is None or symbol is None or self.kind != "namespace":
             return symbol
-        if self.using_serials.get(name, 0) > horizon:
-            raise CppDiagnostic("cpp.unsupported.dependent-lookup",
-                                "a using-declaration after a template definition hides its names", symbol.coord)
+        symbol = next((earlier for serial, earlier in self.using_history.get(name, ()) if serial > horizon), symbol)
+        if symbol is None:
+            return None
         if symbol.kind != "function":
             return symbol if symbol.serial <= horizon else None
         visible = [candidate for candidate in symbol.overloads if candidate.serial <= horizon]
@@ -562,7 +562,7 @@ class Scope:
             snapshot = Symbol(symbol.name, "function", coord)
             snapshot.overloads = list(merged.overloads)
             merged = snapshot
-        self.using_serials[symbol.name] = next_declaration_serial()
+        self.using_history.setdefault(symbol.name, []).append((next_declaration_serial(), previous))
         self.names[symbol.name] = merged
 
     def lookup_lexical(self, name):
