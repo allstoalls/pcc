@@ -1992,8 +1992,29 @@ def _func_attribute_dict(func, create: int):
     return attrs
 
 
-def _function_module(func):
-    """NEW ``__self__`` of a builtin function: its module, once imported."""
+@c_abi_export("pcc_function_set_self")
+def _function_set_self(func, cls) -> int:
+    """Make ``cls`` the ``__self__`` of its ``__new__``. 0, or -1."""
+    members = _func_member_dict(func, 1)
+    key = py_str_new(cstr("__self__"), 8)
+    if ptr_is_null(members) == 0 and ptr_is_null(key) == 0:
+        py_dict_set(members, key, cls)
+    py_decref(key)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _builtin_function_self(func):
+    """NEW ``__self__`` of a builtin function: the type of a ``__new__``, or
+    the function's module, once imported."""
+    members = _func_member_dict(func, 0)
+    if ptr_is_null(members) == 0:
+        key = py_str_new(cstr("__self__"), 8)
+        if ptr_is_null(key) != 0:
+            return null()
+        cls = py_dict_get(members, key)
+        py_decref(key)
+        if ptr_is_null(cls) == 0 or py_err_occurred() != 0:
+            return cls
     name = py_obj_getattr_maybe(func, cstr("__module__"))
     if ptr_is_null(name) != 0:
         return null()
@@ -6751,7 +6772,7 @@ def _py_obj_getattr_impl(o, name, fallback):
                 py_incref(self_obj)
                 return self_obj
             if py_func_kind(o) == 1:
-                self_obj = _function_module(o)
+                self_obj = _builtin_function_self(o)
                 if ptr_is_null(self_obj) == 0 or py_err_occurred() != 0:
                     return self_obj
         return _getattr_missing(o, name, fallback)

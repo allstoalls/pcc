@@ -180,5 +180,8 @@ print(Real(3).real, type(Real.real).__name__, Real(3).imag, type(Real.imag).__na
 for cls in (int, float, bool, str, bytes, tuple, list, dict, set, frozenset, object, type, bytearray, memoryview,
             range, slice, property, ValueError):
     print(cls.__name__, cls.__new__.__doc__, cls.__new__.__text_signature__)
+for cls in (int, float, str, bytes, tuple, list, dict, set, frozenset, object, type, bytearray, memoryview, property,
+            ValueError):
+    print(cls.__new__.__qualname__, cls.__new__.__self__ is cls, inspect.signature(cls.__new__))
 print("__sizeof__" in vars(int), int.__sizeof__.__doc__, int.__sizeof__.__qualname__, (5).__sizeof__() > 0)
 print(type.__name__, vars(type)["__name__"].__doc__, vars(type(report))["__qualname__"].__doc__, OSError.errno.__doc__)

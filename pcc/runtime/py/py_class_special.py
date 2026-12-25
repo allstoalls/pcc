@@ -248,6 +248,7 @@ _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_new_cache_mutex = extern("pcc_class_object_new_cache_mutex", (), c_ptr)
 _object_new_captures = extern("pcc_class_object_new_captures", (), c_ptr)
+_allocator_describe = extern("pcc_class_allocator_describe", (c_ptr, c_ptr), c_int64)
 _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
@@ -3311,6 +3312,8 @@ def _tuple_type_install_method(slots, tokens, operation: int) -> int:
         return _special_error(cstr("tuple descriptor allocation failed"))
     value_slot = ptr_add(slots, _TUPLE_TYPE_FUNCTION * C_POINTER_SIZE)
     if operation == 0:
+        if _allocator_describe(load_ptr(value_slot, 0), load_ptr(slots, _TUPLE_TYPE_CLASS * C_POINTER_SIZE)) != 0:
+            return -1
         store_ptr(slots, _TUPLE_TYPE_DESCRIPTOR * C_POINTER_SIZE,
             py_staticmethod_new(load_ptr(value_slot, 0)))
         if _special_adopt(slots, tokens, _TUPLE_TYPE_DESCRIPTOR) != 0:

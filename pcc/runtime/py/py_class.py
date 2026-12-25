@@ -293,6 +293,7 @@ py_cleanup_one_root_preserving_exception = extern(
 )
 py_str_join = extern("py_str_join", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_function_set_self = extern("pcc_function_set_self", (c_ptr, c_ptr), c_int64)
 py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_func_try_vector_call_method_roots = extern(
@@ -3792,8 +3793,10 @@ def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     )
 
 
-def _allocator_set_qualname(function, root) -> int:
-    """``type.__new__.__qualname__``: the type's name comes first. 0, or -1."""
+@c_abi_export("pcc_class_allocator_describe")
+def _allocator_describe(function, root) -> int:
+    """``type.__new__.__qualname__``, with the type's name first, and
+    ``__self__``, the type. 0, or -1."""
     type_name = _builtin_type_name_part(root, 0)
     if ptr_is_null(type_name) != 0:
         return -1
@@ -3807,7 +3810,7 @@ def _allocator_set_qualname(function, root) -> int:
         return -1
     status: int = py_obj_setattr(function, cstr("__qualname__"), qualname)
     py_decref(qualname)
-    return status
+    return pcc_function_set_self(function, root) if status == 0 else status
 
 
 def _dict_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -4049,7 +4052,7 @@ def _object_new_cache_fill(root, result_slot) -> None:
                     function = py_func_new_bound(_object_new_entry, captures, cstr("__new__"), null())
             py_decref(captures)
             if ptr_is_null(function) == 0:
-                if py_err_occurred() == 0 and _allocator_set_qualname(function, root) == 0:
+                if py_err_occurred() == 0 and _allocator_describe(function, root) == 0:
                     descriptor = py_staticmethod_new(function)
                     if ptr_is_null(descriptor) == 0:
                         if py_err_occurred() == 0:
