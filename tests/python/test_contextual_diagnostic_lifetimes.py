@@ -106,11 +106,11 @@ def _observe_raw_context_lifetimes(monkeypatch, paths):
             references.append(weakref.ref(node))
             pending.extend(getattr(node, field.name) for field in fields(node))
 
-    def parse(source, filename="<input>"):
+    def parse(source, filename="<input>", **options):
         if filename in paths:
             assert_released()
             parsed_paths.append(filename)
-        module = original_parse(source, filename=filename)
+        module = original_parse(source, filename=filename, **options)
         if filename in paths:
             observe_nodes(module)
         return module
