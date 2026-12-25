@@ -366,6 +366,26 @@ def function_declared_module_names(body) -> set:
     return set(counts)
 
 
+def deleted_module_names(body) -> set:
+    """Names that a ``del`` statement of the module body unbinds."""
+    from pcc.frontends.python.py_ast import (
+        ClassDef as _ClassDef, Delete as _Delete, FuncDef as _FuncDef, Name as _Name,
+    )
+
+    names: set = set()
+    pending = [body]
+    while pending:
+        for stmt in pending.pop():
+            if _closed_world_is_node(stmt, _Delete):
+                for target in _py_ast_field_value(stmt, "targets", ()):
+                    if _closed_world_is_node(target, _Name):
+                        names.add(_py_ast_field_value(target, "ident", ""))
+            elif not _closed_world_is_node(stmt, (_FuncDef, _ClassDef)):
+                for field in ("body", "else_body", "finally_body", "handlers"):
+                    pending.append(_py_ast_field_value(stmt, field, ()))
+    return names
+
+
 def function_bound_module_names(body) -> set:
     """Module names that only a function binds, after a ``global`` statement."""
     counts: dict = {}

@@ -346,12 +346,13 @@ class NativeModuleAliasMixin:
         return hasattr(self, "class_lowering") and local_name in self.class_lowering.module_value_names()
 
     def _imported_module_name_is_rebound(self, local_name: str) -> bool:
-        """Whether an assignment, or a function that declares the name
-        ``global``, can replace the module that an import binds."""
+        """Whether an assignment, ``del`` or a function that declares the
+        name ``global`` can take away the module that an import binds."""
         if self._module_declared_names is None:
-            from pcc.frontends.python.pipeline_exports import function_declared_module_names
+            from pcc.frontends.python.pipeline_exports import deleted_module_names, function_declared_module_names
 
-            self._module_declared_names = function_declared_module_names(self.ast_module.body)
+            self._module_declared_names = (
+                function_declared_module_names(self.ast_module.body) | deleted_module_names(self.ast_module.body))
         return local_name in self._module_declared_names or self._compile_time_import_name_is_assigned(local_name)
 
     def _clear_native_builtin_value_alias(self, local_name: str) -> None:

@@ -45,3 +45,22 @@ def gg():
     del len
 show(gg)
 print(len([1]))
+
+
+# An import of sys that the module deletes.
+import sys
+import sys as system
+
+
+def platform_of_deleted():
+    return sys.platform
+
+
+print(platform_of_deleted() == system.platform)
+del sys
+for action in (platform_of_deleted, lambda: exec("del sys", globals())):
+    try:
+        action()
+    except NameError as error:
+        print(error)
+print("sys" in globals(), "system" in globals(), system.platform != "")
