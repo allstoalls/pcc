@@ -7810,6 +7810,62 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[arrays]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[captures]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[loops]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[one-hidden-object]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[own-tuple]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_structured_bindings.py::test_programs_run_natively_with_owned_compile_assemble_and_link[tuples]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_subscript_operators.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operands-and-arguments]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

@@ -793,6 +793,9 @@ class CppParser:
             if ahead(self):
                 unsupported(token.coord, "a placeholder type is not implemented in this declaration")
         if not self._is_type(token) and token.value not in _CLASS_KEYS and token.value != "enum":
+            if token.value == "auto":
+                from pcc.frontends.cpp.placeholder_types import unsupported
+                unsupported(token.coord, "a placeholder type is not implemented in this declaration")
             if self.scope.lookup(token.value) is not None:
                 raise CppDiagnostic("cpp.not-a-type", f"'{token.value}' does not name a type",
                                     token.coord)
@@ -2796,6 +2799,9 @@ class CppParser:
         if not for_init and block_functions.ahead(self):
             return block_functions.declare(self)
         if placeholder_ahead(self):
+            from pcc.frontends.cpp import structured_bindings
+            if structured_bindings.ahead(self):
+                return structured_bindings.parse(self)
             return self._init_declarator_list(deduced_type(self), for_init)
         deduced = class_template_ahead(self)
         if deduced is not None:
@@ -5101,7 +5107,8 @@ class CppParser:
                                 symbol.dtype.referent, True, symbol, discarded_known=no_fetch,
                                 discarded_node=address if no_fetch else None,
                                 constant_fact=glvalue_fact(symbol.dtype.referent, self.types, token.coord))
-            result.decltype_entity = symbol.dtype
+            # A structured binding is lowered as a reference to an element of the type `bound_type`.
+            result.decltype_entity = getattr(symbol, "bound_type", symbol.dtype)
             return result
         fact = self._symbol_constant_fact(symbol, token.coord)
         return Expression(c_ast.ID(symbol.c_name, token.coord), symbol.dtype,

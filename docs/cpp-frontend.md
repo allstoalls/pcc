@@ -917,6 +917,12 @@ as members or as associated functions (`range_loops.py`). `auto` declares block
 objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
 (`placeholder_types.py`). Objects declared `decltype(auto)` are diagnosed
 ([loop tests](../tests/cpp/test_cpp_range_loops.py)).
+`auto [a, b] = f();` names the elements of an array, the members of a class, or
+what `get<i>()` gives for a class with `std::tuple_size`, also in a range-based
+for statement and an init-statement (`structured_bindings.py`). Only C++20 lets
+a lambda capture such a name. Bindings of bit-fields and at namespace scope, and
+copies of arrays of arrays, are diagnosed
+([tests](../tests/cpp/test_cpp_structured_bindings.py)).
 
 The initializer of a block object, of `C(...)`, `C{...}` or of `new C(...)` can give
 the arguments of a class template, as in `std::lock_guard guard(mutex);`
@@ -1334,7 +1340,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
-| Statements | Remaining control flow, structured bindings and statement attributes |
+| Statements | Remaining control flow and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |
 

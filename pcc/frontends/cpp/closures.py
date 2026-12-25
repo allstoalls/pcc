@@ -220,6 +220,7 @@ def _introducer(parser, coord):
             raise CppDiagnostic("cpp.undeclared", "undeclared name '" + token.value + "'", token.coord)
         if not _automatic(symbol):
             _invalid(token.coord, "'" + token.value + "' is not an automatic object of the enclosing function")
+        _check_binding(parser, symbol, token.coord)
         captures.append(Capture(token.value, (token,), token.coord, by_reference, symbol))
     return default, captures, this
 
@@ -268,6 +269,7 @@ def _implicit_captures(parser, default, captures, tokens):
             this = this or symbol.kind in ("member", "function")
         elif _automatic(symbol) and symbol.dtype is not None and not getattr(symbol, "value_only_constant", False):
             known.append(symbol)
+            _check_binding(parser, symbol, token.coord)
             captures.append(Capture(token.value, (token,), token.coord, default == "&", symbol, written=False))
     return this and parser.this_symbol is not None and (
         active(parser) is None or active(parser).this is not None)
@@ -401,6 +403,13 @@ def _copied(parser, expression, dtype, coord):
     return parser._convert(expression, dtype, coord) if copied is None else copied
 
 
+def _check_binding(parser, symbol, coord):
+    """N4659 [expr.prim.lambda.capture]/8: only C++20 captures a structured binding."""
+    if getattr(symbol, "bound_type", None) is not None and not parser.cpp20:
+        raise CppDiagnostic("cpp.invalid-lambda-capture", "a closure cannot capture a structured binding before C++20",
+                            coord)
+
+
 def captured(parser, closure, symbol, coord):
     """What a name of the enclosing function denotes in the body of a closure, or None for another name."""
     if symbol.kind != "value" or symbol.owner is None or not _enclosing(closure, symbol):
@@ -423,7 +432,7 @@ def captured(parser, closure, symbol, coord):
     result = _member(parser, closure, capture, coord)
     if known:
         result.constant_fact = fact
-    result.decltype_entity = symbol.dtype
+    result.decltype_entity = getattr(symbol, "bound_type", symbol.dtype)
     return result
 
 

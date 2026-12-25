@@ -45,8 +45,15 @@ def ahead(tokens, index):
 
 
 def _scaffold(parser, source, coord):
+    from pcc.frontends.c.parse.plyparser import Coord
     from pcc.frontends.cpp.parser import CppToken
-    return tuple(CppToken(token.kind, token.value, coord) for token in parser._tokenize(source, coord.file)[:-1])
+    result = []
+    for token in parser._tokenize(source, coord.file)[:-1]:
+        # The two tokens of a `::` are adjacent.
+        second = token.value == ":" and result and result[-1].value == ":" and result[-1].coord is coord
+        result.append(CppToken(token.kind, token.value,
+                               Coord(coord.file, coord.line, coord.column + 1) if second else coord))
+    return tuple(result)
 
 
 def _parse(parser, tokens, coord, action):
