@@ -212,6 +212,9 @@ py_func_try_vector_call_named_roots = extern(
     "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
 )
 py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+py_instance_call_borrowed_roots = extern(
+    "py_instance_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64
+)
 py_func_try_vector_call_keywords = extern(
     "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -3187,6 +3190,10 @@ def py_obj_call_value_roots(callable_slot, sources, count: i64, result_slot) -> 
             direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
             if direct <= 0:
                 return i64(direct)
+        else:
+            direct = py_instance_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
     args = stack_alloc(2 * C_POINTER_SIZE)
     memset(args, 0, 2 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_value_roots_map"), args)
@@ -3304,6 +3311,10 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             return i64(0)
         if has_receiver == 0 and _is_class_object(load_ptr(callable_slot, 0)) != 0:
             direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
+        elif has_receiver == 0:
+            direct = py_instance_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
             if direct <= 0:
                 return i64(direct)
     args = stack_alloc(2 * C_POINTER_SIZE)
@@ -3427,6 +3438,10 @@ def py_obj_call_keywords_borrowed_roots(callable_slot, receiver_slot, sources, c
             return i64(0)
         if ptr_is_null(receiver) != 0 and _is_class_object(load_ptr(callable_slot, 0)) != 0:
             direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, counts, result_slot)
+            if direct <= 0:
+                return i64(direct)
+        elif ptr_is_null(receiver) != 0:
+            direct = py_instance_call_borrowed_roots(load_ptr(callable_slot, 0), sources, counts, result_slot)
             if direct <= 0:
                 return i64(direct)
     # The arguments, the keywords, and the exception while they are released.

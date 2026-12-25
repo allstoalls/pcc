@@ -90,6 +90,12 @@ py_instances_compare_function = extern(
     "py_instances_compare_function", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
 py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
+py_instance_protocol_call = extern(
+    "py_instance_protocol_call", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
+)
+py_instances_binary_function = extern(
+    "py_instances_binary_function", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_builtin_generic_alias = extern("py_builtin_generic_alias", (c_ptr, c_ptr), c_ptr)
 py_class_getitem = extern("py_class_getitem", (c_ptr, c_ptr), c_ptr)
@@ -2909,6 +2915,29 @@ def _named_drop(slots, tokens, index: int) -> None:
     pcc_gc_store_root(slot, null())
 
 
+def _named_truth_or_hash(result, conversion: int) -> int:
+    """The scalar of conversions 2, 3 and 4 for the caller's ``result``."""
+    if conversion == 2:
+        return py_obj_truthy(result)
+    tag: int = _type_of(result)
+    if conversion == 3:
+        if tag != PY_TYPE_BOOL:
+            py_raise_owned(py_exc_new(3, cstr("__bool__ should return bool")))
+            return 0
+        return ptr_eq(result, global_load_ptr("py_True"))
+    if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
+        py_raise_owned(py_exc_new(3, cstr("__hash__ method should return an integer")))
+        return 0
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    value: int = py_int_to_i64(result, overflow)
+    if load_i32(overflow, 0) != 0:
+        value = py_obj_hash(result)
+    if value == -1:
+        value = -2
+    return value
+
+
 def _named_convert(slots, conversion: int, scalar) -> int:
     result_slot = ptr_add(slots, _NAMED_RESULT * C_POINTER_SIZE)
     result = load_ptr(result_slot, 0)
@@ -2926,24 +2955,8 @@ def _named_convert(slots, conversion: int, scalar) -> int:
         if value < 0:
             py_raise_owned(py_exc_new(2, cstr("__len__() should return >= 0")))
             return -1
-    elif conversion == 2:
-        value = py_obj_truthy(load_ptr(result_slot, 0))
-    elif conversion == 3:
-        if tag != PY_TYPE_BOOL:
-            py_raise_owned(py_exc_new(3, cstr("__bool__ should return bool")))
-            return -1
-        value = ptr_eq(load_ptr(result_slot, 0), global_load_ptr("py_True"))
-    elif conversion == 4:
-        if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
-            py_raise_owned(py_exc_new(3, cstr("__hash__ method should return an integer")))
-            return -1
-        overflow = stack_alloc(4)
-        store_i32(overflow, 0, 0)
-        value = py_int_to_i64(load_ptr(result_slot, 0), overflow)
-        if load_i32(overflow, 0) != 0:
-            value = py_obj_hash(load_ptr(result_slot, 0))
-        if value == -1:
-            value = -2
+    elif conversion == 2 or conversion == 3 or conversion == 4:
+        value = _named_truth_or_hash(load_ptr(result_slot, 0), conversion)
     elif conversion == 6:
         if ptr_is_null(py_str_payload(load_ptr(result_slot, 0))) != 0:
             py_raise_owned(py_exc_new(3, cstr("string special method returned non-string")))
@@ -3099,6 +3112,23 @@ def _named_dispatch(obj, arg0, arg1, name, rname, nargs: int, mode: int, convers
     return pcc_gc_take_slot(result_slot)
 
 
+def _named_direct_result(result, conversion: int, scalar, handled):
+    """What py_user_special_dispatch answers for the new ``result`` of a
+    selected method, or for its exception when that is NULL."""
+    if ptr_is_null(result) != 0 or conversion == 0:
+        return result
+    if conversion == 7:
+        if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+            return result
+        _write_handled(handled, 0)
+    elif conversion != 5:
+        value: int = _named_truth_or_hash(result, conversion)
+        if ptr_is_null(scalar) == 0 and py_err_occurred() == 0:
+            store_i64(scalar, 0, value)
+    py_decref(result)
+    return null()
+
+
 @c_abi_export("py_user_special_dispatch")
 def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int, scalar, handled):
     """Leased raw operands to owning named dispatch; 0/6/7 return NEW results.
@@ -3109,9 +3139,30 @@ def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int,
     Conversion 3 reports handled=3 when the lookup of __bool__ itself failed.
     An absent method is handled=0; selected
     None, descriptor errors and callback failures all remain handled=1.
+    ``name`` is a constant string.
     """
+    if conversion != 1 and conversion != 6 and conversion != 8:
+        # A plain function called through its vector entry, or no method.
+        selected = stack_alloc(8)
+        result = py_instance_protocol_call(obj, name, arg0, arg1, nargs, selected)
+        state: int = load_i64(selected, 0)
+        if state != 0:
+            if ptr_is_null(scalar) == 0:
+                store_i64(scalar, 0, 0)
+            if state == 2:
+                _write_handled(handled, 0)
+                return null()
+            _write_handled(handled, 1)
+            return _named_direct_result(result, conversion, scalar, handled)
     return _named_dispatch(obj, arg0, arg1, name, null(), nargs, 0, conversion, scalar, handled)
 
 
 def _named_binary(a, b, name, rname, mode: int, conversion: int, scalar, handled):
+    if mode == 0 and conversion == 0:
+        selected = stack_alloc(8)
+        result = py_instances_binary_function(a, b, name, rname, selected)
+        state: int = load_i64(selected, 0)
+        if state != 0:
+            _write_handled(handled, 2 - state)
+            return result
     return _named_dispatch(a, b, null(), name, rname, 1, mode, conversion, scalar, handled)

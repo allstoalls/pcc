@@ -10,7 +10,9 @@ contains an assignment expression for the name.
 The compiler takes a reference exactly when ``owns`` says so. Either the call
 then has its own, or nothing can rebind the name. After the call it gives that
 one reference back, so every other count is what the program made it. The
-property getter in py_class.py always holds its receiver: ``held_operand``.
+property getter in py_class.py and the special methods that
+py_class_special.py calls directly always hold their operands:
+``held_operand``.
 
 An assignment expression can bind a name to a value that the slot only
 borrows. ``slot_owns_what_its_flag_says``: the slot has given up the reference

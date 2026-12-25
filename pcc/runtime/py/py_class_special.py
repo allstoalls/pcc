@@ -64,6 +64,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     untag_int,
     load_i8,
@@ -171,6 +172,9 @@ py_func_try_vector_call_keywords = extern(
 )
 py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
+py_func_try_vector_call_named_roots = extern(
+    "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
+)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -780,21 +784,15 @@ _PLAIN_CLASS_INIT_ENTRY_SIZE = 32
 _FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
 
 
-def _plain_class_init_lookup(cls):
-    """The borrowed ``__init__`` of a plain class, or NULL.
-
-    Only a program's class whose bases are program classes or object is
-    plain. A builtin base, a metaclass and a ``__new__`` have their own say.
-    """
+def _class_has_plain_bases(cls) -> int:
+    """Whether ``cls`` is a program's class whose bases are program classes
+    or object."""
     if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
             & (PY_FLAG_IMMORTAL | _EXCEPTION_SUBCLASS_CLASS_FLAG | PY_FLAG_CLASS_DICT_SUBCLASS
                | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
-        return null()
-    metaclass = _metaclass(cls)
-    if ptr_is_null(metaclass) == 0 and py_builtin_type_class_tag(metaclass) != PY_TYPE_CLASS:
-        return null()
+        return 0
     if ptr_eq(cls, global_load_ptr("pcc_slice_cls")) != 0 or py_iter_adapter_class_kind(cls) >= 0:
-        return null()
+        return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
@@ -802,10 +800,24 @@ def _plain_class_init_lookup(cls):
         owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
         if ptr_eq(owner, global_load_ptr("py_object_root_cache")) == 0:
             if ptr_is_null(owner) != 0 or py_builtin_type_class_tag(owner) != -2:
-                return null()
+                return 0
             if (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
-                return null()
+                return 0
         index = index + 1
+    return 1
+
+
+def _plain_class_init_lookup(cls):
+    """The borrowed ``__init__`` of a plain class, or NULL.
+
+    Only a class with plain bases is plain. A metaclass and a ``__new__``
+    have their own say.
+    """
+    if _class_has_plain_bases(cls) == 0:
+        return null()
+    metaclass = _metaclass(cls)
+    if ptr_is_null(metaclass) == 0 and py_builtin_type_class_tag(metaclass) != PY_TYPE_CLASS:
+        return null()
     if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
         return null()
     init = py_class_lookup(cls, cstr("__init__"))
@@ -935,8 +947,54 @@ def _direct_class_call(roots, sources, counts: i64) -> int:
     return 0
 
 
+def _instance_call_function(value):
+    """A new reference to the plain function that the class of the native
+    instance ``value`` selects for ``__call__``, or NULL."""
+    if not _special_native_instance(value):
+        return null()
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, _SPECIAL_CALL)
+    if ptr_is_null(entry) != 0:
+        return null()
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return null()
+    return _attr_res_hold(entry)
+
+
+@c_abi_export("py_instance_call_borrowed_roots")
+def py_instance_call_borrowed_roots(instance, sources, counts: i64, result_slot) -> i64:
+    """Call a native instance with the values of a call's borrowed slots.
+
+    They are `py_obj_call_vector_borrowed_roots`'s, or with keywords
+    `py_obj_call_keywords_borrowed_roots`'s, and the caller's root holds the
+    instance too. Returns 1 with nothing observable done when the class's
+    ``__call__`` needs the general call. No exception is pending.
+    """
+    function = _instance_call_function(instance)
+    if ptr_is_null(function) != 0:
+        return i64(1)
+    handled = stack_alloc(8)
+    if counts > 255:
+        result = py_func_try_vector_call_named_roots(function, instance, sources, counts, null(), handled)
+    else:
+        result = py_func_try_vector_call_method_roots(function, instance, sources, counts, handled)
+    status: int = 1
+    if load_i64(handled, 0) != 0:
+        store_ptr(result_slot, 0, result)
+        status = -1
+        if ptr_is_null(result) == 0 and pcc_gc_publish_owned_root(result_slot) == 0:
+            status = 0
+    py_decref(function)
+    return i64(status)
+
+
 def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int, sources, counts: i64) -> int:
     """Call a compiled function or a plain class without the call transaction.
+
+    With ``is_class`` 2 it calls an instance through the plain function that
+    its class selects for ``__call__``.
 
     Returns 1 with nothing observable done when the call is of another shape.
     One frame owns the callable and its arguments, and what the call makes,
@@ -952,12 +1010,19 @@ def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int, sources
     pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), kwargs)
     result = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     status: int = 0
-    if is_class != 0:
+    if is_class == 1:
         status = _direct_class_call(roots, sources, counts)
     else:
         handled = stack_alloc(8)
+        store_i64(handled, 0, 0)
+        function = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+        receiver = null()
+        if is_class != 0:
+            receiver = function
+            function = _instance_call_function(receiver)
+            store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE, function)
         store_ptr(result, 0, py_func_try_vector_call_keywords(
-            load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), null(),
+            function, receiver,
             load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
             load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null(), handled))
         if load_i64(handled, 0) == 0:
@@ -985,7 +1050,8 @@ def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int, sources
 
 
 def _direct_call_shape(callable_obj, args, kwargs) -> int:
-    """1 for a function `_direct_call` may enter, 2 for a class, else 0."""
+    """1 for a function `_direct_call` may enter, 2 for a class, 3 for an
+    instance, else 0."""
     if ptr_is_null(callable_obj) != 0 or is_tagged_int(callable_obj) != 0:
         return 0
     if ptr_is_null(args) == 0:
@@ -1003,6 +1069,8 @@ def _direct_call_shape(callable_obj, args, kwargs) -> int:
         return 0
     if tag == PY_TYPE_CLASS and _ptr_is_class(callable_obj) and py_obj_call_context_is_deferred() == 0:
         return 2
+    if _special_native_instance(callable_obj):
+        return 3
     return 0
 
 
@@ -1178,11 +1246,13 @@ def py_obj_special_state(value, name) -> int:
 # holding a non-builtin PY_TYPE_FUNC), or anything else, which only the
 # protocol calls. The function is borrowed from that entry; the class epoch
 # retires the record on every namespace write, alias retirement or class
-# deallocation.
-# Entry: +0 class  +8 epoch  +12 selection  +16 borrowed function  +24 name.
+# deallocation. The named protocol asks for a method by a constant string:
+# the string's address is then the key in place of a number below.
+# Entry: +0 class  +8 epoch  +12 selection  +16 borrowed function  +24 key
+# +32 whether every base is a program's class or object (for such a string).
 define_thread_local_ptr_null("py_attr_special_method_table")
 _SPECIAL_METHOD_ENTRIES = 4096
-_SPECIAL_METHOD_ENTRY_SIZE = 32
+_SPECIAL_METHOD_ENTRY_SIZE = 40
 _SPECIAL_EQ = 0
 _SPECIAL_STR = 1
 _SPECIAL_REPR = 2
@@ -1195,6 +1265,8 @@ _SPECIAL_ENTER = 11
 _SPECIAL_EXIT = 12
 _SPECIAL_SETATTR = 13
 _SPECIAL_DELATTR = 14
+_SPECIAL_CALL = 15
+_SPECIAL_NUMBERS = 4096  # less than any address
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
@@ -1237,15 +1309,24 @@ def _special_method_name(which: int):
         return cstr("__setattr__")
     if which == _SPECIAL_DELATTR:
         return cstr("__delattr__")
+    if which == _SPECIAL_CALL:
+        return cstr("__call__")
+    if which >= _SPECIAL_NUMBERS:
+        return int_to_ptr(which)
     return cstr("__eq__")
 
 
 def _special_method_entry(table, cls, which: int):
     # Four names of one class occupy neighbouring entries; each further group
-    # of four is a quarter of the table away.
-    index: int = ((ptr_to_int(cls) >> 2) | (which & 3)) + (which >> 2) * (
-        _SPECIAL_METHOD_ENTRIES // 4
-    )
+    # of four is a quarter of the table away. The odd factor keeps the strings
+    # of one module, which are a few bytes apart, in entries of their own.
+    index: int = 0
+    if which >= _SPECIAL_NUMBERS:
+        index = (ptr_to_int(cls) >> 4) + which * 5
+    else:
+        index = ((ptr_to_int(cls) >> 2) | (which & 3)) + (which >> 2) * (
+            _SPECIAL_METHOD_ENTRIES // 4
+        )
     index = index & (_SPECIAL_METHOD_ENTRIES - 1)
     return ptr_add(table, index * _SPECIAL_METHOD_ENTRY_SIZE)
 
@@ -1261,7 +1342,7 @@ def _class_special_selection(cls, which: int):
     table = global_load_ptr("py_attr_special_method_table")
     if ptr_is_null(table) == 0:
         entry = _special_method_entry(table, cls, which)
-        if ptr_eq(load_ptr(entry, 0), cls) != 0 and load_i32(entry, 24) == which:
+        if ptr_eq(load_ptr(entry, 0), cls) != 0 and load_i64(entry, 24) == which:
             if load_i32(entry, 8) == _class_attr_cache_epoch():
                 return entry
     epoch: int = _class_attr_cache_epoch()
@@ -1282,6 +1363,9 @@ def _class_special_selection(cls, which: int):
                         selection = _SELECTS_FUNCTION
                         function = candidate
     pcc_py_gc_minor_graph_unlock()
+    plain: int = 0
+    if which >= _SPECIAL_NUMBERS and _class_has_plain_bases(cls) != 0:
+        plain = 1
     if ptr_is_null(table) != 0:
         table = malloc(_SPECIAL_METHOD_ENTRIES * _SPECIAL_METHOD_ENTRY_SIZE)
         if ptr_is_null(table) != 0:
@@ -1293,7 +1377,8 @@ def _class_special_selection(cls, which: int):
     store_i32(entry, 8, epoch)
     store_i32(entry, 12, selection)
     store_ptr(entry, 16, function)
-    store_i32(entry, 24, which)
+    store_i64(entry, 24, which)
+    store_i64(entry, 32, plain)
     store_ptr(entry, 0, cls)
     return entry
 
@@ -1506,6 +1591,187 @@ def py_instance_special_function(o, which: int, handled):
     py_incref(function)
     result = py_func_try_vector_call_method_roots(function, o, null(), 0, handled)
     py_decref(function)
+    return result
+
+
+def _protocol_vector_call(function, receiver, arg0, arg1, nargs: int, handled):
+    # The callee can drop every other reference to its operands, so the call
+    # holds them (pcc/proof/operand_owner.py, held_operand).
+    values = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(values, 0, arg0)
+    store_ptr(values, C_POINTER_SIZE, arg1)
+    sources = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(sources, 0, values)
+    store_ptr(sources, C_POINTER_SIZE, ptr_add(values, C_POINTER_SIZE))
+    py_incref(receiver)
+    py_incref(arg0)
+    py_incref(arg1)
+    result = py_func_try_vector_call_method_roots(function, receiver, sources, nargs, handled)
+    py_decref(arg1)
+    py_decref(arg0)
+    py_decref(receiver)
+    return result
+
+
+@c_abi_export("py_instance_protocol_call")
+def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled):
+    """``type(o).name(o, arg0, arg1)``, of which the first ``nargs`` arguments
+    count, for a native instance whose class's method is a plain function with
+    a vector entry: the method's own result, or NULL with an exception, and 1
+    in ``handled``. 2 says that the class selects no such method; 0, with
+    nothing called, that the named protocol must decide.
+
+    ``name`` is a constant string: its address keys the record."""
+    store_i64(handled, 0, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if not _special_native_instance(o):
+        return null()
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, ptr_to_int(name))
+    if ptr_is_null(entry) != 0:
+        return null()
+    selection: int = load_i32(entry, 12)
+    if selection == _SELECTS_NOTHING and load_i64(entry, 32) != 0:
+        # A builtin base can have a member that no namespace shows.
+        store_i64(handled, 0, 2)
+        return null()
+    if selection != _SELECTS_FUNCTION:
+        return null()
+    function = _attr_res_hold(entry)
+    if ptr_is_null(function) != 0:
+        return null()
+    result = _protocol_vector_call(function, o, arg0, arg1, nargs, handled)
+    py_decref(function)
+    return result
+
+
+_OPERAND_OTHER = 0
+_OPERAND_NUMBER = 1
+_OPERAND_INSTANCE = 2
+
+
+def _binary_operand_kind(value) -> int:
+    if ptr_is_null(value) != 0:
+        return _OPERAND_OTHER
+    if is_tagged_int(value) != 0:
+        return _OPERAND_NUMBER
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_BOOL:
+        return _OPERAND_NUMBER
+    if _special_native_instance(value):
+        return _OPERAND_INSTANCE
+    return _OPERAND_OTHER
+
+
+def _binary_operand_method(value, name, state):
+    """A new reference to the method the class of the instance ``value``
+    selects. ``state`` is 1 when it is a plain function, 2 when there is none
+    and 0 when only the named protocol calls it or knows the class's bases."""
+    store_i64(state, 0, 0)
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, ptr_to_int(name))
+    if ptr_is_null(entry) != 0 or load_i64(entry, 32) == 0:
+        return null()
+    selection: int = load_i32(entry, 12)
+    if selection == _SELECTS_NOTHING:
+        store_i64(state, 0, 2)
+        return null()
+    if selection != _SELECTS_FUNCTION:
+        return null()
+    function = _attr_res_hold(entry)
+    if ptr_is_null(function) == 0:
+        store_i64(state, 0, 1)
+    return function
+
+
+def _instance_class_derives(a, b) -> int:
+    """Whether the class of ``a`` is the class of ``b`` or derives from it."""
+    cls = pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET))
+    base = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)), base) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+def _binary_function_calls(first, second, a, b, handled):
+    # Either method may be NULL. The caller owns all four objects.
+    result = null()
+    if ptr_is_null(first) == 0:
+        result = _eq_vector_call(first, a, b, handled)
+        if load_i64(handled, 0) == 0 or ptr_is_null(result) != 0:
+            return result
+        if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+            return result
+        py_decref(result)
+    if ptr_is_null(second) == 0:
+        store_i64(handled, 0, 1)
+        result = _compare_reflected_call(second, b, a)
+        if ptr_is_null(result) != 0:
+            return result
+        if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+            return result
+        py_decref(result)
+    store_i64(handled, 0, 2)
+    return null()
+
+
+@c_abi_export("py_instances_binary_function")
+def py_instances_binary_function(a, b, name, rname, handled):
+    """``a <op> b`` where at least one operand is a native instance, the other
+    one too or a number, and the methods are plain functions with a vector
+    entry (Language Reference 3.3.8, emulating numeric types):
+    ``type(a).name(a, b)``, then on NotImplemented ``type(b).rname(b, a)``
+    unless both have one class. A number's own method declines an instance
+    without a builtin base. The result, or NULL with an exception, and 1 in
+    ``handled``; 2 when no method decided; 0, with nothing called, when the
+    named protocol must decide, as it does for the priority of a derived
+    class. Both methods are selected before the first call."""
+    store_i64(handled, 0, 0)
+    if py_err_occurred() != 0:
+        return null()
+    left: int = _binary_operand_kind(a)
+    right: int = _binary_operand_kind(b)
+    if left == _OPERAND_OTHER or right == _OPERAND_OTHER or left + right == 2 * _OPERAND_NUMBER:
+        return null()
+    one_class: int = 0
+    if left == right:
+        one_class = ptr_eq(pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET)),
+                           pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET)))
+        if one_class == 0 and _instance_class_derives(b, a) != 0:
+            return null()
+    state = stack_alloc(8)
+    first = null()
+    second = null()
+    if left == _OPERAND_INSTANCE:
+        first = _binary_operand_method(a, name, state)
+        if load_i64(state, 0) == 0:
+            return null()
+    if right == _OPERAND_INSTANCE and one_class == 0:
+        second = _binary_operand_method(b, rname, state)
+        if load_i64(state, 0) == 0:
+            if ptr_is_null(first) == 0:
+                py_decref(first)
+            return null()
+    # The methods can drop every other reference to their operands.
+    py_incref(a)
+    py_incref(b)
+    result = _binary_function_calls(first, second, a, b, handled)
+    py_decref(b)
+    py_decref(a)
+    if ptr_is_null(second) == 0:
+        py_decref(second)
+    if ptr_is_null(first) == 0:
+        py_decref(first)
     return result
 
 

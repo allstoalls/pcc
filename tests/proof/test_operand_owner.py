@@ -14,6 +14,7 @@ RELEASE = 'ownership_lowering.py'
 WALRUS = 'stmt_misc_lowering.py'
 ARGUMENT = 'unary_call_lowering.py'
 RECEIVER = 'call_object_lowering.py'
+SPECIAL = extract.SPECIAL
 FILES = {name for name, _ in extract.FUNCTIONS} | {extract.GETTER}
 
 
@@ -75,6 +76,9 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
     (ARGUMENT, "        self._last_call_arg_owned_temp = True\n        return self._gc_retain(", "        return self._gc_retain("),
     (WALRUS, '                self.builder.store(kept, flag)\n            return\n', '                pass\n            return\n'),
     (WALRUS, 'self.env[target.ident][0], incoming=value,', 'self.env[target.ident][0],'),
+    (SPECIAL, '    py_incref(arg0)\n', ''),
+    (SPECIAL, '    py_decref(arg1)\n    py_decref(arg0)\n    py_decref(receiver)\n    return result\n', '    py_decref(arg1)\n    py_decref(arg0)\n    return result\n'),
+    (SPECIAL, '    result = _binary_function_calls(first, second, a, b, handled)\n    py_decref(b)\n', '    py_decref(b)\n    result = _binary_function_calls(first, second, a, b, handled)\n'),
     (extract.GETTER, '                    py_incref(obj)\n                    vector_result', '                    vector_result'),
 ])
 def test_other_changes_are_refused(file, old, new):
