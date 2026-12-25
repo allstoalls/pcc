@@ -126,7 +126,7 @@ def test_method_variable_shadows_class_but_other_class_variables_stay_static_err
     ('class Probe{static <T extends Number>T id(T x){return x;}static int run(){return 1;}}',"bounded type parameters"),
     ('class Probe{<T>T id(T x){return x;}static int run(){return 1;}}',"only ordinary static source methods"),
     ('class Probe<X>{<T>T id(T x){return x;}static int run(){return 1;}}',"generic instance methods"),
-    ('class Probe{static <T>T id(T... x){return x[0];}static int run(){return 1;}}',"generic variable-arity methods"),
+    ('class Probe{static <T>T id(T first,T... x){return first;}static int run(){return 1;}}',"generic variable-arity methods"),
     ('class Probe{static <T>T id(T x){return x;}static int run(){Probe p=new Probe();p.<String>id("x");return 1;}}',
      "value qualifier"),
 ])

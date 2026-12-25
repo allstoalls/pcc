@@ -29,12 +29,12 @@ LOCKS = {
     'sema': '0d591e632ef7107b1a9af1b214b964d4ce3e79f6aa5c6d1e69a93f9bbaab1917',
     # Includes the reviewed annotation and ordinary explicit generic method
     # parser routes. No new catch-owned slot or lowerer route is introduced.
-    'parser': '632c8775ad45bf164025e49a6a0dc9f12e2ec944a58e18a930d592d8d31f9ac8',
+    'parser': '3fbf9f8e41b1aed7f5f9f62543f753ecbcfa7d011270e4697c8dce4bb998798c',
     'base_parser': 'c147519a870b18ecbc86bf6f93865b8163ae994cc9339d02a0ebbb59910806a4',
     'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
-    'object_project': 'deba3cfe0f42051093b0fcdcdc5d5f18557511889d3dadf07e20b8ac76502ce9',
+    'object_project': '6671798bacb01aec6f68e76ce6be3cb04945a2dd3bb499e8ff7ff996c971bd74',
     'annotation_owner': 'a769e75b0f0fc82464a2eafdc91537c74441d3be56eac2bbc67742f30070c4aa',
-    'object_types': '1c04c83c09bb3c0a787395219f9bcfd21852d19f437337b32dda2559ff88626c',
+    'object_types': 'f116c7094054adff85f474d6e8ba06e5239f0b5e78671bae2c5590c6c5792d4a',
     'types': '0cac7f06c95b9ab620c16e29aa218ce4f434f4e3a6f629be76ea07729fb6c8d1',
     'blank_final': '769ecd06b22cc8312fe3b7a8218d864bac4b311ccebb93c4f6d97da61ef0c47d',
     'runtime': '29e5c05fbd4ef474895796530f8edeec0045742e2d4b3ca98db980e6a5f217ce',

@@ -91,6 +91,7 @@ class ImplicitMethod:
     argument_types: tuple
     result: object
     poly: bool
+    variable_arity: bool = False
 
 
 @dataclass
@@ -451,6 +452,11 @@ class ObjectHierarchy:
                             code="java.unsupported.generic-declarations")
             if variables and len(variables) != len(explicit_types):
                 continue
+            if variables and method.is_varargs:
+                if len(candidates) != 1:
+                    self.generic_varargs_gap(token, "generic variable-arity overload selection is not admitted")
+                if not self.reifiable_scalar(explicit_types[0]):
+                    self.generic_varargs_gap(token, "generic variable-arity component must be a proper reifiable class")
             # The admitted method bounds are Object. Explicit type arguments
             # were resolved as reference types before overload selection.
             if variables and not all(self.subtype(actual, OBJECT) for actual in explicit_types):
@@ -475,11 +481,21 @@ class ObjectHierarchy:
             if applicable:
                 chosen = self.most_specific(applicable, token, description)
                 chosen.variable_arity = variable
+                if chosen.method.type_variables and chosen.method.is_varargs:
+                    actual = tuple(node.dtype for node in arguments)
+                    if variable:
+                        self.homogeneous_varargs_lower(actual, token)
+                    else:
+                        self.fixed_varargs_lower(actual[0], token)
                 return chosen
         return None
 
     def implicit_gap(self, token, detail):
         token.error("generic method invocation without explicit type arguments requires method inference: " + detail,
+                    code="java.unsupported.generic-declarations")
+
+    def generic_varargs_gap(self, token, detail):
+        token.error("generic variable-arity invocation is outside the bounded source domain: " + detail,
                     code="java.unsupported.generic-declarations")
 
     def inference_reference(self, dtype):
@@ -493,24 +509,79 @@ class ObjectHierarchy:
             return self.inference_reference(dtype.component)
         return isinstance(dtype, ArrayType)
 
+    def reifiable_scalar(self, dtype):
+        # Deliberately narrower than all reifiable Java types: nested arrays,
+        # wildcard-instantiated classes, raw types and parameterized elements
+        # do not enter the bounded synthesized-array domain.
+        return (isinstance(dtype, ClassType) and not isinstance(dtype, GenericClassType)
+                and self.inference_reference(dtype))
+
+    def check_generic_varargs_declaration(self, method):
+        variables = method.type_variables
+        result = method.result
+        if (len(variables) != 1 or "static" not in method.modifiers or method.is_constructor or
+                method.throws or method.parameter_types != (ObjectArrayType(variables[0]),)):
+            method.token.error("generic variable-arity methods require one unbounded static T... parameter and no throws clause",
+                               code="java.unsupported.generic-declarations")
+        variable, = variables
+        poly = result == variable or (isinstance(result, GenericClassType) and result.arguments == (variable,))
+        if not poly and result not in DECLARED | {"void"} and not self.inference_reference(result):
+            method.token.error("generic variable-arity result must be T, one invariant nominal F<T>, or a proper fixed type",
+                               code="java.unsupported.generic-declarations")
+
+    def fixed_varargs_lower(self, actual, token):
+        # A null literal in the sole array position is a null array, not one
+        # synthesized null element. A valid existing array is passed intact.
+        if actual == "null":
+            return None
+        if not isinstance(actual, ObjectArrayType) or not self.reifiable_scalar(actual.component):
+            self.generic_varargs_gap(token, "fixed generic variable-arity array requires a proper reifiable class component")
+        return actual.component
+
+    def homogeneous_varargs_lower(self, actual, token):
+        lower = None
+        for dtype in actual:
+            if dtype == "null":
+                continue
+            concrete = self.box(dtype) if dtype in DECLARED else dtype
+            if not self.reifiable_scalar(concrete):
+                self.generic_varargs_gap(token, "generic variable-arity component must be a proper reifiable class")
+            if lower is not None and lower != concrete:
+                self.generic_varargs_gap(token, "heterogeneous generic variable-arity arguments require least-upper-bound inference")
+            lower = concrete
+        return lower
+
     def implicit_method(self, candidates, arguments, token):
         """JLS 18.5.1, narrow applicability with no competing generic member.
 
-        There is at most one lower-bound constraint from a formal *equal* to
-        the sole unbounded variable. Boxing contributes its actual wrapper;
-        null contributes no lower bound. Fixed formals use the existing
-        invocation conversions. Different generic overloads, nested formal
-        patterns, multiple lower bounds and checked-throw inference stay
+        The ordinary fixed-arity domain has at most one direct lower bound.
+        A sole varargs T... additionally admits repeated identical proper
+        scalar lowers after boxing, or a fixed existing reified array.
+        Null contributes no lower bound. Generic overloads, nested formal
+        patterns, heterogeneous lower bounds and checked-throw inference stay
         explicit rather than guessed.
         """
         if len(candidates) != 1:
             self.implicit_gap(token, "one unique static candidate is required")
         method, owner = candidates[0]
-        if (len(method.type_variables) != 1 or "static" not in method.modifiers or method.is_varargs or
+        if (len(method.type_variables) != 1 or "static" not in method.modifiers or
                 method.is_constructor or method.throws):
             self.implicit_gap(token, "one unbounded static fixed-arity variable and no throws clause")
         variable, = method.type_variables
         parameters, result = method.parameter_types, method.result
+        if method.is_varargs:
+            self.check_generic_varargs_declaration(method)
+            actual = tuple(node.dtype for node in arguments)
+            # Applicability determines fixed vs expanded before a return
+            # target contributes anything (JLS 15.12.2 and 18.5.1). A valid
+            # existing array or null array is not repacked if a subsequent
+            # invariant target constraint is incompatible.
+            fixed = len(actual) == 1 and (actual[0] == "null" or isinstance(actual[0], ObjectArrayType))
+            lower = (self.fixed_varargs_lower(actual[0], token) if fixed else
+                     self.homogeneous_varargs_lower(actual, token))
+            poly = result == variable or (isinstance(result, GenericClassType) and result.arguments == (variable,))
+            plan = ImplicitMethod(method, owner, variable, lower, actual, result, poly, variable_arity=not fixed)
+            return plan if self.solve_implicit(plan, None, token) is not None else None
         if parameters.count(variable) > 1:
             self.implicit_gap(token, "multiple lower-bound constraints require least-upper-bound inference")
         for formal in parameters:
@@ -572,14 +643,21 @@ class ObjectHierarchy:
                     return None
         if not self.inference_reference(binding) or not self.subtype(binding, OBJECT):
             return None
+        if plan.method.is_varargs and not self.reifiable_scalar(binding):
+            self.generic_varargs_gap(token, "generic variable-arity component must be a proper reifiable class")
         mapping = {plan.variable: binding}
         parameters, result = self.applied(plan.method, plan.owner, mapping)
-        if len(parameters) != len(plan.argument_types) or not all(
-                self.loose(source, formal) for source, formal in zip(plan.argument_types, parameters)):
+        # The original declared signature and its substituted array parameter
+        # remain on Invocation. Only applicability examines each expanded
+        # element; bind_arguments owns the sole synthesized typed array.
+        effective = ((parameters[0].component,) * len(plan.argument_types) if plan.variable_arity else parameters)
+        if len(effective) != len(plan.argument_types) or not all(
+                self.loose(source, formal) for source, formal in zip(plan.argument_types, effective)):
             return None
         if target is not None and not self.subtype(result, target):
             return None
-        return Invocation(plan.method, parameters, result, mode="static", method_substitution=tuple(mapping.items()))
+        return Invocation(plan.method, parameters, result, variable_arity=plan.variable_arity,
+                          mode="static", method_substitution=tuple(mapping.items()))
 
     def applied(self, method, owner, method_arguments=None):
         mapping = self.arguments_of(owner)

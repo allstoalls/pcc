@@ -290,9 +290,8 @@ class ObjectParser(SourceParser):
             name.error("synchronized and native methods require monitors or native linkage",
                        code="java.unsupported.special-method-modifiers")
         parameters, types, finals, varargs = self.formal_parameters(name, receiver="static" not in mods)
-        if type_parameters and varargs:
-            name.error("generic variable-arity methods require a separate reification and applicability domain",
-                       code="java.unsupported.generic-declarations")
+        # Generic variable arity is admitted only after its sole method
+        # variable and actual array parameter are resolved in bind_method.
         result = self.array_suffix(result)
         throws = []
         if self.accept("throws"):
