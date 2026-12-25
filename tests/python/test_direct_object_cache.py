@@ -12,6 +12,9 @@ from __future__ import annotations
 import os
 import sys
 import textwrap
+import time
+
+import pytest
 
 from pcc.frontends.python import direct_object_cache
 from tests.python.process_timeout import run_process_group_timeout
@@ -37,12 +40,74 @@ def test_settings_that_steer_only_scheduling_stay_out_of_the_key(monkeypatch):
                    for row in rows)
 
 
+def test_settings_of_the_frontend_are_left_to_the_kernel_here_only(monkeypatch):
+    """The kernel in the key of an object shows what they did. A cache that is
+    asked before code generation has no kernel yet and keeps them."""
+    monkeypatch.setenv("PCC_SELF_LINK", "cc")
+    monkeypatch.setenv("PCC_OWNED_STDLIB_ONLY", "1")
+    asked_first = direct_object_cache._keyed_settings()
+    assert "PCC_SELF_LINK=cc" in asked_first and "PCC_OWNED_STDLIB_ONLY=1" in asked_first
+    here = direct_object_cache._keyed_settings(direct_object_cache._CARRIED_BY_KERNEL)
+    assert sorted(set(asked_first) - set(here)) == ["PCC_OWNED_STDLIB_ONLY=1", "PCC_SELF_LINK=cc"]
+
+
+def test_cache_limits_and_test_switches_stay_out_of_the_key(monkeypatch):
+    before = direct_object_cache._keyed_settings()
+    monkeypatch.setenv("PCC_COMPILER_CACHE_HIGH_BYTES", "1")
+    monkeypatch.setenv("PCC_CACHE_TOTAL_HIGH_BYTES", "1")
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    assert direct_object_cache._keyed_settings() == before
+
+
 def test_store_and_read_round_trip(tmp_path):
     path = str(tmp_path / "ab" / "key.pco")
     assert direct_object_cache.read(path) is None
+    assert not (tmp_path / "ab").exists()
     direct_object_cache.store(path, b"object bytes")
+    assert os.listdir(tmp_path / "ab") == ["key.pco"]
     assert direct_object_cache.read(path) == b"object bytes"
-    assert sorted(os.listdir(tmp_path / "ab")) == ["key.pco"]
+    # A hit leaves the time of the use, which retention orders by.
+    assert sorted(os.listdir(tmp_path / "ab")) == ["key.pco", "key.pco.pcc-last-used"]
+
+
+@pytest.fixture
+def small_cache(tmp_path, monkeypatch):
+    """Four objects of 100 bytes, a day apart, in a cache for three."""
+    monkeypatch.setenv("PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "emitter")
+    monkeypatch.setenv("PCC_SELF_BACKEND_OBJECT_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("PCC_SELF_BACKEND_OBJECT_CACHE", raising=False)
+    monkeypatch.delenv("PCC_COMPILER_CACHE_RETENTION", raising=False)
+    monkeypatch.setenv("PCC_COMPILER_CACHE_HIGH_BYTES", "350")
+    monkeypatch.setenv("PCC_COMPILER_CACHE_LOW_BYTES", "330")
+    paths = []
+    for index, shard in enumerate(("01", "dd", "e0", "ff")):
+        path = tmp_path / "direct" / shard / (shard + "0" * 62 + ".pco")
+        direct_object_cache.store(str(path), bytes(100))
+        used = time.time() - (4 - index) * 86400
+        os.utime(path, (used, used))
+        paths.append(path)
+    return paths
+
+
+def test_maintenance_deletes_the_object_unused_for_longest(small_cache):
+    direct_object_cache.maintain()
+    assert [path.exists() for path in small_cache] == [False, True, True, True]
+
+
+def test_a_hit_protects_an_old_object(small_cache):
+    assert direct_object_cache.read(str(small_cache[0])) == bytes(100)
+    direct_object_cache.maintain()
+    assert [path.exists() for path in small_cache] == [True, False, True, True]
+
+
+@pytest.mark.parametrize("name,value", [
+    ("PCC_COMPILER_CACHE_RETENTION", "off"), ("PCC_SELF_BACKEND_OBJECT_CACHE", "off"),
+    ("PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", ""),
+])
+def test_maintenance_leaves_a_cache_alone_that_is_switched_off(small_cache, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    direct_object_cache.maintain()
+    assert all(path.exists() for path in small_cache)
 
 
 FILES = {
@@ -115,6 +180,9 @@ def test_second_compile_reuses_every_worker_object(tmp_path, monkeypatch, pcc_ru
         assert first == []
         return
     assert len(first) >= 2, first
+    # Neither setting can change an object, so neither may cost a compile.
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "0")
+    monkeypatch.setenv("PCC_COMPILER_CACHE_HIGH_BYTES", str(1 << 40))
     second, second_times = compile_once("second")
     # The second compile found every object: nothing new, nothing rewritten.
     assert second == first and second_times == first_times

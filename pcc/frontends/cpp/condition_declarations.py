@@ -104,13 +104,16 @@ _STATEMENTS = frozenset(("if", "for", "while", "do", "switch", "return", "break"
 
 def declared(parser):
     """Whether the condition at the cursor is a declaration."""
+    from pcc.frontends.cpp.deduction_guides import template_ahead
     from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead
-    return parser._peek().value == "constexpr" or placeholder_ahead(parser) or parser._is_declaration()
+    return (parser._peek().value == "constexpr" or placeholder_ahead(parser)
+            or template_ahead(parser) is not None or parser._is_declaration())
 
 
 def declare(parser, block, end=")"):
     """Take the declaration of a condition up to `end`; the value of the declared object."""
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
+    from pcc.frontends.cpp.deduction_guides import declared_type, template_ahead
     from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead, deduced_type
     first = parser._peek()
     _reject_pattern(parser, first.coord)
@@ -121,7 +124,9 @@ def declare(parser, block, end=")"):
     previous, parser.condition_end = parser.condition_end, tokens[_end(tokens, start, (";", ")"))]
     names = set(parser.scope.names)
     try:
-        dtype = deduced_type(parser) if placeholder_ahead(parser) else parser._type()
+        template = template_ahead(parser)
+        dtype = (deduced_type(parser) if placeholder_ahead(parser) else
+                 parser._type() if template is None else declared_type(parser, template))
         block.add(parser._marked(parser._init_declarator(dtype, True)))
     finally:
         parser.condition_end = previous

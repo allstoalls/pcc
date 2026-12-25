@@ -81,9 +81,10 @@ def parse(parser, definition, explicit, constexpr, inline=False):
     dtype, const, nonthrowing, coord = _declarator(parser)
     if is_class_type(dtype):
         parser._complete_value_types((dtype,), definition)
-        if not dtype.complete:
-            _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
     declared_only = parser._peek().value == ";"
+    awaiting = is_class_type(dtype) and not dtype.complete
+    if awaiting and not declared_only:
+        _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
     if parser._peek().value != "{" and not declared_only or declared_only and constexpr:
         _unsupported("this declaration of a conversion function is not implemented", parser._peek().coord)
     if not declared_only and definition.dtype.internal_linkage and not static_definitions(definition.dtype):
@@ -100,6 +101,10 @@ def parse(parser, definition, explicit, constexpr, inline=False):
     definition.conversion_functions.append(symbol)
     if declared_only:
         parser._expect(";")
+        if awaiting:
+            from pcc.frontends.cpp.pending_signatures import defer
+            defer(symbol)
+            return None
         return _declaration(parser, symbol, coord)[0]
     own_definition(symbol)
     declaration, this = _declaration(parser, symbol, coord)

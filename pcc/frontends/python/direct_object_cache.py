@@ -13,8 +13,13 @@ qualified for it) and where the bootstrap names the emitter identity
 identity.py) and PCC_SELF_BACKEND_OBJECT_CACHE is not off. The kernel is keyed
 by its own codec bytes (encode_indexed_module_file, the cross-process handoff
 format, so it holds everything the backend reads). Settings that only steer
-scheduling, paths, timing or cache bookkeeping are left out of the key; any
+scheduling, paths, timing or cache bookkeeping are left out of the key, and so
+are those that only the frontend reads: what they change is in the kernel. Any
 other PCC_ variable is in it, so an unknown setting can only cost a miss.
+
+pcc/tools/compiler_cache_retention.py holds the directory to its size. A hit
+records that the object was used, and the coordinator asks for maintenance
+after its workers have finished.
 """
 
 from __future__ import annotations
@@ -34,22 +39,32 @@ _UNKEYED_PREFIXES = (
     "PCC_MODULE_OBJECT_CACHE",
     # scripts/pcc_perf.py's sampler and measurement home.
     "PCC_COMPILE_PROFILE_", "PCC_PERF_HOME",
+    # The size and age limits of the caches.
+    "PCC_COMPILER_CACHE_", "PCC_CACHE_TOTAL_",
 )
 _UNKEYED = frozenset((
     "PCC_PY_FRONTEND_JOBS", "PCC_SELF_BACKEND_JOBS", "PCC_MACHO_LINK_JOBS",
     "PCC_PY_FRONTEND_WORKER_TIMING", "PCC_NO_AUTO_PCC1", "PCC_PACKAGE_SITE",
     "PCC_LOG",
-    # What it changes is in the kernel.
+    # What it changes is in the syntax tree of a module and so in the kernel.
+    # module_export_cache, which keeps the trees, has it in its own key.
     "PCC_PROGRAM_READS_ANNOTATIONS",
+    # Whether a missing pcc1 is built before the tests.
+    "PCC_TEST_NO_NATIVE_PROVISIONING",
     # The archive that the finished objects are linked with.
     "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE",
 ))
+# Settings that the frontend reads and the backend does not. They can change the
+# kernel, which is in the key of an object here. A cache that is asked before
+# code generation (module_object_cache) has to keep them in its key.
+_CARRIED_BY_KERNEL = frozenset(("PCC_SELF_LINK", "PCC_OWNED_STDLIB_ONLY"))
 
 
-def _keyed_settings() -> list:
+def _keyed_settings(carried=frozenset()) -> list:
+    """The settings that can change the output, without those in ``carried``."""
     rows = []
     for name in sorted(os.environ):
-        if not name.startswith("PCC_") or name in _UNKEYED:
+        if not name.startswith("PCC_") or name in _UNKEYED or name in carried:
             continue
         if any(name.startswith(prefix) for prefix in _UNKEYED_PREFIXES):
             continue
@@ -57,18 +72,27 @@ def _keyed_settings() -> list:
     return rows
 
 
-def cache_path(module, target: str, work_dir: str, index: int) -> str:
-    """The cache file for MODULE's object, or "" when the cache is off."""
+def _identity() -> str:
+    return str(os.environ.get(_IDENTITY_ENV, "") or "").strip()
+
+
+def _directory() -> str:
+    """The configured cache directory, or "" when the cache is off."""
     import sys as execution_runtime
 
     if execution_runtime.implementation.name != "cpython":
         # Host Stage1 workers only, until native workers are qualified.
         return ""
-    identity = str(os.environ.get(_IDENTITY_ENV, "") or "").strip()
     enabled = str(os.environ.get(_ENABLED_ENV, "") or "").strip().lower()
-    if not identity or enabled in _OFF:
+    if not _identity() or enabled in _OFF:
         return ""
     directory = str(os.environ.get(_DIR_ENV, "") or "").strip()
+    return os.path.expanduser(directory) if directory else ""
+
+
+def cache_path(module, target: str, work_dir: str, index: int) -> str:
+    """The cache file for MODULE's object, or "" when the cache is off."""
+    directory = _directory()
     if not directory:
         return ""
     from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
@@ -78,9 +102,9 @@ def cache_path(module, target: str, work_dir: str, index: int) -> str:
         encode_indexed_module_file(encoded_path, module)
         digest = hashlib.sha256()
         digest.update(_SCHEMA)
-        digest.update(identity.encode("utf-8") + b"\0")
+        digest.update(_identity().encode("utf-8") + b"\0")
         digest.update(str(target).encode("utf-8") + b"\0")
-        for row in _keyed_settings():
+        for row in _keyed_settings(_CARRIED_BY_KERNEL):
             digest.update(row.encode("utf-8") + b"\0")
         with open(encoded_path, "rb") as stream:
             while True:
@@ -92,18 +116,22 @@ def cache_path(module, target: str, work_dir: str, index: int) -> str:
         if os.path.exists(encoded_path):
             os.unlink(encoded_path)
     key = digest.hexdigest()
-    return os.path.join(os.path.expanduser(directory), "direct", key[:2], key + ".pco")
+    return os.path.join(directory, "direct", key[:2], key + ".pco")
 
 
 def read(path: str):
-    """The cached object bytes, or None."""
+    """The cached object bytes, or None. A hit counts as a use of the object."""
     if not path:
         return None
     try:
         with open(path, "rb") as stream:
-            return stream.read()
+            data = stream.read()
     except OSError:
         return None
+    from pcc.tools.compiler_cache_retention import record_successful_access
+
+    record_successful_access(path)
+    return data
 
 
 def store(path: str, data: bytes) -> None:
@@ -119,3 +147,17 @@ def store(path: str, data: bytes) -> None:
     except OSError:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def maintain() -> None:
+    """Hold the cache to its size limit; most calls find that it is not due."""
+    directory = _directory()
+    if not directory:
+        return
+    from pcc.tools.compiler_cache_retention import maintain_cache
+
+    try:
+        maintain_cache(directory, automatic=True)
+    except (OSError, ValueError):
+        # Another compile is changing the directory. The next one tries again.
+        return

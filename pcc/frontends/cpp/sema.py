@@ -82,11 +82,13 @@ class Symbol:
         self.deleted_template = False
         self.template_origin = None
         self.template_arguments = ()
+        # The parameter that this name of a value or of a template stands for.
+        self.template_parameter = None
         # What a class using-declaration makes this symbol stand for (member_using.py).
         self.used_member = None
         self.pattern = None
-        # The tokens of a template body that each instantiation binds.
-        self.retained_body = None
+        # The tokens of a template body that each instantiation binds, and the template-head before it.
+        self.retained_body, self.definition_parameters = None, ()
         self.member_tokens = None  # The body of a member template that is also bound to typed Patterns.
         # Substitutes template arguments into the signature. Only function
         # templates of that kind have it, defined or not.
@@ -139,6 +141,11 @@ class Symbol:
         self.inline_variable = False
 
     @property
+    def body_parameters(self):
+        """The template parameters with the names that the definition gives them ([temp.param]/6)."""
+        return self.definition_parameters or self.template_parameters
+
+    @property
     def nonthrowing(self):
         """Whether the function is declared not to throw."""
         condition = self.nonthrowing_condition
@@ -174,6 +181,8 @@ class Scope:
     function_symbol = None
     # Each FriendName of this scope with the class that has the friend.
     friend_names = None
+    # The template template parameters by the names that stand for their arguments here.
+    template_names = MappingProxyType({})
 
     def __init__(self, parent=None, kind=None, name=None, inline=False, anonymous=False):
         self.parent = parent
@@ -413,7 +422,9 @@ class Scope:
                     scope = unqualified(symbol.dtype).owner.member_scope
                     continue
                 if symbol is None or symbol.namespace_scope is None:
-                    raise CppDiagnostic("cpp.not-a-namespace", "'" + part + "' does not name a namespace", name.coord)
+                    # [temp.deduct]/8: a type without members can be a template argument.
+                    kind = SubstitutionFailure if symbol is not None and symbol.kind == "type" else CppDiagnostic
+                    raise kind("cpp.not-a-namespace", "'" + part + "' does not name a namespace", name.coord)
                 scope = symbol.namespace_scope
         return symbol
 
@@ -522,7 +533,8 @@ class Scope:
             raise CppDiagnostic("cpp.using-scoped-enumerator",
                                 "C++17 using-declarations cannot name a scoped enumerator", coord)
         hidden = self.lookup_lexical(symbol.name)
-        if hidden is not None and hidden.kind in ("template-type", "template-value"):
+        if hidden is not None and (hidden.kind in ("template-type", "template-value")
+                                   or hidden.template_parameter is not None):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
                                 "using-declaration shadows a template parameter", coord)
         previous = self.names.get(symbol.name)
@@ -561,7 +573,8 @@ class Scope:
         if symbol.name in self.forbidden_redeclarations:
             raise CppDiagnostic("cpp.redeclaration", "a name from the parentheses of the statement is redeclared in its outermost block", symbol.coord)
         hidden = self.lookup_lexical(symbol.name)
-        if hidden is not None and hidden.kind in ("template-type", "template-value"):
+        if hidden is not None and (hidden.kind in ("template-type", "template-value")
+                                   or hidden.template_parameter is not None):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
                                 f"declaration shadows template parameter '{symbol.name}'", symbol.coord)
         previous = self.names.get(symbol.name)
@@ -784,7 +797,7 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
     if ordinary is not None and (ordinary.kind != "function" or getattr(ordinary, "block_declared", False)):
         return ordinary
     from pcc.frontends.cpp.base_graph import direct_bases
-    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
+    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, TemplateName
     from pcc.frontends.cpp.types import FunctionType
     namespaces, classes = [], []
     pending = list(arguments)
@@ -794,6 +807,10 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
         if dtype in seen_types:
             continue
         seen_types.add(dtype)
+        if isinstance(dtype, TemplateName):
+            namespaces.append(dtype.declaration_scope.namespace())
+            classes.append(getattr(dtype.declaration_scope, "class_type", None))
+            continue
         if isinstance(dtype, ReferenceType):
             pending.append(dtype.referent)
             continue
@@ -854,6 +871,8 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     if specialization is not None:
         return specialization
     if getattr(origin, "constructor", False):
+        if getattr(origin, "specialize_inherited", None) is not None:
+            return origin.specialize_inherited(bindings)
         from pcc.frontends.cpp.constructor_templates import specialize
         return specialize(origin, bindings)
     bind = origin.bind_signature_type or substitute
@@ -879,9 +898,10 @@ def function_specialization(origin, bindings, explicit_arguments=None):
 class ViableCandidates:
     """The viable candidates of a call with the ranks of their conversions, and what the ranking reads."""
 
-    def __init__(self, arguments, source_arguments, arrays, null_constants, viable, errors):
+    def __init__(self, arguments, source_arguments, arrays, null_constants, viable, errors, packed=()):
         self.arguments, self.source_arguments, self.arrays = arguments, source_arguments, arrays
         self.null_constants, self.viable, self.errors = null_constants, viable, errors
+        self.packed = packed  # The specializations for which takes_pack() is true.
 
 
 def resolve_overload(group, arguments, types, coord, null_constants=None, lvalues=None,
@@ -937,7 +957,8 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
         if len(group.overloads) != 1:
             raise CppDiagnostic("cpp.unsupported.references",
                                 "reference-template overload ordering is not implemented", coord)
-    viable = []
+    from pcc.frontends.cpp.template_template_parameters import takes_pack
+    viable, packed = [], []
     binding_errors = []
     for candidate in group.overloads:
         if explicit_arguments is not None and not candidate.template_parameters:
@@ -970,10 +991,14 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
                 continue
             if bindings is None or not names_member_types(candidate, bindings):
                 continue
+            given = len(explicit_arguments or ())
+            takes = takes_pack(candidate.template_parameters[given:], bindings[given:])
             try:
                 candidate = function_specialization(candidate, bindings, explicit_arguments)
             except SubstitutionFailure:
                 continue
+            if takes:
+                packed.append(candidate)
         ranks = []
         for index, (source, destination, null) in enumerate(zip(arguments, candidate.parameters, null_constants)):
             if index == 0 and getattr(candidate, "neutral_object", False):
@@ -997,7 +1022,7 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
             ranks.extend([3] * (len(arguments) - len(candidate.parameters)))
         if len(ranks) == len(arguments):
             viable.append((candidate, ranks))
-    return ViableCandidates(arguments, source_arguments, arrays, null_constants, viable, binding_errors)
+    return ViableCandidates(arguments, source_arguments, arrays, null_constants, viable, binding_errors, packed)
 
 
 def best_viable(name, found, types, coord):
@@ -1061,6 +1086,11 @@ def best_viable(name, found, types, coord):
             if (no_worse and not better
                     and candidate.template_origin is not None
                     and other.template_origin is not None):
+                if (candidate in found.packed) != (other in found.packed):
+                    if other in found.packed:
+                        continue
+                    beats_all = could_beat_all = False
+                    break
                 # Call-context partial ordering compares the declaration
                 # patterns, not the coincidentally equal instantiated types.
                 from pcc.frontends.cpp.template_ordering import compare_template_order
@@ -1068,7 +1098,9 @@ def best_viable(name, found, types, coord):
                 implicit_objects = len(candidate.parameters) - len(origin.parameters)
                 order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects,
                                                (rewritten == 2, other_rewritten == 2))
-                if order == -1 or order == 0 and rewritten < other_rewritten:
+                from pcc.frontends.cpp.deduction_guides import rank
+                if order == -1 or order == 0 and (rewritten < other_rewritten
+                                                  or rank(origin) < rank(other.template_origin)):
                     continue
                 if order is None:
                     # This unresolved tie could become a win, but a third

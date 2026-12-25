@@ -291,25 +291,25 @@ def test_parallel_frontend_cache_wrapper_publishes_and_reuses(monkeypatch):
         pipeline, "_python_frontend_worker_command_prefix", lambda: ["/tmp/pcc1"]
     )
     monkeypatch.setattr(
-        pipeline,
+        compile_cache,
         "plan_python_frontend_ir_cache",
         lambda *_args, **_kwargs: {"key": "x"},
     )
     monkeypatch.setattr(
-        pipeline,
+        compile_cache,
         "load_python_frontend_ir_cache",
         lambda _plan, _names: cached[0],
     )
     monkeypatch.setattr(
-        pipeline, "acquire_python_frontend_ir_cache", lambda _plan: True
+        compile_cache, "acquire_python_frontend_ir_cache", lambda _plan: True
     )
     monkeypatch.setattr(
-        pipeline,
+        compile_cache,
         "publish_python_frontend_ir_cache",
         lambda _plan, value: published.append(value) or True,
     )
     monkeypatch.setattr(
-        pipeline,
+        compile_cache,
         "release_python_frontend_ir_cache",
         lambda plan: released.append(plan),
     )

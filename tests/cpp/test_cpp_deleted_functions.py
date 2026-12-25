@@ -102,8 +102,15 @@ ADMITTED = (
     'int f(int*&&)=delete;int main(){return 0;}',
     'int f(int&)=delete;int f(int&&)=delete;int main(){return 0;}',
     'struct B{B()=delete;virtual int value(){return 1;}};struct D:B{};int main(){return 0;}',
+    'template<class T>struct R{template<class U>int g(U)=delete;int g(int x){return x;}};int main(){R<int> r;return r.g(0);}',
+    'struct R{int v;template<class U>int g(U)=delete;int g(int x){return x+v;}};int main(){R r{0};return r.g(0);}',
+    'struct R{int v;template<class U>R&operator=(U&&)=delete;R(int k):v(k){}template<class U>R(U)=delete;};int main(){R r(0);return r.v;}',
+    'template<class T>struct R{T v;template<class U>R&operator=(U&&)=delete;};int main(){R<int> r{1},s{0};const R<int>&c=s;r=c;return r.v;}',
 )
 INVALID = (
+    ('template<class T>struct R{template<class U>int g(U)=delete;int g(int x){return x;}};int main(){R<int> r;return r.g(1L);}', 'cpp.use-of-deleted-function'),
+    ('struct R{template<class U>int g(U)=delete;int g(int x){return x;}};int main(){R r;return r.g(1L);}', 'cpp.use-of-deleted-function'),
+    ('template<class T>struct R{T v;template<class U>R&operator=(U&&)=delete;};int main(){R<int> r{1};r=2;return r.v;}', 'cpp.use-of-deleted-function'),
     ('struct R{R(){}R(const R&)=delete;};int main(){R a;R b(a);return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{R(){}R(const R&)=delete;};int main(){R a;R b=a;return 0;}', 'cpp.use-of-deleted-function'),
     ('struct R{R(){}R&operator=(const R&)=delete;};int main(){R a,b;a=b;return 0;}', 'cpp.use-of-deleted-function'),

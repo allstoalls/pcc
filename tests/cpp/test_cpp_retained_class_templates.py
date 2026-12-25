@@ -261,6 +261,8 @@ ADMITTED = (
     'const auto x=3;int f(){return x;}',
     'static auto x=3;int f(){return x;}',
     'constexpr auto x=3;int f(){return x;}',
+    'struct S{int x;};bool operator&&(S a,S b){return a.x;}int f(S s){return s&&s;}',
+    'struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}',
 )
 INVALID = (
     ('struct S{};S*operator->(S&);', 'cpp.invalid-operator-function'),
@@ -316,7 +318,7 @@ INVALID = (
     ('struct S{static constexpr int x=3;};int f(){S::x=1;return 0;}', 'cpp.const-assignment'),
     ('struct S{static constexpr int x;};', 'cpp.unsupported.static-data-members'),
     ('struct P{int a;};struct S{static constexpr P p={1};};int f(){S::p.a=2;return 0;}', 'cpp.const-assignment'),
-    ('int g();struct P{int a;};struct S{static constexpr P p={g()};};', 'cpp.unsupported.dynamic-initialization'),
+    ('int g();struct P{int a;};struct S{static constexpr P p={g()};};', 'cpp.invalid-constexpr-object'),
     ('struct B{int x;};struct D:B{using B::y;};', 'cpp.no-member'),
     ('struct B{int x;};struct C{int x;};struct D:B{using C::x;};', 'cpp.invalid-using-declaration'),
     ('struct B{int x;};struct D:B{private:using B::x;};int f(){D d;return d.x;}', 'cpp.member-access'),
@@ -330,9 +332,7 @@ INVALID = (
     ('inline int f(){return 1;}inline int f(){return 2;}', 'cpp.redefinition'),
 )
 GAPS = (
-    ('struct S{int x;};bool operator&&(S a,S b){return a.x;}int f(S s){return s&&s;}', 'cpp.unsupported.references'),
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
-    ('struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.class-value-abi'),
     # [namespace.udecl]/13 forbids this, but the reference compiler accepts it.
     ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.redeclaration'),
     ('inline int x=3;int f(){return x;}', 'cpp.unsupported.inline-variables'),

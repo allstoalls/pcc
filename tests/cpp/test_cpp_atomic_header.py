@@ -95,7 +95,6 @@ GAPS = (
     ('#include <atomic>\nint f(std::atomic<int> *p){return *p;}', 'cpp.unsupported.class-values'),
     ('#include <atomic>\nint f(std::atomic<int> *p){return *p=3;}', 'cpp.member-access'),
     ('#include <atomic>\nint f(std::atomic<int> *p){return ++*p;}', 'cpp.unsupported.class-operators'),
-    ('#include <atomic>\nint h(); std::atomic<int> g(h()); int f(){return g.load();}', 'cpp.unsupported.dynamic-initialization'),
     ('#include <atomic>\nstruct P{int a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.unsupported.atomic-objects'),
     ('int f(int a,long b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
     ('int f(short a,short b,short *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),

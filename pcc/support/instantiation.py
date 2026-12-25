@@ -101,6 +101,19 @@ class InstanceRegistry:
             self._queue.append(entry)
         return entry
 
+    def run(self, entry, callback):
+        """Complete one queued entry now. drain() later returns its result in its place."""
+        if entry.state is not InstanceState.QUEUED:
+            raise RuntimeError("only a queued instance can be run")
+        entry.state = InstanceState.IN_PROGRESS
+        try:
+            entry.result = callback(entry)
+        except BaseException as error:
+            entry.failure = self._failure = error
+            entry.state = InstanceState.FAILED
+            raise
+        entry.state = InstanceState.COMPLETE
+
     def drain(self, callback):
         if self._failure is not None:
             raise self._failure
@@ -111,14 +124,8 @@ class InstanceRegistry:
         try:
             while self._cursor < len(self._queue):
                 entry = self._queue[self._cursor]
-                entry.state = InstanceState.IN_PROGRESS
-                try:
-                    entry.result = callback(entry)
-                except BaseException as error:
-                    entry.failure = self._failure = error
-                    entry.state = InstanceState.FAILED
-                    raise
-                entry.state = InstanceState.COMPLETE
+                if entry.state is not InstanceState.COMPLETE:
+                    self.run(entry, callback)
                 self._cursor += 1
                 results.append(entry.result)
         finally:

@@ -47,6 +47,7 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
 def _parse_class(parser, parameters, pack, pack_type, parent, coord):
     from pcc.frontends.cpp.class_templates import ClassTemplatePattern
     from pcc.frontends.cpp.inline_constructors import collect_body
+    header = parser.cursor.tokens[parser.template_header_start:parser.cursor.position]
     keyword = parser.cursor.take()
     if parent.kind != "namespace":
         unsupported(coord)
@@ -66,6 +67,7 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord):
                 or parameter_key(pattern.parameters) != parameter_key(parameters)
                 or type_key(pattern.pack_type) != type_key(pack_type)):
             raise CppDiagnostic("cpp.redeclaration", "class template conflicts with another declaration", name.coord)
+    pattern.headers.append(header)
     if parser._peek().value != ";":
         if pattern.retained_body is not None:
             raise CppDiagnostic("cpp.class-redefinition", "class template is already defined", name.coord)

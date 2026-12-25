@@ -152,7 +152,7 @@ def replay(parser, pattern, bindings, environment):
             substituted = None if explicit is None else tuple(TemplateArgument(
                 argument.kind,
                 parser._substitute_pattern_type(argument.value, bindings, argument.coord)
-                if argument.kind == 'type' else
+                if argument.kind != 'value' else
                 parser._instantiate_expression(argument.value, bindings, environment),
                 argument.coord, argument.tokens) for argument in explicit)
             selected = select(parser, group, probe, args, pattern.coord, substituted)

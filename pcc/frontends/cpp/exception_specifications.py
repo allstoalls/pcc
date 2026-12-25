@@ -58,7 +58,8 @@ def _condition(parser, coord):
     # The real expression parser retains lookup and typed constant facts;
     # no token deletion or evaluation in the host language is involved.
     from pcc.frontends.cpp.static_asserts import constant_expression
-    expression = constant_expression(parser)
+    from pcc.frontends.cpp.lowered_unit import constant_argument
+    expression = constant_argument(parser, lambda: constant_expression(parser), coord)
     fact = expression.constant_fact
     if fact is None or fact.status != KNOWN or not parser.types.integral_operand(expression.dtype):
         raise CppDiagnostic("cpp.unsupported.exceptions",

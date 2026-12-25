@@ -8,8 +8,9 @@ such an argument remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.template_ordering import template_id
+from pcc.frontends.cpp.template_template_parameters import accepts, bind, matched_arguments, takes_pack
 from pcc.frontends.cpp.templates import (
-    ArrayBoundParameter, IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key,
+    ArrayBoundParameter, IntegralArgument, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type, type_key,
 )
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType,
@@ -72,6 +73,8 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
         elif getattr(arg, 'cpp_template_id_pattern', False):
             constrained = True
             pending.extend(arg.arguments)
+            if arg.symbol.template_parameter is not None:
+                pending.append(arg.symbol.template_parameter)
         elif getattr(arg, 'cpp_nondeduced_argument', False) or getattr(arg, 'cpp_omitted_default', False):
             constrained = True
         elif isinstance(arg, (TypeParameter, ValueParameter)):
@@ -165,7 +168,11 @@ def match(partial, arguments):
             pending += [(pattern.owner, actual.owner), (pattern.function, actual.function)]
         elif getattr(pattern, 'cpp_template_id_pattern', False):
             symbol, named = template_id(actual)
-            if symbol is not pattern.symbol or len(named) != len(pattern.arguments):
+            if pattern.symbol.template_parameter is not None:
+                named = matched_arguments(pattern, symbol, named)
+                if named is None or not bind(pattern, symbol, bindings):
+                    return None
+            elif symbol is not pattern.symbol or len(named) != len(pattern.arguments):
                 return None
             for expected, given in zip(pattern.arguments, named):
                 if not getattr(expected, 'cpp_omitted_default', False):
@@ -178,6 +185,8 @@ def match(partial, arguments):
                 return None
             prior = bindings[pattern.index]
             if prior is not None and not same_type(prior, actual):
+                return None
+            if isinstance(pattern, TemplateParameter) and not accepts(pattern, actual):
                 return None
             bindings[pattern.index] = actual
         elif not same_type(pattern, actual):
@@ -213,14 +222,18 @@ def _more_specialized(candidate, other):
 
 def select(primary, arguments, coord):
     matches, found = [], []
+    packed = takes_pack(primary.parameters, arguments)
     for declared in primary.partial_patterns:
+        chosen = None
         for partial in declared.variants(arguments):
             bindings = match(partial, arguments)
-            if bindings is None:
+            if bindings is None or not packed and takes_pack(partial.parameters, bindings):
                 continue
             if any(binding is None for binding in bindings):
                 unsupported(coord, 'partial class template deduction remained incomplete')
-            matches.append((partial, bindings))
+            chosen = partial, bindings  # A pack takes all arguments, also those that are defaults.
+        if chosen is not None:
+            matches.append(chosen)
             found.append(declared)
     full = [match for match in matches if getattr(match[0], 'full_specialization', False)]
     if len(full) == 1:

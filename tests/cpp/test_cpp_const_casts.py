@@ -99,7 +99,6 @@ def test_function_pointer_same_shape_is_still_invalid():
 
 
 @pytest.mark.parametrize('source,code',(
-    ('int n;int*p=const_cast<int*>(&n);','cpp.unsupported.static-initialization-analysis'),
     ('int f(int n){return const_cast<int>(n);}','cpp.invalid-const-cast'),
     ('int*f(){return const_cast<int*>(nullptr);}','cpp.invalid-const-cast'),
     ('int*f(){return const_cast<int*>(0);}','cpp.invalid-const-cast'),

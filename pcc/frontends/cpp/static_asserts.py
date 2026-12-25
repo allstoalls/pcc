@@ -19,18 +19,23 @@ def constant_expression(parser):
         parser.unevaluated_depth = depth
 
 
+def _condition(parser, coord):
+    from pcc.frontends.cpp.conversion_functions import converted
+    from pcc.frontends.cpp.lowered_unit import required_fact
+    expression = converted(parser, constant_expression(parser), "bool", coord, direct=True)
+    parser._require_value(expression)
+    parser._convert(expression, "bool", coord, contextual=True)
+    return required_fact(parser, expression)
+
+
 def parse(parser):
     coord = parser._expect("static_assert").coord
     if parser.parsing_template or parser.template_function is not None:
         raise CppDiagnostic("cpp.unsupported.template-static-assert",
                             "dependent static_assert requires replay of its declaration", coord)
     parser._expect("(")
-    expression = constant_expression(parser)
-    from pcc.frontends.cpp.conversion_functions import converted
-    expression = converted(parser, expression, "bool", coord, direct=True)
-    parser._require_value(expression)
-    parser._convert(expression, "bool", coord, contextual=True)
-    fact = parser._constant_fact(expression)
+    from pcc.frontends.cpp.lowered_unit import full_expression
+    fact = full_expression(parser, lambda: _condition(parser, coord))
     message = ""
     if parser._accept(","):
         literal = parser.cursor.take()
@@ -44,11 +49,11 @@ def parse(parser):
         message = ": " + data.decode("utf-8", "replace")
     parser._expect(")")
     parser._expect(";")
-    if fact is not None and fact.status == NOT_CONSTANT:
+    if fact.status == NOT_CONSTANT:
         raise CppDiagnostic("cpp.nonconstant-static-assert",
                             "static_assert requires a constant expression: " + fact.reason, coord)
-    if fact is None or fact.status != KNOWN or not isinstance(fact.value, int):
+    if fact.status != KNOWN or not isinstance(fact.value, int):
         raise CppDiagnostic("cpp.unsupported.static-assert",
-                            "this static_assert condition has no modeled constant value", coord)
+                            "this static_assert condition has no modeled constant value: " + fact.reason, coord)
     if not fact.value:
         raise CppDiagnostic("cpp.static-assertion-failed", "static assertion failed" + message, coord)

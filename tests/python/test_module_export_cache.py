@@ -69,7 +69,7 @@ def test_an_unchanged_module_gets_its_files_back(program):
     assert program.restored(module="other") is None
 
 
-@pytest.mark.parametrize("change", ["source", "path", "name", "compiler", "setting"])
+@pytest.mark.parametrize("change", ["source", "path", "name", "compiler", "setting", "annotations"])
 def test_whatever_its_worker_reads_makes_it_parse_again(program, monkeypatch, change):
     program.store()
     names = NAMES
@@ -86,6 +86,9 @@ def test_whatever_its_worker_reads_makes_it_parse_again(program, monkeypatch, ch
         module = "pkg.twig"
     elif change == "compiler":
         monkeypatch.setattr(Program, "compiler", "another compiler")
+    elif change == "annotations":
+        # Another module reads them, so the functions of this one keep theirs.
+        monkeypatch.setenv("PCC_PROGRAM_READS_ANNOTATIONS", "1")
     else:
         monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "none")
     assert program.restored(names, module) is None

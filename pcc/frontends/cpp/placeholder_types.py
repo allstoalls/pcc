@@ -13,14 +13,10 @@ and then as those of an ordinary declaration of that type. A name is
 declared without a type while its own initializer is read, because
 [dcl.spec.auto]/10 makes its use ill-formed.
 
-`[const] C name = expression;`, where C names a class template, is implemented
-for block-scope objects whose initializer is a specialization of C. Its type
-is then the deduced one: the copy deduction candidate is at least as
-specialized as a candidate from a constructor of C, and is preferred
-([over.match.class.deduct]/1, [temp.func.order], [over.match.best]/1.10).
+deduction_guides.py deduces the arguments of a class template.
 
-`decltype(auto)`, deduced return types, references to arrays and functions,
-and deduction from constructor arguments stay explicit gaps.
+`decltype(auto)`, deduced return types, and references to arrays and functions
+stay explicit gaps.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -142,51 +138,6 @@ def deduce(parser, operators, expression, constant, coord):
         dtype = unqualified(dtype).pointee
     if reference == "&&" and not pointers and not constant and (expression.lvalue or expression.assignment_result):
         return ReferenceType(dtype)
-    return dtype
-
-
-def class_template_ahead(parser):
-    """The class template C of a declaration `[const] C name = expression` here, or None."""
-    tokens, index = parser.cursor.tokens, parser.cursor.position
-    while tokens[index].value == "const":
-        index += 1
-    if (tokens[index].kind != "ID" or tokens[index + 1].kind != "ID" or tokens[index + 2].value != "="
-            or tokens[index + 3].value == "{"):
-        return None
-    symbol = parser.scope.lookup(tokens[index].value)
-    return symbol if symbol is not None and symbol.kind == "class-template" else None
-
-
-def deduced_class_type(parser, template):
-    """Take `[const] C` and return the specialization of C that the initializer has."""
-    constant = parser._accept("const") is not None
-    token = parser.cursor.take()
-    if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
-        unsupported(token.coord, "class template argument deduction is not implemented in this template definition")
-    dtype = _of_initializer(parser)
-    if getattr(dtype, "template_origin", None) is not template:
-        unsupported(token.coord, "class template arguments are deduced only from a specialization of '"
-                    + template.name + "'")
-    return qualify_const(dtype) if constant else dtype
-
-
-def _of_initializer(parser):
-    """The type of the initializer in `name = expression` here, which is not consumed."""
-    position = parser.cursor.position
-    name = parser._identifier()
-    parser._expect("=")
-    parent = parser.scope
-    parser.scope = Scope(parent)
-    parser.scope.declare(Symbol(name.value, "placeholder", name.coord))
-    parser.unevaluated_depth += 1
-    try:
-        dtype = initializer_type(parser, parser._expression(), name.coord)
-        if parser._peek().value != ";":
-            unsupported(parser._peek().coord, "several declarators of a placeholder type are not implemented")
-    finally:
-        parser.unevaluated_depth -= 1
-        parser.scope = parent
-        parser.cursor.position = position
     return dtype
 
 

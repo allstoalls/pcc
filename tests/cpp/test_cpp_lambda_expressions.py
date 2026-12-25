@@ -238,7 +238,6 @@ GAPS = [
     ('int main(){int a[2]={1,2};auto f=[a]{return a[1];};a[1]=5;return f()-2;}', 'cpp.unsupported.lambda'),
     ('int main(){static int k=3;auto f=[]{return ++k;};f();return f()-5;}', 'cpp.unsupported.lambda'),
     ('int f(int a=[]{return 3;}()){return a;}int main(){return f()-3;}', 'cpp.unsupported.lambda'),
-    ('int main(){constexpr auto sq=[](int a){return a*a;};static_assert(sq(3)==9,"");return sq(2)-4;}', 'cpp.unsupported.constexpr-objects'),
 ]
 
 

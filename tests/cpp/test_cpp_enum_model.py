@@ -59,6 +59,7 @@ def parser_for(source, target=LINUX.target_triple, scope=None):
     parser.template_function = None
     parser.parsing_template = False
     parser.constant_skipped = 0
+    parser.full_expression, parser.temporary_storage, parser.open_temporaries = None, None, {}
     parser.cursor = TokenCursor(parser._tokenize(source, "enum-model.cpp"))
     return parser
 

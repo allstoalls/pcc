@@ -9,6 +9,7 @@ others are those of retained_variable_templates.py.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.static_data_members import constant_value, has_inline_definitions
 from pcc.frontends.cpp.templates import Pattern, TypeParameter, dependent, value_dependent
@@ -58,7 +59,7 @@ def parse_definition(parser, scope, parameters, name, dtype):
     if not isinstance(initializer.node, Pattern):
         unsupported(name.coord, "variable template initializer requires a typed expression Pattern")
     if not value_dependent(initializer):
-        proof = converted_fact(parser._constant_fact(initializer), origin.dtype, parser.types, name.coord)
+        proof = converted_fact(required_fact(parser, initializer), origin.dtype, parser.types, name.coord)
         if proof.status != KNOWN:
             unsupported(name.coord, "nondependent initializer must have a definition-point constant proof")
     pattern.initializer = initializer
@@ -159,7 +160,7 @@ def value_expression(parser, origin, arguments, coord):
             result = context.specialized
             if result is None:
                 result = parser._instantiate_expression(context.pattern.initializer, context.arguments, {})
-            proof = converted_fact(parser._constant_fact(result), symbol.dtype, parser.types, coord)
+            proof = converted_fact(required_fact(parser, result), symbol.dtype, parser.types, coord)
             if proof.status != KNOWN:
                 raise CppDiagnostic("cpp.invalid-constexpr-initializer", "variable template initializer is not a target constant", coord)
             if has_inline_definitions(parser):

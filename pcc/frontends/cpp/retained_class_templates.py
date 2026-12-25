@@ -235,8 +235,9 @@ def _handles_exceptions(tokens, index):
 def belongs(parser, pattern, partial):
     """Whether the definition ahead, at its base clause or body, is of this lane."""
     from pcc.frontends.cpp.function_arguments import dependent_parameter
-    from pcc.frontends.cpp.templates import TypeParameter
+    from pcc.frontends.cpp.templates import TemplateParameter, TypeParameter
     if any(not isinstance(parameter, TypeParameter) and is_enum_type(parameter.dtype) or dependent_parameter(parameter)
+           or isinstance(parameter, TemplateParameter)
            for parameter in pattern.parameters):
         return True
     tokens, index = parser.cursor.tokens, parser.cursor.position
@@ -524,13 +525,19 @@ def parameter_scope(parent, parameters, arguments):
     for parameter, argument in zip(parameters, arguments):
         if not parameter.name:
             continue
-        declare_argument(scope, parameter.name, argument, parameter.coord)
+        declare_argument(scope, parameter.name, argument, parameter.coord, parameter)
     return scope
 
 
-def declare_argument(scope, name, argument, coord):
+def declare_argument(scope, name, argument, coord, parameter=None):
     from pcc.frontends.cpp.constants import known
-    from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, TypeParameter, ValueParameter
+    from pcc.frontends.cpp.templates import (
+        FunctionArgument, IntegralArgument, TemplateName, TemplateParameter, TypeParameter, ValueParameter,
+    )
+    if isinstance(argument, (TemplateName, TemplateParameter)):
+        from pcc.frontends.cpp.template_template_parameters import declare_name
+        declare_name(scope, name, argument, parameter)
+        return
     if isinstance(argument, IntegralArgument):
         symbol = Symbol(name, "template-constant", coord, dtype=argument.dtype)
         symbol.constant_fact = known(argument.dtype, argument.value, coord)
@@ -558,12 +565,14 @@ def names_argument(parser, index, ends):
     """
     if parser.retained_parameters is None:
         return False
+    from pcc.frontends.cpp.template_template_parameters import names_parameter
     tokens, start = parser.cursor.tokens, index
     while tokens[index].kind != "EOF" and tokens[index].value not in ends:
         token = tokens[index]
         if token.kind == "ID" and (index == start or tokens[index - 1].value not in (":", "::", ".", "->")):
             symbol = parser.scope.lookup(token.value)
-            if getattr(symbol, "names_argument", False) or _member_class(parser, symbol):
+            if (getattr(symbol, "names_argument", False) or _member_class(parser, symbol)
+                    or names_parameter(parser, token) is not None):
                 return True
         index += 1
     return False

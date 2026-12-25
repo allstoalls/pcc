@@ -161,7 +161,7 @@ optimized IR, its object and a record of the inputs of both steps
 | --- | --- |
 | One runtime module | Its IR. If that changed, its object and the objects of modules that inline one of its changed functions or use a global whose defining archive member appeared or disappeared |
 | `py_abi_constants.py` | The IR of the modules that import it, then every changed object |
-| A compiler file that no runtime compile can load | Nothing |
+| A compiler file that no runtime compile can load, such as the compile caches | Nothing |
 | A Python frontend file | The IR of every module, then every changed object |
 | A backend, IR or optimizer file | Everything it can reach: normally both steps of every module |
 

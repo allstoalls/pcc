@@ -12,7 +12,7 @@ another unit has them. This one may still define those that it uses.
 Member functions, variable templates and `extern template` of functions stay
 explicit gaps.
 """
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Scope, function_specialization
 from pcc.frontends.cpp.templates import deduce, same_type
 from pcc.frontends.cpp.types import unqualified
@@ -36,7 +36,10 @@ def matching_specializations(parser, group, parameters, result, explicit):
         bindings = deduce(origin, parameters, explicit, parser.types, unbound_is_nonviable=True)
         if bindings is None:
             continue
-        specialization = function_specialization(origin, bindings, explicit)
+        try:
+            specialization = function_specialization(origin, bindings, explicit)
+        except SubstitutionFailure:
+            continue
         if (same_type(specialization.dtype, result) and len(specialization.parameters) == len(parameters)
                 and all(same_type(unqualified(first), unqualified(second))
                         for first, second in zip(specialization.parameters, parameters))):

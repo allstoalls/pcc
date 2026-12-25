@@ -97,6 +97,7 @@ int cpp_test_entry() {
 }
 EXPECTED = {'units': 31143, 'forms': 1735703, 'empty-classes': 41121}
 ADMITTED = (
+    'struct P { int a, b; }; constexpr P p = {1, 2}; static_assert(p.a == 1);',
     'inline constexpr int k = 3; const int *p = &k;',
     'constexpr inline long a = 1, b = 2; long f() { return a + b; }',
     'namespace { inline constexpr int k = 3; } int f() { return k; }',
@@ -117,7 +118,6 @@ GAPS = (
     ('int g(); inline const int k = g(); int f() { return k; }', 'cpp.unsupported.inline-variables'),
     ('struct S { int v; S(int n) : v(n) {} }; inline const S s(3); int f() { return s.v; }', 'cpp.unsupported.inline-variables'),
     ('extern const int k; inline const int k = 3; int f() { return k; }', 'cpp.unsupported.inline-variables'),
-    ('struct P { int a, b; }; constexpr P p = {1, 2}; static_assert(p.a == 1);', 'cpp.unsupported.static-assert'),
 )
 
 

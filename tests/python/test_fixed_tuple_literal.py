@@ -55,9 +55,13 @@ def test_tuple_operand_has_a_bounded_direct_shape(count):
 
 @pytest.mark.parametrize("expression", ("(*value,)", "(1, *value, 2)", "[value, value]"))
 def test_splats_and_lists_keep_streaming_lowering(expression):
-    body = _probe_function(_emit(
+    # Exercise the routing subclass too. In particular, (*value,) must
+    # remain a fresh tuple display, not the single-star call reuse route.
+    codegen, text = _verified_ir(
         "def probe(value):\n    return slot_operand_probe(" + expression + ")\n"
-    ))
+    )
+    body = _probe_function(text)
+    assert codegen.literal_displays == ([True] if expression.startswith("(") else [])
     assert _calls(body, "py_list_new")
     assert not _calls(body, "py_tuple_set_item")
     if expression.startswith("("):
@@ -70,12 +74,14 @@ def test_splats_and_lists_keep_streaming_lowering(expression):
 class RoutingCodegen(SlotProbeCodegen):
     def __init__(self, *args, **kwargs):
         self.literal_routes = []
+        self.literal_displays = []
         super().__init__(*args, **kwargs)
 
-    def _emit_slot_call_args_tuple(self, args, label="call.args"):
+    def _emit_slot_call_args_tuple(self, args, label="call.args", display=False):
         if label == "probe.operand":
             self.literal_routes.append("fixed")
-        return super()._emit_slot_call_args_tuple(args, label)
+            self.literal_displays.append(display)
+        return super()._emit_slot_call_args_tuple(args, label, display=display)
 
     def _emit_slot_call_sequence(self, elems, label, tuple_result):
         if label == "probe.operand":
@@ -147,6 +153,7 @@ def test_tuple_evaluates_left_to_right_before_allocation_with_balanced_roots(bod
         "def probe():\n    " + body + "\n"
     )
     assert codegen.literal_routes == ["fixed"]
+    assert codegen.literal_displays == [True]
     body = _probe_function(text)
     first = re.search(r"call [^\n]*@user_[^\n(]*_first\(", body)
     second = re.search(r"call [^\n]*@user_[^\n(]*_second\(", body)

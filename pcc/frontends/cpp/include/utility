@@ -7,6 +7,7 @@
 
 #pragma GCC system_header
 
+#include <__pcc_constexpr20.h>
 #include <cstddef>
 #include <type_traits>
 
@@ -23,14 +24,14 @@ constexpr _Tp &&forward(typename remove_reference<_Tp>::type &__value) noexcept 
 }
 
 template <class _Tp>
-inline void swap(_Tp &__left, _Tp &__right) {
+_PCC_CONSTEXPR20 void swap(_Tp &__left, _Tp &__right) {
   _Tp __temporary = static_cast<_Tp &&>(__left);
   __left = static_cast<_Tp &&>(__right);
   __right = static_cast<_Tp &&>(__temporary);
 }
 
 template <class _Tp, class _Up = _Tp>
-inline _Tp exchange(_Tp &__object, _Up &&__value) {
+_PCC_CONSTEXPR20 _Tp exchange(_Tp &__object, _Up &&__value) {
   _Tp __old = static_cast<_Tp &&>(__object);
   __object = static_cast<_Up &&>(__value);
   return __old;
@@ -47,7 +48,7 @@ template <class _Tp>
 typename add_rvalue_reference<_Tp>::type declval() noexcept;
 
 template <class _Tp, size_t _Size>
-inline void swap(_Tp (&__left)[_Size], _Tp (&__right)[_Size]) {
+_PCC_CONSTEXPR20 void swap(_Tp (&__left)[_Size], _Tp (&__right)[_Size]) {
   for (size_t __index = 0; __index < _Size; ++__index)
     swap(__left[__index], __right[__index]);
 }

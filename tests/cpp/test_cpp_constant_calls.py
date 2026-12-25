@@ -83,6 +83,12 @@ VALID = (
     'namespace n{constexpr int f(int x){return x;}} static_assert(n::f(2)==2,"");',
     'template<class T> constexpr T f(T a,T b){return a<b?a:b;} static_assert(f(3,2)==2&&f(1.5,2.5)==1.5,"");',
     'template<class T> constexpr bool f(){return T(-1)<T(0);} static_assert(f<int>()&&!f<unsigned>(),"");',
+    # The bodies that constant_evaluation.py runs.
+    'constexpr int f(int x){int y=0;y+=x;return y;} static_assert(f(2)==2,"");',
+    'constexpr int f(int x){for(int i=0;i<3;i++)x+=i;return x;} static_assert(f(0)==3,"");',
+    'constexpr int f(int n){switch(n){case 1:return 5;default:return 6;}} static_assert(f(1)==5,"");',
+    'constexpr bool f(double x=4.0){return x>3;} static_assert(f(),"");',
+    'constexpr int f(int x){return x==0?0:f(x-1)+1;} static_assert(f(200)==200,"");',
 )
 STATIC = 'cpp.nonconstant-static-assert'
 INVALID = (
@@ -118,11 +124,7 @@ INVALID = (
 )
 VALUE = 'cpp.unsupported.static-assert'
 GAPS = (
-    ('constexpr int f(int x){int y=0;y+=x;return y;} static_assert(f(2)==2,"");', VALUE),
-    ('constexpr int f(int x){for(int i=0;i<3;i++)x+=i;return x;} static_assert(f(0)==3,"");', VALUE),
-    ('constexpr int f(int n){switch(n){case 1:return 5;default:return 6;}} static_assert(f(1)==5,"");', VALUE),
-    ('constexpr bool f(double x=4.0){return x>3;} static_assert(f(),"");', VALUE),
-    ('constexpr int f(int x){return x==0?0:f(x-1)+1;} static_assert(f(200)==200,"");', VALUE),
+    ('constexpr int f(const wchar_t *s){int n=0;while(*s++)n++;return n;} static_assert(f(L"abc")==3,"");', VALUE),
 )
 
 

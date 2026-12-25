@@ -121,6 +121,43 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('deduced-types', 2029659821, r'''
+#include <array>
+#include <string>
+''' + RECORDER + r'''
+int made;
+int next() { return ++made; }
+struct Entry { short offset{}, mask{}; };
+std::array<Entry, 3> build() { std::array<Entry, 3> a; a[1].offset = short(next() + 4); return a; }
+static const std::array<Entry, 3> &entries() { static auto all = build(); return all; }
+int counter() { static auto n = 3; return ++n; }
+int called() { static auto n = next(); return n++; }
+int constant() { static const auto n = 3 * 1.5; return int(n * 2); }
+int &global() { static int g = 5; return g; }
+int reference() { static auto &r = global(); return ++r; }
+int forwarding() { static auto &&r = global(); return r; }
+int pointers() { static auto *p = "abc"; static auto q = "de"; static const auto *r = &made; return p[1] + q[0] + (r == &made); }
+int closure(int n) { static auto g = [](int k) { return k + 1; }; return g(n); }
+int text() { static auto s = std::string("ab") + "c"; s += "d"; return int(s.size()); }
+template <class T> T each() { static auto n = T(3); return ++n; }
+struct Counter { int down() { static auto n = 5; return n--; } };
+int listed() { static auto n{7}; return n++; }
+int constants() { static constexpr auto n = 7; constexpr static auto m = 2; return n * m; }
+int cpp_test_entry() {
+  entries();
+  printf("%d %d %d\n", entries()[1].offset, entries()[2].mask, made);
+  int a = counter(), b = counter(), c = called(), d = called();
+  printf("%d %d %d %d %d\n", a, b, c, d, constant());
+  a = reference(), b = reference(), c = pointers(), d = closure(4);
+  printf("%d %d %d %d\n", a, b, c, d);
+  a = text(), b = text(), c = each<int>(), d = each<char>();
+  printf("%d %d %d %d %d\n", a, b, c, d, each<int>());
+  Counter x, y;
+  a = x.down(), b = y.down(), c = listed(), d = listed();
+  printf("%d %d %d %d %d\n", a, b, c, d, constants());
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'struct S { S(int); }; void f() { static S s; }',

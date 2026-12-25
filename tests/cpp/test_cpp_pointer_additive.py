@@ -34,6 +34,7 @@ CASES = (
     ('subscript-after-additive-base', 'int pointers=0;int offsets=0;int indexes=0;int*base(int*p){pointers=pointers+1;return p;}int offset(){offsets=offsets+1;return 1;}int index(){indexes=indexes+1;if(pointers!=1||offsets!=1)return 1;return 0;}int cpp_test_entry(){int a[3]={7,42,7};int n=(base(a)+offset())[index()];if(pointers!=1||offsets!=1||indexes!=1)return 1;return n;}'),
 )
 PROGRAMS = tuple((name, ((name+'.cpp',source),)) for name,source in CASES) + (
+    ('namespace-address-offset', (('namespace-address-offset.cpp', 'int value;int*p=&value+0;int cpp_test_entry(){*p=42;return value;}'),)),
     ('original-pointer-addition', (('original.cpp', ORIGINAL), ('entry.cpp','int f();int cpp_test_entry(){return f()+42;}'))),
 )
 
@@ -83,7 +84,6 @@ def test_dependent_offset_remains_pattern_until_replay_not_c_locals():
     ('enum class E{A};int f(){int*p=nullptr;p+E::A;return 0;}', 'cpp.invalid-operands'),
     ('int f(){int*p=nullptr;&(p+0);return 0;}', 'cpp.not-lvalue'),
     ('int f(){int*p=nullptr;(p+0)=p;return 0;}', 'cpp.not-lvalue'),
-    ('int value;int*p=&value+0;', 'cpp.unsupported.static-initialization-analysis'),
 ))
 def test_pointer_offset_invalid_or_unmodeled_semantics_fail_closed(source,code):
     with pytest.raises(CppDiagnostic) as error:

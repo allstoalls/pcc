@@ -71,6 +71,7 @@ def _constant_name_ahead(parser, scope):
 
 def _constant_ahead(parser, scope, parameters):
     """Whether a constexpr definition with external linkage needs this lane."""
+    from pcc.frontends.cpp.function_arguments import lane_parameter
     from pcc.frontends.cpp.retained_templates import attribute_end, names_retained_variable
     from pcc.frontends.cpp.template_defaults import has_default
     from pcc.frontends.cpp.templates import TypeParameter
@@ -79,7 +80,7 @@ def _constant_ahead(parser, scope, parameters):
         return False
     tokens, start = parser.cursor.tokens, parser.cursor.position
     if (all(tokens[at].value != "inline" for at in range(start, index)) or any(map(has_default, parameters))
-            or not all(isinstance(parameter, TypeParameter) for parameter in parameters)):
+            or not all(isinstance(parameter, TypeParameter) and not lane_parameter(parameter) for parameter in parameters)):
         return True
     end = index
     while tokens[end].kind != "EOF" and tokens[end].value != ";":
@@ -339,7 +340,7 @@ def _object(parser, symbol, dtype, constexpr, coord):
                                 "namespace class objects require lifetime/static initialization semantics", coord)
         from pcc.frontends.cpp.inline_variables import constant_object
         symbol.dtype, symbol.object_declaration = qualify_const(dtype), None
-        symbol.inline_object = constant_object(parser, symbol.dtype, coord)
+        symbol.inline_object = constant_object(parser, symbol, symbol.dtype, coord)
         symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
         return None
     has_initializer = parser._peek().value in ("=", "{")

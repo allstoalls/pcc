@@ -27,6 +27,33 @@ class TypeParameter:
         self.retained_default = None
 
 
+class TemplateParameter(TypeParameter):
+    """`template <...> class name`. `symbol` is a class template with that list of parameters.
+
+    It is also the argument that names this parameter in the template around it (template_template_parameters.py).
+    """
+
+    def __init__(self, index, name, coord, symbol, parser):
+        super().__init__(index, name, coord)
+        self.symbol, self.parser = symbol, parser
+
+
+@dataclass(frozen=True)
+class TemplateName:
+    """The class template or alias template that is the argument of a template template parameter."""
+
+    symbol: object
+    cpp_template_name = True
+
+    @property
+    def internal_linkage(self):
+        return self.symbol.owner.internal_linkage
+
+    @property
+    def declaration_scope(self):
+        return self.symbol.owner
+
+
 class ValueParameter:
     """A declaration identity; index is in the complete mixed parameter list."""
 
@@ -73,7 +100,9 @@ VALUE_ARGUMENTS = (IntegralArgument, FunctionArgument)
 
 
 class TemplateArgument:
-    """Parsed type-id or typed expression, preserving original source tokens."""
+    """Parsed type-id, typed expression or name of a template, preserving original source tokens."""
+
+    template = None  # The template that the injected-class-name of a type argument also names.
 
     def __init__(self, kind, value, coord, tokens=()):
         self.kind = kind
@@ -126,7 +155,7 @@ def value_dependent(expression):
 
 
 def argument_dependent(argument):
-    return (dependent(argument.value) if argument.kind == "type"
+    return (dependent(argument.value) if argument.kind in ("type", "template")
             else value_dependent(argument.value))
 
 
@@ -227,7 +256,9 @@ def type_key(dtype):
     if isinstance(dtype, MemberPointerType):
         return ("member-pointer", type_key(dtype.owner), type_key(dtype.function), dtype.const)
     if getattr(dtype, 'cpp_template_id_pattern', False):
-        return ('template-id', dtype.symbol, tuple(type_key(a) for a in dtype.arguments))
+        parameter = getattr(dtype.symbol, 'template_parameter', None)
+        return ('template-id', dtype.symbol if parameter is None else type_key(parameter),
+                tuple(type_key(a) for a in dtype.arguments))
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
         return ('member-type', type_key(dtype.owner), dtype.name)
     if getattr(dtype, 'cpp_pack_expansion', False):
@@ -241,6 +272,15 @@ def type_key(dtype):
     if isinstance(dtype, VALUE_ARGUMENTS):
         return ('value-argument', dtype)
     return ("parameter", dtype.index) if isinstance(dtype, TypeParameter) else ("scalar", dtype)
+
+
+def parameter_kind(parameter):
+    """What must agree in the template-heads of two declarations of one template."""
+    if isinstance(parameter, TemplateParameter):
+        declared = parameter.symbol.dtype
+        return ("template", tuple(map(parameter_kind, declared.parameters)), declared.variadic,
+                type_key(declared.pack_type))
+    return ("type",) if isinstance(parameter, TypeParameter) else ("value", type_key(parameter.dtype))
 
 
 def same_type(lhs, rhs):
@@ -278,7 +318,7 @@ def substitute(dtype, arguments, instantiate_class=None):
             raise CppDiagnostic('cpp.unsupported.class-templates',
                                 'dependent template-id substitution requires an instantiation context', dtype.coord)
         for arg in dtype.arguments:
-            if not (isinstance(arg, (str, TypeParameter, ValueParameter, IntegralArgument,
+            if not (isinstance(arg, (str, TypeParameter, ValueParameter, IntegralArgument, TemplateName,
                                      ConstType, VolatileType, PointerType, ReferenceType, ArrayType, FunctionType))
                     or getattr(arg, 'cpp_class_type', False)
                     or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)
@@ -300,6 +340,10 @@ def substitute(dtype, arguments, instantiate_class=None):
         if any(arg is None or dependent(arg) for arg in converted):
             raise CppDiagnostic('cpp.unsupported.class-templates',
                                 'class template arguments remain dependent after substitution', dtype.coord)
+        if getattr(dtype.symbol, 'template_parameter', None) is not None:
+            from pcc.frontends.cpp.template_template_parameters import selected, template_id
+            return template_id(dtype.symbol.template_parameter.parser, selected(dtype.symbol, arguments), converted,
+                               dtype.coord)
         return instantiate_class(dtype.symbol, converted, dtype.coord)
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
         from pcc.frontends.cpp.template_id_members import select_member_type
@@ -328,8 +372,7 @@ def _substitute_function(dtype, arguments, instantiate_class):
 
 
 def signature_key(function):
-    parameters = tuple(("type",) if isinstance(p, TypeParameter)
-                       else ("value", type_key(p.dtype)) for p in function.template_parameters)
+    parameters = tuple(map(parameter_kind, function.template_parameters))
     return (parameters, function.pack_position, type_key(function.dtype),
             tuple(type_key(p) for p in function.parameters))
 
@@ -353,8 +396,10 @@ def _fully_explicit_pattern(dtype, explicit_count):
         return ((not isinstance(dtype.bound, ArrayBoundParameter) or dtype.bound.parameter.index < explicit_count)
                 and _fully_explicit_pattern(dtype.element, explicit_count))
     if getattr(dtype, 'cpp_template_id_pattern', False):
-        return all(_fully_explicit_pattern(arg, explicit_count) for arg in dtype.arguments)
-    if isinstance(dtype, IntegralArgument):
+        parameter = getattr(dtype.symbol, 'template_parameter', None)
+        return ((parameter is None or parameter.index < explicit_count)
+                and all(_fully_explicit_pattern(arg, explicit_count) for arg in dtype.arguments))
+    if isinstance(dtype, (IntegralArgument, TemplateName)):
         return True
     if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
         return all(index < explicit_count for index in dtype.named)
@@ -444,6 +489,10 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
         previous = bindings[formal.index]
         if previous is not None and not same_type(previous, actual):
             return False
+        if isinstance(formal, TemplateParameter):
+            from pcc.frontends.cpp.template_template_parameters import accepts
+            if not accepts(formal, actual):
+                return False
         bindings[formal.index] = actual
         return True
     if exact and isinstance(formal, (ConstType, VolatileType)) and dependent(formal):
@@ -473,9 +522,15 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
         return _deduce_type_pattern(formal.pointee, actual.pointee, bindings, explicit_count)
     if getattr(formal, 'cpp_template_id_pattern', False):
         actual = actual if exact else unqualified(actual)
-        if getattr(actual, 'template_origin', None) is not formal.symbol:
+        origin = getattr(actual, 'template_origin', None)
+        actual_arguments = getattr(actual, 'template_arguments', ())
+        if getattr(formal.symbol, 'template_parameter', None) is not None:
+            from pcc.frontends.cpp.template_template_parameters import bind, matched_arguments
+            actual_arguments = matched_arguments(formal, origin, actual_arguments)
+            if actual_arguments is None or not bind(formal, origin, bindings, explicit_count):
+                return False
+        elif origin is not formal.symbol:
             return False
-        actual_arguments = actual.template_arguments
         if len(formal.arguments) != len(actual_arguments):
             return False
         for position, (parameter, argument) in enumerate(zip(formal.arguments, actual_arguments)):
@@ -507,7 +562,7 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                 if previous is not None and previous != argument:
                     return False
                 bindings[parameter.index] = argument
-            elif isinstance(parameter, IntegralArgument):
+            elif isinstance(parameter, (IntegralArgument, TemplateName)):
                 if parameter != argument:
                     return False
             elif dependent(parameter):
@@ -566,7 +621,10 @@ def bind_explicit(parameters, explicit, types, bind=None):
     """The converted explicit arguments, and None for the parameters after them."""
     bindings = [None] * len(parameters)
     for parameter, argument in zip(parameters, explicit):
-        if isinstance(parameter, TypeParameter):
+        if isinstance(parameter, TemplateParameter):
+            from pcc.frontends.cpp.template_template_parameters import bind_argument
+            bindings[parameter.index] = bind_argument(parameter, argument)
+        elif isinstance(parameter, TypeParameter):
             if argument.kind != "type":
                 raise CppDiagnostic("cpp.template-argument-kind", "template parameter requires a type argument", argument.coord)
             bindings[parameter.index] = argument.value
@@ -645,7 +703,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             parameter, source = parameter.referent, ReferenceType(source)
         if not deduce_parameter(parameter, source, bindings, len(explicit)):
             return None
-    if function.retained_body is not None:
+    if function.retained_body is not None or getattr(function, "bind_default", None) is not None:
         from pcc.frontends.cpp.retained_templates import default_argument
         for parameter in function.template_parameters:
             if bindings[parameter.index] is None:

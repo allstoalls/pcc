@@ -9,13 +9,13 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
 
-def _trap(coord):
+def trap(coord):
     return c_ast.FuncCall(c_ast.ID("__builtin_trap", coord), c_ast.ExprList([], coord), coord)
 
 
 def end_body(function, body, coord):
     if function.noreturn:
-        body.block_items.append(_trap(coord))
+        body.block_items.append(trap(coord))
 
 
 def return_statement(parser, statement, coord):
@@ -32,7 +32,7 @@ def return_statement(parser, statement, coord):
 def _without_return(statement):
     if isinstance(statement, c_ast.Return):
         operand = [] if statement.expr is None else [statement.expr]
-        return c_ast.Compound([*operand, _trap(statement.coord)], statement.coord)
+        return c_ast.Compound([*operand, trap(statement.coord)], statement.coord)
     if isinstance(statement, c_ast.Compound):
         statement.block_items = [_without_return(item) for item in statement.block_items or ()]
     return statement

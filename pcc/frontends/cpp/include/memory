@@ -1,9 +1,8 @@
-// C++17 [memory]: the smart pointers, std::allocator, addressof and the
-// algorithms for uninitialized memory.
+// C++17 [memory]: the smart pointers, std::allocator, the traits of pointers
+// and allocators, addressof and the algorithms for uninitialized memory.
 //
-// Not provided: pointer_traits, allocator_traits, align, a shared_ptr that
-// allocates its record with an allocator, and the atomic access functions of
-// shared_ptr.
+// Not provided: align, a shared_ptr that allocates its record with an
+// allocator, and the atomic access functions of shared_ptr.
 #ifndef _PCC_CXX_MEMORY
 #define _PCC_CXX_MEMORY
 
@@ -11,6 +10,7 @@
 
 #include <__pcc_addressof.h>
 #include <__pcc_allocator.h>
+#include <__pcc_allocator_traits.h>
 #ifndef __PCC_CXX_NO_EXTERNAL_ODR // Its classes need inline functions with one definition for all units.
 #include <__pcc_shared_ptr.h>
 #endif

@@ -14,6 +14,7 @@ static members remain explicit capability boundaries.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.static_data_members import constant_value, has_inline_definitions
 from pcc.frontends.cpp.templates import Pattern, TypeParameter
@@ -44,7 +45,7 @@ def parse_static_constant(parser, owner, access):
     node = expression.node
     # A bool literal is an integer converted to bool in the typed pattern.
     # Reuse the proof without assuming a particular literal node shape.
-    known_integer = parser.types.integral(expression.dtype) and parser._constant_fact(expression).status == KNOWN
+    known_integer = parser.types.integral(expression.dtype) and required_fact(parser, expression).status == KNOWN
     if not isinstance(node, Pattern) or (node.kind != "template-value" and not known_integer):
         unsupported(name.coord, "expected an integral constant or a direct integral template parameter")
     parser._expect(";")
@@ -60,7 +61,7 @@ def materialize(parser, symbol, coord):
         return
     expression = parser._instantiate_expression(symbol.template_static_initializer,
                                                 symbol.template_static_bindings, {})
-    proof = converted_fact(parser._constant_fact(expression), symbol.dtype, parser.types, coord)
+    proof = converted_fact(required_fact(parser, expression), symbol.dtype, parser.types, coord)
     if proof.status != KNOWN:
         raise CppDiagnostic("cpp.invalid-static-constant", "constexpr initializer is not a target constant", coord)
     if has_inline_definitions(parser):

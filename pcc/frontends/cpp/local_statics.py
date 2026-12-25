@@ -22,6 +22,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.objects import static_initializer, static_value, zero_initializer
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
@@ -50,7 +51,8 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         raise CppDiagnostic('cpp.invalid-storage-specifier',
                             'multiple storage class specifiers', parser._peek().coord)
     storage = ['static', 'thread_local'] if thread else ['static']
-    dtype = parser._type(storage_specifiers=[keyword])
+    from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead, deduced_type
+    dtype = deduced_type(parser) if placeholder_ahead(parser) else parser._type(storage_specifiers=[keyword])
     if constant:
         dtype = qualify_const(dtype)
     position, names = parser.cursor.position, dict(parser.scope.names)
@@ -82,7 +84,14 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     name, dtype = parser._declarator(dtype, allow_class_element=True)
     shared = getattr(owner, 'definition_linkage', None) == 'external_odr'
     if shared:
-        _check_shared(parser, owner, name, dtype)
+        _check_shared(parser, owner, name, dtype, constexpr)
+    if constexpr and array_type(dtype):
+        from pcc.frontends.cpp.block_constexpr import array_object
+        declaration = array_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'))
+        parser.scope.names[name.value].jump_entry = 'static'
+        parser._expect(';')
+        declaration.storage = storage
+        return _share(parser, owner, name, declaration) if shared else declaration
     if array_type(dtype):
         from pcc.frontends.cpp.local_static_arrays import declare
         declaration = declare(parser, name, dtype, for_init=for_init)
@@ -91,6 +100,13 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     if isinstance(dtype, ReferenceType):
         raise CppDiagnostic('cpp.unsupported.references',
                             'static reference initialization is not implemented', name.coord)
+    if constexpr and is_class_type(dtype) and not thread:
+        from pcc.frontends.cpp.block_constexpr import class_object
+        declaration = class_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'))
+        parser.scope.names[name.value].jump_entry = 'static'
+        parser._expect(';')
+        declaration.storage = storage
+        return _share(parser, owner, name, declaration) if shared else declaration
     if constexpr:
         from pcc.frontends.cpp.block_constexpr import object_type
         dtype = object_type(parser, dtype, name.coord)
@@ -110,6 +126,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         name.value, 'value', name.coord, dtype=dtype,
         c_name=parser._fresh_projection_name('__pcc_cpp_static_'),
     ))
+    symbol.thread_local = thread
     proof = None
     if constexpr:
         from pcc.frontends.cpp.block_constexpr import initializer as constant_initializer
@@ -141,7 +158,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
             initializer, _ = static_value(parser, expression, dtype, name.coord)
         else:
             parser._convert(expression, dtype, name.coord)
-            proof = converted_fact(parser._constant_fact(expression), dtype, parser.types, name.coord)
+            proof = converted_fact(required_fact(parser, expression), dtype, parser.types, name.coord)
             if proof.status != KNOWN:
                 from pcc.frontends.cpp.dynamic_initialization import NotStatic
                 raise NotStatic('cpp.unsupported.dynamic-initialization',
@@ -164,18 +181,19 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     symbol.jump_entry = 'static'
     if isinstance(dtype, ConstType) and proof is not None:
         symbol.constant_fact = proof
+    parser.lowered.publish(symbol, initializer)
     declaration = parser._decl(symbol.c_name, dtype, name.coord, initializer)
     declaration.storage = storage
     return _share(parser, owner, name, declaration) if shared else declaration
 
 
-def _check_shared(parser, owner, name, dtype):
+def _check_shared(parser, owner, name, dtype, constexpr):
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
     leaf = dtype
     while array_type(leaf):
         leaf = leaf.element
-    supported = parser.types.arithmetic_operand if array_type(dtype) else parser.types.integral
-    if (not supported(unqualified(leaf)) and not is_enum_type(leaf)
+    if (not parser.types.arithmetic_operand(unqualified(leaf)) and not is_enum_type(leaf) and not pointer_type(leaf)
+            and not (constexpr and is_class_type(leaf))
             or getattr(owner, 'constructor', False) or getattr(owner, 'destructor', False)
             or not has_inline_definitions(parser)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
@@ -188,6 +206,7 @@ def _share(parser, owner, name, declaration):
     symbol = parser.scope.names[name.value]
     from pcc.frontends.cpp.local_static_objects import shared_name
     symbol.c_name = '_Z' + shared_name(owner, name.value)
+    parser.lowered.publish(symbol, declaration.init)
     parser.function_projection_names.add(symbol.c_name)
     announced = parser._decl(symbol.c_name, symbol.dtype, name.coord)
     thread = ['thread_local'] if 'thread_local' in declaration.storage else []
