@@ -24,6 +24,7 @@ import hashlib
 import os
 import struct
 
+from pcc.frontends.python.codegen.library_files import LIBRARY, is_library_object, is_program_entry
 from pcc.frontends.python.pipeline_runtime_prelink import (
     _LINKER_MODULES, _archive_key, open_archive_index,
 )
@@ -43,6 +44,7 @@ _PROGRAM_BYTES = 64 * 1024 * 1024
 # An image takes about 40% of its objects' size: 105 MB for asyncio's.
 _KEPT_BYTES = 512 * 1024 * 1024
 _SUFFIX = ".image"
+_INDEX_SUFFIX = "-index.prelink"
 # Records a set of objects that no image can hold.
 _REFUSED = b"refused\n"
 
@@ -72,7 +74,12 @@ def source_path(data: bytes) -> str:
 
 
 def library_path(data: bytes) -> str:
-    """The source file of a library module's object, or "" for the program's."""
+    """The source file of a library module's object, or "" for the program's.
+    That of a module of pcc's library has no path (codegen.library_files)."""
+    if is_library_object(data):
+        return LIBRARY
+    if is_program_entry(data):
+        return ""
     path = source_path(data)
     for place in _LIBRARY_PLACES:
         if place in path:
@@ -107,6 +114,8 @@ def _keep_newest(directory: str, kept: str) -> None:
     rows = []
     total = 0
     for name in os.listdir(directory):
+        if _SUFFIX not in name and _INDEX_SUFFIX not in name:
+            continue  # not written here
         path = os.path.join(directory, name)
         try:
             state = os.stat(path)
@@ -212,7 +221,7 @@ def link_with_library(ordered, archive: str):
         path = os.path.join(directory, key.hexdigest()[:40] + _SUFFIX)
         index, members, index_data = open_archive_index(directory, archive_key, archive)
         if index_data:
-            _write(os.path.join(directory, archive_key + "-index.prelink"), [index_data])
+            _write(os.path.join(directory, archive_key + _INDEX_SUFFIX), [index_data])
 
         image = _kept_image(path)
         if image is None:

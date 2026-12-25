@@ -633,6 +633,7 @@ def _runtime_signatures_part_15():
     "py_list_copy": (_PYOBJ, [_PYOBJ], False),
     "py_list_repeat": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_list_extend": (_VOID, [_PYOBJ, _PYOBJ], False),
+    "py_list_extend_items": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_list_insert": (_VOID, [_PYOBJ, _I64, _PYOBJ], False),
     "py_list_pop": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_list_remove": (_VOID, [_PYOBJ, _PYOBJ], False),

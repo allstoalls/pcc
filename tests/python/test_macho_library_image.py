@@ -25,6 +25,7 @@ from pcc.backend.native_object import (
     NativeObject, decode_packed_native_object, encode_native_object,
 )
 from pcc.frontends.python import pipeline_library_link as cache
+from pcc.frontends.python.codegen import library_files
 from pcc.frontends.python import pipeline_runtime_prelink
 from pcc.frontends.python import pipeline_self_backend_link as link
 
@@ -369,6 +370,11 @@ def test_modules_are_the_librarys_by_their_source(modules):
     assert cache.library_path(_packed(_program() + _named("/home/me/program.py"))) == ""
     assert cache.source_path(_packed(_program() + _named("/home/me/program.py"))) == "/home/me/program.py"
     assert cache.source_path(_packed(_program())) == ""
+    # A module of pcc's library refers to its file; the entry defines the names.
+    module = "_use:\n  adrp x0, _" + library_files.SYMBOL + "json@GOTPAGE\n"
+    entry = module + _named("/home/me/program.py") + "_" + library_files.PROGRAM_SYMBOL + ":\n  .byte 0\n"
+    assert cache.library_path(_packed(_TEXT + module)) == library_files.LIBRARY
+    assert cache.library_path(_packed(_TEXT + entry)) == ""
 
 
 @RUNS
@@ -454,8 +460,12 @@ def test_what_was_used_longest_ago_goes_first(tmp_path, monkeypatch):
         file = tmp_path / f"{position}.image"
         file.write_bytes(b"x" * 10)
         os.utime(file, ns=(position, position))
+    leftover = tmp_path / "9.image.123.tmp"
+    leftover.write_bytes(b"x" * 10)
+    os.utime(leftover, ns=(0, 0))
+    (tmp_path / "notes.txt").write_bytes(b"x" * 100)
     cache._keep_newest(str(tmp_path), str(tmp_path / "0.image"))
-    assert sorted(file.name for file in tmp_path.iterdir()) == ["0.image", "3.image", "4.image"]
+    assert sorted(file.name for file in tmp_path.iterdir()) == ["0.image", "3.image", "4.image", "notes.txt"]
 
 
 @RUNS

@@ -2,19 +2,22 @@
 
 The iterators of py_iter have it as a member of their classes, except those
 over a memoryview or a callable, as in CPython.
+
+py_iterable_ask_length asks an iterable for its length where CPython does. The
+runtime needs no estimate, but the methods that give it are the program's.
 """
 
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PY_FLAG_ITER_DICT, PY_FLAG_ITER_SET, PY_TYPE_ITER, PY_TYPE_MEMORYVIEW,
-    PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_TYPE_BOOL, PY_TYPE_INT, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    cstr, global_load_ptr, is_tagged_int, load_i32, load_i64, load_ptr, null, ptr_add, ptr_eq, ptr_is_null,
-    stack_alloc,
+    cstr, define_global_i32, global_addr, global_load_ptr, is_tagged_int, load_i32, load_i64, load_ptr, null,
+    ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_i32, store_i64, store_ptr,
 )
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -24,17 +27,35 @@ py_builtin_member_captures = extern("py_builtin_member_captures", (), c_ptr)
 py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
 py_builtin_member_receiver_error = extern(
     "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
+py_clear_exception = extern("py_clear_exception", (), c_void)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
+pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_iter_adapter_kind = extern("py_iter_adapter_kind", (c_ptr,), c_int64)
+py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
+py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_named_error = extern("py_raise_named_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_set_len = extern("py_set_len", (c_ptr,), c_int64)
+py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr)
 
 # Kinds of py_iter's adapters.
 _REVERSED = 4
@@ -120,3 +141,72 @@ def py_iter_class_add_hint(cls) -> int:
     status: int = py_class_setattr_raw(cls, cstr("__length_hint__"), function)
     py_decref(function)
     return status
+
+
+define_global_i32("pcc_length_hint_owned_map", 1)
+
+
+def _type_error_ignored() -> int:
+    """Clear a pending TypeError; 0 with any other exception, which stays."""
+    if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) == 0:
+        return 0
+    py_clear_exception()
+    return 1
+
+
+def _check_hint(source, hint) -> None:
+    """Raise what CPython does for a ``__length_hint__`` result it refuses."""
+    if ptr_eq(hint, global_load_ptr("py_NotImplemented")) != 0:
+        return
+    left: int = -1
+    if is_tagged_int(hint) != 0:
+        left = py_int_cmp(hint, py_int_from_i64(0))
+    else:
+        tag: int = load_i32(hint, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if tag == PY_TYPE_BOOL:
+            return
+        number = hint
+        if tag != PY_TYPE_INT:
+            number = py_number_payload(hint)
+        if (ptr_is_null(number) != 0 or is_tagged_int(number) == 0
+                and load_i32(number, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_INT):
+            py_raise_conversion_result_error(source, cstr(".__length_hint__() must return an int, not "), hint)
+            return
+        overflow = stack_alloc(4)
+        store_i32(overflow, 0, 0)
+        py_int_to_i64(number, overflow)
+        if load_i32(overflow, 0) != 0:
+            py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
+            return
+        left = py_int_cmp(number, py_int_from_i64(0))
+    if left < 0:
+        py_raise_named_error(2, cstr(""), source, cstr(".__length_hint__() must return a non-negative int"))
+
+
+@c_abi_export("py_iterable_ask_length")
+def py_iterable_ask_length(source_slot) -> int:
+    """Call the ``__len__``, else the ``__length_hint__``, of the iterable in a
+    slot that keeps it alive. 0, or -1 with the exception. CPython sizes the
+    result with the answer; a TypeError means that there is none."""
+    handled = stack_alloc(C_POINTER_SIZE)
+    store_i64(handled, 0, 0)
+    py_user_len_dispatch(load_ptr(source_slot, 0), handled)
+    if py_err_occurred() != 0:
+        if _type_error_ignored() == 0:
+            return -1
+    elif load_i64(handled, 0) != 0:
+        return 0
+    slots = stack_alloc(C_POINTER_SIZE)
+    store_ptr(slots, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_length_hint_owned_map"), slots)
+    store_i64(handled, 0, 0)
+    store_ptr(slots, 0, py_user_special_dispatch(
+        load_ptr(source_slot, 0), cstr("__length_hint__"), null(), null(), 0, 0, null(), handled))
+    if ptr_is_null(load_ptr(slots, 0)) != 0:
+        if py_err_occurred() != 0:
+            _type_error_ignored()
+    elif pcc_gc_publish_owned_root(slots) == 0:
+        _check_hint(load_ptr(source_slot, 0), load_ptr(slots, 0))
+    pcc_gc_store_root(slots, null())
+    pcc_gc_frame_leave(slots)
+    return 0 if py_err_occurred() == 0 else -1
