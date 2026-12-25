@@ -359,8 +359,10 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
 # Keep exact per-file counts, six-worker witnesses and all report checks.
 # Reconcile source hashes and node identities before updating this receipt;
 # collection is not execution evidence and UNRUN is never counted as PASS.
+# CI #53 on all three runners collected 349 worker-gate tests: a6bd2caee
+# retired the preload-delta producer and its single module-only test.
 HOST_COUNTS = (
-    164, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
+    164, 3, 349, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
     4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55,
     92, 12, 32, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
     116, 43, 10, 1, 38, 43, 41, 46, 41, 32, 25, 43, 24, 7,
