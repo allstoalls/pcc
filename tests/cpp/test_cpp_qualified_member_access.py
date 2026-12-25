@@ -135,3 +135,96 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
+
+# Keep the full names-after-a-colon corpus row unchanged.  These smaller
+# witnesses isolate the class-head ambiguity without executing a program.
+GLOBAL_BASE_CLASS_HEAD = '''
+namespace n { struct Base { int v; Base(int a) : v(a) {} }; }
+struct Base { int v = 3; };
+struct Both : ::n::Base, ::Base {
+    int w;
+    Both() : ::n::Base(4), ::Base(), w(35) {}
+    int sum() { return ::n::Base::v + ::Base::v + w; }
+};
+int f() { Both b; return b.sum(); }
+'''
+DECLARED_QUALIFIED_CLASS_HEAD = '''
+struct Owner { struct Member; };
+struct Owner::Member { int v; };
+int f() { Owner::Member item{42}; return item.v; }
+'''
+NONADJACENT_CLASS_HEADS = (
+    'struct Base {}; struct Bad : : Base {};',
+    'struct Base {}; struct Bad :\n: Base {};',
+)
+
+
+def _class_head_compile_only(source, target, standard):
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.c.codegen.c_codegen import postprocess_ir_text
+    from pcc.ir import ir
+    from tests.cpp.owned_execution import generate_owned_cpp_unit
+
+    processed = units(source, target, standard)[0][1]
+    parser = CppParser(target_triple=target)
+    tree = parser.parse(processed, 'unit.cpp')
+    entry, = parser.scope.names['f'].overloads
+    assert entry.defined and entry.dtype == 'int' and entry.c_name == '_Z1fv'
+    assert any(isinstance(node, c_ast.FuncDef) and node.decl.name == entry.c_name
+               for node in tree.ext)
+    generator = generate_owned_cpp_unit(tree, processed, 'unit.cpp', target)
+    function = generator.module.get_global(entry.c_name)
+    assert isinstance(function, ir.Function) and not function.is_declaration
+    assert function.function_type.return_type == ir.IntType(32)
+    assert not function.function_type.args
+    text = postprocess_ir_text(str(generator.module))
+    parse_self_backend_module(text)
+    return parser, generator, text
+
+
+@pytest.mark.parametrize('standard', ('c++17', 'c++20'))
+@pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'))
+def test_inheritance_colon_before_global_scope_is_not_qualified_class_head(target, standard):
+    import re
+
+    parser, generator, text = _class_head_compile_only(GLOBAL_BASE_CLASS_HEAD, target, standard)
+    both = parser.scope.names['Both'].dtype
+    namespaced = parser.scope.names['n'].namespace_scope.names['Base'].dtype
+    global_base = parser.scope.names['Base'].dtype
+    assert namespaced is not global_base
+    assert tuple(base.dtype for base in both.definition.bases) == (namespaced, global_base)
+    method, = both.definition.scope.names['sum'].overloads
+    assert method.defined and method.c_name == '_ZN4Both3sumEv'
+    assert generator.module.get_global(method.c_name) is not None
+    body = re.search(r'(?m)^define[^\n]*@"?_Z1fv"?\([^\n]*\{\n(.*?)\n\}', text, re.S)
+    assert body is not None and method.c_name in body[1] and 'call i32' in body[1]
+
+
+@pytest.mark.parametrize('standard', ('c++17', 'c++20'))
+@pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'))
+def test_adjacent_scope_still_defines_declared_member_class(target, standard):
+    parser, _, _ = _class_head_compile_only(DECLARED_QUALIFIED_CLASS_HEAD, target, standard)
+    owner = parser.scope.names['Owner'].dtype
+    member = owner.definition.scope.names['Member'].dtype
+    assert member.complete and member.qualified_name == ('Owner', 'Member')
+
+
+@pytest.mark.parametrize('source', NONADJACENT_CLASS_HEADS)
+@pytest.mark.parametrize('standard', ('c++17', 'c++20'))
+@pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'))
+def test_nonadjacent_colons_do_not_make_scope_operator(target, standard, source):
+    with pytest.raises(CppDiagnostic):
+        CppParser(target_triple=target).parse(units(source, target, standard)[0][1], 'unit.cpp')
+
+
+@pytest.mark.parametrize('standard', ('c++17', 'c++20'))
+@pytest.mark.parametrize('source,valid', (
+    (GLOBAL_BASE_CLASS_HEAD, True), (DECLARED_QUALIFIED_CLASS_HEAD, True),
+    *((source, False) for source in NONADJACENT_CLASS_HEADS),
+), ids=('global-base', 'declared-member', 'space-between-colons', 'newline-between-colons'))
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_class_head_reference_syntax_only(source, valid, standard, tmp_path):
+    rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, standard)
+    assert rejected is not valid, message
