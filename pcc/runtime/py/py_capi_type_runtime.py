@@ -302,8 +302,10 @@ define_global_cstr("pcc_capi_type_name_ellipsis", "ellipsis")
 
 # --- Builtin type tokens ---------------------------------------------
 # Each token is the fake_libc _typeobject layout (52 x 8-byte words):
-# ob_base {refcount=1, type_tag=0, flags=0}, tp_name at word 4,
-# tp_flags at word 22 and tp_base at word 33, everything else zero.
+# ob_base {refcount=1, type_tag=0, flags=PY_FLAG_IMMORTAL}, tp_name at word 4,
+# tp_flags at word 22 and tp_base at word 33, everything else zero. C code
+# owns the type a call returns and releases it, so the token is immortal, as
+# CPython's static types are; its count would otherwise reach 0.
 # tp_flags is READY (0x1000) plus the Py_TPFLAGS_*_SUBCLASS bit CPython
 # gives the type (int and bool 1 << 24, list 1 << 25, tuple 1 << 26,
 # bytes 1 << 27, str 1 << 28, dict 1 << 29, type 1 << 31). As in CPython,
@@ -313,7 +315,7 @@ define_global_cstr("pcc_capi_type_name_ellipsis", "ellipsis")
 # word may only name a global already defined.
 define_global_struct_words(
     "PyBaseObject_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_object",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_object",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -324,49 +326,49 @@ define_global_struct_words(
 # word cannot name a function.
 define_global_struct_words(
     "PyType_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_type",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_type",
     912, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x80001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyTuple_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_tuple",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_tuple",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x4001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyList_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_list",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_list",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x2001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyDict_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_dict",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_dict",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x20001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyUnicode_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_str",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_str",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x10001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyLong_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_long",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_long",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyFloat_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_float",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_float",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -375,126 +377,126 @@ define_global_struct_words(
 # PyObject_TypeCheck(True, &PyLong_Type) and PyType_IsSubtype hold.
 define_global_struct_words(
     "PyBool_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_bool",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_bool",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyLong_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyBytes_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_bytes",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_bytes",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x8001000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyByteArray_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_bytearray",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_bytearray",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PySet_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_set",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_set",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyFrozenSet_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_frozenset",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_frozenset",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PySlice_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_slice",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_slice",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyRange_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_range",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_range",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyComplex_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_complex",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_complex",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyModule_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_module",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_module",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyFunction_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_function",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_function",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyCFunction_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_cfunction",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_cfunction",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyMemberDescr_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_member_descr",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_member_descr",
     56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyGetSetDescr_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_getset_descr",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_getset_descr",
     56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyMethodDescr_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_method_descr",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_method_descr",
     56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyClassMethodDescr_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_classmethod_descr",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_classmethod_descr",
     56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyWrapperDescr_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_wrapper_descr",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_wrapper_descr",
     56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyDictProxy_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_dictproxy",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_dictproxy",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyMemoryView_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_memoryview",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_memoryview",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -504,21 +506,21 @@ define_global_struct_words(
 # Py_TYPE(Py_Ellipsis) &PyEllipsis_Type.
 define_global_struct_words(
     "_PyNone_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_none",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_none",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "_PyNotImplemented_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_notimplemented",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_notimplemented",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_struct_words(
     "PyEllipsis_Type",
-    1, 0, 0, 0, "pcc_capi_type_name_ellipsis",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_ellipsis",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
