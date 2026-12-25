@@ -524,6 +524,9 @@ def run_codegen_worker(
                         break
                 codegen._skip_program_main = module_name != entry_module
                 codegen._sibling_module_inits = sibling_inits
+                if module_name == entry_module:
+                    from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
+                    codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
                 codegen._program_module_names = (
                     program_names if isinstance(program_names, ProgramNames) else set(module_names)
                 )

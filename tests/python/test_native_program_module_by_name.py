@@ -77,3 +77,50 @@ def test_program_matches_cpython(tmp_path, pcc_runtime_archive, python_program_c
         want = result([sys.executable] + command)
         assert want[0] == code, want[2]
         assert result([str(binary)] + command) == want
+
+
+@pytest.mark.integration
+def test_program_with_linked_but_unimported_semaphore_provider_starts_normally(
+    tmp_path, pcc_runtime_archive, python_program_compiler,
+):
+    """A linked optional provider must not initialize before ordinary argv.
+
+    Keep test_program_matches_cpython's explicit import and semaphore
+    capability contract separate; this test's child needs no semaphore.
+    """
+    (tmp_path / "multiprocessing").mkdir()
+    (tmp_path / "multiprocessing" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "multiprocessing" / "child.py").write_text(_CHILD, encoding="utf-8")
+    program, binary = tmp_path / "program.py", tmp_path / "program"
+    program.write_text(_PROGRAM + '''
+def use_semaphore():
+    import _multiprocessing
+    return _multiprocessing
+
+print("semaphore imported", "_multiprocessing" in sys.modules)
+''', encoding="utf-8")
+    python_program_compiler(str(program), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+
+    def result(command):
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=tmp_path)
+        return done.returncode, done.stdout, done.stderr
+
+    for arguments in ([], ["a", "-o", "b", "--backend", "self"], ["-c", "other", "words"]):
+        expected = result([sys.executable, str(program)] + arguments)
+        assert expected[0] == 0 and "semaphore imported False" in expected[1]
+        assert result([str(binary)] + arguments) == expected
+    if sys.platform == "win32":
+        command = ["-c", f"from multiprocessing.child import main; main({str(program)!r}, 0)"]
+        code, stdout, stderr = result([str(binary)] + command)
+        assert code == 1 and not stdout
+        assert "ImportError: _multiprocessing is not implemented for Windows" in stderr
+        return
+    for options, prefix, suffix, code in (
+        ([], "", ["--multiprocessing-fork"], 0),
+        (["-X", "dev"], "", [], 3),
+        ([], "import sys; ", ["one", "two"], 0),
+    ):
+        command = options + ["-c", prefix + f"from multiprocessing.child import main; main({str(program)!r}, {code})"] + suffix
+        expected = result([sys.executable] + command)
+        assert expected[0] == code and "semaphore imported False" in expected[1]
+        assert result([str(binary)] + command) == expected

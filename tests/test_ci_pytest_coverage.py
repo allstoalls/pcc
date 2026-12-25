@@ -351,14 +351,16 @@ def _prerequisite_job(platform, conclusion="skipped"):
                             conclusion=conclusion)])
 
 
-def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs, *, corrupt=None):
+def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs, *, corrupt=None,
+                                direct_jobs=None, after_terminal=None, identity=None):
     import io
     from urllib.parse import parse_qs, urlparse
     import urllib.request
 
     output = tmp_path / "prerequisite-output"
     output.unlink(missing_ok=True)
-    for key, value in _PREREQUISITE_IDENTITY.items():
+    identity = _PREREQUISITE_IDENTITY if identity is None else identity
+    for key, value in identity.items():
         monkeypatch.setenv("GITHUB_" + key.upper(), value)
     monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
     monkeypatch.setenv("GH_TOKEN", "test-token")
@@ -372,24 +374,38 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
         query = parse_qs(url.query)
         assert url.scheme == "https" and url.netloc == "api.github.com"
         assert request.get_header("Authorization") == "Bearer test-token" and timeout == 10
-        assert query.pop("per_page") == ["100"]
-        page = int(query.pop("page")[0])
-        if url.path == "/repos/allstoalls/pcc/actions/runs/4321/artifacts":
-            name, = query.pop("name")
-            assert not query and name in artifacts
-            key, rows, label = "artifacts", artifacts[name], name
+        repo = "/repos/" + identity["repository"] + "/actions/"
+        if url.path.startswith(repo + "jobs/"):
+            assert not query and direct_jobs is not None
+            job_id = int(url.path.removeprefix(repo + "jobs/"))
+            calls.append(("job-detail", job_id))
+            payload = direct_jobs[job_id]
+            if isinstance(payload, Exception):
+                raise payload
+            more = False
         else:
-            assert url.path == "/repos/allstoalls/pcc/actions/runs/4321/attempts/3/jobs"
-            assert not query
-            key, rows, label = "jobs", jobs, "jobs"
-        calls.append((label, page))
-        if isinstance(rows, Exception):
-            raise rows
-        page_rows = rows[(page - 1) * 100:page * 100]
-        payload = {"total_count": len(rows), key: page_rows}
-        more = len(rows) > page * 100
-        if corrupt:
-            payload, more = corrupt(label, page, payload, more)
+            assert query.pop("per_page") == ["100"]
+            page = int(query.pop("page")[0])
+            base = repo + "runs/" + identity["run_id"]
+            if url.path == base + "/artifacts":
+                name, = query.pop("name")
+                assert not query and name in artifacts
+                rows = artifacts[name]
+                if after_terminal is not None and (name, 1) in calls and name in after_terminal:
+                    rows = after_terminal[name]
+                key, label = "artifacts", name
+            else:
+                assert url.path == base + "/attempts/" + identity["run_attempt"] + "/jobs"
+                assert not query
+                key, rows, label = "jobs", jobs, "jobs"
+            calls.append((label, page))
+            if isinstance(rows, Exception):
+                raise rows
+            page_rows = rows[(page - 1) * 100:page * 100]
+            payload = {"total_count": len(rows), key: page_rows}
+            more = len(rows) > page * 100
+            if corrupt:
+                payload, more = corrupt(label, page, payload, more)
         response = io.BytesIO(json.dumps(payload).encode())
         response.status = 200
         response.headers = {"Link": 'rel="next"' if more else ""}
@@ -400,7 +416,7 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
     exec(compile(source, "<workflow prerequisite inventory>", "exec"), {})
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     receipt = json.loads((tmp_path / "pytest-stage1-prerequisites.json").read_text())
-    assert receipt["context"] == _PREREQUISITE_IDENTITY
+    assert receipt["context"] == identity
     dispatched = json.loads(values["jobs"])
     assert values["status"] == receipt["status"]
     # Every original matrix row occurs exactly once in the explicit inventory.
@@ -409,7 +425,8 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
     assert dispatched == [row for row in planned if any(
         (row["platform"], row["marker"], row["partition"]) ==
         (part["platform"], part["marker"], part["partition"])
-        and part["status"] != "UNRUN_PREREQUISITE" for part in receipt["partitions"])]
+        and part["status"] not in ("UNRUN_PREREQUISITE", "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT")
+        for part in receipt["partitions"])]
     assert receipt["planned_jobs"] == len(planned)
     assert receipt["scheduled_jobs"] == len(dispatched)
     assert receipt["unrun_jobs"] == len(planned) - len(dispatched)
@@ -527,6 +544,146 @@ def test_stage1_prerequisite_missing_metadata_needs_proven_skipped_upload(tmp_pa
         tmp_path, monkeypatch, planned, artifacts, jobs, corrupt=corrupt)
     assert dispatched == planned and receipt["status"] == "UNRESOLVED"
     assert receipt["artifacts"][p]["status"] == "UNKNOWN"
+
+
+def _never_dispatched_job(platform, *, identity=None, job_id=None):
+    identity = _PREREQUISITE_IDENTITY if identity is None else identity
+    row = _prerequisite_job(platform)
+    row.update(id=row["id"] if job_id is None else job_id, run_id=int(identity["run_id"]),
+               run_attempt=int(identity["run_attempt"]), head_sha=identity["sha"],
+               status="completed", conclusion="cancelled", steps=[], runner_id=0,
+               runner_name="", runner_group_id=0, runner_group_name="",
+               completed_at="2026-12-25T01:38:30Z")
+    return row
+
+
+def test_stage1_prerequisite_historical_50_never_dispatched_mac_avoids_37_doomed_jobs(tmp_path, monkeypatch):
+    import copy
+    # Exact terminal #50 producer from the complete attempt jobs census; a
+    # separate GET is modeled with those same observed fields, not inferred
+    # from a cancelled status. The original preflight dispatched 37 Mac jobs.
+    identity = dict(repository="allstoalls/pcc", sha="bba390c27fdd7ed6a349b6c1f93c02e781dfb5d3",
+                    run_id="51699967999", run_attempt="1")
+    planned, _ = planned_jobs(tmp_path, "both")
+    mac = _never_dispatched_job("macos-arm64", identity=identity, job_id=159818871469)
+    actual_ids = {"linux-x86_64": 159818871485, "linux-aarch64": 159818871494,
+                  "windows-x86_64": 159818871492}
+    jobs = [mac]
+    for platform, job_id in actual_ids.items():
+        row = _prerequisite_job(platform)
+        row.update(id=job_id, run_id=51699967999, run_attempt=1, head_sha=identity["sha"])
+        jobs.append(row)
+    artifacts = {f"stage1-native-{platform}-{identity['sha']}-1": [] for platform in coverage.PLATFORMS}
+    dispatched, receipt, calls = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, jobs, identity=identity,
+        direct_jobs={mac["id"]: copy.deepcopy(mac)})
+    assert len(planned) == 148 and sum(row["platform"] == "macos-arm64" for row in planned) == 37
+    assert dispatched == [] and receipt["status"] == "UNRESOLVED" and receipt["unrun_jobs"] == 148
+    blocked = receipt["artifacts"]["macos-arm64"]
+    assert blocked["status"] == "CANCELLED_NO_RUNNER_NO_ARTIFACT"
+    assert blocked["artifact_ids"] == blocked["artifact_ids_after_terminal"] == []
+    assert blocked["cancelled_no_runner"]["steps"] == [] and blocked["cancelled_no_runner"]["runner_id"] == 0
+    parts = [part for part in receipt["partitions"] if part["platform"] == "macos-arm64"]
+    assert sum(len(part["jobs"]) for part in parts) == 37
+    assert all(part["status"] == "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT" for part in parts)
+    assert calls[-2:] == [("job-detail", mac["id"]), (blocked["name"], 1)]
+
+
+@pytest.mark.parametrize("fault", [
+    "head_sha", "wrong_attempt", "wrong_run", "runner_assigned", "group_assigned",
+    "runner_named", "group_named", "missing_runner", "nonempty_steps", "null_steps",
+    "not_terminal", "not_cancelled", "bool_runner_id", "empty_completion",
+    "detail_network", "detail_wrong_id", "detail_wrong_head", "detail_wrong_attempt",
+    "detail_wrong_completion", "detail_runner_assigned", "detail_missing_group",
+    "detail_nonempty_steps", "detail_null_steps", "detail_not_cancelled",
+    "recheck_network", "recheck_duplicate", "recheck_wrong_run", "recheck_partial",
+])
+def test_stage1_prerequisite_uncertain_no_runner_never_suppresses_mac(tmp_path, monkeypatch, fault):
+    import copy
+    planned, _ = planned_jobs(tmp_path, "both")
+    platform = "macos-arm64"
+    name = _stage1_name(platform)
+    jobs = [_never_dispatched_job(platform)]
+    detail = copy.deepcopy(jobs[0])
+    artifacts = {_stage1_name(p): [_stage1_record(p)] for p in coverage.PLATFORMS}
+    artifacts[name] = []
+    followup = {}
+    corrupt = None
+    count = 0
+    changes = {
+        "head_sha": ("head_sha", "wrong"), "wrong_attempt": ("run_attempt", 2),
+        "wrong_run": ("run_id", 4320), "runner_assigned": ("runner_id", 11),
+        "group_assigned": ("runner_group_id", 12), "runner_named": ("runner_name", "runner"),
+        "group_named": ("runner_group_name", "group"), "nonempty_steps": ("steps", [{"name": "Set up job"}]),
+        "null_steps": ("steps", None), "not_terminal": ("status", "in_progress"),
+        "not_cancelled": ("conclusion", "failure"), "bool_runner_id": ("runner_id", False),
+        "empty_completion": ("completed_at", ""),
+    }
+    if fault in changes:
+        field, value = changes[fault]
+        jobs[0][field] = value
+    elif fault == "missing_runner":
+        del jobs[0]["runner_id"]
+    elif fault == "detail_network":
+        detail = OSError("single job API unavailable")
+    elif fault.startswith("detail_"):
+        field, value = {
+            "detail_wrong_id": ("id", 54321), "detail_wrong_head": ("head_sha", "wrong"),
+            "detail_wrong_attempt": ("run_attempt", 2), "detail_wrong_completion": ("completed_at", "later"),
+            "detail_runner_assigned": ("runner_id", 11), "detail_missing_group": ("runner_group_id", None),
+            "detail_nonempty_steps": ("steps", [{"name": "Set up job"}]), "detail_null_steps": ("steps", None),
+            "detail_not_cancelled": ("conclusion", "failure"),
+        }[fault]
+        if fault == "detail_missing_group":
+            del detail[field]
+        else:
+            detail[field] = value
+    elif fault == "recheck_network":
+        followup[name] = OSError("artifact recheck unavailable")
+    elif fault == "recheck_duplicate":
+        followup[name] = [_stage1_record(platform), dict(_stage1_record(platform), id=600)]
+    elif fault == "recheck_wrong_run":
+        followup[name] = [_stage1_record(platform)]
+        followup[name][0]["workflow_run"]["id"] = 4320
+    else:
+        def corrupt(label, page, payload, more):
+            nonlocal count
+            if label == name:
+                count += 1
+                if count == 2:
+                    return {"total_count": 1, "artifacts": []}, False
+            return payload, more
+    dispatched, receipt, _ = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, jobs, corrupt=corrupt,
+        direct_jobs={jobs[0]["id"]: detail}, after_terminal=followup)
+    assert dispatched == planned and receipt["status"] == "UNRESOLVED"
+    assert receipt["artifacts"][platform]["status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("availability", ["already-present", "present-after-terminal", "expired-after-terminal"])
+def test_stage1_prerequisite_any_available_artifact_still_schedules_mac(tmp_path, monkeypatch, availability):
+    import copy
+    planned, _ = planned_jobs(tmp_path, "both")
+    platform = "macos-arm64"
+    name = _stage1_name(platform)
+    mac = _never_dispatched_job(platform)
+    artifacts = {_stage1_name(p): [_stage1_record(p)] for p in coverage.PLATFORMS}
+    after_terminal = {}
+    if availability != "already-present":
+        artifacts[name] = []
+        after_terminal[name] = [_stage1_record(platform, expired=availability == "expired-after-terminal")]
+    dispatched, receipt, calls = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, [mac], direct_jobs={mac["id"]: copy.deepcopy(mac)},
+        after_terminal=after_terminal)
+    if availability == "expired-after-terminal":
+        assert receipt["artifacts"][platform]["status"] == "EXPIRED"
+        assert dispatched == [row for row in planned if row["platform"] != platform]
+        assert receipt["status"] == "UNRESOLVED"
+    else:
+        assert receipt["artifacts"][platform]["status"] == "PRESENT" and dispatched == planned
+        assert receipt["status"] == "READY"
+    assert (("job-detail", mac["id"]) in calls) == (availability != "already-present")
+
 
 
 @pytest.mark.parametrize("prior,gate_result,gate_status,final", [
