@@ -245,14 +245,16 @@ def test_binder_contract_owned_ir(tmp_path, monkeypatch, cell_id):
     surface, case = cell_id.split("--")
     if case in ("sole_star_iteration_late", "mixed_star_iteration_early", "multiple_star_iteration_early"):
         kw = body.group(0).index("@user_binder_entry_step_kw(")
-        expansion = body.group(0).index("@py_list_extend(")
+        # One star becomes the tuple of positional arguments. With others it
+        # extends a list of them.
+        expansion = re.search(r"@py_(tuple_loop_source|list_extend_items)\(", body.group(0)).start()
         assert (kw < expansion) is (case == "sole_star_iteration_late")
     if case in ("required_mixed", "reordered_evaluation"):
         owner = "binder_provider" if surface.startswith("imported_") else "binder_entry"
         suffix = ("Box___init__" if surface.endswith("_constructor") else
                   "Holder_target" if surface.endswith("_method") else "target")
         target = "user_" + owner + "_" + suffix
-        binder_calls = len(re.findall(r"\bcall [^\n]*@py_obj_call_slots\(", body.group(0)))
+        binder_calls = len(re.findall(r"\bcall [^\n]*@py_obj_call_(?:slots|keywords_borrowed_roots)\(", body.group(0)))
         direct_calls = len(re.findall(r"\bcall [^\n]*@" + target + r"\(", body.group(0)))
         # Keywords in formal order bind statically wherever the target's
         # signature is known; reordered keywords always use the binder.
