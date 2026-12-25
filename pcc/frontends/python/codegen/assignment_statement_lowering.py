@@ -450,6 +450,48 @@ def _unpack_local_names(host, target):
     return names
 
 
+def loop_unpack_names(host, stmt):
+    """The target names of the loop ``stmt`` when its first statement unpacks
+    the hidden item into locals by _emit_local_names_unpack, else None."""
+    first = stmt.body[0] if stmt.body else None
+    if (not isinstance(first, Assign) or len(first.targets) != 1
+            or not isinstance(first.targets[0], (TupleExpr, ListExpr))
+            or not isinstance(first.value, Name) or first.value.ident != stmt.target.ident
+            or first.value.ident not in host._for_unpack_temporary_names
+            or not _assign_uses_owned_unpack(host, first.value)):
+        return None
+    return _unpack_local_names(host, first.targets[0])
+
+
+def unpack_root_arguments(host, names):
+    """The addresses of the roots of ``names``, the mask of the roots that
+    own their values now, and the flags that say so."""
+    roots = host._alloca_in_entry(ir.ArrayType(_CSTR, len(names)), name=host._fresh("unpack.local.roots"))
+    owned = ir.Constant(_I64, 0)
+    flags = []
+    for index, name in enumerate(names):
+        slot = host.env[name.ident][0]
+        host._ensure_local_gc_frame_root(name.ident, slot, _CSTR, allow_module=True)
+        flag = host._ensure_owned_local_flag(name.ident, slot)
+        flags.append(flag)
+        bit = host.builder.zext(host.builder.load(flag, name=host._fresh("unpack.local.owned")), _I64)
+        if index:
+            bit = host.builder.shl(bit, ir.Constant(_I64, index))
+        owned = host.builder.or_(owned, bit) if index else bit
+        host.builder.store(
+            host._as_gc_ptr(slot),
+            host.builder.gep(roots, [ir.Constant(_I32, 0), ir.Constant(_I32, index)], inbounds=True),
+        )
+    return host._as_gc_ptr(roots), owned, flags
+
+
+def mark_unpacked(host, names, flags) -> None:
+    """The roots of ``names`` own the values that the runtime stored."""
+    for name, flag in zip(names, flags):
+        host.builder.store(ir.Constant(_I1, 1), flag)
+        mark_local_bound(host, name.ident)
+
+
 def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
     """Unpack an exact tuple or list by one call that stores in the locals.
 
@@ -471,27 +513,11 @@ def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
             source = host._emit_slot_call_operand(stmt.value, "unpack.source")
             host._iterator_install_cleanup(
                 (source,), previous if previous is not None else host._ensure_fn_err_exit())
-        count = len(names)
-        roots = host._alloca_in_entry(ir.ArrayType(_CSTR, count), name=host._fresh("unpack.local.roots"))
-        owned = ir.Constant(_I64, 0)
-        flags = []
-        for index, name in enumerate(names):
-            slot = host.env[name.ident][0]
-            host._ensure_local_gc_frame_root(name.ident, slot, _CSTR, allow_module=True)
-            flag = host._ensure_owned_local_flag(name.ident, slot)
-            flags.append(flag)
-            bit = host.builder.zext(host.builder.load(flag, name=host._fresh("unpack.local.owned")), _I64)
-            if index:
-                bit = host.builder.shl(bit, ir.Constant(_I64, index))
-            owned = host.builder.or_(owned, bit) if index else bit
-            host.builder.store(
-                host._as_gc_ptr(slot),
-                host.builder.gep(roots, [ir.Constant(_I32, 0), ir.Constant(_I32, index)], inbounds=True),
-            )
+        roots, owned, flags = unpack_root_arguments(host, names)
         done = host.builder.call(
             host.runtime["py_unpack_into_roots"],
             [host.builder.load(source, name=host._fresh("unpack.local.source")),
-             host._as_gc_ptr(roots), ir.Constant(_I64, count), owned],
+             roots, ir.Constant(_I64, len(names)), owned],
             name=host._fresh("unpack.local.done"),
         )
         fn = host.current_function
@@ -501,9 +527,7 @@ def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
         host.builder.cbranch(
             host.builder.icmp_signed("!=", done, ir.Constant(_I64, 0)), stored, general)
         host.builder.position_at_end(stored)
-        for name, flag in zip(names, flags):
-            host.builder.store(ir.Constant(_I1, 1), flag)
-            mark_local_bound(host, name.ident)
+        mark_unpacked(host, names, flags)
         if source_root is not None:
             host.builder.call(
                 host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(source), ir.Constant(_CSTR, None)])

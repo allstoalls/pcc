@@ -1,8 +1,10 @@
 """Unpacking into local roots gives each item one new owner, in its own root.
 
 ``py_unpack_into_roots`` first retains the items of a tuple or list and keeps
-them in the words of ``taken``. Then it stores the words in the roots of the
-targets and releases the old value of each root that owned it.
+them in the words of ``taken``. ``_zip_unpack`` keeps there the owners that
+the iterators of a zip() answer. Then ``py_unpack_store_roots`` stores the
+words in the roots of the targets and releases the old value of each root
+that owned it.
 
 ``upto(0, n)`` lists the positions 0 to n-1, each once. The items retained,
 the words that keep them, the words stored and the roots changed are these
@@ -11,9 +13,13 @@ item ``i``, and no other owner is made. The roots whose old value is released
 are those whose bit is set in ``owned``, each once: an old value that its
 root only borrowed keeps its count.
 
-The terms come from the source of the function. That every retain stands
-before the first release is checked there. It means that an item which is also
-an old value, or which only the source holds, still has an owner when a
+An iterator of a zip that ends or fails at position ``n`` leaves n owners in
+the words 0 to n-1. ``zip_dropped`` releases these words, each once and the
+last first, as the end of the tuple that zip() would have made does.
+
+The terms come from the source of the functions. That every owner is made
+before the first release is checked there. It means that an item which is
+also an old value, or which only the source holds, still has an owner when a
 release runs a finalizer. That a set bit is an element of the list, that the
 caller owns the source and that no other thread writes its roots are premises.
 """
@@ -23,8 +29,8 @@ from pcc.proof.arithmetic import nat_eq_true
 from pcc.proof.prelude import Eq, Refl, cong, decided, trans
 from pcc.proof.runtime import Bool, Nat, impossible, linear, rewrite
 from pcc.proof.unpack_roots_source import (
-    holds, list_items, list_words, released, retain_from, store_from, stored_roots, stored_words, tuple_items,
-    tuple_words,
+    holds, list_items, list_words, released, retain_from, store_from, stored_roots, stored_words,
+    tuple_items, tuple_words, zip_dropped, zip_from, zip_items, zip_words,
 )
 
 
@@ -79,6 +85,22 @@ def list_words_walk(index: Nat, words: Nat) -> Eq[list_words(index, words), upto
             return cong(lambda rest: [index, *rest], list_words_walk(index + 1, words - 1))
 
 
+def zip_items_walk(index: Nat, words: Nat) -> Eq[zip_items(index, words), upto(index, words)]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return cong(lambda rest: [index, *rest], zip_items_walk(index + 1, words - 1))
+
+
+def zip_words_walk(index: Nat, words: Nat) -> Eq[zip_words(index, words), upto(index, words)]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return cong(lambda rest: [index, *rest], zip_words_walk(index + 1, words - 1))
+
+
 def stored_words_walk(index: Nat, words: Nat) -> Eq[stored_words(index, words), upto(index, words)]:
     match words:
         case 0:
@@ -123,6 +145,31 @@ def list_owners_are_kept_in_place(words: Nat) -> Eq[list_words(retain_from(), wo
     return list_words_walk(0, words)
 
 
+def each_iterator_of_a_zip_steps_once(words: Nat) -> Eq[zip_items(zip_from(), words), upto(0, words)]:
+    return zip_items_walk(0, words)
+
+
+def zip_owners_are_kept_in_place(words: Nat) -> Eq[zip_words(zip_from(), words), upto(0, words)]:
+    return zip_words_walk(0, words)
+
+
+def below(words: Nat) -> list[Nat]:
+    """The positions under ``words``, the last first."""
+    match words:
+        case 0:
+            return []
+        case _:
+            return [words - 1, *below(words - 1)]
+
+
+def an_ended_zip_drops_what_it_took(words: Nat) -> Eq[zip_dropped(words), below(words)]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return cong(lambda rest: [words - 1, *rest], an_ended_zip_drops_what_it_took(words - 1))
+
+
 def every_root_gets_the_owner_of_its_item(
     words: Nat,
 ) -> Eq[stored_roots(store_from(), words), stored_words(store_from(), words)]:
@@ -148,6 +195,11 @@ def low_differs(low: Nat, high: Nat, below: Eq[low < high, True]) -> Eq[low == h
         lambda same: never(low == high, linear(nat_eq_true(low, high, same), below)), lambda no: no)
 
 
+def higher_differs(high: Nat, low: Nat, above: Eq[low < high, True]) -> Eq[high == low, False]:
+    return decided(high == low,
+        lambda same: never(high == low, linear(nat_eq_true(high, low, same), above)), lambda no: no)
+
+
 def no_position_twice(low: Nat, index: Nat, words: Nat, below: Eq[low < index, True]) -> Eq[holds(upto(index, words), low), False]:
     """The positions after ``low`` do not name it again."""
     match words:
@@ -155,3 +207,13 @@ def no_position_twice(low: Nat, index: Nat, words: Nat, below: Eq[low < index, T
             return Refl()
         case _:
             return rewrite(low_differs(low, index, below), no_position_twice(low, index + 1, words - 1, linear(below)))
+
+
+def not_dropped_twice(words: Nat, high: Nat, under: Eq[words <= high, True]) -> Eq[holds(below(words), high), False]:
+    """The positions under ``words`` do not name ``words`` or a later one."""
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return rewrite(higher_differs(high, words - 1, linear(under)),
+                           not_dropped_twice(words - 1, high, linear(under)))

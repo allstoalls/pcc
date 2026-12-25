@@ -695,7 +695,18 @@ def py_unpack_into_roots(source, roots, count: int, owned: int) -> int:
         pcc_list_unlock(source)
     else:
         return 0
-    index = 0
+    py_unpack_store_roots(taken, roots, count, owned)
+    return 1
+
+
+@c_abi_export("py_unpack_store_roots")
+def py_unpack_store_roots(taken, roots, count: int, owned: int) -> None:
+    """Move the ``count`` owners in the words of ``taken`` into the roots.
+
+    ``roots`` and ``owned`` are those of py_unpack_into_roots. The caller has
+    made every owner before, and keeps none.
+    """
+    index: int = 0
     while index < count:
         root = load_ptr(roots, index * C_POINTER_SIZE)
         if (owned & logical_shift_left_i64(1, index)) != 0:
@@ -703,7 +714,6 @@ def py_unpack_into_roots(source, roots, count: int, owned: int) -> int:
         else:
             store_ptr(root, 0, load_ptr(taken, index * C_POINTER_SIZE))
         index = index + 1
-    return 1
 
 
 @c_abi_export("py_tuple_getitem")

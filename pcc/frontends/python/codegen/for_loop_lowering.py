@@ -10,6 +10,11 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListExpr, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.assignment_statement_lowering import (
+    loop_unpack_names,
+    mark_unpacked,
+    unpack_root_arguments,
+)
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step
 from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks, resumable_loop_else
@@ -2146,6 +2151,10 @@ class ForLoopLoweringMixin:
             stmt.target.ty,
         )
 
+        # The runtime can put the items of a zip, or of a tuple in a list,
+        # straight into the locals of the target.
+        unpack_names = loop_unpack_names(self, stmt) if private_cursor is not None else None
+
         header_bb = fn.append_basic_block(name=self._fresh("for.obj.next"))
         body_bb = fn.append_basic_block(name=self._fresh("for.obj.body"))
         latch_bb = fn.append_basic_block(name=self._fresh("for.obj.latch"))
@@ -2156,6 +2165,9 @@ class ForLoopLoweringMixin:
 
         self.builder.branch(header_bb)
         self.builder.position_at_end(header_bb)
+        unpacked_bb = None
+        if unpack_names is not None:
+            unpacked_bb = self._emit_for_unpack_step(iter_slot, private_cursor, unpack_names, maybe_end_bb)
         if private_cursor is not None:
             item = self.builder.call(
                 self.runtime["py_obj_private_for_next"],
@@ -2196,7 +2208,13 @@ class ForLoopLoweringMixin:
         _for_store_owned_target(self, target_ident, slot, item)
         self.loop_stack.append((latch_bb, end_bb, self._loop_finally_base()))
         mark_bound_target(self, stmt.target)
-        self._emit_stmts(stmt.body)
+        body = stmt.body
+        if unpacked_bb is not None:
+            self._emit_stmts(body[:1])
+            body = body[1:]
+            self.builder.branch(unpacked_bb)
+            self.builder.position_at_end(unpacked_bb)
+        self._emit_stmts(body)
         self.loop_stack.pop()
         if not self._builder_block_is_terminated():
             self.builder.branch(latch_bb)
@@ -2267,6 +2285,35 @@ class ForLoopLoweringMixin:
             )
         if generator_iter_slot is not None:
             self._clear_generator_for_iterator(generator_iter_slot)
+
+    def _emit_for_unpack_step(self, iter_slot, cursor, names, end_bb):
+        """Try one step of a private loop that stores the items in ``names``.
+
+        Returns the block in which the names have them; the builder is where
+        the general step follows. The end of the loop, or an error, goes to
+        ``end_bb``.
+        """
+        fn = self.current_function
+        roots, owned, flags = unpack_root_arguments(self, names)
+        state = self.builder.call(
+            self.runtime["py_obj_private_for_unpack"],
+            [self._as_gc_ptr(iter_slot), self._as_gc_ptr(cursor), roots, ir.Constant(_I64, len(names)), owned],
+            name=self._fresh("for.unpack.state"),
+        )
+        stored_bb = fn.append_basic_block(name=self._fresh("for.unpack.stored"))
+        other_bb = fn.append_basic_block(name=self._fresh("for.unpack.other"))
+        general_bb = fn.append_basic_block(name=self._fresh("for.unpack.general"))
+        unpacked_bb = fn.append_basic_block(name=self._fresh("for.unpack.ready"))
+        self.builder.cbranch(
+            self.builder.icmp_signed("==", state, ir.Constant(_I64, 2)), stored_bb, other_bb)
+        self.builder.position_at_end(stored_bb)
+        mark_unpacked(self, names, flags)
+        self.builder.branch(unpacked_bb)
+        self.builder.position_at_end(other_bb)
+        self.builder.cbranch(
+            self.builder.icmp_signed("==", state, ir.Constant(_I64, 0)), end_bb, general_bb)
+        self.builder.position_at_end(general_bb)
+        return unpacked_bb
 
     def _emit_for_str_chars(self, stmt: For, iter_val: ir.Value) -> None:
         """StrType for-loop over codepoints with a byte cursor.

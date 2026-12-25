@@ -1,14 +1,17 @@
-"""Project the loops of py_unpack_into_roots from py_tuple.py.
+"""Project the loops that unpack into local roots, from py_tuple.py and py_iter.py.
 
-The first loop, one for a tuple and one for a list, retains each item of the
-source and keeps it in a word of ``taken``. The last loop stores each word in
-its root and releases the old value of a root whose bit is set in ``owned``.
+py_unpack_into_roots retains each item of a tuple or list and keeps it in a
+word of ``taken``. _zip_unpack keeps there what each iterator of a zip()
+answers, and releases these owners when an iterator ends or fails.
+py_unpack_store_roots stores each word in its root and releases the old value
+of a root whose bit is set in ``owned``.
 
 This translator reads from the source where each loop starts and how it steps,
-which item it reads, which word it writes and reads, which root it writes and
-which bit it asks for. A digest covers everything else in the function, such
-as the order of the loops and what runs before the first. After a change
-there, review the projection and run this module with ``--locks``.
+which item it reads, which word it writes, reads and releases, which root it
+writes and which bit it asks for. A digest covers everything else in the
+functions, such as the order of the loops and what runs before the first.
+After a change there, review the projection and run this module with
+``--locks``.
 """
 from __future__ import annotations
 
@@ -18,8 +21,12 @@ import sys
 
 from pcc.proof.extract_keyword_words import bit, digest, loop, require, taken as term
 
-SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_tuple.py'
-FUNCTION = 'py_unpack_into_roots'
+RUNTIME = Path(__file__).resolve().parents[1] / 'runtime/py'
+FUNCTIONS = {
+    'py_unpack_into_roots': 'py_tuple.py',
+    'py_unpack_store_roots': 'py_tuple.py',
+    '_zip_unpack': 'py_iter.py',
+}
 
 
 def scaled(node):
@@ -74,37 +81,78 @@ def storing(node):
     return root, words[0], held
 
 
-def project(text=None):
-    tree = ast.parse(SOURCE.read_text(encoding='utf-8') if text is None else text)
-    found = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == FUNCTION]
-    require(len(found) == 1, FUNCTION)
-    node = found[0]
-    if ast.get_docstring(node) is not None:
-        node.body = node.body[1:]
+def stepping(node):
+    """The iterator that a loop over a zip steps, the word that keeps its
+    item, the step, and how the loop goes back and which word it releases
+    when an iterator has no item."""
+    require(len(node.body) == 4 and isinstance(node.body[1], ast.If) and not node.body[1].orelse, 'stepping loop')
+    address = call(assigned(node.body[0], 'item'), '_adapter_step', 1)[0]
+    address = call(call(address, 'pcc_gc_load_ptr', 2)[1], 'ptr_add', 2)[1]
+    require(ast.unparse(address).startswith('PYTUPLEOBJECT_ITEMS_OFFSET + '), 'iterator')
+    iterator = scaled(address.right)
+    ending = node.body[1].body
+    require(len(ending) == 4 and ast.unparse(ending[0]) == 'ended: int = index', 'position without an item')
+    release = ending[1]
+    require(isinstance(release, ast.While) and ast.unparse(release.test) == 'index > 0'
+            and len(release.body) == 2, 'releasing loop')
+    down = assigned(release.body[0], 'index')
+    require(isinstance(down, ast.BinOp) and isinstance(down.op, ast.Sub) and ast.unparse(down.left) == 'index',
+            'step down')
+    back = term(down, 'right')
+    dropped = scaled(call(call(statement(release.body[1]), 'py_decref', 1)[0], 'load_ptr', 2)[1])
+    place = call(statement(node.body[2]), 'store_ptr', 3)
+    require(ast.unparse(place[0]) == 'taken' and ast.unparse(place[2]) == 'item', 'kept item')
+    return iterator, scaled(place[1]), term(node.body[3], 'value'), back, dropped
+
+
+def definition(text, name):
+    found = [node for node in ast.parse(text).body if isinstance(node, ast.FunctionDef) and node.name == name]
+    require(len(found) == 1, name)
+    if ast.get_docstring(found[0]) is not None:
+        found[0].body = found[0].body[1:]
+    return found[0]
+
+
+def source(name):
+    return (RUNTIME / FUNCTIONS[name]).read_text(encoding='utf-8')
+
+
+def project(changed=None):
+    """The terms of each loop and the digest of each function; ``changed``
+    has other source text for some of the functions."""
+    nodes = {name: definition((changed or {}).get(name) or source(name), name) for name in FUNCTIONS}
+    terms = {}
+    node = nodes['py_unpack_into_roots']
     kinds = [item for item in node.body if isinstance(item, ast.If) and ast.unparse(item.test) == 'tag == PY_TYPE_TUPLE']
     require(len(kinds) == 1 and len(kinds[0].orelse) == 1, 'kinds of source')
     listed = kinds[0].orelse[0]
     require(isinstance(listed, ast.If) and ast.unparse(listed.test) == 'tag == PY_TYPE_LIST', 'list source')
-    start = [item for item in node.body if isinstance(item, ast.AnnAssign) and ast.unparse(item.target) == 'index']
-    require(len(start) == 1 and node.body.index(start[0]) + 1 == node.body.index(kinds[0]), 'first index')
-    first = term(start[0], 'value')
-    terms = {'first': first}
+    begins = [item for item in node.body if isinstance(item, ast.AnnAssign) and ast.unparse(item.target) == 'index']
+    require(len(begins) == 1 and node.body.index(begins[0]) + 1 == node.body.index(kinds[0]), 'first index')
+    terms['first'] = term(begins[0], 'value')
     for name, body in (('tuple', kinds[0].body), ('list', listed.body)):
         loops = [item for item in body if isinstance(item, ast.While)]
         require(len(loops) == 1 and ast.unparse(loops[0].test) == 'index < count', 'retaining loop')
         item, place = retaining(loops[0])
         terms[name] = (item, place, term(loops[0].body[-1], 'value'))
-    last, begin, step = loop(node.body, 'index < count', 0)
-    require(node.body.index(last) > node.body.index(kinds[0]), 'every retain before every release')
+    last, begin, step = loop(nodes['py_unpack_store_roots'].body, 'index < count', 0)
     terms['store'] = (begin, step, *storing(last))
-    return terms, {FUNCTION: digest(node)}
+    zipped = nodes['_zip_unpack']
+    steps = [item for item in zipped.body if isinstance(item, ast.While)]
+    require(len(steps) == 1 and ast.unparse(steps[0].test) == 'index < count', 'zip loop')
+    begins = zipped.body[zipped.body.index(steps[0]) - 1]
+    require(isinstance(begins, ast.AnnAssign) and ast.unparse(begins.target) == 'index', 'first iterator')
+    terms['zip'] = (term(begins, 'value'), *stepping(steps[0]))
+    return terms, {name: digest(node) for name, node in nodes.items()}
 
 
 LOCKS = {
-    'py_unpack_into_roots': 'e5f9eefce13b18dea3f178b6f3e5d4901cce16134863642c9123633ae0d73f45',
+    'py_unpack_into_roots': '0de3dc7de1d65aa0561218d88340907303cd67d8f01105effb43270fd6bee6e1',
+    'py_unpack_store_roots': '42d2cd91b5719e69cd6e2f3e5de31afa5533f5d8e57c392d82169cc868c4ff2c',
+    '_zip_unpack': 'ff66cb6f689793fe452162184335e3e37076d19d14bb0c0f5c6896aee0348104',
 }
 
-HEADER = '''"""The loops of py_unpack_into_roots, projected from py_tuple.py.
+HEADER = '''"""The loops that unpack into local roots, projected from py_tuple.py and py_iter.py.
 
 Generated by python -m pcc.proof.extract_unpack_roots. Do not edit.
 """
@@ -149,20 +197,38 @@ def store_from() -> Nat:
     return {begin}
 '''
 
+DROPPED = '''
+def zip_from() -> Nat:
+    return {first}
 
-def translate(text=None):
-    terms, locks = project(text)
-    changed = [name for name in locks if locks[name] != LOCKS.get(name)]
-    require(not changed, 'changed control or owner: ' + ', '.join(changed))
+
+def dropped_word(index: Nat) -> Nat:
+    return {position}
+
+
+def zip_dropped(index: Nat) -> list[Nat]:
+    match index:
+        case 0:
+            return []
+        case _:
+            return [dropped_word(index - {back}), *zip_dropped(index - {back})]
+'''
+
+
+def translate(changed=None):
+    terms, locks = project(changed)
+    differ = [name for name in locks if locks[name] != LOCKS.get(name)]
+    require(not differ, 'changed control or owner: ' + ', '.join(differ))
     out = [HEADER]
-    for kind in ('tuple', 'list'):
-        item, place, step = terms[kind]
+    first, *zipped, back, position = terms['zip']
+    for kind, (item, place, step) in (('tuple', terms['tuple']), ('list', terms['list']), ('zip', zipped)):
         out.append(WALK.format(name=kind + '_items', position=item, step=step))
         out.append(WALK.format(name=kind + '_words', position=place, step=step))
     begin, step, root, word, held = terms['store']
     out.append(WALK.format(name='stored_words', position=word, step=step))
     out.append(WALK.format(name='stored_roots', position=root, step=step))
     out.append(RELEASED.format(held=held, root=root, step=step, first=terms['first'], begin=begin))
+    out.append(DROPPED.format(first=first, position=position, back=back))
     return '\n'.join(out)
 
 

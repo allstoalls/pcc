@@ -10,6 +10,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_FLAG_ITER_DICT,
@@ -31,6 +32,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
+    PYINSTANCEOBJECT_FIELDS_OFFSET,
 )
 
 from pcc import i64
@@ -82,6 +84,8 @@ py_list_get      = extern("py_list_get",      (c_ptr, c_int64),         c_ptr)
 py_list_new      = extern("py_list_new",      (c_int64,),               c_ptr)
 py_list_append   = extern("py_list_append",   (c_ptr, c_ptr),           c_void)
 py_tuple_len     = extern("py_tuple_len",     (c_ptr,),                 c_int64)
+py_unpack_into_roots = extern("py_unpack_into_roots", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_unpack_store_roots = extern("py_unpack_store_roots", (c_ptr, c_ptr, c_int64, c_int64), c_void)
 py_tuple_get     = extern("py_tuple_get",     (c_ptr, c_int64),         c_ptr)
 py_str_len       = extern("py_str_len",       (c_ptr,),                 c_int64)
 py_str_byte_len  = extern("py_str_byte_len",  (c_ptr,),                 c_int64)
@@ -558,6 +562,40 @@ def py_obj_private_for_next(owner_slot, cursor):
 
 
 @c_abi_export("py_obj_unpack_iter")
+@c_abi_export("py_obj_private_for_unpack")
+def py_obj_private_for_unpack(owner_slot, cursor, roots, count: int, owned: int) -> int:
+    """One step of a private loop whose item goes to ``count`` local names.
+
+    ``roots`` and ``owned`` are those of py_unpack_into_roots. 2: the items
+    are in the roots, and no tuple was made or kept for them. 1: nothing
+    changed; the caller takes this step with py_obj_private_for_next and
+    unpacks its item. 0: the loop ended or failed, as when that function
+    answers NULL.
+
+    A zip() gives its items here without its tuple. A list gives them from
+    an item that is an exact tuple or list of this length.
+    """
+    index: int = load_i64(cursor, 0)
+    current = load_ptr(owner_slot, 0)
+    if index < 0:
+        if py_iter_adapter_kind(current) == _ADAPTER_ZIP:
+            return _zip_unpack(current, roots, count, owned)
+        return 1
+    if (ptr_is_null(current) != 0 or _type_of(current) != PY_TYPE_LIST
+            or load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0):
+        return 1
+    if index >= py_list_len(current):
+        return 1
+    item = py_list_get(current, index)
+    if ptr_is_null(item) != 0:
+        return 1
+    stored: int = py_unpack_into_roots(item, roots, count, owned)
+    if stored != 0:
+        store_i64(cursor, 0, index + 1)
+    py_decref(item)
+    return 1 + stored
+
+
 def py_obj_unpack_iter(o):
     """iter(o) for ``a, b = o``: a type with neither __iter__ nor the
     sequence protocol raises CPython's "cannot unpack non-iterable int
@@ -1013,9 +1051,6 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
         if index >= n:
             _iter_exhausted(quiet_exhaustion)
             return null()
-        it_obj = load_ptr(it_slot, 0)
-        seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
-        item = py_list_get(seq, index)
     elif tag == PY_TYPE_TUPLE:
         n = py_tuple_len(seq)
         if index >= n:
@@ -1313,6 +1348,8 @@ _ADAPTER_KINDS = 10
 
 define_global_null_ptr_array("pcc_iter_adapter_classes", 16)
 
+# As many items as py_unpack_into_roots takes (_UNPACK_ROOTS there).
+_UNPACK_WORDS = 8
 
 def _adapter_name(kind: int):
     if kind == _ADAPTER_MAP:
@@ -1579,6 +1616,17 @@ def _zip_next(o, quiet: i64):
     items = _adapter_items(o, cstr("zip()"), its, quiet)
     py_decref(its)
     return items
+def _state_word(o, field: int):
+    """The word of a state field, borrowed; NULL when the instance keeps its
+    fields elsewhere. A small int in it owns nothing, so another one may
+    replace it by a plain store (_state_set_int)."""
+    return load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE)
+
+
+def _state_set_int(o, field: int, value: int) -> None:
+    store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, tag_int(value))
+
+
 
 
 def _filter_next(o, quiet: i64):
@@ -1592,6 +1640,35 @@ def _filter_next(o, quiet: i64):
     none = global_load_ptr("py_None")
     result = null()
     searching: int = 1
+def _zip_unpack(o, roots, count: int, owned: int) -> int:
+    """py_obj_private_for_unpack for a zip: _zip_next with the items going
+    from the iterators to the roots."""
+    if count > _UNPACK_WORDS or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
+        return 1
+    # The loop's root owns ``o``, whose tuple of iterators never changes.
+    its = _state_word(o, _STATE_SOURCE)
+    if ptr_is_null(its) != 0 or is_tagged_int(its) != 0:
+        return 1
+    if py_tuple_len(its) != count:
+        return 1
+    taken = stack_alloc(_UNPACK_WORDS * C_POINTER_SIZE)
+    index: int = 0
+    while index < count:
+        item = _adapter_step(pcc_gc_load_ptr(its, ptr_add(its, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)))
+        if ptr_is_null(item) != 0:
+            ended: int = index
+            while index > 0:
+                index = index - 1
+                py_decref(load_ptr(taken, index * C_POINTER_SIZE))
+            if py_err_occurred() == 0:
+                _adapter_end(o, cstr("zip()"), its, ended, 1)
+            return 0
+        store_ptr(taken, index * C_POINTER_SIZE, item)
+        index = index + 1
+    py_unpack_store_roots(taken, roots, count, owned)
+    return 2
+
+
     while searching != 0:
         item = _adapter_step(it)
         if ptr_is_null(item) != 0:

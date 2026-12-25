@@ -22,7 +22,7 @@ LIST = '''        while index < count:
             store_ptr(taken, index * C_POINTER_SIZE, item)
             index = index + 1
 '''
-STORE = '''    index = 0
+STORE = '''    index: int = 0
     while index < count:
         root = load_ptr(roots, index * C_POINTER_SIZE)
         if (owned & logical_shift_left_i64(1, index)) != 0:
@@ -31,12 +31,30 @@ STORE = '''    index = 0
             store_ptr(root, 0, load_ptr(taken, index * C_POINTER_SIZE))
         index = index + 1
 '''
+ZIP = '''    index: int = 0
+    while index < count:
+        item = _adapter_step(pcc_gc_load_ptr(its, ptr_add(its, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)))
+'''
+DROP = '''            while index > 0:
+                index = index - 1
+                py_decref(load_ptr(taken, index * C_POINTER_SIZE))
+'''
+KEEP = '''        store_ptr(taken, index * C_POINTER_SIZE, item)
+        index = index + 1
+    py_unpack_store_roots(taken, roots, count, owned)
+'''
 
 
 def altered(old, new):
-    text = extract.SOURCE.read_text(encoding='utf-8')
-    assert text.count(old) == 1, (old, text.count(old))
-    return text.replace(old, new)
+    """The source of the functions, with ``old`` replaced where it stands."""
+    changed = {}
+    for name in extract.FUNCTIONS:
+        text = extract.source(name)
+        if old in text:
+            assert text.count(old) == 1, (old, text.count(old))
+            changed[name] = text.replace(old, new)
+    assert changed, old
+    return changed
 
 
 def test_the_projection_is_current():
@@ -56,11 +74,17 @@ def test_the_theorems_check():
     (LIST, LIST.replace('(items, index', '(items, (index + 1)')),
     (LIST, LIST.replace('(taken, index', '(taken, (index + 1)')),
     (LIST, LIST.replace('index = index + 1', 'index = index + 2')),
-    (STORE, STORE.replace('index = 0', 'index = 1')),
+    (STORE, STORE.replace('int = 0', 'int = 1')),
     (STORE, STORE.replace('(roots, index', '(roots, (index + 1)')),
     (STORE, STORE.replace('(taken, index', '(taken, 0')),
     (STORE, STORE.replace('(1, index)', '(1, index + 1)')),
     (STORE, STORE.replace('index = index + 1', 'index = index + 2')),
+    (ZIP, ZIP.replace('int = 0', 'int = 1')),
+    (ZIP, ZIP.replace('OFFSET + index', 'OFFSET + (index + 1)')),
+    (KEEP, KEEP.replace('(taken, index', '(taken, 0')),
+    (KEEP, KEEP.replace('index + 1', 'index + 2')),
+    (DROP, DROP.replace('(taken, index', '(taken, 0')),
+    (DROP, DROP.replace('(taken, index', '(taken, (index + 1)')),
 ])
 def test_a_wrong_position_has_no_proof(old, new):
     generated = extract.translate(altered(old, new))
@@ -78,7 +102,14 @@ def test_a_wrong_position_has_no_proof(old, new):
     (STORE, STORE.replace('!= 0', '== 0')),
     (STORE, STORE.replace('pcc_gc_store_root_take', 'pcc_gc_store_root')),
     (STORE, STORE.replace('store_ptr(root', 'pcc_gc_store_root_take(root').replace('root, 0, ', 'root, ')),
-    (STORE, STORE + '    py_decref(source)\n'),
+    (STORE, STORE + '    py_decref(taken)\n'),
+    (ZIP, ZIP.replace('_adapter_step', 'py_obj_iter_next')),
+    (DROP, DROP.replace('index > 0', 'index > 1')),
+    (DROP, DROP.replace('py_decref', 'py_incref')),
+    (KEEP, KEEP.replace('    py_unpack', '    py_decref(its)\n    py_unpack')),
+    (KEEP, KEEP.replace('count, owned', 'count, 0')),
+    ('    if py_tuple_len(its) != count:\n        return 1\n', ''),
+    ('count > _UNPACK_WORDS or ', ''),
     (LIST + '        pcc_list_unlock(source)\n', '        pcc_list_unlock(source)\n' + LIST),
     ('        if load_i64(source, PYTUPLEOBJECT_LEN_OFFSET) != count:\n            return 0\n        while',
      '        while'),
