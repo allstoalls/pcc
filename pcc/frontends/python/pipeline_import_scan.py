@@ -937,7 +937,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if _source_uses_except_star(source):
         out.append("_pcc_exception_groups")
     if _source_uses_template_strings(source):
-        out.append("_templatelib")
+        # The second is for a copy or a pickle of a template.
+        out.extend(("_templatelib", "string.templatelib"))
     if _source_uses_async_generators(source):
         out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:

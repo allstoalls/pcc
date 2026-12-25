@@ -4,7 +4,8 @@ These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl`, `_scproxy` and `select`.
+`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl`, `_scproxy`, `select` and
+`pyexpat`.
 `hashlib` itself is pcc's, because CPython's writes functions with `exec`. A
 program that only uses a single-byte codec holds its table (`_codec_tables`,
 `_codec_fallback`); the codec's `encodings.<name>` module is for a program
@@ -426,6 +427,8 @@ that imports it.
 | `Lib/multiprocessing/spawn.py` | 9659 | `e38307ad8d7a6107ca90a943e2d7a01c9a16fbe4cbac6d0f5087a8bfef4ebf2a` |
 | `Lib/multiprocessing/synchronize.py` | 12299 | `d77f983907f050516dceae8e25af70628c644b720d51ae13d10f8b46442645c2` |
 | `Lib/multiprocessing/util.py` | 19325 | `f54d44ee1d9698ff9c103fcb46b9c2a74e2f78b80c9ed87a4c68f6e20d1f9d55` |
+| `Lib/xml/parsers/__init__.py` | 167 | `b88497adc30d5d5eda7789c25a2206ee9270c932d584d7ac42680325651da45c` |
+| `Lib/xml/parsers/expat.py` | 248 | `64e1947747c2874117a7458bba1f07c86620cc0ed9a4a4116d262878e4a2aa09` |
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
 | `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |

@@ -1437,6 +1437,17 @@ def _patch_section_targets(data, rows, addresses, order):
         data[offset:offset + width] = value.to_bytes(width, "little")
 
 
+def _collision_rename_name_bytes(name, suffix_chars, ledger):
+    """Bound one new local collision spelling, including a wide Unicode owner.
+
+    PCO names are ASCII, but parsed Mach-O archive names may occupy a wider
+    compact unicode representation. The suffix is ASCII, so four bytes per
+    added character bounds every supported representation. Keep the previous
+    64-byte suffix allowance when that is larger.
+    """
+    return ledger.rounded(sys.getsizeof(name) + max(64, 4 * suffix_chars))
+
+
 def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *,
                  _staged_rows=False, required_symbols=()):
     """Return only detached final sections/rows; retire every input owner."""
@@ -1525,12 +1536,32 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         symbol_metadata = ledger.sequence(symbol_count) + symbol_count * 256
         external_count = external_definitions_count = local_count = max_input_locals = 0
         weak_count = strong_count = 0
-        # Every occurrence can get a distinct collision suffix. Do not use
-        # a distinct-name census to charge repeated source name ownership.
+        largest_rename_name = 0
+        # _local_symbol_renames starts with all original spellings reserved.
+        # used_names is always a subset of reserved_names, and each retained
+        # collision name expands the latter by at most one per local. Thus
+        # there are at most 2 * symbol_count occupied candidate spellings.
+        suffix_chars = (len("$link") + len(str(len(descriptors) - 1))
+                        + 1 + len(str(2 * symbol_count + 1)))
         for item in descriptors:
             input_locals = 0
+            packed_descriptor = item.archive_object is None
+            exact_descriptor = type(item) is _InputDescriptor and type(item.symbols) is tuple
             for symbol in item.symbols:
-                symbol_metadata += ledger.rounded(_STRING + len(link._symbol_name(symbol)) + 64)
+                name = link._symbol_name(symbol)
+                # The admitted descriptor owns this exact string until input
+                # detach. Definitions, reference sets and existing placement
+                # rows borrow it, not another allocation per occurrence.
+                borrowed_name = (
+                    exact_descriptor and type(name) is str
+                    and ((packed_descriptor and type(symbol) is native.PackedNativeSymbol
+                          and symbol.name is name)
+                         or (not packed_descriptor and type(symbol) is dict
+                             and symbol["name"] is name))
+                )
+                if not borrowed_name:
+                    # An unproved representation may not borrow this credit.
+                    symbol_metadata += ledger.rounded(_STRING + len(name) + 64)
                 sym_type = link._symbol_type(symbol)
                 if sym_type & spec.N_EXT:
                     external_count += 1
@@ -1538,6 +1569,12 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                         external_definitions_count += 1
                 elif sym_type & spec.N_TYPE == spec.N_SECT:
                     input_locals += 1
+                    # Each local occurrence can own a distinct new spelling,
+                    # even if its placement is later discarded. Do not use
+                    # a distinct-name census or the existing-name credit here.
+                    renamed = _collision_rename_name_bytes(name, suffix_chars, ledger)
+                    symbol_metadata += renamed
+                    largest_rename_name = max(largest_rename_name, renamed)
                 if sym_type & spec.N_TYPE == spec.N_UNDF:
                     if link._symbol_is_weak_reference(symbol):
                         weak_count += 1
@@ -1545,6 +1582,8 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                         strong_count += 1
             local_count += input_locals
             max_input_locals = max(max_input_locals, input_locals)
+        # Do not keep the last borrowed name alive beyond its descriptor.
+        name = None
         # Undefined occurrences enter only the reference sets. Each
         # external definition can own a provenance entry and each local
         # a collision rename. Count repeated definitions separately.
@@ -1570,6 +1609,13 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             rename_sets = (set_bytes(symbol_count + local_count)
                            + set_bytes(external_count + local_count)
                            + set_bytes(max_input_locals))
+            # A rejected candidate, concatenation intermediate and newly
+            # formed candidate can coexist before the assignment retires
+            # them. Also admit the ASCII suffix/digit formatting scratch.
+            # All of these owners retire before placement starts.
+            rename_sets += (3 * largest_rename_name
+                            + 4 * ledger.rounded(_STRING + 4 * suffix_chars)
+                            + ledger.integers(8) + 4096)
         # The merged sections already retain the symbol placements. The
         # shared merger inserts each surviving name once into defined.
         # Include its full growth peak alongside all three reference sets.

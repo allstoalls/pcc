@@ -166,7 +166,7 @@ NATIVE_BYTEARRAY_BOUND_MEMBERS = frozenset(("append", "extend", "insert", "pop",
 # and so are direct ``int.from_bytes(...)`` and ``float.fromhex(...)`` calls
 # (above); their classmethods serve subclasses and attribute access.
 NATIVE_FLOAT_TYPE_MEMBERS = frozenset((
-    "real", "imag", "conjugate", "as_integer_ratio", "is_integer", "hex", "fromhex",
+    "real", "imag", "conjugate", "as_integer_ratio", "is_integer", "hex", "fromhex", "from_number",
     "__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__",
     "__divmod__", "__pow__", "__radd__", "__rsub__", "__rmul__",
     "__rtruediv__", "__rfloordiv__", "__rmod__", "__rdivmod__", "__rpow__",
@@ -175,14 +175,14 @@ NATIVE_FLOAT_TYPE_MEMBERS = frozenset((
     "__floor__", "__ceil__", "__hash__", "__repr__", "__getnewargs__",
     "__round__", "__format__",
 ))
-NATIVE_INT_TYPE_MEMBERS = (NATIVE_FLOAT_TYPE_MEMBERS - {"hex", "fromhex"}) | frozenset((
+NATIVE_INT_TYPE_MEMBERS = (NATIVE_FLOAT_TYPE_MEMBERS - {"hex", "fromhex", "from_number"}) | frozenset((
     "numerator", "denominator", "bit_length", "bit_count", "to_bytes", "from_bytes",
     "__and__", "__or__", "__xor__", "__lshift__", "__rshift__", "__rand__",
     "__ror__", "__rxor__", "__rlshift__", "__rrshift__", "__invert__",
     "__index__",
 ))
 NATIVE_COMPLEX_TYPE_MEMBERS = frozenset((
-    "real", "imag", "conjugate", "__add__", "__sub__", "__mul__", "__truediv__",
+    "real", "imag", "conjugate", "from_number", "__add__", "__sub__", "__mul__", "__truediv__",
     "__pow__", "__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rpow__",
     "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__neg__",
     "__pos__", "__abs__", "__bool__", "__complex__", "__hash__", "__repr__",

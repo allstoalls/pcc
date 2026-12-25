@@ -30,12 +30,20 @@ LIMIT = 2 * 1024 * 1024
 RAW_SPOOL_MODE = "raw-spool-v1"
 RAW_SPOOL_ENV = "PCC_DEBUG_SELF_IR_RECEIPT_MODE"
 RAW_MODULE_LIMIT = 32 * 1024 * 1024
-RAW_INPUT_LIMIT = 128 * 1024 * 1024
+# The complete 39-module tracing witness measured 148,755,066 raw input
+# bytes. Reserve a bounded 160 MiB disk spool, leaving measured headroom
+# without enlarging per-module decode, metadata, output or compact limits.
+RAW_INPUT_LIMIT = 160 * 1024 * 1024
 RAW_OUTPUT_MODULE_LIMIT = 16 * 1024 * 1024
 RAW_OUTPUT_LIMIT = 32 * 1024 * 1024
 RAW_HEADER_LIMIT = 8 * 1024 * 1024
 RAW_FUNCTION_LIMIT = 16 * 1024 * 1024
 INVENTORY_LIMIT = 128
+# An explicit conservative raw-spool count ceiling, separate from all byte
+# and frame budgets. Each completed module owns exactly four files; invocation
+# and link add two. Raw captures serialize transient lock/partial ownership.
+RAW_MODULE_COUNT_LIMIT = 64
+RAW_INVENTORY_LIMIT = 4 * RAW_MODULE_COUNT_LIMIT + 2
 _DIRECTORY_PATH_SCALAR_LIMIT = 8191
 _DIRECTORY_PATH_SCRATCH_BYTES = 32765
 
@@ -78,6 +86,9 @@ _FAILURE_REASONS = {
     "indexed receipt output destination already exists": "destination_exists",
     "indexed receipt metadata destination already exists": "destination_exists",
     "indexed receipt link inventory is partial or mixed": "inventory_mismatch",
+    "indexed receipt module inventory exceeds limit": "module_inventory_limit",
+    "indexed receipt module inventory differs": "inventory_mismatch",
+    "indexed receipt inventory exceeds limit": "module_inventory_limit",
 }
 
 
@@ -87,8 +98,18 @@ def _failure_state(stage):
             "copied_bytes": -1, "inventory_count": -1}
 
 
+def _inventory_limit():
+    # Bounds must remain available even if an invalid mode is being reported;
+    # _raw_spool validates the mode before any invocation can be accepted.
+    return RAW_INVENTORY_LIMIT if os.environ.get(RAW_SPOOL_ENV) == RAW_SPOOL_MODE else INVENTORY_LIMIT
+
+
+def _module_count_limit():
+    return (_inventory_limit() - 2) // 4
+
+
 def _failure_index(state, value):
-    if type(value) is int and 0 <= value <= 30:
+    if type(value) is int and 0 <= value < _module_count_limit():
         state["index"] = value
 
 
@@ -101,7 +122,7 @@ def _failure_payload(state, error):
     if type(token) is not str or (token and not _token(token)):
         raise ValueError("invalid indexed failure token")
     index = state.get("index")
-    if type(index) is not int or not -1 <= index <= 30:
+    if type(index) is not int or not -1 <= index < _module_count_limit():
         raise ValueError("invalid indexed failure index")
     exception_class = "other_exception"
     if isinstance(error, FileExistsError):
@@ -225,6 +246,7 @@ def _native_entries(directory):
     store_i8(raw, len(encoded), 0)
     result = []
     name_bytes = 0
+    inventory_limit = _inventory_limit()
     failed = True
     stream = directory_open(raw)
     if ptr_is_null(stream):
@@ -239,7 +261,7 @@ def _native_entries(directory):
             if load_i8(entry, 0) == 46:
                 if load_i8(entry, 1) == 0 or (load_i8(entry, 1) == 46 and load_i8(entry, 2) == 0):
                     continue
-            if len(result) >= INVENTORY_LIMIT:
+            if len(result) >= inventory_limit:
                 raise ValueError("indexed receipt inventory exceeds limit")
             size = strlen(entry)
             name_bytes += size
@@ -267,11 +289,12 @@ def _entries(directory):
         return _native_entries(directory)
     result = []
     name_bytes = 0
+    inventory_limit = _inventory_limit()
     # Host-only dynamic lookup avoids claiming an absent owned os.scandir
     # provider. Native execution uses the bounded directory intrinsics above.
     with getattr(os, "scandir")(directory) as entries:
         for entry in entries:
-            if len(result) >= INVENTORY_LIMIT:
+            if len(result) >= inventory_limit:
                 raise ValueError("indexed receipt inventory exceeds limit")
             name_bytes += len(entry.name.encode("utf-8"))
             if name_bytes > LIMIT:
@@ -316,7 +339,7 @@ def _write_json(path, value, *, dump_inventory=True):
         for name in names:
             if name.endswith(".json") or name.endswith(".json.partial"):
                 total += os.path.getsize(os.path.join(directory, name))
-        if total > LIMIT or len(names) >= INVENTORY_LIMIT:
+        if total > LIMIT or len(names) >= _inventory_limit():
             raise ValueError("indexed receipt aggregate metadata exceeds limit")
     # All publishers of this destination must acquire this fixed exclusive
     # temporary FIRST and retain it through replace. Therefore the final-path
@@ -362,6 +385,22 @@ def _invocation(directory, token):
     if (value.get("schema") != schema or value.get("invocation") != token
             or value.get("mode") != mode):
         raise ValueError("indexed receipt invocation differs")
+    if mode == RAW_SPOOL_MODE:
+        # Revalidate the bounded coordinator inventory after every reload, not
+        # just the initial request. The independent verifier checks it again.
+        rows = value.get("modules")
+        if (not isinstance(rows, list) or not rows
+                or type(value.get("count")) is not int or value["count"] != len(rows)):
+            raise ValueError("indexed receipt module inventory differs")
+        if len(rows) > _module_count_limit():
+            raise ValueError("indexed receipt module inventory exceeds limit")
+        seen = set()
+        for index, row in enumerate(rows):
+            if (not isinstance(row, dict) or type(row.get("index")) is not int
+                    or row["index"] != index or not isinstance(row.get("module"), str)
+                    or not row["module"] or row["module"] in seen):
+                raise ValueError("indexed receipt link inventory is partial or mixed")
+            seen.add(row["module"])
     return value
 
 
@@ -372,10 +411,14 @@ def begin_invocation(src_paths, module_names):
         state = _failure_state("invocation")
         directory, token = _directory()
         state["invocation"] = token
+        raw_spool = _raw_spool()
+        state["inventory_count"] = 4 * len(module_names) + 2
+        if len(module_names) > _module_count_limit():
+            raise ValueError("indexed receipt module inventory exceeds limit")
         if (len(src_paths) != len(module_names) or not module_names
                 or len(set(module_names)) != len(module_names)
-                or 4 * len(module_names) + 2 > INVENTORY_LIMIT):
-            raise ValueError("indexed receipt module inventory exceeds limit")
+                or (raw_spool and any(not isinstance(name, str) or not name for name in module_names))):
+            raise ValueError("indexed receipt module inventory differs")
         if _entries(directory):
             raise ValueError("indexed receipt directory is not fresh")
         rows = []
@@ -384,7 +427,7 @@ def begin_invocation(src_paths, module_names):
             rows.append({"index": index, "module": name, "source_sha256": digest})
         value = {"schema": "pcc.indexed-input-invocation.v1", "invocation": token,
                  "modules": rows, "count": len(rows)}
-        if _raw_spool():
+        if raw_spool:
             value["schema"] = "pcc.indexed-input-invocation.v2"
             value["mode"] = RAW_SPOOL_MODE
         _write_json(os.path.join(directory, "invocation.json"), value)
@@ -691,6 +734,7 @@ def prepare_link(artifacts):
             raise ValueError("indexed receipt link module count differs")
         rows = []
         raw_spool = _raw_spool()
+        expected_names = {"invocation.json"}
         input_total = 0
         output_total = 0
         for index, (module, kind, path) in enumerate(artifacts):
@@ -738,15 +782,23 @@ def prepare_link(artifacts):
                 output_total += size
                 if input_total > RAW_INPUT_LIMIT or output_total > RAW_OUTPUT_LIMIT:
                     raise ValueError("indexed receipt aggregate bytes exceed limit")
+                output_name = "self_backend_output_" + str(index) + (".pco" if kind == "PCO" else ".s")
+                if receipt["output"]["name"] != output_name:
+                    raise ValueError("indexed receipt link inventory is partial or mixed")
+                expected_names.update(("module_" + str(index) + ".claim.json",
+                                       "self_backend_input_" + str(index) + ".json",
+                                       input_name, output_name))
             rows.append({"index": index, "module": module, "attempt": receipt["attempt"],
                          "input_sha256": receipt["input"]["sha256"], "output_sha256": digest,
                          "output_name": receipt["output"]["name"], "kind": kind})
         state["index"] = -1
         state["observed_bytes"] = -1
         state["stage"] = "inventory"
-        inventory_count = len(_entries(directory))
+        inventory = _entries(directory)
+        inventory_count = len(inventory)
         state["inventory_count"] = inventory_count
-        if inventory_count != 4 * len(rows) + 1:
+        if (inventory_count != 4 * len(rows) + 1
+                or (raw_spool and set(inventory) != expected_names)):
             raise ValueError("indexed receipt link inventory is partial or mixed")
         if raw_spool:
             return {"schema": "pcc.indexed-input-link.v2", "mode": RAW_SPOOL_MODE,
