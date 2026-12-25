@@ -1075,6 +1075,8 @@ class ImportLoweringMixin:
             return
         if absolute.startswith("_pcc_"):  # how pcc compiles a language feature: no import in CPython
             return
+        if absolute == "__future__" and names and getattr(self, "_library_imports", None) is not None:
+            return  # a directive; the program may have no such module
         module = "os" if absolute == "os.path" else absolute
         if library_looks_up_import(self, module):
             return  # _emit_run_time_import calls it

@@ -120,7 +120,12 @@ def test_a_star_imported_name_reads_the_live_module_namespace(tmp_path):
 
 
 _PARENT = """
+from __future__ import annotations
 import sys
+
+
+def exit():
+    raise SystemExit
 
 
 def whole():
@@ -154,6 +159,8 @@ def test_an_import_that_links_nothing_compiles_alike_in_every_program(tmp_path, 
         "lib_rare": "VALUE: int = 7\n",
         "builtins": "open = 1\n",
         "_imp": "x = 1\n",
+        "__future__": "annotations = 1\n",
+        "_pcc_site": "exit = 1\n",
     }
     paths = {}
     for name, text in sources.items():
@@ -177,6 +184,23 @@ def test_an_import_that_links_nothing_compiles_alike_in_every_program(tmp_path, 
         texts.append((folder / "lib_parent.ll").read_text())
     assert texts[0] == texts[1]
     assert len(re.findall(r"call [^\n]*@py_import_unlinked\(", texts[0])) == 3
+
+
+def test_a_library_module_looks_for_no_extension_named_like_a_library_module():
+    from pcc.frontends.python import module_inputs
+    from pcc.frontends.python.library_imports import modules_without_extension
+    from pcc.frontends.python.pipeline_libpython import module_imports_native_extension
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    module = parse_and_lift("import inspect\nfrom enum import Enum\n", "m.py", "m")
+    asked = []
+    for imports in ({}, None):
+        module_inputs._program_questions.clear()
+        names = module_inputs.ProgramNames("program", ("prog",))
+        assert not module_imports_native_extension(module, native_modules=modules_without_extension(imports, names))
+        asked.append([name for _kind, name, _found in module_inputs.program_questions()])
+    module_inputs._program_questions.clear()
+    assert asked == [[], ["inspect", "enum", "enum.Enum"]]
 
 
 def _definitions(body):

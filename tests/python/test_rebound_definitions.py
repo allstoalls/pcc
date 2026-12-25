@@ -179,11 +179,11 @@ def test_export_workers_lift_replaced_definitions_and_star_imports_again(tmp_pat
 
     run(range(3))
     assert defined("third") == ["__pcc_def1__Box"]
-    replaced = _replaced_by_other_modules(results)
+    replaced = _replaced_by_other_modules(results, [])
     assert replaced == {"provider": ["hook"]}
     worker.write_replaced_definitions(str(tmp_path), replaced)
     run([0])
     assert defined("provider") == ["__pcc_def1__hook", "other", "Box"]
-    assert _replaced_by_other_modules(results) == {}
+    assert _replaced_by_other_modules(results, []) == {}
     edges = (tmp_path / "export_0.tsv").read_text().split("\t")[2].strip()
     assert _read_global_writes_wire(edges)[2] == {"provider": ["time", "other", "Box", "__bases__"]}

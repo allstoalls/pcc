@@ -771,6 +771,8 @@ def _closed_world_module_dependencies_with_nodes(
                     module_name,
                     node,
                 )
+                if resolved == "__future__" and imports is not None:
+                    continue  # a directive
                 add_dependency(resolved)
                 for imported_name, _as_name in _py_ast_field_value(
                     node, "names", ()
