@@ -408,6 +408,9 @@ define_global_i64("pcc_abc_metaclass_bits", 0)
 define_global_ptr_null("pcc_object_namespace")
 define_global_i32("pcc_object_namespace_registered", 0)
 define_global_i64("pcc_object_namespace_mutex_bits", 0)
+# The members of type (_type_namespace_get); the mutex is object's.
+define_global_ptr_null("pcc_type_namespace")
+define_global_i32("pcc_type_namespace_registered", 0)
 
 # The builtin bases' native namespaces (BaseException, KeyError, dict, list, set).
 define_global_ptr_null("pcc_exception_namespace")

@@ -36,6 +36,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_ELLIPSIS,
     PY_TYPE_EXC,
     PY_TYPE_FLOAT,
+    PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_ITER,
@@ -99,6 +100,7 @@ py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 pcc_class_instance_builtin_payload_slot = extern(
     "pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 py_class_takes_weakrefs = extern("py_class_takes_weakrefs", (c_ptr,), c_int64)
+py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
 py_weakref_is_proxy = extern("py_weakref_is_proxy", (c_ptr,), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -532,6 +534,12 @@ def _weakref_target_refused(target) -> int:
             or (tag >= PY_TYPE_USER_CLASS_START and pcc_capi_is_cext_type_tag(tag) == 0)):
         # Both keep their class at the same offset.
         if py_class_takes_weakrefs(pcc_gc_load_ptr(target, ptr_add(target, PYINSTANCEOBJECT_CLS_OFFSET))) != 0:
+            return 0
+    elif tag == PY_TYPE_FUNC:
+        # Functions and bound methods have the list. A slot wrapper, a
+        # method-wrapper and a method descriptor have none.
+        kind: int = py_func_type_tag(target)
+        if kind != -7 and kind != -8 and kind != -9:
             return 0
     elif not (tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT
               or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_LIST
