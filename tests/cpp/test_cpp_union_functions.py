@@ -69,6 +69,64 @@ int cpp_test_entry() { dirty(); long r = one(0); dirty(); r = r * 2 + one(1); di
 struct P { int x; P() : x(6) {} P(int v) : x(v) {} }; struct S { union { int a; P p{}; }; int z = 1; }; struct Q { int n; union { int a = 3; long b; }; }; union W { char a; int b; }; static W ws[2] = {{1}, {2}}; union F { int v; friend int f(F u) { return u.v; } }; union M { P p; int k; }; struct H { union { P q; char c; }; H() : q(8) {} H(int) : c('c') {} };
 int cpp_test_entry() { S s; Q q{1, {5}}, q2{2}; F u{7}; M m = {P(4)}; M o = m; H h, g(1); W w[3] = {{'x'}, {}, 'y'}; return s.p.x + s.z + q.a * 10 + q2.a * 100 + ws[1].a * 1000 + f(u) * 10000 + o.p.x + h.q.x + (g.c == 'c') + (w[0].a == 'x') + w[1].b + (w[2].a == 'y'); }
 '''),
+    ('union-optional', 280339345, r'''
+#include <new>
+#include <utility>
+#include <string>
+int live; struct N { int v; N(int v) : v(v) { live++; } N(const N &o) : v(o.v) { live++; }
+  N(N &&o) noexcept : v(o.v) { o.v = -1; live++; } ~N() { live--; } };
+template <class T> class Opt { bool has; union { char none; T value; }; public: Opt() : has(false), none(0) {}
+  Opt(const T &v) : has(true), value(v) {} Opt(const Opt &o) : has(o.has), none(0) {
+  if (has) new (&value) T(o.value); } Opt(Opt &&o) : has(o.has), none(0) {
+  if (has) new (&value) T(std::move(o.value)); } Opt &operator=(const Opt &o) { if (this != &o) { reset();
+  if (o.has) { new (&value) T(o.value); has = true; } } return *this; } ~Opt() { reset(); } void reset() {
+  if (has) value.~T(); has = false; } const T &operator*() const { return value; } explicit operator bool() const {
+  return has; } };
+Opt<N> make(int v) { return Opt<N>(N(v)); }
+int cpp_test_entry() { int r = 0; { Opt<N> a = make(4), b, c(a); b = c; r = (*a).v + (*b).v * 10 + live * 100;
+  Opt<N> d(std::move(a)); r += (*a).v * 1000 + (*d).v * 10000; a.reset(); r += live * 100000; }
+  Opt<std::string> s(std::string("hello, a string that is long")); Opt<std::string> t(s);
+  return r + live * 1000000 + (*t).size() * 10000000 + !Opt<int>(); }
+'''),
+    ('named-union', 447, r'''
+#include <string>
+#include <new>
+union U { std::string s; int i; U() : i(7) {} U(const char *p) : s(p) {} ~U() {} };
+struct H { U u; bool str; H() : str(false) {} H(const char *p) : u(p), str(true) {} ~H() {
+  if (str) u.s.~basic_string(); } };
+int cpp_test_entry() { H a, b("four"); U *p = new U("heap"); int r = p->s.size(); using S = std::string; p->s.~S();
+  delete p; return a.u.i + b.u.s.size() * 10 + r * 100; }
+'''),
+    ('union-traits', 175235976, r'''
+#include <type_traits>
+#include <string>
+union A { std::string s; int i; }; union B { std::string s; int i; B(); ~B(); }; struct C { union { std::string s;
+  int i; }; C(); ~C(); }; struct D { union { std::string s; int i; }; }; union E { int a; float b; }; struct Dt {
+  ~Dt(); }; union F { Dt d; int i; }; struct Cp { Cp(const Cp &); Cp(); }; union G { Cp c; int i; };
+struct As { As &operator=(const As &); }; union I { As a; int i; };
+template <class T> constexpr int traits() {
+  return std::is_default_constructible<T>::value + 2 * std::is_copy_constructible<T>::value + 4 * std::is_move_constructible<T>::value + 8 * std::is_copy_assignable<T>::value + 16 * std::is_move_assignable<T>::value + 32 * std::is_destructible<T>::value + 64 * std::is_trivially_destructible<T>::value + 128 * std::is_trivially_copyable<T>::value; }
+int cpp_test_entry() { int r = 0;
+  for (int v : {traits<A>(), traits<B>(), traits<C>(), traits<D>(), traits<E>(), traits<F>(), traits<G>(), traits<I>()}) r = r * 31 + v; return r; }
+'''),
+    ('union-throw', 2103012, r'''
+#include <new>
+int log_; struct N { int k; N(int k) : k(k) {} ~N() { log_ = log_ * 10 + k; } }; struct T { T(bool b) {
+  if (b) throw 1; } };
+struct X { union { N n; int i; }; N m; T t; X(bool b) : n(1), m(2), t(b) {} X(int v) : i(v), m(3), t(true) {} ~X() {
+  n.~N(); } };
+int cpp_test_entry() { try { X x(true); } catch (int) {} log_ = log_ * 10; try { X x(5); } catch (int) {}
+  log_ = log_ * 10; { X x(false); } return log_; }
+'''),
+    ('union-values', 29453, r'''
+#include <string>
+#include <new>
+template <class T> struct Slot { signed char d = -1; Slot() {} ~Slot() {} template <class... A> void put(A &&...a) {
+  new (&value) T(static_cast<A &&>(a)...); d = 1; } void drop() { value.~T(); d = -1; } union { T value; }; };
+  struct U { union { std::string s; int i; }; U() : i(3) {} ~U() {} }; int cpp_test_entry() { Slot<std::string> s;
+  s.put("abc"); int r = s.value.size(); s.value += "de"; r += s.value.size() * 10; s.drop(); Slot<int> i; i.put(4);
+  U u; return r + i.value * 100 + s.d * 1000 + u.i * 10000; }
+'''),
 )
 INVALID = (
     'union U{int a;int b;U():a(1),b(2){}};',
@@ -85,11 +143,29 @@ INVALID = (
     'union U{int a;private:int b;public:int g(){return b;}};int f(){U u;return u.b;}',
     'union U{int a;int f()const{a=3;return a;}};',
     'union U{int a;long b;constexpr U():a(1){}};constexpr U u;static_assert(u.b==1,"");',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;};void f(){U u;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;U(){}};void f(){U u;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;U(){}~U(){}};void f(){U u;U v(u);}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;U(){}~U(){}};void f(){U u,v;u=v;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};struct U{union{N n;int i;};U(){}~U(){}};void f(){U u;U v(u);}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};struct U{union{N n;int i;};U(){}~U(){}};void f(){U u,v;u=v;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};struct U{union{N n;int i;};U(){}};void f(){U u;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};struct U{union{N n;int i;};};void f(){U u;}',
+    'struct D{~D();};union U{D d;int i;};void f(){U u;}',
+    'struct D{~D();};union U{D d;int i=2;};void f(){U u;}',
+    'struct C{C();C(const C&);};union U{C c;int i;};void f(){U u;}',
+    'struct C{C();C(const C&);};union U{C c;int i=1;};void f(){U u;U v(u);}',
+    'struct A{A&operator=(const A&);};union U{A a;int i;};void f(){U u,v;u=v;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;~U(){}};struct S{U u;S(){}};',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;U(){}};struct S{U u;S(){}};',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;U(){}};struct S{U u;~S(){}};',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;int i;U(){}~U(){}U(const U&)=default;};void f(){U u;U v(u);}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};template<class T>struct S{union{T n;int i;};S():i(1){}};void f(){S<N>t;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};void f(){union{N n;int i;};}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;~U()=default;};void f(U*p){delete p;}',
+    'struct N{N(int);N(const N&);N&operator=(const N&);~N();int v;};union U{N n;U()=default;};void f(){new U;}',
 )
 GAPS = (
-    ('struct T{int x;~T();};union U{int a;T t;};', 'cpp.unsupported.unions'),
-    ('struct T{int x;T(const T&);};union U{int a;T t;U(){}};', 'cpp.unsupported.unions'),
-    ('struct T{int x;T&operator=(const T&);};union U{int a;T t;};', 'cpp.unsupported.unions'),
     ('struct T{int x;T():x(2){}};union U{T t;int a;};int f(){U u{};return u.t.x;}', 'cpp.unsupported.constructor-list-initialization'),
     ('struct S{union{int a=5;long b;}u;};', 'cpp.unsupported.classes'),
 )

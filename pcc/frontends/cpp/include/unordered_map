@@ -1,8 +1,9 @@
 /* C++17 [unord.map]. __pcc_hash_table.h describes the table.
  *
- * There is no allocator parameter. emplace, try_emplace, node handles, the
- * bucket interface, max_load_factor(float) and unordered_multimap are not
- * provided. operator[] copies its new element into the table.
+ * contains and the keys of other types are those of C++20. There is no
+ * allocator parameter. emplace, try_emplace, node handles, the bucket
+ * interface, max_load_factor(float) and unordered_multimap are not provided.
+ * operator[] copies its new element into the table.
  */
 #ifndef _PCC_CXX_UNORDERED_MAP
 #define _PCC_CXX_UNORDERED_MAP
@@ -91,6 +92,30 @@ public:
     iterator find(const _Kp &__key) { return iterator(__table.__find(__key)); }
     const_iterator find(const _Kp &__key) const { return const_iterator(__table.__find(__key)); }
     size_type count(const _Kp &__key) const { return __table.__find(__key) ? 1 : 0; }
+    pair<iterator, iterator> equal_range(const _Kp &__key) { return __hash_range(find(__key)); }
+    pair<const_iterator, const_iterator> equal_range(const _Kp &__key) const { return __hash_range(find(__key)); }
+#if __cplusplus >= 202002L
+    bool contains(const _Kp &__key) const { return __table.__find(__key) != nullptr; }
+    /* [unord.req]: a key of another type, for a transparent hash and equality. */
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    iterator find(const _Key &__key) { return iterator(__table.__find_as(__key)); }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    const_iterator find(const _Key &__key) const { return const_iterator(__table.__find_as(__key)); }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    size_type count(const _Key &__key) const { return __table.__find_as(__key) ? 1 : 0; }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    bool contains(const _Key &__key) const { return __table.__find_as(__key) != nullptr; }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    pair<iterator, iterator> equal_range(const _Key &__key) { return __hash_range(find(__key)); }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    pair<const_iterator, const_iterator> equal_range(const _Key &__key) const { return __hash_range(find(__key)); }
+#endif
     _Tp &operator[](const _Kp &__key) {
         __hash_node<value_type> *__n = __table.__find(__key);
         if (!__n) {

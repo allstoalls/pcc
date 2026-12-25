@@ -173,6 +173,19 @@ int cpp_test_entry() {
   return trace;
 }
 '''),
+    ('static-hook', 24, r'''
+#include <functional>
+#include <string>
+#include <unordered_set>
+struct A { static A &instance(); static std::function<void(const std::string &)> &hook();
+  static std::unordered_set<std::string> &keys();
+  static void set(std::function<void(const std::string &)> &&h, const std::unordered_set<std::string> &k) {
+  hook() = std::move(h); auto &m = keys(); for (auto &x : k) { m.insert(x); } } };
+  std::function<void(const std::string &)> &A::hook() { static std::function<void(const std::string &)> h; return h;
+  } std::unordered_set<std::string> &A::keys() { static std::unordered_set<std::string> k; return k; }
+int cpp_test_entry() { int n = 0; A::set([&](const std::string &s) { n = s.size(); }, {"a", "b"});
+  A::hook()("abcd"); return n + A::keys().size() * 10; }
+'''),
 ]
 INVALID = [
     ('#include <functional>\nint main(){std::function<int(int)> f=3;return 0;}', 'cpp.no-viable-overload'),

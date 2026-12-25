@@ -60,6 +60,10 @@ template<>class C<double>{double r;public:C& operator=(double x){r=x;return *thi
 static int check(){C<double> c;c=3;return (int)c.g()-3;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('template-void-result', 9, r'''
+template<class T>struct Box{int v;void operator=(const Box&o){v=o.v+1;}};void f(Box<int>*p,Box<int>*q){*p=*q;}
+  int cpp_test_entry(){Box<int> a{3},b{8};f(&a,&b);return a.v;}
+'''),
 ]
 INVALID = [
     ('struct R{int v;R&operator=(int&x){v=x;return *this;}};int main(){R r;r=5;return 0;}', 'cpp.no-viable-overload'),

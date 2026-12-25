@@ -678,6 +678,11 @@ def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
     from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.parser import Expression
+    if is_class_type(lhs.dtype) and not unqualified(lhs.dtype).complete:
+        # [temp.inst]/2: the assignment instantiates a specialization that only a reference named before.
+        complete_layout = getattr(unqualified(lhs.dtype), "complete_layout", None)
+        if complete_layout is not None:
+            complete_layout(coord)
     if is_class_type(lhs.dtype) and not lhs.lvalue and not lhs.assignment_result:
         return _assign_to_rvalue(parser, lhs, rhs, coord)
     selected = _template_assignment(parser, lhs, rhs, coord) or _called_assignment(parser, lhs, rhs, coord)

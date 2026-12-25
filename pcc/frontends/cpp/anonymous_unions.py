@@ -11,8 +11,9 @@ which a constructor or an aggregate uses if nothing else initializes the
 union. The unnamed object then counts as a member with such an initializer,
 and `default_variant()` names the member that it initializes.
 
-The union has public non-static data members with trivial special members
-only. An anonymous structure is a GNU extension and is not implemented.
+The union has public non-static data members only. variant_members.py describes
+what a member with special members does to those of the class. An anonymous
+structure is a GNU extension and is not implemented.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic

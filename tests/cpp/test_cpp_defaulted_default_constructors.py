@@ -150,8 +150,6 @@ INVALID = (
 )
 
 DEFERRED = (
-    ('defaulting-after-first-declaration-is-user-provided', 'struct S{S();int n;};S::S()=default;',
-     'cpp.unsupported.inline-member-functions'),
     ('defaulted-copy-constructor', 'struct S{S(const S&)=default;int n;};', 'cpp.unsupported.class-initialization'),
     ('const-nonaggregate-value-init-stays-explicit', 'struct S{explicit S()=default;int n;};void f(){const S s{};}',
      'cpp.unsupported.const-class-initialization'),

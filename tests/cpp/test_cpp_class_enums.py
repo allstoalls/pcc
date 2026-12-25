@@ -99,14 +99,13 @@ INVALID_CLASS_ENUM_CASES = (
     ("incomplete-class-qualifier", "struct S;int f(){return S::A;}", "cpp.incomplete-class"),
 )
 
-UNIMPLEMENTED_CLASS_ENUM_CASES = (
-    # Original object/member cases moved verbatim to test_cpp_object_enumerators.
-    # Exact anonymous-enum original retained in test_cpp_anonymous_class_enums.
-    "struct S{enum E:int;};enum S::E:int{A};",
-)
+# Original object/member cases moved verbatim to test_cpp_object_enumerators.
+# Exact anonymous-enum original retained in test_cpp_anonymous_class_enums.
+ORIGINAL_OUTSIDE_DEFINITION = "struct S{enum E:int;};enum S::E:int{A};"
 
 
-@pytest.mark.parametrize("source", (ORIGINAL_CLASS_ENUM, ORIGINAL_MEMBER_ALIAS, ORIGINAL_NESTED_CLASS_ENUM))
+@pytest.mark.parametrize("source", (ORIGINAL_CLASS_ENUM, ORIGINAL_MEMBER_ALIAS, ORIGINAL_NESTED_CLASS_ENUM,
+                                    ORIGINAL_OUTSIDE_DEFINITION))
 def test_formerly_gated_original_class_name_sources_are_preserved_verbatim(source):
     CppParser().parse(source, "original.cpp")
 
@@ -127,13 +126,6 @@ def test_class_enum_access_and_name_errors_precede_emission(name, source, code, 
     with pytest.raises(CppDiagnostic) as error:
         compile_host_cpp(((name + ".cpp", source),))
     assert error.value.code == code
-
-
-@pytest.mark.parametrize("source", UNIMPLEMENTED_CLASS_ENUM_CASES)
-def test_class_enum_remaining_dependencies_are_explicit(source):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source, "class-enum-boundary.cpp")
-    assert error.value.code.startswith("cpp.unsupported.")
 
 
 def test_class_enum_identity_access_and_storage_are_separate():

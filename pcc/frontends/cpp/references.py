@@ -503,7 +503,7 @@ def declare_local(parser, name, dtype):
     # initializer. In particular, do not silently bind a self-reference to it.
     symbol = parser.scope.declare(Symbol(
         name.value, 'value', name.coord, dtype=dtype,
-        c_name=parser._local_projection_name(name.value),
+        c_name=parser._object_projection_name(name.value),
     ))
     if not parser._accept('='):
         if parser._peek().value == ';':

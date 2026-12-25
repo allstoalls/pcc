@@ -128,7 +128,6 @@ INVALID = (
 )
 
 DEFERRED = (
-    ('later-defaulting', 'struct S{~S();};S::~S()=default;', 'cpp.unsupported.inline-member-functions'),
     ('deleted-virtual', 'struct S{virtual ~S()=delete;};', 'cpp.unsupported.inline-member-functions'),
     # The original explicit exception-specification case is now checked
     # positively by test_cpp_destructor_exception_specifications.

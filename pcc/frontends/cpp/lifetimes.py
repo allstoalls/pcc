@@ -157,9 +157,9 @@ def destruction(parser, symbol, destructor, coord, this=None):
             [symbol.subobject_address(this, coord), *symbol.arguments(coord)], coord), coord)
         return if_complete([call], coord) if symbol.virtual else call
     else:
-        node = c_ast.ID(symbol.c_name, coord)
-        if this is not None:
-            node = c_ast.StructRef(c_ast.ID(this.c_name, coord), "->", node, coord)
+        from pcc.frontends.cpp.anonymous_unions import field
+        node = (c_ast.ID(symbol.c_name, coord) if this is None
+                else field(c_ast.ID(this.c_name, coord), "->", symbol, coord))
         if array_type(symbol.dtype):
             return _destroy_array(symbol, destructor, node, coord)
         address = c_ast.UnaryOp("&", node, coord)

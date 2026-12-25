@@ -269,13 +269,26 @@ def enum_name_ahead(parser):
         tokens[position + 2].value not in ("{", ";", ":") or tokens[position + 3].value == ":"))
 
 
+def _name_end(tokens, index):
+    """The index after the name, which can be qualified, at `index`."""
+    from pcc.frontends.cpp.declarators import separator_at
+    if tokens[index].value == "::" or separator_at(tokens, index):
+        index += 1 if tokens[index].value == "::" else 2
+    while tokens[index].kind == "ID":
+        index += 1
+        separator = 1 if tokens[index].value == "::" else 2 if separator_at(tokens, index) else 0
+        if not separator or tokens[index + separator].kind != "ID":
+            break
+        index += separator
+    return index
+
+
 def _body_ahead(parser):
     """The index after the name of the enumeration that is defined here, or None for a name of an enumeration."""
     tokens, index = parser.cursor.tokens, parser.cursor.position + 1
     if tokens[index].value in ("class", "struct"):
         index += 1
-    if tokens[index].kind == "ID":
-        index += 1
+    index = _name_end(tokens, index)
     return index if tokens[index].value in ("{", ":") and tokens[index + 1].value != ":" else None
 
 
@@ -347,7 +360,7 @@ def parse_enum(parser, *, typedef=False, declared=False):
         if definition is None or definition.scope is not parent:
             raise CppDiagnostic("cpp.unsupported.enum-scope",
                                 "class enum declaration requires its enclosing nominal class scope", keyword.coord)
-    scoped = False
+    scoped = qualified = False
     if parser._peek().value in ("class", "struct"):
         parser.cursor.take()
         scoped = True
@@ -357,10 +370,14 @@ def parse_enum(parser, *, typedef=False, declared=False):
             raise CppDiagnostic("cpp.enum-name-required", "a scoped enumeration requires a name", parser._peek().coord)
         name = None
     else:
-        name = parser._identifier()
-        from pcc.frontends.cpp.declarators import separator_at
-        if parser._peek().value == "::" or separator_at(parser.cursor.tokens, parser.cursor.position):
-            raise CppDiagnostic("cpp.unsupported.enum-qualified-definition", "qualified enum definitions are not implemented", name.coord)
+        from pcc.frontends.cpp.declarators import parse_qualified_name
+        path = parse_qualified_name(parser.cursor, parser._identifier)
+        name = path.identifier
+        if path.global_scope or len(path.parts) > 1:
+            from pcc.frontends.cpp.classes import declared_member
+            if parser.scope.kind not in ("namespace", "class"):
+                raise CppDiagnostic("cpp.enum-redeclaration", "a block cannot define a member of another scope", name.coord)
+            parent, qualified = declared_member(parser, path)[1], True
     coord = keyword.coord if anonymous else name.coord
     underlying = None
     if parser._accept(":"):
@@ -416,7 +433,7 @@ def parse_enum(parser, *, typedef=False, declared=False):
                 raise CppDiagnostic("cpp.enum-redeclaration", "enum scopedness or fixed-underlying status differs", name.coord)
             if dtype.fixed and dtype.underlying != underlying:
                 raise CppDiagnostic("cpp.enum-underlying-mismatch", "enum underlying type differs from its prior declaration", name.coord)
-            if enclosing_class is not None:
+            if enclosing_class is not None and not qualified:
                 if previous.access != enclosing_class.definition.access:
                     raise CppDiagnostic("cpp.enum-access-redeclaration",
                                         "member enum redeclared with different access", name.coord)

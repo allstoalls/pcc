@@ -24,6 +24,42 @@ def ahead(parser):
     return tokens[index].value == "=" and tokens[index + 1].value == "default"
 
 
+def empty_body(parser):
+    """Read the `= default;` ahead as `{};`.
+
+    A default constructor or a destructor that is defaulted after its class is
+    user-provided ([dcl.fct.def.default]/5), so an empty body means the same.
+    """
+    cursor = parser.cursor
+    start = cursor.position
+    if cursor.tokens[start + 2].value != ";":
+        raise CppDiagnostic("cpp.expected-token", "expected ';' after '= default'", cursor.tokens[start + 2].coord)
+    if not isinstance(cursor.tokens, list):
+        cursor.tokens = list(cursor.tokens)
+    cursor.tokens[start:start + 2] = [type(token)("CPP_OPERATOR", value, token.coord) for token, value in zip(
+        cursor.tokens[start:start + 2], "{}")]
+
+
+def require_copy(parser, owner, parameters, coord):
+    """Whether a function that is defaulted after its class copies or moves an object of it."""
+    if _operand(owner, parameters) is None:
+        raise CppDiagnostic("cpp.invalid-defaulted-constructor", "only a special member function can be defaulted", coord)
+    if parser.kept_definition is not None:
+        unsupported("a copy of a class template that is defaulted after the class is not implemented", coord)
+    return True
+
+
+def assignment_ahead(parser, owner, result, parameters, coord):
+    """Whether `= default;` ends the definition of `owner::operator=`. It then reads as an empty body."""
+    if not ahead(parser):
+        return False
+    if result != ReferenceType(owner):
+        raise CppDiagnostic("cpp.invalid-defaulted-assignment", "a defaulted assignment returns `T &`", coord)
+    require_copy(parser, owner, parameters, coord)
+    empty_body(parser)
+    return True
+
+
 def _operand(owner, parameters):
     """"copy" for `(const T &)`, "move" for `(T &&)`, otherwise None."""
     if len(parameters) != 1 or not isinstance(parameters[0], ReferenceType):

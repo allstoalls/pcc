@@ -24,6 +24,7 @@ members; Itanium C++ ABI sections 2.2 and 2.4. Tests are original
 PCC cases, not copied compiler-suite inputs.
 """
 
+from pcc.frontends.cpp import constinit
 from pcc.frontends.cpp.class_result_guards import pending_node, reject_pending
 
 from pcc.frontends.c.ast import c_ast
@@ -32,8 +33,8 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    TYPE_WORDS, ConstType, PointerType, ReferenceType, array_type, contains_function, local_entity, pointer_type,
-    qualify_const, unqualified, volatile_qualified,
+    TYPE_WORDS, ConstType, PointerType, ReferenceType, array_type, contains_function, is_enum_type, local_entity,
+    pointer_type, qualify_const, unqualified, volatile_qualified,
 )
 
 
@@ -269,12 +270,6 @@ class ClassDefinition:
         require_complete(dtype, symbol.coord)
         from pcc.frontends.cpp.virtual_functions import require_concrete
         require_concrete(dtype, symbol.coord)
-        if self.dtype.is_union and element_class(symbol.dtype) is not None:
-            from pcc.frontends.cpp.variant_members import copies_and_dies_trivially
-            if not copies_and_dies_trivially(element_class(symbol.dtype)):
-                raise CppDiagnostic("cpp.unsupported.unions",
-                                    "union members with non-trivial copies or destructors are not implemented",
-                                    symbol.coord)
         from pcc.frontends.cpp.arrays import const_array_elements
         if mutable and const_array_elements(symbol.dtype):
             raise CppDiagnostic(
@@ -764,6 +759,8 @@ def parse_class(parser, member=False):
     if parser.scope.kind not in ("namespace", "class"):
         _unsupported(keyword, "local and nested class semantics are not implemented")
     requested = requested_alignment(parser, "class") if parser._peek().value == "alignas" else 0
+    if _qualified_ahead(parser):
+        return _define_declared_class(parser, keyword, requested)
     name = parser._identifier()
     dtype = _declare_class(parser, keyword, name)
     if requested:
@@ -783,10 +780,72 @@ def parse_class(parser, member=False):
     return declaration
 
 
-def _parse_class_definition(parser, keyword, dtype):
+def _qualified_ahead(parser):
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    return tokens[index].value in ("::", ":") or tokens[index].kind == "ID" and (
+        tokens[index + 1].value == "::" or tokens[index + 1].value == tokens[index + 2].value == ":")
+
+
+def declared_member(parser, name):
+    """The type that a definition with the qualified `name` defines, which its scope declares ([class]/12)."""
+    from pcc.frontends.cpp.declarators import QualifiedName
+    scope = target = None
+    if len(name.tokens) == 1:
+        scope = parser.scope
+        while scope.parent is not None:
+            scope = scope.parent
+    else:
+        lookup = Scope(parser.scope)
+        lookup.deferred_member_access = []  # [class.access]/6: the member that is defined can name them.
+        target = lookup.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord))
+    if target is not None and target.kind == "namespace":
+        scope = target.namespace_scope
+    elif target is not None and target.kind == "type" and is_class_type(target.dtype):
+        if getattr(target.dtype, "template_origin", None) is not None:
+            _unsupported(name.identifier, "a member class of a class template is not defined here")
+        require_complete(target.dtype, name.coord)
+        scope = target.dtype.definition.scope
+    symbol = None if scope is None else scope.names.get(name.identifier.value)
+    if symbol is None or symbol.kind != "type" or symbol.owner is not scope or not (
+            is_class_type(symbol.dtype) or is_enum_type(symbol.dtype)):
+        raise CppDiagnostic("cpp.no-matching-member", "a qualified definition needs a declaration in its scope", name.coord)
+    enclosing = scope
+    while enclosing is not None and enclosing is not parser.scope:
+        enclosing = enclosing.parent
+    if enclosing is None:
+        raise CppDiagnostic("cpp.member-definition-namespace", "a member definition must be in an enclosing namespace",
+                            name.coord)
+    return symbol, scope
+
+
+def _define_declared_class(parser, keyword, requested):
+    """`struct A::B { ... };` for a class that `A` declares."""
+    from pcc.frontends.cpp.declarators import parse_qualified_name
+    name = parse_qualified_name(parser.cursor, parser._identifier)
+    symbol, scope = declared_member(parser, name)
+    dtype = _class_for_key(symbol, keyword, name.identifier)
+    if requested != dtype.requested_alignment:
+        if dtype.requested_alignment:
+            raise CppDiagnostic("cpp.invalid-alignment", "class declarations specify different alignments", name.coord)
+        dtype.requested_alignment = requested
+    if dtype.complete:
+        raise CppDiagnostic("cpp.redefinition", "class '" + dtype.name + "' is already defined", name.coord)
+    if parser._peek().value not in ("{", ":", "final"):
+        raise CppDiagnostic("cpp.redeclaration", "a declaration of a member class outside its class defines it",
+                            name.coord)
+    enclosing, parser.scope = parser.scope, scope
+    try:
+        declaration = _parse_class_definition(parser, keyword, dtype, outside=True)
+    finally:
+        parser.scope = enclosing
+    parser._expect(";")
+    return declaration
+
+
+def _parse_class_definition(parser, keyword, dtype, *, outside=False):
     """Complete and project one class, leaving any declarator to the caller."""
     from pcc.frontends.cpp.friend_functions import ahead as friend_ahead
-    enclosing = getattr(parser.scope, "class_type", None)
+    enclosing = None if outside else getattr(parser.scope, "class_type", None)
     # [class]/2: final is an identifier outside the class-virt-specifier
     # position. In particular, the class may itself be named final.
     final = parser._accept("final")
@@ -809,8 +868,10 @@ def _parse_class_definition(parser, keyword, dtype):
     parser.lowered.records.classes.append(definition.dtype)
     parent = parser.scope
     parser.scope = definition.scope
+    enclosing_constinit, parser.constinit = parser.constinit, None
     try:
         while not parser._accept("}"):
+            constinit.take(parser)
             token, specified = parser._peek(), None
             if token.kind == "EOF":
                 parser._expect("}")
@@ -1034,8 +1095,9 @@ def _parse_class_definition(parser, keyword, dtype):
             # data-member declarators share the semicolon requirement here.
             if not function_member and parser.cursor.tokens[parser.cursor.position - 1].value != ";":
                 parser._expect(";")
+        constinit.reject_unclaimed(parser)
     finally:
-        parser.scope = parent
+        parser.scope, parser.constinit = parent, enclosing_constinit
     from pcc.frontends.cpp.member_using import declare as declare_used_members
     declare_used_members(definition)
     from pcc.frontends.cpp.implicit_members import declare as declare_implicit_members

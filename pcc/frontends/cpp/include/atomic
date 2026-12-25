@@ -40,8 +40,14 @@ struct atomic {
   bool compare_exchange_strong(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
     return __atomic_compare_exchange_n(&__value, &__expected, __desired, false, __order, __order);
   }
+  bool compare_exchange_strong(T &__expected, T __desired, memory_order __success, memory_order __failure) noexcept {
+    return __atomic_compare_exchange_n(&__value, &__expected, __desired, false, __success, __failure);
+  }
   bool compare_exchange_weak(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
     return __atomic_compare_exchange_n(&__value, &__expected, __desired, true, __order, __order);
+  }
+  bool compare_exchange_weak(T &__expected, T __desired, memory_order __success, memory_order __failure) noexcept {
+    return __atomic_compare_exchange_n(&__value, &__expected, __desired, true, __success, __failure);
   }
 
   T fetch_add(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_fetch_add(&__value, __operand, __order); }
@@ -86,8 +92,14 @@ struct atomic<T *> {
   bool compare_exchange_strong(T *&__expected, T *__desired, memory_order __order = memory_order_seq_cst) noexcept {
     return __atomic_compare_exchange_n(&__value, &__expected, __desired, false, __order, __order);
   }
+  bool compare_exchange_strong(T *&__expected, T *__desired, memory_order __success, memory_order __failure) noexcept {
+    return __atomic_compare_exchange_n(&__value, &__expected, __desired, false, __success, __failure);
+  }
   bool compare_exchange_weak(T *&__expected, T *__desired, memory_order __order = memory_order_seq_cst) noexcept {
     return __atomic_compare_exchange_n(&__value, &__expected, __desired, true, __order, __order);
+  }
+  bool compare_exchange_weak(T *&__expected, T *__desired, memory_order __success, memory_order __failure) noexcept {
+    return __atomic_compare_exchange_n(&__value, &__expected, __desired, true, __success, __failure);
   }
 
   T *fetch_add(ptrdiff_t __count, memory_order __order = memory_order_seq_cst) noexcept {
@@ -142,6 +154,10 @@ template<class T> inline T atomic_load_explicit(const atomic<T> *__object, memor
 template<class T> inline void atomic_store(atomic<T> *__object, typename atomic<T>::value_type __desired) { __object->store(__desired); }
 template<class T> inline void atomic_store_explicit(atomic<T> *__object, typename atomic<T>::value_type __desired, memory_order __order) { __object->store(__desired, __order); }
 template<class T> inline T atomic_exchange(atomic<T> *__object, typename atomic<T>::value_type __desired) { return __object->exchange(__desired); }
+template<class T> inline bool atomic_compare_exchange_strong(atomic<T> *__object, typename atomic<T>::value_type *__expected, typename atomic<T>::value_type __desired) { return __object->compare_exchange_strong(*__expected, __desired); }
+template<class T> inline bool atomic_compare_exchange_strong_explicit(atomic<T> *__object, typename atomic<T>::value_type *__expected, typename atomic<T>::value_type __desired, memory_order __success, memory_order __failure) { return __object->compare_exchange_strong(*__expected, __desired, __success, __failure); }
+template<class T> inline bool atomic_compare_exchange_weak(atomic<T> *__object, typename atomic<T>::value_type *__expected, typename atomic<T>::value_type __desired) { return __object->compare_exchange_weak(*__expected, __desired); }
+template<class T> inline bool atomic_compare_exchange_weak_explicit(atomic<T> *__object, typename atomic<T>::value_type *__expected, typename atomic<T>::value_type __desired, memory_order __success, memory_order __failure) { return __object->compare_exchange_weak(*__expected, __desired, __success, __failure); }
 template<class T> inline T atomic_fetch_add(atomic<T> *__object, typename atomic<T>::difference_type __operand) { return __object->fetch_add(__operand); }
 template<class T> inline T atomic_fetch_sub(atomic<T> *__object, typename atomic<T>::difference_type __operand) { return __object->fetch_sub(__operand); }
 

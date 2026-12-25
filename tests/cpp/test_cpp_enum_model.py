@@ -399,7 +399,7 @@ def test_parser_explicit_unsigned_expression_wrap_is_not_implicit_successor_wrap
     ("enum { A };enum { A };", "cpp.redeclaration"),
     ("enum {};", "cpp.enum-name-required"),
     ("enum E { A } object;", "cpp.unsupported.enum-declarators"),
-    ("enum n::E {};", "cpp.unsupported.enum-qualified-definition"),
+    ("enum n::E {};", "cpp.no-matching-member"),
     ("enum E { E };", "cpp.unsupported.enum-tag-hiding"),
 ))
 def test_parser_diagnostics_do_not_silently_flatten_unsupported_shapes(source, code):

@@ -56,9 +56,14 @@ def bind_definition(definition):
                                      and symbol.access == 'public')
 
 
-def _member_deletion(definition):
-    """Deletion of implicit member D1s can be checked without defining them."""
-    deleted = False
+def _member_deletion(definition, constructing=False):
+    """Deletion of implicit member D1s can be checked without defining them.
+
+    `constructing` leaves out the variant members: only the destructor of the
+    class itself is deleted because of them, not a constructor.
+    """
+    from pcc.frontends.cpp.variant_members import destroyed, destructor_deleted
+    deleted = not constructing and destructor_deleted(definition)
     for base in definition.bases:
         # [class.dtor]/5: an inaccessible or deleted base destructor deletes it.
         child = base.dtype.definition.destructor
@@ -72,7 +77,7 @@ def _member_deletion(definition):
                 if error.code != 'cpp.member-access':
                     raise
                 deleted = True
-    for member in definition.members:
+    for member in destroyed(definition) if constructing else definition.members:
         if element_class(member.dtype) is None:
             continue
         child_definition = element_class(member.dtype).definition
@@ -98,8 +103,8 @@ def require_usable(symbol, coord):
                             'selected destructor is deleted', coord)
 
 
-def require_implicit_usable(definition, coord):
-    if _member_deletion(definition):
+def require_implicit_usable(definition, coord, *, constructing=False):
+    if _member_deletion(definition, constructing):
         raise CppDiagnostic('cpp.invalid-destructor',
                             'potentially invoked implicit member destructor is deleted', coord)
 

@@ -138,7 +138,7 @@ class Symbol:
         # Reads the definition of a static member of a class template at its first
         # use, and whether a use came first (outside_members.py).
         self.template_definition = None
-        self.used_before_definition = False
+        self.used_before_definition = self.constinit = False
         # What binds the body of this member function of a class template.
         self.class_template_instance = None
         self.explicitly_specialized = False

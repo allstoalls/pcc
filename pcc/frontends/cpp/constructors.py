@@ -129,13 +129,16 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
             _require_value_parameter(parser, owner, dtype, name.coord, used=not outside and parser._peek().value in (":", "{")
                                      and getattr(owner, "template_origin", None) is None or outside)
     defaulted = not deleted and parser._peek().value == "="
+    copied = False
+    if defaulted and outside:
+        from pcc.frontends.cpp.defaulted_copies import empty_body, require_copy
+        copied = bool(params) and require_copy(parser, owner, [dtype for _, dtype in params], name.coord)
+        empty_body(parser)
+        defaulted = False
     if defaulted:
         if exception_specification is False:
             raise CppDiagnostic("cpp.unsupported.exceptions",
                                 "a defaulted constructor declared noexcept(false) is not implemented", name.coord)
-        if outside:
-            raise CppDiagnostic("cpp.unsupported.inline-member-functions",
-                                "defaulting after the first declaration requires user-provided special-member semantics", name.coord)
         parser._expect("=")
         parser._expect("default")
         if params:
@@ -219,6 +222,9 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         return keep(parser, DeferredConstructor(
             symbol, parameter_scope, declaration, this, collect_definition(parser), name.coord))
     define_outside(parser, symbol, declaration, inline, name.coord)
+    if copied:
+        from pcc.frontends.cpp.implicit_members import define_defaulted
+        return define_defaulted(parser, definition, symbol, declaration, this, params[0][1])
     return bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, name.coord)
 
 

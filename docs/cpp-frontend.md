@@ -398,7 +398,7 @@ instantiation, and the members of an explicit specialization are defined without
 `template class C<int>;` emits every member that has a definition there, and
 `extern template class C<int>;` is accepted. A later declaration of a class template can
 add default template arguments. Diagnosed are a member of a class template with a pack, a member template with one, a
-member function defined as defaulted after its class, a constexpr one that the class only
+copy or an assignment that is defaulted after its class, a constexpr one that the class only
 declares, and the mere declaration of an explicitly specialized member
 ([tests](../tests/cpp/test_cpp_outside_members.py)).
 
@@ -611,7 +611,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | Construction | Status | Boundary |
 | --- | --- | --- |
 | In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. |
-| `thread_local` objects | supported | A scalar, an array or a class object of any linkage, with a constant initializer or none, and no destructor to run. `constinit` takes a scalar, or a class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
+| `thread_local` objects | supported | A scalar, an array or a class object of any linkage, with a constant initializer or none, and no destructor to run. Each thread receives its own copy of the initializer data. |
 | Constant objects of class type | supported | The constructor and the functions that it calls run in the compiler. A class with virtual functions, virtual bases or a base that reuses its tail padding, and an array of objects with constructors, are diagnosed. |
 
 Two evaluators give the value of a call in a constant expression. The first
@@ -668,7 +668,9 @@ binds the selected constructor by overload and uses its parameter positions
 and default member values in declaration order. A thread-local address is
 never a static address constant. A block may declare a scalar or an array of
 scalars `thread_local` with a constant initializer
-([block tests](../tests/cpp/test_cpp_block_thread_local.py)). The object of an
+([block tests](../tests/cpp/test_cpp_block_thread_local.py)). `constinit` applies to
+each variable with static or thread storage duration: of a namespace, a class or a block. An
+initializer that code would run is diagnosed ([tests](../tests/cpp/test_cpp_constinit.py)). The object of an
 inline function or a template specialization is one weak definition for all
 units. A namespace object of any linkage and a static data member can be `thread_local`, with a
 constant initializer or none. Units access an external one
@@ -1008,24 +1010,29 @@ with a constant type is one object for all units (`inline_variables.py`). An `in
 variable that is not `const`, a pointer or an array of pointers is diagnosed
 ([tests](../tests/cpp/test_cpp_inline_variables.py)).
 
-A class may have anonymous unions of trivial members (`anonymous_unions.py`).
+A class may have anonymous unions (`anonymous_unions.py`).
 Their members belong to the scope of the class. One of them can have a default member
 initializer, which a constructor or an aggregate uses if nothing else initializes the union
 ([tests](../tests/cpp/test_cpp_anonymous_union_defaults.py)). Such an initializer in
 `union { ... } u;`, or in a nested anonymous union, is diagnosed.
 
 A union with a name can have functions, constructors, a destructor, static members, friends, member
-templates and one default member initializer (`variant_members.py`). A member can have a class with
-constructors if its copies and its destruction are trivial. A constructor initializes the member
-that it names, or the one with the default member initializer, and no other one. The default
-constructor is deleted if a member has a constructor and none of these rules picks a member.
-A member with another copy constructor, copy assignment or destructor is diagnosed
+templates and one default member initializer (`variant_members.py`). A member can have any class. A
+constructor initializes the member that it names, or the one with the default member initializer,
+and no other one. The default constructor is deleted if a member has a constructor and none of these
+rules picks a member. A member whose copy, assignment or destructor is not trivial deletes the
+implicit one of the union, and of a class with an anonymous union. No destructor destroys the member
 ([tests](../tests/cpp/test_cpp_union_functions.py)). The definition of a member class can declare
 members too, as in `union V { ... } v;`.
 
 Copy and move members can be
-defaulted in the class (`defaulted_copies.py`). Anonymous structures are
+defaulted in the class (`defaulted_copies.py`). Every special member can be defaulted after its
+class, as in `T::~T() = default;`, but not the copies of a class template. Anonymous structures are
 diagnosed.
+
+`struct A::B { ... };` and `enum class A::E { ... };` define a class or an enumeration that a class or
+a namespace declares ([tests](../tests/cpp/test_cpp_outside_definitions.py)). A member class of a class
+template is defined in the template only.
 
 ### Constants, `<array>`, `<atomic>` and `<functional>`
 
@@ -1038,7 +1045,8 @@ type that the initializer completes. Any other object
 with static storage in a block is initialized when control first reaches it
 (`local_static_objects.py`, [tests](../tests/cpp/test_cpp_local_static_objects.py)): one thread
 does it while others wait, a later call tries again if it throws, and the destructor runs at
-exit. The guard variable follows the Itanium C++ ABI. All units share the object of an inline function
+exit. A class object that a constant initializes has its value before any code runs, and no guard. The
+guard variable follows the Itanium C++ ABI. All units share the object of an inline function
 or a template specialization, except in constructors and destructors, where it is diagnosed. So are a
 static reference to a temporary object, thread-local class objects, and such objects on Windows.
 
@@ -1049,7 +1057,7 @@ Integral constants use two's complement: `1 << 31`, `~0`, `-8 >> 1` and
 `(int)4294967295u` have the values that every supported target gives them.
 
 `<atomic>` provides `std::atomic<T>` for integers, `bool` and pointers of at most
-eight bytes, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
+eight bytes, and enumerations, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
 functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
 least as strong as the order the caller names. The conversion, assignment and arithmetic
@@ -1088,8 +1096,9 @@ Both containers use one table (`__pcc_hash_table.h`). Each element has its own
 node, so references stay valid until it is erased, and iteration follows the
 order of insertion. The hash and the comparison can be closures. The containers
 have the default, size, list, range, copy and move constructors, assignment,
-`insert`, `erase`, `find`, `count`, `clear`, `swap`, `rehash`, `reserve` and
-comparisons, and the map also `operator[]` and `at`. `emplace`, allocators, node
+`insert`, `erase`, `find`, `count`, `equal_range`, `clear`, `swap`, `rehash`, `reserve` and
+comparisons, and the map also `operator[]` and `at`. In C++20 they have `contains`, and the lookup
+functions take a key of another type if the hash and the comparison have `is_transparent`. `emplace`, allocators, node
 handles, the bucket interface and the multi-containers are not provided
 ([tests](../tests/cpp/test_cpp_unordered_containers.py)).
 

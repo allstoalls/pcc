@@ -20,6 +20,7 @@ Original implementation; no upstream compiler source is copied.
 """
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp import constinit
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact, not_constant
@@ -525,6 +526,8 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     init = None
     proof = None
     symbol.constexpr_object = constexpr
+    required = constinit.claim(parser)
+    symbol.constinit = symbol.constinit or required is not None
     dynamic = len(parser.dynamic_initializers)
     if definition:
         # [dcl.array]/3: an omitted bound is that of an earlier declaration.
@@ -540,9 +543,11 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
                                         "a thread_local class object that needs code at the start or end of a thread "
                                         "is not implemented", coord)
             symbol.initialization_complete = True
+            parser.constinit = required if parser._peek().value == "," else None
             return defined(parser, symbol, decl, unqualified(dtype), first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
                                         has_initializer, constexpr, coord)
+        constinit.require_constant(symbol, len(parser.dynamic_initializers) != dynamic, coord)
         if completed is not dtype:
             dtype = symbol.dtype = completed
             symbol.object_declaration.type = parser._scalar_type(symbol.c_name, dtype, coord)
@@ -553,6 +558,8 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     # A `,` is left for the caller: the next declarator is its own declaration.
     if parser._peek().value != ",":
         parser._expect(";")
+    else:
+        parser.constinit = required
     if definition:
         decl.init = init
         decl.storage = _storage(symbol)

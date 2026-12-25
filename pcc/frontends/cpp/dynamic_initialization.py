@@ -25,6 +25,7 @@ order.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import NOT_CONSTANT
+from pcc.frontends.cpp.constinit import require_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.types import PointerType, array_type, unqualified
@@ -142,6 +143,7 @@ def define_object(parser, symbol, dtype):
             _store(parser, c_ast.ID(symbol.c_name, coord), dtype, item.init, coord, statements)
     if not proven:
         _reject_constant_construction(unqualified(dtype).definition, statements, coord)
+    require_constant(symbol, bool(statements), coord)
     if cleanup:
         statements.append(_destroy_at_exit(parser, [entry.stmt for entry in cleanup], coord))
     if statements:

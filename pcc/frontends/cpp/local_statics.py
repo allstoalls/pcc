@@ -22,6 +22,7 @@ import copy
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
+from pcc.frontends.cpp.constinit import claim
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.objects import static_initializer, static_value, zero_initializer
@@ -57,6 +58,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     if constant:
         dtype = qualify_const(dtype)
     position, names = parser.cursor.position, dict(parser.scope.names)
+    required = claim(parser) is not None
     try:
         declaration = _constant(parser, owner, dtype, storage, for_init=for_init, constexpr=constexpr, thread=thread)
         return _at_file_scope(parser, declaration) if isinstance(declaration, c_ast.Decl) else declaration
@@ -73,7 +75,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         parser.scope.names.clear()
         parser.scope.names.update(names)
         from pcc.frontends.cpp.local_static_objects import declare as declare_object
-        return declare_object(parser, owner, dtype, name, for_init)
+        return declare_object(parser, owner, dtype, name, for_init, required)
 
 
 def _at_file_scope(parser, declaration):

@@ -4,11 +4,12 @@ A constructor initializes at most one of them: the one that a mem-initializer
 names, or else the one with a default member initializer ([class.base.init]/8
 and /9). Every other one is left alone, also if its class has a constructor.
 
-A member can have a class with constructors if its copies and its destruction
-are trivial. The union then copies as a C union. Its default constructor is
-deleted unless the union declares one or has a default member initializer
-([class.ctor]/5). A member with other special members would delete those of
-the union, or need the ones that the union defines, and stays a gap.
+A member can have a class with any special members. The one that is not
+trivial deletes the implicit special member of the same kind of the union, and
+through it the one of a class with an anonymous union ([class.ctor]/5,
+[class.copy.ctor]/10, [class.copy.assign]/7, [class.dtor]/5). A default member
+initializer keeps the default constructor. No destructor destroys a member of
+a union ([class.dtor]/9): the program ends the lifetime of the active one.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
@@ -41,18 +42,26 @@ def check_default(definition, symbol):
                             "two members of one union have a default member initializer", symbol.coord)
 
 
-def copies_and_dies_trivially(owner):
-    from pcc.frontends.cpp.class_values import trivially_copied
+def destroyed(definition):
+    """The members that a destructor of this class destroys."""
+    from pcc.frontends.cpp.anonymous_unions import is_unnamed
+    return [] if definition.dtype.is_union else [member for member in definition.members if not is_unnamed(member)]
+
+
+def copy_deleted(definition, assignment):
+    """Whether a member of this union deletes its implicit copies and moves."""
     from pcc.frontends.cpp.classes import element_class
-    from pcc.frontends.cpp.empty_values import empty_value
-    from pcc.frontends.cpp.implicit_members import _declared
-    definition = owner.definition
-    if (definition is None or definition.calls_destructor() or _declared(definition) - set(definition.defaulted_copies)
-            or not (trivially_copied(owner) or empty_value(owner))):
+    from pcc.frontends.cpp.implicit_members import copies_memory
+    if not definition.dtype.is_union:
         return False
     owners = [element_class(member.dtype) for member in definition.members]
-    owners += [specifier.dtype for specifier in definition.bases]
-    return all([owner is None or copies_and_dies_trivially(owner) for owner in owners])
+    return any([owner is not None and not copies_memory(owner.definition, assignment) for owner in owners])
+
+
+def destructor_deleted(definition):
+    """Whether a member of this union deletes its implicit destructor."""
+    from pcc.frontends.cpp.member_initialization import requires_destruction
+    return definition.dtype.is_union and any([requires_destruction(member.dtype) for member in definition.members])
 
 
 def default_constructor_deleted(definition):

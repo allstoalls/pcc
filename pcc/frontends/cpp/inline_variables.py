@@ -13,7 +13,7 @@ needs code before main stays diagnosed, because several units would run it, and
 so does one that is not const, because the object writers coalesce constants only.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp import constinit, floating_constants
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -56,6 +56,7 @@ def define_variable(parser, name, dtype, storage, *, inline, constexpr):
     if symbol is not fresh:
         _gap("an inline or constexpr definition of a variable declared before is not implemented", coord)
     symbol.object_declaration, symbol.constant_node = None, None
+    constinit.claim(parser)  # Such a variable always has a constant initializer.
     initializer, proof = _initializer(parser, symbol, dtype, constexpr, coord)
     symbol.initialization_complete = True
     if constexpr and proof is not None:

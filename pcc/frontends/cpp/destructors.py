@@ -184,11 +184,13 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     defaulted = not deleted and parser._peek().value == "="
     if defaulted:
         if outside:
-            raise CppDiagnostic("cpp.unsupported.inline-member-functions",
-                                "later destructor defaulting requires user-provided special-member semantics", name.coord)
-        parser._expect("=")
-        parser._expect("default")
-        parser._expect(";")
+            from pcc.frontends.cpp.defaulted_copies import empty_body
+            empty_body(parser)
+            defaulted = False
+        else:
+            parser._expect("=")
+            parser._expect("default")
+            parser._expect(";")
     inline_definition = not outside and parser._peek().value == "{"
     if not outside and not defaulted and not deleted and not inline_definition and parser._peek().value != ";":
         raise CppDiagnostic("cpp.unsupported.inline-member-functions", "defaulted/deleted destructors require special-member rules", name.coord)
@@ -273,7 +275,8 @@ def member_destructors(definition, scope=None, *, parser=None):
             if parser is not None:
                 request_body(parser, destructor, slot.coord)
             selected.append((slot, destructor))
-    for member in definition.members:
+    from pcc.frontends.cpp.variant_members import destroyed
+    for member in destroyed(definition):
         owner = element_class(member.dtype)
         destructor = owner.definition.destructor if owner is not None else None
         # Even a trivial declared D1 is potentially invoked, so its access

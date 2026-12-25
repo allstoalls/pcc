@@ -220,7 +220,6 @@ GAPS = (
     ('int f(); template<class T> struct C { static int p; }; template<class T> int C<T>::p = f(); int g() { return C<int>::p; }', 'cpp.unsupported.dynamic-initialization'),
     ('int f(); struct S { static thread_local int a; }; thread_local int S::a = f();', 'cpp.unsupported.dynamic-initialization'),
     ('template<class T> struct C { T f(); }; template<> int C<int>::f();', 'cpp.unsupported.explicit-specialization'),
-    ('template<class T> struct C { C(); }; template<class T> C<T>::C() = default; C<int> c;', 'cpp.unsupported.inline-member-functions'),
     ('template<class T> struct C { template<class U> int f(U); }; template<class A> template<class U> int C<A>::f(U) { return 1; } C<int> c;', 'cpp.unsupported.class-templates'),
     ('template<class T> struct C { template<class... U> int f(U...); }; template<class T> template<class... U> int C<T>::f(U...) { return 1; } C<int> c;', 'cpp.unsupported.class-templates'),
     ('template<class... T> struct C { int f(); }; template<class... T> int C<T...>::f() { return 1; } C<int> c;', 'cpp.unsupported.class-templates'),

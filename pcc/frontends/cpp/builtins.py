@@ -32,7 +32,7 @@ from pcc.frontends.cpp.constants import (
     KNOWN, converted_fact, floating, known, not_constant, operands_fact, unmodeled,
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import FLOAT_RANKS, ConstType, PointerType, pointer_type, unqualified
+from pcc.frontends.cpp.types import FLOAT_RANKS, ConstType, PointerType, is_enum_type, pointer_type, unqualified
 
 CLASSIFICATION = frozenset(("__builtin_isnan", "__builtin_isinf", "__builtin_isfinite"))
 OVERFLOW = frozenset(("__builtin_add_overflow", "__builtin_sub_overflow", "__builtin_mul_overflow"))
@@ -214,11 +214,13 @@ def _object(parser, token, argument, readable):
     argument = parser._decay_array(argument)
     dtype = unqualified(argument.dtype)
     pointee = dtype.pointee if pointer_type(dtype) else None
-    if (pointee is not None and token.value in ATOMIC and unqualified(pointee) != "void"
-            and not (pointer_type(unqualified(pointee)) or parser.types.integral(unqualified(pointee)))):
+    held = unqualified(pointee) if pointee is not None else None
+    supported = held is not None and (pointer_type(held) or parser.types.integral(held)
+                                      or token.value in ATOMIC and is_enum_type(held) and "fetch" not in token.value)
+    if held is not None and not supported and token.value in ATOMIC and held != "void":
         raise CppDiagnostic("cpp.unsupported.atomic-objects",
-                            "atomic operations are implemented for integer and pointer objects only", token.coord)
-    if pointee is None or not (pointer_type(unqualified(pointee)) or parser.types.integral(unqualified(pointee))):
+                            "atomic operations are implemented for integer, enumeration and pointer objects only", token.coord)
+    if not supported:
         raise CppDiagnostic("cpp.invalid-conversion", "'" + token.value
                             + "' requires the address of an integer or pointer object", token.coord)
     if isinstance(pointee, ConstType) and not readable:

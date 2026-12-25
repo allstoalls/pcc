@@ -113,13 +113,13 @@ def array_object(parser, name, dtype, c_name):
 def _object(parser, dtype):
     name, dtype = parser._declarator(dtype, allow_class_element=True)
     if is_class_type(dtype):
-        return class_object(parser, name, dtype, parser._local_projection_name(name.value))
+        return class_object(parser, name, dtype, parser._object_projection_name(name.value))
     if array_type(dtype):
-        return array_object(parser, name, dtype, parser._local_projection_name(name.value))
+        return array_object(parser, name, dtype, parser._object_projection_name(name.value))
     dtype = object_type(parser, dtype, name.coord)
     parser._check_object_type(dtype, name.coord, initialized=True)
     symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=dtype,
-                                         c_name=parser._local_projection_name(name.value)))
+                                         c_name=parser._object_projection_name(name.value)))
     node, fact = initializer(parser, dtype, name.coord)
     symbol.constexpr_object, symbol.constant_fact = True, fact
     symbol.initialization_complete, symbol.jump_entry = True, "initialized"

@@ -1,7 +1,8 @@
 /* C++17 [unord.set]. __pcc_hash_table.h describes the table.
  *
- * There is no allocator parameter. emplace, node handles, the bucket
- * interface, max_load_factor(float) and unordered_multiset are not provided.
+ * contains and the keys of other types are those of C++20. There is no
+ * allocator parameter. emplace, node handles, the bucket interface,
+ * max_load_factor(float) and unordered_multiset are not provided.
  */
 #ifndef _PCC_CXX_UNORDERED_SET
 #define _PCC_CXX_UNORDERED_SET
@@ -85,6 +86,23 @@ public:
 
     iterator find(const _Kp &__key) const { return iterator(__table.__find(__key)); }
     size_type count(const _Kp &__key) const { return __table.__find(__key) ? 1 : 0; }
+    pair<iterator, iterator> equal_range(const _Kp &__key) const { return __hash_range(find(__key)); }
+#if __cplusplus >= 202002L
+    bool contains(const _Kp &__key) const { return __table.__find(__key) != nullptr; }
+    /* [unord.req]: a key of another type, for a transparent hash and equality. */
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    iterator find(const _Key &__key) const { return iterator(__table.__find_as(__key)); }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    size_type count(const _Key &__key) const { return __table.__find_as(__key) ? 1 : 0; }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    bool contains(const _Key &__key) const { return __table.__find_as(__key) != nullptr; }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    pair<iterator, iterator> equal_range(const _Key &__key) const { return __hash_range(find(__key)); }
+#endif
 
     size_type bucket_count() const noexcept { return __table.__count; }
     float load_factor() const noexcept {

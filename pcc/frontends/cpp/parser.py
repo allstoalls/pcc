@@ -42,6 +42,7 @@ from pcc.frontends.cpp.arrays import (
     const_array_elements, deduce_list_bound, lower_array_initializer, make_array_type,
     require_complete_array,
 )
+from pcc.frontends.cpp import constinit
 from pcc.frontends.cpp.objects import constinit_thread_local_ahead, parse_constinit_thread_local, parse_namespace_object
 from pcc.frontends.cpp.deduction_guides import (
     conversion_ahead, converted_type as deduced_conversion, declare_guide, declared_type as deduced_class_type, guide_ahead,
@@ -299,6 +300,7 @@ class CppParser:
         self.inline_constant_objects = []
         # The stores of the constructor function of this unit.
         self.dynamic_initializers = []
+        self.constinit = None  # The specifier of the declaration that is being parsed, until its variable claims it.
         # The C name of the static object whose declarator is next (local_static_objects.py).
         self.storage_name = None
         # The declarations of these objects, which follow the records of their types.
@@ -454,6 +456,8 @@ class CppParser:
             if self._accept(";"):
                 continue
             self._inert_attributes()
+            if not constinit_thread_local_ahead(self):
+                constinit.take(self)
             value = self._peek().value
             first = len(declarations)
             guided = guide_ahead(self)
@@ -507,6 +511,7 @@ class CppParser:
             if self.variable_definitions:
                 from pcc.frontends.cpp.retained_variable_templates import place_definitions
                 place_definitions(self, declarations, first)
+            constinit.reject_unclaimed(self)
             if single:
                 break
         return declarations
@@ -1139,7 +1144,7 @@ class CppParser:
 
     def _is_declaration(self, allow_range=False):
         first = self._peek()
-        if first.value in ("static", "thread_local", "alignas"):
+        if first.value in ("static", "thread_local", "alignas", "constinit"):
             return True
         if first.value in (*_CLASS_KEYS, "enum") or first.value == "const" and (
                 self.cursor.tokens[self.cursor.position + 1].value in (*_CLASS_KEYS, "enum")):
@@ -1239,13 +1244,17 @@ class CppParser:
         # do not let C lexical lookup rebind that already-resolved reference.
         # Preserve other local spellings, and allocate a private name only on
         # a collision with an emitted namespace object/function name.
-        if self.storage_name is not None:
-            projected, self.storage_name = self.storage_name, None
-            return projected
         if (name not in self.function_projection_names
                 and all(symbol.c_name != name for symbol in self.namespace_objects)):
             return name
         return self._fresh_projection_name("__pcc_cpp_local_")
+
+    def _object_projection_name(self, name):
+        """The projected name of the block object that a declaration introduces."""
+        if self.storage_name is not None and self.storage_name[0] == name:
+            projected, self.storage_name = self.storage_name[1], None
+            return projected
+        return self._local_projection_name(name)
 
     def _fresh_projection_name(self, prefix):
         while True:
@@ -2153,6 +2162,11 @@ class CppParser:
                                      else namespace_owner is None and declaration_scope is not None
                                      and declaration_scope.kind == "namespace") and self._peek().value == "="
                                 and self.cursor.tokens[self.cursor.position + 1].value == "delete")
+        defaulted_copy = False
+        if member_owner is not None and member_definition is None and name.value == "operator=" and not template_parameters:
+            from pcc.frontends.cpp.defaulted_copies import assignment_ahead
+            defaulted_copy = assignment_ahead(self, member_owner.dtype, result_type, [dtype for _, dtype in params],
+                                              name.coord)
         definition = self._peek().value == "{" or deleted_template
         from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead, finish as finish_deleted
         deleted = not template_parameters and deleted_ahead(self)
@@ -2555,6 +2569,9 @@ class CppParser:
         if befriending:
             from pcc.frontends.cpp.friend_functions import defer
             return defer(self, parent, symbol, result_type, parameter_scope, parameter_symbols, declaration, name.coord)
+        if defaulted_copy:
+            from pcc.frontends.cpp.implicit_members import define_defaulted
+            return define_defaulted(self, member_owner, symbol, declaration, this_symbol, params[0][1])
         from pcc.frontends.cpp.constant_calls import bind_body
         return bind_body(self, symbol, parameter_scope.parent, parameter_symbols,
                          lambda: self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
@@ -2706,6 +2723,10 @@ class CppParser:
                                     "a statement of its own is formed by the attribute 'fallthrough' only",
                                     self._peek().coord)
         token = self._peek()
+        if self.constinit is None and constinit.take(self):
+            declaration = self._one_statement(for_init)
+            constinit.reject_unclaimed(self)
+            return declaration
         if token.value in ("static", "const", "constexpr"):
             from pcc.frontends.cpp import block_constexpr
             if block_constexpr.ahead(self):
@@ -2935,7 +2956,7 @@ class CppParser:
         # The point of declaration precedes the initializer.
         symbol = self.scope.declare(Symbol(
             name.value, "value", name.coord, dtype=dtype,
-            c_name=self._local_projection_name(name.value),
+            c_name=self._object_projection_name(name.value),
         ))
         from pcc.frontends.cpp.class_result_objects import declared as declare_result_object
         declare_result_object(self, symbol)

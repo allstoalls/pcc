@@ -14,6 +14,7 @@ objects in constructors and destructors.
 from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.constinit import require_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ArrayType, PointerType, ReferenceType, array_type, unqualified
 
@@ -53,7 +54,7 @@ def local_name(function, name):
     return _encoding(function), str(len(name)) + name, _numbered(seen)
 
 
-def declare(parser, owner, dtype, name, for_init):
+def declare(parser, owner, dtype, name, for_init, constinit=False):
     """The declaration whose declarator, for the object `name`, is ahead. Returns its statements."""
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
     coord = name.coord
@@ -70,7 +71,7 @@ def declare(parser, owner, dtype, name, for_init):
         storage = parser._fresh_projection_name("__pcc_cpp_static_")
         guard = parser._fresh_projection_name("__pcc_cpp_guard_")
     parser.function_projection_names.update((storage, guard))
-    parser.storage_name = storage
+    parser.storage_name = name.value, storage
     parser.lifetimes.enter()
     try:
         items = parser._init_declarator(dtype, for_init)
@@ -84,8 +85,13 @@ def declare(parser, owner, dtype, name, for_init):
         raise CppDiagnostic(code, "multiple static init-declarators are not implemented", parser._peek().coord)
     symbol = parser.scope.names[name.value]
     symbol.jump_entry = "static"
-    statements = []
-    for item in items if isinstance(items, list) else [items]:
+    statements, initializer, proven = [], None, False
+    items = items if isinstance(items, list) else [items]
+    if is_class_type(symbol.dtype):
+        # [stmt.dcl]/4: a constant initializes the object before any code can use it.
+        from pcc.frontends.cpp.constant_objects import constructed
+        initializer, proven = constructed(parser, symbol, symbol.dtype, items)
+    for item in items if initializer is None else []:
         if not isinstance(item, c_ast.Decl):
             statements.append(item)
         elif item.name != storage:
@@ -94,24 +100,27 @@ def declare(parser, owner, dtype, name, for_init):
             statements.append(item)
         elif item.init is not None:
             statements += _store(parser, storage, symbol.dtype, item.init, coord)
-    if parser.switch_contexts and is_class_type(symbol.dtype):
+    if (parser.switch_contexts or constinit) and is_class_type(symbol.dtype) and not proven:
         from pcc.frontends.cpp.dynamic_initialization import _reject_constant_construction
         _reject_constant_construction(unqualified(symbol.dtype).definition, statements, coord)
+    symbol.constinit = constinit
+    require_constant(symbol, bool(statements), coord)
     if cleanup:
         from pcc.frontends.cpp.dynamic_initialization import _destroy_at_exit
         statements.append(_destroy_at_exit(parser, cleanup, coord))
-    _define_storage(parser, storage, _mutable(symbol.dtype), shared, coord)
+    _define_storage(parser, storage, _mutable(symbol.dtype), shared, coord, initializer)
     if not statements:
         return c_ast.EmptyStatement(coord)
     _define_storage(parser, guard, "long long", shared, coord)
     return _once(parser, guard, statements, coord)
 
 
-def _define_storage(parser, name, dtype, shared, coord):
-    declaration = parser._decl(name, dtype, coord)
+def _define_storage(parser, name, dtype, shared, coord, initializer=None):
+    declaration = parser._decl(name, dtype, coord, None if shared else initializer)
     declaration.storage = ["extern" if shared else "static"]
     if shared:
-        definition = parser._decl(name, dtype, coord, c_ast.InitList([], coord) if dtype != "long long"
+        definition = parser._decl(name, dtype, coord, initializer if initializer is not None else
+                                  c_ast.InitList([], coord) if dtype != "long long"
                                   and not isinstance(dtype, (ReferenceType, PointerType)) else
                                   c_ast.Constant("int", "0", coord))
         definition.definition_linkage = "external_odr_data"

@@ -9,6 +9,7 @@ Explicit gaps: a reference that extends the lifetime of a temporary object, and
 an inline or thread_local reference.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp import constinit
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import function_type
@@ -73,9 +74,12 @@ def parse(parser, name, dtype, storage, implicit_extern, *, inline):
         parser.namespace_objects.append(symbol)
     declaration = parser._decl(symbol.c_name, dtype, coord) if definition and not first else symbol.object_declaration
     if not definition:
+        symbol.constinit = symbol.constinit or constinit.claim(parser) is not None
         declaration.storage = ["extern"]
         return [declaration] if first else []
+    symbol.constinit = symbol.constinit or constinit.claim(parser) is not None
     node, constant, temporaries = _address(parser, dtype, coord)
+    constinit.require_constant(symbol, not constant, coord)
     declaration.storage = ["static"] if symbol.internal_linkage else []
     declaration.init = node if constant else c_ast.Constant("int", "0", coord)
     if not constant:

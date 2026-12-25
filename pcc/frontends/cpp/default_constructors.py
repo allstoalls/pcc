@@ -3,8 +3,8 @@
 N4659 [dcl.fct.def.default], [class.ctor], [dcl.init], [dcl.init.aggr].
 This owner retains defaulting, deletion and triviality independently of the
 generated initialization body, which implicit_members.py makes on use. The
-implicit default constructor of a class takes the same path. Defaulting outside
-the class is a gap.
+implicit default constructor of a class takes the same path. One that is
+defaulted after its class has an empty body (defaulted_copies.empty_body).
 """
 
 from pcc.frontends.c.ast import c_ast

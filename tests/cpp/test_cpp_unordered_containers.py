@@ -3,7 +3,7 @@
 N4659 [unord.set], [unord.map], [unord.req]. Both share one table
 (`__pcc_hash_table.h`). The programs do not depend on the order of iteration,
 which differs between libraries. The reference compiles them against its own
-headers.
+headers. `contains` and the lookup by keys of other types need C++20.
 """
 import pytest
 
@@ -248,6 +248,39 @@ int cpp_test_entry() {
   return trace;
 }
 '''),
+    ('transparent-hash-lookup', 1111112, r'''
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
+#include <string_view>
+#include <functional>
+struct H { using is_transparent = void; size_t operator()(std::string_view v) const noexcept {
+  return std::hash<std::string_view>{}(v); } }; int cpp_test_entry() {
+  std::unordered_map<std::string, int, H, std::equal_to<>> m; m["one"] = 1; m["two"] = 2;
+  std::string_view k = "two"; auto it = m.find(k); const auto &c = m;
+  std::unordered_set<std::string, H, std::equal_to<>> s{"a", "b"}; auto r = m.equal_range(k);
+  return it->second + m.count(k) * 10 + (c.find(std::string_view("x")) == c.end()) * 100 + s.count("a") * 1000 + s.contains(std::string_view("b")) * 10000 + (r.first != r.second) * 100000 + m.contains("one") * 1000000; }
+'''),
+    ('hash-equal-range', 9151, r'''
+#include <unordered_map>
+#include <unordered_set>
+int cpp_test_entry() { std::unordered_map<int, int> m{{1, 2}, {3, 4}}; const auto &c = m; int r = 0;
+  for (auto p = m.equal_range(3); p.first != p.second; ++p.first) { p.first->second += 5; r += p.first->second; }
+  auto q = c.equal_range(7); std::unordered_set<long> s{4, 5}; auto t = s.equal_range(5);
+  return r * 1000 + (q.first == q.second) * 100 + (*t.first) * 10 + s.contains(4) + m.contains(9) * 4; }
+'''),
+    ('hash-keys-of-two-types', 11402, r'''
+#include <unordered_map>
+#include <string>
+#include <functional>
+struct Key { int a, b; }; struct H { using is_transparent = void; size_t operator()(const Key &k) const {
+  return k.a * 31u + k.b; } size_t operator()(int v) const { return v * 31u; } }; struct E {
+  using is_transparent = void; bool operator()(const Key &x, const Key &y) const { return x.a == y.a && x.b == y.b;
+  } bool operator()(const Key &x, int y) const { return x.a == y && !x.b; } };
+int cpp_test_entry() { std::unordered_map<Key, int, H, E> m; for (int i = 0; i < 40; i++) m[Key{i, i & 1}] = i * 3;
+  int r = 0; for (int i = 0; i < 40; i++) { auto it = m.find(i); if (it != m.end()) r += it->second; }
+  return r * 10 + m.contains(Key{5, 1}) * 2 + m.contains(5); }
+'''),
 ]
 INVALID = [
     ('#include <unordered_map>\nint main(){const std::unordered_map<int,int> m;return m[1];}', 'cpp.no-viable-overload'),
@@ -261,7 +294,8 @@ GAPS = [
 
 
 def units(source, target='arm64-apple-darwin'):
-    return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
+    return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp',
+                                        cpp_args=['-std=c++20'])),)
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
@@ -283,7 +317,7 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
-    assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
 
 
 @pytest.mark.parametrize('source,code', INVALID + GAPS)
@@ -297,5 +331,5 @@ def test_rejected_programs_name_their_diagnostic(source, code):
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
-    rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
+    rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected is not valid, message

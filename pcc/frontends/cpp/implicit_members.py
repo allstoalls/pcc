@@ -21,6 +21,7 @@ from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.retained_class_templates import DeferredMember, enter, leave
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
+from pcc.frontends.cpp.variant_members import copy_deleted
 from pcc.frontends.cpp.types import (
     ConstType, PointerType, ReferenceType, RvalueReferenceType, array_type, qualify_const, unqualified,
 )
@@ -67,7 +68,8 @@ def _declares_destructor(definition):
 
 def copies_memory(definition, assignment):
     """Whether the implicit copy or assignment of this class is a C structure copy."""
-    return not _copy_deleted(definition, assignment) and _copies_memory(definition, assignment)
+    return (not _copy_deleted(definition, assignment) and not copy_deleted(definition, assignment)
+            and _copies_memory(definition, assignment))
 
 
 def _copies_memory(definition, assignment):
@@ -105,15 +107,15 @@ def _implicit(parser, definition, assignment):
         return None
     declared = _declared(definition)
     user = declared - set(definition.defaulted_copies)
-    deleted = _copy_deleted(definition, assignment)
+    variant = copy_deleted(definition, assignment)
     copy, move = ((names.COPY_ASSIGNMENT, names.MOVE_ASSIGNMENT) if assignment
                   else (names.COPY_CONSTRUCTOR, names.MOVE_CONSTRUCTOR))
     make = _assignment if assignment else _constructor
     found = []
     if copy not in user:
-        found.append(make(parser, definition, False, deleted))
+        found.append(make(parser, definition, False, variant or _copy_deleted(definition, assignment)))
     if move not in user and _moves(definition, move):
-        moving = make(parser, definition, True, False)
+        moving = make(parser, definition, True, variant)
         if moving is not None:
             found.append(moving)
     return found
@@ -190,7 +192,7 @@ def _plan(parser, definition, move, const, assignment):
     from pcc.frontends.cpp.default_destructors import require_implicit_usable
     selected = []
     if not assignment:
-        require_implicit_usable(definition, definition.dtype.coord)
+        require_implicit_usable(definition, definition.dtype.coord, constructing=True)
     for part in _parts(definition, assignment):
         owner = element_class(part.dtype)
         if assignment and _const_part(part.dtype):
@@ -279,6 +281,20 @@ def _own(parser, definition, symbol, plan, name):
         name in definition.nonthrowing_copies or all(selected.nonthrowing for selected in plan[1]))
     declare_nonthrowing(parser, symbol)
     own_definition(symbol)
+
+
+def define_defaulted(parser, definition, symbol, declaration, this, parameter):
+    """The definition of a copy or move that is defaulted after its class ([dcl.fct.def.default]/5)."""
+    for punctuator in "{}":
+        parser._expect(punctuator)
+    coord, assignment = symbol.coord, not getattr(symbol, "constructor", False)
+    _plan(parser, definition, parameter.rvalue, isinstance(parameter.referent, ConstType), assignment)
+    member = CopyMember.__new__(CopyMember)
+    member.definition, member.symbol, member.this, member.move, member.coord = (
+        definition, symbol, this, parameter.rvalue, coord)
+    member.other = Symbol("other", "value", coord, c_name=declaration.type.args.params[1].name, dtype=parameter)
+    make = member._assign if assignment else member._construct
+    return c_ast.FuncDef(declaration, None, in_class(parser, definition, symbol, lambda: make(parser)), coord)
 
 
 class CopyMember(DeferredMember):
@@ -491,7 +507,8 @@ def declare(parser, definition):
     declarations = []
     if definition.destructor is None:
         virtual = definition.dynamic and base_without_destructor(definition)
-        if virtual or any(requires_destruction(part.dtype) for part in _parts(definition)):
+        if not definition.dtype.member_union and (
+                virtual or any(requires_destruction(part.dtype) for part in _parts(definition))):
             declarations.append(declare_implicit_destructor(parser, definition, virtual=virtual))
     if _needs_default_constructor(definition):
         declarations.append(declare_implicit_default_constructor(parser, definition))
@@ -535,7 +552,7 @@ def plan_default(parser, definition, symbol):
     symbol.constructor_deleted = definition.default_constructor_deleted
     try:
         if not symbol.constructor_deleted:
-            require_implicit_usable(definition, coord)
+            require_implicit_usable(definition, coord, constructing=True)
         for part in [] if symbol.constructor_deleted else _parts(definition):
             if getattr(part, "default_initializer_tokens", None) is not None:
                 symbol.constructor_trivial = False

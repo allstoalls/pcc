@@ -93,6 +93,23 @@ int cpp_test_entry() { int c[10] = {}; std::atomic<int *> p{c + 2}; int r = at(p
 struct Item { int k; }; extern std::array<std::atomic<const Item *>, 3> registry; struct Registrar { Registrar(int i, const Item *p) { registry[i].store(p); } }; const Item *get(int i) { auto p = registry[i].load(); return p; } std::array<std::atomic<const Item *>, 3> registry; static Item one{11}; static Registrar reg(1, &one);
 int cpp_test_entry() { return get(1)->k * 10 + (get(0) == nullptr) + (get(2) == nullptr); }
 '''),
+    ('two-orders-and-enumerations', 51161401, r'''
+#include <atomic>
+struct T { int v; }; enum class E { a, b }; int cpp_test_entry() { std::atomic<T *> p{nullptr}; T x{4}, y{5};
+  T *old = nullptr;
+  bool a = p.compare_exchange_strong(old, &x, std::memory_order_release, std::memory_order_acquire);
+  bool b = p.compare_exchange_weak(old, &y, std::memory_order_acq_rel); int r = p.load()->v;
+  T *q = p.exchange(&y, std::memory_order_acq_rel); std::atomic<int> n{1}; int e = 1;
+  bool c = n.compare_exchange_strong(e, 6, std::memory_order_release, std::memory_order_relaxed);
+  std::atomic<E> f{E::a}; E g = E::a;
+  bool d = f.compare_exchange_strong(g, E::b, std::memory_order_seq_cst, std::memory_order_acquire);
+  return a + b * 10 + r * 100 + (q == &x) * 1000 + n * 10000 + c * 100000 + d * 1000000 + p.load(std::memory_order_acquire)->v * 10000000; }
+'''),
+    ('free-functions', 9010593, r'''
+#include <atomic>
+std::atomic<int> a{1}; int cpp_test_entry() { int e = 1, r = 0; r += std::atomic_compare_exchange_strong(&a, &e, 5);
+  r = r * 10 + std::atomic_compare_exchange_strong_explicit(&a, &e, 6, std::memory_order_acq_rel, std::memory_order_acquire); r = r * 10 + e; while (!std::atomic_compare_exchange_weak(&a, &e, 9)) {} r = r * 10 + a.load(); while (!std::atomic_compare_exchange_weak_explicit(&a, &e, 3, std::memory_order_release, std::memory_order_relaxed)) {} return r * 10 + a + e * 1000000; }
+'''),
 )
 ADMITTED = (
     '#include <atomic>\nint f(){static std::atomic<int> g; return g.load();}',

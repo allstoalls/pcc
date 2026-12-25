@@ -44,7 +44,7 @@ Original implementation; no upstream compiler source is copied.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
-from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp import constinit, floating_constants
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_pointers import pointer_to_function
@@ -305,6 +305,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
                             storage.coord if storage is not None else coord)
     owner = definition.dtype
     internal = getattr(owner, "internal_linkage", False)
+    required = constinit.claim(parser) is not None
     if getattr(parser, "class_template_instance", None) is not None or parser.parsing_template:
         _gap("static data members of class templates require per-specialization definitions", coord)
     if thread is not None and constexpr is not None:
@@ -336,7 +337,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
     symbol.class_owner = owner
     symbol.access = definition.access
     symbol.static_data_member = True
-    symbol.defined = False
+    symbol.defined, symbol.constinit = False, required
     symbol.internal_linkage = internal
     definition.scope.declare(symbol)
     symbol.inline_object, symbol.constant_node = inline_object, node
@@ -403,6 +404,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
         raise CppDiagnostic("cpp.redefinition", "this static data member has its initializer in the class", coord)
     if symbol.defined:
         raise CppDiagnostic("cpp.redefinition", "static data member has more than one definition", coord)
+    symbol.constinit = constinit.claim(parser) is not None or symbol.constinit
     if inline and constexpr is None:
         _gap("an inline definition of a static data member must be constexpr here", coord)
     # [basic.lookup.unqual]/13: names after the declarator are looked up, and
@@ -420,6 +422,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
         else:
             starts = ("=", "{") if array_type(dtype) or is_class_type(dtype) else ("=", "{", "(")
             init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in starts, False, coord)
+            constinit.require_constant(symbol, len(parser.dynamic_initializers) != dynamic, coord)
     finally:
         parser.scope = previous
     if parser._peek().value == ",":

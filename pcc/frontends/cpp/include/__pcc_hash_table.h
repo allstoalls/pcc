@@ -103,6 +103,14 @@ bool operator!=(const __hash_iterator<_Vp> &__x, const __hash_const_iterator<_Vp
 template<class _Vp>
 bool operator!=(const __hash_const_iterator<_Vp> &__x, const __hash_iterator<_Vp> &__y) { return __x.__get() != __y.__get(); }
 
+/* The element at __at, or nothing at the end. */
+template<class _Ip> pair<_Ip, _Ip> __hash_range(_Ip __at) {
+    _Ip __after = __at;
+    if (__at != _Ip())
+        ++__after;
+    return pair<_Ip, _Ip>(__at, __after);
+}
+
 /* _Of::__key(const _Vp &) is the key of an element. */
 template<class _Vp, class _Kp, class _Of, class _Hash, class _Equal>
 class __hash_table {
@@ -148,6 +156,10 @@ public:
         __take(__other);
     }
 
+    /* A key of another type needs a hash and an equality that are transparent. */
+    template<class _Key> __node *__find_as(const _Key &__key) const {
+        return __size ? __find_hashed(__key, __hash(__key)) : nullptr;
+    }
     __node *__find(const _Kp &__key) const { return __size ? __find_hashed(__key, __hash(__key)) : nullptr; }
 
     /* The node of the element that has the key of __v, and whether it is new. */
@@ -224,7 +236,7 @@ private:
         size_t __spread = __h * static_cast<size_t>(11400714819323198485ull);
         return (__spread ^ (__spread >> (sizeof(size_t) * 4))) & (__count - 1);
     }
-    __node *__find_hashed(const _Kp &__key, size_t __h) const {
+    template<class _Key> __node *__find_hashed(const _Key &__key, size_t __h) const {
         if (!__count)
             return nullptr;
         for (__node *__n = __buckets[__bucket(__h)]; __n; __n = __n->__chain)
