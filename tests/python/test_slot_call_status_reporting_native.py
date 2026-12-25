@@ -319,10 +319,12 @@ def _assert_actual_status_edges(capture, *, mapped_frames):
         assert len(reporters) == 1
         reporter = reporters[0]
         assert reporter[0] is None and reporter[1].is_void and not reporter[3]
-        assert len(reporter[4]) == 6
+        assert len(reporter[4]) == 7
         assert all(ty.is_ptr for ty, _ in reporter[4][:4])
         line_type, line = reporter[4][4]
         frame_type, frame = reporter[4][5]
+        carets_type, _carets = reporter[4][6]
+        assert carets_type.is_int and carets_type.width == 64
         assert line_type.is_int and line_type.width == 32 and line == str(witness["line"])
         assert frame_type.is_int and frame_type.width == 1 and frame == "1"
         assert error_branch.kind == "br" and error_branch.data == (witness["cleanup"],)

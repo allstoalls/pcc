@@ -496,6 +496,24 @@ def _unmarked(code):
     return code._ops if code._watch is None else [abs(op) for op in code._ops]
 
 
+def stored_names(code):
+    """The module's names that a block stores, as dis._find_store_names()."""
+    ops = _unmarked(code)
+    for pc in range(len(ops)):
+        if ops[pc] == STORE_NAME or ops[pc] == STORE_GLOBAL:
+            yield code._names[code._args[pc]]
+
+
+def imported_modules(code):
+    """(name, level, names after ``import`` or None) of a block's imports, as
+    dis._find_imports()."""
+    ops = _unmarked(code)
+    for pc in range(len(ops)):
+        if ops[pc] == IMPORT or ops[pc] == LAZY_IMPORT:
+            made = code._data[code._args[pc]]
+            yield made[0], made[2], made[1]
+
+
 def _replaced(name, expected, value):
     return TypeError("replace() argument '" + name + "' must be " + expected + ", not "
                      + ("None" if value is None else type(value).__name__))

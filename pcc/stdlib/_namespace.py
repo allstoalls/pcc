@@ -12,6 +12,7 @@ from pcc.extern import c_int64, c_obj, c_str, c_void, extern
 _thread_ident = extern("py_threading_get_ident", (), c_int64)
 _set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
 _add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
+_refuse_weakrefs = extern("py_class_refuse_weakrefs", (c_obj,), c_void)
 
 _shown = set()  # (id, thread) of the namespaces whose repr is running
 
@@ -59,6 +60,9 @@ class SimpleNamespace:
         result.__dict__.update(self.__dict__)
         result.__dict__.update(changes)
         return result
+
+
+_refuse_weakrefs(SimpleNamespace)
 
 
 def _module_init(self, name, doc=None):
