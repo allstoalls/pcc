@@ -454,8 +454,12 @@ def test_what_was_used_longest_ago_goes_first(tmp_path, monkeypatch):
         file = tmp_path / f"{position}.image"
         file.write_bytes(b"x" * 10)
         os.utime(file, ns=(position, position))
+    leftover = tmp_path / "9.image.123.tmp"
+    leftover.write_bytes(b"x" * 10)
+    os.utime(leftover, ns=(0, 0))
+    (tmp_path / "notes.txt").write_bytes(b"x" * 100)
     cache._keep_newest(str(tmp_path), str(tmp_path / "0.image"))
-    assert sorted(file.name for file in tmp_path.iterdir()) == ["0.image", "3.image", "4.image"]
+    assert sorted(file.name for file in tmp_path.iterdir()) == ["0.image", "3.image", "4.image", "notes.txt"]
 
 
 @RUNS

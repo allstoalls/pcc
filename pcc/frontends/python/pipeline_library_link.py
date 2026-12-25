@@ -43,6 +43,7 @@ _PROGRAM_BYTES = 64 * 1024 * 1024
 # An image takes about 40% of its objects' size: 105 MB for asyncio's.
 _KEPT_BYTES = 512 * 1024 * 1024
 _SUFFIX = ".image"
+_INDEX_SUFFIX = "-index.prelink"
 # Records a set of objects that no image can hold.
 _REFUSED = b"refused\n"
 
@@ -107,6 +108,8 @@ def _keep_newest(directory: str, kept: str) -> None:
     rows = []
     total = 0
     for name in os.listdir(directory):
+        if _SUFFIX not in name and _INDEX_SUFFIX not in name:
+            continue  # not written here
         path = os.path.join(directory, name)
         try:
             state = os.stat(path)
@@ -212,7 +215,7 @@ def link_with_library(ordered, archive: str):
         path = os.path.join(directory, key.hexdigest()[:40] + _SUFFIX)
         index, members, index_data = open_archive_index(directory, archive_key, archive)
         if index_data:
-            _write(os.path.join(directory, archive_key + "-index.prelink"), [index_data])
+            _write(os.path.join(directory, archive_key + _INDEX_SUFFIX), [index_data])
 
         image = _kept_image(path)
         if image is None:
