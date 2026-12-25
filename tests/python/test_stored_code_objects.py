@@ -21,7 +21,7 @@ compiler = sys.modules["_pcc_compile"]
 marshal = host_evaluator.load("marshal")
 
 # The magic number and the sum of what a file with it depends on.
-MAGIC = 50002
+MAGIC = 50003
 FORMAT = "75b51b67a1fcb31c"
 
 

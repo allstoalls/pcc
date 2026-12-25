@@ -1129,7 +1129,12 @@ class _Compiler:
 
     def begin_annotations(self, node):
         self.unit.argument_counts = (1, 1, 0)
+        with_values = _Label()
         self.emit(FAKE_GLOBALS, 0, node)
+        self.jump(JUMP_IF_FALSE, with_values, node)
+        self.emit(LOAD_FAST, 0, node)
+        self.emit(RETURN, 0, node)
+        self.mark(with_values)
 
     def end_annotations(self, node, flags):
         self.emit(RETURN, 0, node)

@@ -42,6 +42,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "dict_subclass_attributes",
     "dict_subclass_order",
     "dir_of_objects",
+    "evaluated_annotations",
     "evaluated_events",
     "evaluated_functions",
     "evaluated_generators",

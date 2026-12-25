@@ -1931,20 +1931,38 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     return status
 
 
-def _class_fill_cell(cls) -> int:
-    """Move ``__classcell__`` out of a new class's namespace and make it the
-    ``__class__`` its methods see. 0, or -1 with TypeError set.
-
-    A compiled class body's cell is a list of one item, empty so far.
-    """
+def _class_take_cell(cls, name, displaced) -> int:
+    """Move the entry ``name`` of a new class's namespace to ``displaced``.
+    1, 0 when there is none, or -1 with an exception set."""
     attrs = py_class_attrs_dict(cls, 0)
-    key = py_str_new(cstr("__classcell__"), 13)
+    key = py_str_new(name, strlen(name))
     if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
         return 0
     cell = py_dict_get(attrs, key)
     py_decref(key)
     if ptr_is_null(cell) != 0:
         return 0
+    py_decref(cell)
+    return -1 if _class_attr_exchange(cls, name, null(), displaced) != 0 else 1
+
+
+def _class_fill_cell(cls) -> int:
+    """Move ``__classcell__`` out of a new class's namespace and make it the
+    ``__class__`` its methods see. 0, or -1 with TypeError set.
+
+    A compiled class body's cell is a list of one item, empty so far. The
+    cell for the namespace itself, ``__classdictcell__``, goes too; the code
+    that made the class fills it.
+    """
+    displaced = stack_alloc(C_POINTER_SIZE)
+    found: int = _class_take_cell(cls, cstr("__classdictcell__"), displaced)
+    if found > 0:
+        _class_attr_drop_displaced(load_ptr(displaced, 0))
+    if found >= 0:
+        found = _class_take_cell(cls, cstr("__classcell__"), displaced)
+    if found <= 0:
+        return found
+    cell = load_ptr(displaced, 0)
     status: int = 0
     if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
             or py_list_len(cell) != 1):
@@ -1958,10 +1976,7 @@ def _class_fill_cell(cls) -> int:
         status = -1
     else:
         py_list_setitem(cell, 0, cls)
-        displaced = stack_alloc(C_POINTER_SIZE)
-        status = _class_attr_exchange(cls, cstr("__classcell__"), null(), displaced)
-        _class_attr_drop_displaced(load_ptr(displaced, 0))
-    py_decref(cell)
+    _class_attr_drop_displaced(cell)
     return status
 
 
