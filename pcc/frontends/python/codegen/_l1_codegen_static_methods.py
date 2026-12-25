@@ -751,7 +751,7 @@ def _part_63(out):
 
 def _part_64(out):
     _append_method(out, '_emit_for_unpack_assign', (('self', 'pos', False), ('stmt', 'pos', False), ('name', 'pos', False)))
-    _append_method(out, '_emit_generator_yield_value', (('self', 'pos', False), ('value', 'pos', False), ('', 'kw_only', False), ('resume_err_target', 'kw_only', True), ('resume_args_target', 'kw_only', True), ('result_slot', 'kw_only', True), ('delegate_slot', 'kw_only', True)))
+    _append_method(out, '_emit_generator_yield_value', (('self', 'pos', False), ('value', 'pos', False), ('', 'kw_only', False), ('resume_err_target', 'kw_only', True), ('resume_args_target', 'kw_only', True), ('result_slot', 'kw_only', True), ('delegate_slot', 'kw_only', True), ('source_yield', 'kw_only', True)))
     _append_method(out, '_emit_generator_take_send', (('self', 'pos', False),))
     _append_method(out, '_generator_frame_helper', (('self', 'pos', False), ('operation', 'pos', False)))
     _append_method(out, '_generator_frame_take', (('self', 'pos', False), ('frame', 'pos', False), ('index', 'pos', False), ('name', 'pos', False)))

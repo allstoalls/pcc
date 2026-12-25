@@ -16,7 +16,7 @@ from tests.python.test_shared_call_binding import _function
 
 _MODULE = "pcc.frontends.python.codegen.layer1"
 _SYMBOL = "user_pcc_frontends_python_codegen_layer1_L1CodeGen__emit_generator_yield_value"
-_KEYWORDS = ("resume_err_target", "resume_args_target", "result_slot", "delegate_slot")
+_KEYWORDS = ("resume_err_target", "resume_args_target", "result_slot", "delegate_slot", "source_yield")
 
 
 def _exported_method(exports):
@@ -64,13 +64,15 @@ def test_annotated_receiver_passes_resume_arguments_to_the_runtime_binder():
     bound = signature(L1CodeGen._emit_generator_yield_value).bind(
         object(), object(), resume_err_target=None,
         resume_args_target=object(), result_slot=None, delegate_slot=None,
+        source_yield=False,
     )
     assert "resume_args_target" in bound.arguments
     source = '''from pcc.frontends.python.codegen.layer1 import L1CodeGen
 def probe(codegen: L1CodeGen, value, error_target, args_target, output):
     codegen._emit_generator_yield_value(
         value, resume_err_target=error_target,
-        resume_args_target=args_target, result_slot=output, delegate_slot=None)
+        resume_args_target=args_target, result_slot=output, delegate_slot=None,
+        source_yield=True)
 '''
     exports = _default_native_module_exports(_MODULE)
     module = infer_module(parse_and_lift(source, "binding.py", "binding"), external_exports=exports)

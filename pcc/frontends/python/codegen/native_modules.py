@@ -26,7 +26,7 @@ from pcc.frontends.python.codegen.cpy_import_state import (
 )
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
 from pcc.frontends.python.codegen.native_system import sys_encoding_query
-from pcc.frontends.python.codegen.generator_lowering import emit_generator_may_park_call
+from pcc.frontends.python.codegen.generator_lowering import emit_generator_may_park_call, module_function_parking_key
 from pcc.frontends.python.codegen.layer1_support import (
     _import_from_binds_nothing_at_runtime,
 )
@@ -3210,6 +3210,9 @@ class NativeModuleAliasMixin:
             export = self._native_module_expr_export_info(attr.obj, attr.name, True)
             if export is not None:
                 module_name, info = export
+                parking = module_function_parking_key(self, attr)
+                if parking is not None and len(self._generator_ctx_stack) > 0:
+                    return self._emit_may_park_value_call(expr, parking)
                 # A C declaration never publishes a callable object. Require
                 # a single module import, no local shadow and no attribute store.
                 if (info.get("kind") == "extern" and isinstance(attr.obj, Name)

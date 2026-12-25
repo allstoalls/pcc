@@ -74,6 +74,7 @@ py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_gen_code = extern("py_gen_code", (c_ptr,), c_ptr)
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_throw = extern("py_gen_throw", (c_ptr, c_ptr), c_ptr)
+py_gen_step = extern("py_gen_step", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_gen_close = extern("py_gen_close", (c_ptr,), c_ptr)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -1078,6 +1079,17 @@ def py_await_step(iterator, value, error):
     py_decref(args)
     py_decref(method)
     return result
+
+
+@c_abi_export("py_yield_from_step")
+def py_yield_from_step(iterator, value, error, waits):
+    """py_await_step for a generator that can wait while the generator it
+    delegates to waits; see py_gen_step."""
+    if ptr_is_null(iterator) == 0 and is_tagged_int(iterator) == 0 and _type_of(iterator) == PY_TYPE_GEN:
+        if ptr_is_null(error) or py_exc_matches(error, py_exc_builtin_class(55)) == 0:
+            return py_gen_step(iterator, value, error, waits)
+    store_i64(waits, 0, 0)
+    return py_await_step(iterator, value, error)
 
 
 @c_abi_export("py_asyncio_sleep")

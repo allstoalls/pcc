@@ -8,6 +8,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import BoolLit, Call, IntLit, Name, NoneLit, NoneType, StrLit
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_is_rebound
 from pcc.frontends.python.codegen.generator_expressions import is_generator_expression, with_first_iterable
+from pcc.frontends.python.codegen.generator_lowering import begin_waiting_step, finish_waiting_step, steps_can_wait
 
 
 _I64 = ir.IntType(64)
@@ -108,10 +109,19 @@ class IteratorBuiltinLoweringMixin:
         """Publish the result and park the exact exception before retiring leases."""
         consumes_exhaustion = allow_exhaustion or default is not None
         runtime_name = "py_obj_iter_next" if consumes_exhaustion else "py_obj_next"
-        self._slot_call_runtime_call(
-            runtime_name, (iterator,), result_slot=output, span=span,
-            exception_slot=pending,
-        )
+        if steps_can_wait(self):
+            step = begin_waiting_step(self)
+            self._slot_call_runtime_call(
+                "py_obj_next_step", (iterator,), result_slot=output, span=span,
+                suffix_args=(ir.Constant(_I64, 1 if consumes_exhaustion else 0), self._as_gc_ptr(step[0])),
+                exception_slot=pending,
+            )
+            finish_waiting_step(self, step, iterator, self._current_try_err_block(), output)
+        else:
+            self._slot_call_runtime_call(
+                runtime_name, (iterator,), result_slot=output, span=span,
+                exception_slot=pending,
+            )
         failed = self.current_function.append_basic_block(self._fresh("next.failed"))
         ready = self.current_function.append_basic_block(self._fresh("next.ready"))
         self.builder.cbranch(

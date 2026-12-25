@@ -96,6 +96,7 @@ py_int_from_i64  = extern("py_int_from_i64",  (c_int64,),               c_ptr)
 py_dict_keys     = extern("py_dict_keys",     (c_ptr,),                 c_ptr)
 py_set_items     = extern("py_set_items",     (c_ptr,),                 c_ptr)
 py_gen_next      = extern("py_gen_next",      (c_ptr,),                 c_ptr)
+py_gen_step      = extern("py_gen_step",      (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_file_readline = extern("py_file_readline", (c_ptr, c_int64),         c_ptr)
 py_tuple_new     = extern("py_tuple_new",     (c_int64,),               c_ptr)
 py_tuple_set_item= extern("py_tuple_set_item",(c_ptr, c_int64, c_ptr),  c_void)
@@ -832,6 +833,16 @@ def py_obj_iter_next(it_obj):
     Explicit next(it) keeps py_obj_next and its observable exception/value.
     """
     return _obj_next_body(it_obj, 1)
+
+
+@c_abi_export("py_obj_next_step")
+def py_obj_next_step(it_obj, quiet_exhaustion: i64, waits):
+    """py_obj_next, or py_obj_iter_next with ``quiet_exhaustion``, for a
+    function that can wait while a generator waits; see py_gen_step."""
+    if not ptr_is_null(it_obj) and is_tagged_int(it_obj) == 0 and load_i32(it_obj, 8) == PY_TYPE_GEN:
+        return py_gen_step(it_obj, null(), null(), waits)
+    store_i64(waits, 0, 0)
+    return _obj_next_body(it_obj, quiet_exhaustion)
 
 
 @c_abi_export("pcc_iter_exhausted_impl")

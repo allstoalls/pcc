@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _
 from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step
 from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks, resumable_loop_else
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.generator_lowering import begin_waiting_step, finish_waiting_step, steps_can_wait
 from pcc.frontends.python.codegen.hoist_boxing import (
     COMPREHENSION_CELL_PREFIX,
     _comprehension_parts,
@@ -2036,8 +2037,12 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(end_bb)
         self._emit_release_owned_local_if_flagged(source_name, source_slot[0])
 
-    def _emit_for_obj_iterator(self, stmt: For, iter_val: ir.Value) -> None:
-        """DynType for-loop through the native iterator protocol."""
+    def _emit_for_obj_iterator(self, stmt: For, iter_val: ir.Value, may_wait: bool = False) -> None:
+        """DynType for-loop through the native iterator protocol.
+
+        ``may_wait`` says that the iterable can be a generator, which may
+        wait below a step; a function that can be suspended waits with it.
+        """
         fn = self.current_function
         source_owned = self._owned_release_needed(iter_val, stmt.iter)
         if not isinstance(iter_val.type, ir.PointerType):
@@ -2158,6 +2163,7 @@ class ForLoopLoweringMixin:
                 name=self._fresh("for.obj.item"),
             )
         else:
+            step = begin_waiting_step(self) if may_wait and steps_can_wait(self) else None
             iterator_cur = iterator
             if iter_slot is not None:
                 iterator_cur = self.builder.call(
@@ -2165,11 +2171,19 @@ class ForLoopLoweringMixin:
                     [ir.Constant(_CSTR, None), iter_slot],
                     name=self._fresh("for.obj.iter.cur"),
                 )
-            item = self.builder.call(
-                self.runtime["py_obj_iter_next"],
-                [iterator_cur],
-                name=self._fresh("for.obj.item"),
-            )
+            if step is not None:
+                item = self.builder.call(
+                    self.runtime["py_obj_next_step"],
+                    [iterator_cur, ir.Constant(_I64, 1), self._as_gc_ptr(step[0])],
+                    name=self._fresh("for.obj.item"),
+                )
+                finish_waiting_step(self, step, iter_slot, iterator_err)
+            else:
+                item = self.builder.call(
+                    self.runtime["py_obj_iter_next"],
+                    [iterator_cur],
+                    name=self._fresh("for.obj.item"),
+                )
         is_null = self.builder.icmp_unsigned(
             "==",
             item,
@@ -2770,7 +2784,9 @@ class ForLoopLoweringMixin:
                 stmt.iter.ty,
                 (ListType, TupleType, DictType, SetType, StrType, DynType),
             ):
-                return self._emit_for_obj_iterator(stmt, iter_val)
+                return self._emit_for_obj_iterator(
+                    stmt, iter_val, may_wait=isinstance(stmt.iter.ty, DynType),
+                )
             # ListType / TupleType iteration via index: length from
             # ``py_{list,tuple}_len``, element via ``py_{list,tuple}_get``.
             iter_ty = stmt.iter.ty
@@ -2824,10 +2840,8 @@ class ForLoopLoweringMixin:
             # — works for any pcc-native sequence (list, tuple, dict
             # keys, etc.) and stays libpython-free. The bound target is
             # tagged DynType, so subsequent uses see a PyObject*.
-            if isinstance(iter_ty, DynType):
-                return self._emit_for_obj_iterator(stmt, iter_val)
-            if isinstance(iter_val.type, ir.PointerType):
-                return self._emit_for_obj_iterator(stmt, iter_val)
+            if isinstance(iter_ty, DynType) or isinstance(iter_val.type, ir.PointerType):
+                return self._emit_for_obj_iterator(stmt, iter_val, may_wait=True)
             raise NotImplementedError(
                 "Layer 1 only handles 'for <name> in range(...)', a "
                 "CPython-backed iterable, a list/tuple/dict/dyn "

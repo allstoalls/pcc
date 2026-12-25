@@ -3,6 +3,7 @@ including throw/send."""
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.generator_lowering import begin_waiting_step, finish_waiting_step, steps_can_wait
 
 _CSTR = ir.IntType(8).as_pointer()
 _I64 = ir.IntType(64)
@@ -48,6 +49,7 @@ def emit_resumable_delegation(host, expr, start):
         host._slot_call_runtime_call(start, (source,), result_slot=child, span=expr.span)
         host._release_slot_call_roots((source,))
 
+        waits = steps_can_wait(host)
         fn = host.current_function
         step = fn.append_basic_block(host._fresh("await.step"))
         step_done = fn.append_basic_block(host._fresh("await.step_done"))
@@ -59,10 +61,19 @@ def emit_resumable_delegation(host, expr, start):
         thrown = fn.append_basic_block(host._fresh("await.throw"))
         host.builder.branch(step)
         host.builder.position_at_end(step)
-        host._slot_call_runtime_call(
-            "py_await_step", (child, send, error), result_slot=step_value,
-            exception_slot=exception, span=expr.span,
-        )
+        if waits:
+            waiting_step = begin_waiting_step(host)
+            host._slot_call_runtime_call(
+                "py_yield_from_step", (child, send, error), result_slot=step_value,
+                suffix_args=(host._as_gc_ptr(waiting_step[0]),),
+                exception_slot=exception, span=expr.span,
+            )
+            finish_waiting_step(host, waiting_step, child, host._try_err_block, step_value)
+        else:
+            host._slot_call_runtime_call(
+                "py_await_step", (child, send, error), result_slot=step_value,
+                exception_slot=exception, span=expr.span,
+            )
         host.builder.branch(step_done)
         host.builder.position_at_end(step_done)
         host._release_slot_call_roots((send, error))
@@ -72,7 +83,7 @@ def emit_resumable_delegation(host, expr, start):
         host.builder.position_at_end(yielded)
         host._emit_generator_yield_value(
             result, result_slot=step_value, resume_err_target=thrown,
-            resume_args_target=thrown_args, delegate_slot=child,
+            resume_args_target=thrown_args, delegate_slot=child, source_yield=True,
         )
         sent = host._emit_generator_take_send()
         host._publish_slot_call_owned(send, sent, label="await sent value")
