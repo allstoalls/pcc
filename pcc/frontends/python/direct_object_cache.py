@@ -53,6 +53,8 @@ _UNKEYED = frozenset((
     "PCC_TEST_NO_NATIVE_PROVISIONING",
     # The archive that the finished objects are linked with.
     "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE",
+    # Where the linker keeps what programs share.
+    "PCC_LIBRARY_LINK_CACHE_DIR", "PCC_RUNTIME_LINK_CACHE_DIR",
 ))
 # Settings that the frontend reads and the backend does not. They can change the
 # kernel, which is in the key of an object here. A cache that is asked before
