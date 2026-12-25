@@ -21,6 +21,7 @@ import os
 from pcc.frontends.python.module_object_cache import (
     _bytes_digest, _digest, _file_digest, _keep_newest, limit_size, program_settings,
 )
+from pcc.frontends.python.program_annotations import program_reads_annotations
 
 _SCHEMA = "pcc.module-exports.v1"
 _SUFFIX = ".pcx"
@@ -54,6 +55,9 @@ class ProgramExports:
                 self._common, self._names[index], path, os.path.abspath(path), _file_digest(path),
                 # A program of one module may choose its functions' ABI itself.
                 "alone" if len(self._names) == 1 else "",
+                # Its functions keep their annotations, and its enums stay
+                # classes, for a reader in another module.
+                "annotations" if program_reads_annotations() else "",
                 self._replaced.get(index, ""),
             ]))
             self._keys[index] = key
