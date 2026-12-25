@@ -61,7 +61,7 @@ def test_the_second_checker_shares_no_code():
 def test_exported_proofs_are_accepted(path, request):
     if path in (PROOF / "scheduler_roster_bridge.py", PROOF / "fixed_func_alloc.py",
                 PROOF / "root_handoff_roster.py", PROOF / "func_alloc_handoff_roster.py",
-                PROOF / "func_capture.py"):
+                PROOF / "func_capture.py", PROOF / "func_capture_reached_ownership.py"):
         # Large leaves: check all accepted declarations in independent
         # standalone complete dependency partitions, not merely their new
         # theorem declarations. The exact union covers the entire signature.
@@ -71,6 +71,9 @@ def test_exported_proofs_are_accepted(path, request):
         if path==PROOF/"func_alloc_handoff_roster.py":
             from tests.proof.test_func_alloc_handoff import check_missing_owner_dependency
             check_missing_owner_dependency(directory)
+        if path==PROOF/"func_capture_reached_ownership.py":
+            from tests.proof.test_func_capture_reached import check_reached_capture_signature
+            check_reached_capture_signature(directory)
         return
     session = session_of(path)
     reader = recheck.recheck(certificate_lines(session.kernel))
