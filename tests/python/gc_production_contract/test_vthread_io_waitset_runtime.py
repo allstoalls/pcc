@@ -425,7 +425,7 @@ def test_carrier_stop_disposes_after_join_and_restart_rehydrates_roots() -> None
 
     py_stop = py_source.split(
         '@c_abi_export("py_virtual_thread_carrier_pool_stop")', 1
-    )[1].split('@c_abi_export("py_virtual_thread_current")', 1)[0]
+    )[1].split('@c_abi_export("py_virtual_thread_after_fork")', 1)[0]
     assert py_stop.index("pcc_thread_join") < py_stop.index(
         "_waitset_dispose_locked"
     )
