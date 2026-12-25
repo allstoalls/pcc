@@ -27,6 +27,7 @@ _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_
 _new_text = extern("py_str_new", (c_rawptr, c_int64), c_obj)
 _thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 _error_pending = extern("py_err_occurred", (), c_int64)
+_environ_snapshot = extern("py_os_environ_snapshot", (), c_obj)
 _environ_unset = extern("py_os_unsetenv", (c_obj,), c_obj)
 _os_getcwd = extern("py_os_getcwd_str", (), c_obj)
 _os_cpu_count = extern("py_os_cpu_count", (), c_obj)
@@ -867,6 +868,25 @@ def urandom(size, /):
     if ptr_is_null(result):
         raise MemoryError("could not allocate random bytes")
     return result
+
+
+def _create_environ():
+    """Return a fresh dictionary of Windows environment strings."""
+    result = _environ_snapshot()
+    if _error_pending():
+        raise
+    if ptr_is_null(result):
+        raise MemoryError("could not allocate the environment dictionary")
+    # The CRT's _wenviron excludes Win32 pseudo-variables such as =C:.
+    # The owned snapshot splits on the first '='; only those have an empty key.
+    if "" in result:
+        del result[""]
+    return result
+
+
+# Like CPython's nt module, publish one ordinary dictionary at import.
+# It is not os.environ's live mapping and its keys retain their spelling.
+environ = _create_environ()
 
 
 def putenv(key, value, /):
