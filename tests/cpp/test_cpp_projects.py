@@ -12,6 +12,8 @@ import pytest
 from tests.cpp.owned_execution import Execution, assert_exact
 from tests.cpp.project_cases import (
     PROJECT,
+    _owned_compile_diagnostics,
+    _retain_owned_compile_diagnostics,
     assert_project_outcome,
     compile_project_host,
     compile_project_native,
@@ -441,7 +443,8 @@ def test_cpp_project_native_rejects_host_wrapper(tmp_path):
     assert not (tmp_path / "source").exists()
 
 
-def test_cpp_project_native_upstream_command_keeps_owned_route(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fail", [False, True])
+def test_cpp_project_native_upstream_command_keeps_owned_route(tmp_path, monkeypatch, fail):
     # Contract-only mocks: no native compiler/runtime build or executable run.
     compiler = tmp_path / "mock-pcc1"
     compiler.write_bytes(b"\x7fELFmock compiler")
@@ -468,17 +471,35 @@ def test_cpp_project_native_upstream_command_keeps_owned_route(tmp_path, monkeyp
         assert (source / "xmltest.cpp").is_file()
         assert (source / "resources/empty.xml").is_file()
         assert not (source / "pcc_test_main.cpp").exists()
+        if fail:
+            log_path.write_bytes(os.fsencode(source / "xmltest.cpp") +
+                                 b":300:5: cpp.unsupported.syntax: private-text-not-retained\n")
+            raise subprocess.CalledProcessError(1, command)
         Path(command[-1]).write_bytes(b"\x7fELFmock output")
         return {"mock": True}
 
     monkeypatch.setattr("scripts.platform_process_watchdog.run", fake_run)
     fixture = load_project(variant="upstream-tests")
-    compile_project_native(compiler, fixture, tmp_path)
+    if fail:
+        with pytest.raises(subprocess.CalledProcessError) as raised:
+            compile_project_native(compiler, fixture, tmp_path)
+        assert raised.value.returncode == 1
+        diagnostics_note = raised.value.__notes__[0]
+        assert "cpp.unsupported.syntax" in diagnostics_note
+        assert "private-text-not-retained" not in diagnostics_note
+        assert not (tmp_path / "native-project").exists()
+    else:
+        compile_project_native(compiler, fixture, tmp_path)
     receipt = json.loads((tmp_path / "native-compile-receipt.json").read_text())
     assert receipt["owner"] == "native-pcc1"
     assert receipt["variant"] == "upstream-tests"
-    assert receipt["status"] == "compiled-not-executed"
+    assert receipt["status"] == ("compile-not-completed" if fail else "compiled-not-executed")
     assert receipt["compiler_unchanged"] and receipt["runtime_unchanged"]
+    if fail:
+        assert receipt["returncode"] == 1
+        assert receipt["compiler_diagnostics"]["records"] == [
+            {"file": "xmltest.cpp", "line": 300, "column": 5, "code": "cpp.unsupported.syntax"}
+        ]
 
 
 def test_cpp_project_host_upstream_command_and_execution_keep_explicit_owner(
@@ -559,8 +580,13 @@ def test_cpp_project_host_failure_preserves_evidence_and_never_runs_xmltest(
 
         monkeypatch.setattr("scripts.ci_source_frontier_support.source_identity", changing_source_identity)
 
+    diagnostic_log = (
+        b"Error: " + os.fsencode(tmp_path / "source/xmltest.cpp") +
+        b":300:5: cpp.unsupported.syntax: original project diagnostic\n"
+    )
+
     def fake_compile(command, **kwargs):
-        kwargs["log_path"].write_bytes(b"original project diagnostic\n")
+        kwargs["log_path"].write_bytes(diagnostic_log)
         if failure == "diagnostic":
             # Even a partial output cannot turn a failed compile into execution.
             Path(command[-1]).write_bytes(b"\x7fELFpartial")
@@ -584,16 +610,112 @@ def test_cpp_project_host_failure_preserves_evidence_and_never_runs_xmltest(
     monkeypatch.setitem(globals(), "run_project", forbidden_execution)
     expected = (subprocess.CalledProcessError if failure == "diagnostic" else
                 TimeoutError if failure == "timeout" else AssertionError)
-    with pytest.raises(expected):
+    with pytest.raises(expected) as raised:
         test_cpp_tinyxml2_upstream_tests_explicit_host_pcc_project(tmp_path)
     receipt = json.loads((tmp_path / "host-compile-receipt.json").read_text())
     assert receipt["owner"] == "host-pcc0"
     assert receipt["status"] == ("input-changed" if failure.startswith("changed-") else
                                  "timeout" if failure == "timeout" else "compile-failed")
-    assert (tmp_path / "host-compile.log").read_bytes() == b"original project diagnostic\n"
+    assert (tmp_path / "host-compile.log").read_bytes() == diagnostic_log
     assert not (tmp_path / "first-run").exists()
     if failure == "diagnostic":
-        assert receipt["returncode"] == 1
+        assert receipt["returncode"] == raised.value.returncode == 1
+        assert receipt["compiler_diagnostics"]["records"] == [
+            {"file": "xmltest.cpp", "line": 300, "column": 5, "code": "cpp.unsupported.syntax"}
+        ]
+        assert "cpp.unsupported.syntax" in raised.value.__notes__[0]
+        assert "original project diagnostic" not in raised.value.__notes__[0]
+
+
+def test_cpp_project_compiler_diagnostic_projection_is_bounded(tmp_path):
+    fixture = load_project(variant="upstream-tests")
+    source = tmp_path / "source"
+    log = tmp_path / "compile.log"
+    assert _owned_compile_diagnostics(fixture, source, log)["status"] == "unavailable"
+
+    def line(path, number, code=b"cpp.unsupported.syntax"):
+        return (b"Error: " + os.fsencode(path) + b":" + str(number).encode() +
+                b":5: " + code + b": unrelated private text\n")
+
+    first = line(source / "xmltest.cpp", 300)
+    log.write_bytes(
+        b"unrelated private text\n" + first + first +
+        line(tmp_path / "other/xmltest.cpp", 999) +
+        line(source / "xmltest.cpp", 999, b"cpp.private.unregistered") +
+        b"arbitrary traceback text\n"
+    )
+    value = _owned_compile_diagnostics(fixture, source, log)
+    assert value["status"] == "read" and not value["truncated"]
+    assert value["records"] == [
+        {"file": "xmltest.cpp", "line": 300, "column": 5, "code": "cpp.unsupported.syntax"}
+    ]
+    assert value["log_bytes"] == log.stat().st_size
+    assert "private" not in json.dumps(value) and str(tmp_path) not in json.dumps(value)
+
+    log.write_bytes(first + b"x" * 70000 + b"\n" +
+                    b"".join(line(source / "tinyxml2.cpp", i) for i in range(1, 12)))
+    value = _owned_compile_diagnostics(fixture, source, log)
+    assert value["status"] == "read" and value["truncated"]
+    assert value["record_limit_reached"] and len(value["records"]) == 8
+    assert value["records"][0]["line"] == 300
+    assert "log_sha256" not in value
+
+
+def test_cpp_project_compiler_diagnostic_read_failure_preserves_same_error(tmp_path, monkeypatch):
+    fixture = load_project(variant="upstream-tests")
+    log = tmp_path / "compile.log"
+    log.write_bytes(b"must-not-read")
+    original_open = Path.open
+
+    def refused(path, *args, **kwargs):
+        if path == log:
+            raise PermissionError("unrelated private detail")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refused)
+    error = subprocess.CalledProcessError(1, ["mock-compiler"])
+    receipt = {}
+    _retain_owned_compile_diagnostics(error, receipt, fixture, tmp_path / "source", log)
+    assert receipt["compiler_diagnostics"] == {"status": "unavailable", "records": []}
+    assert error.returncode == 1 and error.cmd == ["mock-compiler"]
+    assert "unrelated private detail" not in error.__notes__[0]
+
+
+def test_cpp_project_compiler_diagnostic_note_reaches_live_and_junit(tmp_path):
+    # A synthetic failing exception only: no compiler, runtime or project output.
+    case = tmp_path / "test_diagnostic.py"
+    case.write_text(
+        "import subprocess\n"
+        "from pathlib import Path\n"
+        "from tests.cpp.project_cases import load_project, _retain_owned_compile_diagnostics\n"
+        "def test_failure(tmp_path):\n"
+        "    f = load_project(variant='upstream-tests')\n"
+        "    s = tmp_path / 'source'\n"
+        "    log = tmp_path / 'compile.log'\n"
+        "    log.write_text('Error: ' + str(s / 'xmltest.cpp') + ':300:5: cpp.unsupported.syntax: unrelated-message\\n')\n"
+        "    e = subprocess.CalledProcessError(1, ['mock-compiler'])\n"
+        "    _retain_owned_compile_diagnostics(e, {}, f, s, log)\n"
+        "    raise e\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n", encoding="utf-8")
+    live, junit = tmp_path / "live.jsonl", tmp_path / "junit.xml"
+    result = subprocess.run([
+        sys.executable, "-m", "pytest", "-c", str(config), "-n0", "--tb=short",
+        "-p", "scripts.pytest_live_report", "--pcc-live-report", str(live),
+        "--junitxml", str(junit), str(case)
+    ], cwd=PROJECT.parents[1], env={**os.environ, "PYTEST_ADDOPTS": ""},
+       capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = [json.loads(row) for row in live.read_text().splitlines()
+              if json.loads(row).get("outcome") == "failed"]
+    assert len(failed) == 1
+    for report in (failed[0]["longrepr"], junit.read_text()):
+        assert "PCC owned compile diagnostics" in report
+        assert "cpp.unsupported.syntax" in report
+        assert "xmltest.cpp" in report
+        assert "unrelated-message" not in report
 
 
 @pytest.mark.integration
