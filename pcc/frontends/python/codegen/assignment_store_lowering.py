@@ -183,15 +183,9 @@ class AssignmentStoreLoweringMixin:
             and (self.current_func_def is None or lhs.ident in self._current_global_names)
         )
         if local_name:
-            slot = self.env.get(lhs.ident)
-            ir_ty = slot[1] if slot is not None else self._local_slot_ir_type(lhs.ident, lhs.ty)
-            if isinstance(ir_ty, ir.PointerType) and self._ir_type_matches(ir_ty, _CSTR):
-                if slot is None:
-                    alloca = self._alloca_in_entry(_CSTR, name=lhs.ident + ".addr", init_null=True)
-                    declared_ty = self._local_slot_decl_type(lhs.ident, lhs.ty)
-                    self.env[lhs.ident] = (alloca, _CSTR, declared_ty)
-                else:
-                    alloca, _ir_ty, declared_ty = slot
+            slot = self._unpack_local_slot(lhs)
+            if slot is not None:
+                alloca, _ir_ty, declared_ty = slot
                 # A borrowed parameter's registration has a different tracing
                 # contract. Rebound parameters normally have a prepared owned
                 # slot already; keep that distinction physical if one remains.
@@ -247,6 +241,19 @@ class AssignmentStoreLoweringMixin:
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+
+    def _unpack_local_slot(self, lhs):
+        """The object root of the function's own name ``lhs``, made if it is
+        new, or None when the name has another representation."""
+        slot = self.env.get(lhs.ident)
+        ir_ty = slot[1] if slot is not None else self._local_slot_ir_type(lhs.ident, lhs.ty)
+        if not isinstance(ir_ty, ir.PointerType) or not self._ir_type_matches(ir_ty, _CSTR):
+            return None
+        if slot is None:
+            alloca = self._alloca_in_entry(_CSTR, name=lhs.ident + ".addr", init_null=True)
+            slot = (alloca, _CSTR, self._local_slot_decl_type(lhs.ident, lhs.ty))
+            self.env[lhs.ident] = slot
+        return slot
 
     def _store_unpack_target(
         self,

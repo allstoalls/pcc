@@ -1,0 +1,174 @@
+"""Project the loops of py_unpack_into_roots from py_tuple.py.
+
+The first loop, one for a tuple and one for a list, retains each item of the
+source and keeps it in a word of ``taken``. The last loop stores each word in
+its root and releases the old value of a root whose bit is set in ``owned``.
+
+This translator reads from the source where each loop starts and how it steps,
+which item it reads, which word it writes and reads, which root it writes and
+which bit it asks for. A digest covers everything else in the function, such
+as the order of the loops and what runs before the first. After a change
+there, review the projection and run this module with ``--locks``.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+import sys
+
+from pcc.proof.extract_keyword_words import bit, digest, loop, require, taken as term
+
+SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_tuple.py'
+FUNCTION = 'py_unpack_into_roots'
+
+
+def scaled(node):
+    """The position ``p`` of ``p * C_POINTER_SIZE``."""
+    require(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult)
+            and ast.unparse(node.right) == 'C_POINTER_SIZE', 'word offset')
+    return term(node, 'left')
+
+
+def call(node, name, count):
+    require(isinstance(node, ast.Call) and ast.unparse(node.func) == name and len(node.args) == count, name)
+    return node.args
+
+
+def assigned(node, name):
+    require(isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == name, name)
+    return node.value
+
+
+def statement(node):
+    require(isinstance(node, ast.Expr), 'statement')
+    return node.value
+
+
+def retaining(node):
+    """The item a loop retains and the word that keeps it."""
+    require(len(node.body) == 4, 'retaining loop')
+    address = call(call(assigned(node.body[0], 'item'), 'pcc_gc_load_ptr', 2)[1], 'ptr_add', 2)[1]
+    if ast.unparse(address).startswith('PYTUPLEOBJECT_ITEMS_OFFSET + '):
+        address = address.right
+    item = scaled(address)
+    require(ast.unparse(statement(node.body[1])) == 'py_incref(item)', 'one new owner')
+    place = call(statement(node.body[2]), 'store_ptr', 3)
+    require(ast.unparse(place[0]) == 'taken' and ast.unparse(place[2]) == 'item', 'kept item')
+    return item, scaled(place[1])
+
+
+def storing(node):
+    """The root a loop changes, the word it reads on each path and the bit."""
+    require(len(node.body) == 3 and isinstance(node.body[1], ast.If), 'storing loop')
+    root = scaled(call(assigned(node.body[0], 'root'), 'load_ptr', 2)[1])
+    choice = node.body[1]
+    test = choice.test
+    require(isinstance(test, ast.Compare) and isinstance(test.left, ast.BinOp)
+            and isinstance(test.left.op, ast.BitAnd), 'owned test')
+    held = bit(test.left.right)
+    require(len(choice.body) == 1 and len(choice.orelse) == 1, 'storing paths')
+    taking = call(statement(choice.body[0]), 'pcc_gc_store_root_take', 2)
+    plain = call(statement(choice.orelse[0]), 'store_ptr', 3)
+    words = [scaled(call(value, 'load_ptr', 2)[1]) for value in (taking[1], plain[2])]
+    require(words[0] == words[1], 'the same word on both paths')
+    return root, words[0], held
+
+
+def project(text=None):
+    tree = ast.parse(SOURCE.read_text(encoding='utf-8') if text is None else text)
+    found = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == FUNCTION]
+    require(len(found) == 1, FUNCTION)
+    node = found[0]
+    if ast.get_docstring(node) is not None:
+        node.body = node.body[1:]
+    kinds = [item for item in node.body if isinstance(item, ast.If) and ast.unparse(item.test) == 'tag == PY_TYPE_TUPLE']
+    require(len(kinds) == 1 and len(kinds[0].orelse) == 1, 'kinds of source')
+    listed = kinds[0].orelse[0]
+    require(isinstance(listed, ast.If) and ast.unparse(listed.test) == 'tag == PY_TYPE_LIST', 'list source')
+    start = [item for item in node.body if isinstance(item, ast.AnnAssign) and ast.unparse(item.target) == 'index']
+    require(len(start) == 1 and node.body.index(start[0]) + 1 == node.body.index(kinds[0]), 'first index')
+    first = term(start[0], 'value')
+    terms = {'first': first}
+    for name, body in (('tuple', kinds[0].body), ('list', listed.body)):
+        loops = [item for item in body if isinstance(item, ast.While)]
+        require(len(loops) == 1 and ast.unparse(loops[0].test) == 'index < count', 'retaining loop')
+        item, place = retaining(loops[0])
+        terms[name] = (item, place, term(loops[0].body[-1], 'value'))
+    last, begin, step = loop(node.body, 'index < count', 0)
+    require(node.body.index(last) > node.body.index(kinds[0]), 'every retain before every release')
+    terms['store'] = (begin, step, *storing(last))
+    return terms, {FUNCTION: digest(node)}
+
+
+LOCKS = {
+    'py_unpack_into_roots': 'e5f9eefce13b18dea3f178b6f3e5d4901cce16134863642c9123633ae0d73f45',
+}
+
+HEADER = '''"""The loops of py_unpack_into_roots, projected from py_tuple.py.
+
+Generated by python -m pcc.proof.extract_unpack_roots. Do not edit.
+"""
+from __future__ import annotations
+from pcc.proof.prelude import bor
+from pcc.proof.runtime import Bool, Nat
+
+
+def holds(owned: list[Nat], bit: Nat) -> Bool:
+    match owned:
+        case []:
+            return False
+        case [first, *rest]:
+            return bor(bit == first, holds(rest, bit))
+'''
+
+WALK = '''
+def {name}(index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            return [{position}, *{name}({step}, words - 1)]
+'''
+
+RELEASED = '''
+def released(owned: list[Nat], index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            if holds(owned, {held}):
+                return [{root}, *released(owned, {step}, words - 1)]
+            return released(owned, {step}, words - 1)
+
+
+def retain_from() -> Nat:
+    return {first}
+
+
+def store_from() -> Nat:
+    return {begin}
+'''
+
+
+def translate(text=None):
+    terms, locks = project(text)
+    changed = [name for name in locks if locks[name] != LOCKS.get(name)]
+    require(not changed, 'changed control or owner: ' + ', '.join(changed))
+    out = [HEADER]
+    for kind in ('tuple', 'list'):
+        item, place, step = terms[kind]
+        out.append(WALK.format(name=kind + '_items', position=item, step=step))
+        out.append(WALK.format(name=kind + '_words', position=place, step=step))
+    begin, step, root, word, held = terms['store']
+    out.append(WALK.format(name='stored_words', position=word, step=step))
+    out.append(WALK.format(name='stored_roots', position=root, step=step))
+    out.append(RELEASED.format(held=held, root=root, step=step, first=terms['first'], begin=begin))
+    return '\n'.join(out)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--locks']:
+        for name, value in project()[1].items():
+            print(f"    '{name}': '{value}',")
+    else:
+        sys.stdout.write(translate())

@@ -55,13 +55,15 @@ from pcc.frontends.python.py_ast import (
     TupleType,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.call_object_lowering import frame_operand_sources
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import _names_read_in_lambdas
-from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local
+from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local, mark_local_bound
 from pcc.frontends.python.codegen.str_append_lowering import emit_local_str_append
 from pcc.frontends.python.py_ast import assignment_storage_annotation, augmented_scalar_changes_type
 
 _I1 = ir.IntType(1)
+_I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 # py_obj_inplace_op's operator codes (PyNumber_InPlace* order).
@@ -423,7 +425,109 @@ def _emit_starred_items_unpack(host, stmt, star, source_root, items, roots, erro
     host._release_slot_call_roots((source, parts))
 
 
+def _unpack_local_names(host, target):
+    """The targets when each is another local name of the function with an
+    owned object root of its own, else None."""
+    if host.current_func_def is None or not 1 <= len(target.elems) <= 8:
+        return None
+    names = [host._coerce_unpack_name_like(lhs) for lhs in target.elems]
+    parameters = getattr(host, "_current_param_names", ())
+    seen = set()
+    for name in names:
+        # The root of a parameter may hold a borrowed value that the name
+        # keeps when the unpacking fails.
+        if (not isinstance(name, Name) or name.ident in seen or name.ident in parameters
+                or name.ident in host._current_global_names
+                or name.ident in host._borrowed_gc_rooted_local_names
+                or live_import_name_slot(host, name.ident) is not None):
+            return None
+        seen.add(name.ident)
+        entry = host.env.get(name.ident)
+        if entry is not None and host._is_valueclass_payload_type(entry[2]):
+            return None
+    if any(host._unpack_local_slot(name) is None for name in names):
+        return None
+    return names
+
+
+def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
+    """Unpack an exact tuple or list by one call that stores in the locals.
+
+    The call answers 0 for any other source and for another length, with no
+    local changed; the general unpacking then runs. It gives every item its
+    new owner before it changes a local, so it can read a source that stands
+    in a local from there.
+    """
+    previous = host._current_try_err_block()
+    saved_cpy = host._cpy_operand_cleanup_block
+    source = source_root
+    in_place = None
+    try:
+        if source_root is None and isinstance(stmt.value, Name):
+            held = frame_operand_sources(host, (stmt.value,))
+            if held is not None:
+                in_place = source = held[0][0]
+        if source is None:
+            source = host._emit_slot_call_operand(stmt.value, "unpack.source")
+            host._iterator_install_cleanup(
+                (source,), previous if previous is not None else host._ensure_fn_err_exit())
+        count = len(names)
+        roots = host._alloca_in_entry(ir.ArrayType(_CSTR, count), name=host._fresh("unpack.local.roots"))
+        owned = ir.Constant(_I64, 0)
+        flags = []
+        for index, name in enumerate(names):
+            slot = host.env[name.ident][0]
+            host._ensure_local_gc_frame_root(name.ident, slot, _CSTR, allow_module=True)
+            flag = host._ensure_owned_local_flag(name.ident, slot)
+            flags.append(flag)
+            bit = host.builder.zext(host.builder.load(flag, name=host._fresh("unpack.local.owned")), _I64)
+            if index:
+                bit = host.builder.shl(bit, ir.Constant(_I64, index))
+            owned = host.builder.or_(owned, bit) if index else bit
+            host.builder.store(
+                host._as_gc_ptr(slot),
+                host.builder.gep(roots, [ir.Constant(_I32, 0), ir.Constant(_I32, index)], inbounds=True),
+            )
+        done = host.builder.call(
+            host.runtime["py_unpack_into_roots"],
+            [host.builder.load(source, name=host._fresh("unpack.local.source")),
+             host._as_gc_ptr(roots), ir.Constant(_I64, count), owned],
+            name=host._fresh("unpack.local.done"),
+        )
+        fn = host.current_function
+        stored = fn.append_basic_block(host._fresh("unpack.local.stored"))
+        general = fn.append_basic_block(host._fresh("unpack.local.general"))
+        join = fn.append_basic_block(host._fresh("unpack.local.join"))
+        host.builder.cbranch(
+            host.builder.icmp_signed("!=", done, ir.Constant(_I64, 0)), stored, general)
+        host.builder.position_at_end(stored)
+        for name, flag in zip(names, flags):
+            host.builder.store(ir.Constant(_I1, 1), flag)
+            mark_local_bound(host, name.ident)
+        if source_root is not None:
+            host.builder.call(
+                host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(source), ir.Constant(_CSTR, None)])
+        host.builder.branch(join)
+        host.builder.position_at_end(general)
+        _emit_general_unpack(host, stmt, target, source if in_place is None else None)
+        host.builder.branch(join)
+        host.builder.position_at_end(join)
+        if source_root is None and in_place is None:
+            host._release_slot_call_roots((source,))
+    finally:
+        host._try_err_block = previous
+        host._cpy_operand_cleanup_block = saved_cpy
+
+
 def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
+    names = _unpack_local_names(host, target)
+    if names is None:
+        _emit_general_unpack(host, stmt, target, source_root)
+    else:
+        _emit_local_names_unpack(host, stmt, target, names, source_root)
+
+
+def _emit_general_unpack(host, stmt, target, source_root):
     """Validate one unpack boundary before publishing any of its targets.
 
     Exact builtin lists/tuples use checked indexed loads. Other iterables

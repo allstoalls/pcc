@@ -58,6 +58,7 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
     malloc,
     memset,
     null,
@@ -646,6 +647,63 @@ def py_tuple_get_known(tuple_ptr, i: int):
     v = pcc_gc_load_ptr(tuple_ptr, ptr_add(tuple_ptr, slot_offset))
     py_incref(v)
     return v
+
+
+_UNPACK_ROOTS = 8
+
+
+@c_abi_export("py_unpack_into_roots")
+def py_unpack_into_roots(source, roots, count: int, owned: int) -> int:
+    """Unpack an exact tuple or list of ``count`` items into ``count`` roots.
+
+    ``roots`` has the addresses of the roots. Bit ``i`` of ``owned`` says that
+    root ``i`` owns its old value, which is then released; another old value
+    is borrowed. Answers 1, or 0 with nothing changed: the caller then takes
+    any other source through its iterator and reports another length.
+
+    The caller owns ``source`` until this returns. Every item gets its new
+    owner first, a list's under the list's lock, and the roots change after
+    that: the release of an old value may run a finalizer, which can change
+    the list and any object, but not these items.
+    """
+    if ptr_is_null(source) != 0 or is_tagged_int(source) != 0 or count > _UNPACK_ROOTS:
+        return 0
+    if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
+        return 0
+    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    taken = stack_alloc(_UNPACK_ROOTS * C_POINTER_SIZE)
+    index: int = 0
+    if tag == PY_TYPE_TUPLE:
+        if load_i64(source, PYTUPLEOBJECT_LEN_OFFSET) != count:
+            return 0
+        while index < count:
+            item = pcc_gc_load_ptr(source, ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
+            py_incref(item)
+            store_ptr(taken, index * C_POINTER_SIZE, item)
+            index = index + 1
+    elif tag == PY_TYPE_LIST:
+        pcc_list_lock(source)
+        if load_i64(source, PYLISTOBJECT_LENGTH_OFFSET) != count:
+            pcc_list_unlock(source)
+            return 0
+        items = load_ptr(source, PYLISTOBJECT_ITEMS_OFFSET)
+        while index < count:
+            item = pcc_gc_load_ptr(source, ptr_add(items, index * C_POINTER_SIZE))
+            py_incref(item)
+            store_ptr(taken, index * C_POINTER_SIZE, item)
+            index = index + 1
+        pcc_list_unlock(source)
+    else:
+        return 0
+    index = 0
+    while index < count:
+        root = load_ptr(roots, index * C_POINTER_SIZE)
+        if (owned & logical_shift_left_i64(1, index)) != 0:
+            pcc_gc_store_root_take(root, load_ptr(taken, index * C_POINTER_SIZE))
+        else:
+            store_ptr(root, 0, load_ptr(taken, index * C_POINTER_SIZE))
+        index = index + 1
+    return 1
 
 
 @c_abi_export("py_tuple_getitem")
