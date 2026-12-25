@@ -32,6 +32,7 @@ from pcc.unsafe import (
     define_global_i32,
     define_global_i64,
     define_global_ptr_null,
+    frame_address,
     free,
     global_addr,
     global_load_ptr,
@@ -71,6 +72,8 @@ _RECORD_IN_CHAIN = 2
 _RECORD_IS_LINK = 4
 
 fflush = extern("fflush", (c_ptr,), c_int32)
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 getpid = extern("pcc_platform_getpid", (), c_int64)
 platform_kill = extern("pcc_platform_kill", (c_int64, c_int64), c_int64)
 pcc_signal_set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
@@ -214,12 +217,19 @@ def _is_user_exception(obj) -> int:
     return py_isinstance(obj, base)
 
 
+def _write_error(data, count: int) -> None:
+    # The standard error may be a pipe that another thread reads.
+    entered: int = pcc_thread_blocking_enter(frame_address())
+    write(2, data, count)
+    pcc_thread_blocking_leave(entered)
+
+
 def _write_raw(p) -> None:
     if ptr_is_null(p) != 0:
         return
     n: int = strlen(p)
     if n > 0:
-        write(2, p, n)
+        _write_error(p, n)
 
 
 def _write_raw_or(p, fallback) -> None:
@@ -231,10 +241,10 @@ def _write_raw_or(p, fallback) -> None:
 
 def _write_i64(v: int) -> None:
     if v == 0:
-        write(2, cstr("0"), 1)
+        _write_error(cstr("0"), 1)
         return
     if v < 0:
-        write(2, cstr("-"), 1)
+        _write_error(cstr("-"), 1)
         v = 0 - v
 
     buf = malloc(32)
@@ -248,7 +258,7 @@ def _write_i64(v: int) -> None:
         v = v // 10
     i: int = n - 1
     while i >= 0:
-        write(2, ptr_add(buf, i), 1)
+        _write_error(ptr_add(buf, i), 1)
         i = i - 1
     free(buf)
 
@@ -264,13 +274,13 @@ def _write_heading(e) -> None:
     text = _exc_display_text(e)
     if ptr_is_null(text) == 0:
         _write_raw(cls_name)
-        write(2, cstr(": "), 2)
+        _write_error(cstr(": "), 2)
         _write_raw(py_str_utf8(text))
-        write(2, cstr("\n"), 1)
+        _write_error(cstr("\n"), 1)
         py_decref(text)
         return
     _write_raw(cls_name)
-    write(2, cstr("\n"), 1)
+    _write_error(cstr("\n"), 1)
 
 
 def _exc_display_text(e):
@@ -317,14 +327,14 @@ def _write_user_exception_heading(exc) -> None:
             if ptr_is_null(raw) == 0:
                 if strlen(raw) > 0:
                     _write_raw(cls_name)
-                    write(2, cstr(": "), 2)
+                    _write_error(cstr(": "), 2)
                     _write_raw(raw)
-                    write(2, cstr("\n"), 1)
+                    _write_error(cstr("\n"), 1)
                     py_decref(msg)
                     return
         py_decref(msg)
     _write_raw(cls_name)
-    write(2, cstr("\n"), 1)
+    _write_error(cstr("\n"), 1)
 
 
 @c_abi_export("py_exc_is_traceback")
@@ -496,21 +506,21 @@ def py_exc_print_unhandled(exc) -> None:
             _write_user_exception_heading(exc)
             _write_notes(exc)
             return
-        write(2, cstr("Unhandled non-exception object"), 30)
+        _write_error(cstr("Unhandled non-exception object"), 30)
         if ptr_is_null(exc) != 0:
-            write(2, cstr(" (null)\n"), 8)
+            _write_error(cstr(" (null)\n"), 8)
             return
         if is_tagged_int(exc):
-            write(2, cstr(" (tagged int)\n"), 14)
+            _write_error(cstr(" (tagged int)\n"), 14)
             return
         tag: int = _type_of(exc)
-        write(2, cstr(" (tag="), 6)
+        _write_error(cstr(" (tag="), 6)
         _write_i64(tag)
-        write(2, cstr(")"), 1)
+        _write_error(cstr(")"), 1)
         if tag == PY_TYPE_STR:             # PY_TYPE_STR
-            write(2, cstr(": "), 2)
+            _write_error(cstr(": "), 2)
             _write_raw(ptr_add(exc, 40))
-        write(2, cstr("\n"), 1)
+        _write_error(cstr("\n"), 1)
         return
 
     cause = pcc_gc_load_ptr(state, ptr_add(state, 32))
@@ -518,8 +528,7 @@ def py_exc_print_unhandled(exc) -> None:
     suppressed: int = atomic_load_i32(state, 12, "relaxed") & PY_FLAG_EXC_SUPPRESS_CONTEXT
     if ptr_is_null(py_exc_state(cause)) == 0:
         py_exc_print_unhandled(cause)
-        write(
-            2,
+        _write_error(
             cstr(
                 "\nThe above exception was the direct cause of the "
                 "following exception:\n\n"
@@ -528,8 +537,7 @@ def py_exc_print_unhandled(exc) -> None:
         )
     elif suppressed == 0 and ptr_is_null(py_exc_state(context)) == 0:
         py_exc_print_unhandled(context)
-        write(
-            2,
+        _write_error(
             cstr(
                 "\nDuring handling of the above exception, another "
                 "exception occurred:\n\n"
@@ -537,7 +545,7 @@ def py_exc_print_unhandled(exc) -> None:
             70,
         )
 
-    write(2, cstr("Traceback (most recent call last):\n"), 35)
+    _write_error(cstr("Traceback (most recent call last):\n"), 35)
     state = py_exc_state(exc)
     _tb_read_links(state)
     traceback = load_ptr(state, 48)
@@ -550,18 +558,18 @@ def py_exc_print_unhandled(exc) -> None:
         source_line = load_ptr(fr, 16)
         line: int = load_i32(fr, 24)
         carets: int = load_i64(fr, 32)
-        write(2, cstr("  File \""), 8)
+        _write_error(cstr("  File \""), 8)
         _write_raw_or(filename, cstr("<unknown>"))
-        write(2, cstr("\", line "), 8)
+        _write_error(cstr("\", line "), 8)
         _write_i64(line)
-        write(2, cstr(", in "), 5)
+        _write_error(cstr(", in "), 5)
         _write_raw_or(func_name, cstr("<module>"))
-        write(2, cstr("\n"), 1)
+        _write_error(cstr("\n"), 1)
         source_buf = _tb_buf_new()
         if ptr_is_null(source_buf) == 0:
             _tb_source_into(source_buf, source_line, carets)
             if load_i64(source_buf, 8) > 0:
-                write(2, load_ptr(source_buf, 0), load_i64(source_buf, 8))
+                _write_error(load_ptr(source_buf, 0), load_i64(source_buf, 8))
             _tb_buf_free(source_buf)
         i = i - 1
     if ptr_eq(state, exc) != 0:
@@ -896,7 +904,7 @@ def _write_notes(exc) -> None:
     length: int = load_i64(b, 8)
     if ptr_is_null(buf) == 0:
         if length > 0:
-            write(2, buf, length)
+            _write_error(buf, length)
         free(buf)
     free(b)
 
@@ -2332,10 +2340,10 @@ def _run_excepthook(exc) -> int:
             if ptr_is_null(result) == 0:
                 pcc_gc_store_root(result_slot, result)
         if py_err_occurred() != 0:
-            write(2, cstr("Error in sys.excepthook:\n"), 25)
+            _write_error(cstr("Error in sys.excepthook:\n"), 25)
             py_exc_print_unhandled(py_current_exception())
             py_clear_exception()
-            write(2, cstr("\nOriginal exception was:\n"), 25)
+            _write_error(cstr("\nOriginal exception was:\n"), 25)
             ran = 0
     index: int = 0
     while index < _TB_SLOT_COUNT:
@@ -2375,7 +2383,7 @@ def py_err_report_ignored(exc, text, object) -> None:
     # A program without the sys provider cannot have set a hook.
     if ptr_eq(text, global_load_ptr("py_None")) == 0:
         _write_raw(py_str_utf8(text))
-        write(2, cstr(":\n"), 2)
+        _write_error(cstr(":\n"), 2)
     py_exc_print_unhandled(exc)
     py_clear_exception()
 
@@ -2456,7 +2464,7 @@ def py_exc_handle_uncaught(exc) -> int:
                 raw = py_str_utf8(text)
                 if ptr_is_null(raw) == 0:
                     _write_raw(raw)
-                write(2, cstr("\n"), 1)
+                _write_error(cstr("\n"), 1)
                 py_decref(text)
             return 1
     keyboard_interrupt = py_exc_builtin_class(54)  # PY_EXC_KEYBOARDINTERRUPT

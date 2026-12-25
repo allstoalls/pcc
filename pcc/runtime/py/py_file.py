@@ -21,6 +21,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_STR, PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
+    abi_constant,
     atomic_cas_i64,
     atomic_load_i64,
     cstr,
@@ -30,6 +31,7 @@ from pcc.unsafe import (
     define_global_i64_array,
     define_global_null_ptr_array,
     stack_alloc,
+    frame_address,
     free,
     fstat_fields,
     global_addr,
@@ -63,7 +65,8 @@ from pcc.unsafe import (
 fclose = extern("fclose", (c_ptr,), c_int32)
 ferror = extern("ferror", (c_ptr,), c_int32)
 fflush = extern("fflush", (c_ptr,), c_int32)
-fopen = extern("fopen", (c_ptr, c_ptr), c_ptr)
+pcc_stdio_open_path = extern("pcc_stdio_open_path", (c_ptr, c_ptr), c_int64)
+pcc_stdio_opened = extern("pcc_stdio_opened", (c_int64, c_ptr), c_ptr)
 pcc_stdio_fdopen = extern("pcc_stdio_fdopen", (c_int64, c_ptr, c_int64, c_int64), c_ptr)
 pcc_stdio_set_buffering = extern("pcc_stdio_set_buffering", (c_ptr, c_int64), c_int64)
 fread = extern("fread", (c_ptr, c_size_t, c_size_t, c_ptr), c_size_t)
@@ -98,6 +101,8 @@ py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_i
 py_module_attr_remove = extern("py_module_attr_remove", (c_ptr, c_ptr), c_int64)
 pcc_platform_ftruncate = extern("pcc_platform_ftruncate", (c_int64, c_int64), c_int64)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_file_blocking_leave = extern("pcc_file_blocking_leave", (c_int64,), c_void)
 
 define_global_ptr_null("py_sys_stdin_object")
 define_global_ptr_null("py_sys_stdout_object")
@@ -1162,7 +1167,12 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         # "e": no child process inherits the descriptor.
         store_i8(mode_data, mode_length, 101)
         store_i8(mode_data, mode_length + 1, 0)
-        fp = fopen(path_data, mode_data)
+        # A FIFO has no end to talk to until another thread opens it.
+        entered: int = pcc_thread_blocking_enter(frame_address())
+        descriptor = pcc_stdio_open_path(path_data, mode_data)
+        pcc_file_blocking_leave(entered)
+        if descriptor >= 0:
+            fp = pcc_stdio_opened(descriptor, mode_data)
         if ptr_is_null(fp) == 0 and _file_is_directory(fileno(fp)) != 0:
             # The system opens a directory for reading.
             fclose(fp)
@@ -1301,6 +1311,39 @@ def _file_open_linked(slots, mode, descriptor_mode: int, buffering: int, convert
     return _file_adopt(slots, _FILE_RESULT)
 
 
+# A read, and a write that the stream's buffer cannot take, may block until
+# another thread of the program uses the other end of a pipe. A collection on
+# a third thread must not wait for that: it has stopped the thread that would
+# do so. The memory is C's, or a caller holds the object it belongs to, and no
+# object moves while a thread is in such a call.
+def _stream_write(data, count: int, fp) -> int:
+    """How many of ``count`` bytes the stream took."""
+    if ptr_is_null(load_ptr(fp, abi_constant("stdio.file.buffer_offset"))) == 0 and count <= load_i64(
+            fp, abi_constant("stdio.file.buffer_capacity_offset")) - load_i64(
+            fp, abi_constant("stdio.file.buffer_length_offset")):
+        return fwrite(data, 1, count, fp)
+    entered: int = pcc_thread_blocking_enter(frame_address())
+    wrote: int = fwrite(data, 1, count, fp)
+    pcc_file_blocking_leave(entered)
+    return wrote
+
+
+def _stream_flush(fp) -> int:
+    if load_i64(fp, abi_constant("stdio.file.buffer_length_offset")) == 0:
+        return fflush(fp)
+    entered: int = pcc_thread_blocking_enter(frame_address())
+    status: int = fflush(fp)
+    pcc_file_blocking_leave(entered)
+    return status
+
+
+def _stream_read(target, count: int, fp) -> int:
+    entered: int = pcc_thread_blocking_enter(frame_address())
+    received: int = fread(target, 1, count, fp)
+    pcc_file_blocking_leave(entered)
+    return received
+
+
 def _file_seek_code(position: int) -> int:
     """The errno of a seek_file() that failed."""
     if load_i8(target_sys_platform(), 0) == 100:
@@ -1316,7 +1359,7 @@ def _file_receive_direct(fp, target, size: int) -> int:
         # The stream's error flag outlives the call that set it, for example
         # a failed seek on a pipe; errno tells whether this read failed.
         pcc_errno_set(0)
-        received: int = fread(target, 1, size, fp)
+        received: int = _stream_read(target, size, fp)
         if received > 0 or ferror(fp) == 0:
             return received
         code: int = pcc_errno_get()
@@ -1506,7 +1549,7 @@ def _file_write_signature(file) -> int:
     store_i8(head, 0, 239)
     store_i8(head, 1, 187)
     store_i8(head, 2, 191)
-    if fwrite(head, 1, 3, fp) != 3:
+    if _stream_write(head, 3, fp) != 3:
         return _file_write_failed()
     return 0
 
@@ -1530,7 +1573,7 @@ def _file_decoder(file):
         # pipes). Probe the descriptor directly, leaving FILE state intact.
         fp = load_ptr(file, 16)
         if (load_i64(file, 32) & 512) != 0:
-            if fflush(fp) != 0:
+            if _stream_flush(fp) != 0:
                 free(state)
                 _file_write_failed()
                 return null()
@@ -1845,7 +1888,7 @@ def _file_read_body(file, limit: int, line: int):
         pcc_file_unsupported(cstr("File not open for reading"))
         return null()
     if _file_binary(file) != 0:
-        if (load_i64(file, 32) & 512) != 0 and fflush(load_ptr(file, 16)) != 0:
+        if (load_i64(file, 32) & 512) != 0 and _stream_flush(load_ptr(file, 16)) != 0:
             # What was written comes before what is read next.
             _file_raise_errno(pcc_errno_get(), null())
             return null()
@@ -2004,9 +2047,9 @@ def _file_write_translated(file, encoded, count: int, line_end, line_end_length:
         end: int = position
         while end < count and load_i8(data, end) != 10:
             end = end + 1
-        if end > position and fwrite(ptr_add(data, position), 1, end - position, fp) != end - position:
+        if end > position and _stream_write(ptr_add(data, position), end - position, fp) != end - position:
             return _file_write_failed()
-        if end < count and fwrite(line_end, 1, line_end_length, fp) != line_end_length:
+        if end < count and _stream_write(line_end, line_end_length, fp) != line_end_length:
             return _file_write_failed()
         position = end + 1
     return 0
@@ -2018,7 +2061,9 @@ def _file_write_raw(slots, data, count: int) -> int:
     fd: int = fileno(load_ptr(load_ptr(slots, _FILE_FIRST * _FILE_BYTES), 16))
     wrote: int = 0
     while count > 0:
+        entered: int = pcc_thread_blocking_enter(frame_address())
         wrote = write(fd, data, count)
+        pcc_file_blocking_leave(entered)
         if wrote >= 0:
             break
         code: int = _file_seek_code(wrote)
@@ -2061,7 +2106,7 @@ def _file_write_binary(slots) -> int:
     if _file_synchronize(file) != 0:
         return -1
     pcc_errno_set(0)
-    if count > 0 and fwrite(ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET), 1, count, load_ptr(file, 16)) != count:
+    if count > 0 and _stream_write(ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET), count, load_ptr(file, 16)) != count:
         return _file_write_failed()
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, py_int_from_i64(count))
     return _file_adopt(slots, _FILE_RESULT)
@@ -2102,10 +2147,10 @@ def _file_write_body(slots) -> int:
         if _file_write_translated(file, encoded, count, cstr("\r\n"), 2) != 0:
             return -1
     elif count > 0:
-        if fwrite(ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET), 1, count, load_ptr(file, 16)) != count:
+        if _stream_write(ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET), count, load_ptr(file, 16)) != count:
             return _file_write_failed()
     if (load_i64(file, 32) & _FILE_LINE_BUFFERED) != 0 and _file_ends_line(encoded, count) != 0:
-        if fflush(load_ptr(file, 16)) != 0:
+        if _stream_flush(load_ptr(file, 16)) != 0:
             return _file_write_failed()
     _file_clear_decoder(file)
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, py_int_from_i64(py_str_len(text)))
@@ -2570,7 +2615,7 @@ def py_file_seek(file, offset: int, whence: int):
 
 def _file_seek_stream(f, offset: int, whence: int):
     fp = load_ptr(f, 16)
-    if fflush(fp) != 0:
+    if _stream_flush(fp) != 0:
         _file_write_failed()
         return null()
     source = _file_source(f)
@@ -2676,7 +2721,7 @@ def _file_truncate(file, size: int):
         else:
             pcc_file_unsupported(cstr("truncate"))
         return null()
-    if fflush(fp) != 0:
+    if _stream_flush(fp) != 0:
         _file_write_failed()
         return null()
     if _file_synchronize(_file_source(f)) != 0:
@@ -2708,7 +2753,7 @@ def py_file_flush(file):
     f = _file_open_for(file, cstr("flush of closed file") if buffered != 0 else null())
     if ptr_is_null(f):
         return null()
-    if fflush(load_ptr(f, 16)) != 0:
+    if _stream_flush(load_ptr(f, 16)) != 0:
         _file_write_failed()
         return null()
     if (load_i64(f, 32) & 768) == 768 and _file_synchronize(_file_source(f)) != 0:
@@ -2761,10 +2806,11 @@ def _file_close(file, report: int) -> None:
     pcc_errno_set(0)
     if _file_std_fd_plus1(file) != 0:
         # sys.stdin/stdout/stderr: closefd=False, like CPython.
-        if fflush(fp) != 0 and report != 0:
+        if _stream_flush(fp) != 0 and report != 0:
             _file_write_failed()
         return
     store_ptr(file, 16, null())
+    _stream_flush(fp)  # fclose() reports what stays
     if fclose(fp) != 0 and report != 0:
         _file_write_failed()
 
