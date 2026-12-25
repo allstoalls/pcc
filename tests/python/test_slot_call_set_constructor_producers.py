@@ -199,6 +199,8 @@ class _ConstructorModel:
                     py_clear_exception=lambda: setattr(self, 'pending', None),
                     py_err_occurred=lambda: int(self.pending is not None),
                     py_set_new=self.new, py_set_update=self.update,
+                    # Sources of plain keys take a way of their own.
+                    _set_of_plain=lambda _source: None,
                     _set_call_error=error,
                     pcc_platform_abort=lambda: pytest.fail('constructor owner invariant failed'))
 

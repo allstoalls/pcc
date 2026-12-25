@@ -40,7 +40,7 @@ class _SharedSet(_BinaryMemory):
             global_addr=lambda name: words[name] if name in words else global_addr(name),
             atomic_load_i64=lambda ptr, offset, _order: self.read(ptr, offset),
             pcc_gc_try_init_ptr_locked=self.try_init,
-            py_decref=self.decref,
+            py_decref=self.decref, py_incref=self.incref, untag_int=int,
         )
         _load_functions(RUNTIME_DIR / "py" / "py_set.py",
                         ["py_set_add", "py_set_contains", "py_set_remove"], self.ns)
@@ -108,6 +108,11 @@ class _SharedSet(_BinaryMemory):
     def plan_finish(self, plan):
         self.before_drop()
         super().plan_finish(plan)
+
+    def incref(self, value):
+        if isinstance(value, _Object):
+            assert value.alive
+            value.refs += 1
 
     def decref(self, value):
         """The one-transaction removal drops the key it took out itself."""

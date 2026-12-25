@@ -139,6 +139,11 @@ class Memory:
             "_alloc_entries": lambda _capacity: Block(),
             "_maybe_grow": lambda owner: None,
             "_rehash": self.rehash,
+            # The way for whole sets of plain keys declines: these models
+            # run the general one.
+            "_set_binary_plain": lambda *_args: None,
+            "_set_of_plain": lambda *_args: None,
+            "_set_update_plain": lambda *_args: 0,
             "pcc_gc_store_ptr_plan_init": self.plan_init,
             "pcc_gc_store_ptr_plan_commit_sentinel_aware_locked": self.plan_commit,
             "pcc_gc_store_ptr_plan_finish": self.plan_finish,

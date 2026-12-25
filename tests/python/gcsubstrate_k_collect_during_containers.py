@@ -380,14 +380,21 @@ def test_collect_during_set_add_update_discard_keeps_set_consistent(
                 if (armed == 1 && add_collects == 0) {
                     (void)pcc_gc_collect(0);
                     add_collects++;
-                } else if (armed == 2 && update_collects == 0) {
-                    (void)pcc_gc_collect(0);
-                    update_collects++;
                 } else if (armed == 3 && discard_collects == 0) {
                     (void)pcc_gc_collect(0);
                     discard_collects++;
                 }
                 return py_int_from_i64(7);
+            }
+
+            /* An update takes the hashes that the source holds, as CPython
+             * does: only the comparison of equal hashes calls back. */
+            static PyObject *probe_eq(PyObject *self, PyObject *other) {
+                if (armed == 2 && update_collects == 0) {
+                    (void)pcc_gc_collect(0);
+                    update_collects++;
+                }
+                return PyBool_FromLong(self == other);
             }
 
             /* One control per armed phase, checked immediately after that
@@ -437,6 +444,9 @@ def test_collect_during_set_add_update_discard_keeps_set_consistent(
                 pcc_gc_pin((PyObject *)control_class);
                 py_class_add_method(
                     hash_class, "__hash__", (PyObject *)(uintptr_t)probe_hash
+                );
+                py_class_add_method(
+                    hash_class, "__eq__", (PyObject *)(uintptr_t)probe_eq
                 );
                 py_class_add_method(
                     control_class, "__del__",

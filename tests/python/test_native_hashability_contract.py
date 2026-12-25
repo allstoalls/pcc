@@ -47,10 +47,17 @@ def test_hash_runtime_mirrors_reject_mutable_builtins_and_guard_callers():
     assert "py_str_hash(key)" in fast0 and "kind == 1" in fast0
     scalar = "def _set_scalar_hash(" + set_py.split("def _set_scalar_hash(", 1)[1].split("\n\n\n", 1)[0]
     assert "py_str_hash(key)" in scalar and "kind == 1" in scalar
-    # Its only caller hashes a key whose kind _set_scalar_key_kind admitted.
-    assert set_py.count("_set_scalar_hash(") == 2
-    caller = set_py.split("kind: int = _set_scalar_key_kind(b)", 1)[1].split("\n\n\n", 1)[0]
-    assert "if kind != 0:" in caller and "_set_scalar_hash(b, kind)" in caller
+    # Each caller hashes a key whose kind _set_scalar_key_kind admitted.
+    callers = [body for body in re.split(r"\n\n\n", set_py.replace(scalar, "")) if "_set_scalar_hash(" in body]
+    assert len(callers) == 3
+    for body, admitted in zip(callers, (
+        "if kind == 0 or not _ptr_is_set(s):\n        return",
+        "if kind == 0:\n            return",
+        "if kind != 0:\n",
+    )):
+        before, after = body.split("_set_scalar_hash(")
+        assert "kind: int = _set_scalar_key_kind(" in before or "kind = _set_scalar_key_kind(" in before
+        assert admitted in before.rsplit("_set_scalar_key_kind(", 1)[1] and after.split(")")[0].endswith(", kind")
     for source, expected in ((dict_py.replace(fast0, ""), 2), (set_py.replace(scalar, ""), 3)):
         sites = [match.start() for match in re.finditer(r"py_obj_hash\(", source)]
         assert len(sites) == expected

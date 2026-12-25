@@ -185,27 +185,30 @@ def test_bitwise_preserves_operand_equality_direction(operation):
     memory.ns['py_obj_eq'] = equal
     result = memory.binary({left}, {right}, operation)
     assert memory.error is None
-    assert seen[0] == (right, left) and seen[0][0] is right and seen[0][1] is left
+    # As CPython: the key in the table comes first, and an intersection of two
+    # sets of one size walks the right one and keeps its keys.
     if operation == 'symmetric_difference':
+        assert seen[0][0] is right and seen[0][1] is left
         assert seen[-1][0] is left and seen[-1][1] is right
         assert memory.values(result) == set()
     else:
-        selected = next(iter(memory.values(result)))
-        assert selected is left
+        assert [(lhs is left, rhs is right) for lhs, rhs in seen] == [(True, True)]
+        assert next(iter(memory.values(result))) is right
 
 
-def test_binary_intersection_keeps_full_left_scan_after_saturation():
+@pytest.mark.parametrize('left, right, looked', [({1, 2}, {1, 3, 4}, '_SET_BINARY_RIGHT'), ({1, 3, 4}, {1, 2}, '_SET_BINARY_LEFT')])
+def test_binary_intersection_walks_the_whole_smaller_set(left, right, looked):
     memory = BitwiseMemory('callback')
     lookups = []
     original = memory.ns['_set_call_lookup']
 
     def lookup(slots, tokens, target, hash_value, mode):
-        if target == memory.ns['_SET_BINARY_RIGHT'] and mode == 0:
+        if target == memory.ns[looked] and mode == 0:
             lookups.append(memory.read(slots, 7 * 8))
         return original(slots, tokens, target, hash_value, mode)
 
     memory.ns['_set_call_lookup'] = lookup
-    result = memory.binary({1, 2}, {1}, 'intersection')
+    result = memory.binary(left, right, 'intersection')
     assert memory.error is None and memory.values(result) == {1}
     assert lookups == [1, 2]
 

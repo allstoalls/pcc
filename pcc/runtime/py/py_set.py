@@ -31,8 +31,13 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_SET_FROZEN,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
+    PYLISTOBJECT_ITEMS_OFFSET,
+    PYLISTOBJECT_LENGTH_OFFSET,
+    PYLISTOBJECT_CAPACITY_OFFSET,
+    PY_TYPE_LIST,
     PY_TYPE_SET,
     PY_TYPE_STR,
+    PY_TYPE_TUPLE,
 )
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
@@ -43,6 +48,7 @@ from pcc.unsafe import (
     define_global_i32,
     ptr_add,
     is_tagged_int,
+    untag_int,
     load_i32,
     load_i64,
     load_ptr,
@@ -78,15 +84,17 @@ pcc_py_gc_minor_graph_lock = extern(
 pcc_py_gc_minor_graph_unlock = extern(
     "pcc_py_gc_minor_graph_unlock", (), c_void
 )
+pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
+pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
 pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
 pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
 pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
-pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 py_typed_method_run = extern(
     "py_typed_method_run", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_void
 )
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
+py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_hash          = extern("py_obj_hash",          (c_ptr,),                     c_int64)
 py_str_hash          = extern("py_str_hash",          (c_ptr,),                     c_int64)
 py_obj_eq            = extern("py_obj_eq",            (c_ptr, c_ptr),               c_int32)
@@ -202,6 +210,21 @@ def _set_read_unlock(s) -> None:
     pcc_py_gc_minor_graph_unlock()
 
 
+def _set_read_lock_pair(a, b) -> None:
+    """The lock of _set_read_lock for a transaction on two tables."""
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_lock_pair(a, b)
+        return
+    pcc_py_gc_minor_graph_lock()
+
+
+def _set_read_unlock_pair(a, b) -> None:
+    if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+        pcc_container_unlock_pair(a, b)
+        return
+    pcc_py_gc_minor_graph_unlock()
+
+
 def _set_graph_table_lock(s) -> None:
     """The graph lock, then ``s``'s table lock: a graph-locked transaction
     that reads or writes ``s``'s table."""
@@ -241,13 +264,16 @@ def _set_scalar_hash(key, kind: int) -> int:
     # A tagged int or an exact str (_set_scalar_key_kind): neither hash can
     # raise or run user code.
     if kind == 1:
+        value: int = untag_int(key)
+        if value >= 0 and value < 2305843009213693951:
+            return value
         return py_obj_hash(key)
     return py_str_hash(key)
 
 
 def _set_gc0_admitted_locked() -> int:
-    """The GC0 retain of pcc_gc_try_init_ptr_locked applies: no foreign
-    switch, no count-free backend, no runtime log (py_dict's gate)."""
+    """A key may be retained inside a transaction: no foreign switch, no
+    count-free backend, no runtime log (py_dict's gate)."""
     if (atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0
             or load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
             or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
@@ -296,84 +322,82 @@ def _set_pop_gc0_locked(s):
     return taken
 
 
-def _set_scalar_gc0_locked(s, item, kind: int, hash_value: int, mode: int) -> int:
+def _set_plain_find(entries, capacity: int, key, hash_value: int) -> int:
+    """Where a table has ``key``: its slot, or -1 - slot for the place where
+    an insert puts it, or ``capacity`` when only an ``__eq__`` can tell. The
+    caller holds the lock of the table's set."""
+    dummy = global_load_ptr("py_set_dummy")
+    mask: int = capacity - 1
+    perturb: int = hash_value
+    position: int = hash_value & mask
+    tombstone: int = -1
+    probes: int = 0
+    while probes < capacity + 16:
+        found = load_ptr(entries, position * 16 + 8)
+        if ptr_is_null(found) != 0:
+            return -1 - (position if tombstone < 0 else tombstone)
+        if ptr_eq(found, dummy) != 0:
+            if tombstone < 0:
+                tombstone = position
+        elif load_i64(entries, position * 16) == hash_value:
+            if ptr_eq(found, key) != 0:
+                return position
+            if is_tagged_int(found) == 0 or is_tagged_int(key) == 0:
+                # Two different small ints are different keys. Other keys of
+                # one hash compare without a callback only as two strs.
+                if _set_scalar_key_kind(found) != 2 or _set_scalar_key_kind(key) != 2:
+                    return capacity
+                if py_str_eq(found, key) != 0:
+                    return position
+        perturb = _perturb_shift5(perturb)
+        position = (position * 5 + perturb + 1) & mask
+        probes = probes + 1
+    return capacity
+
+
+def _set_scalar_gc0_locked(s, item, hash_value: int, mode: int) -> int:
     """Contains (mode 0), remove (mode 1) or add (mode 2) of a tagged-int or
     exact-str item in one transaction on ``s``'s table.
 
     Returns 1 when the item is present (remove: was, and is removed), 0 when
     it is absent or was inserted (add), and -1, with the set unchanged, when
     the rooted operation must decide: an equal-hash entry of another type
-    needs py_obj_eq, the table is past its growth threshold, the retain is
-    refused, or the GC0 retain does not apply. The insert retains the item
-    inside the transaction; the insert that crosses the growth threshold
-    grows the table after it, under the graph lock.
+    needs py_obj_eq, the table is past its growth threshold, or the GC0
+    retain does not apply. The insert retains the item inside the
+    transaction; the insert that crosses the growth threshold grows the
+    table after it, under the graph lock.
     """
-    sources = stack_alloc(8)
-    store_ptr(sources, 0, item)
     status: int = -1
     crossed: int = 0
     removed = null()
     _set_read_lock(s)
     entries = load_ptr(s, 40)
     capacity: int = load_i64(s, 24)
-    if _set_gc0_admitted_locked() != 0 and ptr_is_null(entries) == 0 and capacity > 0:
-        dummy = global_load_ptr("py_set_dummy")
-        mask: int = capacity - 1
-        perturb: int = hash_value
-        position: int = hash_value & mask
-        tombstone: int = -1
-        probes: int = 0
-        searching: int = 1
-        while searching != 0 and probes < capacity + 16:
-            key = load_ptr(entries, position * 16 + 8)
-            if ptr_is_null(key) != 0:
-                searching = 0
-                if mode != 2:
-                    status = 0
-                else:
-                    fill: int = load_i64(s, 32)
-                    target: int = position
-                    if tombstone >= 0:
-                        target = tombstone
-                    field = ptr_add(entries, target * 16 + 8)
-                    previous = load_ptr(field, 0)
-                    if fill <= (capacity * 2) // 3:
-                        store_ptr(field, 0, null())
-                        if pcc_gc_try_init_ptr_locked(field, sources) != 0:
-                            _set_call_bump_version(entries, capacity)
-                            store_i64(entries, target * 16, hash_value)
-                            atomic_store_i64(s, 16, load_i64(s, 16) + 1, "release")
-                            if ptr_is_null(previous) != 0:
-                                store_i64(s, 32, fill + 1)
-                                if fill + 1 > (capacity * 2) // 3:
-                                    crossed = 1
-                            status = 0
-                        else:
-                            store_ptr(field, 0, previous)
-            elif ptr_eq(key, dummy) != 0:
-                if tombstone < 0:
-                    tombstone = position
-            elif load_i64(entries, position * 16) == hash_value:
-                if ptr_eq(key, item) != 0:
-                    status = 1
-                    searching = 0
-                elif is_tagged_int(key) == 0:
-                    # Another tagged int is another value and never equals a
-                    # str; a heap key compares without a callback only as a
-                    # str against a str.
-                    if kind == 2 and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-                        if py_str_eq(key, item) != 0:
-                            status = 1
-                            searching = 0
-                    else:
-                        # 1 == True == 1.0, or a user __eq__: py_obj_eq decides.
-                        searching = 0
-            if searching != 0:
-                perturb = _perturb_shift5(perturb)
-                position = (position * 5 + perturb + 1) & mask
-                probes = probes + 1
-        if mode == 1 and status == 1:
-            removed = _set_take_entry_locked(s, entries, capacity, position)
+    if _set_gc0_admitted_locked() != 0 and ptr_is_null(entries) == 0:
+        place: int = _set_plain_find(entries, capacity, item, hash_value)
+        if place == capacity:
+            pass  # 1 == True == 1.0, or a user __eq__: py_obj_eq decides.
+        elif place >= 0:
+            status = 1
+            if mode == 1:
+                removed = _set_take_entry_locked(s, entries, capacity, place)
+        elif mode != 2:
+            status = 0
+        else:
+            place = -1 - place
+            fill: int = load_i64(s, 32)
+            if fill <= (capacity * 2) // 3:
+                if ptr_is_null(load_ptr(entries, place * 16 + 8)) != 0:
+                    fill = fill + 1
+                    store_i64(s, 32, fill)
+                    if fill > (capacity * 2) // 3:
+                        crossed = 1
+                py_incref(item)
+                store_i64(entries, place * 16, hash_value)
+                store_ptr(entries, place * 16 + 8, item)
+                _set_call_bump_version(entries, capacity)
+                atomic_store_i64(s, 16, load_i64(s, 16) + 1, "release")
+                status = 0
     _set_read_unlock(s)
     if ptr_is_null(removed) == 0:
         py_decref(removed)
@@ -500,7 +524,7 @@ def _rehash_find_empty_slot(
     return -1
 
 
-def _rehash(s, new_capacity: int) -> int:
+def _rehash(s, new_capacity: int, more: int) -> int:
     """Move ``s``'s keys to a table of ``new_capacity`` slots, dropping the
     tombstones.
 
@@ -509,7 +533,7 @@ def _rehash(s, new_capacity: int) -> int:
     meanwhile do not matter: the new table has room for every slot of the
     old one. Returns 0 when the set got a new table, from this call or from
     another carrier, and -1, with the table unchanged, when this call could
-    not allocate one.
+    not allocate one. A table with room for ``more`` keys stays.
     """
     if ptr_is_null(s) != 0 or new_capacity <= 0:
         return -1
@@ -521,29 +545,23 @@ def _rehash(s, new_capacity: int) -> int:
     _set_graph_table_unlock(s)
     if ptr_is_null(old_entries) != 0 or old_capacity <= 0:
         return -1
-    if new_capacity < old_capacity or old_fill <= (old_capacity * 2) // 3:
+    if new_capacity < old_capacity or old_fill + more <= (old_capacity * 2) // 3:
         # Another carrier replaced the table after _maybe_grow read it.
         return 0
 
     new_entries = _alloc_entries(new_capacity)
-    slot_pairs = malloc(old_capacity * 16)
-    if ptr_is_null(new_entries) != 0 or ptr_is_null(slot_pairs) != 0:
-        free(slot_pairs)
-        free(new_entries)
+    if ptr_is_null(new_entries) != 0:
         return -1
-    memset(slot_pairs, 0, old_capacity * 16)
 
     _set_graph_table_lock(s)
     if ptr_eq(load_ptr(s, 40), old_entries) == 0 or load_i64(s, 24) != old_capacity:
         _set_graph_table_unlock(s)
-        free(slot_pairs)
         free(new_entries)
         return 0
 
     dummy = global_load_ptr("py_set_dummy")
     old_index: int = 0
     new_size: int = 0
-    pair_count: int = 0
     copy_valid: int = 1
     while old_index < old_capacity:
         old_off: int = old_index * 16
@@ -560,32 +578,13 @@ def _rehash(s, new_capacity: int) -> int:
                 new_off: int = target_slot * 16
                 store_i64(new_entries, new_off, hash_value)
                 store_ptr(new_entries, new_off + 8, key)
-                store_ptr(
-                    slot_pairs,
-                    pair_count * 16,
-                    ptr_add(old_entries, old_off + 8),
-                )
-                store_ptr(
-                    slot_pairs,
-                    pair_count * 16 + 8,
-                    ptr_add(new_entries, new_off + 8),
-                )
-                pair_count = pair_count + 1
                 new_size = new_size + 1
         old_index = old_index + 1
 
-    retargeted: int = 0
-    if copy_valid != 0:
-        retargeted = 1
-    if copy_valid == 0 or retargeted == 0:
+    if copy_valid == 0:
         _set_graph_table_unlock(s)
-        free(slot_pairs)
         free(new_entries)
         return -1
-    pair_index: int = 0
-    while pair_index < pair_count:
-        new_slot = load_ptr(slot_pairs, pair_index * 16 + 8)
-        pair_index = pair_index + 1
     store_i64(new_entries, new_capacity * 16, load_i64(old_entries, old_capacity * 16) + 1)
     store_ptr(s, 40, new_entries)
     store_i64(s, 24, new_capacity)
@@ -593,7 +592,6 @@ def _rehash(s, new_capacity: int) -> int:
     store_i64(s, 32, new_size)
     _set_graph_table_unlock(s)
     free(old_entries)
-    free(slot_pairs)
     return 0
 
 
@@ -609,7 +607,7 @@ def _maybe_grow(s) -> int:
     new_cap: int = capacity
     if size > threshold // 2:
         new_cap = capacity * 2
-    return _rehash(s, new_cap)
+    return _rehash(s, new_cap, 0)
 
 
 @c_abi_export("py_set_new")
@@ -828,6 +826,9 @@ def _set_constructor_drop(slots: c_ptr, tokens: c_ptr, index: int) -> None:
 
 @c_abi_export("py_set_from_iterable")
 def py_set_from_iterable(src):
+    plain = _set_of_plain(src)
+    if ptr_is_null(plain) == 0 or py_err_occurred() != 0:
+        return plain
     borrowed = stack_alloc(_SET_CONSTRUCTOR_SLOT_BYTES)
     store_ptr(borrowed, 0, src)
     pcc_gc_frame_enter(global_addr("pcc_set_constructor_borrowed_map"), borrowed)
@@ -994,7 +995,20 @@ def py_set_contains(s, item) -> int:
         return 0
     if ptr_is_null(item) != 0:
         return 0
-    return _set_lookup_rooted(s, item, 0, 0, 0)
+    kind: int = _set_scalar_key_kind(item)
+    if kind == 0 or not _ptr_is_set(s):
+        return _set_lookup_rooted(s, item, 0, 0, 0)
+    hash_value: int = _set_scalar_hash(item, kind)
+    _set_read_lock(s)
+    entries = load_ptr(s, 40)
+    capacity: int = load_i64(s, 24)
+    place: int = capacity
+    if ptr_is_null(entries) == 0:
+        place = _set_plain_find(entries, capacity, item, hash_value)
+    _set_read_unlock(s)
+    if place == capacity:
+        return _set_lookup_rooted(s, item, 0, hash_value, 1)
+    return 1 if place >= 0 else 0
 
 
 @c_abi_export("py_set_contains_hash")
@@ -1708,6 +1722,10 @@ def py_set_call_method_slots(receiver_slot, method: int, args_slot, kwargs_slot,
     The result reference is transferred into that output before cleanup.
     Returns 0 on success, -1 on failure (and leaves output empty on failure).
     """
+    answered: int = _set_call_plain(
+        load_ptr(receiver_slot, 0), method, load_ptr(args_slot, 0), load_ptr(kwargs_slot, 0), result_slot)
+    if answered != 0:
+        return 0 if answered > 0 else -1
     slots = stack_alloc(80)
     handles = stack_alloc(80)
     tokens = stack_alloc(80)
@@ -1797,7 +1815,408 @@ def _set_hold_binary_operands(slots, tokens, borrowed) -> int:
     return ok
 
 
+# Operations on whole sets whose keys compare without a callback.
+#
+# The keys that an operation needs are first kept in words of 16 bytes, the
+# hash and the key, with an owner each. The locks of the sets cover this. Then
+# _set_put_words moves the owners into the table of the answer or of the
+# target, and _set_drop_words releases those that stayed.
+#
+# One transaction walks at most this many slots or words.
+_KEEP_SLOTS = 2048
+
+
+def _set_keep_run(entries, first: int, last: int, looked, looked_capacity: int, wanted: int, words, room: int, kept) -> int:
+    """Keep the keys in the slots ``first`` to ``last`` that the table
+    ``looked`` has (``wanted`` 1), has not (0), or all of them (2).
+
+    A kept key gets an owner in the next of the ``room`` words; ``kept``
+    counts them. Answers 1, 0 when a key needs its ``__eq__``, or 3 when a
+    key had no word left. The caller holds the locks of both sets.
+    """
+    dummy = global_load_ptr("py_set_dummy")
+    status: int = 1
+    count: int = load_i64(kept, 0)
+    position: int = first
+    while position < last and status == 1:
+        key = load_ptr(entries, position * 16 + 8)
+        if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+            hash_value: int = load_i64(entries, position * 16)
+            has: int = wanted
+            if wanted != 2:
+                place: int = _set_plain_find(looked, looked_capacity, key, hash_value)
+                has = 1 if place >= 0 else 0
+                if place == looked_capacity:
+                    status = 0
+            if status != 0 and has == wanted:
+                if count >= room:
+                    status = 3
+                else:
+                    py_incref(key)
+                    store_i64(words, count * 16, hash_value)
+                    store_ptr(words, count * 16 + 8, key)
+                    count = count + 1
+        position = position + 1
+    store_i64(kept, 0, count)
+    return status
+
+
+def _set_keep_keys(source, other, wanted: int, seen, words, room: int, kept) -> int:
+    """_set_keep_run over the whole table of ``source``, with its answer, or
+    0 when a set changed during the walk.
+
+    ``seen`` has the table and version of ``source``, then those of
+    ``other``, as the first transaction found them, or NULL before it.
+    """
+    position: int = 0
+    status: int = 2
+    while status == 2:
+        _set_read_lock_pair(source, other)
+        entries = load_ptr(source, 40)
+        looked = load_ptr(other, 40)
+        capacity: int = load_i64(source, 24)
+        looked_capacity: int = load_i64(other, 24)
+        status = 0
+        if _set_gc0_admitted_locked() != 0 and ptr_is_null(entries) == 0 and ptr_is_null(looked) == 0:
+            if ptr_is_null(load_ptr(seen, 0)) != 0:
+                store_ptr(seen, 0, entries)
+                store_i64(seen, 8, load_i64(entries, capacity * 16))
+                store_ptr(seen, 16, looked)
+                store_i64(seen, 24, load_i64(looked, looked_capacity * 16))
+            if (ptr_eq(load_ptr(seen, 0), entries) != 0 and ptr_eq(load_ptr(seen, 16), looked) != 0
+                    and load_i64(seen, 8) == load_i64(entries, capacity * 16)
+                    and load_i64(seen, 24) == load_i64(looked, looked_capacity * 16)):
+                last: int = position + _KEEP_SLOTS
+                if last > capacity:
+                    last = capacity
+                status = _set_keep_run(entries, position, last, looked, looked_capacity, wanted, words, room, kept)
+                position = last
+                if status == 1 and position < capacity:
+                    status = 2
+        _set_read_unlock_pair(source, other)
+    return status
+
+
+def _set_match_keys(source, other, wanted: int) -> int:
+    """Whether some key of ``source`` is in ``other`` (``wanted`` 1), or is
+    not in it (0): 1 or 0, or -1 when only an ``__eq__`` can tell."""
+    kept = stack_alloc(8)
+    store_i64(kept, 0, 0)
+    seen = stack_alloc(32)
+    store_ptr(seen, 0, null())
+    status: int = _set_keep_keys(source, other, wanted, seen, null(), 0, kept)
+    if status == 0:
+        return -1
+    return 1 if status == 3 else 0
+
+
+def _set_keep_array(items, room: int, words) -> int:
+    """Keep ``room`` items, small ints and strs only: how many, or -1 - how
+    many when there is another item. The caller keeps the items alive."""
+    count: int = 0
+    while count < room:
+        key = load_ptr(items, count * 8)
+        kind: int = 0
+        if ptr_is_null(key) == 0:
+            kind = _set_scalar_key_kind(key)
+        if kind == 0:
+            return -1 - count
+        py_incref(key)
+        store_i64(words, count * 16, _set_scalar_hash(key, kind))
+        store_ptr(words, count * 16 + 8, key)
+        count = count + 1
+    return count
+
+
+def _set_keep_items(source, words, room: int) -> int:
+    """_set_keep_array over the items of a list or tuple, or -1 when it has
+    another length by now."""
+    listed: int = 1 if load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST else 0
+    items = ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET)
+    length: int = room
+    if listed != 0:
+        pcc_list_lock(source)
+        items = load_ptr(source, PYLISTOBJECT_ITEMS_OFFSET)
+        length = load_i64(source, PYLISTOBJECT_LENGTH_OFFSET)
+    count: int = -1
+    if length == room and _set_gc0_admitted_locked() != 0:
+        count = _set_keep_array(items, room, words)
+    if listed != 0:
+        pcc_list_unlock(source)
+    return count
+
+
+def _set_put_run(s, words, first: int, last: int) -> int:
+    """Move the owners in the words ``first`` to ``last`` into the table of
+    ``s``. The word of a key that ``s`` has keeps its owner.
+
+    Answers the word it came to: before ``last`` when the table must grow or
+    only an ``__eq__`` can tell. One transaction on the table.
+    """
+    index: int = first
+    _set_read_lock(s)
+    entries = load_ptr(s, 40)
+    capacity: int = load_i64(s, 24)
+    if _set_gc0_admitted_locked() != 0 and ptr_is_null(entries) == 0:
+        limit: int = (capacity * 2) // 3
+        size: int = load_i64(s, 16)
+        fill: int = load_i64(s, 32)
+        place: int = 0
+        while index < last and fill <= limit and place != capacity:
+            key = load_ptr(words, index * 16 + 8)
+            hash_value: int = load_i64(words, index * 16)
+            place = _set_plain_find(entries, capacity, key, hash_value)
+            if place != capacity:
+                if place < 0:
+                    place = -1 - place
+                    if ptr_is_null(load_ptr(entries, place * 16 + 8)) != 0:
+                        fill = fill + 1
+                    store_i64(entries, place * 16, hash_value)
+                    store_ptr(entries, place * 16 + 8, key)
+                    store_ptr(words, index * 16 + 8, null())
+                    size = size + 1
+                index = index + 1
+        if size != load_i64(s, 16):
+            _set_call_bump_version(entries, capacity)
+            store_i64(s, 32, fill)
+            atomic_store_i64(s, 16, size, "release")
+    _set_read_unlock(s)
+    return index
+
+
+def _set_put_words(s, words, count: int) -> int:
+    """Add the keys in ``count`` words to ``s``: 1, or 0 with an exception.
+    The words that still have an owner are the caller's to drop."""
+    index: int = 0
+    while index < count:
+        last: int = index + _KEEP_SLOTS
+        if last > count:
+            last = count
+        reached: int = _set_put_run(s, words, index, last)
+        if reached < last:
+            if _maybe_grow(s) < 0:
+                _set_call_error(19, cstr("set table allocation failed"))
+                return 0
+            if reached == index:
+                # The table may have grown by now, or the key has an __eq__.
+                _set_lookup_rooted(s, load_ptr(words, index * 16 + 8), 2, load_i64(words, index * 16), 1)
+                if py_err_occurred() != 0:
+                    return 0
+                reached = index + 1
+        index = reached
+    # As one insert does: the last ones may have crossed the threshold.
+    _maybe_grow(s)
+    return 1
+
+
+def _set_drop_words(words, count: int) -> None:
+    """Release the owners that are left in the words, and the words."""
+    index: int = 0
+    while index < count:
+        py_decref(load_ptr(words, index * 16 + 8))
+        index = index + 1
+    free(words)
+
+
+def _set_of_words(words, count: int, differ: int):
+    """A new set of the keys in the words, which it frees. ``differ``: the
+    keys are known to be different."""
+    result = py_set_new()
+    if ptr_is_null(result) == 0:
+        if differ != 0 and count > 5:
+            capacity: int = 16
+            while count > (capacity * 2) // 3:
+                capacity = capacity * 2
+            _rehash(result, capacity, count)
+        if _set_put_words(result, words, count) == 0:
+            py_decref(result)
+            result = null()
+    _set_drop_words(words, count)
+    return result
+
+
+def _set_binary_plain(a, b, operation: int):
+    """A binary operation of two exact sets, or NULL without an exception
+    when _set_binary_owned must decide."""
+    source = a
+    other = b
+    room: int = py_set_len(a)
+    wanted: int = 0
+    if operation == 0:
+        wanted = 2
+    elif operation == 1:
+        # As CPython: walk the smaller set, the right one of two equal ones.
+        wanted = 1
+        if room >= py_set_len(b):
+            source = b
+            other = a
+            room = py_set_len(b)
+    if operation == 0 or operation == 6:
+        room = room + py_set_len(b)
+    words = malloc(room * 16 + 16)
+    if ptr_is_null(words) != 0:
+        return null()
+    kept = stack_alloc(8)
+    store_i64(kept, 0, 0)
+    seen = stack_alloc(32)
+    store_ptr(seen, 0, null())
+    status: int = _set_keep_keys(source, other, wanted, seen, words, room, kept)
+    if status == 1 and (operation == 0 or operation == 6):
+        # Then the keys of the right set, those that the left one has not for
+        # a symmetric difference. Neither set may have changed since.
+        back = stack_alloc(32)
+        store_ptr(back, 0, load_ptr(seen, 16))
+        store_i64(back, 8, load_i64(seen, 24))
+        store_ptr(back, 16, load_ptr(seen, 0))
+        store_i64(back, 24, load_i64(seen, 8))
+        status = _set_keep_keys(other, source, wanted, back, words, room, kept)
+    if status != 1:
+        _set_drop_words(words, load_i64(kept, 0))
+        return null()
+    return _set_of_words(words, load_i64(kept, 0), 1 if operation != 0 else 0)
+
+
+def _set_keep_source(source, count):
+    """The keys of a set, or of a list or tuple of small ints and strs, in
+    new words, or NULL for any other source. ``count`` gets how many."""
+    if is_tagged_int(source) != 0:
+        return null()
+    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    room: int = 0
+    if tag == PY_TYPE_SET:
+        room = py_set_len(source)
+    elif tag == PY_TYPE_LIST:
+        room = atomic_load_i64(source, PYLISTOBJECT_LENGTH_OFFSET, "relaxed")
+    elif tag == PY_TYPE_TUPLE:
+        room = load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
+    else:
+        return null()
+    words = malloc(room * 16 + 16)
+    if ptr_is_null(words) != 0:
+        return null()
+    store_i64(count, 0, 0)
+    status: int = 1
+    if tag == PY_TYPE_SET:
+        seen = stack_alloc(32)
+        store_ptr(seen, 0, null())
+        status = _set_keep_keys(source, source, 2, seen, words, room, count)
+    else:
+        items: int = _set_keep_items(source, words, room)
+        if items < 0:
+            status = 0
+            items = -1 - items
+        store_i64(count, 0, items)
+    if status != 1:
+        _set_drop_words(words, load_i64(count, 0))
+        return null()
+    return words
+
+
+def _set_of_plain(source):
+    """set(source) for the sources of _set_keep_source; NULL without an
+    exception for any other."""
+    count = stack_alloc(8)
+    words = _set_keep_source(source, count)
+    if ptr_is_null(words) != 0:
+        return null()
+    return _set_of_words(words, load_i64(count, 0), 1 if _ptr_is_set(source) else 0)
+
+
+@c_abi_export("py_set_from_static_items")
+def py_set_from_static_items(items, count: int):
+    """The set of a display of constants: a table of small ints and pooled
+    strs, as for py_tuple_from_static_items."""
+    words = malloc(count * 16 + 16)
+    if ptr_is_null(words) != 0:
+        _set_call_error(19, cstr("set allocation failed"))
+        return null()
+    return _set_of_words(words, _set_keep_array(items, count, words), 0)
+
+
+@c_abi_export("py_static_set_contains")
+def py_static_set_contains(items, count: int, needle) -> int:
+    """``needle in {...}`` for such a table: 1 or 0, or an exception. The set
+    is made only for a needle that has its own hash. The caller keeps the
+    needle alive."""
+    if ptr_eq(needle, global_load_ptr("py_None")) != 0:
+        return 0
+    kind: int = _set_scalar_key_kind(needle)
+    index: int = 0
+    if kind != 0:
+        while index < count:
+            if ptr_eq(load_ptr(items, index * 8), needle) != 0:
+                return 1
+            index = index + 1
+        while kind == 2 and index > 0:
+            index = index - 1
+            key = load_ptr(items, index * 8)
+            if is_tagged_int(key) == 0 and py_str_eq(key, needle) != 0:
+                return 1
+        return 0
+    made = py_set_from_static_items(items, count)
+    if ptr_is_null(made) != 0:
+        return 0
+    found: int = py_obj_contains(made, needle)
+    py_decref(made)
+    return found
+
+
+def _set_update_plain(target, source) -> int:
+    """target.update(source) for the sources of _set_keep_source: 1 when it is
+    done or raised, 0 when nothing has changed."""
+    if ptr_eq(target, source) != 0:
+        return 1
+    count = stack_alloc(8)
+    words = _set_keep_source(source, count)
+    if ptr_is_null(words) != 0:
+        return 0
+    # An __eq__ may drop the caller's owner of the target.
+    py_incref(target)
+    _set_put_words(target, words, load_i64(count, 0))
+    _set_drop_words(words, load_i64(count, 0))
+    py_decref(target)
+    return 1
+
+
+def _set_call_plain(receiver, method: int, args, kwargs, result_slot) -> int:
+    """py_set_call_method_slots for one plain argument: 1 with the answer in
+    ``result_slot``, -1 with an exception, or 0 when nothing was done."""
+    none = global_load_ptr("py_None")
+    if not _ptr_is_set(receiver) or (ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, none) == 0):
+        return 0
+    if load_i64(args, PYTUPLEOBJECT_LEN_OFFSET) != 1:
+        return 0
+    argument = load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    result = null()
+    if method == 3:
+        if _set_update_plain(receiver, argument) == 0:
+            return 0
+        result = none
+    elif method == 0 or method == 1 or method == 2 or method == 6:
+        if _ptr_is_set(argument):
+            result = _set_binary_plain(receiver, argument, method)
+        elif method == 0:
+            result = _set_of_plain(receiver)
+            if ptr_is_null(result) == 0 and _set_update_plain(result, argument) == 0:
+                py_decref(result)
+                result = null()
+        if ptr_is_null(result) == 0 and _set_is_frozen(receiver) != 0:
+            _set_freeze(result)
+    if py_err_occurred() != 0:
+        if ptr_is_null(result) == 0 and ptr_eq(result, none) == 0:
+            py_decref(result)
+        return -1
+    if ptr_is_null(result) != 0:
+        return 0
+    store_ptr(result_slot, 0, result)
+    return 1
+
+
 def _set_binary_owned(a, b, operation: int):
+    if _ptr_is_set(a) and _ptr_is_set(b):
+        plain = _set_binary_plain(a, b, operation)
+        if ptr_is_null(plain) == 0 or py_err_occurred() != 0:
+            return plain
     borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
     store_ptr(borrowed, 0, a)
     store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
@@ -1835,12 +2254,18 @@ def _set_binary_owned(a, b, operation: int):
     elif ok != 0 and _ptr_is_set(_set_call_load(slots, _SET_BINARY_LEFT)):
         if _ptr_is_set(_set_call_load(slots, _SET_BINARY_RIGHT)):
             # Preserve left iteration/right lookup and the left key identity.
-            # Binary intersection visits the whole left table, even after the
-            # result reaches the right set's size. XOR then scans the right
-            # against the original left, rather than toggling a copied result.
+            # An intersection visits the whole smaller table, as CPython, the
+            # right one of two equal ones, and keeps its keys. XOR then scans
+            # the right against the original left, rather than toggling a
+            # copied result.
             mode: int = 5 if operation == 1 else 4
-            ok = _set_call_apply(slots, tokens, _SET_BINARY_RESULT,
-                                 _SET_BINARY_LEFT, mode, _SET_BINARY_RIGHT)
+            walked: int = _SET_BINARY_LEFT
+            looked: int = _SET_BINARY_RIGHT
+            if operation == 1 and (py_set_len(_set_call_load(slots, _SET_BINARY_LEFT))
+                                   >= py_set_len(_set_call_load(slots, _SET_BINARY_RIGHT))):
+                walked = _SET_BINARY_RIGHT
+                looked = _SET_BINARY_LEFT
+            ok = _set_call_apply(slots, tokens, _SET_BINARY_RESULT, walked, mode, looked)
         elif operation != 1:
             ok = _set_call_replace(slots, _SET_BINARY_RESULT, _SET_BINARY_LEFT)
     if ok != 0 and operation == 6 and _ptr_is_set(_set_call_load(slots, _SET_BINARY_RIGHT)):
@@ -1875,6 +2300,10 @@ def _set_binary_owned(a, b, operation: int):
 
 @c_abi_export("py_set_isdisjoint")
 def py_set_isdisjoint(a, b) -> int:
+    if _ptr_is_set(a) and _ptr_is_set(b):
+        common: int = _set_match_keys(a, b, 1) if py_set_len(a) <= py_set_len(b) else _set_match_keys(b, a, 1)
+        if common >= 0:
+            return 1 - common
     borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
     store_ptr(borrowed, 0, a)
     store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
@@ -1942,9 +2371,20 @@ def _set_scalar_rooted(a, b, mode: int, hash_value: int, hash_known: int) -> int
             if hash_known == 0:
                 hash_value = _set_scalar_hash(b, kind)
                 hash_known = 1
-            decided: int = _set_scalar_gc0_locked(a, b, kind, hash_value, mode)
+            decided: int = _set_scalar_gc0_locked(a, b, hash_value, mode)
             if decided >= 0:
                 return decided
+    elif mode == 3:
+        if _ptr_is_set(a) and _set_update_plain(a, b) != 0:
+            return 0
+    elif mode >= 8 and _ptr_is_set(a) and _ptr_is_set(b):
+        left_length: int = py_set_len(a)
+        right_length: int = py_set_len(b)
+        if left_length > right_length or (mode == 9 and left_length != right_length):
+            return 0
+        other_key: int = _set_match_keys(a, b, 0)
+        if other_key >= 0:
+            return 1 - other_key
     borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
     store_ptr(borrowed, 0, a)
     store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, b)
@@ -2191,7 +2631,49 @@ def _set_snapshot_into(slots, tokens) -> int:
             return 1 if ok != 0 and py_err_occurred() == 0 else 0
 
 
+def _set_snapshot_plain(s):
+    """The keys of ``s`` as a new list, taken in one transaction on its
+    table, or NULL when _set_snapshot_owned must take them."""
+    out = null()
+    want: int = py_set_len(s)
+    done: int = 0
+    while done == 0:
+        out = py_list_new(want if want > 4 else 4)
+        if ptr_is_null(out) != 0:
+            return null()
+        _set_read_lock(s)
+        size: int = load_i64(s, 16)
+        entries = load_ptr(s, 40)
+        if _set_gc0_admitted_locked() == 0 or ptr_is_null(entries) != 0:
+            done = -1
+        elif size <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
+            dummy = global_load_ptr("py_set_dummy")
+            items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
+            count: int = 0
+            position: int = 0
+            capacity: int = load_i64(s, 24)
+            while count < size and position < capacity:
+                key = load_ptr(entries, position * 16 + 8)
+                if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+                    py_incref(key)
+                    store_ptr(items, count * 8, key)
+                    count = count + 1
+                position = position + 1
+            store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, count)
+            done = 1
+        want = size
+        _set_read_unlock(s)
+        if done != 1:
+            py_decref(out)
+            out = null()
+    return out
+
+
 def _set_snapshot_owned(s):
+    if _ptr_is_set(s):
+        listed = _set_snapshot_plain(s)
+        if ptr_is_null(listed) == 0 or py_err_occurred() != 0:
+            return listed
     borrowed = stack_alloc(_SET_BINARY_INCOMING_COUNT * _SET_BINARY_SLOT_BYTES)
     store_ptr(borrowed, 0, s)
     store_ptr(borrowed, _SET_BINARY_SLOT_BYTES, null())
