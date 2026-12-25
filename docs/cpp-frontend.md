@@ -1089,10 +1089,13 @@ takes no space if its class is empty, and `std::shared_ptr`, `std::weak_ptr`,
 convert as the standard says, `make_shared` puts the object into the record that
 counts the owners, and the counts are atomic. The layout of `std::shared_ptr` is
 not that of another standard library, so it lives in an inline namespace and
-cannot be passed to a unit that uses one. `std::allocator_traits`,
-`std::pointer_traits`, an allocator for the record of `std::shared_ptr` and the
-atomic access functions are not provided
+cannot be passed to a unit that uses one. An allocator for the record of
+`std::shared_ptr` and the atomic access functions are not provided
 ([smart pointer tests](../tests/cpp/test_cpp_smart_pointers.py)).
+`std::pointer_traits` and `std::allocator_traits` take each optional member from
+the pointer or allocator class and else use the default
+([tests](../tests/cpp/test_cpp_allocator_traits.py)); `rebind_alloc` needs an
+allocator template whose first parameter is the element type.
 
 `std::complex` has its three specializations with the parts, assignment,
 addition, subtraction, comparison, `norm`, `conj` and products with real

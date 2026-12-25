@@ -138,6 +138,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_allocator_traits.py::test_programs_run_natively_with_owned_compile_assemble_and_link[traits]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_anonymous_union_defaults.py::test_programs_run_natively_with_owned_compile_assemble_and_link[defaults]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
