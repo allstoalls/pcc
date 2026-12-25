@@ -16,6 +16,7 @@ The file belongs to the compiler sources and the target it was made with.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -53,9 +54,10 @@ class _Compiled(Exception):
 def _stop(*_arguments, **_options):
     raise _Compiled
 
-pipeline._link_with_self_backend_direct_artifacts = _stop
+# Every module is compiled and kept by then.
+pipeline._explicit_runtime_archive = _stop
 try:
-    pipeline.compile_python(sys.argv[1], sys.argv[2], backend="self")
+    pipeline.compile_python(sys.argv[1], sys.argv[2], backend="self", runtime_archive="none")
 except _Compiled:
     pass
 except Exception as error:
@@ -120,6 +122,8 @@ def main() -> int:
     parser.add_argument("--programs", type=int, default=1, help="programs compiled at once")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--cache", type=Path, help="keep and reuse this directory of objects")
+    parser.add_argument("--native", type=Path, action="append", default=[],
+                        help="a pcc1 of the same sources, which may use the file")
     options = parser.parse_args()
     target = host_target_triple()
     out = options.out or ROOT / "pcc" / "runtime" / "library" / (target + ".pcl")
@@ -128,7 +132,7 @@ def main() -> int:
     cache = (options.cache or work / "cache").resolve()
     environment = {
         name: value for name, value in os.environ.items()
-        if not name.startswith("PCC_") or name in ("PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE")
+        if not name.startswith("PCC_")
     }
     environment.update(
         PYTHONPATH=str(ROOT), PCC_MODULE_OBJECT_CACHE_DIR=str(cache), PCC_LIBRARY_OBJECTS="off",
@@ -156,7 +160,8 @@ def main() -> int:
             print("the compiler's sources cannot be named", file=sys.stderr)
             return 1
         size = library_objects.write_library(
-            str(out), target, compiler, [(row[0], row[1], data) for row, data in zip(kept, packed)])
+            str(out), target, compiler, [hashlib.sha256(path.read_bytes()).hexdigest() for path in options.native],
+            [(row[0], row[1], data) for row, data in zip(kept, packed)])
     finally:
         shutil.rmtree(work, ignore_errors=True)
     objects = sum(row[1].endswith(".pcm") for row in kept)

@@ -2596,15 +2596,18 @@ class UserFunctionLoweringMixin:
                 if payload is not None:
                     forwarded.append(payload)
                 else:
-                    forwarded.append(
-                        marshal.marshal_from_object(
-                            self.builder,
-                            self.module,
-                            self.runtime,
-                            arg_obj,
-                            target_ty,
-                        )
+                    value = marshal.marshal_from_object(
+                        self.builder,
+                        self.module,
+                        self.runtime,
+                        arg_obj,
+                        target_ty,
                     )
+                    if (isinstance(param_ir_ty, ir.IntType) and isinstance(value.type, ir.IntType)
+                            and 1 < param_ir_ty.width < value.type.width):
+                        # The C width that c_abi_typed_export gave the parameter.
+                        value = self.builder.trunc(value, param_ir_ty, name="arg.narrow")
+                    forwarded.append(value)
 
         for i, _fv in enumerate(free_names):
             if borrowed_inputs:
@@ -2665,6 +2668,9 @@ class UserFunctionLoweringMixin:
                 self.builder.ret(result)
             else:
                 marshal.emit_null_return_if_raised(self.builder, self.runtime, self.current_function)
+                if isinstance(ret_ty, ir.IntType) and 8 < ret_ty.width < 64 and isinstance(return_ty, IntType):
+                    # The C width that c_abi_typed_export gave the result.
+                    result = self.builder.sext(result, _I64, name="result.wide")
                 boxed = self._emit_valueclass_payload_to_object(
                     result,
                     return_ty or DynType(name="dyn"),

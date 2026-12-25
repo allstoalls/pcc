@@ -265,7 +265,7 @@ def open_program(src_paths, module_names, ast_dir: str, *, ir_scaffold_mode: str
     directory, settings = program_settings(str(ir_scaffold_mode), executable)
     if not directory or not ast_dir:
         return None
-    library, library_settings = open_shared(directory, str(ir_scaffold_mode))
+    library, library_settings = open_shared(directory, str(ir_scaffold_mode), executable)
     return ProgramExports(
         directory, _digest(_SCHEMA + "\n" + settings), src_paths, module_names, ast_dir,
         library, _digest(_SCHEMA + "\n" + library_settings),

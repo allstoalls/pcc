@@ -12,9 +12,11 @@ no answer. It is read only. ``PCC_LIBRARY_OBJECTS`` names another file; ``0``
 or ``off`` leaves it out. A file of another compiler or target, or a damaged
 one, is not used: the modules are compiled instead.
 
-The first line is ``SCHEMA, compiler checksum, target, index size, index
-digest``. The index is compressed JSON, ``{directory: [[name, offset, size],
-...]}``, and each file is compressed for itself.
+The first line is ``SCHEMA, compiler checksum, target, native compilers, index
+size, index digest``. The native compilers are the digests of the ``pcc1`` that
+the release was built with: an executable cannot name its own sources. The
+index is compressed JSON, ``{directory: [[name, offset, size], ...]}``, and
+each file is compressed for itself.
 """
 
 from __future__ import annotations
@@ -33,7 +35,9 @@ _LEVEL = 6
 class LibraryObjects:
     """An opened file of kept library modules."""
 
-    def __init__(self, path: str, start: int, index: dict):
+    def __init__(self, path: str, start: int, index: dict, compiler: str):
+        # The checksum of the compiler sources behind the objects.
+        self.compiler = compiler
         self._path = path
         self._start = start
         self._index = index
@@ -76,35 +80,44 @@ def library_path(target: str) -> str:
     return ""
 
 
-def open_library(target: str, compiler: str):
-    """The library file for this compiler and target, or None."""
+def open_library(target: str, compiler: str = "", native: str = ""):
+    """The library file for the target that this compiler can use, or None.
+
+    ``compiler`` is the checksum of the host compiler's sources; a compiled
+    pcc passes the digest of its executable as ``native`` instead.
+    """
     path = library_path(target)
-    if not path or not compiler:
+    if not path or not (compiler or native):
         return None
     try:
         with open(path, "rb") as stream:
-            header = stream.readline(1024)
+            header = stream.readline(4096)
             fields = header.decode("ascii").rstrip("\n").split("\t")
-            if len(fields) != 5 or fields[:3] != [_SCHEMA, compiler, target]:
+            if len(fields) != 6 or fields[0] != _SCHEMA or fields[2] != target:
                 return None
-            packed = stream.read(int(fields[3]))
-        if hashlib.sha256(packed).hexdigest() != fields[4]:
+            if fields[1] != compiler and (not native or native not in fields[3].split(",")):
+                return None
+            packed = stream.read(int(fields[4]))
+        if hashlib.sha256(packed).hexdigest() != fields[5]:
             return None
         index = json.loads(zlib.decompress(packed).decode("ascii"))
-        return LibraryObjects(path, len(header) + len(packed), index)
+        return LibraryObjects(path, len(header) + len(packed), index, fields[1])
     except (OSError, ValueError, zlib.error):
         return None
 
 
-def write_library(path: str, target: str, compiler: str, files) -> int:
-    """Write the ``(directory key, name, packed bytes)`` rows; the file's size."""
+def write_library(path: str, target: str, compiler: str, natives, files) -> int:
+    """Write the ``(directory key, name, packed bytes)`` rows; the file's size.
+    ``natives`` are the digests of the compiled pcc that may use it."""
     index: dict = {}
     offset = 0
     for key, name, packed in files:
         index.setdefault(key, []).append([name, offset, len(packed)])
         offset += len(packed)
     table = zlib.compress(json.dumps(index, separators=(",", ":")).encode("ascii"), 9)
-    header = "\t".join([_SCHEMA, compiler, target, str(len(table)), hashlib.sha256(table).hexdigest()]) + "\n"
+    header = "\t".join([
+        _SCHEMA, compiler, target, ",".join(natives), str(len(table)), hashlib.sha256(table).hexdigest(),
+    ]) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = path + "." + str(os.getpid()) + ".tmp"
     with open(temporary, "wb") as stream:

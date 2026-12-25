@@ -461,6 +461,16 @@ def codegen_checksum(record_directory: str = "") -> str:
     return value
 
 
+def program_codegen_checksum(record_directory: str = "") -> str:
+    """Identity of the host compiler behind a program's kept objects, or ""."""
+    try:
+        from pcc.driver.bootstrap_cache_identity import current_program_compiler_sha256
+
+        return current_program_compiler_sha256(_codegen_source_root(), record_directory)
+    except Exception:
+        return ""
+
+
 def receipt_is_stale_for_current_codegen(
     record: object,
     *,

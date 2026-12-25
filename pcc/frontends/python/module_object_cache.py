@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -131,10 +132,10 @@ def installed(data: bytes, root: str) -> bytes:
 
 
 def _compiler_checksum(directory: str) -> str:
-    from pcc.tools.runtime_archive_provenance import codegen_checksum
+    """The host compiler's sources, or "" when they cannot be named."""
+    from pcc.tools.runtime_archive_provenance import program_codegen_checksum
 
-    checksum = codegen_checksum(directory)
-    return checksum if len(checksum) == 64 else ""
+    return program_codegen_checksum(directory)
 
 
 def _shared_identity(checksum: str) -> str:
@@ -457,27 +458,55 @@ def open_program(src_paths, module_names, exports_path: str, ast_dir: str, *,
         return None
     if exports is None:
         return None
-    library, library_common = open_shared(directory, str(ir_scaffold_mode))
+    library, library_common = open_shared(directory, str(ir_scaffold_mode), executable)
     return ProgramObjects(
         directory, settings, src_paths, module_names,
         sibling_inits, ast_dir, str(entry_module), exports, library, library_common,
     )
 
 
-def open_shared(directory: str, ir_scaffold_mode: str) -> tuple:
+def open_shared(directory: str, ir_scaffold_mode: str, executable: str) -> tuple:
     """The compiled library of the installation and the settings digest its
     names have, or ``(None, "")``."""
-    from pcc.frontends.python.library_objects import open_library
+    from pcc.frontends.python.library_objects import library_path as shared_path, open_library
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     try:
-        checksum = _compiler_checksum(directory)
-        library = open_library(host_target_triple(), checksum)
+        target = host_target_triple()
+        if not shared_path(target):
+            return None, ""
+        if sys.implementation.name == "cpython":
+            library = open_library(target, _compiler_checksum(directory))
+        else:
+            library = open_library(target, "", _executable_digest(executable, directory))
         if library is None:
             return None, ""
-        return library, _settings_digest(_shared_identity(checksum), ir_scaffold_mode)
+        return library, _settings_digest(_shared_identity(library.compiler), ir_scaffold_mode)
     except (OSError, ValueError):
         return None, ""
+
+
+def _executable_digest(executable: str, directory: str) -> str:
+    """The digest of a compiled pcc, which the directory remembers by the
+    file's inode, size and times."""
+    state = _digest(_compiler_identity(executable, directory))
+    record = os.path.join(directory, "executable.txt")
+    try:
+        with open(record, encoding="ascii") as stream:
+            fields = stream.read().split()
+        if len(fields) == 3 and fields[0] == state and fields[2] == "end":
+            return fields[1]
+    except (OSError, ValueError):
+        pass
+    found = shutil.which(executable) or executable
+    digest = _file_digest(os.path.realpath(found))
+    try:
+        os.makedirs(directory, exist_ok=True)
+        with open(record, "w", encoding="ascii") as stream:
+            stream.write(state + " " + digest + " end\n")
+    except OSError:
+        pass
+    return digest
 
 
 def _keep_newest(directory: str) -> None:
