@@ -122,11 +122,17 @@ GATES = (
         "test_canonical_float_callback_cleanup[pcc0]",
     )),
 )
+DEFAULT_CORE = (
+    "clock", "runtime-build", "gc-sweep", "oserror", "time", "native-worker-clock",
+    "worker-handles",
+)
 PROFILES = {
-    "default": (
-        "clock", "runtime-build", "gc-sweep", "oserror", "time", "native-worker-clock",
-        "worker-handles", "root-joins",
-    ),
+    # The full profile remains available to existing manual callers.
+    "default": (*DEFAULT_CORE, "root-joins"),
+    # The hosted gate has two independent guarded owners. Each builds and
+    # admits its own runtime; neither uploads runtime artifacts.
+    "default-core": DEFAULT_CORE,
+    "root-joins": ("runtime-build", "root-joins"),
     "indexed-split": (
         "indexed-worker-lifetime", "indexed-split", "indexed-handoff-closure",
     ),
@@ -336,7 +342,7 @@ def run(out, profile="default"):
         "gates": {name: {"status": "NOT_RUN", "expected_nodes": list(dict(GATES).get(name, ()))}
                   for name in order},
     }
-    if profile == "default":
+    if profile in ("default", "default-core"):
         receipt["gates"]["gc-sweep"].update(
             native_case_count=len(GC_SWEEP_NATIVE_NODES),
             host_case_count=len(GC_SWEEP_HOST_NODES),
@@ -347,6 +353,11 @@ def run(out, profile="default"):
             "host pcc0 split/unsplit complete object equality and real worker lifetime; "
             "actual handoff provider no-libpython ARM lowering/emission; "
             "no native helper execution, runtime or GC qualification"
+        )
+    elif profile == "root-joins":
+        receipt["collector_scope"] = (
+            "all five original pcc0 aggregate ownership witnesses; one source-matched "
+            "threaded/atomic runtime on this runner, no Stage1 qualification"
         )
     else:
         receipt["collector_scope"] = (
@@ -410,6 +421,37 @@ def run(out, profile="default"):
     _save(receipt_path, receipt)
 
 
+def aggregate_profiles(out, environment):
+    """Keep the historical required check: both real hosted profiles must pass."""
+    owners = ("macos-pcc0-regressions-core", "macos-pcc0-root-joins")
+    results = {
+        owners[0]: environment.get("PCC_MACOS_CORE_RESULT", ""),
+        owners[1]: environment.get("PCC_MACOS_ROOT_JOINS_RESULT", ""),
+    }
+    source = environment.get("GITHUB_SHA", "")
+    run_id = environment.get("GITHUB_RUN_ID", "")
+    attempt = environment.get("GITHUB_RUN_ATTEMPT", "")
+    identity = (len(source) == 40 and all(c in "0123456789abcdef" for c in source)
+                and run_id.isascii() and run_id.isdecimal() and int(run_id) > 0
+                and attempt.isascii() and attempt.isdecimal() and int(attempt) > 0)
+    outcomes = {"success": "PASS", "failure": "FAIL", "cancelled": "UNRUN", "skipped": "UNRUN"}
+    passed = identity and all(result == "success" for result in results.values())
+    receipt = {
+        "schema": "pcc.macos-regression-aggregate.v1",
+        "source_commit": source, "run_id": run_id, "run_attempt": attempt,
+        "status": "PASS" if passed else "FAIL",
+        "scope": "combined same-run hosted Mac pcc0 profile results; no Stage1 qualification",
+        "profiles": {
+            name: {"job_result": result, "status": outcomes.get(result, "UNRUN")}
+            for name, result in results.items()
+        },
+    }
+    _save(out / "qualification.json", receipt)
+    assert identity, "missing exact source/run/attempt for Mac regression aggregate"
+    assert passed, "both independent Mac pcc0 profiles must pass: " + str(results)
+    return receipt
+
+
 def collect_evidence(out):
     """Compress complete selected receipts, never archive binaries or IR.
 
@@ -455,12 +497,15 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--collect-evidence", action="store_true")
     mode.add_argument("--handoff-xdist", action="store_true")
+    mode.add_argument("--aggregate", action="store_true")
     args = parser.parse_args(argv)
     out = args.out_dir.resolve()
     if args.collect_evidence:
         collect_evidence(out)
     elif args.handoff_xdist:
         run_handoff_xdist(out)
+    elif args.aggregate:
+        aggregate_profiles(out, os.environ)
     else:
         run(out, profile=args.profile)
     return 0

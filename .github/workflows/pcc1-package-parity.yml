@@ -1293,9 +1293,41 @@ jobs:
               output.write('markers=' + json.dumps(markers) + '\n')
 
   macos-pcc0-regressions:
+    needs: [validation-plan, macos-pcc0-regressions-core, macos-pcc0-root-joins]
+    if: ${{ always() && !cancelled() && needs.validation-plan.result == 'success' && needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
+    name: macOS arm64 focused pcc0 native regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Inherit the existing workflow contents-read-only permission boundary.
+    # Preserve the historical required check, not a core-only green result.
+    # Each real profile keeps its original guard and its own runtime on its
+    # runner. A missing, skipped or failed applicable owner fails this check.
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Require both real Mac pcc0 profiles
+        env:
+          PCC_MACOS_CORE_RESULT: ${{ needs.macos-pcc0-regressions-core.result }}
+          PCC_MACOS_ROOT_JOINS_RESULT: ${{ needs.macos-pcc0-root-joins.result }}
+        run: python scripts/ci_macos_regression_gate.py --out-dir build/macos-regressions-aggregate --aggregate
+      - name: Preserve combined Mac qualification
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-pcc0-regression-aggregate-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: build/macos-regressions-aggregate/qualification.json
+
+  macos-pcc0-regressions-core:
     needs: validation-plan
     if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
-    name: macOS arm64 focused pcc0 native regressions
+    name: macOS arm64 focused pcc0 native regressions (core)
     runs-on: macos-15
     timeout-minutes: 25
     # Separate from Stage1: these exact programs use a threaded/atomic runtime.
@@ -1330,13 +1362,13 @@ jobs:
             --min-tree-rss-bytes 2147483648 \
             --darwin-preflight-reserve-bytes 536870912 \
             -- uv run python scripts/ci_macos_regression_gate.py \
-            --out-dir build/macos-regressions
+            --out-dir build/macos-regressions --profile default-core
 
       - name: Collect complete bounded Mac regression receipts
         if: always()
         run: |
           env -u LC_ALL uv run python scripts/ci_macos_regression_gate.py \
-            --out-dir build/macos-regressions --collect-evidence
+            --out-dir build/macos-regressions --profile default-core --collect-evidence
 
       - name: Preserve Mac regression receipts
         if: always()
@@ -1348,6 +1380,63 @@ jobs:
           if-no-files-found: warn
           # Complete compressed logs/receipts only; no archives, objects or IR.
           path: build/macos-regressions/evidence/
+
+  macos-pcc0-root-joins:
+    needs: validation-plan
+    if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
+    name: macOS arm64 pcc0 root-join regressions
+    runs-on: macos-15
+    timeout-minutes: 25
+    # Separate from Stage1: these exact programs use a threaded/atomic runtime.
+    # Stage1 has its own runtime and deadline, independent of these tests.
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          cache-dependency-glob: |
+            **/uv.lock
+            **/requirements*.txt
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Execute all five root-join regressions with one matched runtime
+        run: |
+          env -u LC_ALL uv run python scripts/run_process_tree_sample.py \
+            --result build/macos-root-joins/work/supervisor/result.json \
+            --samples build/macos-root-joins/work/supervisor/samples.tsv \
+            --stdout build/macos-root-joins/work/supervisor/target.stdout \
+            --stderr build/macos-root-joins/work/supervisor/target.stderr \
+            --timeout 1200 --interval 0.25 --progress-interval 30 \
+            --auto-tree-rss-ceiling-bytes 4294967296 \
+            --min-tree-rss-bytes 2147483648 \
+            --darwin-preflight-reserve-bytes 536870912 \
+            -- uv run python scripts/ci_macos_regression_gate.py \
+            --out-dir build/macos-root-joins --profile root-joins
+
+      - name: Collect complete bounded Mac regression receipts
+        if: always()
+        run: |
+          env -u LC_ALL uv run python scripts/ci_macos_regression_gate.py \
+            --out-dir build/macos-root-joins --profile root-joins --collect-evidence
+
+      - name: Preserve Mac regression receipts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-pcc0-root-joins-receipts
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: warn
+          # Complete compressed logs/receipts only; no archives, objects or IR.
+          path: build/macos-root-joins/evidence/
 
   macos-pcc0-float-doc-regressions:
     needs: validation-plan
@@ -2882,7 +2971,7 @@ jobs:
 
   pcc-ab-qualification:
     name: Check explicit A/B source selectors and original owner prerequisites
-    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, source-platform-coverage, numpy-source-frontier, orjson-source-frontier, ci-plan, macos-pcc0-regressions, macos-pcc0-float-doc-regressions, macos-pcc0-indexed-split, worker-prior-preflight, windows-rss-publication, other-platform-native-wheel, pcc1-package-parity, pytest-markers, pytest-coverage, cpp17]
+    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, source-platform-coverage, numpy-source-frontier, orjson-source-frontier, ci-plan, macos-pcc0-regressions, macos-pcc0-regressions-core, macos-pcc0-root-joins, macos-pcc0-float-doc-regressions, macos-pcc0-indexed-split, worker-prior-preflight, windows-rss-publication, other-platform-native-wheel, pcc1-package-parity, pytest-markers, pytest-coverage, cpp17]
     if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2911,7 +3000,7 @@ jobs:
 
   pcc-compile-ab:
     name: Bounded qualified compile and full-stage A/B
-    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, source-platform-coverage, numpy-source-frontier, orjson-source-frontier, ci-plan, macos-pcc0-regressions, macos-pcc0-float-doc-regressions, macos-pcc0-indexed-split, worker-prior-preflight, windows-rss-publication, other-platform-native-wheel, pcc1-package-parity, pytest-markers, pytest-coverage, cpp17, pcc-ab-qualification]
+    needs: [validation-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, source-platform-coverage, numpy-source-frontier, orjson-source-frontier, ci-plan, macos-pcc0-regressions, macos-pcc0-regressions-core, macos-pcc0-root-joins, macos-pcc0-float-doc-regressions, macos-pcc0-indexed-split, worker-prior-preflight, windows-rss-publication, other-platform-native-wheel, pcc1-package-parity, pytest-markers, pytest-coverage, cpp17, pcc-ab-qualification]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.performance_ab && needs.pcc-ab-qualification.result == 'success' }}
     runs-on: macos-15
     # Identical 200-minute ceiling; one absolute deadline includes setup,

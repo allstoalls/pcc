@@ -1900,7 +1900,9 @@ def assert_workflow_job_budgets(text):
         "numpy-private-config-frontier": 5,
         "orjson-source-frontier": 5,
         "ci-plan": 5,
-        "macos-pcc0-regressions": 25,
+        "macos-pcc0-regressions": 5,
+        "macos-pcc0-regressions-core": 25,
+        "macos-pcc0-root-joins": 25,
         "macos-pcc0-float-doc-regressions": 25,
         "macos-pcc0-indexed-split": 25,
         "worker-prior-preflight": 190,
@@ -2243,10 +2245,15 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
                     selected_group = f"{github.workflow}-push-refs/heads/main"
                 assert actual_group == selected_group
                 assert json.loads(cancel) is expected_cancel
-    for name in ("macos-pcc0-regressions", "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split"):
+    for name in ("macos-pcc0-regressions-core", "macos-pcc0-root-joins",
+                 "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split"):
         body = workflow_job(text, name)
         assert "timeout-minutes: 25" in body and "scripts/ci_macos_regression_gate.py" in body
         assert "ci_worker_size_prior_gate.py" not in body and has_only_validation_plan_dependency(body)
+    aggregate = workflow_job(text, "macos-pcc0-regressions")
+    assert "needs: [validation-plan, macos-pcc0-regressions-core, macos-pcc0-root-joins]" in aggregate
+    assert "--aggregate" in aggregate and "run_process_tree_sample.py" not in aggregate
+    assert "actions/download-artifact" not in aggregate
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in mac
     assert 'PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES: "4294967296"' in mac
     assert 'PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES: "2147483648"' in mac
