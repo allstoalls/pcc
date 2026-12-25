@@ -15,13 +15,28 @@ def emit(func, dest, ret_type, callee, args, *, windows):
                  "  add rsp, 16", "  shr eax, 10", "  and eax, 3"]
         lines.extend(_store_reg_to_slot("rax", func.value_slots[dest].offset, ret_type))
         return lines
-    if (windows or operation not in ("test", "clear", "raise")
+    if operation == "hold":
+        if windows or args or not ret_type.is_int or ret_type.width != 64:
+            raise BackendUnavailable("malformed Linux x86-64 MXCSR hold")
+        # 0x1f80 masks every exception, rounds to nearest and keeps subnormals.
+        lines = ["  sub rsp, 16", "  stmxcsr DWORD PTR [rsp]", "  mov eax, DWORD PTR [rsp]",
+                 "  mov DWORD PTR [rsp], 8064", "  ldmxcsr DWORD PTR [rsp]", "  add rsp, 16"]
+        if dest is not None and dest in func.value_slots:
+            lines.extend(_store_reg_to_slot("rax", func.value_slots[dest].offset, ret_type))
+        return lines
+    if (windows or operation not in ("test", "clear", "raise", "restore")
             or len(args) != 1 or not args[0][0].is_int or args[0][0].width != 64
             or not ret_type.is_int or ret_type.width != 64):
         raise BackendUnavailable("malformed Linux x86-64 fenv intrinsic")
     ty, value = args[0]
-    # 0x3d excludes the x86 input-denormal flag, which is not a C exception.
     lines = _materialize_value(func, value, ty, "r10")
+    if operation == "restore":
+        lines.extend(["  sub rsp, 16", "  mov DWORD PTR [rsp], r10d", "  ldmxcsr DWORD PTR [rsp]",
+                      "  add rsp, 16", "  xor eax, eax"])
+        if dest is not None and dest in func.value_slots:
+            lines.extend(_store_reg_to_slot("rax", func.value_slots[dest].offset, ret_type))
+        return lines
+    # 0x3d excludes the x86 input-denormal flag, which is not a C exception.
     lines.extend(["  and r10d, 61", "  sub rsp, 32"])
     if operation == "test":
         lines.extend(["  fnstsw ax", "  movzx eax, ax",

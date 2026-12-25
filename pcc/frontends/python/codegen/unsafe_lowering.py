@@ -9,6 +9,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.frontends.python.codegen.kernel_intrinsics import KERNEL_INTRINSICS
+from pcc.frontends.python.codegen.user_function_decl_lowering import _typed_export_ir_type
 from pcc.frontends.python.unsafe_intrinsic_policy import (
     UNSAFE_PROVIDER_INDEPENDENT_ZERO_ARG_RETURNS,
 )
@@ -95,6 +96,8 @@ UNSAFE_INTRINSICS = frozenset(
         "f80_atan2",
         "x86_fenv_test",
         "x86_fenv_round",
+        "x86_fenv_hold",
+        "x86_fenv_restore",
         "x86_fenv_clear",
         "x86_fenv_raise",
         "raw_float_is_negative",
@@ -104,6 +107,8 @@ UNSAFE_INTRINSICS = frozenset(
         "c_abi_sizeof",
         "c_abi_alignof",
         "f64_pair_make",
+        "f32_pair_load",
+        "f80_pair_load",
         "f80_pair_first",
         "f80_pair_second",
         "f80_copysign",
@@ -351,12 +356,16 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'f80_atan2',
         'x86_fenv_test',
         'x86_fenv_round',
+        'x86_fenv_hold',
+        'x86_fenv_restore',
         'x86_fenv_clear',
         'x86_fenv_raise',
         'raw_float_is_negative',
         'f64_signbit',
         'f64_bits',
         'f64_pair_make',
+        'f32_pair_load',
+        'f80_pair_load',
         'f80_pair_first',
         'f80_pair_second',
         'f80_copysign',
@@ -2199,8 +2208,8 @@ class UnsafeIntrinsicMixin:
             if not isinstance(helper, ir.Function):
                 helper = ir.Function(self.module, ir.FunctionType(ty, [ty] * count), name=symbol)
             return self.builder.call(helper, args, name=self._fresh("unsafe." + suffix + "." + op))
-        if intrinsic in ("x86_fenv_test", "x86_fenv_clear", "x86_fenv_raise", "x86_fenv_round"):
-            count = 0 if intrinsic == "x86_fenv_round" else 1
+        if intrinsic.startswith("x86_fenv_"):
+            count = 0 if intrinsic in ("x86_fenv_round", "x86_fenv_hold") else 1
             self._unsafe_expect_arity(intrinsic, expr, count)
             if (not getattr(self, "_freestanding_module", False)
                     or self._target_sys_platform_text() != "linux"
@@ -2298,6 +2307,12 @@ class UnsafeIntrinsicMixin:
                 pair_slot,
                 name=self._fresh("unsafe.f64.pair"),
             )
+        if intrinsic in ("f32_pair_load", "f80_pair_load"):
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            pair_type = _typed_export_ir_type(
+                "{f32,f32}" if intrinsic == "f32_pair_load" else "complex_x87", self.module)
+            source = self.builder.bitcast(self._unsafe_address_arg(expr.args[0]), pair_type.as_pointer())
+            return self.builder.load(source, name=self._fresh("unsafe.pair.load"))
         if intrinsic in ("f80_pair_first", "f80_pair_second"):
             self._unsafe_expect_arity(intrinsic, expr, 1)
             value = self._emit_expr(expr.args[0])

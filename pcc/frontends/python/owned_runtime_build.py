@@ -136,6 +136,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
             names = [name for name in names if name != "freestanding_worker_cpu_sampler_unavailable"]
             names.append("freestanding_linux_worker_sampler")
             names.append("freestanding_linux_x87_math")
+            names.append("freestanding_linux_x87_complex")
             names.append("freestanding_linux_width_math")
             names.append("freestanding_linux_fenv")
     elif target_os_name(target) == "darwin":

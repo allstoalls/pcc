@@ -191,11 +191,13 @@ emitted unless a label leads into it. A call in a dead operand of `?:`, `&&` or
 [tests](../tests/cpp/test_cpp_shared_definitions.py) link two units and compare
 the emitted functions. Windows has no shared definitions yet.
 
-Extended `long double` value/call ABI lowering is still missing on targets whose
-format exceeds binary64. An executed x86-64 test retaining a `long double`
-overload failed in the owned backend (x86_fp80 storage exists, argument ABI does
-not). The frontend now diagnoses this at the source instead of deleting that
-candidate or treating it as `double`. A negative test is not long-double support.
+On x86-64 Linux, `long double` has the x87 format as a value, an argument, a result
+and an overload ([scalars](../tests/c/test_owned_x87_scalar_abi.py),
+[records](../tests/cpp/test_cpp_owned_x87_records.py)). Two parts are missing there: a
+local object initialized from a constant that holds one, such as `S s{1.25L}`, is
+refused by the owned backend, and the runtime's `printf` writes `%Lf` unchanged.
+Linux arm64, whose format is binary128, has no value or call lowering for it, and the
+frontend diagnoses it at the source instead of treating it as `double`.
 
 Fundamental free-function
 names use their Itanium encoding; this is not an implementation of all Itanium
