@@ -190,8 +190,11 @@ def test_object_that_was_not_constructed_is_not_destroyed(name, source):
     assert functions_with_cleanups(source) == set()
 
 
-@pytest.mark.parametrize('name,source,code', RETAINED_BOUNDARIES, ids=[row[0] for row in RETAINED_BOUNDARIES])
-def test_other_lifetimes_name_their_boundary(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
-    assert error.value.code == code
+# Former rows now have positive original-source coverage in
+# test_cpp_completed_lifetime_rows; keep this diagnostic gate for future rows.
+if RETAINED_BOUNDARIES:
+    @pytest.mark.parametrize('name,source,code', RETAINED_BOUNDARIES, ids=[row[0] for row in RETAINED_BOUNDARIES])
+    def test_other_lifetimes_name_their_boundary(name, source, code):
+        with pytest.raises(CppDiagnostic) as error:
+            CppParser().parse(source)
+        assert error.value.code == code

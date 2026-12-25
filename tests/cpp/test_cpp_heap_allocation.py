@@ -132,6 +132,9 @@ def test_cpp_executables_link_weak_default_allocation_functions():
     assert {name for kind, name in externals if name.startswith(('_Zn', '_Zd')) and kind == 'weak function'} == functions
     assert not any(name.startswith(('_Zn', '_Zd')) for kind, name in externals if kind == 'function')
     assert ('object', '_ZSt7nothrow') in externals
+    shared = [(kind, name) for unit in (library, unwinder) for kind, name, _ in unit[3]
+              if name == '__pcc_unwind']
+    assert shared == [('weak function', '__pcc_unwind')]
     text = library[1] + unwinder[1]
     assert '@malloc(' in _function(text, '_Znwm') and '@abort(' in text
 

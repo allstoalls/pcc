@@ -12,7 +12,12 @@ from tests.cpp.darwin_execution import (
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
+# The original program provides these strong replacement definitions.
+# Never add duplicate trapping definitions for user-owned allocation functions.
+REPLACEMENTS = ('_Znwm', '_ZdlPv', '_ZdlPvm')
 LIBRARY = TRAPPING_LIBRARY
+for replacement in REPLACEMENTS:
+    LIBRARY = LIBRARY.replace(f'.globl {replacement}\n{replacement}:\n  ud2\n', '')
 PROGRAMS = (
     ('virtual-destruction', 315479984, r'''
 #include <cstdlib>
@@ -57,15 +62,23 @@ def units(source, target='arm64-apple-darwin', standard='c++20'):
                                         cpp_args=['-std=' + standard])),)
 
 
-# The x86-64 backend does not return a long double yet.
-LINUX = tuple(row for row in PROGRAMS if row[0] not in ('virtual-destruction',))
+LINUX = PROGRAMS
 
 
-@pytest.mark.parametrize('name,expected,source', LINUX, ids=[row[0] for row in LINUX])
-def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
-    linux = units(source, 'x86_64-unknown-linux-gnu')
-    artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
-    assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+# An empty target-specific subset is not a test case; PROGRAMS still owns
+# the native Darwin and reference obligations.
+if LINUX:
+    @pytest.mark.parametrize('name,expected,source', LINUX, ids=[row[0] for row in LINUX])
+    def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+        linux = units(source, 'x86_64-unknown-linux-gnu')
+        artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+        assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+        # Only omit fixture traps when the actual original object owns the
+        # matching strong definitions (not weak runtime defaults).
+        from pcc.backend.elf_x86_64 import STB_GLOBAL, parse_relocatable
+        definitions = {symbol.name for symbol in parse_relocatable(artifact.objects[0]).symbols
+                       if symbol.binding == STB_GLOBAL and symbol.section_index != 0}
+        assert set(REPLACEMENTS) <= definitions
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
