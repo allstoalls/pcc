@@ -2833,19 +2833,9 @@ def _compile_python_routed(
     )
     if python_library and not emit_llvm_only:
         raise PyPipelineError("python_library mode requires emit_llvm_only=True")
-    # Imports are deferred so that modules still under construction by
-    # sibling agents don't break ``pcc --help`` or ``.c`` compilation.
     total_start = _profile_begin(profile)
     ir_scaffold_mode = _resolve_ir_scaffold_mode(ir_scaffold_mode)
     gpu_backend_kind = _resolve_gpu_backend_kind(gpu_backend)
-
-    try:
-        from pcc.frontends.python.type_infer import infer_module as _infer_module
-        from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
-    except ImportError as e:
-        raise PyPipelineError(
-            f"Python frontend module not available: {e}."
-        ) from e
 
     if not os.path.isfile(src_path):
         raise PyPipelineError(f"input file not found: {src_path}")
@@ -3044,6 +3034,13 @@ def _compile_python_routed(
     # libpython import edge alive in the compiled pipeline, so the
     # self-host path no longer emits it.
     from pcc.frontends.python.py_lift import parse_and_lift as _parse_and_lift
+    # A program whose modules are all kept, or compiled by workers, does not
+    # come here: loading the code generator takes a third of a second.
+    try:
+        from pcc.frontends.python.type_infer import infer_module as _infer_module
+        from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
+    except ImportError as e:
+        raise PyPipelineError(f"Python frontend module not available: {e}.") from e
 
     _log(verbose, "parse")
     t = _profile_begin(profile)
@@ -4192,14 +4189,6 @@ def _compile_program(
     _profile_end(profile, "validate_package_site_abi", t)
     _profile_counter(profile, "multi_files", len(src_paths))
 
-    t = _profile_begin(profile)
-    try:
-        from pcc.frontends.python.type_infer import infer_module as _infer_module
-        from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
-    except ImportError as e:
-        raise PyPipelineError(f"Python frontend module not available: {e}") from e
-    _profile_end(profile, "frontend_imports", t)
-
     any_needs_libpython = False
     any_needs_native_extension_exports = False
     libpython_modules = []
@@ -4369,6 +4358,14 @@ def _compile_program(
         # IR batch through emission and the memory-intensive final link.
         parallel_codegen_result = None
     else:
+        t = _profile_begin(profile)
+        try:
+            from pcc.frontends.python.type_infer import infer_module as _infer_module
+            from pcc.frontends.python.codegen.layer1 import L1CodeGen as _L1CodeGen
+        except ImportError as e:
+            raise PyPipelineError(f"Python frontend module not available: {e}") from e
+        _profile_end(profile, "frontend_imports", t)
+
         # Pre-pass: build the closed-world context shared by real multi-file
         # compiles and contextual per-module probes.
         t = _profile_begin(profile)
