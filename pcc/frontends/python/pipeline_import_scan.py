@@ -702,6 +702,18 @@ def _lifts_without_enum(source: str) -> bool:
         set_program_reads_annotations(outer)
 
 
+def _is_library_enum_source(source: str) -> bool:
+    return hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest() in LIBRARY_ENUM_SOURCES
+
+
+def keep_library_enums(source: str, scanned: str) -> None:
+    """Let the enums of ``scanned``, what the search for imports reads of a
+    library module's ``source``, stay classes of ``enum`` as those of the
+    module do."""
+    if scanned is not source and "enum" in scanned and _is_library_enum_source(source):
+        _LIBRARY_ENUM_TEXTS[scanned] = True
+
+
 def _source_expands_every_enum(source: str) -> bool:
     """Whether ``source`` imports ``enum`` only for enums of literals.
 
@@ -724,7 +736,7 @@ def _source_expands_every_enum(source: str) -> bool:
         return known
     # A library module's enums stay classes of enum in every program
     # (intenum_classes). Only the text is known here.
-    known = (hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest() not in LIBRARY_ENUM_SOURCES
+    known = (source not in _LIBRARY_ENUM_TEXTS and not _is_library_enum_source(source)
              and _source_question.answer("enums expand", source, lambda: _lifts_without_enum(source)))
     if len(_ENUM_EXPANSION_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _ENUM_EXPANSION_CACHE.clear()
@@ -1442,6 +1454,7 @@ _FORMATTED_EVALUATOR_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
 _ENUM_EXPANSION_CACHE: dict = {}
+_LIBRARY_ENUM_TEXTS: dict = {}
 _OWNED_DISCOVERY_TEXT_CACHE: dict = _DISCOVERY_TEXT_CACHE
 _OWNED_FORMATTED_EVALUATOR_CACHE: dict = _FORMATTED_EVALUATOR_CACHE
 _OWNED_WITHOUT_TYPE_CHECKING_CACHE: dict = _WITHOUT_TYPE_CHECKING_CACHE

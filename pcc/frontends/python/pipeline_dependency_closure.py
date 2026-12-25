@@ -3046,7 +3046,9 @@ def _library_scan_text(module_name, source, imported):
     """What of a library module's source the search for imports reads."""
     if module_name in _TEXT_PROVIDERS:
         return ""
-    return without_other_platforms_imports(source, imported)
+    scanned = without_other_platforms_imports(source, imported)
+    _pipeline_import_scan.keep_library_enums(source, scanned)
+    return scanned
 
 
 def _unlinked_imports(module_name) -> tuple:

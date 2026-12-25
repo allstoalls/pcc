@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from pcc.frontends.python import library_facts, pipeline_exports
+from pcc.frontends.python import library_facts, pipeline_dependency_closure, pipeline_exports
 from scripts import gen_library_facts
+
+STDLIB = Path(pipeline_exports.__file__).resolve().parents[2] / "stdlib"
 
 
 def test_the_table_of_assigned_names_is_current():
@@ -18,6 +21,15 @@ def test_the_table_of_assigned_names_is_current():
 
 def test_the_table_of_enum_sources_is_current():
     assert library_facts.LIBRARY_ENUM_SOURCES == gen_library_facts.enum_sources()
+
+
+@pytest.mark.parametrize("name", sorted(library_facts.LIBRARY_ENUM_SOURCES.values()))
+@pytest.mark.parametrize("imported", [True, False])
+def test_the_search_for_imports_finds_enum_for_every_library_enum(name, imported):
+    # What it reads of a module lacks the suites of other platforms.
+    source = (STDLIB / (name.replace(".", "/") + ".py")).read_text(encoding="utf-8")
+    scanned = pipeline_dependency_closure._library_scan_text(name, source, imported)
+    assert "enum" in pipeline_dependency_closure._source_absolute_imports_for_discovery(scanned)
 
 
 @pytest.mark.integration
