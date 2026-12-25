@@ -149,7 +149,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if not depth:
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
-                      "auto", "try", "throw", "noexcept", "volatile", "static_assert", "<=>", "static", "thread_local")
+                      "auto", "try", "throw", "noexcept", "volatile", "static_assert", "<=>", "static", "thread_local",
+                      "asm", "__asm__", "__asm")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if condition_declaration_ahead(tokens, index) or deduces_class(parser, tokens, index):
@@ -601,7 +602,7 @@ def skip_statement(parser):
     from pcc.frontends.cpp.jumps import label_ahead
     labeled = label_ahead(parser)
     token = parser.cursor.take()
-    if labeled or token.value in ("case", "default", "try", "__asm__", "asm"):
+    if labeled or token.value in ("case", "default", "try"):
         raise CppDiagnostic("cpp.unsupported.if-constexpr",
                             "this statement cannot be discarded yet", token.coord)
     if token.value in ("if", "for", "while", "switch"):

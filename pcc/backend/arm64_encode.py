@@ -910,11 +910,12 @@ def append_emitted_instruction_record(
         if (
             destination < 0 or destination >> 6 != _EMITTED_REG_X
             or line[6:destination_end] == "sp"
-            or system not in ("nzcv", "tpidr_el0")
+            or system not in ("nzcv", "tpidr_el0", "cntvct_el0")
         ):
             return EMITTED_INSTRUCTION_FALLBACK
         # Match the finite system-register family owned by the text encoder.
-        word = (0xD53B4200 if system == "nzcv" else 0xD53BD040) | (destination & 63)
+        word = (0xD53B4200 if system == "nzcv" else 0xD53BD040 if system == "tpidr_el0"
+                else 0xD53BE040) | (destination & 63)
         records.append4(line_index, word, STRUCTURED_RELOCATION_NONE, -1)
         return EMITTED_INSTRUCTION_SCALAR
 

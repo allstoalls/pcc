@@ -2132,7 +2132,9 @@ class CCodeGenerator(
         return value.replace('\\n', '\n').replace('\\t', '\t')
 
     def _codegen_asm_instruction(self, node):
-        from pcc.frontends.c.codegen.c_asm import aarch64_prefetch, aarch64_scalar_minmax, x86_64_cpuid
+        from pcc.frontends.c.codegen.c_asm import (
+            aarch64_counter_read, aarch64_prefetch, aarch64_scalar_minmax, x86_64_cpuid,
+        )
 
         prefetch = aarch64_prefetch(node, str(self.module.triple))
         if prefetch is not None:
@@ -2145,6 +2147,18 @@ class CCodeGenerator(
         cpuid = x86_64_cpuid(node, str(self.module.triple))
         if cpuid is not None:
             self._codegen_x86_64_cpuid(node, *cpuid)
+            return None, None
+
+        counter = aarch64_counter_read(node, str(self.module.triple))
+        if counter is not None:
+            address = self._codegen_lvalue_address(counter)
+            dtype = address.type.pointee
+            if not isinstance(dtype, ir.IntType) or dtype.width != 64:
+                raise CodegenError(f"{node.coord}: a system register is read into a 64-bit integer")
+            if self._volatile_function and self._is_volatile_lvalue(counter):
+                self._mark_volatile_slot(address)
+            self._safe_store(self.builder.call(self._get_or_declare_intrinsic("llvm.pcc.aarch64.cntvct", dtype, []), []),
+                             address)
             return None, None
 
         decoded = aarch64_scalar_minmax(node, str(self.module.triple))

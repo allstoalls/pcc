@@ -127,7 +127,7 @@ ADDRESS_REGISTER = 4
 # differs from an explicit LSL #0. Extend uses the same structural token.
 SHIFT_NAMES = ("lsl", "lsr", "asr", "ror", "uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx")
 CONDITION_NAMES = ("eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv")
-SYSTEM_NAMES = ("nzcv", "tpidr_el0", "tpidrro_el0", "c", "j", "jc", "sy", "ish", "ishld", "ishst", "osh", "oshld", "oshst", "nsh", "nshld", "nshst")
+SYSTEM_NAMES = ("nzcv", "tpidr_el0", "tpidrro_el0", "c", "j", "jc", "sy", "ish", "ishld", "ishst", "osh", "oshld", "oshst", "nsh", "nshld", "nshst", "cntvct_el0")
 # Symbol token: (owned symbol ID, decoration, signed addend).
 SYMBOL_PLAIN = 0
 SYMBOL_PAGE = 1

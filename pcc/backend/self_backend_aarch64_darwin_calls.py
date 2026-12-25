@@ -58,6 +58,7 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_pair_instruction_line,
     emitted_scalar_immediate_line,
     emitted_scalar_register_line,
+    emitted_system_register_line,
     emitted_vector_instruction_line,
 )
 from .self_backend_aarch64_darwin_regs import emit_add_offset, emit_const_to_reg
@@ -2796,6 +2797,14 @@ def emit_call_instruction(
             hint += 16
         lines = materialize_pointer(func, args[0][1], 9, module_symbols)
         lines.append(emitted_prefetch_line(hint))
+        return lines
+    if not is_indirect and callee == "llvm.pcc.aarch64.cntvct":
+        if args or not ret_type.is_int or ret_type.width != 64:
+            raise BackendUnavailable("a read of the virtual counter has no operands and an i64 result")
+        lines = [emitted_system_register_line("mrs", "x9", "cntvct_el0")]
+        if dest is not None and parsed_function_has_value_slot(func, dest):
+            committed = commit_allocated_scalar_result(func, dest, ret_type, "x9")
+            lines.extend(store_value_regs_to_value_slot(func, dest, 9) if committed is None else committed)
         return lines
     if not is_indirect and callee.startswith("llvm.trap"):
         if args:

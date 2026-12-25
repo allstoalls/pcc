@@ -2772,6 +2772,11 @@ class CppParser:
         if token.value in ("case", "default"):
             from pcc.frontends.cpp.switches import parse_case
             return parse_case(self)
+        if token.value in ("asm", "__asm__", "__asm"):
+            if self.template_function is not None:
+                raise CppDiagnostic("cpp.unsupported.asm", "asm statements in this template are not implemented", token.coord)
+            from pcc.frontends.cpp.asm_statements import parse_statement
+            return parse_statement(self)
         if token.value == "goto":
             from pcc.frontends.cpp.jumps import parse_goto
             return parse_goto(self)

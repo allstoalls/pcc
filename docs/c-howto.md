@@ -151,6 +151,9 @@ L3 KEEP and L1 STRM. For example, `asm volatile("prfm pldl2keep, %0" :: "Q"(*p++
 advances the pointer once without reading the pointee. The same address
 evaluation rule applies to `__builtin_prefetch` on every target.
 
+On AArch64 `asm volatile("mrs %0, cntvct_el0" : "=r"(ticks))` reads the virtual
+counter into a 64-bit integer.
+
 An empty `asm` template evaluates each operand once and assigns tied inputs
 to their outputs. On AArch64, one scalar `fmin` or `fmax` instruction can
 use a write-only `"=w"` output and two `"w"` inputs. Use `%s` for three
@@ -166,7 +169,7 @@ double maximum(double a, double b) {
 }
 ```
 
-Other nonempty templates, including those with clobbers or `volatile`,
+Other nonempty templates, and an `fmin` or `fmax` with clobbers or `volatile`,
 raise a compilation error. The executed checks are
 `tests/c/test_c_gnu_attributes.py`, `tests/c/test_c_gnu_asm.py`,
 `tests/c/test_c_weak_functions.py` and `tests/c/test_c_constructor_attributes.py`.

@@ -249,6 +249,8 @@ def encode_producer_system(mnemonic: str, register: str, system: str) -> int:
     rn, is64 = _reg(register)
     if mnemonic not in ("mrs", "msr") or not is64 or _is_sp_token(register):
         raise EncodeError("invalid producer system transfer")
+    if system.lower() == "cntvct_el0" and mnemonic == "mrs":
+        return 0xD53BE040 | rn
     if system.lower() not in ("nzcv", "tpidr_el0"):
         raise EncodeError("unsupported producer system register")
     base = 0xD53B4200 if system.lower() == "nzcv" else 0xD53BD040

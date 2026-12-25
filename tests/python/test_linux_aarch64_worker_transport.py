@@ -230,10 +230,11 @@ def test_linux_transport_matches_same_ir_text_object(monkeypatch, source):
             ("  mrs fp, nzcv", 0xD53B421D),
             ("  mrs lr, nzcv", 0xD53B421E),
             ("  mrs x17, nzcv", 0xD53B4211),
+            ("  mrs x9, cntvct_el0", 0xD53BE049),
         ], [
             "  mrs sp, tpidr_el0", "  mrs w0, tpidr_el0",
             "  mrs x31, tpidr_el0", "  mrs d0, tpidr_el0",
-            "  mrs x0, tpidr_el1", "  mrs x0, cntvct_el0",
+            "  mrs x0, tpidr_el1", "  mrs x0, cntpct_el0",
             "  mrs x0", "  mrs , tpidr_el0", "  mrs x0, ",
             "  mrs x0, tpidr_el0, x1",
         ])

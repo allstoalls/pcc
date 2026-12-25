@@ -733,6 +733,10 @@ templates. A jump past an initialization is an error. Jumps in member templates
 and members of class templates, and jumps out of the scope of an object with a
 destructor, are diagnosed as unsupported.
 
+An `asm` statement in a function has the operands of GNU C (`asm_statements.py`,
+[tests](../tests/cpp/test_cpp_asm_statements.py)). The [C how-to](c-howto.md#7-gnu-extensions) lists
+the templates that have an implementation. `asm goto`, operands of class type and `asm` in a namespace are diagnosed.
+
 ### Class values
 
 A complete nonempty class without a base, virtual function, destructor or copy

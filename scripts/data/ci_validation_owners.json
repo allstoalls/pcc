@@ -250,6 +250,34 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_asm_statements.py::test_programs_run_natively_with_owned_compile_assemble_and_link[counter]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_asm_statements.py::test_programs_run_natively_with_owned_compile_assemble_and_link[discarded]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_asm_statements.py::test_programs_run_natively_with_owned_compile_assemble_and_link[first-look]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_asm_statements.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operands]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_assignment_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-values-beside-another-overload]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

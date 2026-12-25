@@ -81,6 +81,26 @@ def aarch64_scalar_minmax(node, target):
     return operation, prefix == "%s", order[1] == 2
 
 
+def aarch64_counter_read(node, target):
+    """The output expression of `mrs %0, cntvct_el0`, the virtual counter, or None."""
+    if (not target.startswith(("aarch64-", "arm64-")) or len(node.outputs) != 1 or node.inputs
+            or any(_text(clobber) not in ("cc", "memory") for clobber in node.clobbers)
+            or any(q not in ("volatile", "__volatile", "__volatile__") for q in node.qualifiers)):
+        return None
+    constraint, expression, name = node.outputs[0]
+    if _text(constraint) not in ("=r", "=&r"):
+        return None
+    fields = _text(node.template).strip().rstrip(";").split(None, 1)
+    if len(fields) != 2 or fields[0].lower() != "mrs":
+        return None
+    operands = [part.strip() for part in fields[1].split(",")]
+    register = operands[0].replace("%x", "%", 1)
+    if (len(operands) != 2 or operands[1].lower() != "cntvct_el0"
+            or not (register == "%0" or name and register == "%[" + name + "]")):
+        return None
+    return expression
+
+
 _CPUID_REGISTERS = {
     "a": 0, "b": 1, "c": 2, "d": 3,
     "eax": 0, "ebx": 1, "ecx": 2, "edx": 3, "rax": 0, "rbx": 1, "rcx": 2, "rdx": 3,

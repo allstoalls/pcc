@@ -21,7 +21,7 @@ MAC = "macos-arm64"
 ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
-    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 5, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 2, "anonymous_union_defaults": 2, "array_argument_lists": 4, "array_references": 4, "assignment_functions": 5,
+    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 5, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 2, "anonymous_union_defaults": 2, "array_argument_lists": 4, "array_references": 4, "asm_statements": 4, "assignment_functions": 5,
     "assignment_lvalues": 5, "assignment_operands": 9, "assignment_order": 6, "atomic_header": 10,
     "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
@@ -398,9 +398,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1133 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1186 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 406
+    assert len(grouped_native) == 1137 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1190 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 408
     assert sum(entry["lane"] == "reference" for entry in reference) == 18
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

@@ -333,3 +333,53 @@ def test_cpuid_without_its_registers_is_an_explicit_gap(template):
 def test_cpuid_requires_x86_64():
     with pytest.raises(CodegenError, match="inline assembly templates"):
         _compile_asm(CPUID, "aarch64-unknown-linux-gnu")
+
+
+# Arm ARM, CNTVCT_EL0: the virtual counter never goes back, and each volatile
+# read is an instruction of its own. An output expression is evaluated once.
+COUNTER = """
+typedef unsigned long long u64;
+static u64 now(void) { u64 v; __asm__ __volatile__("mrs %0, cntvct_el0" : "=r"(v)); return v; }
+int main(void) {
+    u64 t[2], last = now(), first = last;
+    int k = 0, moved = 0;
+    for (int i = 0; i < 100000; i++) {
+        u64 next = now();
+        if (next < last) return 1;
+        moved += next != last;
+        last = next;
+    }
+    asm volatile("mrs %x[out], CNTVCT_EL0;" : [out] "=&r"(t[k++]) : : "memory");
+    asm("mrs %0, cntvct_el0" : "=r"(t[k++]));
+    return k == 2 && moved > 2 && first < last && last <= t[0] && t[0] <= t[1] ? 42 : 2;
+}
+"""
+
+
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu"])
+def test_aarch64_counter_reads_reach_owned_code(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    image = emit_owned_object(_compile_asm(COUNTER, target), target)
+    assert image.count((0xD53BE049).to_bytes(4, "little")) >= 3
+
+
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"))
+def test_aarch64_counter_moves_forward():
+    assert CEvaluator(backend="self").evaluate(COUNTER, use_compile_cache=False) == 42
+
+
+@pytest.mark.parametrize("template,message", [
+    ('asm("mrs %0, cntpct_el0" : "=r"(v))', "inline assembly templates"),
+    ('asm("mrs %1, cntvct_el0" : "=r"(v))', "inline assembly templates"),
+    ('asm("isb; mrs %0, cntvct_el0" : "=r"(v))', "inline assembly templates"),
+    ('asm("mrs %0, cntvct_el0" : "=m"(v))', "inline assembly templates"),
+    ('asm("mrs %0, cntvct_el0" : "=r"(n))', "64-bit integer"),
+])
+def test_other_system_register_reads_are_explicit_gaps(template, message):
+    with pytest.raises(CodegenError, match=message):
+        _compile_asm("void f(void) { long v; int n; " + template + "; }", "arm64-apple-darwin")
+
+
+def test_counter_read_requires_aarch64():
+    with pytest.raises(CodegenError, match="inline assembly templates"):
+        _compile_asm(COUNTER, "x86_64-unknown-linux-gnu")
