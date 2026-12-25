@@ -132,3 +132,45 @@ for closure in None, (), cells[:1], list(cells), (1, 2):
         exec(code, {}, closure=closure)
     except TypeError as error:
         print(error)
+
+
+# A source gives its class other bases, compiled ones.
+class Quiet:
+    def __init__(self, name):
+        self.name = name
+        self.volume = 1
+
+    def describe(self):
+        return f"{self.name} says nothing at {self.volume}"
+
+
+class Loud:
+    def __init__(self, name):
+        self.volume = 9
+        self.name = name
+
+    def describe(self):
+        self.volume += 1
+        return f"{self.shout()} at {self.volume}"
+
+    def shout(self):
+        return self.name.upper() + "!"
+
+
+exec("""
+class Read(Quiet):
+    def describe(self):
+        return "read " + super().describe()
+class Low(Read):
+    def shout(self):
+        return self.name
+read, low = Read("text"), Low("low")
+print(read.describe(), low.describe(), sep=", ")
+Read.__bases__ = (Loud,)
+print(read.describe(), low.describe(), Low("new").describe(), sep=", ")
+try:
+    Read.__bases__ = (int,)
+except TypeError as error:
+    print(error)
+print(Low.__mro__)
+""", {"Quiet": Quiet, "Loud": Loud, "__name__": "source"})

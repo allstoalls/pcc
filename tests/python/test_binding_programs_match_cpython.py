@@ -25,6 +25,8 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "bytearray_members",
     "bound_method_members",
     "class_alias_shadowing",
+    "class_bases_assignment",
+    "class_bases_rules",
     "class_receivers",
     "class_relations",
     "closure_context_managers",

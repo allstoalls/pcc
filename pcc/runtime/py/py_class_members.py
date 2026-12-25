@@ -4623,6 +4623,7 @@ def _append_exception_subclasses(result, cls) -> int:
         last = load_ptr(found, PYCLASSOBJECT_NAME_OFFSET)
 
 
+@c_abi_export("pcc_class_subclasses")
 def _class_subclasses(cls):
     """NEW list: the live classes whose bases include ``cls``, oldest first."""
     result = py_list_new(0)

@@ -171,6 +171,7 @@ py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_mark_class_namespace = extern("py_dict_mark_class_namespace", (c_ptr,), c_void)
 _object_missing_attribute = extern("pcc_class_object_missing_attribute", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_annotate = extern("py_class_annotate", (c_ptr,), c_ptr)
+pcc_class_set_bases = extern("pcc_class_set_bases", (c_ptr, c_ptr), c_int64)
 py_class_annotations = extern("py_class_annotations", (c_ptr,), c_ptr)
 py_class_annotations_key = extern("py_class_annotations_key", (c_ptr, c_int64), c_ptr)
 py_class_annotations_store = extern("py_class_annotations_store", (c_ptr, c_int64, c_ptr), c_int64)
@@ -243,6 +244,7 @@ py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int6
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
+py_exc_layout_count = extern("py_exc_layout_count", (c_ptr,), c_int64)
 py_exc_has_member = extern("py_exc_has_member", (c_ptr, c_ptr), c_int64)
 py_exc_state_attr = extern("py_exc_state_attr", (c_ptr, c_ptr), c_ptr)
 py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
@@ -517,6 +519,7 @@ def _note_class_defines_del() -> None:
 # _FIELDS_MOVED: an instance keeps a field of a base elsewhere than the base's
 # own instances do. py_class_create.py makes such classes, only over bases with
 # its _FIELDS_OPEN, and pcc_class_fields_moved says whether there is one.
+# Its _BASES_OPEN (4096) allows an assignment to ``__bases__``.
 # _ANSWERS_CLASS: the class itself defines ``__class__`` or
 # ``__getattribute__``, so an instance may claim another class than its own.
 #
@@ -4239,6 +4242,7 @@ def py_class_metaclass_call(cls, args, kwargs):
     return pcc_gc_take_slot(slots)
 
 
+@c_abi_export("pcc_class_bases_tuple")
 def _class_bases_tuple(cls):
     """NEW tuple: ``cls.__bases__``, ``(object,)`` for a class without bases
     and empty for object itself."""
@@ -4552,6 +4556,7 @@ def py_class_bind_body_attr(cls, name, value) -> int:
     return _class_attr_bind(cls, name, value)
 
 
+@c_abi_export("pcc_class_is_immutable")
 def _class_is_immutable(cls) -> int:
     """1 for a class CPython builds in C, whose attributes no program changes.
 
@@ -4572,7 +4577,19 @@ def _class_store_refused(cls, name, delete: int) -> int:
     if _class_is_immutable(cls) != 0:
         store_ptr(parts, 0, cstr("cannot set '"))
         store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' attribute of immutable type '"))
-    elif delete != 0 and (_cstr_is_dunder_name(name) != 0 or _strs_eq(name, cstr("__qualname__")) != 0):
+    elif load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        return 0
+    elif _names_contain(cstr(" __base__ __basicsize__ __dictoffset__ __flags__ __itemsize__ __weakrefoffset__ "), name) != 0:
+        py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+        return 1
+    elif _names_contain(cstr(" __dict__ __mro__ __text_signature__ "), name) != 0:
+        store_ptr(parts, 0, cstr("attribute '"))
+        store_ptr(parts, C_POINTER_SIZE, name)
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' of 'type' objects is not writable"))
+        _super_raise_message(6, parts, 3)
+        return 1
+    elif delete != 0 and _names_contain(
+            cstr(" __bases__ __doc__ __module__ __name__ __qualname__ __type_params__ "), name) != 0:
         store_ptr(parts, 0, cstr("cannot delete '"))
         store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' attribute of type '"))
     else:
@@ -4643,6 +4660,8 @@ def py_class_setattr(cls, name, value) -> int:
         return -1
     if _cstr_is_dunder_name(name) != 0 or _strs_eq(name, cstr("__qualname__")) != 0:
         return _class_set_own_name(cls, name, value)
+    if _strs_eq(name, cstr("__bases__")) != 0:
+        return pcc_class_set_bases(cls, value)
     if _strs_eq(name, cstr("__annotations__")) != 0:
         return py_class_annotations_store(cls, 0, value)
     if _strs_eq(name, cstr("__annotate__")) != 0:
@@ -4717,17 +4736,27 @@ def py_class_attrs_retarget(source, destination) -> int:
     return 0
 
 
+def _exception_keeps_layout(cls) -> int:
+    """Whether a builtin exception class adds no member to those of its base,
+    as ValueError and OSError's subclasses do."""
+    if _class_has_exception_base(cls) == 0:
+        return 0
+    base = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), C_POINTER_SIZE))
+    return 1 if _class_has_exception_base(base) != 0 and py_exc_layout_count(cls) == py_exc_layout_count(base) else 0
+
+
+@c_abi_export("pcc_class_solid_base")
 def _class_solid_base(cls):
     """The class of ``cls``'s MRO that its instance layout comes from: the
-    first builtin type, or a class with non-empty ``__slots__`` (CPython's
-    solid_base)."""
+    first builtin type with a layout of its own, or a class with non-empty
+    ``__slots__`` (CPython's solid_base)."""
     root = global_load_ptr("py_object_root_cache")
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
     while index < n_mro:
         m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
-        if ptr_eq(m, root) == 0 and _mro_entry_is_builtin(m) != 0:
+        if ptr_eq(m, root) == 0 and _class_is_immutable(m) != 0 and _exception_keeps_layout(m) == 0:
             return m
         if (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
             if load_i32(m, PYCLASSOBJECT_N_FIELDS_OFFSET) > 0:
@@ -4736,10 +4765,7 @@ def _class_solid_base(cls):
     return root
 
 
-def _mro_entry_is_builtin(m) -> int:
-    return 1 if (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0 else 0
-
-
+@c_abi_export("pcc_class_best_base")
 def _class_best_base(cls):
     """``cls.__base__``, borrowed: the base with the most derived layout, the
     first of them; None for object itself."""
