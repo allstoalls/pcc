@@ -70,8 +70,8 @@ class DeferredClassResultDeclaration:
     def materialize(self, parser):
         symbol = self.symbol
         from pcc.frontends.cpp.class_values import trivially_copied
-        from pcc.frontends.cpp.empty_values import empty_value
-        if trivially_copied(symbol.dtype) or symbol.conversion_type is not None and empty_value(symbol.dtype):
+        from pcc.frontends.cpp.class_result_abi import classify_result
+        if trivially_copied(symbol.dtype) or classify_result(parser, symbol.dtype, self.coord) == 'c-aggregate':
             return self.ordinary(parser)
         plan = plan_for(parser, symbol, self.coord)
         hidden = getattr(symbol, 'class_result_hidden_name', None)

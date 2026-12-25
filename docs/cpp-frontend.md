@@ -222,10 +222,10 @@ specialization (`retained_templates.py`) when one of these holds:
 A nondependent name is still looked up as of the template's definition; only
 argument-dependent lookup sees later declarations. `if constexpr` leaves the
 discarded statement out of an instantiation, and `static_assert` is checked in
-each one. Other templates keep
-the `Pattern` lane above, where `static_assert` and class values are still
-diagnosed. External specializations are weak definitions on x86-64 Linux and
-macOS arm64.
+each one
+([tests](../tests/cpp/test_cpp_template_static_assertions.py)). Other templates keep
+the `Pattern` lane above, where class values are still diagnosed. External
+specializations are weak definitions on x86-64 Linux and macOS arm64.
 
 `T::type` in a signature or in a default argument (`class T = typename
 Tag::type`) removes the template from overload resolution when the argument has

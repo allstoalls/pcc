@@ -206,7 +206,7 @@ NEGATIVE_CASES = (
     ("shadow-type-parameter", "template<class T,int T> int f(){return 1;}", "cpp.template-parameter-shadowing"),
     ("value-parameter-is-not-object", "template<int N> int f(){N=1;return N;}", "cpp.not-lvalue"),
     ("nondependent-bad-expression", "template<int N> int f(){return N;} template<class T> int unused(){return f<(1/0)>();}", "cpp.nonconstant-template-argument"),
-    ("dependent-static-assert", "template<int N> int f(){static_assert(N>0);return N;}", "cpp.unsupported.template-static-assert"),
+    ("dependent-static-assert", "template<int N> int f(){static_assert(N>0);return N;} int run(){return f<0>();}", "cpp.static-assertion-failed"),
     ("dependent-case-label", "template<int N> int f(int x){switch(x){case N:return 1;default:return 0;}}", "cpp.unsupported.switch-templates"),
     ("type-id-wins-empty-functional-cast", "template<int N> int f(){return N;} int run(){return f<int()>();}", "cpp.unsupported.template-type-arguments"),
     ("type-id-wins-function-parameter", "template<int N> int f(){return N;} int run(){return f<int(int)>();}", "cpp.unsupported.template-type-arguments"),
@@ -242,6 +242,7 @@ CASES = (
     ("target-size-alias", "typedef unsigned long count;template<class T,count N> T f(T x){return x+T(N);}int cpp_test_entry(){return f<int,2>(40);}"),
     ("parenthesized-delimiters", "template<int N> int f(){return N;}int cpp_test_entry(){return f<(84 >> 1)>();}"),
     ("converted-reuse", "template<unsigned long N> int f(){return int(N);}int cpp_test_entry(){return f<20+1>()+f<21u>();}"),
+    ("static-assert", "template<int N> int f(){static_assert(N>0);return N;}int cpp_test_entry(){return f<42>();}"),
 )
 
 
