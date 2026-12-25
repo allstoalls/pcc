@@ -38,7 +38,7 @@ def stage(root, n):
         "phase_totals_ms": {
             "compile_python_total": 9500, "multi_frontend_codegen_parallel": 8000,
             tool.WORKERS: 6000, tool.EXPORT: 2000, tool.SUMMARY: 400,
-            tool.PRELOAD: 100, tool.LINKS[0]: 1200,
+            tool.LINKS[0]: 1200,
         },
     })
     (folder / "stdout").write_text(
@@ -100,7 +100,7 @@ def test_nested_costs_worker_sum_and_cpu_are_not_additive(pair):
     assert first["compile_cpu_ms"] == 36500
     assert first["unranked_compile_ms"] == 800
     costs = second["ranked_windows"]
-    assert [row["wall_ceiling_ms"] for row in costs] == [6000, 1500, 1200, 400, 100]
+    assert [row["wall_ceiling_ms"] for row in costs] == [6000, 1600, 1200, 400]
     assert costs[0]["saving_if_window_halved_ms"] == 3000
     assert costs[0]["remaining_gap_if_halved_ms"] == 2000
     assert costs[0]["remaining_gap_if_eliminated_ms"] == 0
