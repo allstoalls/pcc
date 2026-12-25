@@ -203,32 +203,30 @@ def _stream_new(fd: i64, flags: i64, aux: i64):
     return stream
 
 
-@c_abi_export("fopen")
-def fopen(path, mode) -> c_ptr:
+@c_abi_export("pcc_stdio_open_path")
+def pcc_stdio_open_path(path, mode) -> i64:
+    """What fopen() does first: the descriptor of ``path``, or -1 with errno.
+
+    The other end of a FIFO may be opened much later, so this call holds
+    nothing that another thread needs."""
     if ptr_is_null(path) or ptr_is_null(mode):
         pcc_errno_set(22)
-        return null()
+        return -1
     first = load_i8(mode, 0)
     access: i64 = 0
     disposition: i64 = 0
-    flags: i64 = 0
-    if first == 114:
-        flags = abi_constant("stdio.flag.readable")
-    elif first == 119:
+    if first == 119:
         access: i64 = 1
         disposition: i64 = 1
-        flags = abi_constant("stdio.flag.writable")
     elif first == 97:
         access: i64 = 1
         disposition: i64 = 2
-        flags = abi_constant("stdio.flag.writable")
     elif first == 120:
         access: i64 = 1
         disposition: i64 = 3
-        flags = abi_constant("stdio.flag.writable")
-    else:
+    elif first != 114:
         pcc_errno_set(22)
-        return null()
+        return -1
 
     offset: i64 = 1
     close_on_exec: i64 = 0
@@ -239,15 +237,10 @@ def fopen(path, mode) -> c_ptr:
             close_on_exec: i64 = 1
         elif marker == 43:
             access: i64 = 2
-            flags = abi_constant("stdio.flag.readable") | abi_constant(
-                "stdio.flag.writable"
-            )
         elif marker != 98 and marker != 116:
             pcc_errno_set(22)
-            return null()
+            return -1
         offset = offset + 1
-    if first == 97:
-        flags = flags | abi_constant("stdio.flag.append")
 
     platform = load_i8(target_sys_platform(), 0)
     if close_on_exec != 0 and platform != 119:
@@ -270,9 +263,28 @@ def fopen(path, mode) -> c_ptr:
         # The owned syscall ABI returns -errno. Linux does not update the
         # separate libc-style TLS slot; publish the captured failure here.
         pcc_errno_set(0 - fd)
-        return null()
+        return -1
+    return fd
+
+
+@c_abi_export("pcc_stdio_opened")
+def pcc_stdio_opened(fd: i64, mode) -> c_ptr:
+    """What fopen() does next: the stream of a descriptor that
+    pcc_stdio_open_path() opened with ``mode``."""
+    first = load_i8(mode, 0)
+    flags: i64 = abi_constant("stdio.flag.readable")
+    if first != 114:
+        flags = abi_constant("stdio.flag.writable")
+    offset: i64 = 1
+    while load_i8(mode, offset) != 0:
+        if load_i8(mode, offset) == 43:
+            flags = abi_constant("stdio.flag.readable") | abi_constant(
+                "stdio.flag.writable"
+            )
+        offset = offset + 1
     append_position: i64 = 0
-    if (flags & abi_constant("stdio.flag.append")) != 0:
+    if first == 97:
+        flags = flags | abi_constant("stdio.flag.append")
         # C append streams start with their logical position at EOF.  Later
         # fseek calls may move that logical position even though the eventual
         # write is still forced to EOF by O_APPEND.
@@ -299,6 +311,14 @@ def fopen(path, mode) -> c_ptr:
             append_position,
         )
     return stream
+
+
+@c_abi_export("fopen")
+def fopen(path, mode) -> c_ptr:
+    fd = pcc_stdio_open_path(path, mode)
+    if fd < 0:
+        return null()
+    return pcc_stdio_opened(fd, mode)
 
 
 @c_abi_typed_export("pcc_stdio_set_buffering", "i64", ("ptr", "i64"))

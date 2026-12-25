@@ -19,6 +19,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
     cstr,
+    frame_address,
     global_load_ptr,
     load_i8,
     null,
@@ -40,7 +41,10 @@ py_exc_new           = extern("py_exc_new",           (c_int64, c_ptr),         
 py_raise_owned       = extern("py_raise_owned",       (c_ptr,),                   c_void)
 py_os_raise_errno    = extern("py_os_raise_errno",    (c_int64,),                 c_void)
 pcc_errno_get        = extern("pcc_errno_get",        (),                         c_int32)
+pcc_errno_set        = extern("pcc_errno_set",        (c_int32,),                 c_void)
 pcc_platform_write_text = extern("pcc_platform_write_text", (c_int64, c_ptr, c_int64), c_int64)
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 
 
 py_incref            = extern("py_incref",            (c_ptr,),                   c_void)
@@ -78,6 +82,27 @@ def _write_type_error(text):
     return null()
 
 
+@c_abi_export("pcc_file_blocking_leave")
+def pcc_file_blocking_leave(entered: int) -> None:
+    """pcc_thread_blocking_leave, with the errno of the call before it."""
+    if entered == 0:
+        return
+    code: int = pcc_errno_get()
+    pcc_thread_blocking_leave(entered)
+    pcc_errno_set(code)
+
+
+@c_abi_export("pcc_file_write_text")
+def pcc_file_write_text(fd: int, data, count: int) -> int:
+    """pcc_platform_write_text for a thread that a collection need not wait
+    for: a full pipe blocks it until another thread, perhaps one that the
+    collection has stopped, reads."""
+    entered: int = pcc_thread_blocking_enter(frame_address())
+    wrote: int = pcc_platform_write_text(fd, data, count)
+    pcc_file_blocking_leave(entered)
+    return wrote
+
+
 @c_abi_export("py_write_failure_errno")
 def py_write_failure_errno(result: int) -> int:
     # Darwin libSystem calls return -1 and publish errno; Linux raw syscalls
@@ -96,7 +121,7 @@ def _write_fd(fd: int, text):
     while done < total:
         # Re-read the payload after every call: no object is held raw
         # across the system call.
-        wrote: int = pcc_platform_write_text(fd, ptr_add(py_str_utf8(text), done), total - done)
+        wrote: int = pcc_file_write_text(fd, ptr_add(py_str_utf8(text), done), total - done)
         if wrote < 0:
             number: int = py_write_failure_errno(wrote)
             if number != 4:

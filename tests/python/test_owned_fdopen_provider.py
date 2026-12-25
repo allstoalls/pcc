@@ -44,7 +44,13 @@ class FileRuntime(Runtime):
     def __init__(self):
         super().__init__()
         self.errno=0
+        # Calls that a collection or a fork need not wait for: how many there
+        # were, and whether one is running.
+        self.blocking_calls=0;self.exited=0
         self.ns.update({
+            'frame_address':lambda:self,
+            'pcc_thread_blocking_enter':self.blocking_enter,
+            'pcc_file_blocking_leave':self.blocking_leave,
             'abi_constant':lambda key:ABI_SPEC[key],
             'define_global_i64_array':self.define_array,
             'define_global_ptr_to_global':lambda a,b:self.global_store(a,self.global_addr(b)),
@@ -89,12 +95,26 @@ class FileRuntime(Runtime):
             'py_type_builtin':lambda obj:Obj('class',{'str':str,'float':float,'none':type(None)}.get(obj.kind,object)),
         })
         self.load(ROOT/'pcc/runtime/py/freestanding_stdio.py')
+        registry_acquire=self.ns['_registry_acquire']
+        def acquire_outside_blocking_calls():
+            assert not self.exited, 'a fork could copy the held lock of the streams'
+            registry_acquire()
+        self.ns['_registry_acquire']=acquire_outside_blocking_calls
         self.load(ROOT/'pcc/runtime/py/py_file.py')
         self.load_selected(ROOT/'pcc/runtime/py/freestanding_errno.py',
                            {'pcc_errno_exception_kind'})
         self.load_selected(ROOT/'pcc/runtime/py/py_os_mkdir.py',
                            {'_os_append','_mkdir_error','py_os_fspath'})
         self.install_integer_runtime()
+
+    def blocking_enter(self,_frame):
+        assert not self.exited
+        self.exited=1;self.blocking_calls+=1
+        return 1
+
+    def blocking_leave(self,entered):
+        assert entered==1 and self.exited
+        self.exited=0
 
     def load_selected(self, path, names, constants=()):
         kept=[]
@@ -290,6 +310,25 @@ def test_fdopen_adopts_without_truncation_and_closes_once(tmp_path):
     assert runtime.ns['py_file_getattr'](stream,runtime.cstr('name'))==fd
     assert runtime.ns['py_file_getattr'](stream,runtime.cstr('closed')) is runtime.true
     assert not runtime.frames and not runtime.leases
+
+
+@POSIX_HOST
+def test_only_a_call_of_the_system_is_a_blocking_call(tmp_path):
+    runtime=FileRuntime()
+    stream=runtime.fdopen(os.open(tmp_path/'file',os.O_CREAT|os.O_RDWR,0o600),'w+')
+    calls=runtime.blocking_calls
+    for _ in range(4):
+        runtime.ns['py_file_write'](stream,runtime.string('x'*1000))
+    assert runtime.blocking_calls==calls, 'the buffer took these'
+    runtime.ns['py_file_write'](stream,runtime.string('y'*1000))
+    assert runtime.blocking_calls==calls+1
+    runtime.ns['py_file_flush'](stream)
+    assert runtime.blocking_calls==calls+2
+    runtime.ns['py_file_flush'](stream)
+    assert runtime.blocking_calls==calls+2, 'nothing was left to write'
+    runtime.ns['py_file_close_checked'](stream)
+    assert (tmp_path/'file').read_bytes()==b'x'*4000+b'y'*1000
+    assert runtime.error is None and not runtime.exited
 
 
 @POSIX_HOST

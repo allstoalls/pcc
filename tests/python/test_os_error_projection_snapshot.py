@@ -206,7 +206,7 @@ def render_print_branch(memory, error, source=ROOT):
         if isinstance(value, tuple):
             return value[0], value[1] + offset
         return value, offset
-    namespace.update(load_i64=read_i64, pcc_platform_write_text=write, ptr_add=ptr_add,
+    namespace.update(load_i64=read_i64, pcc_file_write_text=write, ptr_add=ptr_add,
                      global_load_ptr=global_load_ptr, global_store_ptr=global_store_ptr,
                      py_int_value_i64=lambda value: value,
                      py_obj_str=memory.stubs['py_obj_str'])
