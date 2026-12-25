@@ -334,6 +334,24 @@ def _build_signature_prefix(
     )
 
 
+def build_signature_from_hashes(
+    page_hashes: bytes,
+    code_limit: int,
+    *,
+    identifier: bytes,
+    exec_seg_base: int,
+    exec_seg_limit: int,
+    exec_seg_flags: int,
+) -> bytes:
+    """The signature of a file whose ``code_limit`` signed bytes are hashed already."""
+    if code_limit < 0:
+        raise CodesignError("signed region has a negative size")
+    return _build_signature_region(
+        b"", code_limit, identifier=identifier, exec_seg_base=exec_seg_base,
+        exec_seg_limit=exec_seg_limit, exec_seg_flags=exec_seg_flags, page_hashes=page_hashes,
+    )
+
+
 def _page_hashes(region: bytes | memoryview, code_limit: int, bounded: bool) -> bytes:
     """The SHA-256 of every page of ``region`` up to ``code_limit``, in order.
 
@@ -367,6 +385,7 @@ def _build_signature_region(
     exec_seg_flags: int,
     version: int = _CODEDIRECTORY_VERSION,
     flags: int = _CODEDIRECTORY_FLAGS,
+    page_hashes: bytes | None = None,
 ) -> bytes:
     if isinstance(hashed_region, (bytearray, memoryview)):
         # A memoryview over the output buffer lets the caller sign in place;
@@ -422,7 +441,9 @@ def _build_signature_region(
         0, 0, 0, 0,
         exec_seg_base, exec_seg_limit, exec_seg_flags,
     )
-    hashes = _page_hashes(hashed_region, code_limit, bounded_prefix)
+    hashes = page_hashes
+    if hashes is None:
+        hashes = _page_hashes(hashed_region, code_limit, bounded_prefix)
     cd_blob = cd + ident_z + hashes
     if len(cd_blob) != cd_len:
         raise CodesignError("internal CodeDirectory length mismatch")

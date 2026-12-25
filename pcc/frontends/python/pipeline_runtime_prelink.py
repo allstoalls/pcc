@@ -45,21 +45,21 @@ def cache_directory() -> str:
     return os.path.join(home, ".cache", "pcc", "runtime-link") if home else ""
 
 
-def _linker_files() -> list[str]:
+def _linker_files(modules=_LINKER_MODULES) -> list[str]:
     """The files that decide what this process's linker produces."""
     if sys.implementation.name == "cpython":
         from pcc.backend import macho_prelink
         backend = os.path.dirname(os.path.abspath(macho_prelink.__file__))
-        return [os.path.join(backend, name + ".py") for name in _LINKER_MODULES]
+        return [os.path.join(backend, name + ".py") for name in modules]
     launched = str(sys.executable or "")
     if launched and not os.path.dirname(launched):
         launched = str(shutil.which(launched) or "")
     return [launched] if launched else []
 
 
-def _archive_key(archive: str) -> str:
+def _archive_key(archive: str, modules=_LINKER_MODULES) -> str:
     """Names this archive under this linker, or "" when a state may still change."""
-    files = _linker_files()
+    files = _linker_files(modules)
     if not files:
         return ""
     fields = [_SCHEMA, sys.implementation.name]
@@ -132,6 +132,21 @@ def _decoded(path: str, decode):
         return None
 
 
+def open_archive_index(directory: str, key: str, archive: str):
+    """The archive's index, with its members and the index's bytes if it was made now."""
+    from pcc.backend import macho_prelink
+    from pcc.backend.macho_archive import read_archive
+
+    index = _decoded(os.path.join(directory, key + "-index" + _SUFFIX), macho_prelink.decode_archive_index)
+    if index is not None:
+        return index, None, b""
+    os.makedirs(directory, exist_ok=True)
+    with open(archive, "rb") as stream:
+        members = read_archive(stream.read())
+    data = macho_prelink.encode_archive_index(members)
+    return macho_prelink.decode_archive_index(data), members, data
+
+
 def _prelinked_runtime(archive: str, defined, pending):
     """The prelinked runtime this program selects, made now if it is missing."""
     from pcc.backend import macho_prelink
@@ -141,16 +156,7 @@ def _prelinked_runtime(archive: str, defined, pending):
     key = _archive_key(archive)
     if not directory or not key:
         raise macho_prelink.PrelinkUnavailable("nothing can be kept for this archive")
-    index_path = os.path.join(directory, key + "-index" + _SUFFIX)
-    index = _decoded(index_path, macho_prelink.decode_archive_index)
-    members = None
-    index_data = b""
-    if index is None:
-        os.makedirs(directory, exist_ok=True)
-        with open(archive, "rb") as stream:
-            members = read_archive(stream.read())
-        index_data = macho_prelink.encode_archive_index(members)
-        index = macho_prelink.decode_archive_index(index_data)
+    index, members, index_data = open_archive_index(directory, key, archive)
     selected = index.select(defined, pending)
     path = os.path.join(directory, _selection_name(key, selected))
     runtime = _decoded(path, macho_prelink.PrelinkedRuntime)
@@ -167,7 +173,7 @@ def _prelinked_runtime(archive: str, defined, pending):
         if data:
             _write(path, data)
         if index_data:
-            _write(index_path, index_data)
+            _write(os.path.join(directory, key + "-index" + _SUFFIX), index_data)
         _retire_old_files(directory)
     return runtime
 
