@@ -469,10 +469,16 @@ def rename_reads(nodes, names, prefix: str) -> list:
     return out
 
 
+class _ReadsOutsideAnnotations(_Rewrite):
+    def annotation(self, node, env: dict) -> None:
+        return
+
+
 def rename_module_reads(module, names, prefix: str, collect) -> None:
     """Put ``prefix`` before the reads of ``names`` in a whole parser tree
-    where they are the names of no binding of the module, in place."""
-    rewrite = _Rewrite(True, collect, None)
+    where they are the names of no binding of the module, in place.
+    Annotations keep their names."""
+    rewrite = _ReadsOutsideAnnotations(True, collect, None)
     seen = {}
     for name in names:
         seen[name] = _Variable(prefix + name, None)

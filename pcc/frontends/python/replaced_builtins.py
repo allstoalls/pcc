@@ -1,15 +1,16 @@
 """Builtins that a program replaces.
 
-``builtins.open = fake`` and ``mock.patch("builtins.input")`` change what every
-module's ``open`` and ``input`` mean, and ``builtins.log = f`` makes a name of
-every module. The compiler gives a builtin its meaning when it compiles, so a
+An assignment to ``open`` of the ``builtins`` module, or a ``mock.patch`` of it,
+changes what every module's ``open`` means, and one to a new attribute makes a
+name of every module. The compiler gives a builtin its meaning when it compiles, so a
 module of the program that reads such a name gets it as ``_pcc_live_open``
 instead, which codegen looks up in the ``builtins`` module where the read runs.
 A builtin that is not there is the builtin itself.
 
 What replaces a builtin is found in the program's texts: an assignment to an
 attribute of the module, a call with the module and a literal name, an item of
-its ``__dict__``, and a literal ``"builtins.NAME"``. Modules of pcc's library
+its ``__dict__``, and a call of ``patch`` or ``setattr`` with a literal
+``"builtins.NAME"``. An annotation means the builtin. Modules of pcc's library
 keep the builtins they were compiled with. The functions of ``_FRAME_READERS``
 read their caller's frame, so a value cannot stand for them.
 """
@@ -24,7 +25,7 @@ MARK = "builtins."
 
 _FRAME_READERS = ("dir", "eval", "exec", "globals", "locals", "super", "vars")
 _IMPORTED_AS = re.compile(r"\bimport\s+builtins\s+as\s+(\w+)")
-_LITERAL = re.compile(r"""["']builtins\.([A-Za-z_]\w*)["']""")
+_PATCHED = re.compile(r"""\b(?:patch|setattr)\(\s*["']builtins\.([A-Za-z_]\w*)["']""")
 
 
 def replaced_names(source: str) -> list:
@@ -32,7 +33,7 @@ def replaced_names(source: str) -> list:
     if "builtins" not in source:
         return []
     module = "(?:" + "|".join(["builtins", "__builtins__"] + _IMPORTED_AS.findall(source)) + ")"
-    found = _LITERAL.findall(source)
+    found = _PATCHED.findall(source)
     found.extend(re.findall(r"\b" + module + r"\.([A-Za-z_]\w*)\s*(?::[^=\n]*)?=(?!=)", source))
     found.extend(re.findall(
         r"(?<!getattr)(?<!hasattr)\(\s*" + module + r"""\s*,\s*["']([A-Za-z_]\w*)["']""", source))

@@ -74,8 +74,8 @@ of a compiled dataclass shows a field's `default_factory` itself, not
 - A builtin that the program replaces (`builtins.open = f`,
   `mock.patch("builtins.input")`) changes in the program's own modules, not in
   those of the standard library. The replacement must be visible in a text of
-  the program: an assignment, a call with a literal name or a literal
-  `"builtins.NAME"`. `eval`, `exec`, `globals`, `locals`, `vars`, `dir` and
+  the program: an assignment, or a call with a literal name such as
+  `patch("builtins.NAME")`. `eval`, `exec`, `globals`, `locals`, `vars`, `dir` and
   `super` keep their meaning.
 
 ## Classes
