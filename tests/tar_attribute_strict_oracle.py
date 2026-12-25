@@ -278,8 +278,7 @@ class _Flow:
         return bool(self.ancestors(argument, rooted=rooted) & identities)
 
 
-def _loaded_method_self_flag(body, flow, argument, slot):
-    """Require the exact null-test of this load_method's out_self slot."""
+def _single_assignments(body):
     assigned = {}
     for line in body.splitlines():
         match = re.match(r'\s*(%[^=]+?)\s*=\s*(.*)', line)
@@ -287,6 +286,12 @@ def _loaded_method_self_flag(body, flow, argument, slot):
             tokens = _tokens(match[1])
             if len(tokens) == 1:
                 assigned[next(iter(tokens))] = match[2]
+    return assigned
+
+
+def _loaded_method_self_flag(body, flow, argument, slot):
+    """Require the exact null-test of this load_method's out_self slot."""
+    assigned = _single_assignments(body)
     flag = _tokens(argument)
     if len(flag) != 1:
         return False
@@ -302,6 +307,23 @@ def _loaded_method_self_flag(body, flow, argument, slot):
     return flow.reaches(comparison[1], {'*' + token for token in _tokens(slot)})
 
 
+def _loaded_method_receiver_slot(body, flow, argument, receiver, slot):
+    """Require the receiver's own root, or null when out_self stayed empty."""
+    assigned = _single_assignments(body)
+    selected = _tokens(argument)
+    if len(selected) != 1:
+        return False
+    choice = re.fullmatch(r'select i1 (.+), ptr (.+), ptr null', assigned.get(next(iter(selected)), ''))
+    if choice is None:
+        return False
+    condition = _tokens(choice[1])
+    if len(condition) != 1:
+        return False
+    test = re.fullmatch(r'icmp ne i64 (.+), 0', assigned.get(next(iter(condition)), ''))
+    return (test is not None and _loaded_method_self_flag(body, flow, test[1], slot)
+            and flow.reaches(receiver, {'*' + token for token in _tokens(choice[2])}))
+
+
 def _dynamic_attribute_call(section, body, attribute, *, receiver=None):
     flow = _Flow(body)
     names = _literal_symbols(section, attribute)
@@ -315,6 +337,11 @@ def _dynamic_attribute_call(section, body, attribute, *, receiver=None):
                         and flow.reaches(operands[0], {result})
                         and flow.reaches(operands[1], flow.ancestors(args[0]))
                         and _loaded_method_self_flag(body, flow, operands[3], args[2])):
+                    return result
+                if (callee == 'py_obj_load_method' and len(args) == 3
+                        and sink == 'py_obj_call_loaded_method_owned_roots' and len(operands) == 5
+                        and flow.reaches(operands[0], {result}, rooted=True)
+                        and _loaded_method_receiver_slot(body, flow, operands[1], args[0], args[2])):
                     return result
                 if (sink in ('py_obj_call', 'py_obj_call_method', 'py_obj_call_method_kwargs',
                              'py_obj_call_slots', 'py_obj_call_slots_sync') and operands
@@ -348,7 +375,7 @@ def _imported_table(section, body, module, member):
         if (imported and callee == 'py_compiled_module_import_by_name' and len(args) == 1
                 and flow.reaches(args[0], modules)):
             for value, getter, operands, _ in flow.calls:
-                if (value and getter == 'py_obj_getattr' and len(operands) == 2
+                if (value and getter in ('py_obj_getattr', 'py_import_member') and len(operands) == 2
                         and flow.reaches(operands[0], {imported}) and flow.reaches(operands[1], members)):
                     _table_use(body, {value}, imported_section=section)
                     return
@@ -522,6 +549,20 @@ def _signature_string_objects(globals_by_name, value):
             and re.fullmatch(r'internal\s+(?:global|constant)\s+' + layout + r'\s+' + payload, definitions[0])}
 
 
+def _static_text_objects(section, value):
+    """The immortal str objects that hold exactly this ASCII text."""
+    data = value.encode('ascii')
+    size = str(len(data))
+    encoded = ''.join('\\' + format(byte, '02X') for byte in data) + '\\00'
+    pattern = (r'internal\s+global\s+\{ i64, i32, i32, i64, i64, i64, \[(\d+) x i8\] \} \{ i64 1, i32 4, i32 1, i64 '
+               + size + r', i64 -1, i64 -1, \[\1 x i8\] c"' + re.escape(encoded) + r'" \}')
+    definitions = {}
+    for match in _GLOBAL.finditer(section):
+        definitions.setdefault('@' + match['symbol'].strip('"'), []).append(match['value'])
+    return {name for name, values in definitions.items()
+            if len(values) == 1 and re.fullmatch(pattern, values[0].strip())}
+
+
 def _binding_cstrings(section, value):
     data = value.encode()
     encoded = ''.join('\\' + format(byte, '02X') for byte in data) + '\\00'
@@ -615,17 +656,20 @@ def _method_code_descriptors(section, method_name, argument_names):
         1: (method_name,),
         2: ('UnsafeIntrinsicMixin.' + method_name,),
         6: public_module,
-        9: (' '.join(argument_names),),
     }
     literals = {value: _binding_cstrings(section, value)
                 for values in words.values() for value in values}
-    filenames = {}
+    filenames, variables = {}, {}
     for name, values in definitions.items():
         if len(values) != 1:
             continue
         match = re.fullmatch(r'internal\s+constant\s+\[(\d+) x i8\]\s+c"((?:\\[0-9A-Fa-f]{2})+)"', values[0])
         if match is not None and int(match[1]) > 1 and len(match[2]) == 3 * int(match[1]) and match[2].endswith('\\00'):
             filenames[name] = '[' + match[1] + ' x i8]'
+            # co_varnames: the arguments, then the other local names.
+            text = bytes.fromhex(match[2].replace('\\', ''))[:-1].split(b' ')
+            if text[:len(argument_names)] == [argument.encode() for argument in argument_names]:
+                variables[name] = filenames[name]
     descriptors = set()
     for name, values in definitions.items():
         if len(values) != 1:
@@ -642,6 +686,8 @@ def _method_code_descriptors(section, method_name, argument_names):
             continue
         if not any(_exact_address(cells[3], {}, {filename}, ty) is not None
                    for filename, ty in filenames.items()):
+            continue
+        if not any(_exact_address(cells[9], {}, {names}, ty) is not None for names, ty in variables.items()):
             continue
         # These four real methods have ordinary positional arguments, no
         # captures or docs, and no async/generator role. The source uses
@@ -1017,21 +1063,36 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
         scratch = slot(args[2])
         part = '\n'.join(lines[starts[pos]:starts[pos + 1] if pos + 1 < count else len(lines)])
         flow = _Flow(part, exact_addresses=True)
-        invoke, operands = unique([(r, a) for r, c, a, line in flow.calls
-            if r and c == 'py_obj_call_slots' and len(a) == 4 and line.startswith('call i64 ')
-            and _binding_origin(flow, a[0], {getter}, rooted=True) == getter])
-        method_root, arg_slot, kwargs_slot, out_slot = map(slot, operands)
-        loaded, loaded_args = unique([(r, a) for r, c, a, line in flow.calls
-            if r and c == invocation and len(a) == (5 if snapshot else 3) and line.startswith('call ptr ')
-            and _binding_origin(flow, a[0], {getter}) == getter])
-        loaded_method, bound_self, loaded_args_slot = map(load_slot, loaded_args[:3])
-        assert (loaded_method, loaded_args_slot) == (method_root, arg_slot)
+        borrowed = [(r, a) for r, c, a, line in flow.calls
+                    if r and c == 'py_obj_call_keywords_borrowed_roots' and len(a) == 6
+                    and line.startswith('call i64 ')
+                    and _binding_origin(flow, a[0], {getter}, rooted=True) == getter]
+        assert not borrowed or method == 'call'
+        if borrowed:
+            # One call takes the roots of the method, its self, the values
+            # and the result, whether or not the lookup bound a self.
+            invoke, operands = unique(borrowed)
+            method_root, bound_self, out_slot = map(slot, (operands[0], operands[1], operands[4]))
+        else:
+            invoke, operands = unique([(r, a) for r, c, a, line in flow.calls
+                if r and c == 'py_obj_call_slots' and len(a) == 4 and line.startswith('call i64 ')
+                and _binding_origin(flow, a[0], {getter}, rooted=True) == getter])
+            method_root, arg_slot, kwargs_slot, out_slot = map(slot, operands)
+            loaded, loaded_args = unique([(r, a) for r, c, a, line in flow.calls
+                if r and c == invocation and len(a) == (5 if snapshot else 3) and line.startswith('call ptr ')
+                and _binding_origin(flow, a[0], {getter}) == getter])
+            loaded_method, bound_self, loaded_args_slot = map(load_slot, loaded_args[:3])
+            assert (loaded_method, loaded_args_slot) == (method_root, arg_slot)
         assert _binding_origin(whole, 'ptr ' + receiver, owners, rooted=True) == origin
         assert _binding_origin(whole, 'ptr ' + bound_self, owners, rooted=True) == origin
-        roots = (receiver, method_root, bound_self, arg_slot, kwargs_slot, out_slot)
+        roots = ((receiver, method_root, bound_self, out_slot) if borrowed else
+                 (receiver, method_root, bound_self, arg_slot, kwargs_slot, out_slot))
         if snapshot:
             signature = slot(args[3])
-            assert tuple(map(load_slot, loaded_args[3:])) == (kwargs_slot, signature)
+            if borrowed:
+                assert slot(operands[5]) == signature
+            else:
+                assert tuple(map(load_slot, loaded_args[3:])) == (kwargs_slot, signature)
             assert not flow.edges.get('*' + signature)
             roots += (signature,)
         assert len(set((*roots, scratch))) == len(roots) + 1 and not seen.intersection((*roots, scratch))
@@ -1063,6 +1124,39 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
         receiver_leave = unique([i for i, row in enumerate(blocks[ready]) if re.fullmatch(
             r'call void (?:\(ptr\) )?@"?' + leave + r'"?\(ptr ' + re.escape(receiver) + r'\)', row)])
         assert receiver_clear < receiver_leave
+        if borrowed:
+            # Two positional values, the value of `name`, then its name.
+            assert operands[3] == 'i64 ' + str(1 << 8 | 2)
+            array = slot(operands[2], 'alloca [4 x ptr]')
+            invoked = result_blocks[invoke]
+            sources = []
+            for index in range(4):
+                address = unique([token for token, rhs in assignments.items()
+                                  if rhs == f'getelementptr [4 x ptr], ptr {array}, i32 0, i32 {index}'])
+                source = unique([m[1] for line in lines
+                                 if (m := re.fullmatch(r'\s*store ptr (.+), ptr ' + re.escape(address), line))])
+                assert contains(invoked, f'store ptr {source}, ptr {address}') < contains(
+                    invoked, invoke + ' = ' + assignments[invoke])
+                sources.append(source)
+            values = [slot('ptr ' + source) for source in sources[:3]]
+            assert len(set(values)) == 3 and not set(values).intersection((*roots, scratch))
+            name = re.fullmatch(r'bitcast \(ptr (@[\w.$]+) to ptr\)', sources[3])
+            assert name and name[1] in _static_text_objects(section, 'name')
+            assert reachable(ready, invoked) and not flow.edges.get('*' + out_slot)
+            take = unique([r for r, c, a, _ in flow.calls
+                           if r and c == 'pcc_gc_take_slot' and a == [operands[4]]])
+            join = result_blocks[take]
+            status = unique([t for t, rhs in assignments.items() if rhs == 'icmp slt i64 ' + invoke + ', 0'])
+            assert result_blocks[status] == invoked
+            failure, success = branch(invoked, status)
+            assert not reachable(failure, join)
+            flag = unique([m[1] for row in blocks[success]
+                           if (m := re.fullmatch(r'(%[\w.$]+) = call i64 (?:\(\) )?@"?py_err_occurred"?\(\)', row))])
+            pending = unique([t for t, rhs in assignments.items() if rhs == 'icmp ne i64 ' + flag + ', 0'])
+            failed, passed = branch(success, pending)
+            assert not reachable(failed, join) and reachable(passed, join)
+            yield whole, part, flow, take, assignments
+            continue
         # Exact original argument owners, tuple arity and fallback kwargs.
         if method == 'call':
             dictionaries = {r for r,c,a,_ in flow.calls if r and c == 'py_dict_new' and not a}
@@ -1948,6 +2042,13 @@ def _require_type_infer_owned_dict_get(source, section, body):
                    and row.endswith('ptr ' + s + ')')])
         assert row in blocks[b]
 
+    def enters_before(s, b):
+        # The check that the global is bound may stand between them.
+        row = one([row for row in lines if '@pcc_gc_frame_enter_lifo_local(' in row
+                   and row.endswith('ptr ' + s + ')')])
+        if where(row) != b:
+            dominates(where(row), b)
+
     def clear(s, b):
         rows = blocks[b]
         a = one([i for i,row in enumerate(rows) if '@pcc_gc_store_root(ptr ' + s + ', ptr null)' in row])
@@ -1975,7 +2076,7 @@ def _require_type_infer_owned_dict_get(source, section, body):
     r,a,row = call('pcc_gc_root_copy', lambda r,a: len(a)==2 and a[1]=='ptr @'+global_name)
     receiver = slot(a[0])
     b, fail, ready = status(r,row)
-    enters(receiver,b)
+    enters_before(receiver,b)
     copy_block=b
     copy_status=r
     no_other_stores(receiver,['null'])
@@ -2015,7 +2116,7 @@ def _require_type_infer_owned_dict_get(source, section, body):
     join_result_registration = copy_block
     assert len({receiver,key,default,result})==4
     b,fail,ok=status(r,row); assert b==lookup
-    enters(default,b); enters(result,join_result_registration)
+    enters(default,b); enters_before(result,join_result_registration)
     dominates(native,b); dominates(ready,b)
     none=one([m[1] for row in blocks[b] if (m:=re.fullmatch(r'store ptr (%[\w.$]+), ptr '+re.escape(default),row))])
     assert assignments[none]=='load ptr, ptr @py_None'
@@ -2054,20 +2155,40 @@ def _require_type_infer_owned_dict_get(source, section, body):
     assert good not in reachable(bad)
     dominates(generic,good)
     item,pack,item_status=key_copy(good)
-    r,a,row=call('py_tuple_from_owned_roots',lambda r,a: r is not None and
+    owned_roots = 'py_obj_call_loaded_method_owned_roots'
+    direct = scratch is not None and any(c==owned_roots and r+' = '+assignments[r] in blocks[pack]
+                                         for r,c,a,_ in flow.calls if r)
+    r,a,row=call(owned_roots if direct else 'py_tuple_from_owned_roots',lambda r,a: r is not None and
         r+' = '+assignments[r] in blocks[pack])
-    assert len(a)==3 and a[1]=='i64 1'; array=a[0][4:]; args_slot=slot(a[2])
+    if direct:
+        # The resolved method borrows its one argument from the item's own
+        # root, and the receiver only when out_self was filled.
+        assert len(a)==5 and a[0]=='ptr '+callable_slot and a[3:]==['i64 1','ptr '+result]
+        chosen = assigned('select i1 '+assigned('icmp ne i64 '+flag+', 0')+', ptr '+receiver+', ptr null')
+        assert a[1]=='ptr '+chosen
+        array=a[2][4:]
+    else:
+        assert len(a)==3 and a[1]=='i64 1'; array=a[0][4:]; args_slot=slot(a[2])
     assert assignments[array]=='alloca [1 x ptr]'
     gep=assigned('getelementptr [1 x ptr], ptr '+array+', i32 0, i32 0')
     assert 'store ptr '+item+', ptr '+gep in blocks[pack]
     assert sum(row=='store ptr '+item+', ptr '+gep for row in lines)==1
     assert not any(row.startswith('store ptr ') and row.endswith(', ptr '+gep) and row!='store ptr '+item+', ptr '+gep for row in lines)
-    enters(args_slot,good)
-    no_other_stores(args_slot,['null'])
-    _,fail,ok=status(r,row); cleanup(fail,[item,args_slot,callable_slot,receiver,result])
-    fail,ok=pending_success(ok); cleanup(fail,[item,args_slot,callable_slot,receiver,result])
-    release=[args_slot,callable_slot]
-    if scratch:
+    if direct:
+        no_other_stores(result,['null'])
+        invoke_block,fail,ok=status(r,row)
+        assert invoke_block==pack
+        release=[item,callable_slot]
+        cleanup(fail,[receiver,result,*release])
+    else:
+        enters(args_slot,good)
+        no_other_stores(args_slot,['null'])
+        _,fail,ok=status(r,row); cleanup(fail,[item,args_slot,callable_slot,receiver,result])
+        fail,ok=pending_success(ok); cleanup(fail,[item,args_slot,callable_slot,receiver,result])
+        release=[args_slot,callable_slot]
+    if direct:
+        pass
+    elif scratch:
         r,a,row=call('py_obj_call_loaded_method',lambda r,a: r is not None and len(a)==4
             and assignments.get(a[0][4:])=='load ptr, ptr '+callable_slot)
         invoke_block=where(r+' = '+row)
@@ -2099,14 +2220,16 @@ def _require_type_infer_owned_dict_get(source, section, body):
     assert {b for b, targets in successors.items() if join in targets} == {ok, native_success}
     dominates(copy_block,join)
     owned = {receiver,key,default,result,item,*release}
-    assert len(owned) == 5+len(release) and scratch not in owned
+    assert len(owned) == 4+len({item,*release}) and scratch not in owned
     # Each slot may participate only in the exact local protocol operations
     # witnessed above, and may never be overwritten by another call.
     allowed = {'pcc_gc_frame_enter_lifo_local', 'pcc_gc_frame_leave_lifo_local',
                'pcc_gc_root_copy', 'pcc_gc_root_copy_local',
                'py_dict_get_default_slots',
                'py_tuple_from_owned_roots', 'pcc_gc_take_slot', 'pcc_gc_store_root'}
-    if not scratch:
+    if direct:
+        allowed.add(owned_roots)
+    elif not scratch:
         allowed.add('py_obj_call_slots')
     for _r, callee, args, row in flow.calls:
         involved = set().union(*(_tokens(arg) for arg in args)) & owned
