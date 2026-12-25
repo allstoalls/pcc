@@ -1283,6 +1283,7 @@ def run(args):
     tool_receipt_path = None
     tool_receipt_sha = None
     consumed_rust_receipt = None
+    annotation_inputs = None
     native_inputs = managed_input = managed_error = receipt_compiler = None
     manifest = manifest_digest = required_tools = None
     platform = getattr(args, "platform", None)
@@ -1385,6 +1386,12 @@ def run(args):
             receipt["packed_link_trace_requested"] = True
         if args.domain == "java":
             bind_java_darwin_clang(env, tool_receipt)
+            try:
+                from .ci_java_annotation_inputs import bind_java_annotation_inputs
+            except ImportError:
+                from ci_java_annotation_inputs import bind_java_annotation_inputs
+            annotation_inputs = bind_java_annotation_inputs(ROOT, env)
+            save(args.out / "java-annotation-inputs-before.json", annotation_inputs)
         env.update(native_updates)
         if args.domain == "shared" and args.lane == "integration" and platform == "linux-x86_64":
             # Outside the evidence directory, which is uploaded with every file in it.
@@ -1530,6 +1537,15 @@ def run(args):
             except Exception as error:
                 receipt.update(status="INFRASTRUCTURE_OR_RESOURCE_FAILURE",
                                java_managed_input_error=type(error).__name__ + ": " + str(error))
+        if annotation_inputs is not None:
+            try:
+                checked = bind_java_annotation_inputs(ROOT, env)
+                save(args.out / "java-annotation-inputs-after.json", checked)
+                if checked != annotation_inputs:
+                    raise ValueError("Java annotation prerequisite changed during source campaign")
+            except Exception as error:
+                receipt.update(status="INFRASTRUCTURE_OR_RESOURCE_FAILURE",
+                               java_annotation_inputs_error=type(error).__name__ + ": " + str(error))
         if tool_receipt is not None:
             try:
                 if hashlib.sha256(tool_receipt_path.read_bytes()).hexdigest() != tool_receipt_sha:
