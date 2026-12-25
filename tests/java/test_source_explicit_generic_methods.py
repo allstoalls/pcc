@@ -122,7 +122,7 @@ def test_method_variable_shadows_class_but_other_class_variables_stay_static_err
 
 
 @pytest.mark.parametrize("source,reason",[
-    ('class Probe{static <T>T id(T x){return x;}static int run(){id("x");return 1;}}',"requires method inference"),
+    ('class Probe{static <T>T pair(T left,T right){return left;}static int run(){pair("x","y");return 1;}}',"multiple lower-bound constraints"),
     ('class Probe{static <T extends Number>T id(T x){return x;}static int run(){return 1;}}',"bounded type parameters"),
     ('class Probe{<T>T id(T x){return x;}static int run(){return 1;}}',"only ordinary static source methods"),
     ('class Probe<X>{<T>T id(T x){return x;}static int run(){return 1;}}',"generic instance methods"),

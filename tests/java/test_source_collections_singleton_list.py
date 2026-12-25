@@ -3,7 +3,8 @@
 The locked original OpenJDK8u512 implementation is Collections.java at
 b661ee6ff840d6922aa7424a4d8f24760b21cf26, Git blob
 3ab4c5ec0681ccce557bafbabea38e10dc4c1cf0, lines 4672--4695, 4790--4842.
-Only the explicit generic method path is admitted here; inference, other
+This fixture exercises the explicit generic method path; a separate bounded
+contextual inference fixture checks the admitted implicit calls. Other
 Collections methods, serialization and JUnit remain separate boundaries.
 """
 import os
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.java import UnsupportedJava, compile_sources
+from pcc.frontends.java import compile_sources
 from pcc.frontends.java.artifact import method_body_symbol, method_symbol
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 
@@ -142,12 +143,10 @@ def test_actual_typed_singleton_list_erased_body_and_fresh_iterator(monkeypatch)
     assert program.emit_object().startswith(b"\x7fELF")
 
 
-def test_implicit_original_singleton_list_requires_actual_inference(monkeypatch):
+def test_implicit_original_singleton_list_is_now_checked_in_its_target(monkeypatch):
     forbid_bytecode_or_external_owner(monkeypatch)
     source={"Probe.java":"import java.util.Collections; import java.util.List; class Probe{static int run(){List<Integer> values=Collections.singletonList(59);return values.get(0);}}"}
-    with pytest.raises(UnsupportedJava,match="requires method inference") as caught:
-        compile_sources(source,entry_class="Probe")
-    assert caught.value.code=="java.unsupported.generic-declarations"
+    assert compile_sources(source,entry_class="Probe").emit_object().startswith(b"\x7fELF")
 
 
 def test_same_source_throwing_callback_retry_compiles_with_ordinary_java_catch(monkeypatch):
