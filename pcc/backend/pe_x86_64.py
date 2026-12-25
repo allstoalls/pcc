@@ -65,7 +65,11 @@ def system_dll(symbol: str) -> str:
     if symbol == "CommandLineToArgvW":
         return "SHELL32.dll"
     if symbol == "PathCchSkipRoot":
-        return "PATHCCH.dll"
+        # Modern Windows (10.0.16299+) exposes this through the named
+        # path API-set contract; Pathcch.lib is an import library, not a
+        # guarantee that a physical PATHCCH.dll exists on the target.
+        # https://learn.microsoft.com/en-us/uwp/win32-and-com/win32-apis
+        return "api-ms-win-core-path-l1-1-0.dll"
     if symbol in ("GetProcessMemoryInfo", "K32GetProcessMemoryInfo"):
         return "PSAPI.dll" if symbol == "GetProcessMemoryInfo" else "KERNEL32.dll"
     if symbol in ("BCryptGenRandom",):

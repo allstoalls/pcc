@@ -325,7 +325,7 @@ def _dependency_receipt_data(data):
             if end < 0:
                 raise RuntimeError("unterminated PE import name")
             libraries.append(data[name_at:end].decode("ascii").lower())
-    allowed = {"kernel32.dll", "ntdll.dll", "ws2_32.dll", "shell32.dll", "psapi.dll", "bcrypt.dll", "advapi32.dll", "pathcch.dll"}
+    allowed = {"kernel32.dll", "ntdll.dll", "ws2_32.dll", "shell32.dll", "psapi.dll", "bcrypt.dll", "advapi32.dll", "api-ms-win-core-path-l1-1-0.dll"}
     if set(libraries) - allowed:
         raise RuntimeError("non-system compiler dependencies: " + repr(libraries))
     return {"format": "PE32+", "system_dlls": sorted(libraries),

@@ -91,9 +91,10 @@ def _decision(text, consumed, status):
 
 
 def _real_api(buffer, slot):
-    # Windows-only host reference, no filesystem lookup.
+    # Windows-only host reference via the OS API-set contract. A physical
+    # DLL named after Pathcch.lib is not required (Windows 10.0.16299+).
     import ctypes
-    function = ctypes.WinDLL("pathcch.dll").PathCchSkipRoot
+    function = ctypes.WinDLL("api-ms-win-core-path-l1-1-0.dll").PathCchSkipRoot
     function.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
     function.restype = ctypes.c_int32
     temporary = ctypes.create_string_buffer(bytes(buffer), len(buffer))

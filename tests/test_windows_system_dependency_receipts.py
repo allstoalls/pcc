@@ -15,7 +15,7 @@ from scripts.verify_nolibpython import linked_libraries
 
 EXPECTED_SYSTEM_DLLS = {
     "advapi32.dll", "bcrypt.dll", "kernel32.dll", "ntdll.dll", "psapi.dll",
-    "pathcch.dll", "shell32.dll", "ws2_32.dll",
+    "api-ms-win-core-path-l1-1-0.dll", "shell32.dll", "ws2_32.dll",
 }
 # Exact DLL list in the Windows 2c464414 Stage1 failure receipt. The private
 # temporary-directory DACL introduces Advapi32's security-descriptor parser.
@@ -103,7 +103,7 @@ def test_no_imports_keeps_existing_reader_contracts(tmp_path):
         native.verify_native_image(path)
 
 
-def test_finite_named_abi_policy_does_not_admit_arbitrary_system_symbols():
+def test_finite_named_abi_policy_does_not_admit_arbitrary_system_symbols(tmp_path):
     from pcc.backend.coff_x86_64 import CoffError
     from pcc.backend.pe_x86_64 import system_dll
 
@@ -111,7 +111,16 @@ def test_finite_named_abi_policy_does_not_admit_arbitrary_system_symbols():
     assert system_dll("ConvertStringSecurityDescriptorToSecurityDescriptorW") == "ADVAPI32.dll"
     assert system_dll("NtCreateFile") == "NTDLL.dll"
     assert system_dll("RtlNtStatusToDosError") == "NTDLL.dll"
-    assert system_dll("PathCchSkipRoot") == "PATHCCH.dll"
+    assert system_dll("PathCchSkipRoot") == "api-ms-win-core-path-l1-1-0.dll"
+    # Only the exact documented contract is admitted, not its import-library
+    # spelling, arbitrary API-set family members, or future API versions.
+    for unbound in ("PATHCCH.dll", "api-ms-win-core-path-l1-2-0.dll",
+                    "api-ms-win-core-file-l1-1-0.dll"):
+        path = _image(tmp_path, (*STAGE1_DLLS, unbound))
+        with pytest.raises(RuntimeError, match="non-system compiler dependencies"):
+            bootstrap.dependency_receipt(path)
+        with pytest.raises(AssertionError):
+            native.verify_native_image(path)
     with pytest.raises(CoffError, match="no named system DLL ABI"):
         system_dll("PathCchIsRoot")
     with pytest.raises(CoffError, match="no named system DLL ABI"):
