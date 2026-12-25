@@ -153,6 +153,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'int w(int x){return x;} static int (*p)(int)=(0,w); int main(){ return p(0); }',
     'template<class T> void v(T){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v<int>>(); }',
     'int g(int x)noexcept{return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<g>(1)-2; }',
     'int g(int x){return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<g>(1)-2+h<&g>(2)-3; }',
@@ -226,7 +227,6 @@ GAPS = (
     ('template<class T,class U=long> static U f(T x){return x;} int main(){ int (*p)(int)=f<int>; return p(0); }', 'cpp.unsupported.template-id-values'),
     ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<(0,w)>(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<true?w:nullptr>(0); }', 'cpp.unsupported.non-type-template-parameters'),
-    ('int w(int x){return x;} static int (*p)(int)=(0,w); int main(){ return p(0); }', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 

@@ -119,6 +119,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         c_name=parser._fresh_projection_name('__pcc_cpp_static_'),
     ))
     proof = None
+    symbol.thread_local = thread
     if constexpr:
         from pcc.frontends.cpp.block_constexpr import initializer as constant_initializer
         initializer, proof = constant_initializer(parser, dtype, name.coord)

@@ -318,7 +318,7 @@ INVALID = (
     ('struct S{static constexpr int x=3;};int f(){S::x=1;return 0;}', 'cpp.const-assignment'),
     ('struct S{static constexpr int x;};', 'cpp.unsupported.static-data-members'),
     ('struct P{int a;};struct S{static constexpr P p={1};};int f(){S::p.a=2;return 0;}', 'cpp.const-assignment'),
-    ('int g();struct P{int a;};struct S{static constexpr P p={g()};};', 'cpp.unsupported.dynamic-initialization'),
+    ('int g();struct P{int a;};struct S{static constexpr P p={g()};};', 'cpp.invalid-constexpr-object'),
     ('struct B{int x;};struct D:B{using B::y;};', 'cpp.no-member'),
     ('struct B{int x;};struct C{int x;};struct D:B{using C::x;};', 'cpp.invalid-using-declaration'),
     ('struct B{int x;};struct D:B{private:using B::x;};int f(){D d;return d.x;}', 'cpp.member-access'),

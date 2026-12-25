@@ -8,8 +8,8 @@ the addresses and values that the caller supplied. The members are initialized
 as the defaulted default constructor does it.
 
 A copy or move constructor of the base is not inherited, and neither is one
-whose parameter types a constructor of the derived class has. Constant
-evaluation of an inherited constructor is a gap.
+whose parameter types a constructor of the derived class has. The other bases
+are initialized as the defaulted default constructor does it, too.
 
 A constructor template of the base gives a template of the derived class. The
 two share the signature and the rules that deduce and substitute it. Each

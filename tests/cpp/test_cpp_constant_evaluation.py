@@ -260,6 +260,41 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('former-boundaries', 2052444638, r'''
+#include <atomic>
+''' + RECORDER + r'''
+int made = 3;
+int next() { return ++made; }
+std::atomic<int> counter(next());
+std::atomic<int> constant(7);
+int plain;
+int *writable = const_cast<int *>(&plain);
+int twice(int x) { return x * 2; }
+static int (*function)(int) = (0, twice);
+struct Changed { constexpr Changed(int n) : value(n + 1) { if (n) ++value; } int value; };
+constexpr Changed changed(1), unchanged(0);
+static_assert(changed.value == 3 && unchanged.value == 1, "");
+struct Base { int n; constexpr Base(int k) : n(k) {} };
+struct Inheriting : Base { using Base::Base; };
+constexpr Inheriting inherited(5);
+static_assert(inherited.n == 5, "");
+template <class T> constexpr int sum(T a, const int &c) { return a + c; }
+namespace { thread_local int each = 4; }
+int *mine = &each;
+struct Record { int *p; int n; };
+Record record = {&each, 2};
+int cpp_test_entry() {
+  int sized[sum(3, 4)];
+  static thread_local int inner = 8;
+  static int *address = &inner;
+  *writable = 5;
+  printf("%d %d %d %d %d\n", counter.load(), constant.load(), made, plain, function(21));
+  printf("%d %d %d\n", int(sizeof sized / sizeof *sized), changed.value, inherited.n);
+  each = 6;
+  printf("%d %d %d %d\n", *mine, *record.p + record.n, *address, address == &inner);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'constexpr int f(int n) { int r = 0; while (n--) r += n; return r; } static_assert(f(3) == 4, "");',

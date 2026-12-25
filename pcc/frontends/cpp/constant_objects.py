@@ -191,6 +191,8 @@ class _Projection:
 
 
 def _static(symbol):
+    if getattr(symbol, "thread_local", False):  # [expr.const]/5.2: each thread has an object of its own.
+        return False
     owner = symbol.owner
     return (owner is None or owner.kind in ("namespace", "class") or getattr(symbol, "jump_entry", None) == "static"
             or getattr(symbol, "inline_object", None) is not None)

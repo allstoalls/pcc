@@ -1026,8 +1026,8 @@ standard asks. Reaching that end is undefined, and the program stops there
 ([tests](../tests/cpp/test_cpp_result_paths.py)).
 
 `using Base::Base;` makes the constructors of the direct base candidates for the derived
-class. The base gets the caller's arguments without another copy. Such a constructor has no
-constant evaluation ([tests](../tests/cpp/test_cpp_inherited_constructors.py)). A constructor
+class. The base gets the caller's arguments without another copy, and the other bases and the members
+are initialized by default ([tests](../tests/cpp/test_cpp_inherited_constructors.py)). A constructor
 template is inherited too: the call deduces its arguments, and each specialization forwards to
 that of the base ([tests](../tests/cpp/test_cpp_inherited_constructor_templates.py)).
 

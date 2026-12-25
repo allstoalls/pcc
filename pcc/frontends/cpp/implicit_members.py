@@ -563,7 +563,11 @@ def plan_default(parser, definition, symbol):
             owner = element_class(part.dtype)
             if owner is None or not owner.definition.constructors.overloads:
                 continue
-            selected = (getattr(symbol, "constructor_inherited", None) if isinstance(part, BaseSlot) else None)
+            selected = None
+            if isinstance(part, BaseSlot) and getattr(symbol, "constructor_inherited", None) is not None:
+                specifier, _coord = definition.inherits_constructors
+                if owner is unqualified(specifier.dtype):  # [class.inhctor.init]/1: the others as if defaulted.
+                    selected = symbol.constructor_inherited
             if selected is None:
                 selected = resolve_overload(owner.definition.constructors, [], parser.types, coord, [], [])
             if getattr(selected, "constructor_deleted", False):
