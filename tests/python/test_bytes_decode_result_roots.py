@@ -69,7 +69,7 @@ def test_bytes_decode_publishes_before_error_check_and_cleanup(case):
         # The generic arm publishes into the same output root. A keyword
         # call binds the attribute; a positional one loads the method.
         if '=' in expression:
-            assert re.search(r'@py_obj_call_slots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, ptr '+re.escape(output)+r'\)',body) is not None
+            assert re.search(r'@py_obj_call_keywords_borrowed_roots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, i64 \d+, ptr '+re.escape(output)+r', ptr [^,)]+\)',body) is not None
             lookup_name='py_obj_getattr'
         else:
             assert re.search(r'call i64[^\n]*@py_obj_call_loaded_method_owned_roots\([^\n]*, ptr '+re.escape(output)+r'\)',body) is not None

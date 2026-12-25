@@ -4,8 +4,8 @@ ownership, in real emitted IR.
 Real emitted IR must parse and verify before either positive contracts or
 single-mechanism negative controls run. A keyword, ``msg`` included, is no
 message: CPython's ValueError takes none, so the call goes to the runtime
-class call, which checks it, with the keyword dict an owned operand; the
-retired message-keyword producer no longer appears. Native execution and
+class call, which checks it, with the keyword's value in an owned operand
+root; the retired message-keyword producer no longer appears. Native execution and
 the untested tuple/streaming consumer lanes are not qualified here.
 """
 from __future__ import annotations
@@ -25,19 +25,27 @@ from test_exception_module_live_callee import (
 )
 
 
+def _lent_value(roots, call):
+    """The store that gives ``call`` the address of its keyword's value."""
+    sources = roots.slot(roots.args(call[2])[2])
+    stores = [row for row in roots.rows if row[2].kind == "store" and roots.slot(row[2].data[3]) == sources]
+    assert len(stores) == 1, "the call needs the address of the keyword's value"
+    return stores[0]
+
+
 def _keyword_route_contract(module):
     roots = _roots(module)
-    calls = _calls(roots, "py_obj_call_slots")
+    calls = _calls(roots, "py_obj_call_keywords_borrowed_roots")
     assert len(calls) == 1, "keywords must reach the runtime class call"
     call = calls[0]
-    kwargs = roots.slot(roots.args(call[2])[2])
-    roots.require_owning(kwargs, allow_lifo=True)
-    producers = _calls(roots, "py_dict_new")
-    assert len(producers) == 1, "keyword binding needs an actual dictionary producer"
-    _must_precede(roots, _position(producers[0]), _position(call))
-    for name in ("py_str_utf8", "py_exc_new", "py_exc_new_with_value"):
+    assert roots.args(call[2])[3] == str(1 << 8), "one keyword and no positional argument"
+    lent = _lent_value(roots, call)
+    _must_precede(roots, _position(lent), _position(call))
+    value = roots.slot(lent[2].data[1])
+    roots.require_owning(value, allow_lifo=True)
+    for name in ("py_dict_new", "py_str_utf8", "py_exc_new", "py_exc_new_with_value"):
         assert not _calls(roots, name), "the retired message-keyword producer remains: " + name
-    # The keyword owner protects the dict until the class call consumes it.
+    # The root protects the value until the class call has read it.
     for block, index, ins in roots.rows:
         retired = []
         if roots.called(ins, "pcc_gc_store_root") and roots.args(ins)[1] == "null":
@@ -46,7 +54,7 @@ def _keyword_route_contract(module):
                               + "_preserving_exception")
                  for count in ("one", "two", "three", "four", "five")):
             retired.extend(roots.slot(arg) for arg in roots.args(ins))
-        if kwargs in retired:
+        if value in retired:
             assert not _reaches(roots, (block.name, index + 1), _position(call)), (
                 "keyword owner retired before the class call"
             )
@@ -56,7 +64,7 @@ def _keyword_route_contract(module):
 @pytest.mark.parametrize("parameter", ("value", "value: str"))
 def test_message_keyword_is_checked_by_the_runtime_class_call(tmp_path, monkeypatch, parameter):
     source = ("def consume(first, second=None):\n    return first\n"
-              "def make_value(" + parameter + "):\n    return consume(ValueError(msg=value))\n")
+              "def make_value(" + parameter + "):\n    return consume(ValueError(msg=[value]))\n")
     namespace = {}
     exec(source, namespace)
     with pytest.raises(TypeError, match="takes no keyword arguments"):
@@ -66,17 +74,17 @@ def test_message_keyword_is_checked_by_the_runtime_class_call(tmp_path, monkeypa
 
 
 def test_keyword_route_contract_rejects_owner_retired_before_call(tmp_path, monkeypatch):
-    # The owning root keeps the keyword dict alive into the class call:
+    # The owning root keeps the keyword's value alive into the class call:
     # clearing it just before the call must fail the contract.
     from tests.owned_ir_validation import verify_ir_text
 
     source = ("def consume(first, second=None):\n    return first\n"
-              "def make_value(value: str):\n    return consume(ValueError(msg=value))\n")
+              "def make_value(value: str):\n    return consume(ValueError(msg=[value]))\n")
     module, text = _emit(tmp_path, monkeypatch, source)
     _, call = _keyword_route_contract(module)
     roots = _roots(module)
-    slot = roots.args(call[2])[2]
-    lines = [line for line in _body(text).splitlines() if "@py_obj_call_slots(" in line]
+    slot = _lent_value(roots, call)[2].data[1]
+    lines = [line for line in _body(text).splitlines() if "@py_obj_call_keywords_borrowed_roots(" in line]
     assert len(lines) == 1
     damaged = text.replace(lines[0], "  call void (ptr, ptr) @pcc_gc_store_root(ptr %" + slot
                            + ", ptr null)\n" + lines[0], 1)

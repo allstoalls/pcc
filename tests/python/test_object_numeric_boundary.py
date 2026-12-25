@@ -104,6 +104,12 @@ class ModuloProtocolMemory(SelectionMemory):
         exec(compile(ast.Module(body=body, type_ignores=[]),
                      str(RUNTIME / 'py_protocol_runtime.py'), 'exec'), self.ns)
         self.ns['py_raise_binary_type_error'] = self.binary_type_error
+        self.ns['py_instances_binary_function'] = self.no_direct_binary_call
+
+    def no_direct_binary_call(self, left, right, name, reflected, handled):
+        """No class here has a compiled method: the general selection runs."""
+        self.ns['store_i64'](handled, 0, 0)
+        return None
 
     def binary_type_error(self, prefix, left, right):
         # The runtime names both operand types, as CPython's binop_type_error.

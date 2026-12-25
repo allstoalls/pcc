@@ -200,8 +200,12 @@ def test_attribute_alias_keeps_its_owner_and_each_dynamic_lookup():
     assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 2
     # One collector: no address lease is taken (item 2 (d)).
     assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
-    assert any(copy.source.startswith("%alias.addr") for copy in
-               root_copy_calls(after, local=True, borrowed=False))
+    # The alias has the only other owner, and its slot holds the receiver
+    # during the lookup: the call reads that slot and makes no second owner.
+    assert not any(copy.source.startswith("%alias.addr") for copy in
+                   root_copy_calls(after, local=True, borrowed=False))
+    receiver = re.search(r"@py_obj_getattr\(ptr (%[^ ,]+)", _calls(after, "py_obj_getattr")[1]).group(1)
+    assert re.search(re.escape(receiver) + r" = load ptr, ptr %alias\.addr", after)
     _assert_attribute_parameter_not_cleared(after)
 
 

@@ -21,7 +21,7 @@ def test_fdopen_binding_stays_native(binding,site,tmp_path):
     text=_emit(imports[binding]+'def consume(*, value, **extras):\n    return value\n'
                +'def probe(fd):\n'+bodies[site])
     (tmp_path/'program.ll').write_text(text)
-    assert '@py_obj_call_slots(' in _function(text)
+    assert '@py_obj_call_keywords_borrowed_roots(' in _function(text)
     assert re.search(r'\bcall [^\n]*@py_file_fdopen_function\(',text)
     assert not re.search(r'\bcall [^\n]*@py_cpy_',text)
     assert 'strict.nolib.stub' not in text

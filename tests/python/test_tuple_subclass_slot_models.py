@@ -645,6 +645,7 @@ class CanonicalTupleMemory(SelectionMemory):
             '_object_new_captures':lambda:self.new_tuple(0),
             'py_func_new_bound':self.function_new,
             'py_staticmethod_new':self.staticmethod_new,
+            '_allocator_describe':lambda function, root: 0,
             'py_class_write_namespace_slots':self.write_namespace,
             'py_class_add_method':self.add_method,
         })

@@ -178,23 +178,21 @@ def literal_join(values: list[str]) -> str:
     body = _body(local_text, "owned_pass_worker_commands")
     assert "strict.nolib.stub" not in body
     assert "@py_str_join(" not in body
-    # Rooted current receiver → load method join → rooted callable → call.
-    copy = re.search(
-        r"@pcc_gc_root_copy_local\(ptr (%[\w.]+), ptr %shlex\.addr\.[\w.]+, i64 0\)",
-        body,
-    )
-    assert copy is not None
-    receiver = re.search(
-        r"(%[\w.]+) = load ptr, ptr " + re.escape(copy.group(1)) + r"$",
-        body, re.M,
-    )
-    assert receiver is not None
+    # Receiver in its local's own root → load method join → rooted callable
+    # → call.
     lookup = re.search(
-        r"(%[\w.]+) = call ptr [^\n]*@py_obj_load_method\(ptr "
-        + re.escape(receiver.group(1)) + r", [^\n]*@\.pyattr\.join[,)]",
+        r"(%[\w.]+) = call ptr [^\n]*@py_obj_load_method\(ptr (%[\w.]+), [^\n]*@\.pyattr\.join[,)]",
         body,
     )
     assert lookup is not None
+    receiver = re.search(
+        re.escape(lookup.group(2)) + r" = load ptr, ptr (%[\w.]+)$", body, re.M,
+    )
+    assert receiver is not None
+    assert receiver.group(1).startswith("%shlex.addr") or re.search(
+        re.escape(receiver.group(1)) + r" = select i1 %[\w.]+, ptr @\.pcc\.gc\.null\.slot, ptr %shlex\.addr\.",
+        body,
+    )
     callable_slot = re.search(
         r"store ptr " + re.escape(lookup.group(1)) + r", ptr (%[\w.]+)$",
         body, re.M,

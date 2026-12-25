@@ -267,7 +267,7 @@ def test_os_error_direct_constructor_uses_authoritative_call_slots(expression, s
     text = _emit("def probe():\n    " + statement + " " + expression + "\n")
     body = re.search(r"(?ms)^define[^\n]*@user_binding_probe\([^\n]*\).*?^}", text).group(0)
     # Keywords and unpacking build a tuple; positional arguments need none.
-    assert re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", body)
+    assert re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|keywords_borrowed_roots)\(", body)
     assert "@py_obj_str(" not in body
     assert not re.search(r"@py_exc_new\(i64 (?:14|3[4-9]|4[0-8]),", body)
     assert "@py_cpy_" not in body

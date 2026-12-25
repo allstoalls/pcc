@@ -310,7 +310,7 @@ def _calls(body, helper):
 
 def _rooted_calls(body):
     """The calls through a rooted callable slot, whatever carries the arguments."""
-    return _calls(body, "py_obj_call_(?:slots|value_roots|vector_borrowed_roots)")
+    return _calls(body, "py_obj_call_(?:slots|value_roots|vector_borrowed_roots|keywords_borrowed_roots)")
 
 
 def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
@@ -353,14 +353,12 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     assert _calls(body, "py_obj_call_method_snapshot") == 1
     assert _rooted_calls(body) == 1
     assert _calls(body, "py_obj_getattr") == 0
-    for name in ("snapshot_alias", "snapshot_default"):
-        body = _body(text, name)
-        assert _calls(body, "py_obj_load_method_snapshot") == 1, name
-        assert _calls(body, "py_obj_call_method_snapshot") == 1, name
-    # No subclass overrides ``number`` or ``fail``: the hinted body is called
-    # when the live method is that one, and any other receiver takes the call
-    # an unannotated receiver takes. Neither arm builds a bound method.
-    for name, method in (("plain_scalar", "number"), ("snapshot_error", "fail")):
+    # No subclass overrides ``number``, ``fail`` or ``keep``: the hinted body
+    # is called when the live method was that one before the arguments ran,
+    # which may store an attribute of its name. Any other receiver takes the
+    # call an unannotated receiver takes. Neither arm builds a bound method.
+    for name, method in (("plain_scalar", "number"), ("snapshot_error", "fail"),
+                         ("snapshot_alias", "keep"), ("snapshot_default", "keep")):
         body = _body(text, name)
         assert _calls(body, "py_obj_method_has_native_entry") == 1, name
         assert _calls(body, "user_provider_Plain_" + method) == 1, name

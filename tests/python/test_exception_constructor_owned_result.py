@@ -204,7 +204,7 @@ def test_exception_constructor_message_keyword_takes_the_class_call(tmp_path, mo
         namespace["make_value"]()
     _, text = _emit(tmp_path, monkeypatch, source)
     body = _body(text)
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_keywords_borrowed_roots(" in body
     assert not re.search(r"@py_exc_new(?:_with_value)?\(i64 2,", body)
     assert "sentinel" not in body
 

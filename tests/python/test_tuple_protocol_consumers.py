@@ -324,6 +324,9 @@ class ConsumerModel:
                        self, 'pending', self.new('exception',80,(3,'conversion result'))),
                    py_raise_owned=raise_owned, py_tuple_new=self.tuple_new,
                    py_tuple_set_item=self.tuple_set,
+                   # No class here has a compiled method: the named protocol runs.
+                   py_instance_protocol_call=self.no_direct_call,
+                   py_instances_binary_function=self.no_direct_call,
                    py_obj_special_call_slots=self.special,
                    py_obj_binary_special_call_slots=self.binary,
                    py_obj_truthy=truth, py_int_to_i64=integer,
@@ -350,6 +353,9 @@ class ConsumerModel:
                     selected.append(node)
             exec(compile(ast.Module(body=selected,type_ignores=[]),filename,'exec'),env)
         return env
+
+    def no_direct_call(self, *arguments):
+        self.store(arguments[-1], 0, 0)
 
     def assert_clean(self):
         assert not self.frames
