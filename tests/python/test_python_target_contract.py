@@ -11,10 +11,9 @@ from pcc.driver import python_target
 from pcc.frontends.python.codegen.control_flow_lowering import ControlFlowLoweringMixin
 from pcc.frontends.python.codegen.native_system import NativeSystemLoweringMixin
 from pcc.frontends.python.parser import parse
+import tests.python.pcc_sys_port  # noqa: F401  before pcc's sys
 from tests.python.python_target_canary import PYTHON_TARGET_SOURCE, PYTHON_TARGET_STDOUT
 
-# pcc's sys takes SimpleNamespace from pcc's own module, which the host lacks.
-host_sys.modules.setdefault("_namespace", importlib.import_module("pcc.stdlib._namespace"))
 platform, sys, sysconfig = (importlib.import_module("pcc.stdlib." + name) for name in ("platform", "sys", "sysconfig"))
 
 

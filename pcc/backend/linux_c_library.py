@@ -13,30 +13,31 @@ from .elf_x86_64 import EM_X86_64
 
 _NAMES = """
     _Exit __assert_fail __cxa_atexit __cxa_finalize __errno_location __fprintf_chk __memcpy_chk
-    __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __strcpy_chk __vsnprintf_chk _exit abort abs accept access acos acosf acosh acoshf alarm aligned_alloc
-    arc4random_buf asin asinf asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol
-    atoll bind bsearch bzero calloc cbrt ccos ccosh ceil ceilf chmod cimag cimagf clock close conj
-    connect copysign cos cosf cosh creal crealf csin csinh ctan ctanh difftime dlclose dlerror
-    dlopen dlsym erf erfc exit exp exp2 explicit_bzero expm1 fabs fabsf fchmod fchown fclose fcntl
-    ferror fflush fgetc fgets fileno floor fmod fmodf fopen fork fprintf fputs fread free frexp
-    fseek fstat fsync ftell ftruncate fwrite getc getcwd getenv geteuid getpagesize getpeername
-    getpid getrlimit getrusage getsockname getsockopt gettimeofday htonl htons hypot isalnum isalpha
-    isatty isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper iswalnum iswalpha
-    iswcntrl iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp listen llabs
-    localeconv localtime localtime_r log log10 log1p log1pf log2 log2f logf lseek lstat madvise
-    malloc malloc_usable_size memalign memchr memcmp memcpy memmove mempcpy memrchr memset mkdir
-    mmap modf modff mprotect munmap nanosleep nextafter ntohl ntohs open pclose pipe poll popen
-    posix_memalign pow pread printf pthread_cond_broadcast pthread_cond_destroy pthread_cond_init
+    __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __strcpy_chk __vsnprintf_chk _exit
+    abort abs accept access acos acosf acosh acoshf alarm aligned_alloc arc4random_buf asin asinf
+    asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol atoll bind bsearch bzero
+    calloc cbrt ccos ccosh ceil ceilf chmod cimag cimagf clock close conj connect copysign cos cosf
+    cosh creal crealf csin csinh ctan ctanh difftime dlclose dlerror dlopen dlsym erf erfc exit exp
+    exp2 explicit_bzero expm1 fabs fabsf fchmod fchown fclose fcntl fdopen ferror fflush fgetc fgets
+    fileno floor fmod fmodf fopen fork fprintf fputc fputs fread free frexp fseek fstat fsync ftell
+    ftruncate fwrite getc getcwd getenv geteuid getpagesize getpeername getpid getrlimit getrusage
+    getsockname getsockopt gettimeofday htonl htons hypot isalnum isalpha isatty isblank iscntrl
+    isdigit isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl iswdigit
+    iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp listen llabs localeconv
+    localtime localtime_r log log10 log1p log1pf log2 log2f logf lseek lstat madvise malloc
+    malloc_usable_size memalign memchr memcmp memcpy memmove mempcpy memrchr memset mkdir mmap modf
+    modff mprotect munmap nanosleep nextafter ntohl ntohs open pclose pipe poll popen posix_memalign
+    pow pread printf pthread_cond_broadcast pthread_cond_destroy pthread_cond_init
     pthread_cond_signal pthread_cond_timedwait pthread_cond_wait pthread_create pthread_detach
     pthread_join pthread_mutex_destroy pthread_mutex_init pthread_mutex_lock pthread_mutex_trylock
-    pthread_mutex_unlock puts pwrite qsort read readlink realloc recv remove rint rintf rmdir round
-    roundf scalbn sched_yield send setenv setitimer setlocale setpgid setrlimit setsockopt shutdown
-    sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sin sinf sinh snprintf
-    socket sprintf sqrt stat stderr stdin stdout strcat strchr strchrnul strcmp strcoll strcpy
-    strcspn strerror strftime strlen strncmp strncpy strnlen strpbrk strrchr strspn strstr strtod
-    strtol strtoll strtoul strtoull sysconf tan tanf tanh time tolower toupper towlower towupper
-    trunc truncf unlink unsetenv usleep utime utimes vfprintf vprintf vsnprintf waitpid wcwidth
-    write
+    pthread_mutex_unlock putc putchar puts pwrite qsort read readlink realloc recv remove rint rintf
+    rmdir round roundf scalbn sched_yield send setenv setitimer setlocale setpgid setrlimit
+    setsockopt shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sin
+    sinf sinh snprintf socket sprintf sqrt stat stderr stdin stdout strcat strchr strchrnul strcmp
+    strcoll strcpy strcspn strerror strftime strlen strncmp strncpy strnlen strpbrk strrchr strspn
+    strstr strtod strtol strtoll strtoul strtoull sysconf tan tanf tanh time tmpfile tolower toupper
+    towlower towupper trunc truncf unlink unsetenv usleep utime utimes vfprintf vprintf vsnprintf
+    waitpid wcwidth write
 """.split()
 _X86_64_NAMES = """
     acoshl acosl asinl atan2l atanl cimagl copysignf copysignl creall feclearexcept feraiseexcept
@@ -53,10 +54,20 @@ def c_library_names(machine: int) -> tuple:
     return tuple(_NAMES + _X86_64_NAMES if machine == EM_X86_64 else _NAMES)
 
 
-def exports_for_libraries(undefined, machine: int) -> tuple:
+# What a program calls that opens a library: the first in C and through
+# pcc.unsafe, the others where a Python program imports an extension module.
+_OPENING = ("dlopen", "py_native_extension_import", "py_native_extension_import_by_name")
+
+
+def exports_for_libraries(undefined, machine: int, extensions: bool = False) -> tuple:
     """What a program publishes, by the names its own objects leave undefined.
 
     The runtime archive refers to ``dlopen`` on error paths of every program.
-    Only a program that calls it itself needs the whole C library in its image.
+    Only a program that opens libraries needs the whole C library in its
+    image: it calls ``dlopen`` itself, or it publishes the C API and imports
+    extension modules.
     """
-    return c_library_names(machine) if "dlopen" in undefined else ()
+    for name in _OPENING if extensions else _OPENING[:1]:
+        if name in undefined:
+            return c_library_names(machine)
+    return ()

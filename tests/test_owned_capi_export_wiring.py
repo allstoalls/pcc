@@ -57,7 +57,6 @@ def _files(tmp_path):
 
 def _validate(**kwargs):
     kwargs.pop("target_triple", None)
-    kwargs.pop("export_table_only", None)
     contract.validate_pcc_self_link_surface(
         "pcc", native_extension_exports_supported=True, **kwargs,
     )
@@ -201,7 +200,7 @@ def test_pipeline_wrapper_runs_real_verified_consuming_object_link(tmp_path, mon
 
 
 @pytest.mark.parametrize("changes", [
-    {"target_triple": "aarch64-unknown-linux-gnu"},
+    {"target_triple": "x86_64-pc-windows-gnu"},
     {"semantic_layout_policy": "unsupported-policy"},
     {"verified_capi_export_symbols": None},
     {"pcc_asm_inputs": ("unused.s",)},

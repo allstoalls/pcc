@@ -5,15 +5,18 @@ defines one of these names itself links that module without a duplicate.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_ptr, c_void, extern
+from pcc.extern import (
+    c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern,
+)
 from pcc.unsafe import (
-    load_i8, load_i64, null, ptr_is_null, stack_alloc, store_i64, syscall6,
-    target_platform_machine,
+    close, cstr, load_i8, load_i64, memcpy, null, ptr_add, ptr_is_null, stack_alloc, store_i8,
+    store_i64, strlen, syscall6, target_platform_machine,
 )
 
 __pcc_freestanding__ = True
 
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
+pcc_stdio_fdopen = extern("pcc_stdio_fdopen", (c_int64, c_ptr, c_int64, c_int64), c_ptr)
 
 
 @c_abi_export("pcc_linux_file_call_number")
@@ -122,3 +125,37 @@ def gettimeofday_c(output: c_ptr, zone: c_ptr) -> i64:
 @c_abi_typed_export("geteuid", "i32", ())
 def geteuid_c() -> i64:
     return syscall6(_number(107, 175), 0, 0, 0, 0, 0, 0)
+
+
+@c_abi_typed_export("fdopen", "ptr", ("i32", "ptr"))
+def fdopen_c(fd: i64, mode: c_ptr) -> c_ptr:
+    return pcc_stdio_fdopen(fd, mode, 1, -1)
+
+
+@c_abi_typed_export("tmpfile", "ptr", ())
+def tmpfile_c() -> c_ptr:
+    """A stream over a new file that has no name and goes away when it closes."""
+    path = stack_alloc(32)
+    prefix = cstr("/tmp/pcc-")
+    start: i64 = strlen(prefix)
+    memcpy(path, prefix, start)
+    store_i8(path, start + 16, 0)
+    fd: i64 = -17
+    left: i64 = 100
+    while fd == -17 and left > 0:  # EEXIST
+        syscall6(_number(318, 278), ptr_add(path, start), 16, 0, 0, 0, 0)  # getrandom
+        index: i64 = start
+        while index < start + 16:
+            store_i8(path, index, 97 + (load_i8(path, index) & 15))
+            index = index + 1
+        # O_RDWR, O_CREAT, O_EXCL and O_CLOEXEC; only the owner may open it.
+        fd = syscall6(_number(257, 56), -100, path, 524482, 384, 0, 0)
+        left = left - 1
+    if fd < 0:
+        pcc_errno_set(0 - fd)
+        return null()
+    syscall6(_number(263, 35), -100, path, 0, 0, 0, 0)
+    stream = pcc_stdio_fdopen(fd, cstr("w+"), 1, -1)
+    if ptr_is_null(stream):
+        close(fd)
+    return stream

@@ -982,8 +982,10 @@ def _collect_multi_source_relative_closure(
         for target_src, target_mod in targets:
             if target_mod in seen:
                 continue
-            if target_mod in unlinked and _native_stdlib_root_for_path(target_src) is not None:
-                # The passes for library modules add it where a program can reach it.
+            if ((target_mod in unlinked or not provider_exists(target_mod))
+                    and _native_stdlib_root_for_path(target_src) is not None):
+                # The passes for library modules add an unlinked one where a
+                # program can reach it. Another platform's stays out.
                 continue
             target_src = str(os.path.abspath(target_src))
             seen[target_mod] = target_src
@@ -2491,6 +2493,10 @@ def _expand_native_extension_module_object_ports(
             if module_name in ("PyErr_WarnEx", "_PyErr_WarnEx", "PyErr_WarnFormat", "_PyErr_WarnFormat"):
                 if "warnings" not in seen:
                     _admit_native_extension_stdlib_port("warnings", ordered_srcs, ordered_mods, seen)
+                continue
+            if module_name in ("Py_GenericAlias", "_Py_GenericAlias"):
+                if "_pcc_type_alias" not in seen:
+                    _admit_native_extension_stdlib_port("_pcc_type_alias", ordered_srcs, ordered_mods, seen)
                 continue
             # PyEval_GetBuiltins and PyImport_AddModule("builtins") give the
             # compiled builtins module, which the compiler otherwise lowers

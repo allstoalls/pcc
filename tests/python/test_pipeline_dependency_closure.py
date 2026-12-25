@@ -528,7 +528,9 @@ def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):
     )[1]
     assert set(linked) <= set(names)
     assert not set(absent) & set(names)
-    assert len(names) <= limit, sorted(names)
+    # The limits count the modules on macOS. Linux has more parts of time and socket.
+    parts = {"_time_search", "_socket_inet", "_socket_names"}
+    assert len(set(names) - parts) <= limit, sorted(names)
 
 
 def test_named_links_of_a_program_whose_name_ends_like_a_library_module(tmp_path):

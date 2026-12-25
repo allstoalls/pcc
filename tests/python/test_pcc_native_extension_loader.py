@@ -1,10 +1,10 @@
 """pcc-native CPython extension loading under strict no-libpython.
 
-On macOS arm64 pcc's own linker makes every program here. It exports the C API
-that an extension calls back. An x86_64 Mac still uses the platform linker
-(``PCC_SELF_LINK=cc``), because the owned link of these programs is not checked
-there. A Linux program starts and runs without the host C library, so neither
-linker gives it a loader for extensions (see ``cext_link_oracle``).
+On macOS arm64 and Linux pcc's own linker makes every program here. It exports
+the C API that an extension calls back. A Linux program also exports its C
+library, so the extensions that the host compiler builds here use that one. An
+x86_64 Mac still uses the platform linker (``PCC_SELF_LINK=cc``), because the
+owned link of these programs is not checked there.
 """
 
 from __future__ import annotations
@@ -23,9 +23,9 @@ REPO = repo_root()
 if not (REPO / "utils" / "fake_libc_include" / "Python.h").exists():
     REPO = REPO / "pcc"
 
-pytestmark = pytest.mark.pcc_gate(platforms=("darwin",))
+pytestmark = pytest.mark.pcc_gate(platforms=("darwin", "linux"))
 
-_SELF_LINK = "pcc" if sys.platform == "darwin" and platform.machine() == "arm64" else "cc"
+_SELF_LINK = "cc" if sys.platform == "darwin" and platform.machine() != "arm64" else "pcc"
 
 
 def _compile_extension(tmp_path: Path, module_name: str, source: str) -> Path:
@@ -668,7 +668,7 @@ def _compile_linksym_extension(tmp_path: Path) -> Path:
     # returns a bitset; 31 = all five correct:
     #   1  PyTuple_GetSlice((10,20,30,40)[1:3]) -> (20,30)
     #   2  PyObject_AsFileDescriptor(PyLong(7)) -> 7
-    #   4  Py_GenericAlias(origin=PyLong(99), NULL) -> origin (value 99 preserved)
+    #   4  Py_GenericAlias(origin=PyLong(99), None).__origin__ -> 99
     #   8  PyUnicode_AsLatin1String("Ab") -> b"Ab"
     #   16 PyErr_NormalizeException(NULL triple) -> no-op, error state stays clear
     return _compile_extension(
@@ -692,7 +692,8 @@ def _compile_linksym_extension(tmp_path: Path) -> Path:
         "    if (PyObject_AsFileDescriptor(fd) == 7) r += 2;\n"
         "    PyObject *origin = PyLong_FromLong(99);\n"
         "    PyObject *ga = Py_GenericAlias(origin, Py_None);\n"
-        "    if (ga != NULL && PyLong_AsLong(ga) == 99) r += 4;\n"
+        '    PyObject *made = ga == NULL ? NULL : PyObject_GetAttrString(ga, "__origin__");\n'
+        "    if (made != NULL && PyLong_AsLong(made) == 99) r += 4;\n"
         '    PyObject *u = PyUnicode_FromString("Ab");\n'
         "    PyObject *b = PyUnicode_AsLatin1String(u);\n"
         "    if (b != NULL && PyBytes_Size(b) == 2) {\n"
@@ -2674,10 +2675,9 @@ def _compile_errno_extension(tmp_path: Path) -> Path:
         "#define PY_SSIZE_T_CLEAN\n"
         "#include <Python.h>\n"
         "#include <errno.h>\n"
-        "extern int *__error(void);\n"
         "static PyObject *fetch_message(PyObject *filename, int code) {\n"
         "  PyObject *type = NULL, *value = NULL, *traceback = NULL;\n"
-        "  *__error() = code;\n"
+        "  errno = code;\n"
         "  if (filename == NULL) PyErr_SetFromErrno(PyExc_OSError);\n"
         "  else PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, filename);\n"
         "  PyErr_Fetch(&type, &value, &traceback);\n"

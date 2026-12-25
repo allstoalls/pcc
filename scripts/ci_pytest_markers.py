@@ -33,6 +33,7 @@ from scripts.ci_stage1_bundle import (
 from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
 )
+from scripts.ci_failed_tests import print_failed_tests
 from scripts.ci_pytest_shards import (
     DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard,
     torture_shard, torture_partition_inventory, validate_torture_inventory,
@@ -655,8 +656,12 @@ def run(args):
             except BaseException:
                 pass
         started = time.monotonic()
+        guard_failed = False
         try:
             run_guarded(directory, args.marker, env, args.platform, partition=partition)
+        except Exception:
+            guard_failed = True
+            raise
         finally:
             receipt["guard_elapsed_s"] = time.monotonic() - started
             if (directory / "result.json").is_file():
@@ -677,6 +682,8 @@ def run(args):
                            command, TIMEOUTS[args.marker], args.platform, timing_fresh)
                 except BaseException:
                     pass
+            if guard_failed:
+                print_failed_tests(reports / "live.jsonl")
         if partition == "pressure":
             require(json.loads((reports / "receipt.json").read_text())["status"] == "PASS",
                     "the pressure owner did not finish its own checks")

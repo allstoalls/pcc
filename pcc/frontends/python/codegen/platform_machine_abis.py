@@ -13,6 +13,8 @@ PLATFORM_MACHINE_ABIS = {
     "atexit": ("(c_ptr,)", "c_int32"),
     # The owned formatter: buffer, capacity, stream, format, argument cursor.
     "pcc_stdio_format_core": ("(c_ptr,c_int64,c_ptr,c_ptr,c_ptr)", "c_int64"),
+    # Descriptor, mode, whether the stream owns it, buffer size.
+    "pcc_stdio_fdopen": ("(c_int64,c_ptr,c_int64,c_int64)", "c_ptr"),
     "fflush": ("(c_ptr,)", "c_int32"),
     # Owned numeric leaves behind the Windows C library's float functions.
     "ceil": ("(c_double,)", "c_double"),

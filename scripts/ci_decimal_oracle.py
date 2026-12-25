@@ -136,7 +136,9 @@ def prepare(root, marker, partition, shard, *, install_dir, github_env, receipt,
             # before the marker owner forbids Python downloads inside tests.
             managed_env = dict(env, UV_PYTHON_INSTALL_DIR=str(install_dir))
             install = ["uv", "python", "install", "--managed-python", "--no-bin", version]
-            found = ["uv", "python", "find", "--managed-python", "--no-project", version]
+            # --no-project alone still permits the active or nearby venv.
+            # Resolve only the separately installed managed base interpreter.
+            found = ["uv", "python", "find", "--system", "--managed-python", "--no-project", version]
             for command, timeout in ((install, 180), (found, 30)):
                 result = run(command, cwd=root, env=managed_env, capture_output=True,
                              text=True, timeout=timeout)
