@@ -74,7 +74,7 @@ class lock_guard {
   typedef _Mutex mutex_type;
 
   explicit lock_guard(mutex_type &__m) : __held(&__m) { __held->lock(); }
-  lock_guard(mutex_type &__m, adopt_lock_t) : __held(&__m) {}
+  lock_guard(mutex_type &__m, const adopt_lock_t &) : __held(&__m) {}
   ~lock_guard() { __held->unlock(); }
   lock_guard(const lock_guard &) = delete;
   lock_guard &operator=(const lock_guard &) = delete;
@@ -137,7 +137,7 @@ template<class... _Mutexes>
 class scoped_lock {
  public:
   explicit scoped_lock(_Mutexes &...__m) : __held(__m...) { std::lock(__m...); }
-  explicit scoped_lock(adopt_lock_t, _Mutexes &...__m) : __held(__m...) {}
+  explicit scoped_lock(const adopt_lock_t &, _Mutexes &...__m) : __held(__m...) {}
   ~scoped_lock() { std::apply([](_Mutexes &...__m) { (__m.unlock(), ...); }, __held); }
   scoped_lock(const scoped_lock &) = delete;
   scoped_lock &operator=(const scoped_lock &) = delete;
@@ -150,7 +150,7 @@ template<>
 class scoped_lock<> {
  public:
   explicit scoped_lock() {}
-  explicit scoped_lock(adopt_lock_t) {}
+  explicit scoped_lock(const adopt_lock_t &) {}
   scoped_lock(const scoped_lock &) = delete;
   scoped_lock &operator=(const scoped_lock &) = delete;
 };
@@ -161,7 +161,7 @@ class scoped_lock<_Mutex> {
   typedef _Mutex mutex_type;
 
   explicit scoped_lock(mutex_type &__m) : __held(&__m) { __held->lock(); }
-  explicit scoped_lock(adopt_lock_t, mutex_type &__m) : __held(&__m) {}
+  explicit scoped_lock(const adopt_lock_t &, mutex_type &__m) : __held(&__m) {}
   ~scoped_lock() { __held->unlock(); }
   scoped_lock(const scoped_lock &) = delete;
   scoped_lock &operator=(const scoped_lock &) = delete;

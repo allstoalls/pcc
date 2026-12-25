@@ -59,9 +59,9 @@ class shared_lock {
 
   shared_lock() noexcept : __held(nullptr), __owns(false) {}
   explicit shared_lock(mutex_type &__m) : __held(&__m), __owns(false) { __m.lock_shared(); __owns = true; }
-  shared_lock(mutex_type &__m, defer_lock_t) noexcept : __held(&__m), __owns(false) {}
-  shared_lock(mutex_type &__m, try_to_lock_t) : __held(&__m), __owns(__m.try_lock_shared()) {}
-  shared_lock(mutex_type &__m, adopt_lock_t) : __held(&__m), __owns(true) {}
+  shared_lock(mutex_type &__m, const defer_lock_t &) noexcept : __held(&__m), __owns(false) {}
+  shared_lock(mutex_type &__m, const try_to_lock_t &) : __held(&__m), __owns(__m.try_lock_shared()) {}
+  shared_lock(mutex_type &__m, const adopt_lock_t &) : __held(&__m), __owns(true) {}
   ~shared_lock() { if (__owns) __held->unlock_shared(); }
   shared_lock(const shared_lock &) = delete;
   shared_lock &operator=(const shared_lock &) = delete;

@@ -13,6 +13,7 @@
 
 namespace std {
 
+// The constructors take these by reference: arm64 Linux has no class arguments by value yet.
 struct defer_lock_t { explicit defer_lock_t() = default; };
 struct try_to_lock_t { explicit try_to_lock_t() = default; };
 struct adopt_lock_t { explicit adopt_lock_t() = default; };
@@ -27,9 +28,9 @@ class unique_lock {
 
   unique_lock() noexcept : __held(nullptr), __owns(false) {}
   explicit unique_lock(mutex_type &__m) : __held(&__m), __owns(false) { __m.lock(); __owns = true; }
-  unique_lock(mutex_type &__m, defer_lock_t) noexcept : __held(&__m), __owns(false) {}
-  unique_lock(mutex_type &__m, try_to_lock_t) : __held(&__m), __owns(__m.try_lock()) {}
-  unique_lock(mutex_type &__m, adopt_lock_t) : __held(&__m), __owns(true) {}
+  unique_lock(mutex_type &__m, const defer_lock_t &) noexcept : __held(&__m), __owns(false) {}
+  unique_lock(mutex_type &__m, const try_to_lock_t &) : __held(&__m), __owns(__m.try_lock()) {}
+  unique_lock(mutex_type &__m, const adopt_lock_t &) : __held(&__m), __owns(true) {}
   ~unique_lock() { if (__owns) __held->unlock(); }
   unique_lock(const unique_lock &) = delete;
   unique_lock &operator=(const unique_lock &) = delete;
