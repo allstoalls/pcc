@@ -479,7 +479,9 @@ class Condition:
         This method is deprecated, use notify_all() instead.
 
         """
-        _warn_deprecated('notifyAll() is deprecated, use notify_all() instead')
+        import warnings
+        warnings.warn('notifyAll() is deprecated, use notify_all() instead',
+                      DeprecationWarning, stacklevel=2)
         self.notify_all()
 
 
@@ -653,7 +655,9 @@ class Event:
         This method is deprecated, use is_set() instead.
 
         """
-        _warn_deprecated('isSet() is deprecated, use is_set() instead')
+        import warnings
+        warnings.warn('isSet() is deprecated, use is_set() instead',
+                      DeprecationWarning, stacklevel=2)
         return self.is_set()
 
     def set(self):

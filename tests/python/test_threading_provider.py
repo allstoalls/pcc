@@ -27,8 +27,7 @@ def test_a_program_with_threads_compiles_a_small_provider(tmp_path):
     modules = _closure(tmp_path, "import threading\nthreading.Thread(target=print).start()\n")
     assert {"threading", "_thread"} <= modules
     # traceback, warnings, functools and weakref bring in the parser and re.
-    # As in CPython, threading registers a function that os.fork() calls.
-    assert not {"builtins", "types", "re", "traceback", "warnings", "functools", "weakref"} & modules
+    assert not {"builtins", "types", "re", "os", "traceback", "warnings", "functools", "weakref"} & modules
 
 
 PROGRAM = '''\
