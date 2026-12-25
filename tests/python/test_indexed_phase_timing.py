@@ -714,6 +714,17 @@ def _source_function(relative, name):
     return next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name)
 
 
+def _program_source_function():
+    # The routing entry scopes annotation policy and delegates actual
+    # compilation to _compile_program. Test the real body, while checking
+    # that the production wrapper actually reaches it.
+    routed = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
+    calls = [node for node in ast.walk(routed) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "_compile_program"]
+    assert len(calls) == 1
+    return _source_function("pcc/frontends/python/pipeline.py", "_compile_program")
+
+
 def _has_phase(node, phase):
     return any(isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
                and call.func.attr == "begin" and call.args
@@ -1048,7 +1059,7 @@ def test_mock_elf_tail_keeps_operation_and_cleanup_error_precedence(
 def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
     monkeypatch, enabled, failure, secondary, error_type, sink_failure,
 ):
-    function = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
+    function = _program_source_function()
     branch = next(node for node in function.body if isinstance(node, ast.If) and _has_phase(node, "runtime_verify"))
     operations, ticks = [], []
     error, secondary_error = error_type("original operation"), error_type("original cleanup")
@@ -1174,7 +1185,7 @@ def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
 @pytest.mark.parametrize("policy", (False, True))
 @pytest.mark.parametrize("defer", ("", "PCC_DEFER_SELF_LINK_PLAN", "PCC_DEFER_FRONTEND_CODEGEN_PLAN"))
 def test_coordinator_construction_uses_existing_direct_policy_on_supported_hosts(monkeypatch, platform, direct, policy, defer):
-    function = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
+    function = _program_source_function()
     blocks = [node for node in ast.walk(function) if isinstance(node, ast.If)
               and isinstance(node.test, ast.Name) and node.test.id == "direct_emit"
               and any(isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
@@ -1202,7 +1213,7 @@ def test_coordinator_construction_uses_existing_direct_policy_on_supported_hosts
 
 @pytest.mark.parametrize("failure", ("policy", "construct"))
 def test_coordinator_setup_baseexception_cannot_change_build(monkeypatch, failure):
-    function = _source_function("pcc/frontends/python/pipeline.py", "_compile_python_multi_routed")
+    function = _program_source_function()
     block = next(node for node in ast.walk(function) if isinstance(node, ast.If)
                  and isinstance(node.test, ast.Name) and node.test.id == "direct_emit"
                  and "CoarsePhaseTiming" in ast.unparse(node))
