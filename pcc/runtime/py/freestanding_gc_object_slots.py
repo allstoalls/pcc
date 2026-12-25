@@ -686,8 +686,10 @@ def pcc_gc_visit_object_slots_slice(
             cursor = cursor + 1
             examined = examined + 1
     elif family == 3:
-        # Two positions per entry, its key and its value; a deleted entry
-        # (no key) is counted and not visited.
+        # Two positions per entry; a deleted entry (no key) is counted and not
+        # visited. The value comes first: a visitor may empty the slot that it
+        # is given, and an entry whose key went first would look deleted here
+        # and keep the reference to its value for good.
         while cursor < total and examined < limit:
             entries = load_ptr(o, abi_constant("object.dict.entries_offset"))
             entry_offset: i64 = (cursor >> 1) * abi_constant("object.dict_entry.size")
@@ -695,9 +697,9 @@ def pcc_gc_visit_object_slots_slice(
                 load_ptr(entries, entry_offset + abi_constant("object.dict_entry.key_offset"))
             ) == 0:
                 if (cursor & 1) == 0:
-                    entry_offset = entry_offset + abi_constant("object.dict_entry.key_offset")
-                else:
                     entry_offset = entry_offset + abi_constant("object.dict_entry.value_offset")
+                else:
+                    entry_offset = entry_offset + abi_constant("object.dict_entry.key_offset")
                 call_void_ptr_i64_ptr(visitor, ptr_add(entries, entry_offset), 1, context)
             cursor = cursor + 1
             examined = examined + 1

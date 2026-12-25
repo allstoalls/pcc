@@ -7,7 +7,8 @@ pcc_gc_visit_object_slots is the one unbounded slice. For each layout family
 the slices, at every limit, must visit the same slots with the same roles in
 the same order as the whole visit, count every position (an absent dict entry
 or a list without items included) and report the next cursor, or -1 at the
-end.
+end. A visitor may empty the slot that it is given, as the collector's clearing
+does, and must then still be given every other slot of the object.
 """
 
 from __future__ import annotations
@@ -75,6 +76,11 @@ static void visitor(void *slot, int64_t role, void *context) {
     seen++;
 }
 
+static void emptying_visitor(void *slot, int64_t role, void *context) {
+    visitor(slot, role, context);
+    *(void **)slot = 0;
+}
+
 static void put32(unsigned char *base, int offset, int32_t value) {
     memcpy(base + offset, &value, 4);
 }
@@ -99,6 +105,24 @@ static void name_slot(void *slot) {
     }
 }
 
+/* The slots of a visit that empties each one are those of a visit that leaves them. */
+static void check_emptying(const char *name, void **whole_slot, int whole) {
+    static int64_t object_copy[32];
+    static int64_t aux_copy[32];
+    memcpy(object_copy, object_words, sizeof(object_words));
+    memcpy(aux_copy, aux_words, sizeof(aux_words));
+    seen = 0;
+    pcc_gc_visit_object_slots(object_bytes, emptying_visitor, 0);
+    int same = seen == whole;
+    for (int i = 0; same && i < whole && i < 64; i++) same = seen_slot[i] == whole_slot[i];
+    if (!same) {
+        printf("%s emptied: %d of %d slots\n", name, seen, whole);
+        failures++;
+    }
+    memcpy(object_words, object_copy, sizeof(object_words));
+    memcpy(aux_words, aux_copy, sizeof(aux_words));
+}
+
 static void check(const char *name, int64_t total) {
     void *whole_slot[64];
     int64_t whole_role[64];
@@ -113,6 +137,7 @@ static void check(const char *name, int64_t total) {
         printf("r%d", (int)seen_role[i]);
     }
     printf("\n");
+    check_emptying(name, whole_slot, whole);
     static const int64_t limits[4] = {1, 2, 3, 1000};
     for (int l = 0; l < 4; l++) {
         int64_t limit = limits[l];
@@ -293,7 +318,7 @@ def test_slices_continue_the_whole_visit(tmp_path, pcc_runtime_archive):
         "list h1 a0r1 a8r1 a16r1\n"
         "itemless h1\n"
         "tuple h1 o24r1 o32r1 o40r1\n"
-        "dict h1 a8r1 a16r1 a56r1 a64r1\n"
+        "dict h1 a16r1 a8r1 a64r1 a56r1\n"
         "func h1 o24r1 o32r1 o64r1 o80r1 o88r1\n"
         "func fixed exact\n"
         "file h1 o56r1 o64r1\n"
