@@ -43,6 +43,9 @@ ATOMIC = {
     "__atomic_compare_exchange_n": "pvwoo",
     "__atomic_fetch_add": "vo", "__atomic_fetch_sub": "vo", "__atomic_fetch_and": "vo",
     "__atomic_fetch_or": "vo", "__atomic_fetch_xor": "vo",
+    # These give the new value.
+    "__atomic_add_fetch": "vo", "__atomic_sub_fetch": "vo", "__atomic_and_fetch": "vo",
+    "__atomic_or_fetch": "vo", "__atomic_xor_fetch": "vo",
 }
 FENCES = frozenset(("__atomic_thread_fence", "__atomic_signal_fence"))
 # The operand's type and width.
@@ -227,7 +230,7 @@ def _atomic(parser, token, arguments, operands):
     _require_count(token, arguments, len(operands) + 1)
     coord, name = token.coord, token.value
     address, dtype = _object(parser, token, arguments[0], name == "__atomic_load_n")
-    if name.startswith("__atomic_fetch_") and (pointer_type(dtype) or dtype == "bool"):
+    if "fetch" in name and (pointer_type(dtype) or dtype == "bool"):
         raise CppDiagnostic("cpp.invalid-conversion", "'" + name + "' requires an integer object here", coord)
     target = {"v": dtype, "p": PointerType(dtype), "w": "bool", "o": "int"}
     nodes = [address] + [parser._convert(argument, target[kind], coord)

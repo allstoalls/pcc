@@ -131,7 +131,7 @@ def argument_here(parser):
     while tokens[end].kind == "ID" or tokens[end].value in (":", "::") or tokens[end].value == "template" and end > start:
         end += 1
     if end == start or tokens[end - 1].kind != "ID" or tokens[end].value not in (",", ">", ">>"):
-        return None, None
+        return _member_of_specialization(parser) if tokens[end].value == "<" else None, None
     try:
         symbol = named_symbol(parser, end - 1)
     except CppDiagnostic:
@@ -140,6 +140,64 @@ def argument_here(parser):
         return None, getattr(symbol, "injected_template", None)
     parser.cursor.position = end
     return TemplateArgument("template", named(symbol), tokens[start].coord), None
+
+
+def _member_of_specialization(parser):
+    """The argument `C<...>::[template] X` at the cursor if X is a member template of that class, or None."""
+    from pcc.frontends.cpp.class_templates import specialize
+    from pcc.frontends.cpp.declarators import _scope_separator
+    from pcc.frontends.cpp.parser import _KEYWORDS
+    from pcc.frontends.cpp.template_id_members import _select_member, template_member_type
+    from pcc.frontends.cpp.classes import is_class_type
+    tokens, start, coord = parser.cursor.tokens, parser.cursor.position, parser._peek().coord
+    if tokens[start].value in _KEYWORDS or not _member_name_ends(tokens, start):
+        return None
+    symbol = parser.scope.resolve_name(parser._name())
+    symbol = getattr(symbol, "injected_template", None) or symbol
+    found = None
+    if symbol is not None and symbol.kind in ("class-template", "alias-template"):
+        owner = template_member_type(parser, symbol, coord)
+        while is_class_type(unqualified(owner)) and _scope_separator(parser.cursor) is not None:
+            parser._accept("template")
+            name = parser._identifier()
+            try:
+                member = _select_member(unqualified(owner), name.value, parser.scope, name.coord)
+            except SubstitutionFailure:
+                break  # A value, or an error that the expression reports.
+            if member.kind == "type":
+                owner = member.dtype
+            elif parser._peek().value == "<":
+                owner = template_member_type(parser, member, name.coord)
+            else:
+                found = TemplateArgument("template", named(member), coord)
+                break
+    if found is None or parser._peek().value not in (",", ">", ">>"):
+        parser.cursor.position = start
+        return None  # A type-id or an expression.
+    return found
+
+
+def _member_name_ends(tokens, index):
+    """Whether the template argument at `index` ends with `> :: [template] name`, outside of parentheses."""
+    from pcc.frontends.cpp.parameter_packs import balanced_end
+    angles = 0
+    while tokens[index].kind != "EOF":
+        value = tokens[index].value
+        if value == "(":
+            index = balanced_end(tokens, index)
+            continue
+        if value in (")", "]", "{", "}", ";", "&&", "||", "+", "-", "*", "&", "?", "...") and not angles:
+            return False
+        if not angles and value in (",", ">", ">>"):
+            break
+        if value == ">>" and angles == 1:
+            return False
+        angles += {"<": 1, ">": -1, ">>": -2}.get(value, 0)
+        index += 1
+    before = index - 2 if tokens[index - 2].value == "template" else index - 1
+    before -= 1 if tokens[before - 1].value == "::" else 2
+    return (tokens[index - 1].kind == "ID" and tokens[before].value in (":", "::")
+            and tokens[before - 1].value in (">", ">>"))
 
 
 def named(symbol):

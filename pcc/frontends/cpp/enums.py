@@ -328,8 +328,8 @@ def parse_enum(parser, *, typedef=False):
         name = None
     else:
         name = parser._identifier()
-        if parser._peek().value == "::" or (parser._peek().value == ":"
-                and parser.cursor.tokens[parser.cursor.position + 1].value == ":"):
+        from pcc.frontends.cpp.declarators import separator_at
+        if parser._peek().value == "::" or separator_at(parser.cursor.tokens, parser.cursor.position):
             raise CppDiagnostic("cpp.unsupported.enum-qualified-definition", "qualified enum definitions are not implemented", name.coord)
     coord = keyword.coord if anonymous else name.coord
     underlying = None

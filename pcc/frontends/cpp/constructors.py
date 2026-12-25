@@ -366,7 +366,7 @@ def literal_type(dtype):
     if not is_class_type(dtype):
         return True
     definition = dtype.definition
-    if definition is None or not dtype.complete or definition.destructor is not None:
+    if definition is None or not dtype.complete or definition.calls_destructor():
         return False
     return ((definition.standard_aggregate or any(constructor.constexpr and not is_copy_constructor(constructor, dtype)
                                                   for constructor in definition.constructors.overloads))
@@ -411,7 +411,7 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
                 raise CppDiagnostic("cpp.unsupported.classes", "a constexpr constructor calls a function "
                                     "that is not constexpr", node.coord or symbol.coord)
     if (definition.bases or definition.dynamic or delegating
-            or definition.destructor is not None or definition.dtype.is_union
+            or definition.calls_destructor() or definition.dtype.is_union
             or body.block_items or len(stores) != len(definition.members)
             or any(not parser.types.integral(m.dtype) for m in members if m is not None)):
         return
@@ -779,6 +779,9 @@ def convert_constructor_argument(parser, expression, dtype, coord):
         _require_value_parameter(parser, None, dtype, coord, used=True)
         value = same_class_value(parser, expression, dtype)
         if value is None:
+            from pcc.frontends.cpp.class_temporaries import converts
+            if converts(expression.dtype, dtype, expression.lvalue, parser.types, expression.null_pointer):
+                return parser._convert(expression, dtype, coord)  # As the argument of another function.
             raise CppDiagnostic("cpp.unsupported.class-initialization",
                                 "a constructor argument of another class needs a conversion", coord)
         return value

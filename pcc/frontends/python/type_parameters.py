@@ -152,6 +152,11 @@ class _Rewrite:
             self.expr(node.body, body, body)
         elif isinstance(node, pp._Comp):
             self.comprehension(node, env, inner)
+        elif isinstance(node, (pp._FString, pp._TString)):
+            self.exprs(node.parts, env, inner)
+        elif isinstance(node, (pp._FStringFormat, pp._TStringField)):
+            self.expr(node.expr, env, inner)
+            self.expr(node.spec, env, inner)
         elif isinstance(node, pp._Assign):
             # An assignment expression, or the inner part of ``a = b = value``.
             self.assign(node, env, inner)
@@ -462,6 +467,23 @@ def rename_reads(nodes, names, prefix: str) -> list:
         if seen[name].evaluated:
             out.append(name)
     return out
+
+
+class _ReadsOutsideAnnotations(_Rewrite):
+    def annotation(self, node, env: dict) -> None:
+        return
+
+
+def rename_module_reads(module, names, prefix: str, collect) -> None:
+    """Put ``prefix`` before the reads of ``names`` in a whole parser tree
+    where they are the names of no binding of the module, in place.
+    Annotations keep their names."""
+    rewrite = _ReadsOutsideAnnotations(True, collect, None)
+    seen = {}
+    for name in names:
+        seen[name] = _Variable(prefix + name, None)
+    seen = rewrite.without(seen, rewrite.bound_by((), module.body))
+    module.body = rewrite.block(module.body, seen, seen, None, {})
 
 
 def _name(ident: str, line: int):

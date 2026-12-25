@@ -213,6 +213,20 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('names-from-other-headers', 297342, r'''
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <type_traits>
+static_assert(std::atomic<uint64_t>::is_always_lock_free);
+int cpp_test_entry() {
+  char text[100]; auto result = strerror_r(2, text, sizeof text); std::string s = " a\tB"; int n = 0;
+  if (std::is_same_v<decltype(result), int> == !result) n = 1;
+  for (char c : s) n = n * 10 + !!isspace(static_cast<unsigned char>(c)) + !!std::isupper(c) * 2;
+  for (int k : {1, 2, 3}) n = n * 3 + k; return n;
+}
+'''),
 )
 INVALID = (
     '#include <string>\nstd::string f(std::string_view v) { return v; }',

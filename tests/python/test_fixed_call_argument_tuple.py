@@ -48,7 +48,7 @@ def probe():
 
 def test_splat_argument_tuple_keeps_streaming_evaluation():
     body = _probe_function(_emit("def probe(values):\n    return slot_args_probe(1, *values, 2)\n"))
-    assert _calls(body, "py_list_extend")
+    assert _calls(body, "py_list_extend_items")
     assert _calls(body, "py_tuple_from_list")
 
 

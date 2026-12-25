@@ -48,6 +48,103 @@ struct E : B<int> { E() {} using Base = B<int>; E &operator=(const E &o) { B<int
 static void program() { D<int> a, b; b.v = 6; a = b; printf("%d %d\n", a.v, a.f()); E e, f; f.v = 9; e = f; printf("%d\n", e.v); }
 int cpp_test_entry() { program(); return recorded(); }
 '''),
+    ('named-operator', 383459728, r'''
+''' + RECORDER + r'''
+template <class T> struct Pointer {
+  T *p;
+  Pointer(T *a) : p(a) {}
+  Pointer(Pointer &&o) : p(o.p) { o.p = nullptr; }
+  Pointer &operator=(Pointer &&o) & noexcept { return this->template operator=<T>(static_cast<Pointer &&>(o)); }
+  template <class U> Pointer &operator=(Pointer<U> &&o) & noexcept { p = o.p; o.p = nullptr; return *this; }
+};
+template <class T> struct Overloaded {
+  T v;
+  Overloaded(T a) : v(a) {}
+  Overloaded &operator=(const Overloaded &o) { v = o.v + 1; return *this; }
+  Overloaded &operator=(T o) { v = o; return *this; }
+};
+template <class T> struct Implicit {
+  T v;
+  Implicit &set(const Implicit &o) { return this->operator=(o); }
+  Implicit &take(Implicit &&o) { this->operator=(static_cast<Implicit &&>(o)); return *this; }
+};
+template <class T> struct Other {
+  T v;
+  template <class U> Other &operator=(const Other<U> &o) { v = T(o.v) + 1; return *this; }
+};
+int cpp_test_entry() {
+  int a = 4, b = 5;
+  Pointer<int> x(&a), y(&b);
+  x = static_cast<Pointer<int> &&>(y);
+  printf("%d %d\n", *x.p, y.p == nullptr);
+  Overloaded<int> m(1), n(5), *q = &n;
+  m.operator=(n);
+  q->operator=(7);
+  printf("%d %d\n", m.v, n.v);
+  Implicit<int> i{1}, j{5}, *k = &j;
+  i.operator=(j);
+  k->operator=(Implicit<int>{7});
+  printf("%d %d", i.v, j.v);
+  i.set(j);
+  j.take(Implicit<int>{3});
+  printf(" %d %d\n", i.v, j.v);
+  Other<int> o{1};
+  Other<long> l{5};
+  o.template operator=<long>(l);
+  printf("%d", o.v);
+  l.v = 8;
+  o.operator=<long>(l);
+  printf(" %d\n", o.v);
+  return recorded();
+}
+'''),
+    ('other-results', 2063457882, r'''
+''' + RECORDER + r'''
+int k = 0;
+struct Void { int v; void operator=(const Void &o) { v = o.v * 2 + k; } };
+struct Value { int v; Value operator=(const Value &o) { v = o.v + 1; return *this; } };
+struct Const { int v; const Const &operator=(const Const &o) { v = o.v + 1; return *this; } };
+struct Bool { int v; bool operator=(int o) { v = o; return o > 3; } Bool &operator=(const Bool &) = default; };
+struct Holder { Void s; int w; };
+template <class T> struct Template { T v; void operator=(const Template &); };
+template <class T> void Template<T>::operator=(const Template &o) { v = o.v + 3; }
+static void copy(Template<int> *p, Template<int> *q) { p->operator=(*q); }
+Void x{1}, y{5};
+static Void &left() { k = 10; return x; }
+static Void &right() { k = k + 1; return y; }
+static Void make() { return Void{5}; }
+int cpp_test_entry() {
+  left() = right();
+  printf("%d", x.v);
+  k = 0;
+  x = make();
+  y = {8};
+  printf(" %d %d\n", x.v, y.v);
+  Value a{1}, b{4}, c = (a = b);
+  Const d{1}, e{4}, f{0};
+  f = d = e;
+  printf("%d %d %d %d\n", a.v, c.v, d.v, f.v);
+  Bool g{1}, h{2};
+  bool high = g = 4, low = g = 3;
+  h = g;
+  printf("%d %d %d\n", high, low, h.v);
+  Holder i{{1}, 2}, j{{3}, 4};
+  i = j;
+  Template<int> m{1}, n{4};
+  copy(&m, &n);
+  printf("%d %d %d\n", i.s.v, i.w, m.v);
+  return recorded();
+}
+'''),
+    ('from-enumerations', 3540566, r'''
+enum class Kind : char { a = 3, b = 5 }; enum Plain { c = 4 }; struct Tag { int k; Tag &operator=(Kind v) { k = int(v); return *this; } Tag &operator=(int v) { k = v * 10; return *this; } }; struct Holds { Kind v; Holds(Kind x) : v(x) {} }; struct From { operator Kind() const { return Kind::b; } }; struct Only { int k; Only &operator=(const Kind &v) { k = int(v) + 1; return *this; } };
+int cpp_test_entry() { Tag t; int r; t = Kind::a; r = t.k; const Kind held = Kind::b; t = held; r = r * 10 + t.k; t = c; r = r * 100 + t.k; Holds h(Kind::a); h = Kind::b; r = r * 10 + int(h.v); From f; Only o; o = f; r = r * 10 + o.k; (o = Kind::a) = Kind::b; return r * 10 + o.k; }
+'''),
+    ('static-objects', 8216, r'''
+struct S { S() noexcept; ~S() = default; S(const S &o) noexcept = default; S &operator=(const S &o) noexcept = default; S &operator=(S &&o) noexcept = default; S(S &&o) noexcept = default; S &operator=(int k) noexcept { a = k; return *this; } template <class T> static S make() { return S((unsigned short)sizeof(T)); } int twice() const { return a * 2; } private: explicit S(unsigned short k) noexcept : a(k) {} unsigned short a; };
+inline S::S() noexcept : a(7) {} namespace n { static auto kept = ::S::make<int>(); static auto doubled = kept.twice(); static auto other = S::make<long>(); void set(::S s) { kept = s; doubled = kept.twice(); } const S get() { return kept; } }
+int cpp_test_entry() { int r = n::doubled; n::set(S::make<char>()); r = r * 10 + n::doubled; n::set(n::other); return r * 100 + n::get().twice(); }
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

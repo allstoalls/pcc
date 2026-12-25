@@ -156,6 +156,10 @@ def mangle_template_type(dtype, substitutions, private=False):
             prefix = encode(dtype.symbol.template_parameter)
         elif prefix_key in substitutions:
             prefix = _substitution(substitutions.index(prefix_key))
+        elif dtype.symbol.dtype.enclosing_class is not None:
+            prefix = _mangle_type(dtype.symbol.dtype.enclosing_class, substitutions)
+            prefix = (prefix[1:-1] if prefix.startswith('N') else prefix) + str(len(parts[-1])) + parts[-1]
+            substitutions.append(prefix_key)
         else:
             prefix, start = '', 0
             for count in range(len(namespaces), 0, -1):

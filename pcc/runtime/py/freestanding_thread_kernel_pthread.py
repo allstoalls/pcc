@@ -69,6 +69,9 @@ define_global_i32("pcc_thread_stop_requested", 0)
 # Whether a stopped-world epoch is active, from the request to the resume;
 # registration, blocking leaves and the locked safepoint loop wait on it.
 define_global_i32("pcc_thread_world_stop_py", 0)
+# How many forks made this process out of the one the program started as.
+# Every mutex and condition compares it (_primitive_current).
+define_global_i64("pcc_fork_generation_py", 0)
 define_global_i64_array(
     "pcc_thread_stop_flags_isolation_after",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -115,6 +118,9 @@ define_global_i64("pcc_registration_waiter_count_py", 0)
 # stop-the-world counts them as stopped, as Fil-C's handshakes and Go's
 # syscall states do, instead of waiting for them to reach a poll.
 define_global_i64("pcc_exited_thread_count_py", 0)
+# The one thread the newest fork left in this process.
+define_global_i64("pcc_fork_survivor_thread_id_py", 0)
+define_global_i64("pcc_fork_renewal_lock_py", 0)
 # One record per registered mutator, linked under the world lock:
 #   0 next, 8 thread id, 16 state (0 running, 1 parked, 2 exited),
 #   24 frame pointer whose callers a stack walk visits while not running,
@@ -149,7 +155,18 @@ _THREAD_NATIVE_FRAME_HEAD: int = 208
 # frame record. faulthandler reads the second from a signal handler.
 _THREAD_SYSTEM: int = 216
 _THREAD_FRAME_TOP: int = 224
-_THREAD_RECORD_BYTES: int = 232
+# Not 0 while this thread's collection has let the world go to run finalizers.
+_THREAD_RELEASED_DEPTH: int = 232
+_THREAD_RECORD_BYTES: int = 240
+
+# Mutexes and conditions have blocks of 128 bytes, more than any platform's
+# need. The last word is the generation that made or renewed them.
+_PRIMITIVE_GENERATION: int = 120
+
+# The block pcc_thread_start answers.
+_HANDLE_GENERATION: int = 40
+_HANDLE_THREAD_ID: int = 48
+_HANDLE_BYTES: int = 56
 
 # Only contended acquisitions use these cold structures. A context is keyed by
 # the actual lock-word address, not a hash bucket: unrelated lock critical
@@ -217,6 +234,9 @@ py_frame_top_address = extern("py_frame_top_address", (), c_ptr)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+pcc_allocator_lock_acquire = extern("pcc_allocator_lock_acquire", (), c_void)
+pcc_allocator_lock_release = extern("pcc_allocator_lock_release", (), c_void)
+pcc_gc_after_fork_child = extern("pcc_gc_after_fork_child", (), c_void)
 pcc_gc_thread_unregister_buffers = extern(
     "pcc_gc_thread_unregister_buffers", (), c_void
 )
@@ -418,12 +438,43 @@ def pcc_refcount_forget(slot) -> None:
     return
 
 
+def _primitive_renew(primitive, is_cond: int) -> int:
+    generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire")
+    result: int = 0
+    if is_cond != 0:
+        result = pthread_cond_init(primitive, null())
+    else:
+        result = pthread_mutex_init(primitive, null())
+    atomic_store_i64(primitive, _PRIMITIVE_GENERATION, generation, "release")
+    return result
+
+
+def _primitive_current(primitive, is_cond: int) -> None:
+    """Make a mutex or a condition of the parent process usable in this one.
+
+    In the parent another thread may have held the mutex or waited on the
+    condition when the process was copied, and that thread is not here to let
+    go. The thread that forked held none: it was in Python code. So the first
+    use in the new process starts them afresh.
+    """
+    generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire")
+    if generation == 0 or atomic_load_i64(primitive, _PRIMITIVE_GENERATION, "acquire") == generation:
+        return
+    lock = global_addr("pcc_fork_renewal_lock_py")
+    while atomic_cas_i64(lock, 0, 0, 1, "acquire", "relaxed") != 0:
+        pass
+    if atomic_load_i64(primitive, _PRIMITIVE_GENERATION, "acquire") != generation:
+        if _primitive_renew(primitive, is_cond) != 0:
+            pcc_platform_abort()
+    atomic_store_i64(lock, 0, 0, "release")
+
+
 @c_abi_export("pcc_mutex_new")
 def pcc_mutex_new():
     mutex = malloc(128)
     if ptr_is_null(mutex):
         return null()
-    if pthread_mutex_init(mutex, null()) != 0:
+    if _primitive_renew(mutex, 0) != 0:
         free(mutex)
         return null()
     return mutex
@@ -433,6 +484,7 @@ def pcc_mutex_new():
 def pcc_mutex_free(mutex) -> None:
     if ptr_is_null(mutex):
         return
+    _primitive_current(mutex, 0)
     pthread_mutex_destroy(mutex)
     free(mutex)
 
@@ -441,6 +493,7 @@ def pcc_mutex_free(mutex) -> None:
 def pcc_mutex_lock(mutex) -> int:
     if ptr_is_null(mutex):
         return -1
+    _primitive_current(mutex, 0)
     # Runtime mutexes guard short critical sections: retry on the CPU before
     # yielding, since a yield puts a system call (and possibly a reschedule)
     # into a contended handoff. A failed trylock only reads the held lock
@@ -476,7 +529,7 @@ def pcc_cond_new():
     cond = malloc(128)
     if ptr_is_null(cond):
         return null()
-    if pthread_cond_init(cond, null()) != 0:
+    if _primitive_renew(cond, 1) != 0:
         free(cond)
         return null()
     return cond
@@ -486,6 +539,7 @@ def pcc_cond_new():
 def pcc_cond_free(cond) -> None:
     if ptr_is_null(cond):
         return
+    _primitive_current(cond, 1)
     pthread_cond_destroy(cond)
     free(cond)
 
@@ -494,6 +548,7 @@ def pcc_cond_free(cond) -> None:
 def pcc_cond_wait(cond, mutex) -> int:
     if ptr_is_null(cond) or ptr_is_null(mutex):
         return -1
+    _primitive_current(cond, 1)
     entered: int = _enter_exited(frame_address())
     result = pthread_cond_wait(cond, mutex)
     _leave_exited(entered)
@@ -506,6 +561,7 @@ def pcc_cond_wait(cond, mutex) -> int:
 def pcc_cond_timedwait_ms(cond, mutex, timeout_ms: int) -> int:
     if ptr_is_null(cond) or ptr_is_null(mutex):
         return -1
+    _primitive_current(cond, 1)
     if timeout_ms < 0:
         timeout_ms = 0
     now = pcc_platform_wall_time_us()
@@ -525,14 +581,20 @@ def pcc_cond_timedwait_ms(cond, mutex, timeout_ms: int) -> int:
 
 @c_abi_export("pcc_cond_signal")
 def pcc_cond_signal(cond) -> int:
-    if ptr_is_null(cond) or pthread_cond_signal(cond) != 0:
+    if ptr_is_null(cond):
+        return -1
+    _primitive_current(cond, 1)
+    if pthread_cond_signal(cond) != 0:
         return -1
     return 0
 
 
 @c_abi_export("pcc_cond_broadcast")
 def pcc_cond_broadcast(cond) -> int:
-    if ptr_is_null(cond) or pthread_cond_broadcast(cond) != 0:
+    if ptr_is_null(cond):
+        return -1
+    _primitive_current(cond, 1)
+    if pthread_cond_broadcast(cond) != 0:
         return -1
     return 0
 
@@ -723,6 +785,7 @@ def _thread_record_link(thread_id: int) -> None:
     store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, null())
     store_i64(record, _THREAD_SYSTEM, pcc_system_thread_identity())
     store_ptr(record, _THREAD_FRAME_TOP, py_frame_top_address())
+    store_i64(record, _THREAD_RELEASED_DEPTH, 0)
     global_store_ptr("pcc_thread_records_head_py", record)
     global_store_ptr("pcc_tls_thread_record_py", record)
 
@@ -863,9 +926,6 @@ def pcc_thread_current_record():
 def pcc_thread_signal(thread_id: int, number: int) -> int:
     """Send a signal to the thread that pcc_current_thread_id names. 0 or a
     negative errno, ESRCH for no such thread."""
-    if thread_id == pcc_current_thread_id():
-        # After a fork the record has the parent's identity.
-        return pcc_system_thread_signal(pcc_system_thread_identity(), number)
     if _world_init() != 0:
         return -3
     lock = global_load_ptr("pcc_world_lock_py")
@@ -1898,6 +1958,8 @@ def pcc_thread_world_release_held() -> int:
     if pcc_thread_world_stop_epoch_held() < 0:
         return 0
     depth: int = _world_i64(global_addr("pcc_stop_depth_py"))
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    store_i64(record, _THREAD_RELEASED_DEPTH, load_i64(record, _THREAD_RELEASED_DEPTH) + depth)
     released: int = 0
     while released < depth:
         if pcc_resume_world() != 0:
@@ -1916,11 +1978,128 @@ def pcc_thread_world_reacquire_held(depth: int) -> None:
     """
     stopped: int = 0
     while stopped < depth:
-        stw: int = pcc_stop_the_world()
-        while stw != 0:
-            pcc_thread_safepoint()
-            stw = pcc_stop_the_world()
+        _stop_until_held()
         stopped = stopped + 1
+    if depth > 0:
+        record = global_load_ptr("pcc_tls_thread_record_py")
+        store_i64(record, _THREAD_RELEASED_DEPTH, load_i64(record, _THREAD_RELEASED_DEPTH) - depth)
+
+
+def _stop_until_held() -> None:
+    while pcc_stop_the_world() != 0:
+        pcc_thread_safepoint()
+
+
+def _finalizers_run_elsewhere() -> int:
+    # The caller holds the world.
+    own = global_load_ptr("pcc_tls_thread_record_py")
+    node = global_load_ptr("pcc_thread_records_head_py")
+    while ptr_is_null(node) == 0:
+        if ptr_to_int(node) != ptr_to_int(own) and load_i64(node, _THREAD_RELEASED_DEPTH) != 0:
+            return 1
+        node = load_ptr(node, 0)
+    return 0
+
+
+@c_abi_export("pcc_thread_fork_prepare")
+def pcc_thread_fork_prepare() -> None:
+    """Stop the program where a copy with this thread alone can go on.
+
+    The new process has no other thread, and what those were doing stays as
+    it was. While the world is held none of them is in the middle of changing
+    an object, of a step of the collector or of a section under a lock of the
+    runtime that spins: those sections never park. A thread that is starting
+    or ending is not part of the world, and allocates, so this one takes the
+    world's mutex and the allocator's lock too. That leaves the mutexes and
+    conditions, which _primitive_current starts afresh in the new process.
+
+    A collection lets the world go while it runs finalizers, with the garbage
+    it found in no list. It gets a second to end. One that a finalizer keeps
+    longer, perhaps by waiting for this very thread, is copied as it is: the
+    new process takes it for a running one, so it frees what falls to a count
+    of zero and never looks for cycles.
+    """
+    waited: int = 0
+    _stop_until_held()
+    while waited < 1000 and _finalizers_run_elsewhere() != 0:
+        pcc_resume_world()
+        entered: int = _enter_exited(frame_address())
+        pcc_platform_sleep_ns(1000000)
+        _leave_exited(entered)
+        waited = waited + 1
+        _stop_until_held()
+    pthread_mutex_lock(global_load_ptr("pcc_world_lock_py"))
+    pcc_allocator_lock_acquire()
+
+
+@c_abi_export("pcc_thread_fork_finish")
+def pcc_thread_fork_finish(pid: int) -> None:
+    """Go on after the fork that pcc_thread_fork_prepare came before: ``pid``
+    is 0 in the new process."""
+    pcc_allocator_lock_release()
+    if pid != 0:
+        pthread_mutex_unlock(global_load_ptr("pcc_world_lock_py"))
+        pcc_resume_world()
+        return
+    generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire") + 1
+    _world_store_i64(global_addr("pcc_fork_survivor_thread_id_py"), pcc_current_thread_id())
+    atomic_store_i64(global_addr("pcc_fork_generation_py"), 0, generation, "release")
+    _primitive_current(global_load_ptr("pcc_world_lock_py"), 0)
+    _primitive_current(global_load_ptr("pcc_world_cond_py"), 1)
+    _primitive_current(global_load_ptr("pcc_world_ready_cond_py"), 1)
+    _world_become_sole()
+    pcc_gc_after_fork_child()
+
+
+def _thread_records_keep_own() -> None:
+    # The other threads' stacks and registered roots stay mapped, and the
+    # references in them are counted, so nothing that they name is freed.
+    own = global_load_ptr("pcc_tls_thread_record_py")
+    node = global_load_ptr("pcc_thread_records_head_py")
+    while ptr_is_null(node) == 0:
+        following = load_ptr(node, 0)
+        if ptr_to_int(node) != ptr_to_int(own):
+            free(load_ptr(node, _THREAD_ROOT_DATA))
+            free(node)
+        node = following
+    store_ptr(own, 0, null())
+    store_i64(own, _THREAD_SYSTEM, pcc_system_thread_identity())
+    global_store_ptr("pcc_thread_records_head_py", own)
+
+
+def _world_become_sole() -> None:
+    """In the new process of a fork, leave the thread that held the world as
+    the only one, running, in no stop."""
+    lock = global_load_ptr("pcc_world_lock_py")
+    pthread_mutex_lock(lock)
+    _thread_records_keep_own()
+    _world_store_i64(global_addr("pcc_registration_waiter_count_py"), 0)
+    global_store_ptr("pcc_world_active_ready_cond_py", null())
+    _world_store_i64(global_addr("pcc_live_thread_count_py"), 1)
+    _world_store_i64(global_addr("pcc_exited_thread_count_py"), 0)
+    _world_store_i64(global_addr("pcc_parked_thread_count_py"), 0)
+    _world_store_i64(global_addr("pcc_stop_owner_thread_id_py"), 0)
+    _world_store_i64(global_addr("pcc_stop_depth_py"), 0)
+    atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 0, "release")
+    atomic_store_i32(global_addr("pcc_thread_world_stop_py"), 0, 0, "release")
+    pthread_mutex_unlock(lock)
+
+
+@c_abi_export("pcc_thread_vanished")
+def pcc_thread_vanished(handle) -> int:
+    """Whether the thread of ``handle`` ran in the process that this one was
+    copied from, and is not here."""
+    if load_i64(handle, _HANDLE_GENERATION) == atomic_load_i64(
+            global_addr("pcc_fork_generation_py"), 0, "acquire"):
+        return 0
+    survivor: int = _world_i64(global_addr("pcc_fork_survivor_thread_id_py"))
+    return 0 if load_i64(handle, _HANDLE_THREAD_ID) == survivor else 1
+
+
+def _handle_dispose(handle) -> None:
+    pcc_cond_free(load_ptr(handle, 32))
+    pcc_mutex_free(load_ptr(handle, 8))
+    free(handle)
 
 
 pcc_allocator_thread_cache_drain = extern(
@@ -2036,7 +2215,7 @@ def _thread_trampoline(start):
     arg = load_ptr(start, 8)
     handle = load_ptr(start, 16)
     free(start)
-    pcc_current_thread_id()
+    store_i64(handle, _HANDLE_THREAD_ID, pcc_current_thread_id())
     store_i32(global_addr("pcc_tls_exit_unregisters_py"), 0, 1)
     pcc_thread_safepoint()
     _thread_log(thread_enter_event, 0, handle)
@@ -2051,6 +2230,8 @@ def _thread_trampoline(start):
     if pcc_mutex_unlock(state_lock) != 0:
         pcc_platform_abort()
         return result
+    # The tail below uses the condition without pcc_cond_broadcast.
+    _primitive_current(load_ptr(handle, 32), 1)
     # Keep done clear while cleanup can park: join must keep polling until
     # this pthread leaves the live set.  Publishing done earlier lets join
     # block in pthread_join while teardown and a collector wait for its poll.
@@ -2093,8 +2274,9 @@ def pcc_thread_start(out, entry, arg) -> int:
         _thread_log(thread_start_failed_event, invalid_argument, null())
         return -1
     # Handle: pthread@0, state_lock@8, done@16 (i32), detached@20 (i32),
-    # result@24, done_cond@32 (signalled under state_lock when done is set).
-    handle = malloc(40)
+    # result@24, done_cond@32 (signalled under state_lock when done is set),
+    # fork generation@40, thread id@48 (0 until the thread has it).
+    handle = malloc(_HANDLE_BYTES)
     if ptr_is_null(handle):
         _thread_log(thread_start_failed_event, handle_allocation_failed, null())
         return -1
@@ -2115,6 +2297,8 @@ def pcc_thread_start(out, entry, arg) -> int:
     store_i32(handle, 20, 0)
     store_ptr(handle, 24, null())
     store_ptr(handle, 32, done_cond)
+    store_i64(handle, _HANDLE_GENERATION, atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire"))
+    store_i64(handle, _HANDLE_THREAD_ID, 0)
     start = malloc(24)
     if ptr_is_null(start):
         pcc_cond_free(done_cond)
@@ -2151,6 +2335,13 @@ def pcc_thread_join(handle, result_out) -> int:
         _thread_log(thread_join_failed_event, invalid_argument, null())
         return -1
     _thread_log(thread_join_event, 0, handle)
+    if pcc_thread_vanished(handle) != 0:
+        # It ended with the process that had it. There is nothing to wait for.
+        if ptr_is_null(result_out) == 0:
+            store_ptr(result_out, 0, load_ptr(handle, 24))
+        _thread_log(thread_joined_event, 0, handle)
+        _handle_dispose(handle)
+        return 0
     state_lock = load_ptr(handle, 8)
     done_cond = load_ptr(handle, 32)
     if pcc_mutex_lock(state_lock) != 0:
@@ -2193,6 +2384,9 @@ def pcc_thread_detach(handle) -> None:
         return
     # This void API records a request; the child may free handle after unlock.
     _thread_log(thread_detach_event, 0, handle)
+    if pcc_thread_vanished(handle) != 0:
+        _handle_dispose(handle)
+        return
     pthread_detach(load_ptr(handle, 0))
     state_lock = load_ptr(handle, 8)
     pcc_mutex_lock(state_lock)

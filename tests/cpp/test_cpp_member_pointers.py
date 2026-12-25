@@ -41,6 +41,27 @@ int cpp_test_entry() {
   return t % 65521;
 }
 '''),
+    ('comparisons', 1290347, r'''
+struct P { int f() { return 0; } int g() { return 1; } int c() const { return 7; } };
+typedef int (P::*M)(); typedef int (P::*K)() const;
+static int calls = 0; static M get() { ++calls; return &P::f; }
+template <class T> int pick(T t) { if (t) return 1; return 2; }
+template <class T> bool same(T a, T b) { return a == b; }
+static int compare() {
+  M a = &P::f, b = &P::g, c = &P::f, n = nullptr, z = 0;
+  return (a == b) + (a == c) * 2 + (a != b) * 4 + (a != c) * 8 + (n == z) * 16 + (n == a) * 32 + (n == nullptr) * 64
+    + (a != nullptr) * 128 + (0 == n) * 256 + same(a, c) * 512 + same(a, b) * 1024;
+}
+static int test() {
+  P p; K m = &P::c, n = nullptr; bool b = m; bool c(n); int r = b * 10 + c;
+  if (m) r += 100; if (!n) r += 1000; while (n) r = 0; r += (m && 1) * 10000 + (n || 0) * 20000;
+  return r + (m ? (p.*m)() : 0) - (n ? 1 : 0);
+}
+int cpp_test_entry() {
+  M n = nullptr; bool a = n && get(); bool b = get() || get();
+  return (compare() * 31 + test()) * 31 + a * 100 + b * 10 + calls + pick(&P::f) * 7 + pick(n) * 1000;
+}
+'''),
 )
 ADMITTED = (
     'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return (p.*m)(); }',
@@ -73,6 +94,12 @@ ADMITTED = (
     'struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return ((q->*m))(); }',
     'struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return sizeof((p.*m)()) - sizeof(int); }',
     'struct P { int f() { return 0; } }; struct H { int (P::*m)(); int k; }; static H hs[] = {{&P::f, 1}, {nullptr, 2}}; int main() { P p; return (p.*hs[0].m)(); }',
+    'struct P { int f() { return 0; } }; int main() { int (P::*m)() = 0; return m != nullptr; }',
+    'struct P { int f() { return 0; } }; int main() { int (P::*m)() = nullptr; return m ? 1 : 0; }',
+    'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return !m; }',
+    'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return m == m ? 0 : 1; }',
+    'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return m && 1; }',
+    'struct P { int f() { return 0; } }; int main() { bool b = &P::f; return 0; }',
 )
 INVALID = (
     ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = P::f; return (p.*m)(); }', 'cpp.unsupported.syntax'),
@@ -135,15 +162,9 @@ GAPS = (
     ('struct P { int f() { return 0; } }; struct Q : P {}; int main() { Q q; int (Q::*m)() = &P::f; return (q.*m)(); }', 'cpp.unsupported.member-pointers'),
     ('struct P { int f(int x) { return x; } int f() { return 0; } }; int main() { P p; int (P::*m)(int) = &P::f; return (p.*m)(0); }', 'cpp.unsupported.member-pointers'),
     ('struct P { int x; }; int main() { P p = {0}; int P::*m = &P::x; return p.*m; }', 'cpp.unsupported.syntax'),
-    ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = 0; return m != nullptr; }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = nullptr; return m ? 1 : 0; }', 'cpp.unsupported.member-pointers'),
     ('struct P { virtual int f() { return 0; } }; int main() { int (P::*m)() = &P::f; P p; return (p.*m)(); }', 'cpp.unsupported.member-pointers'),
     ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = &P::f; return (P().*m)(); }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return !m; }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return m == m ? 0 : 1; }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return m && 1; }', 'cpp.unsupported.member-pointers'),
     ('struct P { int f() { return 0; } int g() { return 1; } }; int main(int c, char **) { P p; int (P::*m)() = c ? &P::f : &P::g; return (p.*m)(); }', 'cpp.unsupported.syntax'),
-    ('struct P { int f() { return 0; } }; int main() { bool b = &P::f; return 0; }', 'cpp.unsupported.member-pointers'),
 )
 
 

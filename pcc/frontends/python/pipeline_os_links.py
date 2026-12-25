@@ -235,6 +235,56 @@ def _defined_names(source):
     return names
 
 
+def reaches_names_at_run_time(source):
+    """Whether a module of the application can reach modules or their names
+    in a way that its text does not show."""
+    if "pickle.load" in source or "Unpickler(" in source:
+        return True  # a pickle can name any function
+    if ("from sys import" in source and "modules" in source
+            or "from pickle import" in source and ("load" in source or "Unpickler" in source)):
+        return True
+    for text in _DYNAMIC:
+        if text in source:
+            return True
+    for word in _DYNAMIC_WORDS:
+        if _has_word(source, word):
+            return True
+    return False
+
+
+def os_names_used(module_name, source, library):
+    """The names that one module of the program needs of os, or None when it
+    may need any."""
+    if module_name in _FAMILY:
+        return []
+    library = library or module_name.startswith("pcc.")
+    # A message of datetime spells pickle.load; it does not import pickle.
+    if (module_name != "pickle" and ("pickle.load" in source or "Unpickler(" in source)
+            and (not library or "import pickle" in source or "from pickle " in source)):
+        return None  # a pickle can name any function
+    if not library and reaches_names_at_run_time(source):
+        return None
+    found = ["expanduser"] if "expanduser" in source else []
+    if "os" not in source or library and not _imports_os(source):
+        return found
+    used = _names_of(source, library)
+    if used is None:
+        return None
+    for name in used:
+        if library:
+            # The library tests the sets for the function it is about to
+            # call, and registers fork hooks only where fork exists.
+            if name in _ALL_NAMES or name == "register_at_fork":
+                continue
+            if name in ("PathLike", "DirEntry") and name + "[" not in source:
+                continue
+        elif name in _ALL_NAMES:
+            return None
+        if name not in found:
+            found.append(name)
+    return found
+
+
 class OsLinks:
     """The parts of os that one program needs. ``read`` returns the source of
     a library module, or None."""
@@ -244,48 +294,12 @@ class OsLinks:
         self._names = {}
         self._every = False
 
-    def add(self, module_name, source, library):
-        """Take a module of the program into account."""
-        if self._every or module_name in _FAMILY:
-            return
-        library = library or module_name.startswith("pcc.")
-        # A message of datetime spells pickle.load; it does not import pickle.
-        if (module_name != "pickle" and ("pickle.load" in source or "Unpickler(" in source)
-                and (not library or "import pickle" in source or "from pickle " in source)):
-            self._every = True  # a pickle can name any function
-            return
-        if not library:
-            if ("from sys import" in source and "modules" in source
-                    or "from pickle import" in source and ("load" in source or "Unpickler" in source)):
-                self._every = True
-                return
-            for text in _DYNAMIC:
-                if text in source:
-                    self._every = True
-                    return
-            for word in _DYNAMIC_WORDS:
-                if _has_word(source, word):
-                    self._every = True
-                    return
-        if "expanduser" in source:
-            self._names["expanduser"] = True
-        if "os" not in source or library and not _imports_os(source):
-            return
-        used = _names_of(source, library)
-        if used is None:
+    def add(self, names):
+        """Take what ``os_names_used`` found in a module into account."""
+        if names is None:
             self._every = True
             return
-        for name in used:
-            if library:
-                # The library tests the sets for the function it is about to
-                # call, and registers fork hooks only where fork exists.
-                if name in _ALL_NAMES or name == "register_at_fork":
-                    continue
-                if name in ("PathLike", "DirEntry") and name + "[" not in source:
-                    continue
-            elif name in _ALL_NAMES:
-                self._every = True
-                return
+        for name in names:
             self._names[name] = True
 
     def modules(self):

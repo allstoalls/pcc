@@ -104,6 +104,15 @@ stands for a module of the program exactly where it did before. A module with
 star imports also needs the sources they read to be the same. One whose
 definitions another module assigns has results of its own for those names.
 
+After an edit of the compiler no object is found that way, and every module
+goes through the frontend again. On arm64 macOS a worker of the host compiler
+then looks for the object that the same backend made of the same IR, and runs
+the backend only when there is none. The key has the backend's sources, the
+module as the backend receives it, the target and the settings. What is stored
+for this is a reference of about 200 bytes to the kept object, not a second
+copy. The counter `multi_frontend_kept_kernel_hits` of `--profile-json` says
+how many modules a compile took this way.
+
 One file there holds what the texts of all sources say about their imports,
 at most 4096 answers for each compiler and its settings. The passes that find
 a program's modules scan and parse only the sources that are not in it.
@@ -117,3 +126,73 @@ The least recently used objects are deleted first. `PCC_MODULE_OBJECT_CACHE_DIR`
 names another directory, and `off` turns the cache off. Builds that choose
 their own object cache or checkpoints, such as Stage1, do not use it.
 Deleting the directory is safe and only costs a compile.
+`PCC_MODULE_OBJECT_CACHE_BYTES` sets another total size and lifts the limit
+of 8 for each module.
+
+## The compiled standard library
+
+A wheel carries the objects and exports of the modules of `pcc/stdlib`,
+compiled for its target, in one file: `pcc/runtime/library/TARGET.pcl`. A
+compile looks there for what `~/.cache/pcc/module-objects` does not have, so a
+program's first compile makes only the objects of its own modules. pcc never
+writes the file. `PCC_LIBRARY_OBJECTS` names another one, and `off` ignores it.
+
+An entry is used under the same rules as a kept object. The file also names
+the compiler it was made with: the SHA-256 of the sources of the compiler, or
+of a `pcc1` of the same release. Another compiler ignores the file, and so
+does a source checkout after any edit of the compiler. A damaged entry costs a
+compile.
+
+`scripts/build_library_objects.py` makes the file. It compiles a program for
+every public module and for some combinations, with a cache of its own. The
+wheel build runs it after Stage1.
+
+One object of a library module has to serve every program. A library module is
+therefore compiled without facts about the program:
+
+- Its files are named by symbols that the program defines, so that
+  `__file__` and tracebacks show the installation at hand.
+- Its classes count as classes that any source may subclass. A direct call of
+  a method checks the receiver first.
+- What library modules do to each other is in tables
+  (`pcc/frontends/python/library_facts.py`), which hold whether or not a
+  program has the module that does it. `scripts/gen_library_facts.py` writes
+  them, and `--check` fails when they are stale.
+- Its enums are always classes of `enum`.
+
+A module that asks something about the program after all has an object for each
+answer the script met. The questions and answers are in the header of every
+`.pcm` file.
+
+## Library images
+
+On Darwin arm64 a link keeps the library part of a program, already linked, in
+`~/.cache/pcc/library-link`. The library part is every module compiled from
+pcc's or CPython's standard library or from `site-packages`, with the runtime
+members they use. A later link with the same library modules, in any order,
+places the program's own objects behind that image. So an edit of a program's
+own module, or another program with the same imports, does not link the
+library again.
+
+An image is used again when the contents of its objects, the runtime archive
+and the linker are the same. The archive and the linker's files are compared
+by path, size, inode and times. A file carries a digest of its contents; a
+damaged one is removed and made again. When no image can hold a set of
+modules, a short file records that, and the ordinary link runs. The ordinary
+link also makes any program that the image cannot carry: one that replaces a
+library or runtime symbol, exports symbols, links other objects, has thread
+locals of its own, or has more than 64 MiB of its own objects.
+
+The executable has the segments of an ordinary link with the program's parts
+in sections of their own, such as `__text_program`, and 64 MiB of unused
+address space between code and data. That space takes no room in the file.
+
+| Limit | Value |
+|---|---:|
+| Library objects from which an image is made | 1 MiB |
+| Total size of the images | 512 MiB |
+
+An image takes about 40% of its objects' size, 105 MB for a program that
+imports `asyncio`. The least recently used images are deleted first.
+`PCC_LIBRARY_LINK_CACHE_DIR` names another directory, and `off` turns this
+off. Deleting the directory is safe and only costs a link.

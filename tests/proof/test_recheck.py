@@ -59,9 +59,10 @@ def test_the_second_checker_shares_no_code():
 
 @pytest.mark.parametrize("path", proof_modules(), ids=lambda path: path.stem)
 def test_exported_proofs_are_accepted(path, request):
-    if path == PROOF / "scheduler_roster_bridge.py":
-        # New large leaf: check all accepted declarations in independent
-        # standalone complete dependency partitions, not merely its new
+    if path in (PROOF / "scheduler_roster_bridge.py", PROOF / "fixed_func_alloc.py",
+                PROOF / "root_handoff_roster.py"):
+        # Large leaves: check all accepted declarations in independent
+        # standalone complete dependency partitions, not merely their new
         # theorem declarations. The exact union covers the entire signature.
         from tests.proof.closure_support import run_checked
         run_checked(path, request.getfixturevalue("tmp_path") / "complete-partition", "all")

@@ -63,16 +63,53 @@ int cpp_test_entry() {
   return (int)s;
 }
 '''),
+    ('operators', 218226723, r'''
+#include <atomic>
+struct Counter { std::atomic<unsigned> version_{0}; }; std::atomic<int> g{5}; std::atomic<bool> flag{false}; std::atomic<long> *at() { static std::atomic<long> v{100}; return &v; }
+int cpp_test_entry() { Counter c; Counter *p = &c; ++p->version_; p->version_++; unsigned a = p->version_--; int r = int(a) * 10 + int(p->version_); r = r * 10 + (g += 3); r = r * 10 + (g -= 6); g = 6; r = r * 10 + (g &= 3); g |= 4; r = r * 10 + g; g ^= 1; r = r * 10 + g--; flag = true; if (flag) r = r * 10 + 1; long k = (*at() = 7); return r * 10 + int(k) + int(--*at()); }
+'''),
+    ('object-values', 61713, r'''
+#include <atomic>
+#include <type_traits>
+#include <utility>
+struct N { std::atomic<int> n; N() : n(3) {} }; int take(int v) { return v * 2; } typedef std::atomic<int> A;
+static_assert(!std::is_copy_constructible<A>::value && !std::is_copy_assignable<A>::value, ""); static_assert(std::is_same<decltype(std::declval<A &>()++), int>::value, ""); static_assert(noexcept(std::declval<A &>().load()) && noexcept(++std::declval<A &>()), "");
+int cpp_test_entry() { N n; int r = take(n.n); r = r * 10 + (n.n == 3); int x = n.n + 4; r = r * 10 + x; int *q; int cells[4] = {1, 2, 3, 4}; std::atomic<int *> w{cells}; q = w; w = cells + 2; return r * 100 + *q * 10 + *w.load(); }
+'''),
+    ('new-values-wrap', 6331, r'''
+#include <atomic>
+#include <climits>
+int cpp_test_entry() { std::atomic<int> i{INT_MAX}; int a = ++i; std::atomic<signed char> c{127}; signed char b = (c += 2); std::atomic<unsigned char> u{0}; unsigned char d = --u; std::atomic<short> s{SHRT_MIN}; short e = (s -= 1); std::atomic<long long> l{LLONG_MAX}; bool f = ++l == LLONG_MIN; int plain = 7; int g = __atomic_xor_fetch(&plain, 2, 5) * 10 + __atomic_or_fetch(&plain, 8, 5); return (a == INT_MIN) + (b == -127) * 2 + (d == 255) * 4 + (e == SHRT_MAX) * 8 + f * 16 + g * 100; }
+'''),
+    ('pointer-arithmetic', 247554567, r'''
+#include <atomic>
+#include <type_traits>
+struct Wide { long a, b, c; }; static_assert(std::is_same<std::atomic<Wide *>::difference_type, std::ptrdiff_t>::value, ""); static int at(int *p, int *base) { return int(p - base); } static void *erase(std::atomic<void *> &v, void *n) { void *old = v; v = n; return old; }
+int cpp_test_entry() { int c[10] = {}; std::atomic<int *> p{c + 2}; int r = at(p++, c); r = r * 10 + at(++p, c); r = r * 10 + at(p += 3, c); r = r * 10 + at(p -= 2, c); r = r * 10 + at(p--, c); r = r * 10 + at(--p, c); r = r * 10 + at(p.fetch_add(4), c); r = r * 10 + at(std::atomic_fetch_sub(&p, 5), c); int *seen = c; r = r * 10 + p.compare_exchange_strong(seen, c + 9) + at(seen, c); Wide w[3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}; std::atomic<Wide *> q{w}; ++q; long mid = q.load()->b; q += 1; std::atomic<const int *> k{c}; ++k; std::atomic<void *> v{c}; bool same = erase(v, w) == c && v.load() == w; return r + int(mid) + int((*q).c) * 10 + (k == c + 1) * 100 + same * 1000; }
+'''),
+    ('extern-array', 112, r'''
+#include <array>
+#include <atomic>
+struct Item { int k; }; extern std::array<std::atomic<const Item *>, 3> registry; struct Registrar { Registrar(int i, const Item *p) { registry[i].store(p); } }; const Item *get(int i) { auto p = registry[i].load(); return p; } std::array<std::atomic<const Item *>, 3> registry; static Item one{11}; static Registrar reg(1, &one);
+int cpp_test_entry() { return get(1)->k * 10 + (get(0) == nullptr) + (get(2) == nullptr); }
+'''),
 )
 ADMITTED = (
     '#include <atomic>\nint f(){static std::atomic<int> g; return g.load();}',
     '#include <atomic>\nstd::atomic<int> g; int f(){return g.load();}',
     'int f(const int *p){return __atomic_load_n(p,5);}',
     'int f(int a,int b,int *r){return __builtin_mul_overflow(a,b,r);}',
+    '#include <atomic>\nint f(std::atomic<int> *p){return *p;}',
+    '#include <atomic>\nint f(std::atomic<int> *p){return *p=3;}',
+    '#include <atomic>\nint f(std::atomic<int> *p){return ++*p;}',
+    '#include <atomic>\nint *f(std::atomic<int *> *p){return ++*p;}',
 )
 INVALID = (
-    ('#include <atomic>\nint f(){std::atomic<int> a(1); std::atomic<int> b=a; return b.load();}', 'cpp.member-access'),
-    ('#include <atomic>\nint f(){std::atomic<int> a(1),b(2); a=b; return b.load();}', 'cpp.unsupported.class-assignment'),
+    ('#include <atomic>\nint *f(std::atomic<int *> *p){return *p+=p->load();}', 'cpp.no-viable-overload'),
+    ('#include <atomic>\nbool f(std::atomic<bool> *p){return ++*p;}', 'cpp.invalid-conversion'),
+    ('#include <atomic>\nint f(const std::atomic<int> *p){return ++*p;}', 'cpp.no-viable-overload'),
+    ('#include <atomic>\nint f(){std::atomic<int> a(1); std::atomic<int> b=a; return b.load();}', 'cpp.use-of-deleted-function'),
+    ('#include <atomic>\nint f(){std::atomic<int> a(1),b(2); a=b; return b.load();}', 'cpp.use-of-deleted-function'),
     ('#include <atomic>\nint f(){std::atomic<int> a(1); return a.__value;}', 'cpp.member-access'),
     ('#include <atomic>\nint f(){const std::atomic<int> a(1); a.store(2); return 0;}', 'cpp.no-viable-overload'),
     ('#include <atomic>\nint f(const int *p){return std::atomic_load(p);}', 'cpp.no-viable-overload'),
@@ -92,9 +129,6 @@ INVALID = (
 )
 GAPS = (
     ('#include <atomic>\nfloat f(std::atomic<float> *p){return p->load();}', 'cpp.unsupported.atomic-objects'),
-    ('#include <atomic>\nint f(std::atomic<int> *p){return *p;}', 'cpp.unsupported.class-values'),
-    ('#include <atomic>\nint f(std::atomic<int> *p){return *p=3;}', 'cpp.member-access'),
-    ('#include <atomic>\nint f(std::atomic<int> *p){return ++*p;}', 'cpp.unsupported.class-operators'),
     ('#include <atomic>\nstruct P{int a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.unsupported.atomic-objects'),
     ('int f(int a,long b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
     ('int f(short a,short b,short *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),

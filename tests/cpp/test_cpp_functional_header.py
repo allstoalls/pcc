@@ -48,6 +48,23 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('member-functions', 477930, r'''
+#include <functional>
+#include <memory>
+struct C { int n = 0; void add(int a) { n += a; } int plus(int a) { return n += a; } int get() const { return n; } int fast() noexcept { return 1; } };
+struct D : C {}; int cpp_test_entry() {
+  C c; D d; const C k{4}; auto p = std::make_unique<C>();
+  std::invoke(&C::add, c, 5); std::invoke(&C::add, &c, 2); std::invoke(&C::add, d, 3); std::invoke(&C::add, p, 1);
+  long long r = std::invoke(&C::get, c) * 1000 + std::invoke(&C::get, d) * 100 + std::invoke(&C::get, k) * 10 + std::invoke(&C::get, p);
+  using G = int (C::*)() const; using S = void (C::*)(int);
+  r = r * 31 + std::is_invocable_v<G, C &> * 1 + std::is_invocable_v<G, const C *> * 2 + std::is_invocable_v<S, const C &, int> * 4
+    + std::is_invocable_v<S, C *, int> * 8 + std::is_invocable_v<S, C *> * 16 + std::is_same_v<std::invoke_result_t<G, C &>, int> * 32
+    + std::is_invocable_v<int, C> * 64 + std::is_invocable_v<S, int, int> * 128 + std::is_invocable_r_v<long, G, D &> * 256;
+  std::function<int(C &, int)> f = &C::plus; std::function<int(C *, int)> g = &C::plus; r = r * 31 + f(c, 3) + g(&c, 4);
+  G none = nullptr; std::function<int(const C &)> e = none; r = r * 31 + !e; e = &C::get; auto o = e; e = nullptr;
+  return (r * 31 + o(c) * 2 + !e) % 1000003;
+}
+'''),
 )
 INVALID = (
     '#include <functional>\nint f(int); std::function<int()> g = f;',
@@ -60,7 +77,8 @@ INVALID = (
 )
 GAPS = (
     ('#include <functional>\nint f(int, int); auto g = std::bind(f, std::placeholders::_1, 2);', 'cpp.not-a-namespace'),
-    ('#include <functional>\nstruct S { int f(); }; int g(S &s) { return std::invoke(&S::f, s); }', 'cpp.no-viable-overload'),
+    ('#include <functional>\nstruct S { int f(); }; int g(S &s) { return std::invoke(&S::f, std::ref(s)); }', 'cpp.no-viable-overload'),
+    ('#include <functional>\nstruct S { int n; }; int g(S &s) { return std::invoke(&S::n, s); }', 'cpp.unsupported.member-pointers'),
 )
 
 

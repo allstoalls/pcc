@@ -4296,6 +4296,30 @@ def py_virtual_thread_carrier_pool_stop() -> int:
     return joined_total
 
 
+@c_abi_export("py_virtual_thread_after_fork")
+def py_virtual_thread_after_fork() -> None:
+    """In the new process of a fork: no carrier is there but the calling
+    thread, if it is one. What other carriers ran does not go on. Threads
+    that were ready, parked or asleep can still run."""
+    _counter_set(global_addr("pcc_vthread_sleepers_py"), 0)
+    _counter_set(global_addr("pcc_vthread_carrier_waking_py"), 0)
+    _counter_set(global_addr("pcc_vthread_persistent_cleanup_active_py"), 0)
+    store_i64(global_addr("pcc_vthread_scheduler_signal_pending_py"), 0, 0)
+    # A kernel queue is not inherited, or is the old process's too. The next
+    # wait makes one and registers the descriptors again.
+    store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 0)
+    _waitset_dispose_locked()
+    if load_i32(global_addr("pcc_current_virtual_thread_carrier_py"), 0) >= 0:
+        _counter_set(global_addr("pcc_vthread_carrier_count_py"), 2)
+        return
+    _counter_set(global_addr("pcc_vthread_carrier_count_py"), 1)
+    if _counter(global_addr("pcc_vthread_bounded_pool_running_py")) != 0:
+        _carrier_queues_close()
+        _counter_set(global_addr("pcc_vthread_bounded_pool_running_py"), 0)
+    # Joining a carrier that is not here ends at once.
+    py_virtual_thread_carrier_pool_stop()
+
+
 @c_abi_export("py_virtual_thread_current_identity")
 def py_virtual_thread_current_identity() -> int:
     """The running virtual thread's nonzero identity, 0 outside one.

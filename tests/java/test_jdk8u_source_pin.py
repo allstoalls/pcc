@@ -42,11 +42,11 @@ def test_primes_with_the_pinned_jdk_sources_stop_inside_the_jdk_code():
     sources = dict(original_sources(files, PRODUCTION))
     sources.update(jdk)
     # The same complete locked units formerly reached BigInteger's header,
-    # then blank final `signum` at 134:11. Constructor DA/DU now owns that
-    # declaration category; the next lexical frontier is a real annotation.
+    # then blank final `signum` at 134:11, then its `@Deprecated` fields at
+    # 159:5. The next frontier is `bitsPerDigit`, a static field that is not final.
     before = dict(sources)
     with pytest.raises(UnsupportedJava) as caught:
         analyze_class_sources(sources)
-    assert caught.value.code == 'java.unsupported.annotations'
-    assert str(caught.value).startswith('jdk/src/share/classes/java/math/BigInteger.java:159:5:')
+    assert caught.value.code == 'java.unsupported.static-initialization'
+    assert str(caught.value).startswith('jdk/src/share/classes/java/math/BigInteger.java:562:20:')
     assert sources == before

@@ -133,7 +133,7 @@ def _expression_of(kept):
         tokens = kept.tokens
         if is_decltype(kept):
             from pcc.frontends.cpp.retained_templates import attribute_end
-            tokens = tokens[1:]
+            tokens = tokens[2:-1]  # `(T())` with its parentheses would be a cast to a function type.
             if attribute_end(kept.tokens, 0) != len(kept.tokens):
                 _unsupported(kept.coord, "the symbol name of a member type of this decltype is not implemented")
         kept.encoding = _read(kept.parser, tokens, signature_scope(kept), kept.parameters, kept.serial,
@@ -143,8 +143,7 @@ def _expression_of(kept):
 
 def encode_decltype(kept, substitutions):
     node = _expression_of(kept)
-    inner = kept.tokens[2].value != "(" or not node.parenthesized
-    code = "Dt" if inner and node.kind in ("name", "member", "operand") else "DT"
+    code = "Dt" if not node.parenthesized and node.kind in ("name", "member", "operand") else "DT"
     return code + _encode(node, substitutions) + "E"
 
 
@@ -281,7 +280,7 @@ class _Reader:
 
     def binary(self, level):
         if level == len(_BINARY):
-            return self.unary()
+            return self.member_pointer()
         left = self.binary(level + 1)
         while True:
             token = self.parser._peek()
@@ -293,6 +292,15 @@ class _Reader:
                 return left
             self.parser.cursor.take()
             left = _operator(code, token.coord, (left, self.binary(level + 1)))
+
+    def member_pointer(self):
+        from pcc.frontends.cpp.member_pointers import operator_ahead
+        left = self.unary()
+        while operator_ahead(self.parser):
+            token = self.parser.cursor.take()
+            self.parser.cursor.take()
+            left = _operator("ds" if token.value == "." else "pm", token.coord, (left, self.unary()))
+        return left
 
     def unary(self):
         parser, token = self.parser, self.parser._peek()
@@ -472,11 +480,12 @@ class _Reader:
         return operands
 
     def postfix(self, node):
+        from pcc.frontends.cpp.member_pointers import operator_ahead
         while True:
             token = self.parser._peek()
             if token.value == "(":
                 node = self._call(node, token.coord)
-            elif token.value in (".", "->"):
+            elif token.value in (".", "->") and not operator_ahead(self.parser):
                 self.parser.cursor.take()
                 self._next("template")
                 if not node.typed:
@@ -496,8 +505,9 @@ class _Reader:
 
     def _call(self, node, coord):
         operands = self._operands("(", ")")
-        if node.parenthesized or not (node.dependent or node.kind in ("name", "object")
-                                      and any(operand.typed for operand in operands)):
+        bound = node.dependent and node.value in ("ds", "pm")  # `(object.*pointer)(arguments)`
+        if not bound and (node.parenthesized or not (node.dependent or node.kind in ("name", "object")
+                                                     and any(operand.typed for operand in operands))):
             # Overload resolution has already found the function in the template.
             _unsupported(coord, "the symbol name of a signature with this call is not implemented")
         return _Node("list", coord, "cl", (node, *operands), True, True)

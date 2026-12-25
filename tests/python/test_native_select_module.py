@@ -11,7 +11,7 @@ HERE = Path(__file__).parent
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", ["select", "selectors"])
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows selects sockets only and has no pipes here")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # Windows selects sockets only and has no pipes here
 def test_module_matches_cpython(name, tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

@@ -224,6 +224,8 @@ def test_extended_scalar_literals(args, word):
     (encode_producer_vector, ("cnt", 31, 0), "cnt v31.8b, v0.8b", 0x0E20581F),
     (encode_producer_vector, ("addv", 0, 31), "addv b0, v31.8b", 0x0E31BBE0),
     (encode_producer_vector, ("umov", 30, 31), "umov w30, v31.b[0]", 0x0E013FFE),
+    (encode_producer_vector, ("movi", 0), "movi v0.16b, #0", 0x4F00E400),
+    (encode_producer_vector, ("movi", 31), "movi v31.16b, #0", 0x4F00E41F),
 ])
 def test_new_helpers_literals_and_reference(encoder, args, text, word):
     assert encoder(*args) == word
@@ -277,11 +279,14 @@ def test_new_helpers_reject_invalid_shapes(encoder, args):
         encoder(*args)
 
 
-def test_movi_and_br_literal_words_without_text_oracle():
-    # No old text-encoder branch exists. Arm MOVI: Q=1, op=0, cmode=1110,
-    # imm8=0, Rd in bits4:0 => 0x4f00e400 | Rd. BR: 0xd61f0000 | Rn<<5.
-    assert encode_producer_vector("movi", 0) == 0x4F00E400
-    assert encode_producer_vector("movi", 31) == 0x4F00E41F
+@pytest.mark.parametrize("operands", ["v0.8b, #0", "v0.16b, #1", "v32.16b, #0", "q0, #0", "v0.16b"])
+def test_movi_text_takes_only_sixteen_zero_bytes(operands):
+    with pytest.raises(EncodeError):
+        assemble_text("  movi " + operands + "\n")
+
+
+def test_br_literal_words_without_text_oracle():
+    # No text-encoder branch exists. BR: 0xd61f0000 | Rn<<5.
     assert encode_producer_indirect_branch("br", "x0") == 0xD61F0000
     assert encode_producer_indirect_branch("br", "x30") == 0xD61F03C0
 

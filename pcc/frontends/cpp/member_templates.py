@@ -46,6 +46,10 @@ def declare_member_template(definition, symbol, const=False, outside=False, stat
                 raise CppDiagnostic('cpp.redeclaration', 'a member cannot be declared twice in its class', symbol.coord)
             if previous.defined:
                 raise CppDiagnostic('cpp.redefinition', 'member template already defined', symbol.coord)
+            if previous.bind_condition is None and symbol.bind_condition is None and (
+                    previous.nonthrowing != symbol.nonthrowing):
+                raise CppDiagnostic('cpp.conflicting-exception-specification',
+                                    'member template definition has a different exception specification', symbol.coord)
             previous.defined = True
             return previous
     if outside:

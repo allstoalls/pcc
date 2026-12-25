@@ -48,7 +48,7 @@ def empty_value(dtype):
     for step in [owner, *base_chain(owner)]:
         definition = step.definition
         if (definition.members or definition.dynamic or not _copied_trivially(definition)
-                or definition.destructor is not None):
+                or definition.calls_destructor()):
             return False
     return True
 
@@ -56,14 +56,11 @@ def empty_value(dtype):
 def left_out(parser, dtype, coord):
     """Whether a parameter of this type is absent from the C function."""
     from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
-    from pcc.frontends.cpp.classes import ClassType
+    from pcc.frontends.cpp.classes import ClassType, complete_if_defined
     owner = unqualified(dtype)
     if not isinstance(owner, ClassType):
         return False
-    complete_layout = getattr(owner, "complete_layout", None)
-    if (complete_layout is not None and getattr(owner, "layout_state", None) == "incomplete"
-            and owner.layout_pattern.members is not None):
-        complete_layout(coord)
+    complete_if_defined(owner, coord)
     triple = parser.types.target_triple
     return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))
 

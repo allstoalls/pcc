@@ -64,6 +64,7 @@ _PROVIDER_PLATFORMS = {
     "syslog": _POSIX,
     "termios": _POSIX,
     "tty": _POSIX,
+    "_winapi": ("win32",),
     "winreg": ("win32",),
 }
 

@@ -1,4 +1,4 @@
-"""Explicit specializations of namespace-scope function templates.
+"""Explicit specializations of function templates, declared in a namespace.
 
 N4659 [temp.expl.spec], [temp.deduct.decl]. `template <> R f<A>(P)` declares
 the one specialization of a visible template whose type is exactly the declared
@@ -11,12 +11,13 @@ A specialization that a use has already requested cannot be declared
 afterwards ([temp.expl.spec]/6). It is `constexpr` or deleted only if it says so
 itself, whatever the primary template is. A `constexpr` one is implicitly inline
 ([temp.expl.spec]/12). Its exception specification must be that of the
-template ([except.spec]/4). Default arguments and members of classes stay
-explicit gaps.
+template ([except.spec]/4). `template <> R C::f<A>(P)` specializes a member
+template of an ordinary class. Default arguments, conversion functions and
+constructors stay explicit gaps.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.explicit_instantiations import matching_specializations
-from pcc.frontends.cpp.sema import Scope
+from pcc.frontends.cpp.explicit_instantiations import matching_specializations, member_qualifiers
+from pcc.frontends.cpp.sema import Scope, Symbol
 
 
 def _unsupported(coord, message):
@@ -92,25 +93,27 @@ def parse(parser):
             candidate.template_parameters for candidate in group.overloads):
         raise CppDiagnostic("cpp.invalid-explicit-specialization",
                             "'" + str(name.parts[-1]) + "' does not name a function template", name.coord)
-    if getattr(group, "class_owner", None) is not None:
-        _unsupported(name.coord, "explicit specializations of members are not implemented")
+    owner = getattr(group, "class_owner", None)
+    if owner is not None and (getattr(owner, "instantiation", None) is not None or not str(name.parts[-1]).isidentifier()):
+        _unsupported(name.coord, "an explicit specialization of this member is not implemented")
     explicit = parser._explicit_template_arguments(allow_class_types=True) if parser._peek().value == "<" else None
     if parser._peek().value != "(":
         _unsupported(parser._peek().coord, "only explicit specializations of function templates are implemented")
     parser._expect("(")
     parameters, symbols, parent = [], [], parser.scope
-    parameter_scope = parser.scope = Scope(parent)
+    parameter_scope = parser.scope = Scope(parent if owner is None else owner.definition.scope)
     try:
         parser._parameter_clause(parameters, symbols, check_lowering=False)
     finally:
         parser.scope = parent
     parser._expect(")")
+    qualifiers = None if owner is None else member_qualifiers(parser)
     from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead
     from pcc.frontends.cpp.exception_specifications import parse_exception_specification
     nonthrowing = bool(parse_exception_specification(parser))
     if parser._peek().value not in (";", "{") and not deleted_ahead(parser):
         _unsupported(parser._peek().coord, "this explicit specialization is not implemented")
-    found = matching_specializations(parser, group, tuple(dtype for _, dtype in parameters), result, explicit)
+    found = matching_specializations(parser, group, tuple(dtype for _, dtype in parameters), result, explicit, qualifiers)
     if not found:
         raise CppDiagnostic("cpp.no-matching-function",
                             "no specialization of '" + group.name + "' has the declared type", name.coord)
@@ -132,6 +135,7 @@ def _declare(parser, selected, name, inline, constexpr, nonthrowing, parameters,
         if origin.bind_signature_type is not None:
             from pcc.frontends.cpp.retained_templates import require_specialization
             require_specialization(parser, selected, coord)
+        selected.deleted_template = False  # Only `= delete` here deletes it.
         entry = parser.instance_registry.request(key, selected, ExplicitSpecialization(coord))
         selected.explicit_inline = inline
         selected.constexpr_function = constexpr
@@ -163,7 +167,8 @@ def _declare(parser, selected, name, inline, constexpr, nonthrowing, parameters,
     for symbol in symbols:
         if symbol is not None:
             symbol.c_name = parser._local_projection_name(symbol.name)
-    declaration, objects = _prototype(parser, selected, parameters, symbols, coord)
+    this, owner = _this(parser, selected, coord), getattr(selected, "class_owner", None)
+    declaration, objects = _prototype(parser, selected, parameters, symbols, coord, this)
     selected.parameter_objects = objects
     selected.defined = True
     if inline and not selected.internal_linkage:
@@ -175,17 +180,30 @@ def _declare(parser, selected, name, inline, constexpr, nonthrowing, parameters,
         from pcc.frontends.cpp.constant_calls import bind_body
         return bind_body(parser, selected, parameter_scope.parent, symbols,
                          lambda: parser._bind_function_body(selected, selected.dtype, parameter_scope, symbols,
-                                                            declaration, None, None, coord))
+                                                            declaration, this,
+                                                            None if owner is None else owner.definition, coord))
     finally:
         parser.parsing_template = parsing
 
 
-def _prototype(parser, selected, parameters, symbols, coord):
+def _this(parser, selected, coord):
+    """The object parameter of a member function that is not static, or None."""
+    if getattr(selected, "class_owner", None) is None or selected.method_static:
+        return None
+    from pcc.frontends.cpp.members import object_pointer_type
+    return Symbol("this", "value", coord, c_name=parser._local_projection_name("this"),
+                  dtype=object_pointer_type(selected))
+
+
+def _prototype(parser, selected, parameters, symbols, coord, this=None):
     from pcc.frontends.cpp.empty_values import split_parameters
     declarations = [parser._decl(symbols[index].c_name if symbols[index] is not None
                                  else "__pcc_cpp_unnamed_" + str(index), dtype, coord)
                     for index, (_, dtype) in enumerate(parameters)]
     declarations, objects = split_parameters(parser, declarations, symbols, [dtype for _, dtype in parameters])
+    this = this or _this(parser, selected, coord)
+    if this is not None:
+        declarations.insert(0, parser._decl(this.c_name, this.dtype, coord))
     from pcc.frontends.cpp.class_result_declarations import specialized_declaration
     declaration = specialized_declaration(parser, selected, declarations, coord)
     if selected.internal_linkage:

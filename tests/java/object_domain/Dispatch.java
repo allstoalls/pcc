@@ -4,7 +4,7 @@ package features;
 public class Dispatch {
     interface Shape {
         int area();
-        default String label() { return "shape" + area(); }
+        @Deprecated default String label() { return "shape" + area(); }
     }
 
     abstract static class Base implements Shape {
@@ -48,14 +48,18 @@ public class Dispatch {
 
         public int area() { return width * height; }
 
-        @Override
+        @Deprecated @Override
         public String label() { return "rect" + super.toString() + super.name; }
     }
 
+    /** @deprecated Annotations of every kind of declaration, without a trace in the output. */
+    @Deprecated
     static class Hidden extends Rect {
+        /** @deprecated */
+        @Deprecated
         String name = "hidden";
 
-        Hidden() { super(1, 1); }
+        @java.lang.Deprecated Hidden() { super(1, 1); }
 
         String both() { return name + ((Base) this).name; }
     }

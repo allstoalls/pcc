@@ -189,6 +189,7 @@ py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr
 py_list_concat = extern("py_list_concat", (c_ptr, c_ptr), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_list_extend_items = extern("py_list_extend_items", (c_ptr, c_ptr), c_void)
 py_list_insert = extern("py_list_insert", (c_ptr, c_int64, c_ptr), c_void)
 py_list_remove = extern("py_list_remove", (c_ptr, c_ptr), c_void)
 py_list_index_range = extern("py_list_index_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -9134,7 +9135,7 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                 else:
                     items = py_list_new(0)
                     if ptr_is_null(items) == 0:
-                        py_list_extend(items, arg)
+                        py_list_extend_items(items, arg)
                         if py_err_occurred() == 0:
                             out = py_tuple_from_list(items)
                         py_decref(items)

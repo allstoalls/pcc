@@ -22,27 +22,59 @@ from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 
 
 def ahead(parser, definition, parameters):
-    """Whether the in-class definition of a member template ahead is of this lane.
-
-    In a specialization, so is a declaration, which a later definition completes (outside_members.py).
-    """
-    from pcc.frontends.cpp.function_arguments import lane_parameter
-    from pcc.frontends.cpp.retained_templates import _signature_ahead, body_ahead
-    from pcc.frontends.cpp.template_defaults import has_default
+    """Whether the in-class definition or declaration of a member template ahead is of this lane."""
+    from pcc.frontends.cpp.retained_templates import _signature_ahead
     index, specifiers = _signature_ahead(parser, parameters)
     tokens = parser.cursor.tokens
     if specifiers is not None and [token.value for token in tokens[index - 2:index + 1]] == ["=", "delete", ";"]:
         return True
-    instantiated = getattr(definition.dtype, "instantiation", None) is not None
-    defaults = any(map(has_default, parameters))
-    if specifiers is None or tokens[index].value != "{" and not (
-            tokens[index].value == ";" and (instantiated or defaults)):
+    return _of_this_lane(parser, parameters, index, specifiers, definition)
+
+
+def outside_ahead(parser, parameters):
+    """Whether `R C::member(...) {` of an ordinary class starts here and this lane has to define the member template."""
+    from pcc.frontends.cpp.retained_templates import declarator_ahead
+    index, specifiers, opening = declarator_ahead(parser, parameters)
+    tokens = parser.cursor.tokens
+    if specifiers is None or "operator" in specifiers or tokens[index].value != "{":
         return False
-    return (instantiated
+    name = opening - 1
+    definition = _qualifier(parser, tokens, name)
+    if definition is None:
+        return False
+    member = definition.scope.names.get(tokens[name].value)
+    return (member is not None and member.kind == "function" and any(
+                [candidate.bind_signature_type is not None for candidate in member.overloads])
+            or _of_this_lane(parser, parameters, index, specifiers, definition))
+
+
+def _qualifier(parser, tokens, name):
+    """The definition of the ordinary class before the `::` at the end of which `name` stands, or None."""
+    from pcc.frontends.cpp.declarators import QualifiedName, separator_at
+    from pcc.frontends.cpp.types import unqualified
+    path, first = [], name
+    while first - parser.cursor.position >= 2:
+        length = 1 if tokens[first - 1].value == "::" else 2
+        if not separator_at(tokens, first - length) or tokens[first - length - 1].kind != "ID":
+            break
+        first -= length + 1
+        path.insert(0, tokens[first])
+    symbol = parser.scope.resolve_name(QualifiedName(path, False, tokens[first].coord)) if path else None
+    return getattr(unqualified(symbol.dtype), "definition", None) if symbol is not None and symbol.kind == "type" else None
+
+
+def _of_this_lane(parser, parameters, index, specifiers, definition):
+    from pcc.frontends.cpp.function_arguments import lane_parameter
+    from pcc.frontends.cpp.retained_templates import body_ahead
+    from pcc.frontends.cpp.template_defaults import has_default
+    tokens = parser.cursor.tokens
+    if specifiers is None or tokens[index].value not in ("{", ";"):
+        return False
+    return (getattr(definition.dtype, "instantiation", None) is not None
             or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept",
-                                  "class object", "class result", "callback"})
-            or defaults or any(map(lane_parameter, parameters))
-            or body_ahead(parser, index, parameters))
+                                  "class object", "class result", "callback", "forwarding reference"})
+            or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
+            or tokens[index].value == "{" and body_ahead(parser, index, parameters))
 
 
 def retain(parser, definition, symbol, parameter_symbols, outside=False):
@@ -86,7 +118,7 @@ def instantiate_body(parser, instance, request_coord):
     origin, arguments = instance.template_origin, instance.template_arguments
     types = (arguments + tuple(getattr(instance.class_owner, "template_arguments", ()) or ())
              + (instance.dtype,) + instance.parameters)
-    if not instance.internal_linkage and has_tu_local_type(types):
+    if not instance.internal_linkage and (instance.class_owner.closure is not None or has_tu_local_type(types)):
         # No other unit can name this specialization. A local class has no unique name even here.
         instance.internal_linkage = True
     if has_tu_local_type(types, unnamed_namespaces=False):

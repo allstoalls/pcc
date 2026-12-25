@@ -69,6 +69,8 @@ path) when the comparison is finished, before creating the next one. A
 finished job once left 50 full-repository copies (29 GB, ~157k files).
 `scripts/run_process_tree_sample.py` provides a process-group watchdog,
 descendant RSS cap, durable logs and progress; inspect its current arguments.
+`scripts/build_runtime_archive.py --out DIR` builds one checkout's runtime archive
+under that watchdog and the shared lock, and only when the present one is stale.
 Do not edit the input closure or run tests rebuilding the same runtime archive
 while a measurement/bootstrap is active.
 

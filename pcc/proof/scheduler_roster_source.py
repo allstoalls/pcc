@@ -6,8 +6,8 @@ cycle-request acquire/release values, not concurrent memory ordering. Cold,
 free-pool, teardown and lock paths are Fault; no compiler coverage claim.
 Full selected source AST fingerprints:
 pcc_thread_exit_unregisters: 049f9c3f895f6c1c4b6616c201d381e39884db5948461398d60a0b147d3681be
-_thread_trampoline: a08f10491a2cc004f59349954d54d656f663b16a1270e4cb0073db4a5caec1fa
-pcc_thread_start: e0254ebb9b84edd28ee31f99862ab0315fe8db72ed58776f4cd72ebaf74a5148
+_thread_trampoline: f3473d02b6fdd51e5525eac17d00670929acec358103532c097e47c0be31091d
+pcc_thread_start: 2e0d8a3bd2c53e8c25eeb4eee3ca0b0ad0016dc436448ac9325e334d034def80
 pcc_gc_cycle_requested_store_release: e53c52e8025417288fdb72a3d1dac4deb8e68f7fe612ce3d24e5b54a2dc96439
 pcc_gc_scheduler_root_register_handle: d95bdd0851e9cc4c025eb422bddfd790c383e7b6114ee530b8524516d17508bf
 pcc_gc_scheduler_root_unregister_handle: 1756f17d756c3aa2fc9268d842bf527f74ef97f762f6dd8dc7595bfc7c469f97
@@ -42,7 +42,7 @@ def trampoline_callback_position() -> Nat:
     return 10
 
 def trampoline_cleanup_position() -> Nat:
-    return 16
+    return 17
 
 def pcc_thread_exit_unregisters(w: World, m: Memory) -> Out[Int]:
     return bind(load_number(m, Global(11), 0), lambda m: lambda t1: Done(m, t1))

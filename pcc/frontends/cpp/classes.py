@@ -91,6 +91,15 @@ def is_class_type(dtype):
     return isinstance(unqualified(dtype), ClassType)
 
 
+def complete_if_defined(dtype, coord=None):
+    """The class, complete if its template has a definition ([temp.inst]/2)."""
+    owner = unqualified(dtype)
+    if (getattr(owner, "complete_layout", None) is not None and getattr(owner, "layout_state", None) == "incomplete"
+            and owner.layout_pattern.members is not None):
+        owner.complete_layout(coord)
+    return owner
+
+
 def require_complete(dtype, coord):
     """Require an object type to be complete, without completing pointees."""
     dtype = unqualified(dtype)
@@ -156,7 +165,7 @@ def trivial_special_members(dtype, derived=False):
     definition = plain.definition
     if definition is None:
         return False
-    return (not definition.constructors.overloads and definition.destructor is None
+    return (not definition.constructors.overloads and not definition.calls_destructor()
             and not definition.dynamic
             and (derived or not definition.bases)
             and all([trivial_special_members(specifier.dtype, True) for specifier in definition.bases])
@@ -180,6 +189,7 @@ class ClassDefinition:
         self.class_key = class_key
         self.access = "private" if class_key == "class" else "public"
         self.members = []
+        self.unnamed_bit_fields = []
         self.method_declarations = []
         self.awaited_declarations = []  # Of functions that are no members (pending_signatures.py).
         self.nested_definitions = []
@@ -200,6 +210,7 @@ class ClassDefinition:
         self.default_arguments = []
         # Where members take this class by value before it is complete.
         self.own_value_parameters = []
+        self.awaiting_definitions = []  # The functions that use a member class defined later (pending_signatures.py).
         # Member functions whose exception specification awaits the complete class.
         self.exception_conditions = []
         # Nominal class identities, not copied declarations or access flags.
@@ -213,6 +224,7 @@ class ClassDefinition:
         self.unnamed_type_count = 0
         self.constructors = Symbol(dtype.name, "function", dtype.coord)
         self.destructor = None
+        self.trivial_destructor = False  # A public `~C() = default;` that destroys nothing.
         # Virtual members in declaration order: the table entry order.
         self.virtual_functions = []
         # The BaseSpecifiers of the direct bases (base_graph.py).
@@ -280,6 +292,10 @@ class ClassDefinition:
         symbol.unnamed_object = True
         symbol.access, symbol.mutable, symbol.class_owner = self.access, False, self.dtype
         self.members.append(symbol)
+
+    def calls_destructor(self):
+        """Whether this class declares a destructor that is not trivial ([class.dtor]/6) or not usable everywhere."""
+        return self.destructor is not None and not self.trivial_destructor
 
     def finish(self):
         from pcc.frontends.cpp.member_initialization import require_declared_constructor
@@ -421,20 +437,17 @@ class ClassDefinition:
 
     def c_declaration(self, project_type):
         require_complete(self.dtype, self.dtype.coord)
-        # The C frontend represents _Bool as an i1 value. A bool bit-field
-        # occupies one bit of an unsigned byte allocation unit. Its C++
-        # semantic type, member conversions and overloads remain bool.
+        from pcc.frontends.cpp.bit_fields import c_field, in_order
         declarations = [
+            c_field(project_type, member.c_name, member.dtype, member.bit_width, member.coord) if member.bit_width else
+            c_field(project_type, None, member.dtype, member.width, member.coord) if member.kind == "unnamed" else
             c_ast.Decl(
-                member.c_name, [], [], [],
-                project_type(member.c_name, "unsigned char" if getattr(member, "bool_bit_field", False)
-                             else member.dtype, member.coord),
-                None, c_ast.Constant("int", "1", member.coord)
-                if getattr(member, "bool_bit_field", False) else None, member.coord,
+                member.c_name, [], [], [], project_type(member.c_name, member.dtype, member.coord),
+                None, None, member.coord,
                 align=() if not member.member_alignment else (c_ast.Alignas(
                     c_ast.Constant("int", str(member.member_alignment), member.coord), member.coord),),
             )
-            for member in self.members
+            for member in in_order(self)
         ]
         if self.bases:
             from pcc.frontends.cpp.base_layout import base_fields
@@ -546,11 +559,12 @@ def parse_elaborated_type(parser):
     keyword = parser.cursor.take()
     if parser.parsing_template:
         _unsupported(keyword, "class-key types in templates are not implemented")
+    from pcc.frontends.cpp.declarators import separator_at
     tokens, position = parser.cursor.tokens, parser.cursor.position
     if (parser.scope.kind == "block" and parser.current_function is not None
             and (parser._peek().value == "{" or parser._peek().kind == "ID" and (
                 tokens[position + 1].value in ("{", "final")
-                or tokens[position + 1].value == ":" and tokens[position + 2].value != ":"))):
+                or tokens[position + 1].value == ":" and not separator_at(tokens, position + 1)))):
         return _local_class(parser, keyword)
     if parser._peek().value == "{":
         _unsupported(keyword, "a class definition is not implemented in this declaration")
@@ -562,8 +576,9 @@ def parse_elaborated_type(parser):
         return _class_for_key(symbol, keyword, path.identifier)
     if path.global_scope or len(path.parts) != 1:
         raise CppDiagnostic("cpp.undeclared", "qualified class has not been declared", path.coord)
-    if parser.current_function is not None or parser.cursor.tentative_depth:
+    if parser.current_function is not None:
         _unsupported(keyword, "a class first named inside a function is not implemented")
+    # A tentative parse may declare the name too: no expression begins with a class-key.
     scope = parser.scope
     parser.scope = scope.namespace()
     try:
@@ -885,7 +900,16 @@ def _parse_class_definition(parser, keyword, dtype):
             prior_data = False
             function_member = False
             while True:
+                from pcc.frontends.cpp.bit_fields import declare_unnamed, width as bit_width
                 from pcc.frontends.cpp.operators import declaration_name, invalid_declaration
+                if parser._peek().value == ":":
+                    if alignment:
+                        raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
+                    declare_unnamed(parser, definition, base)
+                    prior_data = True
+                    if not parser._accept(","):
+                        break
+                    continue
                 # add_member() requires trivial special members of an array's class.
                 member, member_type = parser._declarator(
                     base, allow_class_element=True, parse_name=lambda: declaration_name(parser))
@@ -915,12 +939,9 @@ def _parse_class_definition(parser, keyword, dtype):
                     function_member = True
                     break
                 bit_field = parser._accept(":")
-                if bit_field is not None:
-                    if (dtype.is_union or unqualified(member_type) != "bool"
-                            or parser._accept("1") is None or parser._peek().value not in ("=", ",", ";")):
-                        _unsupported(bit_field, "only named one-bit bool fields in non-union classes are implemented")
+                bits = 0 if bit_field is None else bit_width(parser, member_type, bit_field, True)
                 symbol = definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
-                symbol.bool_bit_field = bit_field is not None
+                symbol.bit_width = bits
                 symbol.member_alignment = alignment
                 if alignment and bit_field is not None:
                     raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
@@ -1009,11 +1030,14 @@ def _unnamed_member_class(parser, definition):
         mutable, const = mutable or specifier.value == "mutable", const or specifier.value == "const"
     keyword = parser.cursor.take()
     owner = definition.dtype
-    if getattr(owner, "template_origin", None) is not None or parser.parsing_template:
+    if parser.parsing_template:
         _unsupported(keyword, "unnamed member classes of class templates are not implemented")
     dtype = ClassType("<unnamed>", owner.qualified_name + ("<unnamed>",), keyword.coord,
                       internal_linkage=owner.internal_linkage, declaration_scope=parser.scope)
     dtype.is_union = dtype.member_union = keyword.value == "union"
+    dtype.enclosing_class = owner
+    if getattr(owner, "instantiation", None) is not None:
+        dtype.instantiation = owner.instantiation  # As for a named member class.
     dtype.unnamed_ordinal = definition.unnamed_type_count
     definition.unnamed_type_count += 1
     dtype.c_tag = owner.c_tag + "_unnamed_" + str(dtype.unnamed_ordinal)
@@ -1036,7 +1060,8 @@ def _unnamed_member_class(parser, definition):
             _unsupported(member, "union default member initializers are not implemented")
     base = qualify_const(dtype) if const else dtype
     while True:
-        member, member_type = parser._declarator(base)
+        # add_member() requires trivial special members of an array's class.
+        member, member_type = parser._declarator(base, allow_class_element=True)
         if parser._peek().value != ";" and parser._peek().value != ",":
             _unsupported(parser._peek(), "this declarator of an unnamed member class is not implemented")
         definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
@@ -1140,8 +1165,9 @@ def _bind_completed_class_tree(parser, definition):
         _bind_completed_class_tree(parser, nested)
     from pcc.frontends.cpp.class_result_declarations import materialize_completed_class
     materialize_completed_class(parser, definition)
-    from pcc.frontends.cpp.pending_signatures import declarations
+    from pcc.frontends.cpp.pending_signatures import declarations, require_definitions
     definition.awaited_declarations = declarations(parser, definition.dtype)
+    require_definitions(definition)
     from pcc.frontends.cpp.exception_specifications import bind_class
     bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
@@ -1256,12 +1282,17 @@ def member_access(parser, expression, operator, member):
         if available(parser, owner) or empty_value(owner) and ordinary_class_result_context(parser):
             return through_temporary(parser, expression, member.coord,
                                      lambda held: member_access(parser, held, operator, member))
-    if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
-        raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'class-template assignment calls require their own body owner', member.coord)
     cursor = getattr(parser, 'cursor', None)
-    if (cursor is not None and cursor.peek().value == ":" and cursor.position + 1 < len(cursor.tokens)
-            and cursor.tokens[cursor.position + 1].value == ":"):
+    if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
+        if getattr(owner, 'instantiation', None) is None:
+            raise CppDiagnostic('cpp.unsupported.class-operators',
+                                'class-template assignment calls require their own body owner', member.coord)
+        if cursor.peek().value == '(':
+            from pcc.frontends.cpp.operators import named_assignment
+            return named_assignment(parser, owner, expression if operator == '.' else
+                                    parser._unary_expression('*', expression, member.coord), member.coord)
+    from pcc.frontends.cpp.declarators import separator_at
+    if cursor is not None and separator_at(cursor.tokens, cursor.position):
         from pcc.frontends.cpp.qualified_member_calls import call
         return call(parser, expression, operator, member, owner)
     definition = owner.definition
@@ -1400,7 +1431,7 @@ def data_member(parser, expression, operator, symbol, dtype, coord):
         return named(type(expression), node, symbol, coord)
     result = type(expression)(node, result_type, lvalue=True, decltype_entity=symbol.dtype,
                               constant_fact=glvalue_fact(result_type, parser.types, coord))
-    result.bit_field = getattr(symbol, "bool_bit_field", False)
+    result.bit_field = symbol.bit_width
     if is_class_type(result_type) or unqualified(result_type) == "nullptr":
         # Selecting a class or nullptr_t subobject as a glvalue does not load that object.
         # Keep only evaluation required by its base, with the nominal/member

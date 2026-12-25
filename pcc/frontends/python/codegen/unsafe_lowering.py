@@ -732,7 +732,7 @@ class UnsafeIntrinsicMixin:
 
     def _unsafe_address_arg(self, expr: Expr) -> ir.Value:
         """Base-address operand of a raw-memory intrinsic (load/store/atomic/
-        memcpy/free/ptr_add).
+        memcpy/strlen/free/ptr_add).
 
         Outside pointer-lane modules a raw address is an ``int``; a dynamic
         value (an untyped helper parameter, a container element) may carry it
@@ -6424,7 +6424,7 @@ class UnsafeIntrinsicMixin:
             )
             return self.builder.call(
                 strlen_fn,
-                [self._unsafe_ptr_arg(expr.args[0])],
+                [self._unsafe_address_arg(expr.args[0])],
                 name=self._fresh("unsafe.strlen"),
             )
         if intrinsic == "getenv":

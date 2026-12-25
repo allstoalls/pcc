@@ -31,7 +31,8 @@ from tests.python.test_macho_section_placement import _inputs as _placement_inpu
 
 @pytest.fixture(autouse=True)
 def _ordinary_link(monkeypatch):
-    """These tests are about the ordinary link, which a prelinked runtime skips."""
+    """These tests are about the ordinary link, which kept parts skip."""
+    monkeypatch.setenv("PCC_LIBRARY_LINK_CACHE_DIR", "off")
     monkeypatch.setenv("PCC_RUNTIME_LINK_CACHE_DIR", "off")
 
 

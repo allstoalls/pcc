@@ -168,7 +168,9 @@ Bound = TypeVar("Bound", bound="Node")
 Choice = TypeVar("Choice", int, str)
 P = ParamSpec("P")
 Ts = TypeVarTuple("Ts")
-for parameter in (T, Bound, Choice, P, Ts):
+ByModule = typing.TypeVar("ByModule", bound=int, covariant=True)
+print(ByModule.__covariant__, ByModule.__bound__)
+for parameter in (T, Bound, Choice, P, Ts, ByModule):
     print(parameter, parameter.__module__, parameter.__name__, type(parameter).__name__, type(parameter).__module__)
 print(Bound.__bound__, Choice.__constraints__, T.has_default())
 for parameter in (T, Bound, Choice):

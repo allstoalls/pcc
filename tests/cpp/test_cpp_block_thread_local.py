@@ -31,6 +31,10 @@ struct S{static int*p(){thread_local int n=6;return &n;}int f(){thread_local int
 static int check(){S a,b;*S::p()=7;return a.f()+b.f()-(9+10);}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('template-body', 42, '''
+template<class T>int f(T v){thread_local T n=3;n+=v;return int(n);}
+int cpp_test_entry() { f(1); f(30L); return f(4) + f(1L); }
+'''),
     ('constant-object', 42, '''
 int f(){thread_local const int k=3;return k;}
 static int check(){return f()+f()-6;}
@@ -44,7 +48,6 @@ INVALID = [
 GAPS = [
     ('int g();int f(){thread_local int n=g();return n;}int main(){return 0;}', 'cpp.unsupported.dynamic-initialization'),
     ('int f(){thread_local constexpr int c=4;return c;}', 'cpp.unsupported.syntax'),
-    ('template<class T>int f(T v){thread_local T n=3;n+=v;return int(n);}int g(){return f(1);}', 'cpp.unsupported.static-initialization-analysis'),
 ]
 
 

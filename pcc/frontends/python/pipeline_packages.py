@@ -18,13 +18,18 @@ NATIVE_EXTENSION_SUFFIXES = (".so", ".dylib", ".pyd", ".dll")
 # resolve_pcc_native_extension_path once per import edge, and every call was
 # re-running the 13-env-var resolution plus an environment.json open/read/
 # parse: 34% of a profiled stage2 coordinator window).  Filesystem PROBES
-# (isdir here, isfile below) deliberately stay per-call so packages installed
-# mid-process are still found; directory listings are reused only while the
-# directory's mtime is unchanged (``directory_entry_names``).
+# (isdir here, isfile below) are kept only while one compile looks for its
+# modules, so packages installed mid-process are still found; directory
+# listings are reused only while the directory's mtime is unchanged
+# (``directory_entry_names``).
 _SITE_ROOTS_CACHE: dict = {}
 
 
 def package_site_roots() -> list[str]:
+    return list(_module_lookup.look("package sites", "", _find_package_site_roots))
+
+
+def _find_package_site_roots(_name: str) -> list[str]:
     fingerprint = environment_fingerprint()
     roots = _SITE_ROOTS_CACHE.get(fingerprint)
     if roots is None:
@@ -52,7 +57,7 @@ def native_extension_name_uses_cpython_abi(path: str) -> bool:
 
 def resolve_pcc_native_extension_path(module_name: str) -> Optional[str]:
     """Return a pcc-native extension artifact for ``module_name`` if present."""
-    path = _native_extension_path(module_name)
+    path = _module_lookup.look("native extension", str(module_name or ""), _native_extension_path)
     note_native_extension(module_name, path is not None)
     return path
 
@@ -161,7 +166,7 @@ def _find_module_src_for_import(
         return target
     # Nearest-first walk up to the project root: a program in a subdirectory
     # imports its project's package without any configuration.
-    search_dirs = project_root_search_dirs(root_dir)
+    search_dirs = _module_lookup.look("project directories", str(root_dir), project_root_search_dirs)
     index = 1 if search_dirs else 0
     while index < len(search_dirs):
         target = resolve_module_src(search_dirs[index], dotted_name)

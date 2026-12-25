@@ -299,3 +299,29 @@ def test_cold_retention_limits_only_cost_another_scan(settings, tmp_path):
         source_answers.close_answers()
     assert source_answers._open is None
     assert not (tmp_path / "kept").exists()
+
+
+def test_a_closure_from_kept_answers_equals_one_from_the_sources(settings, tmp_path):
+    """The second compile asks about no library source again."""
+    entry = tmp_path / "prog.py"
+    entry.write_text("import asyncio, json\nprint(json.dumps(asyncio.run(asyncio.sleep(0, [1]))))\n", encoding="utf-8")
+
+    def prepare():
+        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "prog", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False,
+        )
+        paths, names = pipeline._prepare_multi_source_compile_closure(
+            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on", entry_module="prog",
+        )[:2]
+        return paths, names, pipeline._order_module_inits(paths, names, "prog")
+
+    expected = prepare()
+    assert {"asyncio.base_events", "json.encoder"} <= set(expected[1])
+    for compile_number in range(2):
+        source_answers.open_answers("on", "pcc")
+        module_lookup.hold()
+        assert prepare() == expected
+        assert source_answers._open.has_new is (compile_number == 0)
+        module_lookup.release()
+        source_answers.close_answers()

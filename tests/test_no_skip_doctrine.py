@@ -25,6 +25,11 @@ requirement through ``unittest.SkipTest`` and its decorators, and the
 conformance runner records that as its own SKIP status, which never counts as
 a success; ``test_upstream_protocol_skips_are_never_successes`` keeps that
 condition checked.
+
+Two files are exempt by exact path, because the protocol is what they are
+about: CPython's own ``doctest``, which raises ``unittest.SkipTest`` for its
+users, and the program that compares the compiled ``unittest`` with CPython's.
+pytest collects neither.
 """
 
 from __future__ import annotations
@@ -44,6 +49,10 @@ def _repo_root() -> Path:
 
 REPO = _repo_root()
 UPSTREAM_PROTOCOL = REPO / "scripts" / "cpython_conformance" / "support"
+PROTOCOL_FILES = (
+    REPO / "pcc" / "stdlib" / "doctest.py",
+    REPO / "tests" / "fixtures" / "native" / "library_unittest.py",
+)
 CONFORMANCE_RUN = REPO / "scripts" / "cpython_conformance" / "run.py"
 
 _SKIP_CALLS = {
@@ -115,7 +124,7 @@ def _python_sources():
 def test_no_executed_skip_mechanism_anywhere():
     offenders: list[str] = []
     for path in _python_sources():
-        if UPSTREAM_PROTOCOL in path.parents:
+        if UPSTREAM_PROTOCOL in path.parents or path in PROTOCOL_FILES:
             continue
         offenders.extend(_offenders_in(path))
     assert not offenders, (
@@ -187,3 +196,7 @@ def test_the_scan_would_catch_a_real_skip(tmp_path):
     # the bare decorator and the param mark; never the string fixtures or the
     # pcc_gate/pytest.fail pair.
     assert lines == [9, 11, 16, 18, 20, 21], found
+
+
+def test_each_exempt_file_still_holds_the_protocol():
+    assert [path.name for path in PROTOCOL_FILES if not _offenders_in(path)] == []

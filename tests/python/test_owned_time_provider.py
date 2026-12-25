@@ -371,22 +371,38 @@ def test_native_owned_time_provider_callbacks(
         assert result.stdout == 'LOOP_CLOCK_ENTER\nOWNED_TIME_OK\n'
 
 
-def test_owned_time_provider_preserves_plain_cpython_calls():
-    from pcc.stdlib import time as owned_time
+_PLAIN_CLOCKS = '''
+import time
 
-    assert owned_time.time() > 1_000_000_000.0
-    for clock in (owned_time.monotonic, owned_time.perf_counter):
-        first = clock()
-        assert isinstance(first, float)
-        assert clock() >= first
-    assert type(owned_time.time_ns()) is int and owned_time.time_ns() > 0
-    for clock in (owned_time.monotonic_ns, owned_time.perf_counter_ns):
-        first = clock()
-        assert type(first) is int and first > 0
-        assert clock() >= first
-    assert owned_time.strftime('owned-clock') == time.strftime('owned-clock')
-    assert owned_time.sleep(0) is None
-    with pytest.raises(ValueError, match='^sleep length must be non-negative$'):
-        owned_time.sleep(-1)
-    stamp = (2000, 1, 2, 3, 4, 5, 6, 2, 0)
-    assert owned_time.strftime('%Y-%m-%d %H:%M', stamp) == time.strftime('%Y-%m-%d %H:%M', stamp)
+assert time.time() > 1_000_000_000.0
+for clock in (time.monotonic, time.perf_counter):
+    first = clock()
+    assert isinstance(first, float)
+    assert clock() >= first
+assert type(time.time_ns()) is int and time.time_ns() > 0
+for clock in (time.monotonic_ns, time.perf_counter_ns):
+    first = clock()
+    assert type(first) is int and first > 0
+    assert clock() >= first
+print(time.strftime("owned-clock"), time.sleep(0))
+try:
+    time.sleep(-1)
+except ValueError as error:
+    print(error)
+print(time.strftime("%Y-%m-%d %H:%M", (2000, 1, 2, 3, 4, 5, 6, 2, 0)))
+'''
+
+
+@pytest.mark.integration
+def test_plain_clock_calls_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    import subprocess
+    import sys
+
+    source = tmp_path / "plain_clocks.py"
+    source.write_text(_PLAIN_CLOCKS, encoding="utf-8")
+    output = tmp_path / "plain_clocks"
+    python_program_compiler(str(source), str(output), backend="self", runtime_archive=str(pcc_runtime_archive))
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=30)
+    assert (expected.returncode, expected.stderr) == (0, "")
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, "")

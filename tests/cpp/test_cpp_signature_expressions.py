@@ -143,6 +143,22 @@ template<typename T> struct cmplx {
 static int check(){cmplx<float> a(1,2);cmplx<double> b(3,4);auto c=a*b;auto d=a*2.0;auto e=a.special_mul<true>(b);auto f=a.special_mul<false>(b);return (int)(c.r+5+c.i-10+d.r-2+d.i-4+e.r-11+e.i-2+f.r+5+f.i-10)+(int)sizeof(c)-16;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('decltype-of-values', 8148770, r'''
+template <class T> struct Cx { T r; Cx(T a) : r(a) {} template <class U> Cx<decltype(T() * U())> scaled(U u) const { return {r * u}; } };
+template <class T, class U> Cx<decltype(T() * U())> operator*(const Cx<T> &x, const Cx<U> &y) { return x.r * y.r; }
+template <class T, class U> decltype(T() * U()) product(T a, U b) { return a * b; }
+template <class T, class U> int store(const Cx<T> &a, U b, Cx<decltype(T() * U())> *out) { out->r = a.r * b; return sizeof(out->r); }
+template <class T, class U> int converts(T, U, Cx<decltype(T() * U())> c, Cx<decltype(T())> *p) { return c.r * 2 + !p; }
+struct None {}; struct Any { template <class T> Any(const T &) {} };
+template <class T> decltype(T() + 1) pick(T a) { return a + 1; }
+int pick(Any) { return 50; }
+int cpp_test_entry() {
+    Cx<int> a{3}; Cx<double> b(2.5), out(0);
+    int result = (a * b).r * 2 + a.scaled(1.5).r * 10 + product(3, 2.5) * 100 + sizeof(product('a', 'b'));
+    result = result * 10 + store(a, 2.5, &out); result = result * 10 + int(out.r);
+    return result * 100 + converts(1, 2.0, 7.5, nullptr) + pick(3) + pick(None());
+}
+'''),
 )
 INVALID = (
     ('template<class T,int N=16/sizeof(T)>struct V{typedef T E;T r[N];};template<class T>static int f(V<T>v){return 1;}int main(){V<int,2>a;return f(a);}', 'cpp.no-viable-overload'),

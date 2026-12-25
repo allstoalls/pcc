@@ -227,6 +227,14 @@ int cpp_test_entry() {
     return t.v * 1000 + (f(s) - 1) * 100 + twice(s) + a + (s + 1) + r.v - g(s) + (r.v == s.t.v) * 7;
 }
 '''),
+    ('returned-value', 3455, r'''
+struct C { int v; C(int a) : v(a) {} C(const C &) = delete; operator int() const { return v; } }; int f(C *p) { return *p; } struct D { int v; operator int() const { return v; } }; int g(D *p) { return *p; } template <class T> struct A { T v; A(T a) : v(a) {} A(const A &) = delete; operator T() const { return v; } }; int h(A<int> *p) { return *p; } long k(A<int> &p) { return p; }
+int cpp_test_entry() { C c(3); D d{4}; A<int> a(5); return f(&c) * 1000 + g(&d) * 100 + h(&a) * 10 + int(k(a)); }
+'''),
+    ('first-use-completes', 1155641, r'''
+template <class T> struct A { T v; operator T() const { return v; } bool operator!() const { return v == 0; } }; int two(int v) { return v * 2; } bool yes(A<int> &p) { return p ? true : false; } int inits(A<long> *p) { int v = *p; long w(*p); return v + int(w); } int args(A<short> *p) { return two(*p); } int sums(A<char> *p) { return *p + 1; } int assigned(A<unsigned> *p) { int v; v = *p; return v; } bool conds(A<bool> *p) { if (*p) return true; return false; } int sw(A<signed char> *p) { switch (*p) { case 4: return 1; default: return 0; } }
+int cpp_test_entry() { A<int> a{1}; A<long> b{2}; A<short> c{3}; A<char> d{4}; A<unsigned> e{5}; A<bool> f{true}; A<signed char> g{4}; return yes(a) + inits(&b) * 10 + args(&c) * 100 + sums(&d) * 1000 + assigned(&e) * 10000 + conds(&f) * 100000 + sw(&g) * 1000000; }
+'''),
 )
 S = 'struct S{int v;operator int()const{return v;}};'
 INVALID = (
@@ -252,7 +260,6 @@ INVALID = (
      'int g(A);int g(B);int f(S s){return g(s);}', 'cpp.ambiguous-overload'),
 )
 GAPS = (
-    ('struct S{template<class T>operator T()const{return T();}};', None),
     ('struct S{operator int()=delete;};', 'cpp.unsupported.classes'),
 )
 

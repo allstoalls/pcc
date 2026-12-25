@@ -44,12 +44,16 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('member-defined-outside', 42, r'''
+using F = int (*)(int); struct P { template<class T> int call(F e, T v) const; }; template<class T> int P::call(F e, T v) const { return e(v); }
+int twice(int a) { return a * 2; } int cpp_test_entry() { return P().call(twice, 21L); }
+'''),
 )
 INVALID = (
     'using F = int (*)(int); struct P { template<class T> int call(F e, T v) const { return e(v); } }; long g(long); int f() { P p; return p.call(g, 3); }',
 )
 GAPS = (
-    ('using F = int (*)(int); struct P { template<class T> int call(F e, T v) const; }; template<class T> int P::call(F e, T v) const { return e(v); }', 'cpp.unsupported.function-pointers'),
+    ('template<class T> int (*pick(T v))(int); int h() { return pick(3)(4); }', 'cpp.unsupported.function-pointers'),
 )
 
 

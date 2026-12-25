@@ -12,6 +12,8 @@ from __future__ import annotations
 import atexit
 import os
 import subprocess
+import sys
+import sysconfig
 
 # What can change an answer besides the interpreter and the directory.
 ENVIRONMENT = (
@@ -126,4 +128,8 @@ def module_origin(python: str, name: str) -> str:
 
 def library_roots(python: str, keys) -> list[str]:
     """The directories that ``sysconfig.get_paths`` has under ``keys``."""
+    if python == sys.executable:
+        # This process has the answer.
+        paths = sysconfig.get_paths()
+        return [os.path.realpath(os.path.abspath(paths[key])) for key in keys if paths.get(key)]
     return [path for path in _ask(python, "roots", *keys) if path]

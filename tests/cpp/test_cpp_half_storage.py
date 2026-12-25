@@ -59,6 +59,16 @@ int cpp_test_entry() {
     return int(z) + int(square(q) * 4) + int(s.h * 2) + (sizeof(S) == 4) * 4 + int(u.h) - int(s.b) + 7;
 }
 '''),
+    ('arm-neon-scalar-types', 49, r'''
+#include <arm_neon.h>
+#include <cmath>
+template <class A, class B> struct Same { static constexpr bool value = false; };
+template <class A> struct Same<A, A> { static constexpr bool value = true; };
+static_assert(Same<float16_t, __fp16>::value && Same<float32_t, float>::value && Same<float64_t, double>::value, "");
+struct Half { unsigned short bits; };
+template <> class std::numeric_limits<Half> { public: static constexpr int digits = 11; };
+int cpp_test_entry() { float16_t h = 1.5f; return h * 20 + std::numeric_limits<Half>::digits + std::numeric_limits<uint8_t>::digits; }
+'''),
 )
 INVALID = (
     ('int f(){__fp16 h{2049};return h;}', 'cpp.narrowing-conversion'),

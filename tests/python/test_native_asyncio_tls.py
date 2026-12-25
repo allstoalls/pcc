@@ -119,8 +119,12 @@ def test_tls_server_answers_cpython_clients(tmp_path, certificates, pcc_runtime_
             assert _ask(port, fixed, server_hostname="localhost")[0] == b"got a line\n"
 
     def with_certificate(port):
-        with pytest.raises(OSError):
-            _ask(port, context(), server_hostname="localhost")
+        # The server closes the connection. Whether the client finds an end of
+        # file or a reset depends on what it had sent, with CPython's too.
+        try:
+            assert _ask(port, context(), server_hostname="localhost")[0] == b""
+        except OSError:
+            pass
         known = context()
         known.load_cert_chain(certificates / "other.pem", certificates / "other.key")
         assert _ask(port, known, server_hostname="localhost")[0] == b"got a line\n"

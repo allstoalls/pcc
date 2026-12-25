@@ -41,8 +41,6 @@ INVALID = (
 # a side effect of accepting pure external declarations. Specific old contracts
 # are retained; broader parser boundaries are separately explicit below.
 UNSUPPORTED = (
-    ('specialization', 'template<class T>struct Box{T x;};extern Box<int> value;',
-     'cpp.unsupported.static-class-lifetime'),
     ('extern_copy_initializer', 'struct S{int x;};extern S origin;extern S target=origin;',
      'cpp.unsupported.static-class-lifetime'),
     ('internal_namespace', 'struct S{};namespace{extern S value;}', 'cpp.unsupported.static-class-lifetime'),
@@ -50,7 +48,7 @@ UNSUPPORTED = (
 )
 OTHER_BOUNDARIES = (
     ('struct S{};inline extern S value;', 'cpp.unsupported.inline-variables'),
-    ('struct S{};thread_local extern S value;', 'cpp.unsupported.static-class-lifetime'),
+    ('struct S{};thread_local inline S value;', 'cpp.unsupported.thread-local-objects'),
     ('template<class T>extern T value;', 'cpp.unsupported.variable-templates'),
     ('struct S{};void f(){extern S value;}', 'cpp.unsupported.syntax'),
 )
@@ -88,6 +86,22 @@ def test_declaration_has_identity_but_no_initializer_storage_or_lifetime(name, s
         special.append(definition.destructor)
     assert not any(isinstance(n, c_ast.FuncDef) and n.decl.name in {s.c_name for s in special}
                    for n in ast.ext)
+
+
+@pytest.mark.parametrize('argument', ('int', 'Later'))
+def test_declaration_of_a_specialization_does_not_instantiate_it(argument):
+    # [temp.inst]/1: only a use that needs the complete type does.
+    source = 'struct Later;template<class T>struct Box{T x;};extern Box<' + argument + '> value;'
+    parser, ast = _parse(source)
+    [symbol] = _objects(parser)
+    assert unqualified(symbol.dtype).definition is None
+    assert [n.storage for n in ast.ext if isinstance(n, c_ast.Decl) and n.name == symbol.c_name] == [['extern']]
+
+
+def test_use_of_a_declared_specialization_instantiates_it():
+    parser, _ = _parse('template<class T>struct Box{T x;};extern Box<int> value;int f(){return value.x;}')
+    [symbol] = _objects(parser)
+    assert unqualified(symbol.dtype).definition is not None
 
 
 def test_alias_redeclaration_keeps_exact_canonical_cv_nominal_identity():

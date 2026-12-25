@@ -270,7 +270,7 @@ CLASS_UNIMPLEMENTED_CASES = (
     # test_cpp_implicit_polymorphic_constructors (implicit constructor).
     # Original static data member declaration moved verbatim to
     # test_cpp_static_data_members (an external object declaration).
-    "struct S{int value:3;};",
+    # Original bit-field declaration is now positive in test_cpp_bit_fields.
     # Original nested class declaration is retained verbatim and executed in
     # test_cpp_nested_classes, including independent inner/outer layout.
     "namespace n{struct S;}using n::S;struct S{int value;};",

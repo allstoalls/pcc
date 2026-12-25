@@ -17,6 +17,7 @@ from pcc.frontends.python import pipeline_import_policy as _pipeline_import_poli
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_packages as _pipeline_packages
+from pcc.frontends.python import pipeline_rare_links as _pipeline_rare_links
 from pcc.frontends.python import source_question as _source_question
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
@@ -89,6 +90,29 @@ _py_ast_field_value = _pipeline_libpython.ast_field_value
 ) = _pipeline_paths.resolve_runtime_paths(__file__)
 
 
+def _ask(question: str, source, make):
+    """``make()``, which follows from the text of a source file and from
+    whether the program reads annotations, or what an earlier compile kept.
+    The passes ask about the text of the file, not about one made from it:
+    a kept answer then needs nothing but the file's digest."""
+    if program_reads_annotations():
+        question += " with annotations"
+    return _source_question.answer(question, source, make)
+
+
+def _source_text(path: str) -> str:
+    """The text of a source file. While a compile looks for its modules it
+    reads a file of pcc's library once."""
+    if _native_stdlib_root_for_path(path) is None:
+        return _read_text(path)
+    return _module_lookup.look("text", path, _read_text)
+
+
+def _read_text(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as stream:
+        return stream.read()
+
+
 def _validate_package_site_native_abi(src_paths: list[str]) -> None:
     """Reject installed packages that a native compile cannot satisfy.
 
@@ -107,40 +131,15 @@ def _validate_package_site_native_abi(src_paths: list[str]) -> None:
             seen.add(root)
             roots.append(root)
         try:
-            with open(src, "r", encoding="utf-8") as f:
-                source = f.read()
+            source = _source_text(src)
         except OSError:
             source = ""
-        source = _without_inactive_runtime_imports(source)
-        for import_name in _iter_source_import_specs(
-            source,
-            top_level_only=False,
-        ):
-            root = _package_site_package_root_for_module_name(import_name)
+        for top in _imported_top_names(source):
+            root = _package_site_package_root_for_module_name(top)
             if root is None or root in seen:
                 continue
             seen.add(root)
             roots.append(root)
-        for module_spec, imported_names in _iter_source_import_from_specs(
-            source,
-            top_level_only=False,
-        ):
-            root = _package_site_package_root_for_module_name(module_spec)
-            if root is not None and root not in seen:
-                seen.add(root)
-                roots.append(root)
-            if module_spec.startswith("."):
-                continue
-            for imported_name in imported_names:
-                if not imported_name or imported_name == "*":
-                    continue
-                root = _package_site_package_root_for_module_name(
-                    module_spec + "." + imported_name
-                )
-                if root is None or root in seen:
-                    continue
-                seen.add(root)
-                roots.append(root)
     if not roots:
         return
     for root in roots:
@@ -155,6 +154,24 @@ def _validate_package_site_native_abi(src_paths: list[str]) -> None:
             + "; reinstall with --abi=pcc-native from source, or choose an explicit "
             + "--abi=cpython-compat mode"
         )
+
+
+def _imported_top_names(source: str) -> list[str]:
+    """The packages, or modules outside packages, that a source imports."""
+    return _ask("top names imported", source, lambda: _find_imported_top_names(source))
+
+
+def _find_imported_top_names(source: str) -> list[str]:
+    source = _without_inactive_runtime_imports(source)
+    names = _iter_source_import_specs(source, top_level_only=False)
+    for module_spec, _imported_names in _iter_source_import_from_specs(source, top_level_only=False):
+        names.append(module_spec)
+    found: list[str] = []
+    for name in names:
+        top = name.split(".", 1)[0]
+        if top and top not in found:
+            found.append(top)
+    return found
 
 
 def _prepare_multi_source_compile_closure(
@@ -254,13 +271,14 @@ def _top_level_import_targets(
     include_declared: bool = False,
     sibling_package: str = "",
 ) -> list[tuple[str, str]]:
-    source = _without_attribute_and_inactive_runtime_imports(source)
-    masked_source = _source_import_discovery_text(source)
     targets: list[tuple[str, str]] = []
     seen: set[str] = set()
     # A runtime port takes markers and constants from pcc's modules and never
     # runs the initializer of the package, which is the compiler's own.
-    runtime_port = source_declares_runtime_port_module(source)
+    modules, from_modules, attributes, runtime_port = _ask(
+        "modules named" if top_level_only else "modules named in any scope", source,
+        lambda: _find_named_modules(source, top_level_only),
+    )
 
     def resolve(module_name: str) -> Optional[str]:
         if script_dir is not None:
@@ -324,33 +342,10 @@ def _top_level_import_targets(
         seen.add(module_name)
         targets.append((src, module_name))
 
-    for target_mod in _iter_source_import_specs(
-        masked_source,
-        top_level_only=top_level_only,
-    ) + _iter_source_importlib_literal_specs(
-        source,
-        top_level_only=top_level_only,
-    ) + _iter_source_importlib_resource_literal_specs(
-        source,
-        # Resource packages are data dependencies of compiled function bodies,
-        # not imports that execute while the containing module initializes.
-        # A canonical literal anchor is finite and resolves only to a real
-        # local source package, so retain it even when optional lazy imports
-        # stay masked by the ordinary module-scope policy.
-        top_level_only=False,
-    ) + _literal_dunder_import_names(
-        # ``m = __import__('genapi')`` imports a sibling module as surely as
-        # ``import genapi`` (NumPy's verify_c_api_version.py does this).
-        source,
-        masked_source,
-        not top_level_only,
-    ):
+    for target_mod in modules:
         add_candidate(target_mod)
 
-    for module_spec, imported_names in _iter_source_import_from_specs(
-        masked_source,
-        top_level_only=top_level_only,
-    ):
+    for module_spec, imported_names in from_modules:
         if module_spec.startswith("."):
             continue
         if (consumed_unsafe_imports and module_spec == "pcc.unsafe"
@@ -374,7 +369,7 @@ def _top_level_import_targets(
     # imports ``numpy.ma`` on the first use. No import statement at module
     # scope names that submodule, so the attribute that reads it does.
     lazy_packages: dict[str, bool] = {}
-    for package, attribute_name in _source_module_attribute_names(masked_source):
+    for package, attribute_name in attributes:
         for part in attribute_name.split("."):
             if package not in lazy_packages:
                 lazy_packages[package] = _package_defines_getattr(resolve(package))
@@ -389,18 +384,12 @@ def _top_level_import_targets(
     # children here. Imported packages outside the current package and
     # optional subtrees retain their module-scope admission rules. The
     # runtime import still controls the first execution of the module.
-    if top_level_only and sibling_package and sibling_package in masked_source:
-        prefix = sibling_package + "."
-        for name in _iter_source_import_specs(masked_source, top_level_only=False):
-            if name.startswith(prefix) and "." not in name[len(prefix):]:
-                add_candidate(name)
-        for name, items in _iter_source_import_from_specs(masked_source, top_level_only=False):
-            if name == sibling_package:
-                for item in items:
-                    if item and item != "*" and "." not in item:
-                        add_candidate(prefix + item)
-            elif name.startswith(prefix) and "." not in name[len(prefix):]:
-                add_candidate(name)
+    if top_level_only and sibling_package and sibling_package in source:
+        for name in _ask(
+            "siblings named in " + sibling_package, source,
+            lambda: _find_named_siblings(source, sibling_package),
+        ):
+            add_candidate(name)
     if include_declared:
         # Templates and other non-Python resources can hold imports that
         # have no literal in the entry's AST. Resolve requested source names
@@ -421,6 +410,62 @@ def _top_level_import_targets(
                         "source not found for PCC_PYTHON_INCLUDE_MODULES: " + name
                     )
     return targets
+
+
+def _find_named_modules(source: str, top_level_only: bool) -> tuple:
+    """What ``_top_level_import_targets`` reads in a source: the modules it
+    imports, those it imports names from with the names, the attributes it
+    reads of modules, and whether it is a port of a runtime module."""
+    source = _without_attribute_and_inactive_runtime_imports(source)
+    masked_source = _source_import_discovery_text(source)
+    modules = _iter_source_import_specs(
+        masked_source,
+        top_level_only=top_level_only,
+    ) + _iter_source_importlib_literal_specs(
+        source,
+        top_level_only=top_level_only,
+    ) + _iter_source_importlib_resource_literal_specs(
+        source,
+        # Resource packages are data dependencies of compiled function bodies,
+        # not imports that execute while the containing module initializes.
+        # A canonical literal anchor is finite and resolves only to a real
+        # local source package, so retain it even when optional lazy imports
+        # stay masked by the ordinary module-scope policy.
+        top_level_only=False,
+    ) + _literal_dunder_import_names(
+        # ``m = __import__('genapi')`` imports a sibling module as surely as
+        # ``import genapi`` (NumPy's verify_c_api_version.py does this).
+        source,
+        masked_source,
+        not top_level_only,
+    )
+    return (
+        modules,
+        _iter_source_import_from_specs(masked_source, top_level_only=top_level_only),
+        _source_module_attribute_names(masked_source),
+        source_declares_runtime_port_module(source),
+    )
+
+
+def _find_named_siblings(source: str, package: str) -> list[str]:
+    """The modules directly in ``package`` that a source names in any scope."""
+    source = _without_attribute_and_inactive_runtime_imports(source)
+    masked_source = _source_import_discovery_text(source)
+    found: list[str] = []
+    if package not in masked_source:
+        return found
+    prefix = package + "."
+    for name in _iter_source_import_specs(masked_source, top_level_only=False):
+        if name.startswith(prefix) and "." not in name[len(prefix):]:
+            found.append(name)
+    for name, items in _iter_source_import_from_specs(masked_source, top_level_only=False):
+        if name == package:
+            for item in items:
+                if item and item != "*" and "." not in item:
+                    found.append(prefix + item)
+        elif name.startswith(prefix) and "." not in name[len(prefix):]:
+            found.append(name)
+    return found
 
 
 def _is_foreign_extern_import(src: str, importer_src: str) -> bool:
@@ -490,17 +535,15 @@ def _package_import_targets(
     if root_dir is None:
         root_dir = _module_root_from_src(src_path, mod_name)
 
-    with open(src_path, "r", encoding="utf-8") as f:
-        source = f.read()
-    source = _without_attribute_and_inactive_runtime_imports(source)
+    source = _source_text(src_path)
 
     current_pkg = _package_parts_for_module(src_path, mod_name)
     package_root = mod_name.split(".")[0]
     targets: list[tuple[str, str]] = []
     seen_targets: set[str] = set()
-    import_specs = _iter_source_import_from_specs(
-        _source_import_discovery_text(source),
-        top_level_only=top_level_only,
+    import_specs = _ask(
+        "names imported by a package" if top_level_only else "names imported by a package in any scope",
+        source, lambda: _find_package_import_specs(source, top_level_only),
     )
     for module_spec, imported_names in import_specs:
         if (consumed_unsafe_imports and module_spec == "pcc.unsafe"
@@ -576,6 +619,13 @@ def _package_import_targets(
             seen_targets.add(target_mod)
             targets.append((target_src, target_mod))
     return targets
+
+
+def _find_package_import_specs(source: str, top_level_only: bool) -> list[tuple[str, list[str]]]:
+    return _iter_source_import_from_specs(
+        _source_import_discovery_text(_without_attribute_and_inactive_runtime_imports(source)),
+        top_level_only=top_level_only,
+    )
 
 
 def _program_owns_module(script_dir: str, src_path: str, mod_name: str) -> bool:
@@ -877,8 +927,7 @@ def _collect_multi_source_relative_closure(
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         root_dir = _module_root_from_src(src_path, mod_name)
-        with open(src_path, "r", encoding="utf-8") as stream:
-            source = stream.read()
+        source = _source_text(src_path)
         # Multi-file admission also serves single-entry direct-indexed builds.
         # Re-prove the sole original root before rediscovering its imports;
         # multiple roots and discovered providers keep their ordinary edges.
@@ -927,8 +976,14 @@ def _collect_multi_source_relative_closure(
             targets.extend(
                 _program_function_import_targets(program_dir, src_path, mod_name, source)
             )
+        unlinked = ()
+        if _native_stdlib_root_for_path(src_path) is not None:
+            unlinked = _unlinked_imports(mod_name)
         for target_src, target_mod in targets:
             if target_mod in seen:
+                continue
+            if target_mod in unlinked and _native_stdlib_root_for_path(target_src) is not None:
+                # The passes for library modules add it where a program can reach it.
                 continue
             target_src = str(os.path.abspath(target_src))
             seen[target_mod] = target_src
@@ -1339,6 +1394,10 @@ def _build_pcc_package_lexical_plan(key: list[str]) -> tuple[list[str], list[str
 
 
 def _pcc_package_dir_candidates() -> list[str]:
+    return _module_lookup.look("pcc package directories", "", _find_pcc_package_dir_candidates)
+
+
+def _find_pcc_package_dir_candidates(_name: str) -> list[str]:
     # Preserve private hook/custom path implementations and their ordering.
     if (os.path.join is not _PCC_PACKAGE_PATH_JOIN
             or os.path.abspath is not _PCC_PACKAGE_PATH_ABSPATH
@@ -1511,6 +1570,8 @@ def _locate_stdlib_module_source(mod_name: str) -> Optional[str]:
     pcc_port = _locate_native_stdlib_module_source(mod_name)
     if pcc_port is not None:
         return pcc_port
+    if not _module_lookup.look("may be in the host library", mod_name, _host_library_may_have):
+        return None
     try:
         origin = _host_find_spec_origin(mod_name)
     except Exception:
@@ -1518,6 +1579,36 @@ def _locate_stdlib_module_source(mod_name: str) -> Optional[str]:
     if not _host_origin_is_stdlib_py(origin):
         return None
     return origin
+
+
+def _host_library_may_have(mod_name: str) -> bool:
+    """Whether the host's Python must be asked for a module of its library.
+
+    Most names that are asked for are functions and classes, as in
+    ``from json import dumps``, and no file of the library has such a name.
+    """
+    if mod_name == "os.path" or _owned_stdlib_discovery_only():
+        return True
+    roots = _module_lookup.look("host library directories", "", _host_library_directories)
+    if not roots:
+        return True
+    relative = mod_name.replace(".", os.sep)
+    for root in roots:
+        path = os.path.join(root, relative)
+        if os.path.isfile(path + ".py") or os.path.isfile(os.path.join(path, "__init__.py")):
+            return True
+    return False
+
+
+def _host_library_directories(_name: str) -> list[str]:
+    """The directories that hold the host's library, or [] when it is also
+    searched from a directory inside it, where a name can stand for another
+    file."""
+    roots = _host_stdlib_roots()
+    for path in [os.getcwd()] + os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if _path_is_under_any(path, roots):
+            return []
+    return roots
 
 
 def _native_stdlib_root_for_path(path: str) -> Optional[str]:
@@ -1726,8 +1817,7 @@ def _source_uses_native_stdlib(src_path: str) -> bool:
     # queried.  The bootstrap-safe import scanner preserves statement
     # boundaries while masking strings and comments.
     try:
-        with open(src_path, "r", encoding="utf-8") as f:
-            source = f.read()
+        source = _source_text(src_path)
     except OSError:
         return False
     for mod_name in _source_absolute_imports_for_discovery(source):
@@ -2090,29 +2180,32 @@ def _source_pcc_native_extension_paths(src_path: str, own_name: str = "") -> lis
     relative imports are left out.
     """
     try:
-        with open(src_path, "r", encoding="utf-8") as f:
-            source = f.read()
+        source = _source_text(src_path)
     except OSError:
         return []
-    source = _without_inactive_runtime_imports(source)
+    package = own_name.split(".") if own_name else []
+    if package and os.path.basename(src_path) != "__init__.py":
+        package.pop()
     out: list[str] = []
-    seen: set[str] = set()
-
-    def add_module(module_name: str) -> None:
+    for module_name in _ask(
+        "every name imported in " + ".".join(package), source,
+        lambda: _find_every_imported_name(source, package),
+    ):
         path = _resolve_pcc_native_extension_path(module_name)
-        if path is None or path in seen:
-            return
-        seen.add(path)
-        out.append(path)
+        if path is not None and path not in out:
+            out.append(path)
+    return out
 
+
+def _find_every_imported_name(source: str, package: list[str]) -> list[str]:
+    """The full names a module of ``package`` imports, each once."""
+    source = _without_inactive_runtime_imports(source)
+    seen: dict[str, bool] = {}
     for module_name in _iter_source_import_specs(
         source,
         top_level_only=False,
     ):
-        add_module(module_name)
-    package = own_name.split(".") if own_name else []
-    if package and os.path.basename(src_path) != "__init__.py":
-        package.pop()
+        seen[module_name] = True
     for module_name, imported_names in _iter_source_import_from_specs(
         source,
         top_level_only=False,
@@ -2126,10 +2219,10 @@ def _source_pcc_native_extension_paths(src_path: str, own_name: str = "") -> lis
             if below:
                 parts.append(below)
             module_name = ".".join(parts)
-        add_module(module_name)
+        seen[module_name] = True
         for imported_name in imported_names:
-            add_module(module_name + "." + imported_name)
-    return out
+            seen[module_name + "." + imported_name] = True
+    return list(seen)
 
 
 def _source_imports_pcc_native_extension(src_path: str) -> bool:
@@ -2649,15 +2742,13 @@ def _application_can_import(paths, source_path) -> bool:
 def _entry_uses_native_projections(paths, modules, source_path, source, provider):
     # A second application module can inspect the first one's globals,
     # including an otherwise unused module binding, through an import.
-    if _native_stdlib_root_for_path(source_path) is None:
-        if not paths or source_path != paths[0]:
+    if not paths or source_path != paths[0]:
+        return False
+    for index in range(1, len(paths)):
+        if (not _pipeline_import_policy.is_pcc_owned_component(modules[index])
+                and _native_stdlib_root_for_path(paths[index]) is None):
             return False
-        for index in range(1, len(paths)):
-            if (not _pipeline_import_policy.is_pcc_owned_component(modules[index])
-                    and _native_stdlib_root_for_path(paths[index]) is None):
-                return False
-    return _pipeline_import_policy.native_projections_only(
-        source, provider, _native_stdlib_root_for_path(source_path) is not None)
+    return _pipeline_import_policy.native_projections_only(source, provider, False)
 
 
 _TYPING_MODULES = (
@@ -2666,6 +2757,7 @@ _TYPING_MODULES = (
 )
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
+# The imports that pipeline_rare_links decides are not repeated here.
 _UNLINKED_PROVIDER_EDGES = {
     "_ast_parser": ("_pcc_tree",),  # its text names what brings the module
     "_pcc_compile": ("_pcc_tree",),
@@ -2755,7 +2847,7 @@ _UNLINKED_PROVIDER_EDGES = {
     # Colours, FrameSummary with columns, the corrected keyword of a
     # SyntaxError, wide characters, the names near that of a missing module.
     "traceback": (
-        "_ast", "_ast_parser", "_colorize", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
+        "_ast", "_ast_parser", "_colorize", "_pcc_tree", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
         "unicodedata",
     ),
     "types": ("functools", "_collections_abc"),
@@ -2960,12 +3052,18 @@ def _library_scan_text(module_name, source, imported):
     """What of a library module's source the search for imports reads."""
     if module_name in _TEXT_PROVIDERS:
         return ""
-    return without_other_platforms_imports(source, imported)
+    scanned = without_other_platforms_imports(source, imported)
+    _pipeline_import_scan.keep_library_enums(source, scanned)
+    return scanned
+
+
+def _unlinked_imports(module_name) -> tuple:
+    return _UNLINKED_PROVIDER_EDGES.get(module_name, ()) + tuple(_pipeline_rare_links.rare_imports(module_name))
 
 
 def _linked_provider_edges(module_name, names):
-    skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
-    if skipped is not None:
+    skipped = _unlinked_imports(module_name)
+    if skipped:
         names = [name for name in names if name not in skipped and name.split(".", 1)[0] not in skipped]
     return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
@@ -2974,11 +3072,16 @@ def _named_provider_edges(module_name, source):
     source = _without_inactive_runtime_imports(source)
     found = []
     leaf = module_name.rsplit(".", 1)[-1]
+    unlinked = _unlinked_imports(module_name)
+    # __weakref__ in __slots__ is not a use of the module.
+    named_in = source.replace("__weakref__", "")
+    named = {}
     for provider, name, target in _NAMED_PROVIDER_EDGES:
-        # __weakref__ in __slots__ is not a use of the module.
-        if (module_name == provider or leaf in ("_" + provider, "_py_" + provider)
-                or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
-                or not _names_module(source.replace("__weakref__", ""), provider)):
+        if module_name == provider or leaf in ("_" + provider, "_py_" + provider) or target in unlinked:
+            continue
+        if provider not in named:
+            named[provider] = _names_module(named_in, provider)
+        if not named[provider]:
             continue
         if name[0] == ".":
             used = _reads_module_member(source, provider, name[1:])
@@ -2992,8 +3095,9 @@ def _named_provider_edges(module_name, source):
     if (_imports_module(source, "typing")
             and (_pipeline_import_scan._source_names_builtin(source, _pipeline_import_scan._EVALUATOR_BUILTINS)
                  or _pipeline_import_scan._source_reads_typing_module(source))):
-        # The source it runs, or getattr(), can read any name of typing.
-        found.extend(_TYPING_MODULES + ("annotationlib", "sys"))
+        # The source it runs, which may import typing, or getattr() can read
+        # any name of typing.
+        found.extend(("typing",) + _TYPING_MODULES + ("annotationlib", "sys"))
     return found
 
 
@@ -3042,6 +3146,66 @@ def _has_word(text, word):
     return False
 
 
+class _ScannedModule:
+    """A module of the program, for the two passes that add library modules.
+
+    What they ask of a library module follows from its text and is kept under
+    the module's name, so a compile that finds the answers reads the text and
+    scans nothing. The text of a module of the application is scanned.
+    """
+
+    def __init__(self, name, path, entry_path):
+        self.name = name
+        self.library = _native_stdlib_root_for_path(path) is not None
+        self._source = _source_text(path)
+        self._scanned = None if self.library else self._source
+        # A library module that is the program runs as the main program too.
+        self._imported = path != entry_path
+        self._of = " of " + name + ("" if self._imported else " as the program")
+
+    def text(self):
+        """The part of the source that the search reads."""
+        if self._scanned is None:
+            self._scanned = _library_scan_text(self.name, self._source, self._imported)
+        return self._scanned
+
+    def _kept(self, question, make):
+        return _ask(question + self._of, self._source, make) if self.library else make()
+
+    def imports(self):
+        """``(names imported with the module, names imported in any scope)``."""
+        eager, lazy = self._kept("imports", lambda: _source_absolute_import_discovery_pair(self.text()))
+        return list(eager), list(lazy)
+
+    def named_edges(self):
+        return self._kept("named links", lambda: _named_provider_edges(self.name, self.text()))
+
+    def os_names(self):
+        return self._kept(
+            "names of os", lambda: _pipeline_os_links.os_names_used(self.name, self.text(), self.library))
+
+    def rare_rows(self):
+        return _pipeline_rare_links.rare_rows_used(self.name, "" if self.library else self.text(), self.library)
+
+    def sys_needs_module(self):
+        return self._kept("sys", lambda: _pipeline_import_scan.sys_import_needs_module(self.text()))
+
+    def uses_only_native_projections(self, paths, modules, path, provider):
+        if self.library:
+            return self._kept(
+                "native " + provider,
+                lambda: _pipeline_import_policy.native_projections_only(self.text(), provider, True))
+        return _entry_uses_native_projections(paths, modules, path, self.text(), provider)
+
+    def uses_only_native_dispatch(self, paths, path, provider):
+        if self.library:
+            return self._kept(
+                "native calls of " + provider,
+                lambda: _pipeline_import_policy.uses_only_native_dispatch(self.text(), provider, False))
+        return _pipeline_import_policy.uses_only_native_dispatch(
+            self.text(), provider, _application_can_import(paths, path))
+
+
 def _own_import_system_modules(module_name, source, import_names, seen):
     """What a module of the program's own, not of a library, needs of the
     import system (pipeline_import_links.py)."""
@@ -3075,20 +3239,22 @@ def _library_source(module_name):
     if path is None:
         return None
     try:
-        with open(path, "r", encoding="utf-8") as stream:
-            return stream.read()
+        return _source_text(path)
     except OSError:
         return None
 
 
-def _admit_os_parts(links, seen, admit) -> bool:
-    """Add the parts of os that the program needs; whether there was a new one."""
+def _admit_program_parts(os_links, rare_links, seen, admit) -> bool:
+    """Add the parts of os and the rare imports that the program needs;
+    whether there was a new one."""
     before = len(seen)
-    if "os" in seen or "posix" in seen:
-        for module_name in links.modules():
-            path = _locate_native_stdlib_module_source(module_name)
-            if path is not None:
-                admit(module_name, path)
+    names = os_links.modules() if "os" in seen or "posix" in seen else []
+    for module_name in names + rare_links.modules(seen):
+        path = _locate_native_stdlib_module_source(module_name)
+        if path is not None:
+            for parent_name, parent_path in _native_stdlib_parent_package_sources(module_name):
+                admit(parent_name, parent_path)
+            admit(module_name, path)
     return len(seen) > before
 
 
@@ -3126,18 +3292,17 @@ def _expand_recursive_stdlib(
         queue.append(module_name)
 
     os_links = _pipeline_os_links.OsLinks(_library_source)
-    while queue or _admit_os_parts(os_links, seen, admit_provider):
+    rare_links = _pipeline_rare_links.RareLinks()
+    while queue or _admit_program_parts(os_links, rare_links, seen, admit_provider):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:
             continue
         try:
-            with open(cur_src, "r", encoding="utf-8") as f:
-                source = f.read()
+            current = _ScannedModule(cur_mod, cur_src, ordered_srcs[0])
         except OSError:
             continue
-        if _native_stdlib_root_for_path(cur_src) is not None:
-            source = _library_scan_text(cur_mod, source, cur_src != ordered_srcs[0])
+        if current.library:
             # Providers are ordinary packages too.  Pull their relative and
             # same-package imports after recursive stdlib admission; the first
             # relative-closure pass necessarily ran before these files were
@@ -3151,27 +3316,28 @@ def _expand_recursive_stdlib(
                 include_same_package_absolute=True,
             ):
                 if (_native_stdlib_root_for_path(relative_src) is None
-                        or relative_mod in _UNLINKED_PROVIDER_EDGES.get(cur_mod, ())):
+                        or relative_mod in _unlinked_imports(cur_mod)):
                     continue
                 for parent_mod, parent_src in _native_stdlib_parent_package_sources(
                     relative_mod
                 ):
                     admit_provider(parent_mod, parent_src)
                 admit_provider(relative_mod, relative_src)
-        os_links.add(cur_mod, source, _native_stdlib_root_for_path(cur_src) is not None)
-        import_names, lazy_import_names = _source_absolute_import_discovery_pair(source)
-        if _native_stdlib_root_for_path(cur_src) is None:
+        os_links.add(current.os_names())
+        rare_links.add(current.rare_rows())
+        import_names, lazy_import_names = current.imports()
+        if not current.library:
+            source = current.text()
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
             import_names.extend(_own_import_system_modules(cur_mod, source, import_names + lazy_import_names, seen))
-        elif ("sys" in import_names and "sys" not in seen
-                and not _pipeline_import_scan.sys_import_needs_module(source)):
+        elif "sys" in import_names and "sys" not in seen and not current.sys_needs_module():
             import_names.remove("sys")
         # Include lazy imports only for first-class pcc-owned stdlib providers.
         # This covers module-init factories without admitting arbitrary host
         # stdlib/optional dependency trees into the no-libpython closure.
         for lazy_name in lazy_import_names:
             if (lazy_name == "sys" and lazy_name not in seen and lazy_name not in import_names
-                    and not _pipeline_import_scan.sys_import_needs_module(source)):
+                    and not current.sys_needs_module()):
                 continue
             if _pipeline_import_policy.is_pcc_owned_component(lazy_name) and _pipeline_import_policy.is_pcc_owned_component(cur_mod):
                 import_names.append(lazy_name)  # the parser's own except*
@@ -3182,20 +3348,17 @@ def _expand_recursive_stdlib(
                 and _native_stdlib_root_for_path(lazy_provider) is not None
             ):
                 import_names.append(lazy_name)
-        if _native_stdlib_root_for_path(cur_src) is not None:
+        if current.library:
             import_names = _linked_provider_edges(cur_mod, import_names)
-        import_names.extend(_named_provider_edges(cur_mod, source))
+        import_names.extend(current.named_edges())
         import_names.extend(_pipeline_codec_links.needed_codec_modules(cur_mod))
         for import_name in import_names:
             top = import_name.split(".")[0]
             if (import_name in ("builtins", "weakref") and import_name not in seen
-                    and _entry_uses_native_projections(
-                        ordered_srcs, ordered_mods, cur_src, source, import_name,
-                    )):
+                    and current.uses_only_native_projections(ordered_srcs, ordered_mods, cur_src, import_name)):
                 continue
             if (import_name in ("threading", "gc") and import_name not in seen
-                    and _pipeline_import_policy.uses_only_native_dispatch(
-                        source, import_name, _application_can_import(ordered_srcs, cur_src))):
+                    and current.uses_only_native_dispatch(ordered_srcs, cur_src, import_name)):
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -3210,7 +3373,7 @@ def _expand_recursive_stdlib(
                     top in _COMPILE_TIME_ONLY_IMPORT_MODULES
                     and import_name not in _RUNTIME_IMPORTED_DIRECTIVE_MODULES
                     and (top in _UNLINKED_COMPILE_TIME_PROVIDERS
-                         or _native_stdlib_root_for_path(cur_src) is None)
+                         or not current.library)
                 )
                 or (
                     top in _NATIVE_BUILTIN_IMPORTS
@@ -3264,32 +3427,30 @@ def _expand_required_native_builtin_providers(
 
     queue_i = 0
     os_links = _pipeline_os_links.OsLinks(_library_source)
-    while queue_i < len(queue) or _admit_os_parts(os_links, seen, admit):
+    rare_links = _pipeline_rare_links.RareLinks()
+    while queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit):
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:
-            with open(src_path, "r", encoding="utf-8") as f:
-                source = f.read()
+            current = _ScannedModule(mod_name, src_path, ordered_srcs[0])
         except OSError:
             continue
-        if _native_stdlib_root_for_path(src_path) is not None:
-            source = _library_scan_text(mod_name, source, src_path != ordered_srcs[0])
+        if current.library:
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if (_native_stdlib_root_for_path(local_src) is not None
-                        and local_mod not in _UNLINKED_PROVIDER_EDGES.get(mod_name, ())):
+                        and local_mod not in _unlinked_imports(mod_name)):
                     admit(local_mod, local_src)
-        os_links.add(mod_name, source, _native_stdlib_root_for_path(src_path) is not None)
+        os_links.add(current.os_names())
+        rare_links.add(current.rare_rows())
         projected = {}
-        import_names = _source_absolute_imports_for_discovery(
-            source,
-            include_function_bodies=True,
-        )
-        if _native_stdlib_root_for_path(src_path) is None:
+        import_names = current.imports()[1]
+        if not current.library:
+            source = current.text()
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
             import_names.extend(_own_import_system_modules(mod_name, source, import_names, seen))
         else:
             import_names = _linked_provider_edges(mod_name, import_names)
-        import_names.extend(_named_provider_edges(mod_name, source))
+        import_names.extend(current.named_edges())
         import_names.extend(_pipeline_codec_links.needed_codec_modules(mod_name))
         for import_name in import_names:
             provider_name = import_name.split(".", 1)[0]
@@ -3311,14 +3472,13 @@ def _expand_required_native_builtin_providers(
                 continue
             if provider_name in ("builtins", "weakref"):
                 if provider_name not in projected:
-                    projected[provider_name] = _entry_uses_native_projections(
-                        ordered_srcs, ordered_mods, src_path, source, provider_name,
+                    projected[provider_name] = current.uses_only_native_projections(
+                        ordered_srcs, ordered_mods, src_path, provider_name,
                     )
                 if projected[provider_name]:
                     continue
             if (provider_name in ("threading", "gc")
-                    and _pipeline_import_policy.uses_only_native_dispatch(
-                        source, provider_name, _application_can_import(ordered_srcs, src_path))):
+                    and current.uses_only_native_dispatch(ordered_srcs, src_path, provider_name)):
                 continue
             provider = component
             if provider is None:
@@ -3331,7 +3491,7 @@ def _expand_required_native_builtin_providers(
                 if provider_name == "sys":
                     # An explicit module list can itself contain providers
                     # that pass sys as a value, even without recursive stdlib.
-                    if not _pipeline_import_scan.sys_import_needs_module(source):
+                    if not current.sys_needs_module():
                         continue
                 elif (provider_name in _NATIVE_BUILTIN_IMPORTS
                       and provider_name not in _REQUIRED_COMPILED_STDLIB_PROVIDERS):

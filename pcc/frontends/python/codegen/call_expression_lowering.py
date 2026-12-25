@@ -6,6 +6,7 @@ from pcc.frontends.python.builtin_function_values import module_bound_names, sta
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_global_slot,
     live_import_name_slot,
+    program_may_change_imports,
 )
 
 import sys
@@ -1598,7 +1599,7 @@ class CallExpressionLoweringMixin:
             # Its globals tell a relative import its package, and a program with
             # the module builtins may have replaced the function.
             level = expr.args[4] if len(expr.args) == 5 else None
-            whole = ("builtins" in getattr(self, "_sibling_module_inits", ())
+            whole = (program_may_change_imports(self)
                      or level is not None and not (isinstance(level, IntLit) and level.value == 0))
             sink = self._slot_call_result_sink(written)
             output = sink if sink is not None else self._new_slot_call_root("builtin.import.result")

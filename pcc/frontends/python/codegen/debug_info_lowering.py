@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.builtin_function_values import BUILTIN_SOURCE_FILE
 from pcc.frontends.python.py_ast import Module as AstModule
 
 
@@ -41,14 +42,15 @@ def debug_source_path(module: AstModule, explicit_source_path: str = "") -> str:
     """Use the producer's actual input path, or an original parser span.
 
     Module.name is an import identity without directories or extension; it
-    must never be substituted for a debugger source-file identity.
+    must never be substituted for a debugger source-file identity. The
+    wrappers of builtins that the module uses as values come from no file.
     """
     if explicit_source_path:
         return explicit_source_path
     for statement in module.body:
         span = getattr(statement, "span", None)
         path = getattr(span, "file", "")
-        if path:
+        if path and path != BUILTIN_SOURCE_FILE:
             return path
     return "<module>"
 
@@ -61,6 +63,10 @@ class DebugInfoLoweringMixin:
         self._di_subprograms: dict[str, object] = {}
         if not debug_info_requested():
             return
+        from pcc.frontends.python.codegen.library_files import library_source
+
+        # A library module's object fits every installation (library_files).
+        source_path = library_source(source_path) or source_path
         directory, _, filename = str(source_path or "<module>").rpartition("/")
         self._di_file = self.module.add_debug_info(
             "DIFile", {"filename": filename or "<module>", "directory": directory}

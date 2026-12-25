@@ -100,6 +100,7 @@ py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
+py_iterable_ask_length = extern("py_iterable_ask_length", (c_ptr,), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -1893,7 +1894,7 @@ def _list_extend_bind_range(frame_map: c_ptr, slots: c_ptr) -> c_ptr:
     return pcc_gc_native_root_bind_range(slots, count)
 
 
-def _list_extend_iterable(destination, source) -> None:
+def _list_extend_iterable(destination, source, asks: int) -> None:
     borrowed = stack_alloc(2 * _LIST_EXTEND_SLOT_BYTES)
     store_ptr(borrowed, 0, destination)
     store_ptr(borrowed, _LIST_EXTEND_SLOT_BYTES, source)
@@ -1930,6 +1931,8 @@ def _list_extend_iterable(destination, source) -> None:
             if py_err_occurred() == 0:
                 py_raise_owned(py_exc_new(3, cstr("object is not iterable")))
             ok = 0
+    if ok != 0 and asks != 0 and py_iterable_ask_length(source_slot) != 0:
+        ok = 0
     while ok != 0:
         # Each actual NEW value reaches its pre-registered owner before any
         # call, error inspection, or iterator disposal.
@@ -2132,7 +2135,7 @@ def _native_body_py_list_extend(_native_inputs) -> None:
         return
     if py_err_occurred() != 0:
         return
-    _list_extend_iterable(a, b)
+    _list_extend_iterable(a, b, load_i64(_native_inputs, 2 * 8))
 
 
 @c_abi_export("pcc_list_body_py_list_insert")

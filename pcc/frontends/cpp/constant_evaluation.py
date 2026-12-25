@@ -101,7 +101,8 @@ class Field:
     """A member of a lowered record."""
 
     def __init__(self, dtype, offset, bit=None):
-        self.dtype, self.offset, self.bit = dtype, offset, bit
+        self.dtype, self.offset = dtype, offset
+        self.bit = bit  # (first bit, width) of a bit-field in the unit at `offset`.
 
 
 class Aggregate:
@@ -194,25 +195,17 @@ class Evaluator:
         definition, fields = dtype.definition, {}
         if dtype.is_union:
             offsets = [0] * len(definition.members)
+            bits = [(0, member.bit_width) if member.bit_width else None for member in definition.members]
         else:
             laid_out = record(dtype, self.types, coord)
-            offsets = laid_out.members
+            offsets, bits = laid_out.members, laid_out.bits
             for item in laid_out.bases:
                 if not item.opaque and not item.virtual:
                     fields[item.name] = Field(item.dtype, item.offset)
-        bits, previous = 0, None
-        for member, offset in zip(definition.members, offsets):
+        for member, offset, bit in zip(definition.members, offsets, bits):
             declared = member.dtype
             if isinstance(unqualified(declared), ReferenceType):
                 declared = PointerType(unqualified(declared).referent)
-            bit = None
-            if getattr(member, "bool_bit_field", False):
-                bits = bits + 1 if previous is not None else 0
-                offset, bit = offset if bits % 8 == 0 else previous, bits % 8
-                previous = offset
-                declared = "bool"
-            else:
-                previous = None
             fields[member.c_name] = Field(self._stored(declared), offset, bit)
         self.unit.fields[dtype] = fields
         return fields
@@ -305,8 +298,15 @@ class Evaluator:
             return value
         value = self.converted(value, plain, coord)
         if bit is None:
-            for key in [key for key in memory.cells if place.offset <= key[0] < place.offset + size]:
+            for key in [key for key in memory.cells
+                        if place.offset <= key[0] + (key[1][0] // 8 if key[1] else 0) < place.offset + size]:
                 del memory.cells[key]
+        elif plain != "bool" and value.status == KNOWN:
+            # [conv.integral]/3: what the bit-field can hold.
+            held = value.value & (1 << bit[1]) - 1
+            if held >> bit[1] - 1 and not self.types.unsigned(plain):
+                held -= 1 << bit[1]
+            value = known(plain, held, coord)
         memory.cells[(place.offset, bit)] = value
         return value
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
+from pcc.frontends.python.replaced_builtins import live_name
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.py_ast import (
     Assign, Attr, AugAssign, BoolLit, Call, ClassDef, Delete, ExprStmt, For, FuncDef,
@@ -492,9 +493,9 @@ def _referenced_builtin_values(node, found: set) -> None:
     own callee, ``builtins.<name>`` attributes and ``from builtins import``;
     a call shape only the wrapper parses also needs the wrapper."""
     if isinstance(node, Name):
-        if (node.ident in _SOURCES or node.ident in SITE_BUILTIN_NAMES
-                or node.ident in PYTHON_BUILTIN_CLASSES):
-            found.add(node.ident)
+        name = live_name(node.ident) or node.ident
+        if name in _SOURCES or name in SITE_BUILTIN_NAMES or name in PYTHON_BUILTIN_CLASSES:
+            found.add(name)
         return
     if isinstance(node, Attr):
         obj = node.obj
@@ -536,6 +537,8 @@ def _referenced_builtin_values(node, found: set) -> None:
             if not (isinstance(func, Attr) and isinstance(func.obj, Name)
                     and func.obj.ident == "sys" and func.name == "exit"):
                 _referenced_builtin_values(func, found)
+        elif live_name(func.ident):
+            _referenced_builtin_values(func, found)
         elif builtin_call_needs_wrapper(func.ident, node):
             found.add(func.ident)
         elif func.ident in SITE_BUILTIN_NAMES or func.ident in PYTHON_BUILTIN_CLASSES:

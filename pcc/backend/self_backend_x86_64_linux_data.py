@@ -30,6 +30,7 @@ _SUPPORTED_TLS_MODELS = frozenset({"default", "initialexec"})
 _SUPPORTED_TLS_PREFIX_WORDS = frozenset(
     {"external", "dso_local", "internal", "private", "local_unnamed_addr", "unnamed_addr", "weak_odr"}
 )
+_NAMED_TYPE_RE = re.compile(r'%(?:"[^"]*"|\S+)\s+')
 _THREAD_LOCAL_PREFIX_RE = re.compile(r"\bthread_local(?:\([^()]*\))?")
 
 
@@ -282,18 +283,23 @@ def _tls_initializer_is_zero(global_: GlobalDef) -> bool:
     return False
 
 
-def _integer_tls_record(ty: TypeDesc, initializer: str) -> bool:
-    """The ordinary struct or array emitter can lay out these integers without relocations."""
-    if ty.is_array and ty.elem is not None and ty.elem.is_int and ty.count:
+def _constant_tls_data(ty: TypeDesc, initializer: str) -> bool:
+    """The ordinary emitter can lay out these numbers and null pointers without relocations."""
+    initializer = initializer.strip()
+    if ty.is_array and ty.elem is not None and ty.count:
         fields, opening, closing = [ty.elem] * ty.count, "[", "]"
     elif ty.is_struct and ty.fields:
         fields, opening, closing = ty.fields, "{", "}"
+    elif ty.is_int:
+        return ty.width in (1, 8, 16, 32, 64) and (
+            ty.width == 1 and initializer in ("true", "false")
+            or re.fullmatch(r"-?[0-9]+", initializer) is not None)
+    elif ty.is_fp:
+        return ty.width in (32, 64) and (
+            is_hex_literal(initializer) or fp_bitcast_initializer_bits(initializer) is not None
+            or re.fullmatch(r"-?[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?", initializer) is not None)
     else:
-        return False
-    for field in fields:
-        if not field.is_int or field.width not in (1, 8, 16, 32, 64):
-            return False
-    initializer = initializer.strip()
+        return ty.is_ptr and initializer == "null"
     if initializer == "zeroinitializer":
         return True
     if not initializer.startswith(opening) or not initializer.endswith(closing):
@@ -302,12 +308,12 @@ def _integer_tls_record(ty: TypeDesc, initializer: str) -> bool:
     if len(items) != len(fields):
         return False
     for field, item in zip(fields, items):
-        words = item.split()
-        if len(words) != 2 or words[0] != "i" + str(field.width):
-            return False
-        if field.width == 1 and words[1] in ("true", "false"):
-            continue
-        if re.fullmatch(r"-?[0-9]+", words[1]) is None:
+        spelled = item.split()[0] if item.strip() else ""
+        scalar = ("i" + str(field.width) if field.is_int else "ptr" if field.is_ptr
+                  else {32: "float", 64: "double"}.get(field.width) if field.is_fp else None)
+        named = _NAMED_TYPE_RE.match(item.strip())  # Its definition is not known here; `field` has it.
+        value = item.strip()[named.end():] if named is not None else strip_typed_initializer(item)
+        if scalar is not None and spelled != scalar or not _constant_tls_data(field, value):
             return False
     return True
 
@@ -382,11 +388,12 @@ def validate_x86_tls_global(global_: GlobalDef) -> None:
         return
     if (global_.type.is_ptr or global_.type.is_struct or global_.type.is_array) and _tls_initializer_is_zero(global_):
         return
-    if _integer_tls_record(global_.type, global_.initializer):
+    if (global_.type.is_fp or global_.type.is_struct or global_.type.is_array) and _constant_tls_data(
+            global_.type, global_.initializer):
         return
     raise BackendUnavailable(
-        f"{_X86_TLS_DIAGNOSTIC_PREFIX} supports scalar integers and null "
-        f"pointers, zero aggregates, or flat integer records for {global_.name!r}, got {global_.type.describe()} "
+        f"{_X86_TLS_DIAGNOSTIC_PREFIX} supports numbers, null pointers and "
+        f"records of these for {global_.name!r}, got {global_.type.describe()} "
         f"initialized by {global_.initializer!r}"
     )
 

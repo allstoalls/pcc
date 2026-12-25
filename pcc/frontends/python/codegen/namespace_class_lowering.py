@@ -211,13 +211,28 @@ def _names_ordinary_metaclass(lowering, value) -> bool:
             and value.ident not in lowering.module_value_names())
 
 
+def _bases_are_refused(lowering, cd) -> bool:
+    """Whether type.__new__ refuses the bases as they are written: one name
+    comes twice, or ``object`` before another base. Its error comes after the
+    body has run."""
+    earlier = []
+    for base in cd.bases:
+        if "object" in earlier and not lowering.parent._iterator_builtin_is_shadowed("object"):
+            return True
+        if isinstance(base, Name):
+            if base.ident in earlier:
+                return True
+            earlier.append(base.ident)
+    return False
+
+
 def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
     """Whether the class statement ``cd`` must run as this module does.
 
     ``metaclass_name`` is the metaclass class_gen resolved, or None. Every
     metaclass, type too, takes the header's keywords with its call.
     """
-    if body_observes_namespace(cd):
+    if body_observes_namespace(cd) or _bases_are_refused(lowering, cd):
         return True
     for key, _value in cd.keywords:
         if key == "**" or not lowering._class_keyword_is_noop(cd, key):

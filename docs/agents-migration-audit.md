@@ -4,7 +4,7 @@ This is a review artifact, not startup reading. The comparison baseline is
 `d87f85940fe8fc6301f428f74e9b89bdfbac061a:AGENTS.md` (1,457 lines; SHA-256
 `08cb942d6f9f706074433a7d4e23d2d976068b1cfbe3b93953d9cc599f9c5202`).
 The additional 31-line performance audit written before cleanup was uncommitted;
-its rules remain in AGENTS.md's compiler-performance section.
+its rules are in the [performance workflow](performance-workflow.md).
 
 Run from the repository root:
 
@@ -33,14 +33,14 @@ Every level-two section in the baseline must appear exactly once here.
 | `Project Intent (north star — read before changing direction)` | Verbatim move | [Project Intent](project-intent.md): complete 161-line body, with a separate note distinguishing historical implementation observations from standing goals. |
 | `Project Summary` | Merged / stale descriptions removed | [Project contracts](../AGENTS.md#project-contracts), [source routing](../AGENTS.md#source-and-documentation-routing) and [focused diagnosis](validation-workflow.md#focused-diagnosis); remove maturity/coverage assertions from startup. |
 | `Environment Rules` | Merged | [Validation](../AGENTS.md#validation), [shared work](../AGENTS.md#shared-work-and-changes), [heavy runs](validation-workflow.md#heavy-builds-timing-and-bootstrap): uv/locale, fail-fast, logs, watchdog, source stability, no destructive edits. |
-| `Autonomous Convergence Guardrails` | Merged; omissions repaired | [Performance](../AGENTS.md#compiler-performance-prove-the-selected-pipeline-first), [completion](validation-workflow.md#evidence-and-completion), [record-family checks](validation-workflow.md#focused-diagnosis). See the repaired requirements below. |
+| `Autonomous Convergence Guardrails` | Merged; omissions repaired | [Performance](performance-workflow.md#compiler-performance-prove-the-selected-pipeline-first), [completion](validation-workflow.md#evidence-and-completion), [record-family checks](validation-workflow.md#focused-diagnosis). See the repaired requirements below. |
 | `Interrupting tasks` | Merged | [Task intake](../AGENTS.md#start-with-current-code): preserve and resume unfinished parent scope; current user can stop/replace it. |
 | `Repository Map` | Replaced with source locators | [Routing](../AGENTS.md#source-and-documentation-routing); paths locate current code, removed prose does not define capability. |
 | `Dev Tools — check here before writing a probe` | Table moved verbatim; prose merged | [Tool index](development-tools.md), [profiling checks](development-tools.md#profiling-checks), [shared work](../AGENTS.md#shared-work-and-changes). |
 | `Compile Modes` | Implementation descriptions removed | [CLI source routing](../AGENTS.md#source-and-documentation-routing): inspect actual dispatch/parser; no copied defaults or LLVM-link assumptions. |
 | `Python Frontend / Bootstrap` | Merged; stale state removed | [Project contracts](../AGENTS.md#project-contracts), [validation](validation-workflow.md), [Intent](project-intent.md). Old LLVM default, package-first priority and host-subprocess exception removed. |
 | `Runtime & GC Backends` | Merged | [Compiler contracts](compiler-contract.md), [Intent](project-intent.md), [GC validation](validation-workflow.md#focused-diagnosis): five backends, per-backend gates, baseline preservation, reference reading, migration equality. |
-| `Evidence Discipline (read before any measure/verify loop)` | Merged; anecdotes removed | [Performance](../AGENTS.md#compiler-performance-prove-the-selected-pipeline-first), [validation](validation-workflow.md), [profiling](development-tools.md#profiling-checks): matching artifacts, controls, real boundary, source stability and no misleading speed claims. |
+| `Evidence Discipline (read before any measure/verify loop)` | Merged; anecdotes removed | [Performance](performance-workflow.md#compiler-performance-prove-the-selected-pipeline-first), [validation](validation-workflow.md), [profiling](development-tools.md#profiling-checks): matching artifacts, controls, real boundary, source stability and no misleading speed claims. |
 | `Debugging Playbook` | Existing destination retained | [Playbook](debugging-playbook.md): stable numbered sections; explicit external-oracle limits and corrected watchdog example. |
 | `C Codegen Invariants — Signedness` | Merged / source lookup | [Focused diagnosis](validation-workflow.md#focused-diagnosis), [playbook §10–12](debugging-playbook.md#10-separate-data-layout-bugs-from-expression-semantics-bugs); copied helper inventory removed. |
 | `Python Codegen / Runtime Invariants` | Merged / source lookup | [Focused diagnosis](validation-workflow.md#focused-diagnosis): ownership, barriers, errors and layout checks retained; fixed byte offsets and symptom-first guessing order removed. |

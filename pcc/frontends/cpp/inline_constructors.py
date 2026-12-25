@@ -70,7 +70,9 @@ def collect_definition(parser):
                             'constructor exception contracts and function-try-blocks require unwinding',
                             parser._peek().coord)
     if parser._accept(':'):
+        from pcc.frontends.cpp.declarators import _scope_separator
         while True:
+            _scope_separator(parser.cursor)  # `::Base()`
             parser._identifier()
             class_name(parser)
             _balanced(parser, '{' if parser._peek().value == '{' else '(')

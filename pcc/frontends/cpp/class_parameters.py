@@ -10,7 +10,7 @@ Classes that are copied trivially are C aggregates (class_values), and empty
 ones are absent from the C function (empty_values).
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import complete_if_defined, is_class_type
 from pcc.frontends.cpp.types import PointerType, ReferenceType, unqualified
 
 
@@ -22,10 +22,7 @@ def indirect(parser, dtype, coord):
     owner = unqualified(dtype)
     if not is_class_type(owner) or not ordinary_class_result_context(parser):
         return False
-    complete_layout = getattr(owner, "complete_layout", None)
-    if (complete_layout is not None and getattr(owner, "layout_state", None) == "incomplete"
-            and owner.layout_pattern.members is not None):
-        complete_layout(coord)
+    complete_if_defined(owner, coord)
     if not owner.complete or trivially_copied(owner) or empty_value(owner):
         return False
     from pcc.frontends.cpp.class_result_abi import classify_result

@@ -10,7 +10,7 @@ PROGRAM = Path(__file__).with_name("broken_pipe_program.py")
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGPIPE")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # Windows has no SIGPIPE
 def test_a_closed_pipe_raises(tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

@@ -10,7 +10,6 @@ Partial specializations with packs belong to partial_packs.py, function template
 parameter_packs.py.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.sema import Symbol, declaration_serial
 
 
 def unsupported(coord, message="template parameter packs are not implemented"):
@@ -41,24 +40,27 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
             retained_variable_templates.parse_definition(parser, parameters, parent, (pack, pack_type))
             return
         unsupported(ellipsis.coord, "this template with a parameter pack is not implemented")
-    _parse_class(parser, parameters, pack, pack_type, parent, ellipsis.coord)
+    _parse_class(parser, parameters, pack, pack_type, parent, ellipsis.coord, member_definition)
 
 
-def _parse_class(parser, parameters, pack, pack_type, parent, coord):
-    from pcc.frontends.cpp.class_templates import ClassTemplatePattern
+def _parse_class(parser, parameters, pack, pack_type, parent, coord, member_definition):
+    from pcc.frontends.cpp.class_templates import (
+        ClassTemplatePattern, check_member_name, declare_template, definition_serial,
+    )
     from pcc.frontends.cpp.inline_constructors import collect_body
     header = parser.cursor.tokens[parser.template_header_start:parser.cursor.position]
     keyword = parser.cursor.take()
-    if parent.kind != "namespace":
+    if parent.kind != "namespace" and member_definition is None:
         unsupported(coord)
     name = parser._identifier()
+    check_member_name(name, member_definition)
     if parser._peek().value not in ("{", ";", ":", "final"):
         unsupported(name.coord, "this declaration of a variadic class template is not implemented")
     previous = parent.names.get(name.value)
     if previous is None:
         pattern = ClassTemplatePattern(name.value, parameters, parent, keyword.value, name.coord)
         pattern.variadic, pattern.pack_type = True, pack_type
-        parent.declare(Symbol(name.value, "class-template", name.coord, dtype=pattern))
+        declare_template(parent, name, pattern, member_definition)
     else:
         pattern = previous.dtype
         from pcc.frontends.cpp.class_templates import parameter_key
@@ -78,7 +80,7 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord):
             parser.cursor.take()
         collect_body(parser)
         pattern.retained_body = tuple(parser.cursor.tokens[start:parser.cursor.position])
-        pattern.definition_serial = declaration_serial()
+        pattern.definition_serial = definition_serial(pattern)
         pattern.members = ()
     parser._expect(";")
 

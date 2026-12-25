@@ -10,7 +10,7 @@ Lookup in namespaces sees only the declarations that precede the default, as
 for the other retained definitions ([temp.nondep]/1). A default that no
 template-id uses is not checked. [temp.res]/8 requires no diagnostic for it.
 """
-from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure, noted
 from pcc.frontends.cpp.sema import retained_serial
 
 _OPENING, _CLOSING = ("(", "[", "{"), (")", "]", "}")
@@ -186,6 +186,9 @@ def bind(parser, parameter, bindings, coord):
                                 "this default template argument is not implemented", parser._peek().coord)
         return argument
     except CppDiagnostic as error:
+        from pcc.frontends.cpp.retained_types import invalid_expression
+        if invalid_expression(error):
+            error = SubstitutionFailure(error.code, error.message, error.coord)
         raise noted(error, "in a default template argument")
     finally:
         leave(parser, saved)

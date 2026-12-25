@@ -127,6 +127,10 @@ int cpp_test_entry() {
     Sum s{1}; s += Sum{2}; s += Sum{39}; return s.n;
 }
 '''),
+    ('template-static-constant', 42, r'''
+template<class T>int f(T x){static const double d=1.5;return x*d;}
+int cpp_test_entry(){return f(28);}
+'''),
 )
 INVALID = (
     ('namespace{struct A{static constexpr int n=7;};}int main(){int*p=&A::n;return *p;}', 'cpp.invalid-conversion'),
@@ -138,7 +142,6 @@ INVALID = (
 GAPS = (
     ('namespace{struct A{static int n;};int A::n=4;}int main(){return A::n;}', 'cpp.unsupported.static-data-members'),
     ('int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}', 'cpp.unsupported.class-linkage'),
-    ('template<class T>int f(T x){static const double d=1.5;return x*d;}int main(){return f(1);}', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 

@@ -41,6 +41,12 @@ PRECEDENCE = {"||": 1, "&&": 2, "|": 3, "^": 4, "&": 5,
 ASSIGNMENTS = frozenset(("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>="))
 LEXEME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|[0-9][A-Za-z0-9_]*|>>>=|>>>|>>=|<<=|==|!=|<=|>=|&&|\|\||\+\+|--|->|[+*/%&|^\-]=|<<|>>|[{}()[\];,.?:+*/%&|^!~<>=\-]")
 CHAR_LITERAL = re.compile(r"'(?:[^'\\\r\n]|\\(?:[btnfrs\"'\\]|[0-3][0-7]{2}|[0-7]{1,2}))'")
+# The marker annotations of java.lang that have a domain, with the declarations
+# that their @Target allows here. An initializer block takes no annotation.
+MARKER_ANNOTATIONS = {
+    "Deprecated": frozenset(("a class", "a constructor", "a field", "a method")),
+    "Override": frozenset(("a method",)),
+}
 
 
 @dataclass(frozen=True)
@@ -591,7 +597,7 @@ class SourceParser:
         return node
 
     def annotation(self):
-        """JLS 9.7.2 marker annotation; only java.lang.Override has a domain."""
+        """JLS 9.7.2 marker annotation: its simple name in java.lang, and its @."""
         at = self.expect("@")
         names = [self.identifier()]
         while self.accept("."):
@@ -600,19 +606,22 @@ class SourceParser:
         if self.peek().text == "(":
             self.peek().error("annotation element values require the annotation domain",
                               code="java.unsupported.annotations")
-        if spelled not in {"Override", "java.lang.Override"}:
+        name = spelled.removeprefix("java.lang.")
+        if name not in MARKER_ANNOTATIONS:
             at.error("annotation " + spelled + " requires the annotation domain", code="java.unsupported.annotations")
-        return at
+        return name, at
 
-    def modifiers(self):
+    def modifiers(self, annotations=None):
+        """The modifier keywords of a declaration. ``self.annotations`` holds
+        its annotations, after the given ones that preceded ``default``."""
         result = set()
-        self.last_override = None
+        self.annotations = {} if annotations is None else dict(annotations)
         while self.peek().text in MODIFIERS or self.peek().text == "@":
             if self.peek().text == "@":
-                at = self.annotation()
-                if self.last_override is not None:
-                    at.annotation_error("Override is not a repeatable annotation interface")
-                self.last_override = at
+                name, at = self.annotation()
+                if name in self.annotations:
+                    at.annotation_error(name + " is not a repeatable annotation interface")
+                self.annotations[name] = at
                 continue
             token = self.take()
             if token.text in result:
@@ -622,10 +631,10 @@ class SourceParser:
             self.peek().error("mutually exclusive access modifiers")
         return result
 
-    def require_no_override(self, kind):
-        if getattr(self, "last_override", None) is not None:
-            self.last_override.annotation_error("annotation interface Override is not applicable to " + kind
-                                                + " declaration")
+    def check_annotations(self, kind):
+        for name, at in self.annotations.items():
+            if kind not in MARKER_ANNOTATIONS[name]:
+                at.annotation_error("annotation interface " + name + " is not applicable to " + kind + " declaration")
 
     def parse(self):
         """The class of a unit with at most one top-level type, else None."""
@@ -671,7 +680,7 @@ class SourceParser:
         classes = []
         while self.peek().text != "<eof>":
             mods = self.modifiers()
-            self.require_no_override("a class")
+            self.check_annotations("a class")
             classes.append(self.class_declaration(mods, "/".join(package),
                                                   tuple(imports), tuple(static_imports)))
         return tuple(classes)
@@ -713,9 +722,9 @@ class SourceParser:
             if self.accept(";"):
                 continue
             mods = self.modifiers()
-            override = self.last_override
+            override = self.annotations.get("Override")
             if self.peek().text in {"class", "interface", "enum", "record"}:
-                self.require_no_override("a class")
+                self.check_annotations("a class")
                 if self.peek().text != "class" or self.class_model or "static" not in mods:
                     self.peek().error("only native static member classes have an owned source domain",
                                       code="java.unsupported.member-types")
@@ -723,7 +732,7 @@ class SourceParser:
                                                       enclosing=program, enclosing_names=(*enclosing_names, name)))
                 continue
             if self.peek().text == "{" and (self.class_model or mods == {"static"}):
-                self.require_no_override("an initializer")
+                self.check_annotations("an initializer")
                 if mods == {"static"}:
                     # JLS 8.7: checked in a static context and retained as a
                     # class-initialization step by both semantic owners.
@@ -744,7 +753,7 @@ class SourceParser:
                 initialization_steps.append(initializer)
                 continue
             if self.peek().text == name and self.peek(1).text == "(":
-                self.require_no_override("a constructor")
+                self.check_annotations("a constructor")
                 constructor = self.take()
                 if mods - {"public", "private", "protected"}:
                     constructor.error("invalid constructor modifier")
@@ -797,7 +806,7 @@ class SourceParser:
                 result_type = self.array_suffix(self.declaration_type(result), signature=True)
             method_name = self.identifier()
             if self.peek().text != "(":
-                self.require_no_override("a field")
+                self.check_annotations("a field")
                 if (not self.class_model and isinstance(result_type, ArrayType) and
                         not {"static", "final"} <= mods
                         and not (mods == {"private", "final"} and result_type == ArrayType("int"))):

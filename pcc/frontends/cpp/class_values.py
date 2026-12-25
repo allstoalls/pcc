@@ -24,7 +24,7 @@ from pcc.frontends.cpp.classes import ClassType, is_class_type
 from pcc.frontends.cpp.constants import not_constant, operands_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, ReferenceType, array_type, function_type, pointer_type, unqualified,
+    ConstType, ReferenceType, array_type, function_type, is_enum_type, pointer_type, unqualified,
 )
 
 
@@ -35,7 +35,7 @@ def trivially_copied(dtype):
         return False
     definition = owner.definition
     if (not definition.members and not definition.bases or definition.dynamic
-            or definition.destructor is not None
+            or definition.calls_destructor()
             or getattr(owner, "template_origin", None) is not None
             and getattr(owner, "instantiation", None) is None):
         return False
@@ -439,6 +439,11 @@ def assign_list(parser, lhs, coord):
     return assign(parser, lhs, temporary(parser, owner, coord), coord)
 
 
+def _scalar(parser, dtype):
+    dtype = unqualified(dtype)
+    return parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
+
+
 def _user_assignment(parser, lhs, rhs, coord):
     """[expr.ass]/1, [over.ass]. Capture the RHS before evaluating the receiver."""
     from pcc.frontends.cpp.inheritance import derived_to_base
@@ -455,10 +460,10 @@ def _user_assignment(parser, lhs, rhs, coord):
     # object. bind() checks access and cv before projecting the base subobject.
     denoted = rhs if rhs.xvalue_object is None else rhs.xvalue_object
     copied = denoted.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
-    scalar = not copied and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+    scalar = not copied and _scalar(parser, rhs.dtype)
     if not copied and is_class_type(rhs.dtype):
         rhs = _assigned_scalar(parser, lhs, rhs, coord)
-        scalar = rhs is not None and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+        scalar = rhs is not None and _scalar(parser, rhs.dtype)
         if rhs is None:
             return None
     if not copied and not scalar:
@@ -632,8 +637,8 @@ def _template_assignment(parser, lhs, rhs, coord):
     return assigned_in_order(parser, lhs, rhs, coord, into_temporary)
 
 
-def _by_value_assignment(parser, lhs, rhs, coord):
-    """`lhs = rhs` where an `operator=` takes a class by value that a constructor copies."""
+def _called_assignment(parser, lhs, rhs, coord):
+    """`lhs = rhs` where an `operator=` takes a class by value that a constructor copies, or gives no `C &`."""
     from pcc.frontends.cpp.class_parameters import indirect
     from pcc.frontends.cpp.implicit_members import assignment_candidates
     from pcc.frontends.cpp.members import call_member
@@ -645,6 +650,7 @@ def _by_value_assignment(parser, lhs, rhs, coord):
         return None
     group = assignment_candidates(parser, owner)
     if group is None or not any(method.parameters and indirect(parser, method.parameters[0], coord)
+                                or method.dtype != ReferenceType(owner)
                                 for method in group.overloads if not method.template_parameters):
         return None
     return assigned_in_order(parser, lhs, rhs, coord, lambda held: call_member(
@@ -671,7 +677,7 @@ def assign(parser, lhs, rhs, coord):
     from pcc.frontends.cpp.parser import Expression
     if is_class_type(lhs.dtype) and not lhs.lvalue and not lhs.assignment_result:
         return _assign_to_rvalue(parser, lhs, rhs, coord)
-    selected = _template_assignment(parser, lhs, rhs, coord) or _by_value_assignment(parser, lhs, rhs, coord)
+    selected = _template_assignment(parser, lhs, rhs, coord) or _called_assignment(parser, lhs, rhs, coord)
     if selected is not None:
         return selected
     if pending_node(rhs.node):

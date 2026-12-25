@@ -1,11 +1,10 @@
 """A POSIX helper for the subprocess module."""
-# The new process takes its steps in the runtime and runs no Python code, so
-# other threads may run. Only ``preexec_fn`` needs ``os.fork()``, which refuses
-# the call while they do.
+# The new process takes its steps in the runtime and runs no Python code. Only
+# ``preexec_fn`` needs a copy of the program, as ``os.fork()`` makes it.
 import _posixcall as _k
 # posix comes first: at its end it takes the names of _posix_programs.
-from posix import _exit, fork as _fork
-from _posix_programs import _Program, _environment_list
+from posix import _exit
+from _posix_programs import _Program, _environment_list, _fork
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True

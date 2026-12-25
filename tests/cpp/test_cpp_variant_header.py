@@ -78,6 +78,12 @@ static void program() {
 }
 int cpp_test_entry() { program(); return recorded(); }
 '''),
+    ('generic-visitor', 93712, r'''
+#include <string>
+#include <variant>
+#include <type_traits>
+int cpp_test_entry() { std::variant<int, long, std::string> v(4), w(std::string("abc")), x(70L); int n = 0; auto size = [](const auto &a) { if constexpr (std::is_same_v<std::decay_t<decltype(a)>, std::string>) return int(a.size()); else return int(a) + 1; }; std::visit([&n](auto &a) { a += a; n++; }, v); std::visit([&](auto &&a) { n += sizeof(a) == sizeof(long); }, x); int r = std::visit(size, v) * 1000 + std::visit(size, w) * 100 + std::visit(size, x); return r * 10 + n; }
+'''),
 )
 # Rejected by both compilers.
 INVALID = (
@@ -94,7 +100,6 @@ INVALID = (
 GAPS = (
     ('#include <variant>\n#include <string>\nstd::variant<int> v,w;struct F{int operator()(int,int);};int f(){return std::visit(F(),v,w);}', 'cpp.no-viable-overload'),
     ('#include <variant>\n#include <string>\nconstexpr std::variant<int> v(3);', 'cpp.invalid-constexpr-object'),
-    ('#include <variant>\n#include <string>\nint f(std::variant<int,long>v){return std::visit([](auto a){return int(a);},v);}', 'cpp.unsupported.lambda'),
 )
 
 

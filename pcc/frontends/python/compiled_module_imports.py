@@ -10,6 +10,8 @@ from the IR text, the frontend workers from the generated module's globals.
 
 from __future__ import annotations
 
+from pcc.frontends.python.library_imports import is_settled
+
 
 # One per compiled-module import that codegen/import_lowering.py emits:
 # ``import m``, the initializer guard, ``from m import x`` and
@@ -62,14 +64,15 @@ def compiled_module_import_targets_in_globals(global_names) -> list:
     return out
 
 
-def missing_compiled_module_imports_message(mod_name: str, targets, module_names) -> str:
-    """The closure error for ``targets`` outside ``module_names``, or ""."""
+def missing_compiled_module_imports_message(mod_name: str, targets, module_names, looked_up=None) -> str:
+    """The closure error for ``targets`` outside ``module_names``, or "". The
+    imports ``looked_up`` (library_imports) may name an absent module."""
     if not module_names:
         return ""
     available = set(module_names)
     missing = []
     for target in targets:
-        if target in available or target in missing:
+        if target in available or target in missing or is_settled(looked_up, target):
             continue
         missing.append(target)
     if not missing:

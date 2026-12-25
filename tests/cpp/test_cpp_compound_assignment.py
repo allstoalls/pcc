@@ -72,7 +72,6 @@ INVALID = (
 
 DEFERRED = (
     'struct R{int x;};int f(){R a{};R b{};a+=b;return 0;}',
-    'struct R{int x:3;};int f(){R r{};r.x+=1;return 0;}',
 )
 
 

@@ -30,9 +30,8 @@ WARNINGS_MODULES = {
 # _thread.exit is an owned function, not the interactive site builtin.
 # Keep those providers' independent source/positive admission obligations.
 SITE_EXIT_PROVIDERS = {"_pcc_site", "_sitebuiltins"}
-# The decorator still needs unlinked imports; only its call is a whole-body
-# stub. Coroutine warnings use a native conditional missing-import path.
-UNLINKED_IMPORT_FUNCTIONS = {"user__py_warnings_deprecated___call__"}
+# An import of a module that is not linked is looked up where it runs, so no
+# function is a stub.
 COROUTINE_WARNING = "user__py_warnings__warn_unawaited_coroutine"
 HASH_MODULES = {"hashlib", "_hashlib", "_blake2", "_hash_blocks"}
 # json.encoder writes a frozendict as an object.
@@ -122,13 +121,13 @@ def _check_body_guard(provider_text, symbol):
 def _check_strict_stub_inventory(text):
     stubs = {definition.group(1) for definition in re.finditer(
         DEFINITION.pattern + r"(?:(?!^\})[^\n]*\n)*?[^\n]*strict\.nolib\.stub", text, re.M)}
-    assert stubs == UNLINKED_IMPORT_FUNCTIONS, ("closure contains native fallback stub", stubs)
+    assert not stubs, ("closure contains native fallback stub", stubs)
     assert not CPY_CALL.search(text), "closure contains a CPython fallback call"
 
 
 def _check_coroutine_warning_import_branch(text):
     # Handoff never calls this independent provider. Verify actual native
-    # control flow: only a non-None origin needs the deferred traceback.
+    # control flow: only a non-None origin looks traceback up, which is not linked.
     body = _function(text, COROUTINE_WARNING).group("body")
     parts = re.split(r"^([\w.$]+):\s*\n", body, flags=re.M)
     assert not parts[0].strip() and len(parts) % 2 == 1
@@ -165,18 +164,20 @@ def _check_coroutine_warning_import_branch(text):
     yes = reachable(identity.group("yes"))
     no = reachable(identity.group("no"))
     assert identity_label in reachable(next(iter(blocks)))
-    (missing_label, missing_name), = [(label, match.group(1)) for label, block in blocks.items()
-        for match in re.finditer(r"@py_raise_module_not_found\(ptr (@[\w.$]+), ptr null\)", block)]
+    (lookup_label, module_name), = [(label, match.group(1)) for label, block in blocks.items()
+        for match in re.finditer(r"@py_import_unlinked\(ptr @[\w.$]+, ptr (@[\w.$]+), ptr \1,", block)]
     traceback_bytes = "".join("\\%02X" % ord(c) for c in "traceback\0")
-    assert re.search(r"^" + re.escape(missing_name) + r" = internal constant \[10 x i8\] c\""
+    assert re.search(r"^" + re.escape(module_name) + r" = internal constant \[10 x i8\] c\""
                      + re.escape(traceback_bytes) + r"\"$", text, re.M)
-    assert missing_label in yes - no
-    assert missing_label not in reachable(next(iter(blocks)), (identity_label,))
+    assert lookup_label in yes - no
+    assert lookup_label not in reachable(next(iter(blocks)), (identity_label,))
     linecache_label, = [label for label, block in blocks.items()
         if re.search(r"(?P<address>%[\w.$]+) = getelementptr inbounds \[10 x i8\], ptr @\.pcc\.compiled\.mod\.linecache, i32 0, i32 0\n"
                      r"(?:[^\n]*\n)*?[^\n]*@py_compiled_module_import_by_name\(ptr (?P=address)\)", block)]
-    assert linecache_label in yes - no and missing_label in reachable(linecache_label)
-    assert edges[missing_label] == ["err.exit"]
+    assert linecache_label in yes - no and lookup_label in reachable(linecache_label)
+    # What the import raises leaves the function.
+    failed, imported = edges[lookup_label]
+    assert "err.exit" in reachable(failed)
 
     # Follow the actual owned module receiver into its warning method
     # snapshot, then both concrete invoke paths using that same callable slot.
@@ -193,38 +194,35 @@ def _check_coroutine_warning_import_branch(text):
                      r"(?:[^\n]*\n)*?[^\n]*@py_obj_call_method_snapshot\(ptr (?P=fun),", block)]
     ordinary, = [label for label, block in blocks.items()
         if re.search(r"@py_obj_call_slots\(ptr " + slot + r",", block)]
-    assert {receiver_label, method_label, snapshot, ordinary} <= no - yes
+    assert {receiver_label, method_label, snapshot, ordinary} <= no
+    assert {receiver_label, method_label, snapshot, ordinary} <= reachable(imported)
     assert not ({receiver_label, snapshot, ordinary} & reachable(next(iter(blocks)), (identity_label,)))
     assert method_label in reachable(receiver_label)
     assert {snapshot, ordinary} <= reachable(method_label)
-    assert not ({snapshot, ordinary} & reachable(missing_label))
-    return identity.group(0), missing_name, receiver, lookup.group(0)
+    assert not ({snapshot, ordinary} & reachable(failed))
+    return identity.group(0), module_name, receiver, lookup.group(0)
 
 
 def _check_coroutine_warning_negative_controls(text):
     body = _function(text, COROUTINE_WARNING).group(0)
-    identity, missing_name, receiver, lookup = _check_coroutine_warning_import_branch(text)
+    identity, module_name, receiver, lookup = _check_coroutine_warning_import_branch(text)
     # Retain actual body and exact referenced constant for compact mutants.
-    missing_global, = re.findall(r"^" + re.escape(missing_name) + r" = [^\n]+$", text, re.M)
-    witness = missing_global + "\n" + body
+    module_global, = re.findall(r"^" + re.escape(module_name) + r" = [^\n]+$", text, re.M)
+    witness = module_global + "\n" + body
     assert _check_coroutine_warning_import_branch(witness)
-    stub = re.search(r"^define[^\n]*@user__py_warnings_deprecated___call__\([^\n]*\)[^\n]*\{\n.*?^\}", text, re.M | re.S)
-    assert stub is not None
-    strict = stub.group(0) + "\n" + body
-    _check_strict_stub_inventory(strict)
+    _check_strict_stub_inventory(body)
     with pytest.raises(AssertionError):
-        _check_strict_stub_inventory(strict.replace("@user__py_warnings_deprecated___call__", "@wrong_stub"))
+        _check_strict_stub_inventory(
+            body + "\ndefine ptr @a_stub() {\nstrict.nolib.stub:\n  call void @py_raise(ptr null)\n  ret ptr null\n}")
     with pytest.raises(AssertionError):
-        _check_strict_stub_inventory(strict + "\n" + stub.group(0).replace("@user__py_warnings_deprecated___call__", "@extra_stub"))
-    with pytest.raises(AssertionError):
-        _check_strict_stub_inventory(strict.replace("@py_obj_load_method_snapshot", "@py_cpy_load_method_snapshot"))
+        _check_strict_stub_inventory(body.replace("@py_obj_load_method_snapshot", "@py_cpy_load_method_snapshot"))
     branch = re.search(r"br i1 (%[\w.$]+), label %([\w.$]+), label %([\w.$]+)", identity)
     assert branch is not None
     original = branch.group(0)
     mutations = (
         (original, "br i1 " + branch.group(1) + ", label %" + branch.group(3) + ", label %" + branch.group(2)),
         (original, "br label %" + branch.group(2)),
-        (missing_global, missing_global.replace("\\74\\72", "\\70\\71", 1)),
+        (module_global, module_global.replace("\\74\\72", "\\70\\71", 1)),
         ("ptr " + receiver + ", ptr @.modvar._py_warnings._wm", "ptr " + receiver + ", ptr @wrong_owner"),
         (lookup, lookup.replace("@.pyattr.warn", "@.pyattr.wrong")),
     )

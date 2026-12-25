@@ -28,7 +28,7 @@ def _run(command, folder):
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows numbers its errors differently")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # Windows numbers its errors differently
 def test_module_functions_match_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
     main, binary = _compile("socket_module_program.py", tmp_path, pcc_runtime_archive, monkeypatch)
     expected = _run([sys.executable, "-B", str(main)], tmp_path)
@@ -37,7 +37,7 @@ def test_module_functions_match_cpython(tmp_path, pcc_runtime_archive, monkeypat
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows asks its own resolver")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # Windows asks its own resolver
 def test_resolver_gives_the_same_compiled(tmp_path, pcc_runtime_archive, monkeypatch):
     """The resolver of Linux programs, against files and a name server of the
     program's own. It is plain Python, so CPython runs it too."""

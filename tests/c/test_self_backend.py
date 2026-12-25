@@ -660,9 +660,29 @@ entry:
     assert 'state@gottpoff[rip]' in assembly
 
 
+def test_x86_64_tls_numbers_and_nested_records():
+    assembly = emit_x86_64_linux_asm('''
+target triple = "x86_64-unknown-linux-gnu"
+%Key = type { i64, double }
+@ratio = thread_local global double 0x3FF8000000000000, align 8
+@half = thread_local global float 0x3FE0000000000000, align 4
+@keys = thread_local global [2 x %Key] [%Key { i64 1, double 0x4000000000000000 }, %Key zeroinitializer], align 8
+@mixed = thread_local global { ptr, { i8, [2 x i16] } } { ptr null, { i8, [2 x i16] } { i8 3, [2 x i16] [i16 4, i16 5] } }, align 8
+define ptr @get() {
+entry:
+  ret ptr @keys
+}
+'''.strip())
+    assert assembly.count('.section .tdata') == 4
+    assert 'ratio:\n  .quad 4609434218613702656' in assembly
+    assert 'half:\n  .long 1056964608' in assembly
+    assert 'keys:\n  .quad 1\n  .quad 4611686018427387904\n  .zero 16' in assembly
+    assert 'mixed:\n  .quad 0\n  .byte 3\n  .zero 1\n  .short 4\n  .short 5' in assembly
+
+
 @pytest.mark.parametrize("element, value", (
-    ("i24", "i24 1"), ("i32", "i32 undef"), ("ptr", "ptr null"),
-    ("i64", "i64 ptrtoint (ptr @flags to i64)"), ("i32", "i8 42"),
+    ("i24", "i24 1"), ("i32", "i32 undef"), ("ptr", "ptr @flags"), ("double", "float 1.0"),
+    ("i64", "i64 ptrtoint (ptr @flags to i64)"), ("i32", "i8 42"), ("[2 x i32]", "[2 x i32] [i32 1]"),
 ))
 def test_x86_64_tls_records_reject_unproved_initializer_fields(element, value):
     source = f'''
@@ -674,7 +694,7 @@ entry:
   ret ptr @flags
 }}
 '''
-    with pytest.raises(BackendUnavailable, match="flat integer records"):
+    with pytest.raises(BackendUnavailable, match="numbers, null pointers and records of these"):
         emit_x86_64_linux_asm(source.strip())
 
 
@@ -799,7 +819,7 @@ entry:
     with pytest.raises(BackendUnavailable, match="does not support attributes"):
         emit_x86_64_linux_asm(section_ir)
     with pytest.raises(
-        BackendUnavailable, match="scalar integers and null pointers"
+        BackendUnavailable, match="numbers, null pointers and records"
     ):
         emit_x86_64_linux_asm(aggregate_ir)
 

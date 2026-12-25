@@ -232,7 +232,7 @@ def _class_object(parser, name, dtype):
     definition = owner.definition
     selected = next((symbol for symbol in definition.constructors.overloads if not symbol.parameters), None)
     trivial = (trivial_special_members(dtype) if not definition.constructors.overloads
-               else getattr(selected, 'constructor_trivial', False) and definition.destructor is None)
+               else getattr(selected, 'constructor_trivial', False) and not definition.calls_destructor())
     if not trivial or isinstance(dtype, ConstType) or parser._peek().value != ';':
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                             'a local static class object requires a trivial default constructor and destructor, '

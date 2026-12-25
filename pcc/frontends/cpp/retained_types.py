@@ -63,6 +63,11 @@ def _named(dtype):
     return set(getattr(dtype, "named", ()))
 
 
+def invalid_expression(error):
+    """[temp.deduct]/8: whether the tokens form no valid expression, and not a definition instantiated on the way."""
+    return error.code in _INVALID_OPERANDS and "while instantiating" not in error.message
+
+
 class _Retained:
     """Tokens of a signature and the parameters that they can name."""
 
@@ -133,8 +138,7 @@ class _Retained:
                                     parser._peek().coord)
             return result
         except CppDiagnostic as error:
-            if (error.code in _INVALID_OPERANDS
-                    and "while instantiating" not in error.message):
+            if invalid_expression(error):
                 raise SubstitutionFailure(error.code, error.message, error.coord)
             raise noted(error, self.note)
         finally:
@@ -414,11 +418,13 @@ class _Reader:
         from pcc.frontends.cpp.parser import _KEYWORDS
         tokens = self.tokens
         self.class_template_id = False
-        if tokens[index].value == "decltype" and (len(self.parser.signature_parameters or ()) > 2
-                                                  or self.parser.encoding_signature):
-            self.needs_arguments = True
+        if tokens[index].value == "decltype":
             from pcc.frontends.cpp.retained_templates import attribute_end
-            return attribute_end(tokens, index), 0
+            end = attribute_end(tokens, index)
+            if (len(self.parser.signature_parameters or ()) > 2 or self.parser.encoding_signature
+                    or any(self._parameter(position) is not None for position in range(index, end))):
+                self.needs_arguments = True
+                return end, 0
         typename = tokens[index].value == "typename"
         index += typename
         parameter, depth, position = None, 0, (self._separator(index), 0)
@@ -448,9 +454,10 @@ class _Reader:
 
     def _separator(self, index):
         """The index after the `::` at `index`, or `index`."""
+        from pcc.frontends.cpp.declarators import separator_at
         if self.tokens[index].value == "::":
             return index + 1
-        return index + 2 if self.tokens[index].value == self.tokens[index + 1].value == ":" else index
+        return index + 2 if separator_at(self.tokens, index) else index
 
     def _parameter(self, index):
         """The template parameter that this token names."""

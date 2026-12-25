@@ -5,6 +5,7 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_helper_means_builtin
+from pcc.frontends.python.module_inputs import settled_answer
 from pcc.frontends.python.provider_platform import is_other_platform_module
 from pcc.frontends.python.py_ast import Attr, DynType, Name
 
@@ -84,6 +85,28 @@ def live_import_expr_binding(host, expr):
     return isinstance(expr, Name) and live_import_name_binding(host, expr.ident)
 
 
+def library_looks_up_import(host, module_name: str) -> bool:
+    """Whether this is a module of pcc's library whose import of MODULE_NAME
+    links nothing (library_imports): in every program it is looked up where
+    it runs."""
+    imports = getattr(host, "_library_imports", None)
+    return bool(imports) and bool(settled_answer(imports, module_name))
+
+
+def program_may_change_imports(host) -> bool:
+    """Whether the program may have the module ``builtins``, and so a
+    replaced ``__import__``. A module of the library has one object for all
+    programs, and the run-time functions know when there is none."""
+    return (getattr(host, "_library_imports", None) is not None
+            or "builtins" in getattr(host, "_sibling_module_inits", ()))
+
+
+def program_may_have_finders(host) -> bool:
+    """The same for the import system."""
+    return (getattr(host, "_library_imports", None) is not None
+            or "_imp" in getattr(host, "_sibling_module_inits", ()))
+
+
 class CpyImportStateMixin:
     def _library_import_links_at_run_time(self, module_name: str) -> bool:
         """Whether an import of a module this compile does not provide
@@ -102,7 +125,7 @@ class CpyImportStateMixin:
         if not module_name:
             return False
         if not getattr(self, "_python_library", False):
-            return False
+            return library_looks_up_import(self, module_name)
         return not (getattr(self, "_runtime_port_module", False) or getattr(self, "_freestanding_module", False))
 
     def _import_resolves_at_run_time(self, module_name: str) -> bool:
@@ -117,8 +140,7 @@ class CpyImportStateMixin:
             return False
         if is_other_platform_module(module_name):
             return False  # as ``nt`` in os.py on POSIX
-        linked = getattr(self, "_sibling_module_inits", ())
-        return "_imp" in linked or "builtins" in linked
+        return program_may_have_finders(self) or program_may_change_imports(self)
 
     def _plan_unprovided_import_global(self, local_name: str, module_name: str) -> None:
         """Plan the global an import of a module this compile does not

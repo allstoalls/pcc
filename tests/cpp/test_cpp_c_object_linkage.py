@@ -114,7 +114,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'extern "C"{thread_local int value;}',
     'extern "C"{inline int value=1;}',
 )
 

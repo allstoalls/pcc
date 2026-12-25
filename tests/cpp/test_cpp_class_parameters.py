@@ -147,6 +147,40 @@ static void program() {
 }
 int cpp_test_entry() { program(); return recorded(); }
 '''),
+    ('converted-constructor-arguments', 2018446513, r'''
+''' + RECORDER + r'''
+struct Unit { int u; };
+struct Value { int v; Value(Unit a) : v(a.u) {} Value(int a) : v(-a) {} };
+struct Traced { int v; template <class T> Traced(T &&a) : v(sizeof(a)) {} Traced(const Traced &o) : v(o.v) {} ~Traced() {} };
+struct Convertible { int u; operator Value() const { return Value(Unit{u + 1}); } };
+struct Object {
+  int w;
+  Object(Value a, int b) : w(a.v * 10 + b) {}
+};
+struct Member { Object w; Member() : w(Unit{7}, 1) {} };
+struct Based : Object { Based() : Object(Unit{6}, 1) {} };
+struct Held { int w; Held(Traced a, int b) : w(a.v * 10 + b) {} };
+struct Constant { int v; constexpr Constant(Unit a) : v(a.u) {} };
+struct Folded { int w; constexpr Folded(Constant a, int b) : w(a.v * 10 + b) {} };
+constexpr Folded folded(Unit{3}, 4);
+static_assert(folded.w == 34);
+static int value(Object w) { return w.w; }
+static int reference(const Object &w) { return w.w; }
+int cpp_test_entry() {
+  Object local(Unit{3}, 4), braced{Unit{2}, 5}, scalar(6, 1);
+  printf("%d %d %d\n", local.w, braced.w, scalar.w);
+  printf("%d %d\n", value(Object(Unit{3}, 4)), reference(Object(Unit{8}, 4)));
+  Convertible c{3};
+  Object named(c, 4), temporary{Convertible{5}, 6};
+  printf("%d %d\n", named.w, temporary.w);
+  Object *p = new Object(Unit{2}, 1);
+  Object array[2] = {Object(Unit{1}, 1), {Unit{1}, 2}};
+  printf("%d %d %d\n", p->w, array[0].w, array[1].w);
+  delete p;
+  printf("%d %d %d\n", Member().w.w, Based().w, Held(Unit{1}, 4).w);
+  return recorded();
+}
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

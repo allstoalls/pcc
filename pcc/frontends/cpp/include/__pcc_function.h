@@ -37,12 +37,18 @@ template<class F, class R, class... Args> struct __function_target {
     static void __destroy(void *__state) { delete static_cast<F *>(__state); }
 };
 
-// A target that is a null pointer or an empty function makes an empty function.
+// A target that is a null pointer, also to a member function, or an empty function makes an empty function.
 template<class F> struct __pcc_no_target {
     static bool __test(const F &) { return false; }
 };
 template<class F> struct __pcc_no_target<F *> {
     static bool __test(F *__f) { return __f == nullptr; }
+};
+template<class R, class C, class... A> struct __pcc_no_target<R (C::*)(A...)> {
+    static bool __test(R (C::*__f)(A...)) { return __f == nullptr; }
+};
+template<class R, class C, class... A> struct __pcc_no_target<R (C::*)(A...) const> {
+    static bool __test(R (C::*__f)(A...) const) { return __f == nullptr; }
 };
 template<class S> struct __pcc_no_target<function<S> > {
     static bool __test(const function<S> &__f) { return !__f; }

@@ -11,7 +11,10 @@ defines one of them hides that its definitions compete::
 
 rebound_definitions gives such definitions names of their own. It needs the
 names of the modules of the program that the star imports read. A name too
-many only makes a definition an ordinary module variable.
+many only makes a definition an ordinary module variable. A star import that
+does not link its module (library_imports) is left out: the library splits a
+module in parts that define different names, and the module has to be lifted
+alike in programs with and without the part.
 
 A module can also give such names new values without naming them. CPython's
 signal turns the constants that it has from _signal into enum members::
@@ -43,18 +46,27 @@ from pcc.frontends.python.py_parse import (
 
 class StarImportNames:
     """Finds the names; ``read_module(name)`` gives the parsed source and
-    whether it is a package, or None for a module outside the program."""
+    whether it is a package, or None for a module outside the program.
+    ``leaves_out(importer, name)`` is true for a star import to leave out."""
 
-    def __init__(self, read_module):
+    def __init__(self, read_module, leaves_out=None):
         self.read_module = read_module
+        self.leaves_out = leaves_out
         self.bound = {}
 
     def names(self, module, module_name, is_package) -> set:
         """The names that the star imports of the parsed ``module`` can bind."""
         found: set = set()
-        for source in _star_sources(module.body, module_name, is_package):
+        for source in self.sources(module.body, module_name, is_package):
             found |= self.bound_names(source)
         return found
+
+    def sources(self, body, module_name, is_package) -> list:
+        """The modules whose names the star imports of ``body`` can bind."""
+        found = _star_sources(body, module_name, is_package)
+        if self.leaves_out is None:
+            return found
+        return [name for name in found if not self.leaves_out(module_name, name)]
 
     def bound_names(self, module_name) -> set:
         known = self.bound.get(module_name)
@@ -68,7 +80,7 @@ class StarImportNames:
             return found
         module, is_package = read
         _collect_bound(module.body, found)
-        for source in _star_sources(module.body, module_name, is_package):
+        for source in self.sources(module.body, module_name, is_package):
             found |= self.bound_names(source)
         self.bound[module_name] = found
         return found
@@ -79,7 +91,7 @@ class StarImportNames:
         pending = [(module, module_name, is_package)]
         read: set = set()
         while pending:
-            for source in _star_sources(*_body_and_place(pending.pop())):
+            for source in self.sources(*_body_and_place(pending.pop())):
                 program_module = None if source in read else self.read_module(source)
                 read.add(source)
                 if program_module is not None:

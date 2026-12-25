@@ -120,7 +120,10 @@ def named_assignment(parser, naming, receiver, coord):
             or group is not None and any(getattr(method, 'method_virtual', False) for method in group.overloads)):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'this call of operator= by its qualified name is not implemented', coord)
-    return assign(parser, receiver, arguments[0], coord)
+    result = assign(parser, receiver, arguments[0], coord)
+    if result is None:
+        raise CppDiagnostic('cpp.unsupported.class-assignment', 'class copy/move assignment is not implemented', coord)
+    return result
 
 
 def callable_object(dtype):

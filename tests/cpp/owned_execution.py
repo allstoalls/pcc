@@ -39,8 +39,10 @@ class HostArtifact:
 TRAPPING_LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
     '_Znwm', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_Znam', '_ZdlPv', '_ZdlPvm', '_ZdaPv', '_ZdaPvm',
     'abort', 'atexit', '_Exit', 'snprintf', 'bsearch', 'qsort', 'div', 'ldiv', 'lldiv', 'fabs', 'fabsf', 'fabsl',
-    'pthread_create', 'pthread_join', 'pthread_mutex_destroy', 'pthread_mutex_lock', 'pthread_mutex_trylock', 'pthread_mutex_unlock', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock',
-    'pthread_rwlock_tryrdlock', 'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
+    'isspace', 'isupper', 'strerror_r', 'sched_yield', 'pthread_create', 'pthread_join', 'pthread_mutex_destroy', 'pthread_mutex_init',
+    'pthread_mutex_lock', 'pthread_mutex_trylock', 'pthread_mutex_unlock', 'pthread_mutexattr_destroy', 'pthread_mutexattr_init',
+    'pthread_mutexattr_settype', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock', 'pthread_rwlock_tryrdlock',
+    'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
 ))
 
 # What _start does first when tests.cpp.static_runtime supplies the thread storage.

@@ -198,6 +198,9 @@ def test_original_module_span_is_not_replaced_by_import_name():
     module = parse_and_lift("def f():\n    return 1\n", "/tmp/pkg/actual.py", "logical.module")
     assert debug_source_path(module) == "/tmp/pkg/actual.py"
     assert debug_source_path(module, "/chosen/actual.py") == "/chosen/actual.py"
+    # The wrapper of a builtin that is used as a value comes first, and from no file.
+    module = parse_and_lift("keep = print\n", "/tmp/pkg/actual.py", "logical.module")
+    assert debug_source_path(module) == "/tmp/pkg/actual.py"
 
 
 def test_innermost_discriminator_survives_nested_scope_files():

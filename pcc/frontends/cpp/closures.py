@@ -13,14 +13,16 @@ unspecified, so a program cannot tell.
 
 The body is an ordinary function definition of this unit. Its class has a
 unique name, so specializations for it are local to the unit too.
-deduced_results.py finds a result type that is not written.
+deduced_results.py finds a result type that is not written. The function of a generic
+lambda is a member template with a parameter for each `auto`.
 
-A lambda outside a function, a generic lambda, a pack or `*this` as a capture,
+A lambda outside a function, a pack or `*this` as a capture,
 the copy of an object whose class is empty or has a copy constructor or a
 destructor, and the conversion to a function pointer stay explicit gaps.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, not_constant
+from pcc.frontends.cpp.declarators import separator_at
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import ConstType, PointerType, array_type, contains_function, unqualified
@@ -100,9 +102,7 @@ def _define(parser, coord):
     start = parser.cursor.position
     if parser._peek().value == "(":
         _balanced(parser, "(")
-    parameters = tuple(parser.cursor.tokens[start:parser.cursor.position])
-    if any(token.value == "auto" for token in parameters):
-        unsupported(coord, "a generic lambda is not implemented")
+    parameters, header = _generic(parser, tuple(parser.cursor.tokens[start:parser.cursor.position]))
     mutable, specifiers, result = False, (), None
     while parameters and parser._peek().value in ("mutable", "constexpr", "noexcept"):
         token = parser.cursor.take()
@@ -138,7 +138,39 @@ def _define(parser, coord):
     else:
         this = None
 
-    return _class(parser, coord, captures, this, mutable, parameters, specifiers, result, body)
+    return _class(parser, coord, captures, this, mutable, header, parameters, specifiers, result, body)
+
+
+def _generic(parser, parameters):
+    """[expr.prim.lambda.closure]/3: an invented template parameter for each `auto`. Returns the clause and the header."""
+    result, header, depth = [], [], 0
+    for index, token in enumerate(parameters):
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(token.value, 0)
+        if token.value != "auto":
+            result.append(token)
+            continue
+        if depth != 1 or parameters[index - 1].value == "<":
+            unsupported(token.coord, "this placeholder type of a lambda parameter is not implemented")
+        after = index + 1
+        while parameters[after].value in ("const", "&", "&&", "*"):
+            after += 1
+        name = parser._fresh_projection_name("__pcc_auto_")
+        header.append(_token(parser, "class", token.coord))
+        if parameters[after].value == "...":
+            header.append(_token(parser, "...", token.coord))
+        header += [_token(parser, name, token.coord), _token(parser, ",", token.coord)]
+        result.append(_token(parser, name, token.coord))
+    if not header:
+        return tuple(parameters), ()
+    coord = parameters[0].coord
+    return tuple(result), (_token(parser, "template", coord), _token(parser, "<", coord), *header[:-1],
+                           _token(parser, ">", coord))
+
+
+def _token(parser, source, coord):
+    from pcc.frontends.cpp.parser import CppToken
+    token = parser._tokenize(source, coord.file)[0]
+    return CppToken(token.kind, token.value, coord)
 
 
 def _this_token(parser, coord):
@@ -225,8 +257,9 @@ def _implicit_captures(parser, default, captures, tokens):
         if token.value == "this":
             this = True
         if (token.kind != "ID" or token.value in named
-                or index and tokens[index - 1].value in (".", "->", ":", "::")
-                or tokens[index + 1].value == ":" and tokens[index + 2].value == ":"):
+                or index and (tokens[index - 1].value in (".", "->", "::")
+                              or index > 1 and separator_at(tokens, index - 2))
+                or separator_at(tokens, index + 1)):
             continue
         symbol = parser.scope.lookup(token.value)
         if symbol is None or any(symbol is other for other in known):
@@ -279,7 +312,7 @@ def _initializer(parser, capture, unevaluated=False):
         parser.cursor = cursor
 
 
-def _class(parser, coord, captures, this, mutable, parameters, specifiers, result, body):
+def _class(parser, coord, captures, this, mutable, header, parameters, specifiers, result, body):
     """Define the closure class. `result` has the tokens of the result type, or is None."""
     from pcc.frontends.cpp.classes import ClassType, _parse_class_definition, project_class_declarations
     from pcc.frontends.cpp.parser import CppToken
@@ -311,7 +344,7 @@ def _class(parser, coord, captures, this, mutable, parameters, specifiers, resul
     for member in closure.captures:
         if getattr(member.symbol, "init_capture", False):
             names.declare(member.symbol)
-    tokens += (scaffold("auto operator()") + (parameters or scaffold("()")) + scaffold("" if mutable else "const")
+    tokens += (header + scaffold("auto operator()") + (parameters or scaffold("()")) + scaffold("" if mutable else "const")
                + specifiers + (() if result is None else scaffold("->") + result) + body + scaffold("}"))
     root = parser.scope.global_scope()
     saved = enter(parser, tokens, names, parser.retained_parameters, root.definition_horizon)
@@ -320,7 +353,7 @@ def _class(parser, coord, captures, this, mutable, parameters, specifiers, resul
     finally:
         leave(parser, saved)
     written = [capture.name for capture in captures if capture.written]
-    for method in dtype.definition.inline_methods:
+    for method in dtype.definition.scope.names["operator()"].overloads:
         for parameter in method.parameter_symbols:
             if parameter is not None and parameter.name in written:
                 raise CppDiagnostic("cpp.lambda-capture-parameter",

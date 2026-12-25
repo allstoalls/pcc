@@ -69,6 +69,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "_lseek",
             "_malloc",
             "_open",
+            "_openat",
             "_pcc_errno_get",
             "_pcc_errno_set",
             "_pipe",

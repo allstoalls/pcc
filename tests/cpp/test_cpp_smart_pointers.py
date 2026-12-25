@@ -60,6 +60,34 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('atomic-aliases', 17651826, r'''
+#include <atomic>
+#include <memory>
+#include <type_traits>
+''' + RECORDER + r'''
+int dropped = 0;
+static void drop(void *p) { dropped += *static_cast<int *>(p); }
+struct Shared {
+  Shared(void *p, void (*d)(void *)) : owned(p, d), count(1) {}
+  std::unique_ptr<void, void (*)(void *)> owned;
+  std::atomic_int count;
+};
+static_assert(std::is_same_v<std::atomic_uint, std::atomic<unsigned>> && std::is_same_v<std::atomic_llong, std::atomic<long long>>);
+static_assert(std::is_same_v<std::atomic_uint64_t, std::atomic<std::uint64_t>> && std::is_same_v<std::atomic_ptrdiff_t, std::atomic<std::ptrdiff_t>>);
+int cpp_test_entry() {
+  int x = 7;
+  {
+    Shared s(&x, drop);
+    s.count.fetch_add(2);
+    printf("%d %d\n", s.count.load(), dropped);
+  }
+  std::atomic_bool b(true);
+  std::atomic_size_t z{6};
+  std::atomic_char c('a');
+  printf("%d %d %d %c\n", dropped, (int)b.load(), (int)z.fetch_sub(1), c.exchange('b'));
+  return recorded();
+}
+'''),
 )
 INVALID = (
     '#include <memory>\nvoid f(std::unique_ptr<int> &p) { std::unique_ptr<int> q = p; }',

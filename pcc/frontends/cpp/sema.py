@@ -76,6 +76,7 @@ class Symbol:
         self.address_name = None  # The C parameter that points to the object (class_parameters.py).
         self.method_ref_qualifier = None  # "&" or "&&" after the parameters of a member function.
         self.member_alignment = 0  # What `alignas` requests for a data member.
+        self.bit_width = 0  # The width of a data member that is a bit-field.
         self.overloads = []
         self.template_parameters = ()
         self.scalar_reference_template = False
@@ -102,6 +103,8 @@ class Symbol:
         self.pack_gap = None
         self.pack_elements, self.pack_parameters, self.pack_placeholder = (), frozenset(), False
         self.parameter_symbols = []
+        # An in-class definition whose signature awaits a member class (pending_signatures.py).
+        self.awaiting_definition = None
         # Objects of the body for named parameters that the C function lacks.
         self.parameter_objects = ()
         # Canonical template declarations bind the shared registry's value
@@ -195,7 +198,7 @@ class Scope:
         self.inline = inline
         self.anonymous = anonymous
         self.unnamed_namespace = None
-        self.using_serials = {}
+        self.using_history = {}  # For each name the serials of its using-declarations and what it denoted before.
         self.directive_serials = {}
         # Functions of this namespace that only blocks and friend declarations have declared.
         self.hidden_functions = []
@@ -230,9 +233,9 @@ class Scope:
         symbol = self.names.get(name)
         if horizon is None or symbol is None or self.kind != "namespace":
             return symbol
-        if self.using_serials.get(name, 0) > horizon:
-            raise CppDiagnostic("cpp.unsupported.dependent-lookup",
-                                "a using-declaration after a template definition hides its names", symbol.coord)
+        symbol = next((earlier for serial, earlier in self.using_history.get(name, ()) if serial > horizon), symbol)
+        if symbol is None:
+            return None
         if symbol.kind != "function":
             return symbol if symbol.serial <= horizon else None
         visible = [candidate for candidate in symbol.overloads if candidate.serial <= horizon]
@@ -352,8 +355,10 @@ class Scope:
                 class_type = getattr(scope, "class_type", None)
                 definition = getattr(class_type, "definition", None)
                 if definition is not None and definition.bases:
-                    from pcc.frontends.cpp.inheritance import visible_member
+                    from pcc.frontends.cpp.inheritance import injected_base, visible_member
                     direct = visible_member(definition, name)
+                    if direct is None:
+                        direct = injected_base(definition, name, coord)
                 if getattr(class_type, "cpp_class_pattern", False) and class_type.bases:
                     from pcc.frontends.cpp.base_graph import find_member
                     if find_member(class_type.bases[0].dtype, name)[0] is not None:
@@ -557,7 +562,7 @@ class Scope:
             snapshot = Symbol(symbol.name, "function", coord)
             snapshot.overloads = list(merged.overloads)
             merged = snapshot
-        self.using_serials[symbol.name] = next_declaration_serial()
+        self.using_history.setdefault(symbol.name, []).append((next_declaration_serial(), previous))
         self.names[symbol.name] = merged
 
     def lookup_lexical(self, name):

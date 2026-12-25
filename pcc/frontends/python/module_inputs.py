@@ -23,6 +23,14 @@ def provides_module(names, module_name: str) -> bool:
     return False
 
 
+def settled_answer(answers, module_name: str):
+    """The answer for a module or for the package at its start, or None."""
+    found = answers.get(module_name)
+    if found is None:
+        found = answers.get(module_name.split(".", 1)[0])
+    return found
+
+
 class ProgramNames:
     """One of the program's module lists, which notes what it is asked."""
 
@@ -30,8 +38,20 @@ class ProgramNames:
         self._kind = kind
         self._names = tuple(names)
         self._members = set(names)
+        # Answers that are the same in every program, and so are not noted.
+        self._settled: dict = {}
+
+    def with_answers(self, answers):
+        """This list with the settled answers ``{module: whether it has it}``."""
+        names = ProgramNames(self._kind, self._names)
+        names._settled = answers
+        return names
 
     def __contains__(self, name) -> bool:
+        if self._settled:
+            settled = settled_answer(self._settled, str(name))
+            if settled is not None:
+                return settled
         found = name in self._members
         _program_questions[(self._kind, str(name))] = found
         return found

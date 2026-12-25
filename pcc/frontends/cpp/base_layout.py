@@ -98,6 +98,7 @@ class Record:
 
     bases: list
     members: list  # The offset of each member.
+    bits: list  # (first bit, width) of each member that is a bit-field, else None.
     size: int
     alignment: int
     data_size: int  # The end of the data, where a member of a derived class can start.
@@ -113,27 +114,13 @@ def ordered_bases(definition):
     return sorted(found, key=lambda item: item[1].dtype is not primary)
 
 
-def member_fields(definition, types):
-    """The storage of each member. Consecutive one-bit members share their bytes."""
-    from pcc.frontends.c.c_abi_layout import CAbiScalarLayout
-    from pcc.frontends.cpp.size_queries import member_layout
-    fields, bits = [], 0
-    for member in definition.members:
-        if not getattr(member, "bool_bit_field", False):
-            bits = 0
-            fields.append(member_layout(member, types))
-            continue
-        fields.append(CAbiScalarLayout(1 if bits % 8 == 0 else 0, 1))
-        bits += 1
-    return fields
-
-
 def record(dtype, types, coord):
     """The layout of a class that is no union."""
-    from pcc.frontends.c.c_abi_layout import CAbiScalarLayout, natural_record_layout, pointer_scalar_layout
+    from pcc.frontends.c.c_abi_layout import CAbiScalarLayout, pointer_scalar_layout
+    from pcc.frontends.cpp import bit_fields
     from pcc.frontends.cpp.base_graph import virtual_bases
     from pcc.frontends.cpp.inheritance import is_empty_class
-    from pcc.frontends.cpp.size_queries import object_layout
+    from pcc.frontends.cpp.size_queries import member_layout, object_layout
     from pcc.frontends.cpp.virtual_functions import owns_vptr
     owner = unqualified(dtype)
     definition = owner.definition
@@ -143,7 +130,9 @@ def record(dtype, types, coord):
              for index, specifier in ordered_bases(definition) if not is_empty_class(specifier.dtype)]
     outer = [(VIRTUAL_FIELD + str(index), base) for index, base in enumerate(virtual_bases(owner))
              if not is_empty_class(base)]
-    members = member_fields(definition, types)
+    declared = bit_fields.in_order(definition)
+    members = [bit_fields.storage(member, types) if member.bit_width or member.kind == "unnamed"
+               else member_layout(member, types) for member in declared]
 
     def base_field(base):
         if not base.definition.bases and pod_for_layout(base, types):
@@ -155,18 +144,25 @@ def record(dtype, types, coord):
     first = [pointer_scalar_layout()] if owns_vptr(definition) else []
     own = [*first, *[base_field(base) for _name, base in inner], *members]
     fields = [*own, *[base_field(base) for _name, base in outer]]
-    laid_out = natural_record_layout(fields, minimum_size=1)
-    offsets = laid_out.offsets
-    ends = [offset + field.size for offset, field in zip(offsets, fields)]
-    starts = [*offsets, laid_out.size]
+    first_bits, last_bits, end = bit_fields.laid_out(fields)
+    offsets, ends = [bit // 8 for bit in first_bits], [-(-bit // 8) for bit in last_bits]
+    alignment = max([field.alignment for field in fields], default=1)
+    size = max(1, -(-end // (alignment * 8)) * alignment)
+    starts = [*offsets, size]
     bases = []
     for position, (name, base) in [*enumerate(inner, len(first)), *enumerate(outer, len(own))]:
         full = object_layout(base, types, coord)
         opaque = bool(virtual_bases(base)) or starts[position + 1] < offsets[position] + full.size
         bases.append(BaseStorage(base, name, offsets[position], fields[position].size if opaque else full.size,
                                  fields[position].alignment, opaque, position >= len(own)))
-    result = Record(bases, list(offsets[len(own) - len(members):len(own)]), laid_out.size, laid_out.alignment,
-                    max(ends, default=0), max(ends[:len(own)], default=0),
+    places, bits = [], []
+    for member, field, bit in zip(declared, members, first_bits[len(own) - len(members):]):
+        if member.kind != "unnamed":
+            # A bit-field has the offset of its unit, whose bits count from there.
+            start = bit // 8 if not member.bit_width else bit // (field.unit * 8) * field.unit
+            places.append(start)
+            bits.append((bit - start * 8, member.bit_width) if member.bit_width else None)
+    result = Record(bases, places, bits, size, alignment, max(ends, default=0), max(ends[:len(own)], default=0),
                     max([field.alignment for field in own], default=1))
     if owner.complete:
         definition.record = result

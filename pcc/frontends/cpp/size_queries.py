@@ -50,14 +50,12 @@ def object_layout(dtype, types, coord):
         raise CppDiagnostic("cpp.invalid-sizeof", "sizeof requires a complete object type, not void or a function", coord)
     if is_class_type(plain):
         require_complete(plain, coord)
-        # All admitted classes project to this natural record. Consecutive
-        # one-bit bool members share bytes as in the C projection.
-        # ClassDefinition.c_declaration adds the one-byte empty-class field
-        # matched by the minimum size.
-        from pcc.frontends.cpp.base_layout import member_fields, record
+        # All admitted classes project to this record. ClassDefinition.c_declaration
+        # adds the one-byte empty-class field matched by the minimum size.
+        from pcc.frontends.cpp.base_layout import record
         if plain.is_union:
             # [class.union]/2: every member starts at offset 0.
-            fields = member_fields(plain.definition, types)
+            fields = [member_layout(member, types) for member in plain.definition.members]
             alignment = max([1] + [field.alignment for field in fields])
             size = max([1] + [field.size for field in fields])
             return _record_layout(plain, size, alignment)

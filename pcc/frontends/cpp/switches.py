@@ -6,6 +6,7 @@ never the C evaluator or token rewriting. Classes, dependent templates and
 nonlocal case-label jumps retain explicit dependency diagnostics.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.bit_fields import promoted
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.initializers import check_list_conversion
@@ -47,6 +48,7 @@ def _switch(parser, token, condition):
     from pcc.frontends.cpp.conversion_functions import constant_operand
     condition = constant_operand(parser, condition, token.coord)
     parser._require_value(condition, allow_class=True)
+    condition = promoted(parser, condition, token.coord)
     dtype = unqualified(condition.dtype)
     if is_class_type(dtype):
         raise CppDiagnostic("cpp.unsupported.switch-class-conversion",

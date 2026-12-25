@@ -55,6 +55,17 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('enclosing-template', 247534167, r'''
+''' + RECORDER + r'''
+template <class T> struct Outer {
+  template <class U, typename Outer<U>::type V> struct Inner { static constexpr int value = V + sizeof(U); };
+  using type = T;
+};
+int cpp_test_entry() {
+  printf("%d %d\n", Outer<int>::Inner<char, 3>::value, Outer<char>::Inner<long, 100000>::value);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'template<class T> struct id { using type = T; }; template<class T, typename id<T>::type V> struct C {}; C<unsigned char, 300> c;',
@@ -63,7 +74,6 @@ INVALID = (
     'template<class T> struct id { using type = T; }; template<class T, typename id<T>::type V> struct C {}; C<int, int> c;',
 )
 GAPS = (
-    ('template<class T> struct C { template<class U, typename C<U>::type V> struct D {}; using type = int; }; C<int>::D<int, 3> d;', 'cpp.unsupported.class-templates'),
     ('template<class T> struct id { using type = T; }; template<class T, typename id<T>::type V> using A = T; A<int, 3> a;', 'cpp.unsupported.non-type-template-parameters'),
 )
 

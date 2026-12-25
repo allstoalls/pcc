@@ -19,6 +19,7 @@ from pcc.frontends.cpp.base_graph import (
 )
 from pcc.frontends.cpp.base_layout import base_address, storage
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import PointerType, const_qualified, retains_qualifiers, unqualified
 
 
@@ -37,6 +38,33 @@ def visible_member(definition, name):
             [name == item.member for item in definition.using_declarations]):
         return find_member(definition, name)[0]
     return find_member(definition, name, [specifier for specifier in bases if not specifier.dependent])[0]
+
+
+def injected_base(definition, name, coord):
+    """[class.qual], [temp.local]/3: the base whose injected-class-name lookup in this class finds, as a type, or None.
+
+    Several specializations of one template share the name, which then only names the template (/4).
+    """
+    found, pending = [], [specifier.dtype for specifier in definition.bases if not specifier.dependent]
+    while pending:
+        base = pending.pop(0)
+        origin = getattr(base, "template_origin", None)
+        if name == (base.name if origin is None else origin.name):
+            if base not in found:
+                found.append(base)
+        elif base.definition is not None:
+            pending += [specifier.dtype for specifier in base.definition.bases]
+    if not found:
+        return None
+    origins = {id(getattr(base, "template_origin", None)): getattr(base, "template_origin", None) for base in found}
+    origin, = origins.values() if len(origins) == 1 else (None,)
+    if len(found) > 1:
+        if origin is None:
+            raise CppDiagnostic("cpp.ambiguous-name", "'" + name + "' names several base classes", coord)
+        return origin
+    symbol = Symbol(name, "type", coord, dtype=found[0])
+    symbol.class_declaration, symbol.injected_template = True, origin
+    return symbol
 
 
 def converted_chain(dtype):

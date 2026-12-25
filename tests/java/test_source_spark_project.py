@@ -22,7 +22,7 @@ FRONTIER = {
     "BitArray": None,
     "BloomFilter": ("47:10", "member-types"),  # enum Version
     "BloomFilterBase": ("197:10", "member-types"),  # record HiLoHash
-    "BloomFilterImpl": ("120:3", "annotations"),  # @Deprecated
+    "BloomFilterImpl": ("125:3", "annotations"),  # @Serial
     "BloomFilterImplV2": ("151:3", "annotations"),  # @Serial
     "CountMinSketch": ("56:10", "member-types"),  # enum Version
     "CountMinSketchImpl": ("321:5", "runtime-statements"),  # try

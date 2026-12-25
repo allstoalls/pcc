@@ -11,7 +11,9 @@ import os
 
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
-from pcc.frontends.python.codegen.class_override_index import annotate_descendant_class_facts
+from pcc.frontends.python.codegen.class_override_index import (
+    LIBRARY_CLASS, annotate_descendant_class_facts, open_library_classes,
+)
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.raw_pointer_types import resolve_raw_pointer_annotation
 from pcc.frontends.python.pipeline_modes import PyPipelineError
@@ -2125,14 +2127,15 @@ def _native_export_to_wire(value):
             and "has_default" in value
         ):
             return _native_export_arg_to_wire(value)
+        # Most of a table is text, which needs no call of its own.
         out = {}
         for key, item in value.items():
-            out[str(key)] = _native_export_to_wire(item)
+            out[str(key)] = item if isinstance(item, str) else _native_export_to_wire(item)
         return out
     if isinstance(value, (tuple, list)):
         out = []
         for item in value:
-            out.append(_native_export_to_wire(item))
+            out.append(item if isinstance(item, str) else _native_export_to_wire(item))
         return out
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
@@ -2168,7 +2171,10 @@ def _native_export_from_owned_wire(value):
                 value[key] = _native_export_from_owned_wire(item)
         return value
     if isinstance(value, list):
-        return tuple(_native_export_from_owned_wire(item) for item in value)
+        for index, item in enumerate(value):
+            if isinstance(item, dict) or isinstance(item, list):
+                value[index] = _native_export_from_owned_wire(item)
+        return tuple(value)
     return value
 
 
@@ -2224,6 +2230,20 @@ def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out)
         seen.add(value)
         out.append(value)
     return value
+
+
+def _row_module_references(module_exports, known_modules, out):
+    """A module's exports, and in OUT the modules that they refer to. The
+    names of the exports themselves refer to none: ``ast`` has a class
+    ``keyword``."""
+    if not isinstance(module_exports, dict):
+        return module_exports
+    seen = set()
+    for name, exported in module_exports.items():
+        module_exports[name] = _native_export_from_owned_wire_collect_refs(
+            exported, known_modules, seen, out,
+        )
+    return module_exports
 
 
 def _native_export_wire_module_references(value, known_modules, out) -> None:
@@ -2452,10 +2472,11 @@ _NEEDS_OBJECT_WIRE = ', "needs_object": true'
 
 
 def own_derived_classes(module_exports, derived_class_map) -> dict:
-    """The derived class of each class of one module that has a single one."""
+    """The derived class of each class of one module that has a single one. A
+    library class can have any others."""
     result = {}
     for name, info in module_exports.items():
-        if isinstance(info, dict) and info.get("kind") == "class":
+        if isinstance(info, dict) and info.get("kind") == "class" and not info.get(LIBRARY_CLASS):
             derived = derived_class_map.get(name)
             if isinstance(derived, (tuple, list)) and len(derived) == 2 and isinstance(derived[0], str):
                 result[name] = (derived[0], derived[1])
@@ -2479,9 +2500,7 @@ def indexed_row_exports(row: str) -> dict:
 def indexed_row_references(row: str, known_modules) -> list:
     """The modules that a reader of this row follows from its exports."""
     referenced = []
-    _native_export_from_owned_wire_collect_refs(
-        indexed_row_exports(row), known_modules, set(), referenced,
-    )
+    _row_module_references(indexed_row_exports(row), known_modules, referenced)
     return referenced
 
 
@@ -2597,9 +2616,8 @@ def _indexed_native_export_view(metadata, module_payloads, module_order, root_mo
             )
         referenced = []
         try:
-            module_exports = _native_export_from_owned_wire_collect_refs(
-                _load_export_json(_indexed_module_row_payload(row)), known_modules,
-                set(), referenced,
+            module_exports = _row_module_references(
+                _load_export_json(_indexed_module_row_payload(row)), known_modules, referenced,
             )
         except Exception as exc:
             raise ValueError(
@@ -2688,10 +2706,13 @@ def _write_native_exports_wire(
     module_dependencies=None,
     contextual_modules=(),
     contextual_host_exports=None,
+    library_modules=(),
 ) -> None:
     # A module's compile reads only its dependencies' exports; subclasses
     # defined downstream reach it through these facts on its own classes.
     annotate_descendant_class_facts(native_exports)
+    if library_modules:
+        open_library_classes(native_exports, library_modules)
     if module_dependencies is not None:
         _write_indexed_native_exports_wire(
             path,

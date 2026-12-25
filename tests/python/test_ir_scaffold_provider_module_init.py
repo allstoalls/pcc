@@ -90,6 +90,40 @@ _COMPAT_PLUS_DIRECT = textwrap.dedent(
 
 _COMPAT_PLUS_DIRECT_EXPECTED = "compat: i64\ndirect: i64\ninterned: True\n"
 
+# ``ir`` is the only marker of the package. The statement that imports another
+# of its modules has to run and bind that module, also beside the marker, in a
+# nested block and in a function. pcc1 compiled no C++ while it did not:
+# ``name 'unwinding' is not defined`` in pcc.frontends.cpp.exception_runtime.
+_PACKAGE_MODULE = textwrap.dedent(
+    '''\
+    from pcc.ir import ir, unwinding
+
+    word = ir.IntType(64)
+    if word is not None:
+        from pcc.ir import unwinding as nested
+
+
+    def in_function(target):
+        from pcc.ir import unwinding as local
+        return local.available(target)
+
+
+    def main() -> int:
+        print("marker:", str(word))
+        print("module:", unwinding.__name__, unwinding.available("x86_64-unknown-linux-gnu"))
+        print("nested:", nested is unwinding, nested.available("aarch64-apple-darwin"))
+        print("function:", in_function("riscv64-unknown-linux-gnu"))
+        return 0
+
+
+    main()
+    '''
+)
+
+_PACKAGE_MODULE_EXPECTED = (
+    "marker: i64\nmodule: pcc.ir.unwinding True\nnested: True True\nfunction: False\n"
+)
+
 
 # The source has to live inside the repo: the dependency closure walks
 # imports relative to the entry file's root, so a program written to a pytest
@@ -140,11 +174,17 @@ def test_direct_provider_import_still_interns():
     )
 
 
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_package_modules_are_imported_beside_the_marker():
+    assert _build_and_run("packagemodule", _PACKAGE_MODULE) == _PACKAGE_MODULE_EXPECTED
+
+
 def test_cpython_reference_behaviour(tmp_path):
     """Both contracts come from CPython, not from pcc's own output."""
     for name, program, expected in (
         ("compatonly", _COMPAT_ONLY, _COMPAT_ONLY_EXPECTED),
         ("compatdirect", _COMPAT_PLUS_DIRECT, _COMPAT_PLUS_DIRECT_EXPECTED),
+        ("packagemodule", _PACKAGE_MODULE, _PACKAGE_MODULE_EXPECTED),
     ):
         source = tmp_path / f"{name}_ref.py"
         source.write_text(program, encoding="utf-8")

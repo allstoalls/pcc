@@ -8,7 +8,7 @@ Objects/weakrefobject.c). ``ref`` is pcc's runtime class of weak references
 from pcc.extern import c_int64, c_obj, extern
 
 # CPython has these functions in C.
-__pcc_builtin_functions__ = True
+__pcc_builtin_functions__ = ("_remove_dead_weakref", "getweakrefcount", "getweakrefs", "proxy")
 
 _index = extern("py_obj_index", (c_obj,), c_obj)
 _reference_type = extern("py_weakref_type", (), c_obj)
