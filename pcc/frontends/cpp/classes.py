@@ -1256,9 +1256,6 @@ def member_access(parser, expression, operator, member):
         if available(parser, owner) or empty_value(owner) and ordinary_class_result_context(parser):
             return through_temporary(parser, expression, member.coord,
                                      lambda held: member_access(parser, held, operator, member))
-    if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
-        raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'class-template assignment calls require their own body owner', member.coord)
     cursor = getattr(parser, 'cursor', None)
     if (cursor is not None and cursor.peek().value == ":" and cursor.position + 1 < len(cursor.tokens)
             and cursor.tokens[cursor.position + 1].value == ":"):
@@ -1266,6 +1263,14 @@ def member_access(parser, expression, operator, member):
         return call(parser, expression, operator, member, owner)
     definition = owner.definition
     object_class = owner
+    if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
+        if getattr(owner, 'instantiation', None) is None:
+            raise CppDiagnostic('cpp.unsupported.class-operators',
+                                'class-template assignment calls require their own body owner', member.coord)
+        if cursor.peek().value == '(':
+            from pcc.frontends.cpp.operators import named_assignment
+            return named_assignment(parser, owner, expression if operator == '.' else
+                                    parser._unary_expression('*', expression, member.coord), member.coord)
     # Qualified member lookup must not find an unrelated enclosing declaration.
     symbol = definition.scope.names.get(member.value)
     inherited = False

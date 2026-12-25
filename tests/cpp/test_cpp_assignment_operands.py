@@ -48,6 +48,56 @@ struct E : B<int> { E() {} using Base = B<int>; E &operator=(const E &o) { B<int
 static void program() { D<int> a, b; b.v = 6; a = b; printf("%d %d\n", a.v, a.f()); E e, f; f.v = 9; e = f; printf("%d\n", e.v); }
 int cpp_test_entry() { program(); return recorded(); }
 '''),
+    ('named-operator', 383459728, r'''
+''' + RECORDER + r'''
+template <class T> struct Pointer {
+  T *p;
+  Pointer(T *a) : p(a) {}
+  Pointer(Pointer &&o) : p(o.p) { o.p = nullptr; }
+  Pointer &operator=(Pointer &&o) & noexcept { return this->template operator=<T>(static_cast<Pointer &&>(o)); }
+  template <class U> Pointer &operator=(Pointer<U> &&o) & noexcept { p = o.p; o.p = nullptr; return *this; }
+};
+template <class T> struct Overloaded {
+  T v;
+  Overloaded(T a) : v(a) {}
+  Overloaded &operator=(const Overloaded &o) { v = o.v + 1; return *this; }
+  Overloaded &operator=(T o) { v = o; return *this; }
+};
+template <class T> struct Implicit {
+  T v;
+  Implicit &set(const Implicit &o) { return this->operator=(o); }
+  Implicit &take(Implicit &&o) { this->operator=(static_cast<Implicit &&>(o)); return *this; }
+};
+template <class T> struct Other {
+  T v;
+  template <class U> Other &operator=(const Other<U> &o) { v = T(o.v) + 1; return *this; }
+};
+int cpp_test_entry() {
+  int a = 4, b = 5;
+  Pointer<int> x(&a), y(&b);
+  x = static_cast<Pointer<int> &&>(y);
+  printf("%d %d\n", *x.p, y.p == nullptr);
+  Overloaded<int> m(1), n(5), *q = &n;
+  m.operator=(n);
+  q->operator=(7);
+  printf("%d %d\n", m.v, n.v);
+  Implicit<int> i{1}, j{5}, *k = &j;
+  i.operator=(j);
+  k->operator=(Implicit<int>{7});
+  printf("%d %d", i.v, j.v);
+  i.set(j);
+  j.take(Implicit<int>{3});
+  printf(" %d %d\n", i.v, j.v);
+  Other<int> o{1};
+  Other<long> l{5};
+  o.template operator=<long>(l);
+  printf("%d", o.v);
+  l.v = 8;
+  o.operator=<long>(l);
+  printf(" %d\n", o.v);
+  return recorded();
+}
+'''),
 )
 # Rejected by both compilers.
 INVALID = (
