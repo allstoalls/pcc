@@ -540,12 +540,12 @@ def external_names(part: _Part) -> tuple[list[str], list[str]]:
 def build_library_image(objects: list, members: list[bytes], member_numbers) -> bytes:
     """The image of these objects, from ``read_objects``, and runtime members.
 
-    It names the objects it could not take by position, and its members by
-    their positions in the archive.
+    There may be no objects. It names the objects it could not take by
+    position, and its members by their positions in the archive.
     """
     parts = [part for part in objects if part is not None]
     left_out = [position for position in range(len(objects)) if objects[position] is None]
-    _require(len(parts) > 0, "no object fits the image")
+    _require(len(parts) > 0 or not objects and len(members) > 0, "no object fits the image")
     parsed = [spec.parse_object(member) for member in members]
     _validate_input_load_commands(parsed)
     for obj in parsed:
