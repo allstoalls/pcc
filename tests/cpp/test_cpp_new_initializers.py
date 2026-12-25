@@ -99,8 +99,11 @@ def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     assert rejected, message
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code
+# Former rows now have positive original-source coverage in
+# test_cpp_completed_lifetime_rows; keep this diagnostic gate for future rows.
+if GAPS:
+    @pytest.mark.parametrize('source,code', GAPS)
+    def test_unimplemented_forms_stay_diagnosed(source, code):
+        with pytest.raises(CppDiagnostic) as caught:
+            CppParser('arm64-apple-darwin').parse(units(source)[0][1])
+        assert caught.value.code == code
