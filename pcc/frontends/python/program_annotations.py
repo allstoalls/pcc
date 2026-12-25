@@ -31,13 +31,6 @@ def set_program_reads_annotations(value: bool) -> bool:
     return before
 
 
-# A module that assigns this name keeps its enum classes classes of ``enum``,
-# whether or not the program reads annotations. Every module of pcc's library
-# whose enums intenum_classes would expand has it: the module is compiled once
-# for all programs.
-ENUM_CLASSES_MARKER = "__pcc_enum_classes__"
-
-
 def is_application_module(name: str, path: str) -> bool:
     if name == "pcc" or name.startswith("pcc."):
         return False

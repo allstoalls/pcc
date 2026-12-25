@@ -12,9 +12,6 @@ import os.path
 import sys
 import traceback
 
-# The module is the same in every program (docs/compiler-cache-retention.md).
-__pcc_enum_classes__ = True
-
 __all__ = ["compile", "main", "PyCompileError", "PycInvalidationMode"]
 
 

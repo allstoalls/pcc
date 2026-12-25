@@ -4,9 +4,6 @@
 
 import enum
 
-# The module is the same in every program (docs/compiler-cache-retention.md).
-__pcc_enum_classes__ = True
-
 # After the connection is lost, log warnings after this many write()s.
 LOG_THRESHOLD_FOR_CONNLOST_WRITES = 5
 

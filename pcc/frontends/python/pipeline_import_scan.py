@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from pcc.frontends.python import source_question as _source_question
 from pcc.frontends.python.builtin_function_values import (
     PYTHON_BUILTIN_CLASSES,
     SITE_BUILTIN_CALL_MODULES,
     SITE_BUILTIN_MODULES,
 )
+from pcc.frontends.python.library_facts import LIBRARY_ENUM_SOURCES
 from pcc.frontends.python.private_names import mangle_private_name
-from pcc.frontends.python.program_annotations import (
-    ENUM_CLASSES_MARKER, program_reads_annotations, set_program_reads_annotations,
-)
+from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import (
     COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, STAR_NAMES, VALUE_MODULES,
@@ -708,7 +709,7 @@ def _source_expands_every_enum(source: str) -> bool:
     import, so the ``enum`` module need not be in the program. ``source`` must
     be the original text: a masked string is no literal.
     """
-    if "enum" not in source or "class " not in source or ENUM_CLASSES_MARKER in source:
+    if "enum" not in source or "class " not in source:
         return False
     imported = False
     for line in source.splitlines():
@@ -721,7 +722,10 @@ def _source_expands_every_enum(source: str) -> bool:
     known = _ENUM_EXPANSION_CACHE.get(source)
     if known is not None:
         return known
-    known = _source_question.answer("enums expand", source, lambda: _lifts_without_enum(source))
+    # A library module's enums stay classes of enum in every program
+    # (intenum_classes). Only the text is known here.
+    known = (hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest() not in LIBRARY_ENUM_SOURCES
+             and _source_question.answer("enums expand", source, lambda: _lifts_without_enum(source)))
     if len(_ENUM_EXPANSION_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _ENUM_EXPANSION_CACHE.clear()
     _ENUM_EXPANSION_CACHE[source] = known

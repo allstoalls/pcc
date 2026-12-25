@@ -7,6 +7,10 @@ name that another one assigns as a variable, and every reader loads it as one.
 TCPServer after those of ThreadingMixIn, so TCPServer's methods find them by
 name. A library module is compiled for any program (library_objects): these
 facts hold whether or not a program has the module that makes them true.
+
+The enums of a library module stay classes of ``enum`` in every program
+(intenum_classes). The import scan, which sees only the text, knows by its
+SHA-256 those that it would find to need no ``enum``.
 """
 
 LIBRARY_ATTRIBUTE_WRITES = (
@@ -350,6 +354,17 @@ LIBRARY_MOVED_FIELDS = {
     "xmlrpc.server.XMLRPCDocGenerator": (
         "server_documentation", "server_name", "server_title",
     ),
+}
+
+LIBRARY_ENUM_SOURCES = {
+    "fea349d2145d0a49cf4096adb0345c518e90c0e971b1c2e4030762a2619b9b44": "annotationlib",
+    "873fc2f9e66313c3c19c337269e704f204b59f9e91d6ecbec59f68335484d338": "asyncio/constants",
+    "db5d5c05a4b0d04ac1d6713198453162ee8d056c57c1016edf118572b36ed0b5": "asyncio/locks",
+    "3f6ffe09af8d2e0f4c8fc1621b962a35956f41df387260346beb8326435d18c7": "asyncio/runners",
+    "909f6cc3604bc4a56e545fe213788c7b30cc392c228c81bb37aa6c26d1737d13": "asyncio/sslproto",
+    "58a2e73056fb265a17d92d712f76eedffd8d6231192716850dae0654dcff5ec6": "asyncio/timeouts",
+    "3132c84280be0f756238357dd34166b0b6fd634aa462e8e41ed36771ba44f4d0": "asyncio/tools",
+    "afddb6f9118adfe5f5213b4836b41042855aa7365396f7ddb42b1420b187243d": "py_compile",
 }
 
 

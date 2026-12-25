@@ -6,9 +6,6 @@ from enum import Enum
 import sys
 from _remote_debugging import RemoteUnwinder, FrameInfo
 
-# The module is the same in every program (docs/compiler-cache-retention.md).
-__pcc_enum_classes__ = True
-
 class NodeType(Enum):
     COROUTINE = 1
     TASK = 2

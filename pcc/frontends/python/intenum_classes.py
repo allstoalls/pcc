@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
-from pcc.frontends.python.program_annotations import ENUM_CLASSES_MARKER, program_reads_annotations
+from pcc.frontends.python.program_annotations import is_application_module, program_reads_annotations
 
 _DYN = pa.DynType("dyn")
 _STR = pa.StrType("str")
@@ -295,13 +295,10 @@ def _imports_inspect(body) -> bool:
     return False
 
 
-def _keeps_enum_classes(body) -> bool:
-    for stmt in body:
-        if (isinstance(stmt, pa.Assign) and len(stmt.targets) == 1
-                and isinstance(stmt.targets[0], pa.Name)
-                and stmt.targets[0].ident == ENUM_CLASSES_MARKER):
-            return True
-    return False
+def _is_library_module(body) -> bool:
+    # A kept tree names the file by its place in the library (library_files).
+    return bool(body) and (body[0].span.file.startswith("<pcc>/")
+                           or not is_application_module("", body[0].span.file))
 
 
 def lower_intenum_classes(module):
@@ -313,12 +310,12 @@ def lower_intenum_classes(module):
     one that imports ``inspect`` or ``pydoc``, which show how a class is made
     and have ``enum`` in the program anyway, and every module of a program
     where another one reads the annotations: what reads them asks for the
-    members and the bases of a class too. A module of pcc's library says
-    ``__pcc_enum_classes__ = True`` instead: it is compiled once for every
-    program (library_objects), with or without such a reader.
+    members and the bases of a class too. A module of pcc's library is
+    compiled once for every program (library_objects), with or without such a
+    reader, so its enums are always classes of ``enum``.
     """
     if (_imports_inspect(module.body) or program_reads_annotations()
-            or _keeps_enum_classes(module.body)):
+            or _is_library_module(module.body)):
         return module
     aliases = {}
     auto_names = set()

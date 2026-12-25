@@ -16,9 +16,6 @@ from . import protocols
 from . import transports
 from .log import logger
 
-# The module is the same in every program (docs/compiler-cache-retention.md).
-__pcc_enum_classes__ = True
-
 if ssl is not None:
     SSLAgainErrors = (ssl.SSLWantReadError, ssl.SSLSyscallError)
 

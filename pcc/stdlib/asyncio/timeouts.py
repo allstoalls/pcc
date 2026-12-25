@@ -6,9 +6,6 @@ from . import events
 from . import exceptions
 from . import tasks
 
-# The module is the same in every program (docs/compiler-cache-retention.md).
-__pcc_enum_classes__ = True
-
 
 __all__ = (
     "Timeout",

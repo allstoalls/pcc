@@ -65,8 +65,9 @@ class ProgramExports:
                 # A program of one module may choose its functions' ABI itself.
                 "alone" if len(self._names) == 1 else "",
                 # Its functions keep their annotations, and its enums stay
-                # classes, for a reader in another module.
-                "annotations" if program_reads_annotations() else "",
+                # classes, for a reader in another module. A library module
+                # does not ask (program_annotations).
+                "annotations" if not place and program_reads_annotations() else "",
                 self._replaced.get(index, ""),
             ]))
             self._keys[(index, common)] = key
