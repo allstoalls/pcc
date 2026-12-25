@@ -69,8 +69,22 @@ def _type_parameters():
     return module
 
 
+def _template_objects():
+    """CPython's classes for template strings, made as ``_templatelib`` does."""
+    from string.templatelib import Interpolation, Template
+
+    def template(strings, interpolations):
+        parts = [part for pair in zip(strings, interpolations) for part in pair]
+        return Template(*parts, strings[-1])
+
+    module = types.ModuleType("_templatelib")
+    module._interpolation, module._template = Interpolation, template
+    return module
+
+
 tokenizer = load("_tokenize")
 sys.modules["_pcc_type_parameters"] = _type_parameters()
+sys.modules["_templatelib"] = _template_objects()
 # CPython has no modules of these names.
 for _name in ("_ast_errors", "_ast_parser", "_pcc_annotation_text", "_pcc_incomplete", "_pcc_symbols",
               "_pcc_tree", "_pcc_compile", "_pcc_frames", "_pcc_eval"):

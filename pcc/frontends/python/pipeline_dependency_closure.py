@@ -1834,8 +1834,9 @@ def _find_absolute_imports(source: str, include_function_bodies: bool, field_sta
         out.append("_pcc_eval")
     if (include_function_bodies and "_templatelib" not in seen
             and _pipeline_import_scan._source_uses_template_strings(source)):
-        seen.add("_templatelib")
-        out.append("_templatelib")
+        for name in ("_templatelib", "string.templatelib"):
+            seen.add(name)
+            out.append(name)
     # object.__reduce_ex__() and object.__reduce__() are functions of this
     # provider; a call through super() or of an instance may reach them.
     if (include_function_bodies and "_pcc_reduce" not in seen
@@ -2727,6 +2728,7 @@ _UNLINKED_PROVIDER_EDGES = {
     # sys lists all modules.
     "sys": ("_imp", "_pcc_breakpoint", "_pcc_watch", "_sys_tools", "_sys_windows", "asyncio.sslproto"),
     "tarfile": ("argparse", "runpy"),  # its command line
+    "_templatelib": ("string",),  # a template to copy or pickle; its literal links it
     "_thread": ("_pcc_site",),  # its exit is its own function
     "threading": ("_pcc_watch",),
     "time": ("_strptime",),
