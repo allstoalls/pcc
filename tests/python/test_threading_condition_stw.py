@@ -286,6 +286,7 @@ class _ConditionOracle:
             "PYOBJECTHEADER_FLAGS_OFFSET": PYOBJECTHEADER_FLAGS_OFFSET,
             "PYOBJECTHEADER_TYPE_TAG_OFFSET": PYOBJECTHEADER_TYPE_TAG_OFFSET,
             "PY_TYPE_THREAD_LOCK": PY_TYPE_THREAD_LOCK, "PY_TYPE_THREAD_RLOCK": PY_TYPE_THREAD_RLOCK,
+            "PY_TYPE_THREAD_CONDITION": PY_TYPE_THREAD_CONDITION,
             "pcc_current_thread_id": lambda: self.thread,
             "py_virtual_thread_current_identity": lambda: 0 if self.current is None
                 else self.current.slots[PYVIRTUALTHREADOBJECT_IDENTITY_OFFSET],

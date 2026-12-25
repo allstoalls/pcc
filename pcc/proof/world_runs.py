@@ -5,13 +5,13 @@ from pcc.proof.arithmetic import nat_eq_of_eq, nat_eq_true
 from pcc.proof.collector_refinement import look, true_is_false
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Refl, absurd, cong, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, suc
-from pcc.proof.world_sight import Clear, Clears, Section, Sections, Seen, Sight, act, act_clear, held, rests_of, section_clear, sync
+from pcc.proof.world_sight import Clear, Clears, Section, Sections, Seen, Sight, act, act_clear, fork_clear, held, rests_of, section_clear, sync
 from pcc.proof.world_steps import (
-    admit_fair, begin_fair, can_sleep, can_wake, come_back_fair, deepen_fair, join_fair, lessen_fair, may_return, park_fair, part_fair,
+    admit_fair, begin_fair, can_sleep, can_wake, come_back_fair, deepen_fair, fork_fair, join_fair, lessen_fair, may_return, park_fair, part_fair,
     pick, resume_fair, set_here, set_there, step_out_fair, total_zero, wake_fair,
 )
 from pcc.proof.world_stop import (
-    Asleep, Away, Counts, Fair, Outside, Running, Status, Stopping, Threads, World, acts, admit, begin, come_back, deepen, join, lessen,
+    Asleep, Away, Counts, Fair, Outside, Running, Status, Stopping, Threads, World, acts, admit, begin, come_back, deepen, fork, join, lessen,
     moved, park, part, ready, resume, step_out, waits, wake,
 )
 
@@ -95,6 +95,11 @@ class Parts(Move):
     thread: Nat
 
 
+@dataclass(frozen=True)
+class Forks(Move):
+    """The run goes on in the new process. In the old one a fork changes nothing."""
+
+
 def Allowed(w: World, m: Move) -> Type:
     """What the thread has checked, or knows of itself, when it takes the step."""
     match m:
@@ -124,6 +129,8 @@ def Allowed(w: World, m: Move) -> Type:
             return Eq[w.stop, False]
         case Parts(t):
             return And[Eq[t < w.next, True], Eq[w.status(t), Running()]]
+        case Forks():
+            return And[Eq[w.stop, True], Eq[w.status(w.owner), Running()]]
 
 
 def perform(w: World, m: Move) -> World:
@@ -154,6 +161,8 @@ def perform(w: World, m: Move) -> World:
             return join(w)
         case Parts(t):
             return part(w, t)
+        case Forks():
+            return fork(w)
 
 
 def learn(w: World, s: Sight, m: Move) -> Sight:
@@ -184,6 +193,8 @@ def learn(w: World, s: Sight, m: Move) -> Sight:
             return sync(s, w.next)
         case Parts(t):
             return sync(s, t)
+        case Forks():
+            return sync(s, w.owner)
 
 
 class Run[w: World, s: Sight, v: World, z: Sight](Data):
@@ -359,6 +370,12 @@ def waker_quiet(s: Status, e: Eq[can_wake(s), True]) -> Eq[False, waits(s)]:
             return impossible(e)
 
 
+def runs_held(stop: Bool, s: Status, e: Eq[stop, True], f: Eq[s, Running()]) -> Eq[stop and not waits(s), True]:
+    match e, f:
+        case (Refl(), Refl()):
+            return Refl()
+
+
 def step_good(w: World, s: Sight, m: Move, allowed: Allowed(w, m), good: And[Fair[w], Clear[w, s]]) -> And[
     Fair[perform(w, m)], Clear[perform(w, m), learn(w, s, m)]
 ]:
@@ -426,6 +443,10 @@ def step_good(w: World, s: Sight, m: Move, allowed: Allowed(w, m), good: And[Fai
                             return goes(w, t, part(w, t), s, moved_section(
                                 w, t, part(w, t), Away(), Refl(), Refl(), Refl(), status_quiet(w.status(t), Running(), runs, Refl())
                             ), fair, part_fair(w, t, fair, known, runs), clear)
+                case Forks():
+                    match allowed:
+                        case Both(stop, runs):
+                            return Both(fork_fair(w, fair, stop), fork_clear(w, s, runs_held(w.stop, w.status(w.owner), stop, runs), clear))
 
 
 def run_good(w: World, s: Sight, v: World, z: Sight, run: Run[w, s, v, z], good: And[Fair[w], Clear[w, s]]) -> And[Fair[v], Clear[v, z]]:
@@ -499,6 +520,8 @@ def next_some(w: World, m: Move, first: Eq[1 <= w.next, True]) -> Eq[1 <= perfor
         case ComesBack(_):
             return first
         case Parts(_):
+            return first
+        case Forks():
             return first
 
 

@@ -14,15 +14,15 @@ from pcc.proof.collector_refinement import branch, look, otherwise, true_is_fals
 from pcc.proof.prelude import And, Both, Empty, Eq, Inl, Inr, Refl, absurd, cong, monus, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, impossible, linear, suc
 from pcc.proof.world_runs import (
-    Admits, Allowed, Begins, ComesBack, Deepens, Joins, Lessens, Move, Parks, Parts, Reads, Resumes, Run, StepsOut, Stop, Then, Wakes, Writes,
+    Admits, Allowed, Begins, ComesBack, Deepens, Forks, Joins, Lessens, Move, Parks, Parts, Reads, Resumes, Run, StepsOut, Stop, Then, Wakes, Writes,
     learn, perform,
 )
 from pcc.proof.world_sight import Sight, held
-from pcc.proof.world_source import ask, await_others, come_in, go_out, leave_for_good, let_go, poll, register
+from pcc.proof.world_source import ask, await_others, come_in, go_alone, go_out, leave_for_good, let_go, poll, register
 from pcc.proof.world_steps import can_sleep, can_wake, may_return, pick, set_here
 from pcc.proof.world_stop import (
-    Asleep, Away, Counts, Fair, Outside, Running, Status, Stopping, Threads, World, admit, alive, begin, come_back, deepen, join, lessen, moved, outside, park, part, part_of, ready,
-    resume, sleeps, step_out, total, waits, wake,
+    Asleep, Away, Counts, Fair, Outside, Running, Status, Stopping, Threads, World, admit, alive, begin, come_back, deepen, fork, join, lessen, moved, only,
+    outside, park, part, part_of, ready, resume, sleeps, step_out, total, waits, wake,
 )
 from pcc.proof.world_words import Fails, Leaves, Own, Private, Refused, Shared, Turn, Waits, Words, onward
 
@@ -606,6 +606,19 @@ def leave_follows(barred: Bool, w: World, t: Nat, fair: Fair[w], here: Eq[w.stat
                     return Returns(part(w, suc(t)), parted(w, suc(t), fair, here), Away(), set_here(status, suc(t), Away()), 0, Refl(), Refl())
                 case _:
                     return Returns(part(w, suc(t)), parted(w, suc(t), fair, here), Away(), set_here(status, suc(t), Away()), 0, Refl(), Refl())
+
+
+# -- a fork ------------------------------------------------------------------
+
+
+def fork_follows(barred: Bool, w: World, t: Nat, stop: Eq[w.stop, True], here: Eq[w.status(t), Running()], mine: Eq[w.owner, t]) -> Follows[
+    w, t, go_alone(barred, words_of(w), own_of(t, Running())), runs_again()
+]:
+    """The new process of a thread that holds the world: it runs, and nobody else is counted."""
+    return Returns(
+        fork(w), Takes(Forks(), mine, Both(stop, owner_runs(w, t, here, mine)), Rests()), Running(),
+        trans(cong(lambda u: only(u)(t), mine), set_here(lambda _: Away(), t, Running())), 0, Refl(), Refl(),
+    )
 
 
 # -- the steps of a section are part of a run --------------------------------

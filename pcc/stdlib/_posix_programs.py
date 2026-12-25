@@ -5,11 +5,12 @@ A program links this module when it may name one of its functions, as it does
 """
 import sys as _sys
 
-from pcc.extern import c_int64, extern
+from pcc.extern import c_int64, c_void, extern
 from pcc.unsafe import free, load_i32, malloc, ptr_is_null, stack_alloc, store_i64
 
 import _posixcall as _k
-from _thread import get_ident as _get_ident
+from _pcc_warn import warn as _warn
+from _thread import _after_fork as _threads_after_fork, get_ident as _get_ident
 from pcc.stdlib import _structseq
 from posix import (
     O_CLOEXEC, O_NOCTTY, O_RDWR, _WITH_FD, _create_environ, _environ_snapshot, _exit, _owned,
@@ -110,6 +111,11 @@ def _start_program(paths, arguments, environment, steps=(), report=-1):
 
 
 _live_threads = extern("pcc_thread_live_count", (), c_int64)
+_collector_state = extern("pcc_gc_backend0_full_counter", (c_int64,), c_int64)
+_fork_process = extern("pcc_posix_fork", (), c_int64)
+_signals_after_fork = extern("py_signal_after_fork", (), c_void)
+_imports_after_fork = extern("py_compiled_imports_after_fork", (), c_void)
+_virtual_threads_after_fork = extern("py_virtual_thread_after_fork", (), c_void)
 EX_OK = 0
 EX_USAGE = 64
 EX_DATAERR = 65
@@ -710,22 +716,40 @@ def _run_fork_hooks(hooks):
             _sys.excepthook(type(error), error, error.__traceback__)
 
 
+def _fork(name=None, terminal=None):
+    """fork() for the function ``name``, which warns when other threads run.
+    The child has ``terminal`` before it runs any code of the program.
+
+    The child has only the calling thread. The runtime makes its own locks and
+    the collector work there. An object that another thread was using is as it
+    was: a lock that the thread held stays locked, unless a hook frees it.
+    """
+    _run_fork_hooks(_before_fork)
+    # The collector's own thread is not the program's.
+    threads = _live_threads() - _collector_state(5)
+    pid = _fork_process()
+    if pid == 0:
+        _signals_after_fork()
+        _imports_after_fork()
+        _virtual_threads_after_fork()
+        if terminal is not None:
+            login_tty(terminal)
+        _threads_after_fork()
+        _run_fork_hooks(_after_fork_in_child)
+    else:
+        _run_fork_hooks(_after_fork_in_parent)
+        if name is not None and threads > 1:
+            _warn(DeprecationWarning, f"This process (pid={getpid()}) is multi-threaded, use of {name}() "
+                                      "may lead to deadlocks in the child.")
+    return _k.check(pid)
+
+
 def fork():
     """Fork a child process.
 
     Return 0 to child process and PID of child to parent process.
-
-    The child has only the calling thread. The runtime refuses the call while
-    other threads run, because a lock that one of them holds would stay locked
-    in the child.
     """
-    if _live_threads() > 1:
-        raise RuntimeError("os.fork() is not supported while other threads run; "
-                           "use subprocess or os.posix_spawn()")
-    _run_fork_hooks(_before_fork)
-    pid = _k.call(57, 0, 0, 0, 0, 0, 0)
-    _run_fork_hooks(_after_fork_in_child if pid == 0 else _after_fork_in_parent)
-    return _k.check(pid)
+    return _fork("fork")
 
 
 def forkpty():
@@ -738,14 +762,13 @@ def forkpty():
     """
     controller, terminal = openpty()
     try:
-        pid = fork()
+        pid = _fork("forkpty", terminal)
     except BaseException:
         close(controller)
         close(terminal)
         raise
     if pid == 0:
         close(controller)
-        login_tty(terminal)
         return 0, -1
     close(terminal)
     return pid, controller

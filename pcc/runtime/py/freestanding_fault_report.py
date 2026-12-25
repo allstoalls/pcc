@@ -59,6 +59,8 @@ define_global_ptr_null("pcc_fault_watch_mutex")
 define_global_ptr_null("pcc_fault_watch_cond")
 define_global_ptr_null("pcc_fault_watch_header")
 define_global_i64("pcc_fault_watch_thread", 0)
+# The fork generation of the process that has the watching thread.
+define_global_i64("pcc_fault_watch_generation", 0)
 define_global_i64("pcc_fault_watch_timeout_us", 0)
 define_global_i64("pcc_fault_watch_max_threads", 0)
 define_global_i32("pcc_fault_watch_active", 0)
@@ -288,10 +290,19 @@ def _watch(argument):
     return null()
 
 
+@c_abi_export("pcc_fault_watch_is_elsewhere")
+def _watch_is_elsewhere() -> i64:
+    """Whether the watching thread and its lock are those of the process that
+    this one was forked from."""
+    if load_i64(global_addr("pcc_fault_watch_generation"), 0) == load_i64(global_addr("pcc_fork_generation_py"), 0):
+        return 0
+    return 1
+
+
 @c_abi_export("pcc_fault_watch_cancel")
 def pcc_fault_watch_cancel() -> None:
     """End the watching thread; it writes nothing after this returns."""
-    if load_i32(global_addr("pcc_fault_watch_active"), 0) == 0:
+    if load_i32(global_addr("pcc_fault_watch_active"), 0) == 0 or _watch_is_elsewhere() != 0:
         return
     mutex = global_load_ptr("pcc_fault_watch_mutex")
     pthread_mutex_lock(mutex)
@@ -306,7 +317,8 @@ def pcc_fault_watch_cancel() -> None:
 def pcc_fault_watch_start(timeout_us: i64, header, fd: i64, repeat: i64, leave: i64, max_threads: i64) -> i64:
     """Start the watching thread; -1 when that fails. ``header`` stays in
     place until the cancel."""
-    if ptr_is_null(global_load_ptr("pcc_fault_watch_mutex")):
+    if ptr_is_null(global_load_ptr("pcc_fault_watch_mutex")) or _watch_is_elsewhere() != 0:
+        store_i64(global_addr("pcc_fault_watch_generation"), 0, load_i64(global_addr("pcc_fork_generation_py"), 0))
         global_store_ptr("pcc_fault_watch_mutex", mutex_new())
         global_store_ptr("pcc_fault_watch_cond", cond_new())
         if ptr_is_null(global_load_ptr("pcc_fault_watch_mutex")) or ptr_is_null(

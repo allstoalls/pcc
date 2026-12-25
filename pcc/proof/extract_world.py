@@ -33,6 +33,7 @@ SECTIONS = (
     ("_enter_exited", ("go_out",)),
     ("_leave_exited", ("come_in",)),
     ("pcc_thread_unregister_current", ("leave_for_good",)),
+    ("_world_become_sole", ("go_alone",)),
 )
 WORDS = {
     "pcc_thread_world_stop_py": "stop", "pcc_thread_stop_requested": "requested", "pcc_stop_owner_thread_id_py": "owner",
@@ -52,7 +53,8 @@ LOADS = ("load_i32", "_world_i64", "_tls_i64", "atomic_load_i32")
 STORES = {"_world_store_i64": 1, "_tls_store_i64": 1, "atomic_store_i32": 2}
 
 #: Statements that change none of these words. They signal waiting threads,
-#: publish stack roots, count waiting newcomers, or keep a trace. The order of
+#: publish stack roots, count waiting newcomers, keep the list of threads, or
+#: keep a trace. The order of
 #: a section's writes is the source's, and nobody sees them before it ends.
 LEFT_OUT = (
     "waiting_for_admission = 0",
@@ -90,6 +92,8 @@ LEFT_OUT = (
     "ready = global_load_ptr('pcc_world_active_ready_cond_py')",
     """if not ptr_is_null(ready):
     _signal_stop_owner_when_ready(ready)""",
+    "_thread_records_keep_own()",
+    "_world_store_i64(global_addr('pcc_registration_waiter_count_py'), 0)",
 )
 
 

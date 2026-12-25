@@ -1,9 +1,9 @@
 """Blocking POSIX calls, and process creation with a list of child steps.
 
-A new process runs only the code of this module between fork and exec: it
-takes no lock, allocates nothing and touches no managed object, so a program
-with several threads can start one. ``pcc.stdlib.posix`` prepares every string
-and vector before the fork.
+A process of ``pcc_posix_fork_exec`` runs only the code of this module between
+fork and exec: it takes no lock, allocates nothing and touches no managed
+object. ``pcc.stdlib.posix`` prepares every string and vector before the fork.
+``pcc_posix_fork`` makes one that goes on as the program.
 
 A child step is eight 64-bit words: the number of a ``pcc_posix_call``
 operation, its operands a to d, the address of the text that reports a failure
@@ -26,6 +26,8 @@ pcc_posix_call = extern(
 )
 pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
 pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
+pcc_thread_fork_prepare = extern("pcc_thread_fork_prepare", (), c_void)
+pcc_thread_fork_finish = extern("pcc_thread_fork_finish", (c_int64,), c_void)
 
 
 @c_abi_export("pcc_posix_call_blocking")
@@ -35,6 +37,17 @@ def pcc_posix_call_blocking(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64,
     result: i64 = pcc_posix_call(number, a, b, c, d, e, f)
     pcc_thread_blocking_leave(entered)
     return result
+
+
+@c_abi_export("pcc_posix_fork")
+def pcc_posix_fork() -> i64:
+    """The id of a new process in which this thread goes on, 0 in that
+    process, or a negative errno. Other threads may run; none of them is in
+    the new process."""
+    pcc_thread_fork_prepare()
+    pid: i64 = pcc_posix_call(57, 0, 0, 0, 0, 0, 0)
+    pcc_thread_fork_finish(pid)
+    return pid
 
 
 @c_abi_export("pcc_posix_child_open")

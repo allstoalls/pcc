@@ -1318,6 +1318,15 @@ def pcc_gc_backend0_worker_shutdown() -> None:
     pcc_gc_backend0_full_drain_releases()
 
 
+@c_abi_export("pcc_gc_after_fork_child")
+def pcc_gc_after_fork_child() -> None:
+    """The collector thread is not in the new process of a fork. A cycle that
+    it worked on goes on in the mutators' stops, as after its timeout, and
+    joining it ends at once."""
+    atomic_store_i32(global_addr("pcc_gc_full_worker"), 0, 0, "release")
+    atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 0, "release")
+
+
 
 @c_abi_export("pcc_gc_backend0_full_begin")
 def pcc_gc_backend0_full_begin() -> i64:
