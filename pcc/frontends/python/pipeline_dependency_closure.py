@@ -17,12 +17,8 @@ from pcc.frontends.python import pipeline_import_policy as _pipeline_import_poli
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_packages as _pipeline_packages
-<<<<<<< HEAD
 from pcc.frontends.python import pipeline_rare_links as _pipeline_rare_links
-from pcc.frontends.python import source_answers as _source_answers
-=======
 from pcc.frontends.python import source_question as _source_question
->>>>>>> batch85
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
@@ -101,7 +97,7 @@ def _ask(question: str, source, make):
     a kept answer then needs nothing but the file's digest."""
     if program_reads_annotations():
         question += " with annotations"
-    return _source_answers.answer(question, source, make)
+    return _source_question.answer(question, source, make)
 
 
 def _source_text(path: str) -> str:
