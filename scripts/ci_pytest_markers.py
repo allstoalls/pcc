@@ -608,8 +608,16 @@ def run(args):
             reports = directory / "pressure"
             reports.mkdir()
             env = pressure_test_environment(reports, env)
-        save(directory / "command.json", {"argv": execution_command(directory, args.marker, partition, args.platform),
+        command = execution_command(directory, args.marker, partition, args.platform)
+        save(directory / "command.json", {"argv": command,
                                           "timeout": TIMEOUTS[args.marker], "outer_performance_lock": False})
+        timing_fresh = {}
+        if partition == "bootstrap" and args.platform in ("linux-x86_64", "linux-aarch64"):
+            try:
+                from scripts.ci_bootstrap_timing_summary import fresh_stages
+                timing_fresh = fresh_stages(ROOT, args.platform)
+            except BaseException:
+                pass
         started = time.monotonic()
         try:
             run_guarded(directory, args.marker, env, args.platform, partition=partition)
@@ -617,6 +625,14 @@ def run(args):
             receipt["guard_elapsed_s"] = time.monotonic() - started
             if (directory / "result.json").is_file():
                 receipt["guard_result_sha256"] = digest(directory / "result.json")
+            if timing_fresh:
+                try:
+                    from scripts.ci_bootstrap_timing_summary import retain
+                    retain(ROOT, out, source, manifest["producer"], receipt["manifest_sha256"],
+                           directory / "result.json", receipt.get("guard_result_sha256"),
+                           command, TIMEOUTS[args.marker], args.platform, timing_fresh)
+                except BaseException:
+                    pass
         if partition == "pressure":
             require(json.loads((reports / "receipt.json").read_text())["status"] == "PASS",
                     "the pressure owner did not finish its own checks")
