@@ -5,6 +5,9 @@ import sys as _sys
 from pcc.extern import c_int, c_obj, c_rawptr, c_void, extern
 from pcc.unsafe import int_to_ptr, ptr_to_int
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 LOG_EMERG = 0
 LOG_ALERT = 1
 LOG_CRIT = 2

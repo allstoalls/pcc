@@ -685,6 +685,18 @@ def py_subprocess_capture_start(argv, env_map, cwd, stdout_spec: int, stderr_spe
     handle's pid field is negative errno when nothing was spawned (-2: no
     such executable).
     """
+    return _capture_start(argv, env_map, cwd, -1, stdout_spec, stderr_spec, 0)
+
+
+@c_abi_export("py_subprocess_capture_start_redirected")
+def py_subprocess_capture_start_redirected(argv, env_map, cwd, stdin_fd: int,
+                                         stdout_spec: int, stderr_spec: int, flags: int):
+    """Borrow an input fd; Windows bit 2 selects explicit raw shell command."""
+    return _capture_start(argv, env_map, cwd, stdin_fd, stdout_spec, stderr_spec, flags)
+
+
+def _capture_start(argv, env_map, cwd, stdin_fd: int,
+                   stdout_spec: int, stderr_spec: int, flags: int):
     handle = malloc(48)
     if ptr_is_null(handle):
         return null()
@@ -694,6 +706,9 @@ def py_subprocess_capture_start(argv, env_map, cwd, stdout_spec: int, stderr_spe
     store_ptr(handle, 24, null())
     store_ptr(handle, 32, null())
     store_i64(handle, 40, -1)
+    if stdin_fd < -1 or (flags != 0 and (flags != 4 or load_i8(target_sys_platform(), 0) != 119)):
+        store_i64(handle, 0, -22)
+        return handle
     # Copy the directory first: the conversions below allocate objects.
     directory = null()
     if not ptr_is_null(cwd) and ptr_eq(cwd, _none()) == 0:
@@ -718,10 +733,25 @@ def py_subprocess_capture_start(argv, env_map, cwd, stdout_spec: int, stderr_spe
         status = -12
     path = null()
     if status == 0:
-        path = platform_process_resolve(items, child_env)
-        if ptr_is_null(path):
-            status = -2
-    if status == 0 and not ptr_is_null(directory) and _capture_has_separator(path) != 0 \
+        if flags == 4:
+            # Raw Windows mode has exactly [application, command_line].
+            # Bypass PATH and relative cwd resolution entirely; the Windows
+            # owner validates the absolute application before CreateProcessW.
+            if count != 2:
+                status = -22
+            else:
+                application = load_ptr(items, 0)
+                size = strlen(application)
+                path = malloc(size + 1)
+                if ptr_is_null(path):
+                    status = -12
+                else:
+                    memcpy(path, application, size + 1)
+        else:
+            path = platform_process_resolve(items, child_env)
+            if ptr_is_null(path):
+                status = -2
+    if status == 0 and flags == 0 and not ptr_is_null(directory) and _capture_has_separator(path) != 0 \
             and _capture_is_absolute(path) == 0:
         # A relative program path names a file in the child's directory.
         joined = _capture_join(directory, path)
@@ -736,7 +766,7 @@ def py_subprocess_capture_start(argv, env_map, cwd, stdout_spec: int, stderr_spe
             path = joined
         else:
             free(joined)
-    elif status == 0 and _capture_has_separator(path) != 0 and access(path, 0) != 0:
+    elif status == 0 and flags == 0 and _capture_has_separator(path) != 0 and access(path, 0) != 0:
         status = -2
     out_fd = stack_alloc(8)
     err_fd = stack_alloc(8)
@@ -752,8 +782,8 @@ def py_subprocess_capture_start(argv, env_map, cwd, stdout_spec: int, stderr_spe
             status = _capture_target(handle, stderr_spec, 16, 32, cstr(".err"), err_fd)
     if status == 0:
         status = spawn_process_redirect(
-            path, items, child_env, directory, -1,
-            load_i64(out_fd, 0), load_i64(err_fd, 0), 0, -1,
+            path, items, child_env, directory, stdin_fd,
+            load_i64(out_fd, 0), load_i64(err_fd, 0), flags, -1,
         )
     store_i64(handle, 0, status)
     free(path)

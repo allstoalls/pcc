@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -648,6 +649,7 @@ main()
 
 def test_native_fixture_compiles_and_encodes_without_a_runtime(tmp_path):
     from pcc.backend.coff_x86_64 import parse_object
+    from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.backend.self_backend_prepare import prepare_parsed_module_for_target
     from pcc.backend.target_objects import encode_assembly_object
     from pcc.frontends.python.pipeline import compile_python
@@ -685,6 +687,45 @@ def test_native_fixture_compiles_and_encodes_without_a_runtime(tmp_path):
     obj = parse_object(encode_assembly_object(HOME_CALLBACK_ASM, TARGET))
     assert any(symbol.name == "pcc_win64_home_probe" and symbol.section for symbol in obj.symbols)
     assert any(section.name == ".xdata" and section.data for section in obj.sections)
+    # Retain the explicit-target, LLVM-text route as a genuine whole-program
+    # object check. No runtime is provisioned, linked or executed here.
+    managed = parse_object(emit_owned_object(ir, TARGET))
+    callback, = [symbol for symbol in managed.symbols
+                 if symbol.name == "pcc_win64_managed_callback" and symbol.external]
+    assert callback.section > 0
+    home_calls = [relocation for section in managed.sections for relocation in section.relocations
+                  if managed.symbols[relocation.symbol].name == "pcc_win64_home_probe"]
+    assert len(home_calls) == 1 and home_calls[0].kind == 0x0004
+    home = managed.symbols[home_calls[0].symbol]
+    assert home.external and home.section == 0
+    assert {".xdata", ".pdata", ".pcc_stackmaps"} <= {
+        section.name for section in managed.sections if section.data}
+
+
+class _CallbackCompileEvents(list):
+    """Retain normal compiler profiling plus a small durable phase journal."""
+
+    def __init__(self, stream):
+        super().__init__()
+        self.stream = stream
+
+    def append(self, event):
+        super().append(event)
+        # Do not persist arguments, environment, optional details or IR. The
+        # standard profile remains intact for the compiler, and the file is
+        # flushed per completed phase so the enclosing guard can kill us.
+        row = {"event": "phase", "name": event["name"], "ms": event["ms"],
+               "pid": os.getpid(), "end_ns": time.monotonic_ns()}
+        self.stream.write(json.dumps(row) + "\n")
+        self.stream.flush()
+
+
+def _require_callback_direct_compile(profile):
+    names = [event["name"] for event in profile["events"]]
+    assert names.count("compile_python_total") == 1
+    assert sum(names.count(name) for name in (
+        "link_self_direct_native_object_driver", "link_self_direct_mixed_artifact_driver",
+    )) == 1, "native callback must exercise the default direct indexed executable route"
 
 
 @pytest.mark.integration
@@ -692,6 +733,11 @@ def test_native_fixture_compiles_and_encodes_without_a_runtime(tmp_path):
 def test_native_win64_home_space_and_rooted_callback(tmp_path, explicit_owned_runtime, capfd):
     from pcc.backend.target_objects import encode_assembly_object
     from pcc.frontends.python.pipeline import compile_python
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    # This integration gate is native-only. An explicit target would select
+    # the text diagnostic path even when it equals the genuine host ABI.
+    assert host_target_triple() == TARGET, "native callback requires the exact Win64 host triple"
 
     def digest(path):
         with path.open("rb") as stream:
@@ -722,16 +768,23 @@ def test_native_win64_home_space_and_rooted_callback(tmp_path, explicit_owned_ru
     save()
     try:
         try:
-            compile_python(
-                str(source), str(executable), backend="self",
-                ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime),
-                object_inputs=(str(helper),), target_triple=TARGET,
-            )
+            with (tmp_path / "compile.progress.jsonl").open("x", encoding="utf-8", newline="\n") as progress:
+                progress.write(json.dumps({"event": "start", "pid": os.getpid(),
+                                           "start_ns": time.monotonic_ns()}) + "\n")
+                progress.flush()
+                profile = {"events": _CallbackCompileEvents(progress)}
+                compile_python(
+                    str(source), str(executable), backend="self",
+                    ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime),
+                    object_inputs=(str(helper),), profile=profile,
+                )
+                _require_callback_direct_compile(profile)
         finally:
             captured = capfd.readouterr()
             (tmp_path / "compile.stdout").write_text(captured.out)
             (tmp_path / "compile.stderr").write_text(captured.err)
         record["binary_sha256"] = digest(executable)
+        save()  # Compile completion must survive interruption during the native run.
         command = [str(executable)]
         environment = dict(os.environ)
         environment.pop("PCC_GC_BACKEND", None)

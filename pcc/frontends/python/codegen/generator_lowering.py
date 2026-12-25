@@ -10,6 +10,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.builtin_function_values import ASYNC_GENERATOR_HELPER, walrus_target_names
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
+from pcc.frontends.python.class_body_statements import is_run_function
 from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
@@ -340,7 +341,10 @@ def function_qualname(host, fd, class_info) -> str:
     its source name."""
     hoisted = getattr(host, "_hoisted_qualnames", {})
     if class_info is not None and fd.name not in hoisted:
-        return (hoisted.get(class_info.name) or class_info.name) + "." + public_method_name(_source_name(fd))
+        class_qualname = hoisted.get(class_info.name) or class_info.name
+        if is_run_function(fd):
+            return class_qualname
+        return class_qualname + "." + public_method_name(_source_name(fd))
     return hoisted.get(fd.name) or _source_name(fd)
 
 
@@ -1141,15 +1145,19 @@ def function_auto_park_role(host, fd: FuncDef) -> int:
     return 8388608
 
 
-def function_header_flags(host, fd: FuncDef) -> int:
+def function_header_flags(host, fd: FuncDef, qualname: str = "") -> int:
     """The header flags of ``fd``'s callable: its role, and its kind.
 
     The kind is what the source function is, however it is compiled:
     PY_FLAG_FUNC_ASYNC (0x200000) for an ``async def`` and PY_FLAG_FUNC_YIELDS
     (0x400000) for a ``yield`` of its own. A function that has the generator
-    ABI because it may park has neither.
+    ABI because it may park has neither. A function of the module that
+    ``__pcc_builtin_functions__`` names has PY_FLAG_FUNC_BUILTIN (0x20000000).
     """
-    return function_auto_park_role(host, fd) | function_kind_flags(fd)
+    flags = function_auto_park_role(host, fd) | function_kind_flags(fd)
+    if qualname == fd.name and qualname in host._builtin_function_names:
+        flags |= 0x20000000
+    return flags
 
 
 def function_kind_flags(fd: FuncDef) -> int:
@@ -1167,9 +1175,9 @@ def function_kind_flags(fd: FuncDef) -> int:
     return 0x400000 if funcdef_has_source_yield(fd) else 0
 
 
-def emit_function_auto_park_role(host, fd: FuncDef, function_object: ir.Value) -> None:
+def emit_function_auto_park_role(host, fd: FuncDef, function_object: ir.Value, qualname: str = "") -> None:
     """Mark the new callable with its role and kind, before any call."""
-    role = function_header_flags(host, fd)
+    role = function_header_flags(host, fd, qualname)
     if role == 0:
         return
     # A failed constructor returns NULL. The role write is guarded without a

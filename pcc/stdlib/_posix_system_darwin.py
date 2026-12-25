@@ -4,6 +4,10 @@ from pcc.unsafe import load_f64, load_i32, load_i64, stack_alloc, store_i64
 import _posixcall as _k
 from _posix_darwin import _filled_name
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 F_LOCK = 1
 F_TEST = 3
 F_TLOCK = 2

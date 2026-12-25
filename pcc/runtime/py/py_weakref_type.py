@@ -188,6 +188,8 @@ def _slots_name_weakref(cls) -> int:
 def _class_adds_weakrefs(cls, sized: int) -> int:
     """Whether the instances of ``cls`` have the list because of ``cls``
     itself; ``sized`` when a base has instances of variable size."""
+    if (atomic_load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, "relaxed") & _TAKES_NO_WEAKREFS) != 0:
+        return 0
     tag: int = py_builtin_type_class_tag(cls)
     if tag == PY_TYPE_SET or tag == -6 or tag == PY_TYPE_CLASS:
         return 1
@@ -232,6 +234,13 @@ def py_class_takes_weakrefs(cls) -> int:
     atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET,
                    _TAKES_WEAKREFS if takes != 0 else _TAKES_NO_WEAKREFS, "relaxed")
     return takes
+
+
+@c_abi_export("py_class_refuse_weakrefs")
+def py_class_refuse_weakrefs(cls) -> None:
+    """The library's stand-in for a type that CPython writes in C: its
+    instances have no list, those of a subclass can."""
+    atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _TAKES_NO_WEAKREFS, "relaxed")
 
 
 # ---- text --------------------------------------------------------------------

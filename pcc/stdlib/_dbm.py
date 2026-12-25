@@ -8,10 +8,13 @@ from pcc.unsafe import (
     call_c_abi as _call_c_abi, int_to_ptr as _int_to_ptr, load_i32 as _load_i32,
     load_i64 as _load_i64, stack_alloc as _stack_alloc,
 )
-from _compression_library import (
+from _clibrary import (
     library_function as _library_function, octets_address as _octets_address,
     open_library as _open_library,
 )
+
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
 
 library = "GNU gdbm"
 

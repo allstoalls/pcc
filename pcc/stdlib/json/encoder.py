@@ -4,6 +4,9 @@ import sys
 
 from pcc.extern import c_int64, c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("encode_basestring", "encode_basestring_ascii")
+
 # dumps without an indent for exact builtin values, or None: then the
 # encoders below do the work, errors included. The last argument is the sum of
 # 1 (sort keys), 2 (ensure ASCII) and 4 (allow NaN and the infinities).

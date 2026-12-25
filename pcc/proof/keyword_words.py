@@ -1,0 +1,147 @@
+"""A vector call releases each keyword value it owns once, and nothing else.
+
+A frame word of ``_vector_call_bound`` either borrows its value (a positional
+argument or a default) or owns it (the value of a keyword). Only a mask tells
+which. ``bound`` lists the words that ``_vector_bind_rest`` sets in the mask
+as it fills the formals from ``given`` on, whatever the keywords and defaults
+are. ``refused`` lists the words released when the call goes to the binder,
+``finished`` those released after the function has returned.
+
+Both lists equal ``bound``: the same words, in order, each once. So the counts
+of the values are what they were, and a borrowed word is never released.
+The terms come from the source of the two functions. That a set bit is an
+element of the list, that the frame stays registered meanwhile, and that the
+lookup returns an owned reference are premises.
+"""
+from __future__ import annotations
+
+from pcc.proof.arithmetic import monus_back, nat_eq_refl, nat_eq_true, zero_add
+from pcc.proof.keyword_words_source import (
+    bound, finished, finished_from, finished_words, holds, refused, refused_from,
+)
+from pcc.proof.prelude import Eq, Refl, cong, decided, monus, sym, trans
+from pcc.proof.runtime import Bool, Fn, Nat, impossible, linear, rewrite
+
+
+def never(anything: Bool, wrong: Eq[1 <= 0, True]) -> Eq[anything, False]:
+    return impossible(wrong)
+
+
+def below_differs(low: Nat, high: Nat, below: Eq[low < high, True]) -> Eq[low == high, False]:
+    return decided(low == high,
+        lambda same: never(low == high, linear(nat_eq_true(low, high, same), below)), lambda no: no)
+
+
+def above_differs(low: Nat, high: Nat, below: Eq[low < high, True]) -> Eq[high == low, False]:
+    return decided(high == low,
+        lambda same: never(high == low, linear(nat_eq_true(high, low, same), below)), lambda no: no)
+
+
+def absent(
+    named: Fn[Nat, Bool], plain: Fn[Nat, Bool], low: Nat, index: Nat, words: Nat, below: Eq[low < index, True],
+) -> Eq[holds(bound(named, plain, index, words), low), False]:
+    """The mask says nothing about the words before the first one filled."""
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return decided(named(index),
+                lambda yes: rewrite(yes, rewrite(below_differs(low, index, below),
+                    absent(named, plain, low, index + 1, words - 1, linear(below)))),
+                lambda no: rewrite(no, decided(plain(index),
+                    lambda yes: rewrite(yes, absent(named, plain, low, index + 1, words - 1, linear(below))),
+                    lambda neither: rewrite(neither, Refl()))))
+
+
+def nothing_owned(index: Nat, words: Nat) -> Eq[refused([], index, words), []]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return nothing_owned(index + 1, words - 1)
+
+
+def passed(
+    first: Nat, rest: list[Nat], index: Nat, words: Nat, below: Eq[first < index, True],
+) -> Eq[refused([first, *rest], index, words), refused(rest, index, words)]:
+    """A walk that is past an owned word does not come back to it."""
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return rewrite(above_differs(first, index, below), decided(holds(rest, index),
+                lambda yes: rewrite(yes, cong(lambda tail: [index, *tail],
+                    passed(first, rest, index + 1, words - 1, linear(below)))),
+                lambda no: rewrite(no, passed(first, rest, index + 1, words - 1, linear(below)))))
+
+
+def walked(
+    named: Fn[Nat, Bool], plain: Fn[Nat, Bool], index: Nat, words: Nat, more: Nat,
+) -> Eq[refused(bound(named, plain, index, words), index, more + words), bound(named, plain, index, words)]:
+    """A walk from the first word filled, and as far or farther, releases what is owned."""
+    match words:
+        case 0:
+            return nothing_owned(index, more)
+        case _:
+            return decided(named(index),
+                lambda yes: rewrite(yes, rewrite(nat_eq_refl(index), cong(lambda tail: [index, *tail], trans(
+                    passed(index, bound(named, plain, index + 1, words - 1), index + 1, more + (words - 1), linear()),
+                    walked(named, plain, index + 1, words - 1, more))))),
+                lambda no: rewrite(no, decided(plain(index),
+                    lambda yes: rewrite(yes, rewrite(absent(named, plain, index, index + 1, words - 1, linear()),
+                        walked(named, plain, index + 1, words - 1, more))),
+                    lambda neither: rewrite(neither, nothing_owned(index + 1, more + (words - 1))))))
+
+
+def walked_from(
+    named: Fn[Nat, Bool], plain: Fn[Nat, Bool], index: Nat, start: Nat, before: Nat, words: Nat, more: Nat,
+    reaches: Eq[index + before, start],
+) -> Eq[refused(bound(named, plain, start, words), index, (more + words) + before), bound(named, plain, start, words)]:
+    """The words before the first one filled are borrowed: the walk skips them."""
+    match before:
+        case 0:
+            return rewrite(reaches, walked(named, plain, start, words, more))
+        case _:
+            return rewrite(absent(named, plain, index, start, words, linear(reaches)),
+                walked_from(named, plain, index + 1, start, before - 1, words, more, linear(reaches)))
+
+
+def same_walk(owned: list[Nat], index: Nat, words: Nat) -> Eq[finished(owned, index, words), refused(owned, index, words)]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return decided(holds(owned, index),
+                lambda yes: rewrite(yes, cong(lambda tail: [index, *tail], same_walk(owned, index + 1, words - 1))),
+                lambda no: rewrite(no, same_walk(owned, index + 1, words - 1)))
+
+
+def refused_call_releases_what_it_owns(
+    named: Fn[Nat, Bool], plain: Fn[Nat, Bool], given: Nat, words: Nat,
+) -> Eq[refused(bound(named, plain, given, words), refused_from(given), words), bound(named, plain, given, words)]:
+    """``words`` is the number of formals after the ``given`` positional ones."""
+    owned = bound(named, plain, given, words)
+    return trans(cong(lambda n: refused(owned, given, n), sym(zero_add(words))), walked(named, plain, given, words, 0))
+
+
+def finished_call_releases_what_it_owns(
+    named: Fn[Nat, Bool], plain: Fn[Nat, Bool], given: Nat, words: Nat, fits: Eq[given + words <= 8, True],
+) -> Eq[
+    finished(bound(named, plain, given, words), finished_from(given), finished_words()), bound(named, plain, given, words)
+]:
+    """The call has at most eight formals, which its caller checks."""
+    owned = bound(named, plain, given, words)
+    more = monus(8, given + words)
+    whole: Eq[(more + words) + given, 8] = linear(monus_back(8, given + words, fits))
+    return trans(same_walk(owned, 0, 8), trans(
+        cong(lambda n: refused(owned, 0, n), sym(whole)),
+        walked_from(named, plain, 0, given, given, words, more, linear())))
+
+
+def positional_words_stay_borrowed(
+    named: Fn[Nat, Bool], plain: Fn[Nat, Bool], given: Nat, words: Nat, fits: Eq[given + words <= 8, True],
+    low: Nat, positional: Eq[low < given, True],
+) -> Eq[holds(finished(bound(named, plain, given, words), finished_from(given), finished_words()), low), False]:
+    """No word of a positional argument is released: the caller owns its value."""
+    return rewrite(finished_call_releases_what_it_owns(named, plain, given, words, fits),
+                   absent(named, plain, low, given, words, positional))

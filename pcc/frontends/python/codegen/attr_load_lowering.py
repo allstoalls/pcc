@@ -115,7 +115,8 @@ class AttrLoadLoweringMixin:
                 if expr.name == "name":
                     return ("str", "pcc")
                 if expr.name == "cache_tag":
-                    return ("none", None)
+                    # As pcc/stdlib/sys.py says.
+                    return ("str", "pcc-" + str(PYTHON_TARGET_MAJOR) + str(PYTHON_TARGET_MINOR))
             if (module == "sys" and isinstance(expr.obj.obj, Name)
                     and expr.obj.name == "version_info"
                     and not self._sys_attribute_is_assigned("version_info")):

@@ -1246,14 +1246,23 @@ def test_win64_receipt_rejects_missing_stale_or_mismatched_evidence(
         gate.verify_win64_callback_receipt(directory, runtime, "current-run")
 
 
-@pytest.mark.parametrize("failure", (None, "compile", "execution", "runtime-drift"))
+@pytest.mark.parametrize("failure", (None, "compile", "wrong-route", "wrong-target", "execution", "runtime-drift"))
 def test_win64_native_probe_records_one_compile_and_fails_closed(
     tmp_path, monkeypatch, admitted, failure,
 ):
     _source, runtime = admitted
-    from pcc.frontends.python import pipeline
+    from pcc.frontends.python import pipeline, pipeline_modes, pipeline_targets
     from tests.python import test_windows_direct_scalar_call_args as probe
 
+    # A real route-selection check, not a fake implementation of the route.
+    selectors = pipeline_modes.DIRECT_INDEXED_ROUTE_ENV
+    for name in selectors:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PCC_SELF_LINK", "pcc")
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    monkeypatch.setenv("PCC_GPU_BACKEND", "none")
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: (
+        "x86_64-unknown-linux-gnu" if failure == "wrong-target" else probe.TARGET))
     runtime["target"] = probe.TARGET
     monkeypatch.setenv("PCC_NATIVE_OBJECT_GATE_RUN_ID", "host-control-run")
     monkeypatch.setenv("PCC_GC_BACKEND", "4")
@@ -1266,14 +1275,37 @@ def test_win64_native_probe_records_one_compile_and_fails_closed(
 
     def compile_program(source, binary, **options):
         calls.append((source, binary, options))
+        assert "target_triple" not in options
+        route_options = dict(backend=options["backend"], emit_llvm_only=False,
+                             python_library=False, gpu_backend=None)
+        assert not pipeline_modes.select_direct_indexed_route(target_triple=probe.TARGET, **route_options)
+        assert all(name not in os.environ for name in selectors)
+        selected = pipeline_modes.select_direct_indexed_route(target_triple=None, **route_options)
+        try:
+            assert set(selected) == set(selectors) and all(os.environ[name] == "1" for name in selectors)
+        finally:
+            pipeline_modes.restore_direct_indexed_route(selected)
+        assert all(name not in os.environ for name in selectors)
+        events = options["profile"]["events"]
+        events.append({"name": "collect_relative_module_closure", "ms": 1, "detail": "not persisted"})
+        # Read while compilation still owns the open stream: no dependence
+        # on finally/close if the watchdog forcibly terminates the process.
+        live = [json.loads(line) for line in (work / "compile.progress.jsonl").read_text().splitlines()]
+        assert live[-1]["name"] == "collect_relative_module_closure" and "detail" not in live[-1]
         if failure == "compile":
             raise RuntimeError("deliberate compile failure")
+        events.append({"name": "link_self_text_ir" if failure == "wrong-route" else
+                       "link_self_direct_native_object_driver", "ms": 2})
+        events.append({"name": "compile_python_total", "ms": 3})
         Path(binary).write_bytes(expected_binary)
 
     def execute(command, *, env, timeout):
         assert "PCC_GC_BACKEND" not in env
         executions.append((command, env, timeout))
         assert command == [str(work / "win64_home_callback.exe")] and timeout == 10
+        running = json.loads((work / "win64-home-callback.json").read_text())
+        assert running["status"] == "RUNNING" and running["executions"] == []
+        assert running["binary_sha256"] == gate.sha(Path(command[0]))
         if failure == "runtime-drift":
             Path(runtime["path"]).write_bytes(b"changed runtime")
         return subprocess.CompletedProcess(command, 124 if failure == "execution" else 0,
@@ -1290,14 +1322,26 @@ def test_win64_native_probe_records_one_compile_and_fails_closed(
     else:
         with pytest.raises((AssertionError, RuntimeError)):
             probe.test_native_win64_home_space_and_rooted_callback(work, Path(runtime["path"]), capfd)
+    if failure == "wrong-target":
+        assert not calls and not executions
+        assert not (work / "win64-home-callback.json").exists()
+        return
     assert len(calls) == 1
     source, binary, options = calls[0]
-    assert options == {"backend": "self", "ir_scaffold_mode": "on",
-                       "runtime_archive": runtime["path"], "object_inputs": (str(work / "win64_home_callback.obj"),),
-                       "target_triple": probe.TARGET}
+    assert {key: value for key, value in options.items() if key != "profile"} == {
+        "backend": "self", "ir_scaffold_mode": "on", "runtime_archive": runtime["path"],
+        "object_inputs": (str(work / "win64_home_callback.obj"),),
+    }
     record = json.loads((work / "win64-home-callback.json").read_text())
     assert record["status"] == ("PASS" if failure is None else "FAIL")
-    assert len(executions) == (0 if failure == "compile" else 1)
+    assert len(executions) == (0 if failure in ("compile", "wrong-route") else 1)
+    progress = [json.loads(line) for line in (work / "compile.progress.jsonl").read_text().splitlines()]
+    assert progress[0]["event"] == "start"
+    events = options["profile"]["events"]
+    assert [(row["name"], row["ms"]) for row in progress[1:]] == [(e["name"], e["ms"]) for e in events]
+    assert all(set(row) == {"event", "name", "ms", "pid", "end_ns"} for row in progress[1:])
+    assert len(events) == (1 if failure == "compile" else 3)
+    assert "not persisted" not in json.dumps(progress) and events[0]["detail"] == "not persisted"
     assert "assert result == 616" in probe.MANAGED_CALLBACK_SOURCE
     assert 'assert caller_only[0]["answer"] == 73' in probe.MANAGED_CALLBACK_SOURCE
     assert "PCC_GC_BACKEND" not in probe.MANAGED_CALLBACK_SOURCE

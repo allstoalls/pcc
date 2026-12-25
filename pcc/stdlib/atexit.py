@@ -2,6 +2,9 @@
 
 from pcc.extern import c_obj, c_void, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _report_ignored = extern("py_err_report_ignored", (c_obj, c_obj, c_obj), c_void)
 
 # (function, positional arguments, keyword arguments), the oldest first.

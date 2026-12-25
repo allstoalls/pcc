@@ -17,6 +17,9 @@ from pcc.unsafe import (
     store_i32 as _store_i32, store_i64 as _store_i64, strlen as _strlen,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "win32":
     raise ImportError("readline is not implemented for Windows")
 _library = _open_library(

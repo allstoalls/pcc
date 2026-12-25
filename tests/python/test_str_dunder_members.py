@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.python.codegen.unary_call_lowering import NATIVE_STR_TYPE_MEMBERS
+from tests.python.builtin_type_members import NATIVE_STR_TYPE_MEMBERS
 from tests.python.test_text_type_members import REPO_ROOT, _run_cpython, _run_pcc
 
 

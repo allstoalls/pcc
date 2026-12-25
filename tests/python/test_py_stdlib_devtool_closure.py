@@ -35,7 +35,7 @@ def _write_zipapp_source(root):
     (package / "data.txt").write_bytes(b"developer tool payload\n")
 
 
-def test_compileall_reports_no_cpython_bytecode_honestly(tmp_path):
+def test_compileall_results_match_cpython(tmp_path):
     missing = tmp_path / "missing.py"
     assert port_compileall.compile_file(missing, quiet=2) is True
     assert host_compileall.compile_file(missing, quiet=2) is True
@@ -47,8 +47,8 @@ def test_compileall_reports_no_cpython_bytecode_honestly(tmp_path):
 
     source = tmp_path / "module.py"
     source.write_text("VALUE = 42\n", encoding="utf-8")
-    assert port_compileall.compile_file(source, quiet=2) is False
-    assert not (tmp_path / "__pycache__").exists()
+    assert port_compileall.compile_file(source, quiet=2) is True
+    assert host_compileall.compile_file(source, quiet=2) is True
 
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -66,10 +66,6 @@ def test_compileall_reports_no_cpython_bytecode_honestly(tmp_path):
     assert port_compileall.compile_dir(nested, maxlevels=0, quiet=2) is True
     assert host_compileall.compile_dir(nested, maxlevels=0, quiet=2) is True
     assert port_compileall.compile_dir(nested, maxlevels=-1, quiet=2) is True
-    with pytest.raises(NotImplementedError, match="symlink destination"):
-        port_compileall.compile_file(
-            child / "module.py", quiet=2, limit_sl_dest=nested
-        )
 
 
 @pytest.mark.parametrize("module_name", ["cProfile", "compileall", "zipapp"])
@@ -175,7 +171,7 @@ with zipfile.ZipFile(%(generated_archive)r) as archive:
         env=no_host_env,
     )
     assert actual.returncode == 0, actual.stdout + actual.stderr
-    assert not (tmp_path / "__pycache__").exists()
+    assert [path.name for path in (tmp_path / "__pycache__").iterdir()] == ["native-compile.pcc-315.pyc"]
     expected = subprocess.run(
         [sys.executable, str(src)],
         text=True,
@@ -184,8 +180,5 @@ with zipfile.ZipFile(%(generated_archive)r) as archive:
         env=env,
     )
     assert expected.returncode == 0, expected.stdout + expected.stderr
-    assert "compileall-source False\n" in actual.stdout
     assert "compileall-source True\n" in expected.stdout
-    assert actual.stdout.replace(
-        "compileall-source False\n", "compileall-source True\n"
-    ) == expected.stdout
+    assert actual.stdout == expected.stdout

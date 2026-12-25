@@ -8,6 +8,9 @@ import sys as _sys
 
 from pcc.extern import c_int, c_int64, c_obj, c_rawptr, c_void, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _write_traceback = extern("pcc_fault_write_traceback", (c_int64, c_int64, c_int64), c_void)
 _write_native_stack = extern("pcc_fault_write_native_stack", (c_int64,), c_void)
 _watch_start = extern(

@@ -771,12 +771,13 @@ class MethodCallFallbackLoweringMixin:
             # TypeError for arguments, and publish its new tuple.
             return self._emit_slot_call_object(expr, label="float.as_integer_ratio")
         if (isinstance(obj_ty, (IntType, FloatType, BoolType))
-                and attr.name not in ("from_number", "__getformat__")
+                and attr.name != "__getformat__"
                 and not self._expr_looks_cpython(attr.obj)):
             # The int (bool through int) or float type namespace or object
-            # has the member, or the load raises AttributeError. The two
-            # names left out are CPython's and not native. A positional call loads the unbound member, so its
-            # argument errors name the defining type, as a direct call does.
+            # has the member, or the load raises AttributeError. The name
+            # left out is CPython's and not native. A positional call loads
+            # the unbound member, so its argument errors name the defining
+            # type, as a direct call does.
             return self._emit_slot_method_call(expr, "number." + attr.name)
         if isinstance(obj_ty, (IntType, FloatType, BoolType)):
             # Numeric method call (``int.to_bytes``, ``float.is_integer``,

@@ -20,7 +20,7 @@ import _pcc_type_alias
 from _pcc_type_alias import GenericAlias, Union
 from _typing import (
     ForwardRef, Generic, NoDefault, Protocol, TypeAliasType, TypeVar, _GenericAlias, _SpecialForm,
-    _type_check, _type_convert, _type_repr, _union,
+    _module_of_caller, _type_check, _type_convert, _type_repr, _union,
 )
 
 Text = str
@@ -284,7 +284,7 @@ class NewType:
         self.__qualname__ = name
         self.__name__ = name.rpartition(".")[-1]
         self.__supertype__ = tp
-        self.__module__ = "typing"
+        self.__module__ = _module_of_caller() or "typing"
 
     def __call__(self, x):
         return x

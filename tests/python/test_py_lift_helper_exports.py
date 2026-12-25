@@ -26,7 +26,7 @@ PROVIDERS = (
     ("builtin_function_values", "inject_builtin_function_values", ("module",)),
     ("class_body_statements", "lower_class_body_statements", ("class_name", "body", "in_function")),
     ("class_body_statements", "refuse_conditional_fields", ("body",)),
-    ("method_decorators", "split_general_method_decorators", ("body",)),
+    ("method_decorators", "split_general_method_decorators", ("body", "abstract")),
     ("method_decorators", "drop_superseded_overloads", ("body", "overload_names", "typing_aliases")),
     # The scopes assignment expressions bind in (assignment_expressions.py).
     ("assignment_expressions", "bind_generator_walruses", ("args", "body", "names")),

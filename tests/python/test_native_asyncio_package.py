@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -39,3 +40,32 @@ def test_program_matches_cpython(name, tmp_path, pcc_runtime_archive, monkeypatc
     unavailable="CPython closes these connections since 3.15.3" if sys.version_info < (3, 15, 3) else None)
 def test_server_callbacks_match_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
     _compare("asyncio_server_callbacks_program.py", tmp_path, pcc_runtime_archive, monkeypatch)
+
+
+@pytest.mark.integration
+def test_modules_that_read_another_process_fail_to_import(tmp_path, pcc_runtime_archive, monkeypatch):
+    """asyncio.tools needs CPython's _remote_debugging, which finds CPython's
+    own structures in the memory of another process."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    main = tmp_path / "program.py"
+    main.write_text(textwrap.dedent("""
+        import asyncio
+        import asyncio.proactor_events as proactor
+
+        print(asyncio.proactor_events is proactor, proactor.__all__)
+        try:
+            import asyncio.tools
+        except ImportError as error:
+            print(type(error).__name__, error.name, error)
+        try:
+            import asyncio.__main__
+        except ImportError as error:
+            print(type(error).__name__, error.name, error)
+    """), encoding="utf-8")
+    monkeypatch.setenv("PCC_SELF_LINK", "pcc")
+    binary = tmp_path / "program.bin"
+    compile_python(str(main), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    run = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    missing = "ModuleNotFoundError _remote_debugging No module named '_remote_debugging'\n"
+    assert (run.returncode, run.stdout, run.stderr) == (0, "True ('BaseProactorEventLoop',)\n" + missing * 2, "")

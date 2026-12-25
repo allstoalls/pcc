@@ -15,6 +15,11 @@ None``) or lists it in ``__all__``, the import itself fetches the object
 under its own name. ``from typing import *`` stands for the names that the
 module mentions, and ``getattr(typing, "Optional")`` for ``typing.Optional``.
 
+Where a program uses the module ``typing`` itself (``getattr(typing, name)``,
+``dir(typing)``, ``typing.__all__``), it reads a module global that holds the
+module object of pcc/stdlib/typing.py. The import scan then puts every owned
+module into the program.
+
 Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own, a
 call ``cast(T, value)`` is ``value``, and ``@final`` puts ``__final__`` into
 the body of its class.
@@ -29,8 +34,8 @@ from __future__ import annotations
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.type_parameter_names import typing_value
 from pcc.frontends.python.py_ast import (
-    Arg, Assign, Attr, BoolLit, BoolType, Call, ClassDef, ClassType, DynType, ExceptHandler, For, FuncDef, If,
-    Import, ImportFrom, ListExpr, Module, Name, StrLit, Subscript, TupleExpr, Type,
+    Arg, Assign, Attr, BoolLit, BoolType, Call, ClassDef, ClassType, Delete, DynType, ExceptHandler, For, FuncDef,
+    If, Import, ImportFrom, ListExpr, Module, Name, StrLit, StrType, Subscript, TupleExpr, Type,
 )
 
 _DYN = DynType(name="dyn")
@@ -97,8 +102,10 @@ _FUNCTION_MODULES = {
 # A call of one of these gets it as the argument ``_module``, for the object's
 # ``__module__``.
 _MADE_IN_MODULE = ("ParamSpec", "TypeAliasType", "TypeVar", "TypeVarTuple")
+# The global that holds the module itself.
+_MODULE = "_pcc_typing_module"
 # What ``from typing import *`` binds.
-_STAR_NAMES = frozenset(VALUE_MODULES) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
+STAR_NAMES = frozenset(VALUE_MODULES) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
 
 
 class _Uses:
@@ -232,6 +239,7 @@ class _Rewrite:
         self.values = {}  # local name -> the global to read instead
         self.fetched = {}  # local names that their import fetches
         self.imports = {}  # owned module -> its (name, alias) pairs
+        self.reads_module = False
 
     def want(self, name: str, local: str) -> str:
         owner = VALUE_MODULES.get(name) or _FUNCTION_MODULES[name]
@@ -300,6 +308,9 @@ class _Rewrite:
         if isinstance(node, Name):
             local = self.values.get(node.ident)
             if local is None:
+                if node.ident in self.uses.modules:
+                    self.reads_module = True
+                    return Name(node.span, _DYN, _MODULE)
                 return node
             return self.value(self.uses.names[node.ident], node.span)
         if isinstance(node, Attr):
@@ -308,6 +319,11 @@ class _Rewrite:
                 return BoolLit(node.span, BoolType(name="bool"), False)
             if name in VALUE_MODULES:
                 return self.value(name, node.span)
+            if name in STAR_NAMES:
+                return node
+        elif isinstance(node, Delete):
+            targets = self.kept(node.targets, _is_name)
+            return node if targets is node.targets else _py_ast_node_replace(node, {"targets": targets})
         changes = {}
         member = _member_read(node, self.uses)
         if member is not node:
@@ -388,6 +404,10 @@ class _Rewrite:
         return result
 
 
+def _is_name(node, _uses) -> bool:
+    return isinstance(node, Name)
+
+
 def _is_compile_time_decorator(decorator, uses) -> bool:
     name = _typing_name(decorator, uses)
     if name == "overload":
@@ -432,7 +452,7 @@ def _expand_star_imports(module: Module) -> Module:
     _find_uses(module.body, uses)
     names = []
     for name in sorted(uses.read):
-        if name in _STAR_NAMES:
+        if name in STAR_NAMES:
             names.append((name, None))
     body = []
     for statement in module.body:
@@ -470,10 +490,14 @@ def lower_typing_values(module: Module) -> Module:
     body = rewrite.nodes(module.body)
     if body is module.body:
         return module
-    if not rewrite.imports:
+    if not rewrite.imports and not rewrite.reads_module:
         return _py_ast_node_replace(module, {"body": body})
     imports = []
     span = module.body[0].span
+    if rewrite.reads_module:
+        # The import statement leaves the module to the compiler.
+        imports.append(Assign(span, (Name(span, _DYN, _MODULE),), Call(
+            span, _DYN, Name(span, _DYN, "__import__"), (StrLit(span, StrType(name="str"), "typing"),), ())))
     for owner in sorted(rewrite.imports):
         pairs = []
         for name, local in rewrite.imports[owner]:

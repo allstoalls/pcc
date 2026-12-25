@@ -373,6 +373,13 @@ SITE_BUILTIN_MODULES = {
     "quit": "_pcc_site",
 }
 SITE_BUILTIN_NAMES = tuple(SITE_BUILTIN_MODULES)
+# What a call of one of them imports. A program that may call it links that.
+SITE_BUILTIN_CALL_MODULES = {
+    "copyright": "_pyrepl.pager",
+    "credits": "_pyrepl.pager",
+    "help": "pydoc",
+    "license": "_pyrepl.pager",
+}
 
 # The builtin classes that are written in Python and the module of each: a
 # module that names one without binding it imports it from there.

@@ -3,6 +3,9 @@
 import sys as _sys
 from time import time as _time
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "win32":
     raise ImportError("_multiprocessing is not implemented for Windows")
 
@@ -295,24 +298,6 @@ def sem_unlink(name, /):
         raise _failure()
 
 
-# How the sources of spawn, resource_tracker and forkserver begin.
-_COMMANDS = ("from multiprocessing.", "import sys; from multiprocessing.")
-
-
-def _run_command():
-    """Do what multiprocessing started this process for. Its processes are
-    the interpreter with ``-c`` and a source that imports one of its modules;
-    here the interpreter is the program itself, whose ``main`` calls this
-    before the program's own module runs."""
-    words = _sys.argv
-    at = 1
-    while at < len(words) and words[at][:1] == "-" and words[at] != "-c":
-        at += 2 if words[at] == "-X" else 1
-    if at + 1 >= len(words) or words[at] != "-c" or not words[at + 1].startswith(_COMMANDS):
-        return
-    from types import ModuleType
-
-    main = _sys.modules["__main__"] = ModuleType("__main__")
-    _sys.argv = ["-c"] + words[at + 2:]
-    exec(words[at + 1], main.__dict__)
-    _sys.exit()
+# The startup dispatcher is linked as a normal dependency, without loading
+# this platform-specific semaphore provider on ordinary program startup.
+from _pcc_multiprocessing_start import _COMMANDS, _run_command

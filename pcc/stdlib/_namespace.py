@@ -12,6 +12,7 @@ from pcc.extern import c_int64, c_obj, c_str, c_void, extern
 _thread_ident = extern("py_threading_get_ident", (), c_int64)
 _set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
 _add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
+_refuse_weakrefs = extern("py_class_refuse_weakrefs", (c_obj,), c_void)
 
 _shown = set()  # (id, thread) of the namespaces whose repr is running
 
@@ -61,16 +62,40 @@ class SimpleNamespace:
         return result
 
 
-def _module_init(self, name, doc=None):
+_refuse_weakrefs(SimpleNamespace)
+
+
+def _module_init(self, *args, **kwargs):
+    given = len(args) + len(kwargs)
+    if given > 2:
+        raise TypeError(f"module() takes at most 2 {'' if args else 'keyword '}arguments ({given} given)")
+    if not args and "name" not in kwargs:
+        raise TypeError("module() missing required argument 'name' (pos 1)")
+    values = [*args, None, None]
+    for key in kwargs:
+        if key != "name" and key != "doc":
+            raise TypeError(f"module() got an unexpected keyword argument {key!r}")
+        at = 0 if key == "name" else 1
+        if at < len(args):
+            raise TypeError(f"argument for module() given by name ({key!r}) and position ({at + 1})")
+        values[at] = kwargs[key]
+    name = values[0]
     if not isinstance(name, str):
         raise TypeError("module() argument 'name' must be str, not "
                         + ("None" if name is None else type(name).__name__))
     namespace = self.__dict__
     namespace["__name__"] = name
-    namespace["__doc__"] = doc
+    namespace["__doc__"] = values[1]
     namespace["__package__"] = None
     namespace["__loader__"] = None
     namespace["__spec__"] = None
+
+
+def _module_parameters(self, name, doc=None):
+    """What inspect.signature shows of ``_module_init``."""
+
+
+_module_init.__wrapped__ = _module_parameters
 
 
 def give_module_constructor(module_type):

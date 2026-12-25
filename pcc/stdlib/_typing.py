@@ -31,6 +31,13 @@ class _NoDefaultType:
 
 NoDefault = _NoDefaultType()
 _cache = {}
+# For calls that running source makes, typing.py puts a function here that
+# names the calling module; in compiled code the compiler passes the name.
+_callers = []
+
+
+def _module_of_caller():
+    return _callers[0]() if _callers else None
 
 
 def _is_dunder(attr):
@@ -305,6 +312,8 @@ class _TypeParameter:
         if constraints and bound is not None:
             raise TypeError("Constraints cannot be combined with bound=...")
         self.__name__ = name
+        if module is None:
+            module = _module_of_caller()
         if module is not None:
             self.__module__ = module
         self._bound = bound
@@ -408,7 +417,7 @@ TypeVar.__module__ = "typing"
 def _type_parameter(name, bound, constraints, default):
     """The TypeVar of a type parameter list. The last three are functions,
     called when their attribute is first read, or None."""
-    result = TypeVar(name, infer_variance=True)
+    result = TypeVar(name, infer_variance=True, _module="typing")
     if bound is not None:
         result._bound = _unread
         result._evaluators["bound"] = bound
@@ -436,6 +445,8 @@ class TypeAliasType:
         self.__name__ = name
         self.__qualname__ = name if qualname is None else qualname
         self.__type_params__ = tuple(type_params)
+        if _module is None:
+            _module = _module_of_caller()
         if _module is not None:
             self.__module__ = _module
         self._value = value
@@ -639,7 +650,16 @@ def _annotated_names(cls):
     if isinstance(names, tuple):
         # The module that defines the class compiled only the names.
         return names
-    return tuple(cls.__annotations__)
+    try:
+        return tuple(cls.__annotations__)
+    except NameError:
+        try:
+            import annotationlib
+        except ModuleNotFoundError:
+            pass
+        else:
+            return tuple(annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF))
+        raise
 
 
 def _get_protocol_attrs(cls):

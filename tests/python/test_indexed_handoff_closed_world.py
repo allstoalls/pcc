@@ -25,13 +25,15 @@ SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
 WARNINGS_MODULES = {
     "warnings", "_py_warnings", "_warnings", "_contextvars", "_thread", "linecache", "_pcc_type_alias",
     # sys.implementation is built by the owned SimpleNamespace provider.
-    "sys", "_namespace", "_pcc_site", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
+    "sys", "_namespace", "pcc.driver.python_target", "_pcc_audit",
 }
-# What the first and the second need, functools and inspect with traceback,
-# is linked for a program that uses warnings.deprecated or runs coroutines.
-UNLINKED_IMPORT_FUNCTIONS = {
-    "user__py_warnings_deprecated___call__", "user__py_warnings__warn_unawaited_coroutine",
-}
+# _thread.exit is an owned function, not the interactive site builtin.
+# Keep those providers' independent source/positive admission obligations.
+SITE_EXIT_PROVIDERS = {"_pcc_site", "_sitebuiltins"}
+# The decorator still needs unlinked imports; only its call is a whole-body
+# stub. Coroutine warnings use a native conditional missing-import path.
+UNLINKED_IMPORT_FUNCTIONS = {"user__py_warnings_deprecated___call__"}
+COROUTINE_WARNING = "user__py_warnings__warn_unawaited_coroutine"
 HASH_MODULES = {"hashlib", "_hashlib", "_blake2", "_hash_blocks"}
 # json.encoder writes a frozendict as an object.
 JSON_MODULES = {"json", "json.decoder", "json.encoder", "json.scanner", "_pcc_frozendict"}
@@ -117,8 +119,124 @@ def _check_body_guard(provider_text, symbol):
     return len(replacements)
 
 
-def test_handoff_owned_import_census_source_policy():
-    """Source-only census catches imports inside every owned provider body."""
+def _check_strict_stub_inventory(text):
+    stubs = {definition.group(1) for definition in re.finditer(
+        DEFINITION.pattern + r"(?:(?!^\})[^\n]*\n)*?[^\n]*strict\.nolib\.stub", text, re.M)}
+    assert stubs == UNLINKED_IMPORT_FUNCTIONS, ("closure contains native fallback stub", stubs)
+    assert not CPY_CALL.search(text), "closure contains a CPython fallback call"
+
+
+def _check_coroutine_warning_import_branch(text):
+    # Handoff never calls this independent provider. Verify actual native
+    # control flow: only a non-None origin needs the deferred traceback.
+    body = _function(text, COROUTINE_WARNING).group("body")
+    parts = re.split(r"^([\w.$]+):\s*\n", body, flags=re.M)
+    assert not parts[0].strip() and len(parts) % 2 == 1
+    blocks = dict(zip(parts[1::2], parts[2::2]))
+    assert len(blocks) == (len(parts) - 1) // 2
+    edges = {}
+    for label, block in blocks.items():
+        tail = block.strip().splitlines()[-1].strip()
+        if tail.startswith("br "):
+            edges[label] = re.findall(r"label %([\w.$]+)", tail)
+            assert len(edges[label]) == (2 if tail.startswith("br i1 ") else 1)
+            assert set(edges[label]) <= blocks.keys()
+        else:
+            assert tail.startswith("ret ") or tail == "unreachable", tail
+            edges[label] = []
+
+    def reachable(start, blocked=()):
+        seen = set()
+        stack = [start]
+        while stack:
+            label = stack.pop()
+            if label not in seen and label not in blocked:
+                seen.add(label)
+                stack.extend(edges[label])
+        return seen
+
+    attr, = re.findall(r"(%[\w.$]+) = call ptr \(ptr, ptr\) @py_obj_getattr\([^\n]*@\.pyattr\.cr_origin,", body)
+    (identity_label, identity), = [(label, match) for label, block in blocks.items()
+        for match in re.finditer(
+            r"(?P<none>%[\w.$]+) = load ptr, ptr @py_None\n"
+            r"  (?P<eq>%[\w.$]+) = icmp eq ptr " + re.escape(attr) + r", (?P=none)\n"
+            r"  (?P<neg>%[\w.$]+) = xor i1 (?P=eq), 1\n"
+            r"(?:[^\n]*\n)*?  br i1 (?P=neg), label %(?P<yes>[\w.$]+), label %(?P<no>[\w.$]+)", block)]
+    yes = reachable(identity.group("yes"))
+    no = reachable(identity.group("no"))
+    assert identity_label in reachable(next(iter(blocks)))
+    (missing_label, missing_name), = [(label, match.group(1)) for label, block in blocks.items()
+        for match in re.finditer(r"@py_raise_module_not_found\(ptr (@[\w.$]+), ptr null\)", block)]
+    traceback_bytes = "".join("\\%02X" % ord(c) for c in "traceback\0")
+    assert re.search(r"^" + re.escape(missing_name) + r" = internal constant \[10 x i8\] c\""
+                     + re.escape(traceback_bytes) + r"\"$", text, re.M)
+    assert missing_label in yes - no
+    assert missing_label not in reachable(next(iter(blocks)), (identity_label,))
+    linecache_label, = [label for label, block in blocks.items()
+        if re.search(r"(?P<address>%[\w.$]+) = getelementptr inbounds \[10 x i8\], ptr @\.pcc\.compiled\.mod\.linecache, i32 0, i32 0\n"
+                     r"(?:[^\n]*\n)*?[^\n]*@py_compiled_module_import_by_name\(ptr (?P=address)\)", block)]
+    assert linecache_label in yes - no and missing_label in reachable(linecache_label)
+    assert edges[missing_label] == ["err.exit"]
+
+    # Follow the actual owned module receiver into its warning method
+    # snapshot, then both concrete invoke paths using that same callable slot.
+    (receiver_label, receiver), = [(label, m.group(1)) for label, block in blocks.items()
+        for m in re.finditer(r"@pcc_gc_root_copy\(ptr (%[\w.$]+), ptr @\.modvar\._py_warnings\._wm\)", block)]
+    (method_label, lookup), = [(label, match) for label, block in blocks.items()
+        for match in re.finditer(
+            r"(?P<owner>%[\w.$]+) = load ptr, ptr " + re.escape(receiver) + r"\n"
+            r"(?:[^\n]*\n)*?  (?P<fun>%[\w.$]+) = call ptr \(ptr, ptr, ptr, ptr\) @py_obj_load_method_snapshot\(ptr (?P=owner), ptr getelementptr inbounds \(\[5 x i8\], ptr @\.pyattr\.warn, i32 0, i32 0\),[^\n]*\)\n"
+            r"  store ptr (?P=fun), ptr (?P<slot>%[\w.$]+)", block)]
+    slot = re.escape(lookup.group("slot"))
+    snapshot, = [label for label, block in blocks.items()
+        if re.search(r"(?P<fun>%[\w.$]+) = load ptr, ptr " + slot + r"\n"
+                     r"(?:[^\n]*\n)*?[^\n]*@py_obj_call_method_snapshot\(ptr (?P=fun),", block)]
+    ordinary, = [label for label, block in blocks.items()
+        if re.search(r"@py_obj_call_slots\(ptr " + slot + r",", block)]
+    assert {receiver_label, method_label, snapshot, ordinary} <= no - yes
+    assert not ({receiver_label, snapshot, ordinary} & reachable(next(iter(blocks)), (identity_label,)))
+    assert method_label in reachable(receiver_label)
+    assert {snapshot, ordinary} <= reachable(method_label)
+    assert not ({snapshot, ordinary} & reachable(missing_label))
+    return identity.group(0), missing_name, receiver, lookup.group(0)
+
+
+def _check_coroutine_warning_negative_controls(text):
+    body = _function(text, COROUTINE_WARNING).group(0)
+    identity, missing_name, receiver, lookup = _check_coroutine_warning_import_branch(text)
+    # Retain actual body and exact referenced constant for compact mutants.
+    missing_global, = re.findall(r"^" + re.escape(missing_name) + r" = [^\n]+$", text, re.M)
+    witness = missing_global + "\n" + body
+    assert _check_coroutine_warning_import_branch(witness)
+    stub = re.search(r"^define[^\n]*@user__py_warnings_deprecated___call__\([^\n]*\)[^\n]*\{\n.*?^\}", text, re.M | re.S)
+    assert stub is not None
+    strict = stub.group(0) + "\n" + body
+    _check_strict_stub_inventory(strict)
+    with pytest.raises(AssertionError):
+        _check_strict_stub_inventory(strict.replace("@user__py_warnings_deprecated___call__", "@wrong_stub"))
+    with pytest.raises(AssertionError):
+        _check_strict_stub_inventory(strict + "\n" + stub.group(0).replace("@user__py_warnings_deprecated___call__", "@extra_stub"))
+    with pytest.raises(AssertionError):
+        _check_strict_stub_inventory(strict.replace("@py_obj_load_method_snapshot", "@py_cpy_load_method_snapshot"))
+    branch = re.search(r"br i1 (%[\w.$]+), label %([\w.$]+), label %([\w.$]+)", identity)
+    assert branch is not None
+    original = branch.group(0)
+    mutations = (
+        (original, "br i1 " + branch.group(1) + ", label %" + branch.group(3) + ", label %" + branch.group(2)),
+        (original, "br label %" + branch.group(2)),
+        (missing_global, missing_global.replace("\\74\\72", "\\70\\71", 1)),
+        ("ptr " + receiver + ", ptr @.modvar._py_warnings._wm", "ptr " + receiver + ", ptr @wrong_owner"),
+        (lookup, lookup.replace("@.pyattr.warn", "@.pyattr.wrong")),
+    )
+    for original, replacement in mutations:
+        assert original != replacement and witness.count(original) == 1
+        with pytest.raises((AssertionError, ValueError)):
+            _check_coroutine_warning_import_branch(witness.replace(original, replacement))
+    return 3 + len(mutations)
+
+
+def test_handoff_owned_import_census_source_policy(tmp_path, monkeypatch):
+    """Exact source imports and discovery, without a compiler or runtime."""
     expected_imports = {
         PROVIDER: {"hashlib", "json", "os"},
         "hashlib": {"_blake2", "_hashlib"},
@@ -151,15 +269,20 @@ def test_handoff_owned_import_census_source_policy():
         "linecache": {"pcc.extern", "sys"},
         "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
-        # sys.__getattr__ imports _sys_tools; no provider here reads one of its names.
-        "sys": {"__future__", "_namespace", "_pcc_breakpoint", "_sys_tools", "_sys_windows", "pcc.driver.python_target", "pcc.extern", "sys"},
+        # sys has lazy import-system and tracing attributes in addition to
+        # _sys_tools. None of the handoff providers requests those names.
+        "sys": {"__future__", "_imp", "_namespace", "_pcc_breakpoint", "_pcc_watch", "_sys_tools",
+                "_sys_windows", "pcc.driver.python_target", "pcc.extern", "sys"},
         "_namespace": {"__future__", "pcc.extern"},
         "_pcc_site": {"_sitebuiltins", "sys"},
         "_sitebuiltins": {"os", "pydoc", "pydoc", "sys", "_pyrepl.pager"},
         "_pcc_audit": set(),
         "pcc.driver.python_target": set(),
     }
-    assert set(expected_imports) == EXPECTED_CLOSURE_MODULES
+    # The source census also covers the real positive site-exit owners, not
+    # merely the subset admitted by this particular handoff.
+    assert not (SITE_EXIT_PROVIDERS & EXPECTED_CLOSURE_MODULES)
+    assert set(expected_imports) == EXPECTED_CLOSURE_MODULES | SITE_EXIT_PROVIDERS
     trees = {}
     for name, expected in expected_imports.items():
         path = _provider_source(name)
@@ -188,7 +311,7 @@ def test_handoff_owned_import_census_source_policy():
     # sys constructs its implementation object from this provider, not a
     # second private class or the broader types module. Bind the exact edge.
     assert any(isinstance(node, ast.ImportFrom) and node.module == "_namespace"
-               and [(alias.name, alias.asname) for alias in node.names] == [("SimpleNamespace", "_SimpleNamespace")]
+               and ("SimpleNamespace", "_SimpleNamespace") in [(alias.name, alias.asname) for alias in node.names]
                for node in trees["sys"].body)
     assert any(isinstance(node, ast.Assign)
                and any(isinstance(target, ast.Name) and target.id == "implementation" for target in node.targets)
@@ -233,6 +356,94 @@ def test_handoff_owned_import_census_source_policy():
     # The JSON native fast path adds an extern declaration, not a provider.
     assert "pcc.extern" in scaffold and "pcc.extern" not in required
     assert "pcc.extern" not in EXPECTED_CLOSURE_MODULES
+    # The bare textual name exit occurs in _thread's definition and alias.
+    # Its actual body raises SystemExit; it never calls site.Quitter.
+    thread = trees["_thread"]
+    index, exit_def = next((i, node) for i, node in enumerate(thread.body)
+                           if isinstance(node, ast.FunctionDef) and node.name == "exit")
+    assert ast.dump(exit_def.body[-1]) == ast.dump(ast.parse("raise SystemExit").body[0])
+    alias_index, = (i for i, node in enumerate(thread.body)
+                    if ast.dump(node) == ast.dump(ast.parse("exit_thread = exit").body[0]))
+    assert index < alias_index
+    site = trees["_pcc_site"]
+    for name in ("exit", "quit"):
+        assert any(ast.dump(node) == ast.dump(ast.parse(f'{name} = Quitter("{name}", _eof)').body[0])
+                   for node in site.body)
+    assert any(isinstance(node, ast.ImportFrom) and node.module == "_sitebuiltins"
+               and [alias.name for alias in node.names] == ["Quitter", "_Helper"] for node in site.body)
+    from pcc.frontends.python import pipeline, pipeline_dependency_closure as closure
+    from pcc.frontends.python.builtin_function_values import SITE_BUILTIN_MODULES
+    assert SITE_BUILTIN_MODULES["exit"] == SITE_BUILTIN_MODULES["quit"] == "_pcc_site"
+    assert closure._linked_provider_edges("_thread", ["_pcc_site", "_types"]) == ["_types"]
+    sys_functions = {node.name: node for node in trees["sys"].body if isinstance(node, ast.FunctionDef)}
+    assert any(isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id == "_IMPORT_SYSTEM_NAMES" for target in node.targets)
+               and ast.literal_eval(node.value) == ("meta_path", "path_hooks", "path_importer_cache")
+               for node in trees["sys"].body)
+    assert any(isinstance(node, ast.If)
+               and ast.dump(node.test) == ast.dump(ast.parse("name in _IMPORT_SYSTEM_NAMES", mode="eval").body)
+               and any(isinstance(child, ast.Import) and [alias.name for alias in child.names] == ["_imp"]
+                       for child in node.body)
+               for node in ast.walk(sys_functions["__getattr__"]))
+    for name in ("gettrace", "getprofile", "settrace", "setprofile"):
+        assert any(isinstance(node, ast.Import) and [alias.name for alias in node.names] == ["_pcc_watch"]
+                   for node in ast.walk(sys_functions[name]))
+    warning_fn, = [node for node in trees["_py_warnings"].body
+                   if isinstance(node, ast.FunctionDef) and node.name == "_warn_unawaited_coroutine"]
+    origin, = [node for node in warning_fn.body if isinstance(node, ast.If)
+               and ast.dump(node.test) == ast.dump(ast.parse("coro.cr_origin is not None", mode="eval").body)]
+    assert any(isinstance(node, ast.Import) and [alias.name for alias in node.names] == ["linecache", "traceback"]
+               for node in origin.body) and not origin.orelse
+    warn_call, = [node.value for node in warning_fn.body[warning_fn.body.index(origin) + 1:]
+                  if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                  and ast.dump(node.value.func) == ast.dump(ast.parse("_wm.warn", mode="eval").body)]
+    assert [ast.dump(value) for value in warn_call.args] == [ast.dump(ast.Name(id="msg", ctx=ast.Load()))]
+    assert {kw.arg: ast.dump(kw.value) for kw in warn_call.keywords} == {
+        "category": ast.dump(ast.Name(id="RuntimeWarning", ctx=ast.Load())),
+        "stacklevel": ast.dump(ast.Constant(value=2)), "source": ast.dump(ast.Name(id="coro", ctx=ast.Load())),
+    }
+    assert closure._linked_provider_edges("_py_warnings", ["linecache", "traceback"]) == ["linecache"]
+    assert closure._linked_provider_edges("sys", ["_imp", "_pcc_watch", "_namespace"]) == ["_namespace"]
+    assert "_pcc_watch" in closure._named_provider_edges("probe", "import sys\nsys.settrace(None)\n")
+    assert "_imp" in closure._named_provider_edges("probe", "import sys\nprint(sys.meta_path)\n")
+
+    # Exercise the actual source discoverer on this exact target. Neither
+    # source paths nor names are inferred from a different host's stdlib.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(ROOT))
+    monkeypatch.setenv("PCC_REPO_ROOT", str(ROOT))
+    monkeypatch.delenv("PCC_PY_STDLIB_ROOT", raising=False)
+    monkeypatch.delenv("PCC_PACKAGE_SITE", raising=False)
+    home = tmp_path / "empty-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    previous = pipeline.select_provider_platform("arm64-apple-darwin")
+    try:
+        def discover(path, module, recursive):
+            paths, names = closure._prepare_multi_source_compile_closure(
+                [str(path)], [module], recursive_stdlib=recursive,
+                ir_scaffold_mode="on", entry_module=module)
+            assert len(paths) == len(names) == len(set(names))
+            return {name: Path(path).resolve() for name, path in zip(names, paths)}
+
+        assert discover(SOURCE, PROVIDER, False) == {
+            name: _provider_source(name).resolve() for name in EXPECTED_CLOSURE_MODULES}
+        # The bare builtins still own their site providers. Qualified thread
+        # exit, on the other hand, finds the actual _thread source owner.
+        for module, source, providers in (
+            ("thread_exit", "import _thread\n_thread.exit()\n",
+             {"_thread", "sys", "_pcc_audit", "_namespace", "pcc.driver.python_target"}),
+            ("bare_exit", "exit(3)\n", SITE_EXIT_PROVIDERS),
+            ("bare_quit", "quit(3)\n", SITE_EXIT_PROVIDERS),
+        ):
+            path = tmp_path / (module + ".py")
+            path.write_text(source, encoding="utf-8")
+            assert discover(path, module, True) == {
+                module: path.resolve(),
+                **{name: _provider_source(name).resolve() for name in providers},
+            }
+    finally:
+        pipeline.restore_provider_platform(previous)
 
 
 @pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
@@ -240,9 +451,15 @@ def test_handoff_owned_import_census_source_policy():
 def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert sys.platform == "darwin" and platform.machine() == "arm64", (
         "this independent gate requires the Darwin arm64 CI runner")
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    _check_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch, host_target_triple())
+
+
+def _check_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch, target):
+    """The same owned compile-only checks, parameterized by the target."""
     from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_module
     from pcc.frontends.python.pipeline import compile_python_multi
-    from pcc.frontends.python.pipeline_targets import host_target_triple
     from pcc.frontends.python import pipeline_import_policy as policy
     from pcc.tools.runtime_archive_provenance import codegen_checksum
     from tests.owned_ir_validation import verify_ir_bundle, verify_ir_text
@@ -267,7 +484,6 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES
     source_hashes = {name: _sha256(path.read_bytes()) for name, path in sources.items()}
-    target = host_target_triple()
     assert target.startswith(("arm64-apple-darwin", "aarch64-apple-darwin")), target
     options = dict(emit_llvm_only=True, target_triple=target,
                    ir_scaffold_mode="on", backend="self", recursive_stdlib=False)
@@ -311,10 +527,13 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         # Reject native fallback stubs and executed CPython dependencies in
         # the entire closure. Legitimate provider exception branches remain
         # legal; NotImplementedError rejection is specific to helper bodies.
-        stubs = {definition.group(1) for definition in re.finditer(
-            DEFINITION.pattern + r"(?:(?!^\})[^\n]*\n)*?[^\n]*strict\.nolib\.stub", text, re.M)}
-        assert stubs == UNLINKED_IMPORT_FUNCTIONS, "closure contains native fallback stub"
-        assert not CPY_CALL.search(text), "closure contains a CPython fallback call"
+        _check_strict_stub_inventory(text)
+        warning_index = names.index("_py_warnings")
+        warning_end = (markers[warning_index + 1].start()
+                       if warning_index + 1 < len(markers) else len(text))
+        warning_text = text[markers[warning_index].end():warning_end]
+        receipt["coroutine_warning_negative_controls"] = _check_coroutine_warning_negative_controls(warning_text)
+        del warning_text
         receipt["phase"] = "owned-whole-output-verification"
         verified_names, definitions = verify_ir_bundle(text, target=target)
         assert tuple(names) == verified_names, "owned verifier omitted a provider section"

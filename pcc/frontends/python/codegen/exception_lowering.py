@@ -33,11 +33,13 @@ from pcc.frontends.python.py_ast import (
     With,
 )
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts
+from pcc.frontends.python.codegen.class_body_scope import class_body_frame_name, class_frame_follows
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_prepare_owned_object_target,
     _for_store_owned_target,
 )
+from pcc.frontends.python.codegen.hoist_boxing import NAME_UNDEFINED
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_generator_context_leaves, emit_generator_terminal_frame_clear, funcdef_has_source_yield,
 )
@@ -787,6 +789,12 @@ class ExceptionLoweringMixin:
                 name=self._fresh("reraise.exc"),
             )
             self.builder.call(self.runtime["py_raise"], [cur])
+        elif (isinstance(stmt.exc, Call) and isinstance(stmt.exc.func, Name)
+                and stmt.exc.func.ident == NAME_UNDEFINED):
+            name = stmt.exc.args[0].value
+            self._emit_builtin_exception_and_branch(
+                "NameError", "name '" + name + "' is not defined", stmt.span, about=name)
+            return
         else:
             exc_val = self._build_exception_value(stmt.exc)
             # py_raise applies dynamic, cycle-safe implicit chaining. This
@@ -1159,7 +1167,10 @@ class ExceptionLoweringMixin:
         """Where an error raised here is located: ``span`` when it has a
         column range, otherwise the innermost expression, assignment target
         or statement being lowered (a caller that knows only its statement
-        passes that statement's line, which has no columns)."""
+        passes that statement's line, which has no columns). None when the
+        error gets its traceback entry elsewhere."""
+        if class_frame_follows(self):
+            return None
         fallback = self.module.source_span
         if span is None:
             return fallback
@@ -1958,7 +1969,11 @@ class ExceptionLoweringMixin:
     def _traceback_func_name(self) -> str:
         """The name the current frame's code object reports, as for the
         frame descriptor: a hoisted nested def or lambda is emitted as
-        ``__nested_<name>`` but runs as ``inner`` or ``<lambda>``."""
+        ``__nested_<name>`` but runs as ``inner`` or ``<lambda>``, and a
+        class body runs in the code around it."""
+        class_name = class_body_frame_name(self)
+        if class_name:
+            return class_name
         fd = self.current_func_def
         if fd is None:
             # A native lambda's body is lowered with no FuncDef, inside the
@@ -1980,6 +1995,8 @@ class ExceptionLoweringMixin:
         if span is None or self._stands_for_c_code():
             return
         span = self._error_site_span(span)
+        if span is None:
+            return
         func_ptr = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
         file_name = span.file or "<unknown>"
         file_ptr = self._pooled_cstr_ptr(file_name, ".tb.file")

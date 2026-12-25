@@ -129,6 +129,15 @@ class ProgramObjects:
         self._module_names = [str(name) for name in module_names]
         self._sibling_inits = [str(name) for name in sibling_inits]
         self._program = _digest("\n".join(self._module_names) + "\n\n" + "\n".join(self._sibling_inits))
+        # Entry code also depends on which of the same-named sibling files
+        # are the owned startup providers. Keep this separate from imported
+        # module cache identity: the latter does not start the program.
+        from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
+
+        start_calls = owned_program_start_calls(src_paths, self._module_names)
+        self._entry_program = self._program
+        if start_calls:
+            self._entry_program = _digest(self._program + "\n\n" + json.dumps(start_calls))
         self._ast_dir = ast_dir
         self._entry_module = entry_module
         self._rows = exports[0]
@@ -153,7 +162,7 @@ class ProgramObjects:
         source = os.path.abspath(str(self._src_paths[index]))
         key = _digest("\n".join([
             self._common, name, source,
-            "entry " + self._program if name == self._entry_module else "import",
+            "entry " + self._entry_program if name == self._entry_module else "import",
             _file_digest(source),
             _file_digest(os.path.join(self._ast_dir, "module_" + str(index) + ".json")),
             self._own_derived_classes(name),

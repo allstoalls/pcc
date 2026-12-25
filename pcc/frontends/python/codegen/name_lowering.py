@@ -247,16 +247,8 @@ class NameLoweringMixin:
             return self._emit_owned_namespace_runtime_value("py_abc_class", (), expr)
         if qualified == "abc.ABCMeta":
             return self._emit_owned_namespace_runtime_value("py_abc_metaclass", (), expr)
-        if qualified != "abc.abstractproperty":
-            return self._emit_owned_namespace_runtime_value(
-                "py_abc_member", (self._attr_name_ptr(qualified[4:]),), expr,
-            )
-        from pcc.frontends.python.codegen.errors import L1CodegenError
-
-        raise L1CodegenError(
-            "PCC-PY-ABC-VALUE-UNIMPLEMENTED: " + qualified
-            + " has no run-time value; it is supported only as a class statement's"
-            + " method decorator"
+        return self._emit_owned_namespace_runtime_value(
+            "py_abc_member", (self._attr_name_ptr(qualified[4:]),), expr,
         )
 
     def _emit_owned_builtin_exception_class(self, tag, expr=None):

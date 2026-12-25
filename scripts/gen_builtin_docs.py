@@ -139,7 +139,9 @@ def generate() -> str:
             if name == "__doc__" or name == "__hash__" and value is None or isinstance(value, type) or not any(texts):
                 continue
             members.setdefault(one.__name__, {})[name] = texts
-            if name[:2] == name[-2:] == "__":
+            # The descriptor of an attribute without a text must not find another type's.
+            attribute = isinstance(value, (types.GetSetDescriptorType, types.MemberDescriptorType))
+            if name[:2] == name[-2:] == "__" and not attribute:
                 special.setdefault(name, Counter())[texts] += 1
     common = {name: found.most_common(1)[0][0] for name, found in special.items() if found.total() > 1}
     own = {

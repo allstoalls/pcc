@@ -111,8 +111,9 @@ final class PccRuntime {
         write(descriptor, bytes, size);
     }
 
-    // The object lane has no catch or finally, so every exception is uncaught:
-    // it ends the main thread with this report and exit status 1 (JLS 11.3).
+    // An exception reaches here only when the shared walker did not find a
+    // handler. The first Java unwind phase still has no catch or finally.
+    // End the main thread with this report and exit status 1 (JLS 11.3).
     static void uncaught(Throwable error) {
         if (error == null) { error = new NullPointerException(); }
         if (delivering) {

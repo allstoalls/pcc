@@ -358,6 +358,7 @@ py_os_error_new = extern("py_os_error_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_file_type_kind = extern("py_file_type_kind", (c_ptr,), c_int64)
+py_func_definition = extern("py_func_definition", (c_ptr,), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -385,6 +386,7 @@ py_func_get_defaults_metadata = extern(
 py_func_get_kwdefaults_metadata = extern(
     "py_func_get_kwdefaults_metadata", (c_ptr,), c_ptr
 )
+py_func_text_signature = extern("py_func_text_signature", (c_ptr,), c_ptr)
 pcc_capi_function_text = extern("pcc_capi_function_text", (c_ptr, c_int64), c_ptr)
 pcc_class_answers_dunder_class = extern("pcc_class_answers_dunder_class", (c_ptr,), c_int64)
 py_weakref_call_object = extern("py_weakref_call_object", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -2021,8 +2023,29 @@ def _func_attribute_dict(func, create: int):
     return attrs
 
 
-def _function_module(func):
-    """NEW ``__self__`` of a builtin function: its module, once imported."""
+@c_abi_export("pcc_function_set_self")
+def _function_set_self(func, cls) -> int:
+    """Make ``cls`` the ``__self__`` of its ``__new__``. 0, or -1."""
+    members = _func_member_dict(func, 1)
+    key = py_str_new(cstr("__self__"), 8)
+    if ptr_is_null(members) == 0 and ptr_is_null(key) == 0:
+        py_dict_set(members, key, cls)
+    py_decref(key)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _builtin_function_self(func):
+    """NEW ``__self__`` of a builtin function: the type of a ``__new__``, or
+    the function's module, once imported."""
+    members = _func_member_dict(func, 0)
+    if ptr_is_null(members) == 0:
+        key = py_str_new(cstr("__self__"), 8)
+        if ptr_is_null(key) != 0:
+            return null()
+        cls = py_dict_get(members, key)
+        py_decref(key)
+        if ptr_is_null(cls) == 0 or py_err_occurred() != 0:
+            return cls
     name = py_obj_getattr_maybe(func, cstr("__module__"))
     if ptr_is_null(name) != 0:
         return null()
@@ -2379,9 +2402,27 @@ def _library_c_type(cls, name):
         if is_tagged_int(value) == 0 and load_i32(value, 8) == PY_TYPE_STR and strcmp(py_str_utf8(value), module) == 0:
             same = 1
         py_decref(value)
+    if same != 0 and strcmp(module, cstr("datetime")) == 0:
+        # _pydatetime.py's classes say they are datetime's.
+        same = _defined_in_datetime(attrs, found)
     if same != 0:
         return full
     return name
+
+
+def _defined_in_datetime(attrs, found) -> int:
+    """Whether __repr__ of the class with the namespace ``attrs`` is compiled
+    from datetime.py. ``found`` is an empty scratch word."""
+    store_ptr(found, 0, null())
+    if pcc_dict_get_name_bytes(attrs, cstr("__repr__"), 8, found) != 1:
+        return 1
+    value = load_ptr(found, 0)
+    definition = py_func_definition(value)
+    here: int = 1
+    if ptr_is_null(definition) == 0 and strcmp(load_ptr(definition, 0), cstr("datetime")) != 0:
+        here = 0
+    py_decref(value)
+    return here
 
 
 def _obj_type_name_cstr(o):
@@ -6207,6 +6248,9 @@ def _builtin_type_special(o, name):
     kind: int = _type_special_kind(name)
     if kind == 0:
         return null()
+    if tag != PY_TYPE_FUNC and tag != PY_TYPE_WEAKREF and strcmp(name, cstr("__call__")) == 0:
+        # Every class has a __call__, bound to itself, from type.
+        return null()
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
             and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
@@ -6261,7 +6305,9 @@ def _member_owner(function):
             cls = py_iter_adapter_type(8)  # range
             py_decref(cls)
             if pcc_class_owns_function(cls, function) == 0:
-                return null()
+                cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+                if ptr_is_null(cls) != 0 or pcc_class_owns_function(cls, function) == 0:
+                    return null()
         return cls
     if strcmp(owner, cstr("str")) == 0:
         return _builtin_type_class_for_tag(PY_TYPE_STR)
@@ -6359,6 +6405,9 @@ def _native_function_attribute(o, tag: int, name):
         owner = py_native_member_owner(o)
         if part != 0 and ptr_is_null(owner) == 0 and ptr_is_null(text) == 0:
             return _builtin_text(owner, text, part)  # str.maketrans
+        if part != 0 and ptr_is_null(text) == 0 and strcmp(text, cstr("__new__")) == 0:
+            # A type's allocator: the text is the same for all of them.
+            return _builtin_text(cstr("object"), text, part)
         if ptr_is_null(receiver) != 0:
             if part != 0 and ptr_is_null(text) == 0:
                 return _module_function_text(o, text, part)
@@ -6429,8 +6478,11 @@ def _execution_attribute(o, name, created, running, suspended, closed, state: in
         if ptr_is_null(descriptor) != 0:
             return null()
         if state == 1:
-            # On the stack of the thread that runs it: nothing for another one.
-            return py_frame_running(body)
+            frame = py_frame_running(body)
+            if ptr_is_null(frame) == 0 or py_err_occurred() != 0:
+                return frame
+            # Another thread runs it, and only that one can read its records.
+            # The line is that of its last suspension, or the first one.
         return py_frame_suspended(descriptor, 0 if state == 0 else py_gen_line(body), o)
     waits_for = cstr("yieldfrom") if ptr_eq(body, o) != 0 else cstr("await")
     if strcmp(name, waits_for) == 0:
@@ -6781,6 +6833,10 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return pcc_capi_function_text(o, 0)
             if strcmp(name, cstr("__text_signature__")) == 0:
                 return pcc_capi_function_text(o, 1)
+        elif strcmp(name, cstr("__text_signature__")) == 0 and _func_type_tag(o) == -4:
+            text_signature = py_func_text_signature(o)
+            if ptr_is_null(text_signature) == 0 or py_err_occurred() != 0:
+                return text_signature
         if _cstr_is_dunder_doc(name) != 0:
             none = global_load_ptr("py_None")
             py_incref(none)
@@ -6798,7 +6854,7 @@ def _py_obj_getattr_impl(o, name, fallback):
                 py_incref(self_obj)
                 return self_obj
             if py_func_kind(o) == 1:
-                self_obj = _function_module(o)
+                self_obj = _builtin_function_self(o)
                 if ptr_is_null(self_obj) == 0 or py_err_occurred() != 0:
                     return self_obj
         return _getattr_missing(o, name, fallback)
@@ -7771,6 +7827,8 @@ def py_obj_setattr(o, name, v) -> int:
             return py_annotations_store(_func_member_dict(o, 1), name, v, 1)
         if _cstr_is_dunder_code(name) != 0:
             return py_func_set_code(o, v)
+        if load_i8(name, 0) != 95 and _func_type_tag(o) == -4:
+            return _no_dict_setattr_error(o, cstr("builtin_function_or_method"), name)
         # The attribute dictionary is itself one entry of the member dict.
         if _cstr_is_dunder_dict(name) != 0 or _func_own_member(name) != 0:
             attrs = _func_member_dict(o, 1)

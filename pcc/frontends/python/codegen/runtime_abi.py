@@ -161,6 +161,8 @@ def _runtime_signatures_part_2():
     "py_obj_hash": (_I64, [_PYOBJ], False),
     "py_instance_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
     "py_instance_assign_field": (_I64, [_PYOBJ, _I32, _PYOBJ], False),
+    "py_instance_set_field_named": (_I64, [_PYOBJ, _I32, _PYOBJ, _CSTR], False),
+    "py_instance_assign_field_named": (_I64, [_PYOBJ, _I32, _PYOBJ, _CSTR], False),
     "pcc_gc_telemetry": (_I64, [_I64], False),
     }
 
@@ -820,16 +822,16 @@ def _runtime_signatures_part_19():
     # In-place list.sort with a key callable over leased slots; 0 or -1.
     "py_list_sort_keyed": (_I64, [_PYOBJ, _PYOBJ, _I64], False),
     "py_list_sort_by_keys": (_I64, [_PYOBJ, _PYOBJ, _I64], False),
-    }
-
-
-def _runtime_signatures_part_20():
-    return {
     "py_obj_index_i64": (_I64, [_PYOBJ], False),
     "py_obj_index": (_PYOBJ, [_PYOBJ], False),
     "py_obj_index_slots": (_I64, [_PTR, _PTR], False),
     "py_obj_index_i64_slots": (_I64, [_PTR], False),
     "py_index_i64_checked_slots": (_I64, [_PTR], False),
+    }
+
+
+def _runtime_signatures_part_20():
+    return {
     "py_recursion_enter": (_I64, [_PTR, _PTR], False),
     "py_recursion_leave": (_VOID, [_PTR, _I64], False),
     "py_frame_push": (_VOID, [_PTR, _PTR], False),
@@ -1304,6 +1306,7 @@ def _runtime_signatures_part_30():
     "py_unicode_error_get_field": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_unicode_error_set_field": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
     "py_unicode_error_format": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_class_mark_open_fields": (_VOID, [_PYOBJ], False),
     }
 
 
@@ -1336,13 +1339,9 @@ def _runtime_signatures_part_31():
     ),
     "py_runtime_error_if_unset": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_exc_print_unhandled": (_VOID, [_PYOBJ], False),
-    # traceback.format_exc / traceback.print_exc over the PyFrameRecord
-    # trail. The exc argument is the retained handler exception (or
-    # NULL when no exception is being handled).
+    # The text of an uncaught exception, for library modules that do not
+    # import traceback.
     "py_exc_traceback_format_exc": (_PYOBJ, [_PYOBJ], False),
-    "py_exc_traceback_format_current": (_PYOBJ, [], False),
-    "py_exc_traceback_print_current": (_VOID, [], False),
-    "py_exc_traceback_print_exc": (_VOID, [_PYOBJ], False),
     "py_exc_get_message": (_PYOBJ, [_PYOBJ], False),
     "py_stop_iteration_value": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_cause": (_PYOBJ, [_PYOBJ], False),
@@ -1367,6 +1366,7 @@ def _runtime_signatures_part_31():
     "py_metaclass_prepare": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_class_mark_slots_only": (_VOID, [_PYOBJ], False),
+    "py_class_body_namespace": (_PYOBJ, [_PYOBJ], False),
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_valueclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_exception_subclass": (_VOID, [_PYOBJ], False),
@@ -1414,6 +1414,7 @@ def _runtime_signatures_part_32():
     "py_instance_new": (_PYOBJ, [_PYOBJ], False),
     "py_object_new": (_PYOBJ, [_PYOBJ], False),
     "py_instance_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
+    "py_instance_get_field_named": (_PYOBJ, [_PYOBJ, _I32, _CSTR], False),
     "py_instance_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_getattr_default": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),

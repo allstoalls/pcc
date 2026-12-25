@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 from pcc.frontends.python import source_answers as _source_answers
-from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES, SITE_BUILTIN_MODULES
+from pcc.frontends.python.builtin_function_values import (
+    PYTHON_BUILTIN_CLASSES,
+    SITE_BUILTIN_CALL_MODULES,
+    SITE_BUILTIN_MODULES,
+)
 from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
-from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, VALUE_MODULES
+from pcc.frontends.python.typing_values import (
+    COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, STAR_NAMES, VALUE_MODULES,
+)
 
 
 def _source_class_names(source: str) -> list[str]:
@@ -172,7 +179,7 @@ def _source_import_lines(source: str, top_level_only: bool) -> list[tuple[str, b
 # One closure asks about the same source in up to nine passes. What a source
 # imports is a function of its text alone, so keep each answer; the callers
 # get copies.
-_IMPORT_SPECS: dict[tuple[bool, str], list[str]] = {}
+_IMPORT_SPECS: dict[tuple[str, str], list[str]] = {}
 _IMPORT_FROM_SPECS: dict[tuple[bool, str], list[tuple[str, list[str]]]] = {}
 _SCANS_KEPT = 1024
 
@@ -181,15 +188,15 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     """The modules that ``_scan_import_specs`` finds, scanned once per source."""
     if type(source) is not str:
         return _scan_import_specs(source, top_level_only)
-    key = (bool(top_level_only), source)
+    question = "imports" if top_level_only else "imports in any scope"
+    if program_reads_annotations():
+        question += " with annotations"
+    key = (question, source)
     kept = _IMPORT_SPECS.get(key)
     if kept is None:
         if len(_IMPORT_SPECS) >= _SCANS_KEPT:
             _IMPORT_SPECS.clear()
-        kept = _source_answers.answer(
-            "imports" if top_level_only else "imports in any scope", source,
-            lambda: _scan_import_specs(source, top_level_only),
-        )
+        kept = _source_answers.answer(question, source, lambda: _scan_import_specs(source, top_level_only))
         _IMPORT_SPECS[key] = kept
     return list(kept)
 
@@ -348,7 +355,7 @@ def _source_uses_type_union(source: str) -> bool:
     """
     if "|" not in source:
         return False
-    evaluated = reads_annotations(source) and "import annotations" not in source
+    evaluated = (reads_annotations(source) or program_reads_annotations()) and "import annotations" not in source
     for line in source.splitlines():
         at = line.find("|")
         while at >= 0:
@@ -457,7 +464,7 @@ def _source_typing_value_modules(source: str) -> list[str]:
                 found.append(VALUE_MODULES[name])
     if not spellings:
         return found
-    evaluated = reads_annotations(source) and "import annotations" not in source
+    evaluated = (reads_annotations(source) or program_reads_annotations()) and "import annotations" not in source
     marks_final = FINAL_MARK in source
     importing = False
     for line in text.splitlines():
@@ -480,6 +487,53 @@ def _source_typing_value_modules(source: str) -> list[str]:
             if names[local] in VALUE_MODULES and VALUE_MODULES[names[local]] not in found and ('"' + local + '"' in source or "'" + local + "'" in source):
                 found.append(VALUE_MODULES[names[local]])
     return found
+
+
+def _source_reads_typing_module(source: str) -> bool:
+    """Whether ``source`` uses the module typing as a value, or a name of it
+    that typing_values.py leaves to the module: ``getattr(typing, name)``,
+    ``typing.__all__``."""
+    if "typing" not in source:
+        return False
+    text = _source_import_discovery_text(source)
+    modules = _typing_imports(text)[1]
+    if not modules:
+        return False
+    literals = source.splitlines()
+    for number, line in enumerate(text.splitlines()):
+        if line.strip().startswith(("import ", "from ", "del ")):
+            continue
+        for module in modules:
+            at = line.find(module)
+            while at >= 0:
+                end = at + len(module)
+                rest = line[end:].lstrip()
+                if (at > 0 and (line[at - 1].isalnum() or line[at - 1] in "_.")
+                        or rest[:1] == "=" and rest[:2] != "=="
+                        or line[end:end + 1].isalnum() or line[end:end + 1] == "_"):
+                    pass
+                elif rest[:1] == ".":
+                    if _leading_name(rest[1:].lstrip()) not in STAR_NAMES:
+                        return True
+                elif not line[:at].endswith("getattr(") or not _names_literal(literals[number][end:]):
+                    return True
+                at = line.find(module, end)
+    return False
+
+
+def _leading_name(text: str) -> str:
+    end = 0
+    while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+        end += 1
+    return text[:end]
+
+
+def _names_literal(rest: str) -> bool:
+    """Whether ``rest``, what follows ``getattr(typing``, is ``, "Any")`` or
+    the like, which _reads_member finds."""
+    rest = rest.lstrip(", ")
+    return (rest[:1] in ("'", '"') and _leading_name(rest[1:]) in VALUE_MODULES
+            and rest[len(_leading_name(rest[1:])) + 2:].lstrip()[:1] == ")")
 
 
 def _reads_member(source: str, modules, name: str) -> bool:
@@ -633,11 +687,16 @@ _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 def _lifts_without_enum(source: str) -> bool:
     from pcc.frontends.python.enum_class_bodies import imports_enum
     from pcc.frontends.python.py_lift import parse_and_lift
+    # The answer is kept for the text. _scan_import_specs adds what the
+    # program changes.
+    outer = set_program_reads_annotations(False)
     try:
         return not imports_enum(parse_and_lift(source, "<enum-import-scan>", "<scan>").body)
     except Exception:
         # Compiling the source reports why it does not lift.
         return False
+    finally:
+        set_program_reads_annotations(outer)
 
 
 def _source_expands_every_enum(source: str) -> bool:
@@ -836,6 +895,39 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     return False
 
 
+def _source_may_call_builtin(source: str, name: str) -> bool:
+    """Whether code of ``source``, not a string or a comment, calls the builtin
+    ``name``, or reads it where no parameter or variable of that name shows.
+    A module that defines or imports the name has its own."""
+    code = _source_import_discovery_text(source)
+    called = read = bound = False
+    end = 0
+    start = code.find(name)
+    while start >= 0:
+        end = start + len(name)
+        before = code[start - 1] if start > 0 else " "
+        after = code[end] if end < len(code) else " "
+        if (before.isalnum() or after.isalnum() or before == "_" or after == "_"
+                or before == "." and code[max(start - 9, 0):start] != "builtins."):
+            start = code.find(name, end)
+            continue
+        while end < len(code) and code[end] in " \t":
+            end += 1
+        following = code[end : end + 2]
+        head = code[code.rfind("\n", 0, start) + 1 : start].lstrip()
+        if head in ("def ", "class ", "async def ") or head.startswith(("import ", "from ")):
+            return False
+        if following.startswith("("):
+            called = True
+        elif (following.startswith(":") or following.startswith("=") and following != "=="
+                or head.startswith(("def ", "async def ", "for ")) or "lambda" in head):
+            bound = True
+        else:
+            read = True
+        start = code.find(name, end)
+    return called or read and not bound
+
+
 def _formatted_source_needs_evaluator(source):
     """Read the literal scan that produced the mask. Keep a conservative
     fallback if a caller replaced that scan or the cache was evicted."""
@@ -855,12 +947,14 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
-    the module of each builtin that site adds, such as ``exit``,
+    the module of each builtin that site adds, such as ``exit``, and ``pydoc``
+    for one that may call ``help``,
     ``pdb`` for one that calls ``breakpoint``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
     ``_templatelib`` for one that may hold a template string,
-    ``_pcc_async`` for one that may hold an async generator and
+    ``_pcc_async`` for one that may hold an async generator, ``enum`` for one
+    whose enums the program's readers of annotations see, and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
     out: list[str] = []
@@ -885,6 +979,10 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     for name in SITE_BUILTIN_MODULES:
         if SITE_BUILTIN_MODULES[name] not in out and _source_names_builtin(source, (name,)):
             out.append(SITE_BUILTIN_MODULES[name])
+    for name in SITE_BUILTIN_CALL_MODULES:
+        if (SITE_BUILTIN_CALL_MODULES[name] not in out and _source_names_builtin(source, (name,))
+                and _source_may_call_builtin(source, name)):
+            out.append(SITE_BUILTIN_CALL_MODULES[name])
     if _source_names_builtin(source, ("breakpoint",)):
         out.append("_pcc_breakpoint")
         out.append("pdb")
@@ -894,12 +992,16 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if _source_uses_except_star(source):
         out.append("_pcc_exception_groups")
     if _source_uses_template_strings(source):
-        out.append("_templatelib")
+        # The second is for a copy or a pickle of a template.
+        out.extend(("_templatelib", "string.templatelib"))
     if _source_uses_async_generators(source):
         out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
+    if program_reads_annotations() and _source_expands_every_enum(source):
+        # intenum_classes leaves the enums of such a program alone.
+        out.append("enum")
     lines = _source_import_lines(source, top_level_only)
     for raw_line, at_module_scope in lines:
         if top_level_only and not at_module_scope:
@@ -1328,6 +1430,8 @@ def _source_import_discovery_line(
 # process that compiles many programs from growing without limit.
 _SCAN_CACHE_MAX_ENTRIES = 4096
 _DISCOVERY_TEXT_CACHE: dict = {}
+# Not empty: the cached texts are of a program that reads annotations.
+_DISCOVERY_TEXT_KEEPS_ENUM: list = []
 _FORMATTED_EVALUATOR_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
@@ -1566,8 +1670,16 @@ def _source_import_discovery_text(source: str) -> str:
     Import closure discovery needs lexical import statements, not a typed AST.
     Keeping newlines and indentation lets the caller distinguish module/class
     initialization from deferred function bodies. An import of ``enum`` that
-    lifting drops is blank.
+    lifting drops is blank, but not in a program that reads annotations, whose
+    enums stay classes of ``enum``.
     """
+    if program_reads_annotations() != bool(_DISCOVERY_TEXT_KEEPS_ENUM):
+        _DISCOVERY_TEXT_CACHE.clear()
+        _FORMATTED_EVALUATOR_CACHE.clear()
+        if program_reads_annotations():
+            _DISCOVERY_TEXT_KEEPS_ENUM.append(True)
+        else:
+            _DISCOVERY_TEXT_KEEPS_ENUM.clear()
     cached = _DISCOVERY_TEXT_CACHE.get(source)
     if cached is not None:
         return cached
@@ -1588,7 +1700,7 @@ def _source_import_discovery_text(source: str) -> str:
         out.append(masked_line)
         out.append("\n")
     masked = _without_lazy_keyword("".join(out))
-    if _source_expands_every_enum(source):
+    if not program_reads_annotations() and _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _DISCOVERY_TEXT_CACHE.clear()

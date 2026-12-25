@@ -66,6 +66,9 @@ def _held(source, tmp_path, target="arm64-apple-darwin"):
     ("import os, pickle\nprint(pickle.dumps(os.getcwd()))\n", set()),
     ("import os\nprint(os.__dict__)\n", _EVERY),
     ("import os\nprint(os.supports_fd)\n", _EVERY),
+    ("import os, sys\nprint(os.getcwd())\ndel os, sys\n", set()),
+    ("import os\nprint(os.nice)\ndel os.environ['A']\n", {"_posix_system"}),
+    ("import os\nnames = {}\ndel names[os]\n", _EVERY),
     ("import pathlib, sys\nprint(sys.modules)\n", _EVERY),
     ("import importlib\nimport pathlib\nprint(importlib.import_module(input()))\n", _EVERY),
     ("import os\nexec(input())\n", _EVERY),
@@ -88,7 +91,8 @@ def test_windows_has_no_posix_part(tmp_path):
 
 def test_the_library_does_not_ask_for_every_part():
     """A library module that uses os as a value would link every part into
-    each program that imports it."""
+    each program that imports it. pydoc may: only help() links it, and it asks
+    for type(os); the text of its topics has import statements."""
     unclear = []
     for path in sorted(_STDLIB.rglob("*.py")):
         name = ".".join(path.relative_to(_STDLIB).with_suffix("").parts)
@@ -97,7 +101,19 @@ def test_the_library_does_not_ask_for_every_part():
             continue
         if pipeline_os_links._names_of(source, True) is None:
             unclear.append(name)
-    assert unclear == []
+    assert unclear == ["pydoc", "pydoc_data.topics"]
+
+
+@pytest.mark.parametrize("source,names", (
+    ("import os as _os\nclass A:\n    _os = _os       # for close()\n    def f(self): self._os.nice(1)\n", ["nice"]),
+    ("import os\nx = 0.1  # if os/fs clocks differ, os is late\nos.nice(1)\n", ["nice"]),
+    ('import os\n"""Read the os-release file."""\nprint(os.__file__)\n', []),
+    ("import os\nx = '#', os\n", None),
+    ("import os\nclass A:\n    tools = os\n", None),
+    ("import os\nprint(os.__dict__)\n", None),
+))
+def test_library_text_that_uses_no_name_of_os(source, names):
+    assert pipeline_os_links._names_of(source, True) == names
 
 
 def test_every_name_of_a_part_is_read_from_its_file():

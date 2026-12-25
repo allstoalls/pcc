@@ -36,6 +36,9 @@ from pcc.unsafe import (
 )
 from pcc.stdlib import _structseq
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _native_sys.platform != "win32":
     from _time_posix import *
     from _time_posix import _clock_facts, _mktime, _read_zone
@@ -54,7 +57,6 @@ _time_monotonic_ns: "extern" = extern("py_time_monotonic_ns", (), c_obj)
 _time_perf_counter_ns: "extern" = extern("py_time_perf_counter_ns", (), c_obj)
 _time_strftime: "extern" = extern("py_time_strftime", (c_obj,), c_obj)
 _time_sleep: "extern" = extern("py_time_sleep", (c_obj,), c_obj)
-_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
 
 
 def time() -> float:
@@ -568,34 +570,3 @@ if _native_sys.platform != "win32":
         global tzname, timezone, altzone, daylight
         _read_zone()
         tzname, timezone, altzone, daylight = _zone_facts()
-
-
-if _native_sys.implementation.name == "pcc":
-    # Builtin functions in CPython: a class attribute that holds one, such as
-    # logging.Formatter.converter, does not bind it to the instance.
-    _publish_builtin(time, "time", "time", "time.time")
-    _publish_builtin(time_ns, "time", "time_ns", "time.time_ns")
-    _publish_builtin(monotonic, "time", "monotonic", "time.monotonic")
-    _publish_builtin(monotonic_ns, "time", "monotonic_ns", "time.monotonic_ns")
-    _publish_builtin(perf_counter, "time", "perf_counter", "time.perf_counter")
-    _publish_builtin(perf_counter_ns, "time", "perf_counter_ns", "time.perf_counter_ns")
-    _publish_builtin(process_time, "time", "process_time", "time.process_time")
-    _publish_builtin(process_time_ns, "time", "process_time_ns", "time.process_time_ns")
-    _publish_builtin(thread_time, "time", "thread_time", "time.thread_time")
-    _publish_builtin(thread_time_ns, "time", "thread_time_ns", "time.thread_time_ns")
-    _publish_builtin(sleep, "time", "sleep", "time.sleep")
-    _publish_builtin(strftime, "time", "strftime", "time.strftime")
-    _publish_builtin(localtime, "time", "localtime", "time.localtime")
-    _publish_builtin(gmtime, "time", "gmtime", "time.gmtime")
-    _publish_builtin(asctime, "time", "asctime", "time.asctime")
-    _publish_builtin(ctime, "time", "ctime", "time.ctime")
-    _publish_builtin(mktime, "time", "mktime", "time.mktime")
-    _publish_builtin(strptime, "time", "strptime", "time.strptime")
-    _publish_builtin(get_clock_info, "time", "get_clock_info", "time.get_clock_info")
-    if _native_sys.platform != "win32":
-        _publish_builtin(tzset, "time", "tzset", "time.tzset")
-        _publish_builtin(clock_gettime, "time", "clock_gettime", "time.clock_gettime")
-        _publish_builtin(clock_gettime_ns, "time", "clock_gettime_ns", "time.clock_gettime_ns")
-        _publish_builtin(clock_getres, "time", "clock_getres", "time.clock_getres")
-        _publish_builtin(clock_settime, "time", "clock_settime", "time.clock_settime")
-        _publish_builtin(clock_settime_ns, "time", "clock_settime_ns", "time.clock_settime_ns")

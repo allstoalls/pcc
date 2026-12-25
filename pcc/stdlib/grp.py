@@ -18,6 +18,9 @@ import sys as _sys
 import _posixcall as _k
 from pcc.stdlib import _structseq
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     import _users_darwin as _users
 else:

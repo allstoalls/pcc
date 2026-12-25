@@ -7,6 +7,9 @@ from pcc.unsafe import (
     ptr_to_int as _ptr_to_int, stack_alloc as _stack_alloc,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _UTF_8 = 0x08000100
 _SINT32 = 3
 

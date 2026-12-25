@@ -261,7 +261,145 @@ def folders():
 """,
 }
 
-PROGRAMS = {"shadowed_import": SHADOWED_IMPORT, "receiver_class": RECEIVER_CLASS, "import_function": IMPORT_FUNCTION}
+# What a module imports from abc is an attribute of the module.
+ABC_NAMES = {
+    "main.py": """import names
+from names import ABC, abstractmethod, abstractproperty
+
+print(sorted(name for name in vars(names) if not name.startswith("__")))
+print(names.token, names.ABCMeta, names.abstractproperty, getattr(names, "abstractmethod").__name__)
+
+
+class A(ABC):
+    @abstractmethod
+    def f(self):
+        return 1
+
+    @abstractproperty
+    def q(self):
+        return 2
+
+
+print(sorted(A.__abstractmethods__), A.f.__isabstractmethod__, type(A.q), names._get_dump(A)[0])
+""",
+    "names.py": """from abc import ABC, ABCMeta, abstractmethod, abstractproperty, get_cache_token as token, _get_dump
+""",
+}
+
+# The abc, typing and click of a package are its own modules.
+OWN_ABC = {
+    "main.py": """import pack
+print(pack.Thing.who, pack.ABC.who, pack.Generic, pack.Shape.who, pack.command(print))
+""",
+    "pack/__init__.py": """from .abc import Thing, ABC
+from .typing import Generic, Shape
+from .click import command
+from . import user
+""",
+    "pack/abc.py": """from abc import ABCMeta
+class ABC:
+    who = "pack's ABC"
+class Thing(metaclass=ABCMeta):
+    who = "thing"
+""",
+    "pack/typing.py": """Generic = "pack's Generic"
+class Shape:
+    who = "shape"
+""",
+    "pack/click.py": """def command(f):
+    return "command " + f.__name__
+""",
+    "pack/user.py": """from .abc import ABC
+from .typing import Shape as S
+
+
+class A(ABC):
+    pass
+
+
+def local():
+    from .abc import Thing as T
+    from .click import command
+
+    @command
+    def g():
+        pass
+    return T.who, g
+
+
+print(A.who, A.__mro__, S.who, local())
+""",
+}
+
+# A dataclass's __init__ has the annotations of its bases' modules, texts included.
+DATACLASS_BASES = {
+    "main.py": """import inspect
+from dataclasses import dataclass, field
+
+import other
+from other import Wide
+from shapes import Named, Shape
+
+
+@dataclass
+class Circle(Named):
+    radius: float = 1.0
+    size: int = 3
+
+
+@dataclass(frozen=True)
+class Deep(Wide):
+    depth: int = field(default=9, kw_only=True)
+
+
+@dataclass
+class Dotted:
+    x: other.Size
+
+
+for cls in (Shape, Named, Circle, other.Size, Wide, Deep):
+    print(cls.__name__, inspect.signature(cls))
+    print("   ", cls.__init__.__annotations__)
+print(Circle("c"), Circle("c", 1, 5).scaled, Deep(1, depth=2), Named("n"))
+""",
+    "shapes.py": '''"""Mentions no reader: the program's reader keeps these annotations."""
+from __future__ import annotations
+
+from dataclasses import InitVar, dataclass, field
+
+import other
+
+
+@dataclass
+class Shape:
+    name: str
+    size: other.Size | None = None
+    scale: InitVar[int] = 2
+    tags: list[str] = field(default_factory=list, init=False)
+
+    def __post_init__(self, scale):
+        self.scaled = scale
+
+
+class Named(Shape):
+    pass
+''',
+    "other.py": """from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Size:
+    width: int
+    height: int = 0
+
+
+class Wide(Size):
+    pass
+""",
+}
+
+PROGRAMS = {"shadowed_import": SHADOWED_IMPORT, "receiver_class": RECEIVER_CLASS, "import_function": IMPORT_FUNCTION,
+            "abc_names": ABC_NAMES, "own_abc": OWN_ABC, "dataclass_bases": DATACLASS_BASES}
 
 
 @pytest.mark.integration

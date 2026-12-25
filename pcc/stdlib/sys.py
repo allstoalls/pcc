@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import sys as _native_sys
 
-from _namespace import SimpleNamespace as _SimpleNamespace
+from _namespace import SimpleNamespace as _SimpleNamespace, give_module_constructor as _give_module_constructor
 from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
+
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
 
 _recursion_limit_c: "extern" = extern("py_sys_getrecursionlimit", (), c_int64)
 _recursion_set_c: "extern" = extern("py_sys_setrecursionlimit", (c_int64,), c_int64)
@@ -196,6 +199,11 @@ __stdin__ = _native_sys.__stdin__
 __stdout__ = _native_sys.__stdout__
 __stderr__ = _native_sys.__stderr__
 path = _native_sys.path
+_give_module_constructor(type(_native_sys))
+# The folder that starts sys.path, which runpy takes away for the library's
+# command lines, and that of the library's sources, which a program does not have.
+_path0 = path[0] if path else None
+_stdlib_dir = None
 byteorder: str = "little"
 
 # CPython keeps hexversion in step with version_info (a final release).  C
@@ -209,7 +217,7 @@ hexversion: int = (
 )
 maxsize: int = 9223372036854775807
 implementation = _SimpleNamespace(
-    name="pcc", cache_tag=None, version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
+    name="pcc", cache_tag="pcc-315", version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
 prefix = _native_sys.prefix
 base_prefix = _native_sys.base_prefix
 exec_prefix = prefix

@@ -177,8 +177,10 @@ def build_closed_world_context(
 
     _profile_end(profile, "build_closed_world_context_import_py_ast", import_t)
     import_t = _profile_begin(profile)
+    from pcc.frontends.python.assigned_bases import BASES
     from pcc.frontends.python.py_lift import finish_lifted_module as _finish_lifted_module
     from pcc.frontends.python.py_lift import lift_module as _lift_module
+    from pcc.frontends.python.program_annotations import keeps_program_annotations
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
     from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
@@ -199,7 +201,8 @@ def build_closed_world_context(
         with open(path, "r", encoding="utf-8") as stream:
             text = stream.read()
         try:
-            parsed = _parse_python_module(text, filename=path)
+            parsed = _parse_python_module(
+                text, filename=path, keeps_annotations=keeps_program_annotations(name, path))
         except Exception:
             return None  # reported when the loop below reaches the module
         return parsed, os.path.basename(path) == "__init__.py"
@@ -227,7 +230,8 @@ def build_closed_world_context(
         with open(src, "r", encoding="utf-8") as f:
             source = f.read()
         try:
-            raw_mod = _parse_python_module(source, filename=src)
+            raw_mod = _parse_python_module(
+                source, filename=src, keeps_annotations=keeps_program_annotations(mod_name, src))
         except Exception as ex:
             from pcc.frontends.python.py_lift import LiftError as _LiftError
 
@@ -276,6 +280,8 @@ def build_closed_world_context(
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
         module_definitions[mod_name] = defined_names(ast_mod, star_names)
+        if _native_stdlib_root_for_path(src) is None and "class " in source:
+            module_definitions[mod_name].append(BASES)
         exports = {}
         module_annotated_globals = set()
         known_scalar_names = {}
@@ -1685,6 +1691,9 @@ def _contextual_counts_from_exports(
                     break
             codegen._skip_program_main = mod_name != entry_module
             codegen._sibling_module_inits = sibling_inits
+            if mod_name == entry_module:
+                from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
+                codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
             codegen._program_module_names = set(module_names)
             if _module_uses_default_native_exports(mod_name):
                 codegen_exports = _copy_native_module_exports(

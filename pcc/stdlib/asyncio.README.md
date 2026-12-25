@@ -31,9 +31,10 @@ because that is what a program sees.
   context per virtual thread for it.
 - A signal's Python handler runs on the main thread and wakes the loop, so
   there is no wakeup file descriptor.
-- The hooks for asynchronous generators are in `_pcc_async.py`, because `sys`
-  has no `set_asyncgen_hooks` yet. The finalizer closes an object that takes
-  the body of the abandoned generator over.
+- The loop sets the hooks of asynchronous generators in `_pcc_async.py`, where
+  `sys.set_asyncgen_hooks` sets them too, so that a program links the rarely
+  used part of `sys` only when it names it. The finalizer gets an object that
+  takes the body of the abandoned generator over.
 - `PYTHONASYNCIODEBUG` turns debug mode on.
 
 `import asyncio.tools` raises ImportError, and so does `asyncio.__main__`,
@@ -43,6 +44,17 @@ process's memory. A native program has none of them. `windows_events` and
 `windows_utils` raise ImportError on every system but Windows, as in CPython.
 On Windows they need `_overlapped`, which is absent, so the loop there is the
 one of `unix_events` and there is no proactor loop.
+
+What a program can still see of the difference between compiled code and an
+interpreter:
+
+- A generator expression written directly in a call such as `next(...)` or
+  `list(...)` runs inside the calling function, so `sys._getframe()` and a call
+  graph have no `<genexpr>` frame.
+- A frame of source that `exec()` runs has no `f_generator` while it runs. It
+  has one while its generator is suspended.
+- The frame of a generator or coroutine that another thread runs shows the line
+  of its last suspension, or its first line, and has no `f_back`.
 
 Upstream SHA-256:
 

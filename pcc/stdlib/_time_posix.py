@@ -4,6 +4,10 @@ import sys as _sys
 from pcc.extern import c_int64 as _c_int64, extern as _extern
 from pcc.unsafe import load_i64 as _load_i64, stack_alloc as _stack_alloc, store_i64 as _store_i64
 
+# CPython has these functions in C, in the module time.
+__name__ = "time"
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _time_darwin import *
     from _time_darwin import _mktime, _monotonic_clock, _read_zone

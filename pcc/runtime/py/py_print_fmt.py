@@ -444,29 +444,6 @@ def _print_to_assigned(args_tuple, sep, end) -> None:
     py_decref(stream)
 
 
-@c_abi_export("py_print_to_assigned_stderr")
-def py_print_to_assigned_stderr(text) -> None:
-    """``print(text, file=sys.stderr, end="")`` after the program assigned to
-    or deleted sys.stderr. print() without a file writes to sys.stdout, so it
-    does here for a sys.stderr that is None."""
-    stream = py_sys_stream_object(2)
-    if ptr_is_null(stream) != 0:
-        return
-    args = py_tuple_new(1)
-    end = py_str_new(cstr(""), 0)
-    if ptr_is_null(args) == 0 and ptr_is_null(end) == 0:
-        py_tuple_set_item(args, 0, text)
-        if ptr_eq(stream, global_load_ptr("py_None")) != 0:
-            py_print_many(args, null(), end)
-        else:
-            py_print_to_file(stream, args, null(), end, null())
-    if ptr_is_null(end) == 0:
-        py_decref(end)
-    if ptr_is_null(args) == 0:
-        py_decref(args)
-    py_decref(stream)
-
-
 @c_abi_export("py_print")
 def py_print(o) -> None:
     if py_sys_stream_state(1) != 0:

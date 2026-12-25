@@ -98,8 +98,13 @@ def test_vendored_meson_gnu_mixin_parses_and_lifts():
         source, str(source_file), "mesonbuild.compilers.mixins.gnu"
     )
     # The lifter adds the deferred-annotation helpers of annotated module
-    # functions as synthetic statements; every source statement is kept.
-    source_body = [stmt for stmt in lifted.body if stmt.span.file != "<pcc-annotations>"]
+    # functions as synthetic statements, and __annotate__ where the module's
+    # own annotations begin; every source statement is kept.
+    source_body = [
+        stmt for stmt in lifted.body
+        if stmt.span.file != "<pcc-annotations>"
+        and not (isinstance(stmt, py_ast.Assign) and getattr(stmt.targets[0], "ident", "") == "__annotate__")
+    ]
     assert len(source_body) == len(expected.body)
     assert len(lifted.body) > len(source_body)
     actual_imports = [

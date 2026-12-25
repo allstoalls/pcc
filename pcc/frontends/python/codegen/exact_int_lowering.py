@@ -597,7 +597,7 @@ class ExactIntLoweringMixin:
                 field_index = self._declared_instance_field_read_index(expr)
                 if field_index is not None and not release_receiver:
                     got = self.class_lowering.emit_declared_field_load(
-                        expr.name, field_index, container,
+                        self.current_class, expr.name, field_index, container,
                         self._receiver_class_is_proven(expr.obj), "exact.int.field.obj",
                     )
                     self._emit_attribute_error_if_null(got, expr.name, expr.span)

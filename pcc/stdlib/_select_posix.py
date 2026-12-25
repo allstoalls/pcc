@@ -8,6 +8,10 @@ from pcc.unsafe import (
     stack_alloc as _stack_alloc, store_i32 as _store_i32, store_i64 as _store_i64, store_i8 as _store_i8,
 )
 
+# CPython has these functions in C, in the module select.
+__name__ = "select"
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _select_darwin import *
 else:
@@ -48,9 +52,6 @@ def _members(pairs, address: int):
             if _load_i8(address, descriptor >> 3) >> (descriptor & 7) & 1]
 
 
-# select() and poll() are builtin functions of CPython: they do not become
-# methods of the classes in selectors.py that hold them.
-@staticmethod
 def select(rlist, wlist, xlist, timeout=None, /):
     """Wait until one or more file descriptors are ready for some kind of I/O.
 
@@ -194,7 +195,6 @@ _Polling.__name__ = _Polling.__qualname__ = "poll"
 _Polling.__module__ = "select"
 
 
-@staticmethod
 def poll():
     """Returns a polling object.
 

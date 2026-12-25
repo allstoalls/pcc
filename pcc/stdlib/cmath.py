@@ -9,6 +9,9 @@ from math import (asinh as _asinh_real, atan2 as _atan2, copysign as _copysign, 
                   sin as _sin_real, sinh as _sinh_real, sqrt as _sqrt_real, tan as _tan_real, tanh as _tanh_real,
                   tau)
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 infj = complex(0.0, inf)
 nanj = complex(0.0, nan)
 

@@ -53,3 +53,11 @@ for case in (
     lambda: [part for part in (lambda x: t"{x} {name}")(7)],
 ):
     print(attempt(case))
+
+
+def by_package():
+    import string.templatelib
+    return string.templatelib.Template is Template, string.digits
+
+
+print(by_package())

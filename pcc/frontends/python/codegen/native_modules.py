@@ -16,7 +16,7 @@ from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.pipeline_import_policy import (
     THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns, native_import_binds_value,
 )
-from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit, Try, While, With
+from pcc.frontends.python.py_ast import Attr, BoolType, Call, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -245,6 +245,13 @@ _ABC_OWNED_NAMES = (
     "abstractproperty",
     "get_cache_token",
     "update_abstractmethods",
+    "_abc_init",
+    "_abc_instancecheck",
+    "_abc_register",
+    "_abc_subclasscheck",
+    "_get_dump",
+    "_reset_caches",
+    "_reset_registry",
 )
 
 def _call_never_suspends(host, expr) -> bool:
@@ -331,13 +338,17 @@ class NativeModuleAliasMixin:
     def _import_stores_compile_time_value(self, qualified: str, local_name: str) -> bool:
         """Whether a typing or abc import stores ``qualified`` in ``local_name``.
 
-        typing's Generic, Protocol, TypeVar and TYPE_CHECKING, and abc's
-        ABC and ABCMeta have run-time values. When a module-level statement also binds the
-        name, it is a module global rather than a compile-time alias of the
-        value.
+        typing's Generic, Protocol, TypeVar and TYPE_CHECKING, and every
+        member of abc have run-time values. When a module-level statement
+        also binds the name, it is a module global rather than a
+        compile-time alias of the value.
         """
-        if qualified not in ("typing.Generic", "typing.Protocol", "typing.TypeVar", "typing.TYPE_CHECKING",
-                             "abc.ABC", "abc.ABCMeta"):
+        if qualified.startswith("abc."):
+            # ``except ImportError:`` can also define a function of the name.
+            return (self._compile_time_import_name_is_assigned(local_name)
+                    or hasattr(self, "class_lowering")
+                    and self.class_lowering.module_binding_counts().get(local_name, 0) > 1)
+        if qualified not in ("typing.Generic", "typing.Protocol", "typing.TypeVar", "typing.TYPE_CHECKING"):
             return False
         return self._compile_time_import_name_is_assigned(local_name)
 
@@ -347,12 +358,13 @@ class NativeModuleAliasMixin:
         return hasattr(self, "class_lowering") and local_name in self.class_lowering.module_value_names()
 
     def _imported_module_name_is_rebound(self, local_name: str) -> bool:
-        """Whether an assignment, or a function that declares the name
-        ``global``, can replace the module that an import binds."""
+        """Whether an assignment, ``del`` or a function that declares the
+        name ``global`` can take away the module that an import binds."""
         if self._module_declared_names is None:
-            from pcc.frontends.python.pipeline_exports import function_declared_module_names
+            from pcc.frontends.python.pipeline_exports import deleted_module_names, function_declared_module_names
 
-            self._module_declared_names = function_declared_module_names(self.ast_module.body)
+            self._module_declared_names = (
+                function_declared_module_names(self.ast_module.body) | deleted_module_names(self.ast_module.body))
         return local_name in self._module_declared_names or self._compile_time_import_name_is_assigned(local_name)
 
     def _clear_native_builtin_value_alias(self, local_name: str) -> None:
@@ -460,13 +472,6 @@ class NativeModuleAliasMixin:
             and expr.name == "ContextVar"
         ):
             return "contextvars.ContextVar"
-        if (
-            isinstance(expr, Attr)
-            and isinstance(expr.obj, Name)
-            and self._native_builtin_module_for_name(expr.obj.ident) == "traceback"
-            and expr.name in ("format_exc", "print_exc")
-        ):
-            return "traceback." + expr.name
         if (
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
@@ -578,8 +583,6 @@ class NativeModuleAliasMixin:
             )
         if builtin_value == "contextvars.ContextVar":
             return self._emit_native_contextvar_new(args, kwargs)
-        if builtin_value in ("traceback.format_exc", "traceback.print_exc"):
-            return self._emit_native_traceback_exc_call(builtin_value, args, kwargs)
         if builtin_value == "pcc.valueclass":
             if kwargs or len(args) != 1:
                 return None
@@ -647,12 +650,6 @@ class NativeModuleAliasMixin:
             return self._emit_native_contextvar_new(expr.args, expr.kwargs)
         if module_name == "textwrap" and attr.name == "dedent":
             return self._emit_native_textwrap_dedent_call(expr.args, expr.kwargs, expr)
-        if module_name == "traceback" and attr.name in ("format_exc", "print_exc"):
-            return self._emit_native_traceback_exc_call(
-                "traceback." + attr.name,
-                expr.args,
-                expr.kwargs,
-            )
         return None
 
     def _is_native_builtin_dynamic_module(self, module_name: str) -> bool:
@@ -927,160 +924,6 @@ class NativeModuleAliasMixin:
         self._note_owned_object_value(result)
         return result
 
-    def _emit_native_traceback_exc_call(
-        self,
-        kind: str,
-        args: tuple[Expr, ...],
-        kwargs: tuple[tuple[str, Expr], ...],
-    ) -> Optional[ir.Value]:
-        """traceback.format_exc() / traceback.print_exc().
-
-        Resolve the dynamic handled state at the call, including a caller's
-        handler or a C extension's replacement of the current value."""
-        if args or kwargs:
-            return None
-        if kind == "traceback.print_exc":
-            self.builder.call(self.runtime["py_exc_traceback_print_current"], [])
-            # A stream that the program put in sys.stderr can raise.
-            self._emit_post_call_err_check()
-            return self._emit_none_literal()
-        result = self.builder.call(
-            self.runtime["py_exc_traceback_format_current"],
-            [],
-            name=self._fresh("traceback.format_exc"),
-        )
-        # This runtime formatter returns a new string, including the no-error
-        # case. Record that producer at its return; no cleanup may intervene
-        # before an enclosing operand consumer publishes the owned result.
-        self._note_owned_object_value(result)
-        return result
-
-    def _module_imports_traceback(self) -> bool:
-        # Worklist walk (module body + nested statement bodies) so a
-        # function-local ``import traceback`` also opts the module in.
-        pending = [self.ast_module.body]
-        while pending:
-            stmts = pending.pop()
-            for stmt in stmts:
-                if isinstance(stmt, Import):
-                    for mod_name, _as_name in stmt.names:
-                        if mod_name == "traceback":
-                            return True
-                    continue
-                if isinstance(stmt, ImportFrom):
-                    if stmt.module == "traceback":
-                        for attr_name, _as_name in stmt.names:
-                            if attr_name in ("format_exc", "print_exc"):
-                                return True
-                    continue
-                if isinstance(stmt, Try):
-                    pending.append(stmt.body)
-                    pending.append(stmt.else_body)
-                    pending.append(stmt.finally_body)
-                    for h in stmt.handlers:
-                        pending.append(h.body)
-                    continue
-                if isinstance(stmt, (If, While, For)):
-                    pending.append(stmt.body)
-                    pending.append(stmt.else_body)
-                    continue
-                if isinstance(stmt, (With, FuncDef, ClassDef)):
-                    pending.append(stmt.body)
-        return False
-
-    def _rewrite_traceback_handler_bindings(self) -> None:
-        """Synthesize an ``as``-binding on name-less ``except`` handlers
-        in modules that import ``traceback``.
-
-        CPython keeps the exception being handled alive for the whole
-        handler body (thread-state exc_info), which is what
-        ``traceback.format_exc()`` / ``print_exc()`` read. pcc's handler
-        lowering clears the TLS slot at handler entry and only retains
-        the exception (tracking it in ``_active_handler_excs``) when the
-        handler is name-bound or its body re-raises — so in a plain
-        ``except ValueError:`` handler the exception object is already
-        freed when ``format_exc()`` runs. Renaming the handler to a
-        reserved binding routes the existing retain + tracking path in
-        exception lowering without touching its code, and moves the
-        exception lifetime toward CPython semantics (alive until the
-        handler ends)."""
-        if not self._module_imports_traceback():
-            return
-        from dataclasses import replace as _replace
-
-        def rewrite_stmts(stmts):
-            # Avoid generator expressions — pcc-py self-host mis-hoists
-            # ``for h in ...`` closures (see for-else tag_breaks).
-            out = []
-            changed = False
-            for s in stmts:
-                if isinstance(s, Try):
-                    new_body = rewrite_stmts(s.body)
-                    new_else = rewrite_stmts(s.else_body)
-                    new_final = rewrite_stmts(s.finally_body)
-                    handlers_changed = False
-                    new_handlers_list = []
-                    for h in s.handlers:
-                        new_h_body = rewrite_stmts(h.body)
-                        if h.name is None:
-                            new_handlers_list.append(
-                                _replace(
-                                    h,
-                                    name="__pcc_traceback_handled_exc",
-                                    body=new_h_body,
-                                )
-                            )
-                            handlers_changed = True
-                        elif new_h_body is not h.body:
-                            new_handlers_list.append(_replace(h, body=new_h_body))
-                            handlers_changed = True
-                        else:
-                            new_handlers_list.append(h)
-                    if (
-                        handlers_changed
-                        or new_body is not s.body
-                        or new_else is not s.else_body
-                        or new_final is not s.finally_body
-                    ):
-                        out.append(
-                            _replace(
-                                s,
-                                body=new_body,
-                                handlers=tuple(new_handlers_list),
-                                else_body=new_else,
-                                finally_body=new_final,
-                            )
-                        )
-                        changed = True
-                    else:
-                        out.append(s)
-                    continue
-                if isinstance(s, (If, While, For)):
-                    new_body = rewrite_stmts(s.body)
-                    new_else = rewrite_stmts(s.else_body)
-                    if new_body is not s.body or new_else is not s.else_body:
-                        out.append(_replace(s, body=new_body, else_body=new_else))
-                        changed = True
-                    else:
-                        out.append(s)
-                    continue
-                if isinstance(s, (With, FuncDef, ClassDef)):
-                    new_body = rewrite_stmts(s.body)
-                    if new_body is not s.body:
-                        out.append(_replace(s, body=new_body))
-                        changed = True
-                    else:
-                        out.append(s)
-                    continue
-                out.append(s)
-            if changed:
-                return tuple(out)
-            return stmts
-
-        new_module_body = rewrite_stmts(self.ast_module.body)
-        if new_module_body is not self.ast_module.body:
-            self.ast_module = _replace(self.ast_module, body=new_module_body)
-
     def _all_import_from_names_are_native_builtins(
         self,
         stmt: ImportFrom,
@@ -1164,11 +1007,6 @@ class NativeModuleAliasMixin:
             )
         if import_module == "textwrap":
             return all(attr_name == "dedent" for attr_name, _as_name in stmt.names)
-        if import_module == "traceback":
-            return all(
-                attr_name in ("format_exc", "print_exc")
-                for attr_name, _as_name in stmt.names
-            )
         if import_module == "gc":
             return all(
                 attr_name
@@ -1286,15 +1124,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "time." + attr_name,
-                )
-                continue
-            if (
-                attr_name in ("format_exc", "print_exc")
-                and import_module == "traceback"
-            ):
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "traceback." + attr_name,
                 )
                 continue
             if (
@@ -3367,6 +3196,8 @@ class NativeModuleAliasMixin:
                     owned = self._emit_native_weakref_call(expr)
                 if owned is None and builtin_module == "gc":
                     owned = self._emit_native_gc_call(expr)
+                if owned is None and builtin_module == "threading":
+                    owned = self._emit_native_threading_call(expr)
                 if owned is not None:
                     return owned
         raw_export = None

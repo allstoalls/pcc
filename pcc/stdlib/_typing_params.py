@@ -2,8 +2,8 @@
 
 from _pcc_type_alias import GenericAlias
 from _typing import (
-    NoDefault, _ConstEvaluator, _GenericAlias, _SpecialForm, _TypeParameter, _type_check, _type_repr, _unread,
-    _with_default_evaluator,
+    NoDefault, _ConstEvaluator, _GenericAlias, _SpecialForm, _TypeParameter, _module_of_caller, _type_check,
+    _type_repr, _unread, _with_default_evaluator,
 )
 from _typing_forms import _is_param_expr
 
@@ -86,6 +86,8 @@ class TypeVarTuple:
         if infer_variance and (covariant or contravariant):
             raise ValueError("Variance cannot be specified with infer_variance.")
         self.__name__ = name
+        if _module is None:
+            _module = _module_of_caller()
         if _module is not None:
             self.__module__ = _module
         self.__bound__ = bound
@@ -145,7 +147,8 @@ class TypeVarTuple:
 def _list_parameter(kind, name, default):
     """``*name`` or ``**name`` of a type parameter list; ``default`` is a
     function, called when __default__ is first read, or None."""
-    result = (ParamSpec if kind == "ParamSpec" else TypeVarTuple)(name, infer_variance=True)
+    result = (ParamSpec if kind == "ParamSpec" else TypeVarTuple)(
+        name, infer_variance=True, _module="typing")
     return _with_default_evaluator(result, default)
 
 

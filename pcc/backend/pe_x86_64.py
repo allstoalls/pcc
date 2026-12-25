@@ -25,7 +25,7 @@ GetFullPathNameW GetFinalPathNameByHandleW GetTempPathW GetTempFileNameW
 FindFirstFileW FindNextFileW FindClose GetModuleFileNameW GetModuleHandleW
 LoadLibraryW FreeLibrary GetProcAddress GetCommandLineW LocalFree
 GetEnvironmentStringsW FreeEnvironmentStringsW GetEnvironmentVariableW
-SetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte
+SetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte GetACP
 CompareStringOrdinal
 CreateProcessW CreatePipe SetNamedPipeHandleState SetHandleInformation DuplicateHandle
 InitializeProcThreadAttributeList UpdateProcThreadAttribute DeleteProcThreadAttributeList
@@ -59,7 +59,8 @@ def system_dll(symbol: str) -> str:
         return "WS2_32.dll"
     if symbol in ("RtlGetVersion", "NtCreateFile", "NtSetInformationFile", "RtlNtStatusToDosError"):
         return "NTDLL.dll"
-    if symbol == "ConvertStringSecurityDescriptorToSecurityDescriptorW":
+    if symbol in ("ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                   "RegOpenKeyExW", "RegQueryValueExW", "RegCloseKey"):
         return "ADVAPI32.dll"
     if symbol == "CommandLineToArgvW":
         return "SHELL32.dll"

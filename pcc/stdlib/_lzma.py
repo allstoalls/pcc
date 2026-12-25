@@ -17,6 +17,9 @@ from pcc.unsafe import (
     store_ptr as _store_ptr,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 FORMAT_AUTO = 0
 FORMAT_XZ = 1
 FORMAT_ALONE = 2

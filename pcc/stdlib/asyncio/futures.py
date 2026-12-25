@@ -1,5 +1,8 @@
 """A Future class similar to the one in PEP 3148."""
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("future_add_to_awaited_by", "future_discard_from_awaited_by")
+
 __all__ = (
     'Future', 'wrap_future', 'isfuture',
     'future_add_to_awaited_by', 'future_discard_from_awaited_by',

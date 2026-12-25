@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
-from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
+from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs, _source_reads_typing_module
 from pcc.frontends.python.py_ast import Assign, DynType, FuncDef
 from pcc.frontends.python.py_lift import parse_and_lift
 
@@ -134,6 +134,25 @@ def test_programs_match_cpython(tmp_path, program):
 def test_a_program_includes_the_modules_it_evaluates(source, modules):
     found = _iter_source_import_specs(source, top_level_only=False)
     assert {name for name in found if name.startswith("_typing_")} == modules
+
+
+@pytest.mark.parametrize("source, reads", [
+    ("getattr(typing, name)", True),
+    ("getattr(t, 'Any', None)", True),
+    ("names = [typing, 1]", True),
+    ("typing.__all__", True),
+    ("x: typing.Any = typing.cast(int, 1)", False),
+    ("getattr(typing, 'Any')", False),
+    ("f(typing=1); x.typing; 'typing'  # typing", False),
+    ("del typing", False),
+])
+def test_the_module_itself_as_a_value(source, reads):
+    """It is read from a global that holds the module, and every module that
+    defines a name of it is linked."""
+    source = "import typing\nimport typing as t\n" + source + "\n"
+    assert _source_reads_typing_module(source) is reads
+    module = parse_and_lift(source, "p.py", "p")
+    assert ("_pcc_typing_module" in repr(module)) is reads
 
 
 OVERLOADS = """

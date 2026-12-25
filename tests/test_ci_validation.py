@@ -1928,11 +1928,14 @@ def test_cpp_reference_group_allows_serial_module_batches():
 
 @pytest.mark.parametrize("domain,lane,platform,expected", [
     ("cpp", "ordinary", "linux-x86_64", 4),
-    ("cpp", "ordinary", "macos-arm64", 6),
+    ("cpp", "ordinary", "macos-arm64", 4),
     ("cpp", "ordinary", None, 6),
     ("cpp", "integration", "linux-x86_64", 6),
     ("cpp", "reference", "linux-x86_64", 6),
+    ("cpp", "integration", "macos-arm64", 6),
+    ("cpp", "reference", "macos-arm64", 6),
     ("go", "ordinary", "linux-x86_64", 6),
+    ("go", "ordinary", "macos-arm64", 6),
     ("rust", "ordinary", "linux-x86_64", 6),
     ("shared", "ordinary", "linux-x86_64", 6),
 ])
@@ -1947,7 +1950,8 @@ def test_linux_cpp_ordinary_worker_ceiling_preserves_other_policies(
     assert json.dumps(batch, sort_keys=True) == original
 
 
-def test_linux_cpp_ordinary_worker_ceiling_preserves_batch_plan_and_guard(tmp_path):
+@pytest.mark.parametrize("platform,ordinary_target", [("linux-x86_64", 450), ("macos-arm64", 250)])
+def test_linux_cpp_ordinary_worker_ceiling_preserves_batch_plan_and_guard(tmp_path, platform, ordinary_target):
     # Retain every node, module, resource group, and existing compile width.
     compile_file = "tests/cpp/test_compile_model.py"
     ordinary_file = "tests/cpp/test_ordinary_model.py"
@@ -1956,15 +1960,15 @@ def test_linux_cpp_ordinary_worker_ceiling_preserves_batch_plan_and_guard(tmp_pa
     resources = ("cpp-darwin-native",)
     original = json.dumps(entries, sort_keys=True)
     plan = run.campaign_batches(entries, "cpp", "ordinary", resource_groups=resources,
-                                compile_files=(compile_file,), platform="linux-x86_64")
+                                compile_files=(compile_file,), platform=platform)
     assert plan == run.batches(entries, "ordinary", resource_groups=resources,
-                               compile_files=(compile_file,), ordinary_target=450)
+                               compile_files=(compile_file,), ordinary_target=ordinary_target)
     assert len(plan) == 2
     assert [r["canonical_nodeid"] for b in plan for r in b] == [
         r["canonical_nodeid"] for r in entries]
     assert json.dumps(entries, sort_keys=True) == original
     assert [run.campaign_batch_workers(b, "cpp", "ordinary", (compile_file,), 2,
-                                        platform="linux-x86_64") for b in plan] == [4, 2]
+                                        platform=platform) for b in plan] == [4, 2]
     command = run.pytest_command(tmp_path, [ordinary_file], workers=4)
     assert command[command.index("-n") + 1] == "4"
     guarded = run.guarded_command(tmp_path, command)

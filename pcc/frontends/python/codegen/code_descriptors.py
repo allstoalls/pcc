@@ -12,8 +12,10 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.async_generators import ASYNC_GENERATOR_BODY
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.hoist_boxing import (
-    CELL_READ, COMPREHENSION_CELL_PREFIX, local_method_capture_key,
+    CELL_READ, COMPREHENSION_CELL_PREFIX, function_cells, function_local_bindings, local_method_capture_key,
+    names_read_in_lambdas,
 )
+from pcc.frontends.python.assignment_expressions import written_name
 from pcc.frontends.python.private_names import source_name
 from pcc.frontends.python.py_ast import Assign, Call, ExprStmt, ImportFrom, Name, StrLit
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -159,6 +161,25 @@ def _first_line(fd) -> int:
     return line
 
 
+def _variable_names(host, fd, parameters, hidden) -> str:
+    """The words of co_varnames, and those of co_cellvars after a newline.
+    A comprehension's variables are not among them."""
+    cells = function_cells(host, fd) + names_read_in_lambdas(fd)
+    names = list(parameters)
+    in_cells = []
+    for name in function_local_bindings(fd):
+        shown = written_name(name)
+        if name in hidden or shown.startswith("__pcc_") or not shown.isidentifier():
+            continue
+        if name in cells:
+            in_cells.append(shown)
+        elif shown not in names:
+            names.append(shown)
+    if in_cells:
+        return " ".join(names) + "\n" + " ".join(in_cells)
+    return " ".join(names)
+
+
 def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVariable:
     """The constant of the definition ``fd``, or of the module's body for None."""
     line = col = 0
@@ -208,7 +229,8 @@ def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVaria
             elif argument.kind == "kw_only":
                 keyword.append(argument.name)
             else:
-                positional.append(argument.name)
+                # CPython names the iterator that a generator expression gets.
+                positional.append(".0" if argument.name.startswith("__pcc_genexpr") else argument.name)
                 if argument.kind == "pos_only":
                     only_positional += 1
         counts = len(positional) | (only_positional << 16) | (len(keyword) << 32)
@@ -217,7 +239,7 @@ def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVaria
             text(module_name, "module"), text(qualname.rsplit(".", 1)[-1], "name"), text(qualname, "qualname"),
             text(filename or "<unknown>", "file"), word(_first_line(fd)), word(0),
             text(public_name, "module"), word(flags), word(counts),
-            text(" ".join(positional + keyword + rest), "varnames"),
+            text(_variable_names(host, fd, positional + keyword + rest, hidden), "varnames"),
             null if is_body else _captured_words(host, symbol, captured, word, text),
             _static_doc(host, fd),
         ]

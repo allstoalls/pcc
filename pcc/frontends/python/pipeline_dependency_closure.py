@@ -29,6 +29,7 @@ from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_end as _profile_end
+from pcc.frontends.python.program_annotations import program_reads_annotations
 
 _entry_module_name_from_src = _pipeline_paths.entry_module_name_from_src
 _module_root_from_src = _pipeline_paths.module_root_from_src
@@ -1803,8 +1804,11 @@ def _source_absolute_imports_for_discovery_with_field_state(
     Class bodies remain part of module initialization.  Function bodies are
     included only for the narrower pcc-owned-provider decision.
     """
+    question = "modules imported in any scope" if include_function_bodies else "modules imported"
+    if program_reads_annotations():
+        question += " with annotations"
     return list(_source_answers.answer(
-        "modules imported in any scope" if include_function_bodies else "modules imported", source,
+        question, source,
         lambda: _find_absolute_imports(source, include_function_bodies, field_state),
     ))
 
@@ -1840,8 +1844,9 @@ def _find_absolute_imports(source: str, include_function_bodies: bool, field_sta
         out.append("_pcc_eval")
     if (include_function_bodies and "_templatelib" not in seen
             and _pipeline_import_scan._source_uses_template_strings(source)):
-        seen.add("_templatelib")
-        out.append("_templatelib")
+        for name in ("_templatelib", "string.templatelib"):
+            seen.add(name)
+            out.append(name)
     # object.__reduce_ex__() and object.__reduce__() are functions of this
     # provider; a call through super() or of an instance may reach them.
     if (include_function_bodies and "_pcc_reduce" not in seen
@@ -2655,6 +2660,10 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
         source, provider, _native_stdlib_root_for_path(source_path) is not None)
 
 
+_TYPING_MODULES = (
+    "_typing", "_typing_aliases", "_typing_collections", "_typing_contexts", "_typing_dicts", "_typing_forms",
+    "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols", "_typing_tuples",
+)
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
@@ -2683,10 +2692,12 @@ _UNLINKED_PROVIDER_EDGES = {
     "asyncio.streams": ("asyncio.sslproto",),
     "asyncio.unix_events": ("asyncio.sslproto",),
     "base64": ("getopt", "io", "sys"),  # its command line
-    "builtins": ("_pcc_breakpoint",),
+    "builtins": ("_pcc_breakpoint", "_pyrepl", "pydoc"),
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
+    # Its command line; workers.
+    "compileall": ("argparse", "concurrent.futures", "concurrent.futures.process", "multiprocessing", "re"),
     "concurrent.futures": (  # each kind of executor
         "concurrent.futures.interpreter", "concurrent.futures.process", "concurrent.futures.thread"),
     "concurrent.futures._base": ("concurrent.futures.process", "concurrent.futures.thread"),  # its texts
@@ -2711,33 +2722,55 @@ _UNLINKED_PROVIDER_EDGES = {
     "logging.handlers": (
         "email", "email.message", "email.utils", "http", "http.client", "smtplib", "ssl"),
     "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
-    "marshal": ("_pcc_frozendict", "struct"),  # floats, frozendict; no import needs them
+    # Code objects are for a program that runs source, which has _pcc_compile;
+    # no import needs frozendict or the floats that need struct.
+    "marshal": ("_pcc_compile", "_pcc_frozendict", "struct"),
     "operator": ("functools",),
     "pathlib": ("urllib", "warnings"),  # as_uri, from_uri
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "pkgutil": ("builtins", "inspect", "zipimport"),  # iter_modules; modules in a zip file
+    "pdb": ("pydoc",),  # its prompt has its own help
+    # The server for a browser, which its command line starts; the address of a source file.
+    "pydoc": ("email", "getopt", "http", "plistlib", "select", "threading", "urllib", "webbrowser"),
     "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
     "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
+    "py_compile": ("argparse",),  # its command line
     "random": ("hashlib",),  # the alternative to _sha2
-    "_sitebuiltins": ("os", "pydoc"),  # license; help
+    "_sitebuiltins": ("_pyrepl", "os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "site": ("atexit", "readline", "rlcompleter", "textwrap"),  # the interactive prompt; its command line
+    # The interactive prompt; its command line.
+    "site": ("_pyrepl", "atexit", "pydoc", "readline", "rlcompleter", "textwrap"),
     # sys lists all modules.
     "sys": ("_imp", "_pcc_breakpoint", "_pcc_watch", "_sys_tools", "_sys_windows", "asyncio.sslproto"),
     "tarfile": ("argparse", "runpy"),  # its command line
+    "_templatelib": ("string",),  # a template to copy or pickle; its literal links it
     "_thread": ("_pcc_site",),  # its exit is its own function
     "threading": ("_pcc_watch",),
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
     "trace": ("runpy",),  # its command line, for a module
+    # Colours, FrameSummary with columns, the corrected keyword of a
+    # SyntaxError, wide characters, the names near that of a missing module.
+    "traceback": (
+        "_ast", "_ast_parser", "_colorize", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
+        "unicodedata",
+    ),
     "types": ("functools", "_collections_abc"),
+    # Only source that runs reads the module, or a computed getattr.
+    "typing": _TYPING_MODULES + ("_pcc_type_alias", "sys"),
+    "_typing_dicts": ("_pcc_eval", "annotationlib", "builtins"),
+    "_typing_tuples": ("_pcc_eval", "annotationlib", "builtins"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
-    "zipfile": ("argparse", "runpy"),  # its command line
+    "zipfile": ("argparse", "py_compile", "runpy"),  # PyZipFile; its command line
     "zipimport": ("importlib",),  # its get_resource_reader
+    "xml.sax": ("builtins", "xml.sax.expatreader"),  # make_parser, which imports by name
+    "xml.sax.saxutils": ("urllib",),  # prepare_input_source, for a source that is no file
+    "xml.sax.xmlreader": ("xml.sax.saxutils",),  # IncrementalParser.parse
+    "xmlrpc.server": ("urllib.request",),  # its pages are never those of a module
 }
 
 # What sys.__getattr__ takes from _sys_tools.
@@ -2756,6 +2789,10 @@ _SYS_TOOL_NAMES = (
 # stands for any import of it; another counts wherever it is a whole word.
 # Whoever calls copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = tuple([
+    ("traceback", name, target)
+    for name in ("SyntaxError", "exec")
+    for target in ("codeop", "difflib", "io", "keyword", "tokenize", "unicodedata")
+]) + tuple([
     (provider, name, target)
     for provider, name in (
         ("annotationlib", "evaluate"), ("annotationlib", "call_evaluate_function"),
@@ -2763,6 +2800,15 @@ _NAMED_PROVIDER_EDGES = tuple([
         ("typing", "evaluate"), ("typing", "evaluate_forward_ref"), ("typing", "get_type_hints"),
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
+]) + tuple([
+    ("xml.sax", name, "xml.sax.expatreader") for name in ("make_parser", "parse", "parseString", "expatreader")
+]) + tuple([
+    (provider, name, target)
+    for provider, name, targets in (
+        ("xml.sax.saxutils", "prepare_input_source", ("urllib.parse", "urllib.request")),
+        ("xml.sax.xmlreader", "IncrementalParser", ("urllib.parse", "urllib.request", "xml.sax.saxutils")),
+    )
+    for target in targets
 ]) + (
     ("ast", ".main", "argparse"),
     ("ast", ".dump", "_colorize"),
@@ -2770,15 +2816,24 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("ast", "get_source_segment", "re"),
     ("ast", ".unparse", "_ast_unparse"),
     # A tree that compile() gets, or changes for ast.parse(optimize=...).
-    ("ast.", "compile", "_pcc_tree"),
-    ("ast.", "optimize", "_pcc_tree"),
-    ("from ast import", "compile", "_pcc_tree"),
-    ("from ast import", "optimize", "_pcc_tree"),
+    ("ast", "compile", "_pcc_tree"),
+    ("ast", "optimize", "_pcc_tree"),
+    ("_ast", "compile", "_pcc_tree"),
+    ("_ast", "optimize", "_pcc_tree"),
     ("compile", "PyCF_ONLY_AST", "_pcc_tree"),
     ("asyncio", "ssl", "asyncio.sslproto"),
     ("asyncio", "sslproto", "asyncio.sslproto"),
     ("asyncio", "start_tls", "asyncio.sslproto"),
+    ("builtins", ".copyright", "_pyrepl.pager"),
+    ("builtins", ".credits", "_pyrepl.pager"),
+    ("builtins", ".help", "pydoc"),
+    ("builtins", ".license", "_pyrepl.pager"),
+    ("code", "import", "pydoc"),  # help() at the prompt
     ("collections", "UserDict", "copy"),
+    ("compileall", ".main", "argparse"),
+    ("compileall", ".main", "re"),
+    ("compileall", "workers", "concurrent.futures.process"),
+    ("compileall", "workers", "multiprocessing"),
     ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
     ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
     ("concurrent", "ThreadPoolExecutor", "concurrent.futures.thread"),
@@ -2827,6 +2882,12 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("platform", ".uname", "subprocess"),
     ("pkgutil", "iter_modules", "inspect"),
     ("pkgutil", "walk_packages", "inspect"),
+    ("py_compile", ".main", "argparse"),
+    ("py_compile", ".compile", "_pcc_eval"),
+    ("pydoc", ".html", "urllib.request"),
+    ("pydoc", ".HTMLDoc", "urllib.request"),
+    ("pydoc", ".writedoc", "urllib.request"),
+    ("pydoc", ".writedocs", "urllib.request"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2855,6 +2916,11 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),
     ("trace", ".main", "runpy"),
+    ("traceback", "colorize", "_colorize"),
+    ("traceback", "colorize", "unicodedata"),
+    ("traceback", "end_colno", "_ast"),
+    ("traceback", "end_colno", "_ast_parser"),
+    ("traceback", "end_colno", "unicodedata"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
@@ -2866,15 +2932,35 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("weakref", "__deepcopy__", "copy"),
     ("zipapp", ".main", "argparse"),
     ("zipfile", ".main", "argparse"),
+    ("zipfile", "PyZipFile", "_pcc_eval"),
+    ("zipfile", "PyZipFile", "py_compile"),
     ("zipfile", ".main", "runpy"),
-) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
+) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES]) + tuple([
+    ("pydoc", name, target)
+    for name in (".browse", ".cli")
+    for target in ("email.message", "getopt", "http.server", "plistlib", "select", "threading",
+                   "urllib.request", "webbrowser")
+])
 
 
-# Modules that a provider imports by a name it computes.
+# Modules that a provider imports by a name it computes, or that importlib
+# imports in what the provider calls.
 _COMPUTED_PROVIDER_EDGES = {
     "dbm": ("dbm.dumb", "dbm.ndbm"),
     "importlib.resources": ("importlib.readers",),  # the reader of a loader, which it asks
+    "pyclbr": ("tokenize",),  # get_source; without it a module has no classes
 }
+
+
+# Library modules that are only text, much of it about code.
+_TEXT_PROVIDERS = ("pydoc_data.module_docs", "pydoc_data.topics")
+
+
+def _library_scan_text(module_name, source, imported):
+    """What of a library module's source the search for imports reads."""
+    if module_name in _TEXT_PROVIDERS:
+        return ""
+    return without_other_platforms_imports(source, imported)
 
 
 def _linked_provider_edges(module_name, names):
@@ -2885,12 +2971,14 @@ def _linked_provider_edges(module_name, names):
 
 
 def _named_provider_edges(module_name, source):
+    source = _without_inactive_runtime_imports(source)
     found = []
+    leaf = module_name.rsplit(".", 1)[-1]
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
-        if (module_name == provider or module_name.endswith("_" + provider)
+        if (module_name == provider or leaf in ("_" + provider, "_py_" + provider)
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
-                or provider not in source.replace("__weakref__", "")):
+                or not _names_module(source.replace("__weakref__", ""), provider)):
             continue
         if name[0] == ".":
             used = _reads_module_member(source, provider, name[1:])
@@ -2898,15 +2986,30 @@ def _named_provider_edges(module_name, source):
             used = _imports_module(source, provider)
         else:
             used = _has_word(source, name)
-        if used:
+        # A library module that only writes about the other does not use it.
+        if used and (_locate_native_stdlib_module_source(module_name) is None or _imports_module(source, provider)):
             found.append(target)
+    if (_imports_module(source, "typing")
+            and (_pipeline_import_scan._source_names_builtin(source, _pipeline_import_scan._EVALUATOR_BUILTINS)
+                 or _pipeline_import_scan._source_reads_typing_module(source))):
+        # The source it runs, or getattr(), can read any name of typing.
+        found.extend(_TYPING_MODULES + ("annotationlib", "sys"))
     return found
 
 
+def _names_module(source, module):
+    package, _dot, name = module.rpartition(".")
+    return _has_word(source, module) or (
+        package != "" and "from " + package + " import " in source and _has_word(source, name))
+
+
 def _imports_module(source, module):
+    package, _dot, name = module.rpartition(".")
     for line in source.splitlines():
         line = line.strip()
-        if line.startswith(("import ", "from ")) and _has_word(line, module):
+        if line.startswith(("import ", "from ")) and (
+                _has_word(line, module)
+                or package != "" and line.startswith("from " + package + " import ") and _has_word(line, name)):
             return True
     return False
 
@@ -3034,7 +3137,7 @@ def _expand_recursive_stdlib(
         except OSError:
             continue
         if _native_stdlib_root_for_path(cur_src) is not None:
-            source = without_other_platforms_imports(source, cur_src != ordered_srcs[0])
+            source = _library_scan_text(cur_mod, source, cur_src != ordered_srcs[0])
             # Providers are ordinary packages too.  Pull their relative and
             # same-package imports after recursive stdlib admission; the first
             # relative-closure pass necessarily ran before these files were
@@ -3170,7 +3273,7 @@ def _expand_required_native_builtin_providers(
         except OSError:
             continue
         if _native_stdlib_root_for_path(src_path) is not None:
-            source = without_other_platforms_imports(source, src_path != ordered_srcs[0])
+            source = _library_scan_text(mod_name, source, src_path != ordered_srcs[0])
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if (_native_stdlib_root_for_path(local_src) is not None
                         and local_mod not in _UNLINKED_PROVIDER_EDGES.get(mod_name, ())):

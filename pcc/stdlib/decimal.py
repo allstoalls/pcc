@@ -30,6 +30,9 @@ C module that CPython uses under this name. The source differs in these places:
   the module does not import ``re``.
 """
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("IEEEContext", "getcontext", "localcontext", "setcontext")
+
 __all__ = [
     # Two major classes
     'Decimal', 'Context',

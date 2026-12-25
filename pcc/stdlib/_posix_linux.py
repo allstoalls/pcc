@@ -5,6 +5,10 @@ from pcc.unsafe import target_platform_machine
 
 import _posixcall as _k
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 _ARM = load_i8(target_platform_machine(), 0) == 97
 NODEV = 0xFFFFFFFFFFFFFFFF
 O_ACCMODE = 3
