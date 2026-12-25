@@ -36,6 +36,9 @@ from pcc.backend.self_backend_parse import parse_self_backend_target_triple as _
 from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple as _is_aarch64_darwin_triple_native
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.inner_subclasses import needs_class_graph
+from pcc.frontends.python.program_annotations import (
+    a_module_reads_another, program_reads_annotations, set_program_reads_annotations,
+)
 from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.compile_cache import acquire_python_frontend_ir_cache, load_python_frontend_ir_cache, plan_python_frontend_ir_cache, publish_python_frontend_ir_cache, release_python_frontend_ir_cache, wait_python_frontend_ir_cache
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_CLASS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CLOSED_WORLD, PROBE_POLICY_CONTEXTUAL_MIXIN, PROBE_POLICY_STANDALONE, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
@@ -4102,6 +4105,46 @@ def _compile_python_multi_routed(
     object_inputs: tuple[str, ...] = (),
     profile: Optional[dict] = None,
 ) -> None:
+    """Compile with the program's own answer to whether it reads annotations."""
+    outer = set_program_reads_annotations(False)
+    try:
+        _compile_program(
+            src_paths,
+            out_path,
+            verbose=verbose,
+            emit_llvm_only=emit_llvm_only,
+            entry_module=entry_module,
+            module_names=module_names,
+            ir_scaffold_mode=ir_scaffold_mode,
+            backend=backend,
+            target_triple=target_triple,
+            recursive_stdlib=recursive_stdlib,
+            runtime_archive=runtime_archive,
+            link_args=link_args,
+            object_inputs=object_inputs,
+            profile=profile,
+        )
+    finally:
+        set_program_reads_annotations(outer)
+
+
+def _compile_program(
+    src_paths,
+    out_path: str,
+    *,
+    verbose: bool = False,
+    emit_llvm_only: bool = False,
+    entry_module: Optional[str] = None,
+    module_names=None,
+    ir_scaffold_mode: Optional[str] = None,
+    backend: Optional[str] = None,
+    target_triple: Optional[str] = None,
+    recursive_stdlib: bool = False,
+    runtime_archive: Optional[str] = None,
+    link_args: tuple[str, ...] = (),
+    object_inputs: tuple[str, ...] = (),
+    profile: Optional[dict] = None,
+) -> None:
     """Keep the caller's route, including an explicit GPU host selection."""
     if verbose:
         print(
@@ -4123,14 +4166,26 @@ def _compile_python_multi_routed(
     if len(module_names) != len(src_paths):
         raise PyPipelineError("module_names length must match src_paths length")
 
+    given_paths, given_names = src_paths, list(module_names)
     src_paths, module_names = _prepare_multi_source_compile_closure(
-        src_paths,
-        list(module_names),
+        list(given_paths),
+        list(given_names),
         recursive_stdlib=recursive_stdlib,
         ir_scaffold_mode=ir_scaffold_mode,
         profile=profile,
         entry_module=entry_module,
     )
+    if not program_reads_annotations() and a_module_reads_another(src_paths, module_names):
+        # The annotations of the other modules can need modules of their own.
+        set_program_reads_annotations(True)
+        src_paths, module_names = _prepare_multi_source_compile_closure(
+            list(given_paths),
+            list(given_names),
+            recursive_stdlib=recursive_stdlib,
+            ir_scaffold_mode=ir_scaffold_mode,
+            profile=profile,
+            entry_module=entry_module,
+        )
     set_program_modules(module_names)
     t = _profile_begin(profile)
     _validate_package_site_native_abi(src_paths)
