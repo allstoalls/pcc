@@ -6,7 +6,7 @@ from . import events
 from . import protocols
 from . import streams
 from . import tasks
-from ._reports import logger
+from .log import logger
 
 
 PIPE = subprocess.PIPE

@@ -2921,7 +2921,7 @@
       "scope": "Connections opened with TLS and in-band client upgrades with any ssl.SSLContext, over the OpenSSL 3 of the system. Windows, where pcc opens no OpenSSL, is excluded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2645cf7a001edef5fc5b00a7d7422ea5f998928efab4b1f81da15b3bca36a1b9",
+        "source_revision": "sha256:f5ad92ad976afff2f053e97704fa5ecafe86c2bd49d452b7ccac0a9c80eba0f5",
         "sources": [
           {
             "path": "pcc/stdlib/_ssl.py",
@@ -2929,11 +2929,11 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "12ce4252e437fc16acf3b57de9115b6f31e3b77f5d9b164a4061fd3a838cbfeb"
+            "sha256": "d728ff864a4bc41367dd1c7d06b26bbdb07caa0fa813bba58ef68177e64b3913"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
-            "sha256": "1e114b3028b5958aa5030570d2979da9f6a1e31c5bfeafbf1a44dad253bb8b00"
+            "sha256": "909f6cc3604bc4a56e545fe213788c7b30cc392c228c81bb37aa6c26d1737d13"
           }
         ]
       },
@@ -2954,7 +2954,7 @@
       "scope": "start_server, create_server, their Unix forms and server-side start_tls with any ssl.SSLContext, over the OpenSSL 3 of the system. Windows, where pcc opens no OpenSSL, is excluded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2645cf7a001edef5fc5b00a7d7422ea5f998928efab4b1f81da15b3bca36a1b9",
+        "source_revision": "sha256:f5ad92ad976afff2f053e97704fa5ecafe86c2bd49d452b7ccac0a9c80eba0f5",
         "sources": [
           {
             "path": "pcc/stdlib/_ssl.py",
@@ -2962,11 +2962,11 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "12ce4252e437fc16acf3b57de9115b6f31e3b77f5d9b164a4061fd3a838cbfeb"
+            "sha256": "d728ff864a4bc41367dd1c7d06b26bbdb07caa0fa813bba58ef68177e64b3913"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
-            "sha256": "1e114b3028b5958aa5030570d2979da9f6a1e31c5bfeafbf1a44dad253bb8b00"
+            "sha256": "909f6cc3604bc4a56e545fe213788c7b30cc392c228c81bb37aa6c26d1737d13"
           }
         ]
       },

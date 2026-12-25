@@ -80,7 +80,7 @@ CODE_IS_MODULE = 40  # 1, or 2 for source that exec() runs
 CODE_PUBLIC_MODULE = 48  # __module__
 CODE_FLAGS = 56
 CODE_COUNTS = 64  # arguments + positional-only << 16 + keyword-only << 32
-CODE_VARNAMES = 72  # separated by spaces
+CODE_VARNAMES = 72  # separated by spaces; those in cells after a newline
 # {number of names + number of captures << 32, (name, index of the capture * 2
 # + whether it is the variable's cell)...} or NULL
 CODE_CAPTURED = 80
@@ -143,13 +143,17 @@ def _tag(value) -> int:
     return load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 
 
+def _word_ends(byte: int) -> int:
+    return 1 if byte == 0 or byte == 10 or byte == 32 else 0
+
+
 def _words(text):
-    """NEW tuple of the words of a C string."""
+    """NEW tuple of the words of a C string's first line."""
     count: int = 0
     at: int = 0
-    if load_i8(text, 0) != 0:
+    if _word_ends(load_i8(text, 0)) == 0:
         count = 1
-    while load_i8(text, at) != 0:
+    while _word_ends(load_i8(text, at)) == 0 or load_i8(text, at) == 32:
         if load_i8(text, at) == 32:
             count = count + 1
         at = at + 1
@@ -158,7 +162,7 @@ def _words(text):
     start: int = 0
     at = 0
     while ptr_is_null(words) == 0 and index < count:
-        while load_i8(text, at) != 0 and load_i8(text, at) != 32:
+        while _word_ends(load_i8(text, at)) == 0:
             at = at + 1
         word = py_str_new(ptr_add(text, start), at - start)
         if ptr_is_null(word) != 0:
@@ -170,6 +174,16 @@ def _words(text):
         at = at + 1
         start = at
     return words
+
+
+def _second_line(text):
+    """The rest of a C string after its first newline, or an empty one."""
+    at: int = 0
+    while load_i8(text, at) != 0:
+        at = at + 1
+        if load_i8(text, at - 1) == 10:
+            break
+    return ptr_add(text, at)
 
 
 def _captured_count(descriptor) -> int:
@@ -281,7 +295,11 @@ def _code_new(descriptor):
     names = load_ptr(descriptor, CODE_VARNAMES)
     if ptr_is_null(names) != 0:
         names = cstr("")
-    status = status | _put(code, cstr("co_varnames"), _words(names))
+    variables = _words(names)
+    if ptr_is_null(variables) == 0:
+        status = status | _put(code, cstr("co_nlocals"), py_int_from_i64(py_tuple_len(variables)))
+    status = status | _put(code, cstr("co_varnames"), variables)
+    status = status | _put(code, cstr("co_cellvars"), _words(_second_line(names)))
     status = status | _put(code, cstr("co_name"), _text(load_ptr(descriptor, CODE_NAME)))
     status = status | _put(code, cstr("co_filename"), _text(load_ptr(descriptor, CODE_FILENAME)))
     status = status | _put(code, cstr("co_firstlineno"), py_int_from_i64(load_i64(descriptor, CODE_FIRSTLINENO)))

@@ -344,7 +344,7 @@ class frame(_FrameType):
         if state.record:
             raise RuntimeError("cannot clear an executing frame")
         if state.is_suspended:
-            raise RuntimeError("cannot clear a suspended frame")
+            raise RuntimeError("cannot clear an suspended frame")
         state.fast = [_UNBOUND] * len(state.fast)
         state.stack = []
         state.view.more_locals = None

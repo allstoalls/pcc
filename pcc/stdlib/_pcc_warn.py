@@ -14,7 +14,7 @@ error_pending = extern("py_err_occurred", (), c_int64)
 _OWN_MODULES = (
     "_ast", "_clibrary", "_compression_library", "_pcc_warn", "_posixcall", "_select_darwin",
     "_select_linux", "_select_posix", "_select_windows", "_signal", "_socket", "_sqlite3",
-    "_ssl", "faulthandler", "fcntl", "nt", "os", "posix", "ssl", "termios", "zlib",
+    "_ssl", "faulthandler", "fcntl", "nt", "os", "posix", "ssl", "termios", "traceback", "zlib",
 )
 _warned = []
 

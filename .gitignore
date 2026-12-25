@@ -217,3 +217,4 @@ pcc/runtime/libpy_runtime_pcc_py.a.provenance.json
 tests/fixtures/native/*.bin
 tests/fixtures/native/*.diff
 tests/fixtures/native/*.out
+*.pcc-pco.*/

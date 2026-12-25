@@ -76,7 +76,7 @@ class _ClassificationDone(Exception):
 
 def _probe_classification(
     monkeypatch, method, fd, body, *, free_names=(), hoisted=False,
-    fallback=False, duplicate=False,
+    fallback=False, duplicate=False, capture_cells=(),
 ):
     """Stop the actual emitter immediately after its cache classification."""
     from pcc.frontends.python.py_ast import FuncDef
@@ -99,7 +99,21 @@ def _probe_classification(
         fallback_calls.append(name)
         return fd
 
+    # The production initializer owns this map. Its exact key is the
+    # hoisted function definition, not the top-level cache name.
+    cells = {}
+    if capture_cells:
+        cells[("", fd.name, 0, 0)] = capture_cells
+        cells[("other", fd.name, 0, 0)] = tuple(
+            name for name in free_names if name not in capture_cells
+        )
+
     def stop(*_args):
+        frame = sys._getframe(1)
+        assert frame.f_code is method.__code__
+        assert frame.f_locals["captured"] == tuple(
+            (name, name in capture_cells) for name in free_names
+        )
         raise _ClassificationDone
 
     def counted_isinstance(value, cls):
@@ -112,6 +126,7 @@ def _probe_classification(
         _find_user_funcdef=resolve,
         ast_module=SimpleNamespace(name="identity_probe", body=tuple(body)),
         _hoisted_capture_params={"target": ()} if hoisted else {},
+        _hoisted_capture_cells=cells,
         _duplicate_module_function_names={"target"} if duplicate else set(),
         module=module, builder=builder, current_function=current,
         _module_symbol_suffix=lambda name: name,
@@ -141,9 +156,12 @@ def test_real_emitter_identity_counts_and_existing_gates(monkeypatch, record_pro
     other = replace(fd)
     assert other == fd and other is not fd
     foreign = type("FuncDef", (), {})()
-    foreign.name, foreign.args, foreign.return_ty = "target", (), fd.return_ty
+    foreign.name, foreign.source_name = "target", ""
+    foreign.args, foreign.return_ty = (), fd.return_ty
 
     class AbsentCustomDefinition:
+        name = "target"
+        source_name = ""
         args = ()
         return_ty = fd.return_ty
 
@@ -157,6 +175,8 @@ def test_real_emitter_identity_counts_and_existing_gates(monkeypatch, record_pro
         ("absent", fd, (), {}, 0, False, ()),
         ("fallback", fd, (other, fd), {"fallback": True}, 1, True, ("target",)),
         ("free-names", fd, (fd,), {"free_names": ("capture",)}, 0, False, ()),
+        ("free-names-with-cell", fd, (fd,),
+         {"free_names": ("value", "cell"), "capture_cells": ("cell",)}, 0, False, ()),
         ("hoisted", fd, (fd,), {"hoisted": True}, 0, False, ()),
         ("foreign-kind", foreign, (foreign,), {}, 1, False, ()),
         ("absent-custom", AbsentCustomDefinition(), (other,), {}, 0, False, ()),

@@ -227,7 +227,9 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
               "library_itertools", "warnings_module", "range_iterator_kinds", "bytes_io_views",
-              "module_sys_attribute", "file_state_checks", "replaced_import_function"):
+              "module_sys_attribute", "threading_replaced_class", "threading_native_members",
+              "threading_deprecated_names", "file_state_checks", "replaced_import_function",
+              "asyncgen_hooks"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):

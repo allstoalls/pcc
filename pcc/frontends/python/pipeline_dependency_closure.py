@@ -2734,6 +2734,12 @@ _UNLINKED_PROVIDER_EDGES = {
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
     "trace": ("runpy",),  # its command line, for a module
+    # Colours, FrameSummary with columns, the corrected keyword of a
+    # SyntaxError, wide characters, the names near that of a missing module.
+    "traceback": (
+        "_ast", "_ast_parser", "_colorize", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
+        "unicodedata",
+    ),
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
@@ -2757,6 +2763,10 @@ _SYS_TOOL_NAMES = (
 # stands for any import of it; another counts wherever it is a whole word.
 # Whoever calls copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = tuple([
+    ("traceback", name, target)
+    for name in ("SyntaxError", "exec")
+    for target in ("codeop", "difflib", "io", "keyword", "tokenize", "unicodedata")
+]) + tuple([
     (provider, name, target)
     for provider, name in (
         ("annotationlib", "evaluate"), ("annotationlib", "call_evaluate_function"),
@@ -2862,6 +2872,11 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),
     ("trace", ".main", "runpy"),
+    ("traceback", "colorize", "_colorize"),
+    ("traceback", "colorize", "unicodedata"),
+    ("traceback", "end_colno", "_ast"),
+    ("traceback", "end_colno", "_ast_parser"),
+    ("traceback", "end_colno", "unicodedata"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
@@ -2896,13 +2911,14 @@ def _linked_provider_edges(module_name, names):
 
 
 def _named_provider_edges(module_name, source):
+    source = _without_inactive_runtime_imports(source)
     found = []
     leaf = module_name.rsplit(".", 1)[-1]
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
         if (module_name == provider or leaf in ("_" + provider, "_py_" + provider)
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
-                or provider not in source.replace("__weakref__", "")):
+                or not _names_module(source.replace("__weakref__", ""), provider)):
             continue
         if name[0] == ".":
             used = _reads_module_member(source, provider, name[1:])
@@ -2910,15 +2926,25 @@ def _named_provider_edges(module_name, source):
             used = _imports_module(source, provider)
         else:
             used = _has_word(source, name)
-        if used:
+        # A library module that only writes about the other does not use it.
+        if used and (_locate_native_stdlib_module_source(module_name) is None or _imports_module(source, provider)):
             found.append(target)
     return found
 
 
+def _names_module(source, module):
+    package, _dot, name = module.rpartition(".")
+    return module in source or (
+        package != "" and "from " + package + " import " in source and _has_word(source, name))
+
+
 def _imports_module(source, module):
+    package, _dot, name = module.rpartition(".")
     for line in source.splitlines():
         line = line.strip()
-        if line.startswith(("import ", "from ")) and _has_word(line, module):
+        if line.startswith(("import ", "from ")) and (
+                _has_word(line, module)
+                or package != "" and line.startswith("from " + package + " import ") and _has_word(line, name)):
             return True
     return False
 

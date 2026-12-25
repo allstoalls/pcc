@@ -54,15 +54,35 @@ THREAD_POINTER = (
 )
 
 
-def unit_ir(source, target=TARGET):
-    """The IR of one translation unit, which needs no entry."""
+def generate_owned_cpp_unit(ast, source, filename, target):
+    """Direct opt0 adapter with the public evaluator's volatile metadata.
+
+    The source evaluator configures this scanner before codegen. Direct test
+    lowering must do the same or a real qualified lvalue becomes an ordinary
+    access even though the C++ AST itself is correct.
+    """
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
     from pcc.frontends.c.passes.context import PassContext
+
+    context = PassContext(opt_level=0, target_triple=target)
+    volatile = None
+    if "volatile" in source:
+        from pcc.frontends.c.codegen.c_volatile import volatile_functions
+        volatile = volatile_functions(ast)
+        context.volatile_functions = set(volatile[0])
+    generator = CCodeGenerator(translation_unit_name=filename, pass_ctx=context)
+    if volatile is not None:
+        generator.volatile_functions, generator.record_members = volatile
+    generator.generate_code(ast)
+    return generator
+
+
+def unit_ir(source, target=TARGET):
+    """The IR of one translation unit, which needs no entry."""
     from pcc.frontends.cpp import CppParser
 
-    generator = CCodeGenerator(translation_unit_name="unit.cpp", pass_ctx=PassContext(opt_level=0, target_triple=target))
-    generator.generate_code(CppParser(target_triple=target).parse(source, "unit.cpp"))
-    return str(generator.module)
+    ast = CppParser(target_triple=target).parse(source, "unit.cpp")
+    return str(generate_owned_cpp_unit(ast, source, "unit.cpp", target).module)
 
 
 def functions_with_cleanups(source, target=TARGET):
@@ -133,8 +153,7 @@ def compile_host_cpp(
     )
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.backend.x86_64_asm_driver import assemble_file
-    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
-    from pcc.frontends.c.passes.context import PassContext
+    from pcc.frontends.c.codegen.c_codegen import postprocess_ir_text
     from pcc.frontends.cpp import CppParser
     from tests.cpp.static_runtime import memory_objects, runtime_objects
 
@@ -153,11 +172,7 @@ def compile_host_cpp(
             if entry_symbol is not None:
                 raise ValueError("C++ project defines its entry more than once")
             entry_symbol = selected_entry
-        generator = CCodeGenerator(
-            translation_unit_name=filename,
-            pass_ctx=PassContext(opt_level=0, target_triple=TARGET),
-        )
-        generator.generate_code(ast)
+        generator = generate_owned_cpp_unit(ast, source, filename, TARGET)
         # Match the public C/C++ evaluator's required intrinsic finalization.
         # The shared owner replaces its internal va_arg placeholders with IR
         # instructions; these are never runtime/external helper symbols.

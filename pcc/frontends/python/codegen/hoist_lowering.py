@@ -2405,11 +2405,14 @@ class _HoistLoweringPass:
                 return _replace(expr, params=params, body=rewrite_expr(expr.body, inner_map))
             return expr
 
-        def transform_generator_body(fd):
+        def transform_generator_body(fd, class_name):
             """Mark generator functions for lazy state-machine lowering."""
             if not body_has_yield(fd.body):
                 return fd
-            generator_func_names.add(fd.name)
+            if class_name is None:
+                # These are names of the module: a method must not make a
+                # generator of the function that shares its name.
+                generator_func_names.add(fd.name)
             return clone_funcdef(fd, fd.name, fd.args, _DYN, fd.body)
 
         def rewrite_definition(fd, owner, same_name, qual_prefix, class_name=None):
@@ -2418,7 +2421,7 @@ class _HoistLoweringPass:
             ``qual_prefix`` starts the qualified names of what its body defines.
             """
             _hoist_log(debug_hoist, mod_name, "definition begin " + owner)
-            fd = transform_generator_body(fd)
+            fd = transform_generator_body(fd, class_name)
             nested = body_needs_nested_rewrite(fd.body)
             cells = cell_names(fd, same_name) if nested or same_name else ()
             body = fd.body
