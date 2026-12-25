@@ -568,9 +568,11 @@ def generation_reset_model(mutation=None):
         {"generation": ("GenerationLoweringMixin",)},
         {
             "os": SimpleNamespace(environ={}),
-            "ir": SimpleNamespace(Module=lambda name: SimpleNamespace(name=name, globals={})),
+            "ir": SimpleNamespace(Module=lambda name: SimpleNamespace(name=name, globals={}), Context=SimpleNamespace),
             "debug_source_path": lambda module, fallback: fallback,
             "module_bound_builtin_names": empty_module_builtin_bindings,
+            "recursion_counted_names": empty_module_builtin_bindings,
+            "builtin_function_names": empty_module_builtin_bindings,
             "declare_runtime": lambda module: {"pcc_gc_load_ptr": "load_ptr", "pcc_gc_store_root": "store_root",
                                                "pcc_gc_store_return_root": "store_return_root"},
             "marshal": SimpleNamespace(reset_boxed_i64_constants=lambda: None),
@@ -639,6 +641,7 @@ def assert_generation_reset_contract(host, generate):
     host.module.triple, host.module.data_layout = "recording-target", "recording-layout"
     host._skip_program_main = host._freestanding_module = host._runtime_port_module = False
     host._sibling_module_inits = ()
+    host._linked_library_files = ()
     host._native_module_exports = {}
     host._module_source_path = ""
     host._di_init = lambda source: None

@@ -26,6 +26,7 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import annotate_closed
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.extern_declarations import register_extern_assignment
 from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
+from pcc.frontends.python.library_imports import bind_program_modules, is_settled, library_imports
 from pcc.frontends.python.method_decorators import implicit_classmethod
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, verified_c_abi_export_symbol
@@ -182,6 +183,7 @@ def build_closed_world_context(
     from pcc.frontends.python.program_annotations import keeps_program_annotations
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
+    from pcc.frontends.python.replaced_builtins import add_readers, rename_replaced
     from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
 
     _profile_end(profile, "build_closed_world_context_import_py_lift", import_t)
@@ -206,7 +208,10 @@ def build_closed_world_context(
             return None  # reported when the loop below reaches the module
         return parsed, os.path.basename(path) == "__init__.py"
 
-    star_imports = StarImportNames(read_star_source)
+    def leaves_star_source_out(importer, name):
+        return is_settled(library_imports(importer, source_paths.get(importer, "")), name)
+
+    star_imports = StarImportNames(read_star_source, leaves_star_source_out)
 
     lift_index_set = None
     if lift_indices is not None:
@@ -217,6 +222,7 @@ def build_closed_world_context(
     parsed_modules = []
     native_exports = {}
     module_attribute_writes = []
+    own_sources = []
     subclasses = []
     module_definitions = {}
     annotated_globals = {}
@@ -250,6 +256,8 @@ def build_closed_world_context(
             _native_stdlib_root_for_path(src) is not None, source,
         )
         module_attribute_writes.extend(raw_writes)
+        if _native_stdlib_root_for_path(src) is None:
+            own_sources.append((mod_name, source))
         subclasses.extend(raw_subclasses)
         # A method outside __init__ may tie two layouts together or store
         # another type in a field. Every worker must export the same fields
@@ -260,6 +268,7 @@ def build_closed_world_context(
         if star_names and converts_constants(raw_mod):
             constants = star_imports.assigned_names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
             outside = sorted(constants.union(outside))
+        rename_replaced(raw_mod, outside)
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -1369,7 +1378,8 @@ def build_closed_world_context(
         global_writes_out["subclasses"] = subclasses
         global_writes_out["star_sources"] = sorted(star_imports.bound)
     elif replaced_names is None:
-        replaced = replaced_definitions(module_attribute_writes, module_definitions)
+        replaced = add_readers(
+            replaced_definitions(module_attribute_writes, module_definitions), own_sources, "gettext" in module_names)
         if replaced:
             # The names are variables of their modules after all, so the
             # exports and every tree that reads them come out differently.
@@ -1685,9 +1695,15 @@ def _contextual_counts_from_exports(
         if not should_compile:
             continue
         try:
+            source_path = ""
+            for path, source_module_name in zip(src_paths, module_names):
+                if source_module_name == mod_name:
+                    source_path = os.path.abspath(path)
+                    break
+            imports = library_imports(mod_name, source_path)
             external_exports = {}
             for k, v in native_exports.items():
-                if k != mod_name:
+                if k != mod_name and not is_settled(imports, k):
                     external_exports[k] = v
             typed_mod = _infer_module(
                 ast_mod,
@@ -1705,25 +1721,24 @@ def _contextual_counts_from_exports(
                 ir_scaffold_mode=ir_scaffold_mode,
             )
             codegen._prefer_native_callable_values = True
-            for source_path, source_module_name in zip(src_paths, module_names):
-                if source_module_name == mod_name:
-                    codegen._module_source_path = os.path.abspath(source_path)
-                    break
+            if source_path:
+                codegen._module_source_path = source_path
             codegen._skip_program_main = mod_name != entry_module
-            codegen._sibling_module_inits = sibling_inits
+            bind_program_modules(codegen, imports, sibling_inits, set(module_names))
             if mod_name == entry_module:
                 from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
                 codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
-            codegen._program_module_names = set(module_names)
+            from pcc.frontends.python.codegen.library_files import linked_library_files
+            codegen._linked_library_files = linked_library_files(
+                src_paths, module_names, mod_name, entry_module)
             if _module_uses_default_native_exports(mod_name):
                 codegen_exports = _copy_native_module_exports(
                     codegen._native_module_exports
                 )
             else:
                 codegen_exports = {}
-            for k, v in native_exports.items():
-                if k != mod_name:
-                    codegen_exports[k] = v
+            for k, v in external_exports.items():
+                codegen_exports[k] = v
             codegen._native_module_exports = codegen_exports
             codegen._own_class_descendant_facts = own_class_descendant_facts(
                 native_exports.get(mod_name)

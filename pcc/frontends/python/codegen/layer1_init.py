@@ -358,6 +358,12 @@ class Layer1InitMixin:
         self._global_backed_values: dict = {}
         self._sibling_module_inits: object = ()
         self._program_start_calls: object = ()
+        # The library sources whose paths the program's entry defines
+        # (library_files); empty where one module compiles alone.
+        self._linked_library_files: object = ()
+        # The imports of a library module that link nothing (library_imports);
+        # None for a module of the program.
+        self._library_imports: object = None
         # A multi-module program's closure; empty where one module compiles
         # alone (native_modules._native_export_module_in_program).
         self._program_module_names: object = set()

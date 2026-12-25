@@ -55,7 +55,7 @@ def main(path, code=0):
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="_multiprocessing is a port for macOS and Linux")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # _multiprocessing is a port for macOS and Linux
 def test_program_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
     (tmp_path / "multiprocessing").mkdir()
     (tmp_path / "multiprocessing" / "__init__.py").write_text("import _multiprocessing\n", encoding="utf-8")

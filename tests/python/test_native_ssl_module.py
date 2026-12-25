@@ -24,7 +24,7 @@ def certificates(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="pcc opens no OpenSSL on Windows yet")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # pcc opens no OpenSSL on Windows yet
 def test_program_matches_cpython(tmp_path, certificates, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

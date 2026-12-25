@@ -93,6 +93,7 @@ def _production_generation():
         "possibly_unbound_globals": lambda body: (set(), set()),
         "walrus_target_names": lambda statement: set(),
         "recursion_counted_names": lambda module: None,
+        "builtin_function_names": lambda module: None,
         "possibly_unbound_globals": lambda body: ((), ()),
         "_lexical_scope_nodes": lambda body: iter(body),
         "pipeline_memory": SimpleNamespace(worker_gc_detail_enabled=lambda module: False),
@@ -120,6 +121,7 @@ def _production_generation():
             self._freestanding_module = freestanding
             self._runtime_port_module = False
             self._sibling_module_inits = ("sibling",)
+            self._linked_library_files = ()
             self._native_module_exports = {"sibling": {}}
             self._hoisted_class_capture_params = {}
             self.fail_body = fail_body

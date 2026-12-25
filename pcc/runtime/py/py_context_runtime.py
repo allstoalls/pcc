@@ -37,6 +37,8 @@ py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
@@ -68,6 +70,33 @@ def _is_bound_func(method) -> bool:
     return load_i32(method, 8) == PY_TYPE_FUNC
 
 
+def _call_object(method, first, second, third):
+    """``method()`` or, with a non-NULL ``first``, ``method(first, second,
+    third)`` for a callable that is neither a function nor the address of
+    native code: the lookup has bound it already."""
+    args = py_tuple_new(0 if ptr_is_null(first) else 3)
+    if ptr_is_null(args):
+        return _require_result(
+            null(),
+            cstr("py_tuple_new"),
+            cstr("a context method could not allocate its argument tuple"),
+        )
+    if not ptr_is_null(first):
+        py_tuple_set_item(args, 0, first)
+        py_tuple_set_item(args, 1, second)
+        py_tuple_set_item(args, 2, third)
+    result = py_obj_call(method, args, null())
+    if ptr_is_null(result):
+        # Before the release below can run a finalizer.
+        _require_result(
+            null(),
+            cstr("py_obj_call"),
+            cstr("a context method returned NULL without setting an exception"),
+        )
+    py_decref(args)
+    return result
+
+
 def _call_enter_method(method, manager):
     if ptr_is_null(method):
         return _require_result(
@@ -92,6 +121,8 @@ def _call_enter_method(method, manager):
             )
         py_decref(args)
         return out
+    if pcc_gc_pointer_is_managed(method) != 0:
+        return _call_object(method, null(), null(), null())
     return _require_result(
         call_ptr1(method, manager),
         cstr("context __enter__"),
@@ -133,6 +164,8 @@ def _call_exit_method(method, manager, exc_type, exc, traceback):
             )
         py_decref(args)
         return out
+    if pcc_gc_pointer_is_managed(method) != 0:
+        return _call_object(method, exc_type, exc, traceback)
     return _require_result(
         call_ptr4(method, manager, exc_type, exc, traceback),
         cstr("context __exit__"),

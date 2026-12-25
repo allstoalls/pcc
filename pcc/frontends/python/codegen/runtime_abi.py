@@ -633,6 +633,7 @@ def _runtime_signatures_part_15():
     "py_list_copy": (_PYOBJ, [_PYOBJ], False),
     "py_list_repeat": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_list_extend": (_VOID, [_PYOBJ, _PYOBJ], False),
+    "py_list_extend_items": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_list_insert": (_VOID, [_PYOBJ, _I64, _PYOBJ], False),
     "py_list_pop": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_list_remove": (_VOID, [_PYOBJ, _PYOBJ], False),
@@ -903,6 +904,9 @@ def _runtime_signatures_part_21():
     "py_import_replaced": (_PYOBJ, [_CSTR, _CSTR, _CSTR, _I64], False),
     "py_import_unlinked": (_PYOBJ, [_CSTR, _CSTR, _CSTR, _CSTR, _I64, _I64], False),
     "py_import_member": (_PYOBJ, [_PYOBJ, _CSTR], False),
+    # The same for a module that is how pcc compiles something: no import in
+    # CPython, and none that a replaced __import__ sees.
+    "PyImport_ImportModule": (_PYOBJ, [_CSTR], False),
     # A module's own __spec__ or __loader__, which the import system gives it.
     "py_module_import_attribute": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),

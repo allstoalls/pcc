@@ -30,6 +30,12 @@ import tests.runtime_build_cache as runtime_build_cache
 REPO = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _without_library_objects(monkeypatch):
+    """No wheel here compiles the standard library."""
+    monkeypatch.setenv("PCC_BUILD_LIBRARY_OBJECTS", "0")
+
+
 def built_snapshot(command: list[str]) -> Path:
     """The snapshot a cache build's command writes its archive into."""
     assert command[-2] == "--output"
@@ -985,6 +991,64 @@ def test_hatch_refuses_to_publish_after_make_without_capi_inventory(
 
     assert "force_include" not in build_data
     assert not Path(str(archive) + ".target").exists()
+
+
+def _hook_with_prebuilt_parts(tmp_path, monkeypatch):
+    hatch_module = _load_hatch_build(monkeypatch)
+    root = tmp_path / "source"
+    archive = _write_valid_runtime_archive(root / "pcc" / "runtime")
+    prebuilt = tmp_path / "pcc1"
+    prebuilt.write_text("native", encoding="utf-8")
+    prebuilt.chmod(0o755)
+    hook = _new_build_hook(hatch_module, root)
+    monkeypatch.setattr(hook, "_discard_wrong_target_archives", lambda _root: None)
+    monkeypatch.setattr(hook, "_run_make", lambda *_args, **_kwargs: archive)
+    monkeypatch.setattr(hook, "_archive_target_id", lambda: "test-target")
+    monkeypatch.setattr(hook, "_validate_prebuilt_pcc1", lambda _path: True)
+    monkeypatch.setenv("PCC_BUILD_PCC1", str(prebuilt))
+    monkeypatch.delenv("PCC_BUILD_SKIP", raising=False)
+    monkeypatch.delenv("PCC_BUILD_TARGET", raising=False)
+    return hatch_module, hook, prebuilt
+
+
+def test_hatch_bundles_the_compiled_library_modules(tmp_path, monkeypatch) -> None:
+    hatch_module, hook, _prebuilt = _hook_with_prebuilt_parts(tmp_path, monkeypatch)
+    name = hatch_module._build_targets.host_target_triple() + ".pcl"
+    library = tmp_path / name
+    library.write_bytes(b"objects")
+    monkeypatch.setenv("PCC_BUILD_LIBRARY_OBJECTS", str(library))
+    build_data: dict[str, object] = {}
+
+    hook.initialize("standard", build_data)
+
+    assert build_data["force_include"][str(library.resolve())] == "pcc/runtime/library/" + name
+    monkeypatch.setenv("PCC_BUILD_LIBRARY_OBJECTS", str(tmp_path / "other-target.pcl"))
+    with pytest.raises(RuntimeError, match="is not a file named"):
+        hook.initialize("standard", {})
+
+
+def test_hatch_compiles_the_library_with_the_wheels_compiler(tmp_path, monkeypatch) -> None:
+    hatch_module, hook, prebuilt = _hook_with_prebuilt_parts(tmp_path, monkeypatch)
+    monkeypatch.delenv("PCC_BUILD_LIBRARY_OBJECTS")
+    commands = []
+    returncode = 0
+
+    def run(command, **_options):
+        commands.append([str(part) for part in command])
+        if returncode == 0:
+            Path(command[command.index("--out") + 1]).write_bytes(b"objects")
+        return SimpleNamespace(returncode=returncode)
+
+    monkeypatch.setattr(hatch_module.subprocess, "run", run)
+    build_data: dict[str, object] = {}
+    hook.initialize("standard", build_data)
+
+    (command,) = [row for row in commands if row[1].endswith("build_library_objects.py")]
+    assert command[command.index("--native") + 1] == str(prebuilt)
+    assert command[command.index("--out") + 1] in build_data["force_include"]
+    returncode = 1
+    with pytest.raises(RuntimeError, match="library modules could not be compiled"):
+        hook.initialize("standard", {})
 
 
 def test_hatch_force_includes_the_verified_manifest(

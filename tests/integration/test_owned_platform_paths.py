@@ -16,7 +16,12 @@ pytestmark = [pytest.mark.integration, pytest.mark.pcc_gate(platforms=("win32",)
 
 
 def test_native_windows_component_paths(native_compiler, tmp_path):
-    compile_run(native_compiler, tmp_path, r'''
+    import nt
+
+    # Keep every existing native path assertion. Also exercise importlib's
+    # private bootstrap API in this same compile/run, taking expectations
+    # from the hosted CPython Windows builtin rather than a lexical guess.
+    source = r'''
         import os
         from pathlib import Path
         def check():
@@ -69,7 +74,28 @@ def test_native_windows_component_paths(native_compiler, tmp_path):
             assert count == 6
             print("windows components ok")
         check()
-    ''', expected="windows components ok\n")
+    '''
+    source += r'''
+        import nt
+        class BootstrapPath:
+            def __init__(self, value):
+                self.value = value
+            def __fspath__(self):
+                return self.value
+    '''
+    values = (
+        "", "module.py", "C:module.py", "C:/work/item.py",
+        "//server/share😀/item.py", "//?/C:/work/item.py",
+        "//?/UNC/server/share/item.py", b"module.py", b"C:/work/item.py",
+    )
+    for value in values:
+        reference = nt._path_splitroot(value)
+        source += "        assert nt._path_splitroot(" + repr(value) + ") == " + repr(reference) + "\n"
+    for value in ("C:/work/item.py", b"module.py"):
+        reference = nt._path_splitroot(value)
+        source += ("        assert nt._path_splitroot(BootstrapPath(" + repr(value)
+                   + ")) == " + repr(reference) + "\n")
+    compile_run(native_compiler, tmp_path, source, expected="windows components ok\n")
 
 
 def test_native_windows_environment_path_expansion(native_compiler, tmp_path):

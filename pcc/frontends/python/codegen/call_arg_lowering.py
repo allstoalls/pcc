@@ -224,7 +224,7 @@ class CallArgLoweringMixin:
                     rooted_pcc_on_error,
                 )
                 self.builder.call(
-                    self.runtime["py_list_extend"],
+                    self.runtime["py_list_extend_items"],
                     [lst, inner],
                 )
                 if inner_bridged:

@@ -28,6 +28,8 @@ def _namespace(filename):
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     namespace[target.id] = node.value.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant):
+            namespace[node.target.id] = node.value.value
     exec(compile(module, filename, "exec", flags=__future__.annotations.compiler_flag), namespace)
     return namespace
 
@@ -96,7 +98,8 @@ def test_thread_events_have_stable_named_local_integer_codes():
 class KernelModel:
     def __init__(self, allocation_failure=0, create_status=0, join_status=0):
         self.namespace = _namespace("freestanding_thread_kernel_pthread.py")
-        self.memory = {}
+        # This process is not one that a fork made.
+        self.memory = {("pcc_fork_generation_py", 0): 0, ("pcc_fork_survivor_thread_id_py", 0): 0}
         self.allocated = set()
         self.freed = set()
         self.allocation_count = 0
@@ -113,6 +116,8 @@ class KernelModel:
             malloc=self.allocate, free=self.free, pcc_mutex_new=lambda: self.allocate(1),
             pcc_mutex_free=self.free, load_ptr=self.load, load_i32=self.load,
             store_ptr=self.store, store_i32=self.store,
+            load_i64=self.load, store_i64=self.store,
+            atomic_load_i64=lambda pointer, offset, order: self.load(pointer, offset),
             pcc_mutex_lock=self.lock, pcc_mutex_unlock=self.unlock,
             pthread_mutex_lock=self.raw_lock, pthread_mutex_unlock=self.raw_unlock,
             pthread_mutex_destroy=self.raw_destroy,

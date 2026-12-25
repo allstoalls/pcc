@@ -1282,7 +1282,7 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     if n_fields < 0:
         n_fields = 0
     else:
-        user_tag = 0
+        user_tag = PY_TYPE_NONE  # to be allocated
     handles = _class_construct_input_roots(bases, n_bases)
     roots = stack_alloc(40)
     memset(roots, 0, 40)
@@ -1386,7 +1386,7 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
                 index = index + 1
         c = pcc_gc_load_ptr(null(), roots)
         store_ptr(c, PYCLASSOBJECT_FIELD_NAMES_OFFSET, copied_fields)
-    if user_tag == 0:
+    if user_tag == PY_TYPE_NONE:
         user_tag = _alloc_user_tag()
     if user_tag < PY_TYPE_NONE:
         _class_require_result(

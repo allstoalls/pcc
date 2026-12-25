@@ -13,6 +13,7 @@ from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS
 from pcc.frontends.python.assigned_bases import BASES
 from pcc.frontends.python.inner_subclasses import ANY, subclass_rows
+from pcc.frontends.python.library_imports import is_settled, library_imports
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 
@@ -617,7 +618,7 @@ def _merge_closed_world_reexports(
                     src_path, mod_name, _py_ast_field_value(ast_mod, "body", ()))
             for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
                 src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
-                if not src_mod:
+                if not src_mod or is_settled(library_imports(mod_name, src_path), src_mod):
                     continue
 
                 # ``from . import submodule`` re-exports a module object, not a
@@ -666,10 +667,11 @@ def _closed_world_reexport_edges(
     for mod_name, ast_mod, src_path in zip(module_names, parsed_modules, src_paths):
         if ast_mod is None:
             continue
+        imports = library_imports(mod_name, src_path)
         replaced = _closed_world_replaced_imports(src_path, mod_name, _py_ast_field_value(ast_mod, "body", ()))
         for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
             src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
-            if not src_mod:
+            if not src_mod or is_settled(imports, src_mod):
                 continue
             for attr_name, as_name in _py_ast_field_value(stmt, "names", ()):
                 if attr_name == "*":
@@ -712,6 +714,8 @@ def _closed_world_module_dependencies_with_nodes(
         src_paths,
     ):
         dependencies = []
+        # What the module's own code looks up is no dependency of it.
+        imports = library_imports(module_name, src_path)
         # Only the private owned singleton worker supplies this sink.  Attach
         # it before traversal so the owner can clear it even on an exception.
         marking_nodes = None
@@ -731,6 +735,7 @@ def _closed_world_module_dependencies_with_nodes(
                 resolved in known_modules
                 and resolved != module_name
                 and resolved not in dependencies
+                and not is_settled(imports, resolved)
             ):
                 dependencies.append(resolved)
 
@@ -766,6 +771,8 @@ def _closed_world_module_dependencies_with_nodes(
                     module_name,
                     node,
                 )
+                if resolved == "__future__" and imports is not None:
+                    continue  # a directive
                 add_dependency(resolved)
                 for imported_name, _as_name in _py_ast_field_value(
                     node, "names", ()
@@ -783,14 +790,16 @@ def _closed_world_module_dependencies_with_nodes(
 
 
 def _merge_closed_world_reexport_edges(module_names, native_exports, edges):
+    edges_by_module: dict[str, list] = {}
+    for edge in edges:
+        if len(edge) >= 5:
+            edges_by_module.setdefault(edge[0], []).append(edge)
     changed = True
     while changed:
         round_changes = {}
         for mod_name in module_names:
             exports = native_exports.setdefault(mod_name, {})
-            for edge in edges:
-                if len(edge) < 5 or edge[0] != mod_name:
-                    continue
+            for edge in edges_by_module.get(mod_name, ()):
                 _dst_mod, src_mod, attr_name, local_name, is_star = edge
                 src_exports = native_exports.get(src_mod)
                 if not src_exports:
@@ -863,10 +872,11 @@ def _repair_closed_world_default_global_owners(native_exports) -> None:
                     ):
                         value["default_native_global"]["value_ty"] = value_ty
             for child in value.values():
-                visit(child)
+                if isinstance(child, (dict, tuple, list)):
+                    visit(child)
             return
-        if isinstance(value, (tuple, list)):
-            for child in value:
+        for child in value:
+            if isinstance(child, (dict, tuple, list)):
                 visit(child)
 
     visit(native_exports)

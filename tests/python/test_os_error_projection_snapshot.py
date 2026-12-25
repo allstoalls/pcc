@@ -206,7 +206,7 @@ def render_print_branch(memory, error, source=ROOT):
         if isinstance(value, tuple):
             return value[0], value[1] + offset
         return value, offset
-    namespace.update(load_i64=read_i64, pcc_platform_write_text=write, ptr_add=ptr_add,
+    namespace.update(load_i64=read_i64, pcc_file_write_text=write, ptr_add=ptr_add,
                      global_load_ptr=global_load_ptr, global_store_ptr=global_store_ptr,
                      py_int_value_i64=lambda value: value,
                      py_obj_str=memory.stubs['py_obj_str'])
@@ -247,6 +247,8 @@ def test_args_allocation_failure_releases_snapshot_owner():
         memory.namespace['py_raise_owned'](memory.namespace['py_exc_new'](19, 'projection out of memory'))
         return None
     memory.namespace['py_tuple_new'] = fail
+    # It gives an AttributeError its name and obj; this is a MemoryError.
+    memory.dispatch['_attribute_error_context'] = lambda _value, _name: None
     assert memory.dispatch['py_obj_getattr'](memory.handled.fields[0], 'args') is None
     assert argument.references == 1 and argument.alive
     assert memory.pending.fields[0].fields[16].fields['exception_tag'] == 19

@@ -24,7 +24,7 @@ def test_timeout_carries_the_command_and_the_limit():
 
 
 @pytest.mark.integration
-def test_native_subprocess_timeout_kills_child_process_group(
+def test_native_subprocess_timeout_kills_the_child(
         tmp_path: Path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / "timeout_probe.py"
     executable = tmp_path / "timeout_probe"
@@ -42,22 +42,19 @@ def test_native_subprocess_timeout_kills_child_process_group(
     env = os.environ.copy()
     env.pop("LC_ALL", None)
 
+    # The shell's own sleep outlives it, as under CPython, and would hold a
+    # pipe open until it ends.
+    errors = tmp_path / "errors.txt"
     started = time.monotonic()
-    run = subprocess.run(
-        [str(executable)],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        env=env,
-    )
+    with errors.open("w", encoding="utf-8") as stream:
+        run = subprocess.run([str(executable)], check=False, stdout=stream, stderr=stream, timeout=10, env=env)
     elapsed = time.monotonic() - started
 
     assert run.returncode != 0
     assert elapsed < 4.0
-    assert "timed out after 1 seconds" in run.stderr
-    time.sleep(0.25)
-    assert not leaked_marker.exists(), "timed-out subprocess group survived"
+    assert "timed out after 1 seconds" in errors.read_text(encoding="utf-8")
+    time.sleep(max(0.0, 5.5 - elapsed))
+    assert not leaked_marker.exists(), "the timed-out shell went on"
 
 
 def test_native_subprocess_timeout_passes_owned_environment_to_child(tmp_path: Path):

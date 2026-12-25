@@ -234,6 +234,8 @@ L1_CODEGEN_HOST_ATTRS = (
     "_self_receiver_class_name_cache",
     "_sibling_module_inits",
     "_program_start_calls",
+    "_linked_library_files",
+    "_library_imports",
     "_program_module_names",
     "_skip_program_main",
     "_source_file_lines_cache",

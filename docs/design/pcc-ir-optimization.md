@@ -30,6 +30,20 @@ producer and consumer. Check issue ownership and publication permissions
 under [the repository rules](../../AGENTS.md). Readiness is local to the
 checkout. If the named case is taken, record the issue and choose the first
 free `READY` row. A failing baseline takes priority over any new capability.
+For `BLOCKED` or `COMPLETE` inspect `--list` and report.
+
+Implement one missing capability at its owner, or reproduce and repair a
+broken architecture contract. Keep pass tuning and default changes separate.
+Bind real behavior in `CASES`, keep the rejection tests and exercise the
+[actual consumer](#validation). Stage new implementation files before the
+round check. A case is done with `READY -> PASS` or a reproduced
+`FAIL -> PASS` and the focused tests. Unchanged checks, placeholders and
+speedups alone cannot complete it.
+
+Report in Chinese and write repository changes in English. Give the starting
+and final revisions, the selected case, its transition, the tested consumer,
+unverified boundaries and the next action. Distinguish opt-in IR, production
+use, Stage2 timings, device execution and [package compatibility](#package-acceptance).
 
 | Command suffix | Meaning |
 | --- | --- |

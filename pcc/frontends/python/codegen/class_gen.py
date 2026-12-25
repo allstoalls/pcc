@@ -198,6 +198,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.module_name_lowering import module_symbol_suffix
+from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
 from pcc.frontends.python.codegen.namespace_class_lowering import (
     bound_namespace_names,
     emit_namespace_class,
@@ -6983,9 +6984,15 @@ class ClassLowering:
                     raise ClassLoweringError("class " + repr(cd.name) + " has a base that is not lowered")
                 continue
             if b.ident == "object":
-                # Skip — implicit object root is added by py_class_new
-                # when n_bases == 0. A mixed "explicit object + other
-                # bases" case would add object twice; unsupported here.
+                # Alone it is the base that every class has. Where it is not
+                # the last one the statement is refused
+                # (namespace_class_lowering._bases_are_refused).
+                if len(info.bases_ast) > 1:
+                    base_values.append(builder.call(
+                        runtime["py_builtin_type_for_tag"],
+                        [ir.Constant(_I64, builtin_type_value_tag("object"))],
+                        name=self._fresh(".base.object"),
+                    ))
                 continue
             base_info = self.classes.get(b.ident)
             if base_info is not None:
@@ -7162,6 +7169,9 @@ class ClassLowering:
                 ],
                 name=self._fresh(f"class.{cd.name}"),
             )
+            if n_bases > 1:
+                # There may be no order of the bases.
+                self.parent._emit_post_call_err_check(cd.span)
         if info.dynamic_layout:
             # Leave the base roots (LIFO) before the class body roots the
             # new class.

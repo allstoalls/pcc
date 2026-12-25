@@ -469,4 +469,6 @@ def probe(path: c_ptr, flags: i64, permissions: i64, directory: i64) -> i64:
     elif 'apple' in target:
         assert '@openat(i32, ptr, i32, ...)' in text
     else:
-        assert '@openat(' not in text and 'ret i64 -38' in text
+        assert '@openat(' not in text
+        arguments = 'ptr %path, i64 %flags, i64 %permissions, i64 %directory'
+        assert text.count(f'@pcc_win_open_file_flags({arguments})') == 1

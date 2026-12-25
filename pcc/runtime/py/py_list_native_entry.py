@@ -15,6 +15,7 @@ from pcc.unsafe import (
     memset,
     null,
     stack_alloc,
+    store_i64,
     store_ptr,
 )
 
@@ -743,14 +744,14 @@ pcc_list_body_py_list_extend = extern(
     "pcc_list_body_py_list_extend", (c_ptr,), c_void
 )
 
-@c_abi_export("py_list_extend")
-def py_list_extend(a: c_ptr, b: c_ptr) -> None:
+def _extend(a: c_ptr, b: c_ptr, asks: int) -> None:
     # GC0 disabled frame tracking needs no native activation protocol here.
     # Its original input owners/counts still protect the body's raw inputs.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
-        inputs = stack_alloc(2 * 8)
+        inputs = stack_alloc(3 * 8)
         store_ptr(inputs, 0 * 8, a)
         store_ptr(inputs, 1 * 8, b)
+        store_i64(inputs, 2 * 8, asks)
         pcc_list_body_py_list_extend(inputs)
         return
     native_frame_bytes: int = 40
@@ -760,9 +761,10 @@ def py_list_extend(a: c_ptr, b: c_ptr) -> None:
     frame = stack_alloc(40)  # native_frame_bytes: fixed descriptor layout
     memset(frame, 0, native_frame_bytes)
     ranges = stack_alloc(128)  # native_ranges_bytes: eight local ranges
-    inputs = stack_alloc(2 * 8)
+    inputs = stack_alloc(3 * 8)
     store_ptr(inputs, 0 * 8, a)
     store_ptr(inputs, 1 * 8, b)
+    store_i64(inputs, 2 * 8, asks)
     pcc_gc_native_frame_enter(frame, ranges, native_range_capacity)
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) == 0):
         pcc_gc_native_root_bind_range(inputs, -2)
@@ -770,6 +772,18 @@ def py_list_extend(a: c_ptr, b: c_ptr) -> None:
     pcc_list_body_py_list_extend(inputs)
     pcc_gc_native_frame_leave(frame)
     return
+
+
+@c_abi_export("py_list_extend")
+def py_list_extend(a: c_ptr, b: c_ptr) -> None:
+    _extend(a, b, 1)
+
+
+@c_abi_export("py_list_extend_items")
+def py_list_extend_items(a: c_ptr, b: c_ptr) -> None:
+    """py_list_extend for the items of a tuple or a call's ``*args``: CPython
+    does not ask the iterable for its length there."""
+    _extend(a, b, 0)
 
 pcc_list_body_py_list_insert = extern(
     "pcc_list_body_py_list_insert", (c_ptr, c_int64), c_void

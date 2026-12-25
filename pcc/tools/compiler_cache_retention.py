@@ -123,6 +123,7 @@ USER_CACHE_TREES: tuple[tuple[str, int], ...] = (
     ("python-ir-pass-cache", 2),
     ("compile-cache", 2),
     ("runtime-link", 1),
+    ("library-link", 1),
     ("installations", 1),
     ("test-artifacts/runtime-builds", 1),
     ("test-artifacts/self-host-oracle", 1),

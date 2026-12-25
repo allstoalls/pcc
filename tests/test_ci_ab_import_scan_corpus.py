@@ -133,9 +133,9 @@ def test_corpus_filter_keeps_runtime_source_and_masks_real_handler_import(name):
 # or site provider trees. ipaddress's regex compilation does not use an AST.
 PARSE_MODULES = """
     _contextvars _namespace _pcc_async _pcc_audit _pcc_frozendict _pcc_sentinel _pcc_type_alias
-    _py_warnings _sre _thread _types _typing _typing_forms _unicodedata_properties _warnings
+    _py_warnings _sre _thread _types _unicodedata_properties _warnings
     collections functools ipaddress keyword linecache math operator re._casefix re._compiler
-    re._constants re._parser sys types typing unicodedata urllib.parse warnings
+    re._constants re._parser sys types unicodedata urllib.parse warnings
 """
 
 # No target clock port should be needed by this corpus. Exercise all targets

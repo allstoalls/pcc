@@ -44,11 +44,15 @@ def _run(results):
         return next(script)
 
     lock = _lock({
+        # A mutex of the process that this one was forked from starts afresh.
+        "_primitive_current": lambda mutex, is_cond: events.append(("current", is_cond)),
         "pthread_mutex_trylock": trylock,
         "pcc_thread_safepoint": lambda: events.append("poll"),
         "sched_yield": lambda: events.append("yield"),
     })
-    return lock(object()), events
+    status = lock(object())
+    assert events.pop(0) == ("current", 0) and ("current", 0) not in events
+    return status, events
 
 
 BUDGET = 1024

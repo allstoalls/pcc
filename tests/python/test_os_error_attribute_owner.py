@@ -158,6 +158,8 @@ class ErrorMemory(DecodeMemory):
                         pcc_capi_builtin_object_getattr=lambda *_: None,
                         pcc_capi_is_cext_type_tag=lambda tag: int(tag >= abi.PY_TYPE_CEXT_TAG_BASE))
         bodies(source / 'pcc/runtime/py/py_obj_ops_dispatch.py', dispatch)
+        # The name and obj members of an AttributeError are not modelled.
+        dispatch['_attribute_error_context'] = lambda *_: None
         self.dispatch = dispatch
         n['py_obj_getattr'] = dispatch['py_obj_getattr']
         n['py_obj_setattr'] = self.actual_setattr

@@ -350,8 +350,8 @@ Titles, snippets and status are historical locators, not current diagnosis.
   - `pcc_gc_relocate_copy_payload` · `PyObject *` · `py_obj_visit_slots` · `_py_obj_visit_covered_slots` · `py_obj_update_slot` · `py_incref`
 - [Investigation: backend3 pcc-Python runtime minor arena parity](../investigations/gc-backend3-pcc-py-minor-arena.md) — **resolved**
   - `PCC_RUNTIME_CC=pcc PCC_RUNTIME_HIGH=py` · `pcc_gc_alloc()` · `PY_FLAG_GC_MINOR_ARENA` · `1 failed in 0.81s` · `pcc_gc_minor_blocks` · `pcc_gc_minor_current`
-- [Investigation: bare imported decorators crashed function declaration (`@finalize_array_function_like`)](../investigations/bare-imported-decorator-declaration-crash.md) — **resolved**
-  - `@finalize_array_function_like` · `generator-cpython-iteration-dominance.md` · `unary-neg-classtype-coercion-crash.md` · `unbound-class-method-call-wrong-fallback.md` · `numpy/_core/numeric.py` · `numpy/lib/_npyio_impl.py`
+- [Investigation: bare imported decorators crashed function declaration (`@finalize_array_function_like`)](../investigations/bare-imported-decorator-declaration-crash.md) — **resolved; the rule that this document records was withdrawn on 2026-12-25**
+  - `@finalize_array_function_like` · `tests/python/test_py_function_decorators.py` · `generator-cpython-iteration-dominance.md` · `unary-neg-classtype-coercion-crash.md` · `unbound-class-method-call-wrong-fallback.md` · `numpy/_core/numeric.py`
 - [Investigation: batch the compiler's fixed-frame suspension stores](../investigations/generator-bulk-frame-save.md) — **active**
 - [Investigation: BOC speedup proofs collapse under xdist CPU contention](../investigations/boc-speedup-proofs-xdist-cpu-contention.md) — **active**
   - `nonintegration-heavy-xdist-lane-oversubscription.md` · `2 passed in 67.65s` · `, above its unchanged` · `test_boc_speedup_proofs_share_one_measured_performance_lane` · `xdist_group(name="pcc_heavy_llvm")` · `2 passed in 59.09s`

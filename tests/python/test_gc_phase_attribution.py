@@ -170,6 +170,26 @@ def test_native_closed_world_exports_new_scalar_fields_and_methods():
 
 
 
+def _host_import_references(text):
+    # A library IR may declare the unused CPython ABI. Reject every actual
+    # reference, including taking its address, not just a direct call.
+    symbol = re.compile(r'@"?PyImport_ImportModule"?(?![A-Za-z0-9_.$])')
+    own_declaration = re.compile(r'^\s*declare\b[^@]*@"?PyImport_ImportModule"?(?=\()')
+    return [line for line in text.splitlines() if symbol.search(line)
+            and not (own_declaration.match(line) and len(symbol.findall(line)) == 1)]
+
+
+@pytest.mark.parametrize("use", (
+    'call ptr @PyImport_ImportModule(ptr null)',
+    'invoke ptr @"PyImport_ImportModule"(ptr null) to label %ok unwind label %bad',
+    '@host_import = global ptr @PyImport_ImportModule',
+))
+def test_host_import_gate_rejects_references_but_not_an_unused_declaration(use):
+    declaration = 'declare external ptr @PyImport_ImportModule(ptr)'
+    assert not _host_import_references(declaration)
+    assert _host_import_references(declaration + "\n" + use) == [use]
+
+
 def test_snapshot_native_lowering_calls_owned_runtime_directly(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
@@ -182,8 +202,7 @@ def test_snapshot_native_lowering_calls_owned_runtime_directly(tmp_path):
     direct_telemetry = bool(re.search(r'call i64 (?:\([^\n]*?\) )?@"?pcc_gc_telemetry"?\(', text))
     assert not direct_backend, "the one collector needs no collector selector query"
     assert direct_telemetry, "native module must call the i64 telemetry ABI directly"
-    imported_host = "@PyImport_ImportModule" in text
-    assert not imported_host, "native diagnostic must not import a host module"
+    assert not _host_import_references(text), "native diagnostic must not import a host module"
     from tests.integration.test_worker_size_prior_closed_world import require_definition
 
     for method in ("__init__", "_gc_snapshot", "_gc_begin", "_gc_complete", "begin", "complete"):

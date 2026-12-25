@@ -1452,6 +1452,8 @@ class _InferCtx:
                         return self.resolve_type_refs(alias)
                     finally:
                         self._alias_resolving.discard(ty.name)
+                if self.annotation_module_bindings.get(ty.name) in _BARE_QUALIFIERS:
+                    return TYPE_DYN
             fields = tuple(
                 (name, self.resolve_type_refs(field_ty)) for name, field_ty in ty_fields
             )
@@ -1589,6 +1591,10 @@ def _is_type_variable_call(value) -> bool:
     else:
         return False
     return name in ("TypeVar", "ParamSpec", "TypeVarTuple")
+
+
+# ``limit: Final = 3`` says nothing about the type of the value.
+_BARE_QUALIFIERS = ("typing.ClassVar", "typing.Final")
 
 
 def _module_alias_hides_class(ctx: _InferCtx, name: str, found: ClassType) -> bool:

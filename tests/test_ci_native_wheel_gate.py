@@ -1,5 +1,6 @@
 """Installed-wheel qualification cannot silently select the source checkout."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,11 @@ import zipfile
 import pytest
 
 from scripts import ci_native_wheel_gate as gate
+
+
+def library_header(target, compiler):
+    native = hashlib.sha256(compiler.read_bytes()).hexdigest()
+    return "\t".join(["pcc.library-objects.v1", "a" * 64, target, native, "0", "0"]) + "\n"
 
 
 @pytest.mark.parametrize("platform", gate.RELEASE_TARGETS)
@@ -25,6 +31,7 @@ def test_release_requires_the_exact_stage1_and_target(tmp_path, platform):
         archive.write(compiler, f"python_cc-{version}.data/scripts/{binary}")
         archive.writestr("pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
                          json.dumps({"target_triple": target}))
+        archive.writestr(f"pcc/runtime/library/{target}.pcl", library_header(target, compiler))
     with zipfile.ZipFile(wheel) as archive:
         gate._verify_release_wheel(archive, platform, version, [tag], compiler)
         with pytest.raises(RuntimeError, match="tagged"):
@@ -37,8 +44,15 @@ def test_release_requires_the_exact_stage1_and_target(tmp_path, platform):
         archive.write(compiler, f"python_cc-{version}.data/scripts/{binary}")
         archive.writestr("pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
                          json.dumps({"target_triple": "wrong"}))
+        archive.writestr(f"pcc/runtime/library/{target}.pcl", library_header(target, compiler))
     with zipfile.ZipFile(wheel) as archive, pytest.raises(RuntimeError, match="runtime"):
         gate._verify_release_wheel(archive, platform, version, [tag], compiler)
+    for header in (library_header("wrong", compiler), library_header(target, Path(__file__))):
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.write(compiler, f"python_cc-{version}.data/scripts/{binary}")
+            archive.writestr(f"pcc/runtime/library/{target}.pcl", header)
+        with zipfile.ZipFile(wheel) as archive, pytest.raises(RuntimeError, match="another compiler or target"):
+            gate._verify_release_wheel(archive, platform, version, [tag], compiler)
 
 
 def test_release_bundle_requires_all_four_tags_and_matching_sdist(tmp_path):

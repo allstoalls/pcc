@@ -12,8 +12,12 @@ from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, Boo
 from pcc.frontends.python.codegen.layer1_support import (
     _absolute_import_from_module,
     _import_from_binds_nothing_at_runtime,
+    _split_scaffold_import,
     _import_from_level_or_zero,
     _import_from_module_or_empty,
+)
+from pcc.frontends.python.codegen.cpy_import_state import (
+    library_looks_up_import, program_may_change_imports, program_may_have_finders,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
@@ -301,7 +305,6 @@ def _emit_owned_import_roots(
     A local name in ``published`` becomes an attribute of the module being
     compiled, whose own reads of it are resolved at compile time.
     """
-    linked = getattr(host, "_sibling_module_inits", ())
     module_root = host._new_slot_call_root("import.module")
     previous = host._current_try_err_block()
     target = previous if previous is not None else host._ensure_fn_err_exit()
@@ -337,7 +340,8 @@ def _emit_owned_import_roots(
             host._cpy_operand_cleanup_block = host._try_err_block
             # The import system may find a submodule of that name.
             host._slot_call_runtime_call(
-                "py_import_member" if from_module is not None and "_imp" in linked else "py_obj_getattr",
+                ("py_import_member" if from_module is not None and program_may_have_finders(host)
+                 else "py_obj_getattr"),
                 (module_root,), result_slot=value_root,
                 suffix_args=(host._attr_name_ptr(attr_name),), span=span,
             )
@@ -1067,14 +1071,18 @@ class ImportLoweringMixin:
         """Call a replaced ``builtins.__import__`` for an import statement of
         a module of the program. What it returns does not matter: the names of
         such a module are bound by the compiler."""
-        linked = getattr(self, "_sibling_module_inits", ())
-        if ("builtins" not in linked or getattr(self, "_runtime_port_module", False)
+        if (not program_may_change_imports(self) or getattr(self, "_runtime_port_module", False)
                 or getattr(self, "_freestanding_module", False)):
             return
         if absolute.startswith("_pcc_"):  # how pcc compiles a language feature: no import in CPython
             return
+        if absolute == "__future__" and names and getattr(self, "_library_imports", None) is not None:
+            return  # a directive; the program may have no such module
         module = "os" if absolute == "os.path" else absolute
-        if module not in linked and self._resolve_pcc_native_extension_path(module) is None:
+        if library_looks_up_import(self, module):
+            return  # _emit_run_time_import calls it
+        if (module not in getattr(self, "_sibling_module_inits", ())
+                and self._resolve_pcc_native_extension_path(module) is None):
             return
         _emit_owned_import_roots(
             self, "py_import_replaced", self._import_statement_arguments(module_name, names, level), span=span,
@@ -1082,7 +1090,13 @@ class ImportLoweringMixin:
 
     def _emit_run_time_import(self, module_name, as_name, span) -> None:
         """``import module_name`` for a module that only the running program
-        may find (_import_resolves_at_run_time)."""
+        may find (_import_resolves_at_run_time, library_looks_up_import)."""
+        if module_name.startswith("_pcc_"):
+            _emit_owned_import_roots(
+                self, "PyImport_ImportModule", (self._pooled_cstr_ptr(module_name, ".import.name"),),
+                local_name=as_name or module_name, span=span,
+            )
+            return
         importer, name, fromlist, level = self._import_statement_arguments(module_name, (), 0)
         form = 1 if as_name is not None and "." in module_name else 0
         _emit_owned_import_roots(
@@ -1091,6 +1105,12 @@ class ImportLoweringMixin:
         )
 
     def _emit_run_time_import_from(self, stmt, absolute, names) -> None:
+        if absolute.startswith("_pcc_"):
+            _emit_owned_import_roots(
+                self, "PyImport_ImportModule", (self._pooled_cstr_ptr(absolute, ".import.name"),),
+                names=names, span=stmt.span, from_module=absolute,
+            )
+            return
         importer, name, fromlist, level = self._import_statement_arguments(
             _import_from_module_or_empty(stmt), names, _import_from_level_or_zero(stmt),
         )
@@ -1173,7 +1193,9 @@ class ImportLoweringMixin:
             if builtin_module in self._NATIVE_BUILTIN_IMPORT_MODULES:
                 leaf = mod_name
                 mod_name = builtin_module
-                if (
+                if library_looks_up_import(self, mod_name):
+                    self._emit_run_time_import(mod_name, as_name, stmt.span)
+                elif (
                     mod_name in getattr(self, "_sibling_module_inits", ())
                     and not self._imports_own_native_builtin(mod_name)
                 ):
@@ -1188,6 +1210,9 @@ class ImportLoweringMixin:
                     as_name or mod_name,
                     mod_name,
                 )
+                continue
+            if library_looks_up_import(self, mod_name):
+                self._emit_run_time_import(mod_name, as_name, stmt.span)
                 continue
             if self._native_export_module_in_program(mod_name):
                 # Native sibling: initialize it at the import statement, then
@@ -1367,13 +1392,14 @@ class ImportLoweringMixin:
         case the names are compile-time markers and we register each
         one in a per-module registry without emitting any runtime IR."""
         import_module = _absolute_import_from_module(stmt)
-        if self._is_extern_scaffold_import_module(import_module):
-            self._register_extern_scaffold_imports(stmt)
-            self._emit_ir_scaffold_provider_init(import_module, stmt.names)
+        markers, runtime_part = _split_scaffold_import(self, stmt)
+        if markers is not None:
+            self._register_extern_scaffold_imports(markers)
+            self._emit_ir_scaffold_provider_init(import_module, markers.names)
             if import_module == self._IR_RUNTIME_COMPAT_MODULE:
                 helpers = []
                 unprovided = []
-                for name, alias in stmt.names:
+                for name, alias in markers.names:
                     if name not in self._IR_RUNTIME_COMPAT_HELPERS:
                         continue
                     if self._ir_runtime_compat_helper_export(name) is None:
@@ -1387,13 +1413,15 @@ class ImportLoweringMixin:
                 if unprovided:
                     if self._library_import_links_at_run_time(import_module):
                         self._emit_library_link_time_import_from(
-                            stmt, import_module, unprovided,
+                            markers, import_module, unprovided,
                         )
                     else:
                         _emit_unprovided_import_from_error(
                             self, import_module, unprovided, stmt.span,
                         )
+        if runtime_part is None:
             return
+        stmt = runtime_part
         if self._is_test_facade_import_module(import_module):
             return
         if import_module == "pcc.unsafe":
@@ -1507,6 +1535,21 @@ class ImportLoweringMixin:
             if not remaining_owned:
                 return
             stmt_names = remaining_owned
+            stmt = ImportFrom(stmt.span, stmt.module, tuple(stmt_names), stmt.level)
+
+        import_module = self._resolve_relative_import(stmt)
+        if library_looks_up_import(self, import_module):
+            self._emit_run_time_import_from(stmt, import_module, stmt_names)
+            return
+        looked_up = [binding for binding in stmt_names
+                     if library_looks_up_import(self, import_module + "." + binding[0])]
+        if looked_up:
+            # ``from . import sslproto``
+            for attr_name, as_name in looked_up:
+                self._emit_run_time_import(import_module + "." + attr_name, as_name or attr_name, stmt.span)
+            stmt_names = [binding for binding in stmt_names if binding not in looked_up]
+            if not stmt_names:
+                return
             stmt = ImportFrom(stmt.span, stmt.module, tuple(stmt_names), stmt.level)
 
         # Multi-file compile: if the source module is a sibling being

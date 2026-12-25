@@ -109,7 +109,7 @@ Observed on 2026-09-08: **1 failed in 0.12 s**, with
 Log: `/tmp/pcc_memory_driver_audit_20260908.log`.
 This is a reproduced integration gap, not a claim of a completed fix.
 
-The [new AGENTS rule](../../AGENTS.md#compiler-performance-prove-the-selected-pipeline-first)
+The [new AGENTS rule](../performance-workflow.md#compiler-performance-prove-the-selected-pipeline-first)
 requires route, coverage, effect and artifact checks before further tuning.
 Next implementation work must converge the driver with the canonical owned
 dispatch, validate pass composition (including the already recorded

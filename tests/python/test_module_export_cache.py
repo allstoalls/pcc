@@ -208,7 +208,7 @@ def test_a_summary_belongs_to_the_exports_it_was_made_from(program):
 
 @pytest.mark.parametrize("damage", [
     lambda data: data[:-1], lambda data: data[:-1] + b"!", lambda data: b"", lambda data: b"\n",
-    lambda data: b"[]\n" + data, lambda data: b"\xff\n", lambda data: data.replace(b".v1", b".v0", 1),
+    lambda data: b"[]\n" + data, lambda data: b"\xff\n", lambda data: data.replace(b".v2", b".v0", 1),
 ])
 def test_a_damaged_file_is_removed(program, damage):
     program.store()

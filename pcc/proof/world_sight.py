@@ -20,7 +20,7 @@ from pcc.proof.world_steps import (
     part_fair, resume_fair, running_quiet, set_here, set_there, step_out_fair, wake_fair,
 )
 from pcc.proof.world_stop import (
-    Away, Counts, Fair, Outside, Running, Status, Stopping, Threads, World, acts, admit, begin, come_back, deepen, join, lessen, moved, park,
+    Away, Counts, Fair, Outside, Running, Status, Stopping, Threads, World, acts, admit, begin, come_back, deepen, fork, join, lessen, moved, only, park,
     part, ready, resume, setting, step_out, waits, wake,
 )
 
@@ -338,4 +338,36 @@ def act_clear(w: World, s: Sight, t: Nat, e: Nat, fair: Fair[w], active: Eq[acts
                 lambda h: lambda u: lambda x: lambda runs: lambda made: or_first(
                     s.knows(u)(x), u == t and x == e, told(h)(u)(x)(runs)(act_inside(w, s, e, h, x, made))
                 ),
+            )
+
+
+# -- a fork ------------------------------------------------------------------
+
+
+def only_acts(t: Nat, u: Nat, runs: Eq[acts(only(t)(u)), True]) -> Eq[u, t]:
+    match look(u == t):
+        case Inl(same):
+            return nat_eq_true(u, t, same)
+        case Inr(no):
+            return absurd(true_is_false(acts(only(t)(u)), runs, cong(lambda s: acts(s), set_there(lambda _: Away(), t, Running(), u, no))))
+
+
+def fork_told(w: World, s: Sight, h: Eq[held(w), True], keeps: Fn[Eq[held(w), True], Pi[Nat, lambda e: Fn[
+    Eq[s.inside(e), True], Eq[s.knows(w.owner)(e), True]
+]]], u: Nat, e: Nat, runs: Eq[acts(only(w.owner)(u)), True], made: Eq[s.inside(e), True]) -> Eq[sync(s, w.owner).knows(u)(e), True]:
+    return or_first(s.knows(u)(e), u == w.owner and s.mail(e), trans(
+        cong(lambda v: s.knows(v)(e), only_acts(w.owner, u, runs)), keeps(h)(e)(made)
+    ))
+
+
+def fork_clear(w: World, s: Sight, h: Eq[held(w), True], clear: Clear[w, s]) -> Clear[fork(w), sync(s, w.owner)]:
+    """The only thread of the new process has seen all that the threads of the old one wrote."""
+    match clear:
+        case Clears(own, _, sees, keeps, _, _):
+            return Clears(
+                lambda u: lambda e: lambda made: or_first(s.knows(u)(e), u == w.owner and s.mail(e), own(u)(e)(made)),
+                lambda u: lambda e: lambda _: lambda made: or_second(s.mail(e), s.knows(w.owner)(e), sees(h)(u)(e)(made)),
+                lambda yes: absurd(true_is_false(False, yes, Refl())), lambda yes: absurd(true_is_false(False, yes, Refl())),
+                lambda _: lambda e: lambda made: or_second(s.mail(e), s.knows(w.owner)(e), keeps(h)(e)(made)),
+                lambda _: lambda u: lambda e: lambda runs: lambda made: fork_told(w, s, h, keeps, u, e, runs, made),
             )

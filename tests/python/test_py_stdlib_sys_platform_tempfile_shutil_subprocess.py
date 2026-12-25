@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys as host_sys
 from pathlib import Path
 
 import tests.python.pcc_sys_port  # noqa: F401
@@ -27,7 +26,7 @@ def test_sys_version_streams_and_implementation():
 def test_platform_subset():
     assert platform.system() in ("Darwin", "Linux", "Windows", "darwin")
     assert isinstance(platform.machine(), str)
-    assert platform.python_implementation() == host_sys.implementation.name
+    assert platform.python_implementation() == "CPython"  # what CPython's own file answers
     assert platform.python_version_tuple() == ("3", "15", "3")
     assert platform.python_version() == "3.15.3"
     assert len(platform.uname()) == 6
@@ -64,7 +63,7 @@ def test_platform_provider_compiles_as_top_level_module_no_libpython(tmp_path):
     assert run.returncode == 0, run.stderr
     lines = run.stdout.splitlines()
     assert lines[0] in ("Darwin", "Linux", "Windows")
-    assert lines[1] == "pcc"
+    assert lines[1] == "CPython"
 
 
 def test_tempfile_and_shutil_file_ops(tmp_path):

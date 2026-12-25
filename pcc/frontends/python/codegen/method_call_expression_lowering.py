@@ -1450,6 +1450,10 @@ class MethodCallExpressionLoweringMixin:
         ):
             # The runtime's type.__new__ does ABCMeta's own work.
             return self._emit_type_new_call(expr)
+        if self.class_lowering._typing_marker(attr):
+            # typing.TypeVar(...): its value is in the _typing module, and the
+            # program need not have a module typing to look it up on.
+            return self._emit_slot_call_object(expr, "typing." + attr.name + ".call")
         if (
             attr.name == "__getattribute__"
             and _method_is_name(attr.obj)

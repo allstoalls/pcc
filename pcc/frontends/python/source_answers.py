@@ -22,8 +22,8 @@ from pcc.frontends.python import source_question
 
 _SCHEMA = "pcc.source-answers.v1"
 _NAME = "answers.pca"
-# A program of 40 modules asks about 300 questions.
-_KEPT = 4096
+# A program that imports asyncio asks about 1,400 questions.
+_KEPT = 12288
 # A cold compile must not hold an unlimited answer or source-text graph.
 # Keep the answer keys by digest; a small separate text memo only saves
 # repeated hashing while the same source is being asked about. These are
@@ -42,6 +42,10 @@ class _Answers:
         self.path = path
         self.known: dict = _read(path) if path else {}
         self.used: dict = {}
+        # Questions that only the making of another answer has asked. Once
+        # that answer is kept nobody asks them again.
+        self.inner: dict = {}
+        self.depth = 0
         self.digests: dict = {}
         self.has_new = False
         self.cold_answer_bytes = 0
@@ -176,14 +180,20 @@ def answer(kind: str, text: str, make):
     if key in answers.known:
         value = answers.known[key]
     else:
-        value = make()
+        answers.depth += 1
+        try:
+            value = make()
+        finally:
+            answers.depth -= 1
         if answers.path:
             answers.known[key] = value
-            answers.has_new = True
+            answers.inner[key] = True
         else:
             _remember_cold_answer(answers, key, value)
-    if answers.path:
+    if answers.path and not answers.depth and key not in answers.used:
         answers.used[key] = True
+        if key in answers.inner:
+            answers.has_new = True
     return value
 
 
@@ -201,7 +211,7 @@ def _write(answers: _Answers) -> None:
     from pcc.frontends.python.module_object_cache import _bytes_digest
 
     # What another compile added since this one began is asked again.
-    unused = [key for key in answers.known if key not in answers.used]
+    unused = [key for key in answers.known if key not in answers.used and key not in answers.inner]
     room = max(_KEPT - len(answers.used), 0)
     kept = {}
     for key in unused[max(len(unused) - room, 0):]:

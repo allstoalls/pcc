@@ -12,6 +12,28 @@ Python comes first. The other source languages are a [closed list](docs/project-
 In particular, the 2026-11-24 decision selects one collector for production. The [work order](docs/status.md#work-order)
 sets current priorities, including the source frontends.
 
+## Standing decisions
+
+These maintainer decisions settle questions that older wording left open. They win over other text here.
+
+- **Push.** Once a finished change is merged into `main`, push it to `origin/main` in the same step, then fix
+  what still fails and push each fix. Fetch and integrate what arrived first. An unrun check belongs in the
+  report and is no reason to hold the push. Other repositories and release uploads need their own authorization.
+- **Tests.** Run the small tests of the changed parts once, on the final code, and say what was not run. Wider
+  checks belong to CI or the coordinating session. Full suites and bootstrap need explicit approval.
+- **Builds.** When several sessions work on pcc, one coordinates. Only it and the agents it starts run archive
+  builds, native test batches and benchmarks. The others commit locally, hand over the branch, SHA and tests to
+  run, and never queue for the performance lock. A session working alone coordinates itself. An archive is built
+  with `scripts/build_runtime_archive.py --out DIR`, which does nothing when the current one matches.
+- **Keep going.** Work an agreed plan through to its end. Choose the sensible option and say which. Do not ask
+  whether to continue. Stop where the maintainer said to stop, or for a decision reserved to the maintainer,
+  and carry on with the other items meanwhile. A named single action ends when it is done.
+- **No attribution.** Commits, pull requests and releases carry no `Co-Authored-By` or generated-by line.
+- **No published work branches.** Finished work lands on `main`. Never push `claude/*`, `codex/*` or another
+  work branch to a public remote.
+- **`projects/` stays untouched.** It holds unchanged upstream sources. Security alerts and "fix everything" are
+  no exception. Only `projects/python-proxy` is the maintainer's own and may be edited.
+
 ## Start with current code
 
 - For cross-project requests, read the coordinating workspace's `AGENTS.md` when available,
@@ -26,85 +48,27 @@ sets current priorities, including the source frontends.
   [current status](docs/status.md) when priority, acceptance or a shared blocker changes. Keep one link to the
   failing job or test. Leave logs and checksums with their producer.
 
-## Architecture evolution — “推进架构演进”
-
-“推进架构演进” selects one implementation round on the shared IR architecture.
-Use the [architecture guide](docs/design/pcc-ir-optimization.md) and the
-[executable cases](tests/ir_evolution.py) in the current checkout. Start at
-the repository root with Git and uv. The baseline uses the checked-in Python
-version and lockfile and needs no previous conversation, saved build or local
-package site. Report in Chinese and write repository changes in English.
-
-```sh
-git status --short --branch
-BASE=$(git rev-parse HEAD)
-echo "$BASE"
-uv run --frozen python -c "import sys, pcc; print(sys.executable, pcc.__file__)"
-uv run --frozen python -m tests.ir_evolution --next
-```
-
-1. Verify the import path. Keep the starting SHA. Take the single `NEXT`
-   case or the first `REPAIR`. For example, `NEXT python-input` means
-   `CASE=python-input`. Check issue ownership separately. If the next case
-   is claimed, record the conflict and take the first free `READY` alternative.
-   For `BLOCKED` or `COMPLETE` inspect `--list` and report.
-2. Run the named case before editing. Implement one missing capability at
-   its owner or reproduce and repair a broken architecture contract. Keep
-   pass tuning and default changes separate. Bind real behavior in `CASES`,
-   keep the rejection tests and exercise the [actual consumer](docs/design/pcc-ir-optimization.md#validation).
-3. Stage new implementation files. Run the following from the same checkout.
-   A successful round requires `READY -> PASS` or a reproduced `FAIL -> PASS`
-   and the focused tests. Unchanged checks, placeholders and speedups alone
-   cannot complete it. Follow the ownership, approval and blocker rules below.
-
-```sh
-uv run --frozen python -m tests.ir_evolution "$CASE"
-uv run --frozen python -m tests.ir_evolution --check-round "$BASE" "$CASE"
-uv run --frozen python -m tests.ir_evolution --next
-```
-
-Report the starting and final revisions, selected case, transition, tested
-consumer, unverified boundaries and next action. Distinguish opt-in IR,
-production use, Stage2 timings, device execution and [package compatibility](docs/design/pcc-ir-optimization.md#package-acceptance).
-
 ## Continuing on "推进"
 
-A bare "推进", "continue" or "proceed" authorizes one round from the
-[work order](docs/status.md#work-order), including issue assignment and
-publication of the result to `origin/main` (allstoalls/pcc) under the collaboration rules
-below. A named item, issue or project selects that target. If the target has
-no executable unit, report its blocker and stop. Parallel agents use separate
-worktrees and choose issues with disjoint files. Heavy jobs share the existing
-performance lock.
+A bare "推进", "continue" or "proceed" starts at the [work order](docs/status.md#work-order) and includes issue
+assignment and publication to `origin/main`. A named item, issue or project selects that target instead. If the
+target has no executable unit, report its blocker. “推进架构演进” takes one case from the
+[architecture guide](docs/design/pcc-ir-optimization.md#start-here-for-推进架构演进).
 
-Choose one issue with an observable acceptance outcome. Use its GitHub
-assignee to claim it. Check ownership before work and publication, and release
-your assignment when the fix lands or the blocker is recorded. Claim, renewal
-and release require zero Git commits. For sessions sharing a GitHub login,
-the launcher gives each session a distinct issue before it starts.
-
-A round delivers a code change toward that outcome with the applicable
-validation, or records one concrete blocker, what would unblock it, and the
-next executable step on the issue. Diagnosis or evidence collection belongs
-to the fix it enables. Reuse the existing job or test link. A receipt audit,
-priority shuffle, renewed claim or handoff alone does not count as a round.
-An explicit maintainer request for documentation or diagnosis keeps its
-requested scope.
-
-Report and stop after one round. A continuous agent may take its next issue
-after release. After two rounds blocked on the same cause, leave that issue
-for the needed decision or changed prerequisite. After three consecutive
-blocked rounds, stop. The checkpoint dispatch in the work order retains its
-existing approval. Full-suite and bootstrap runs, deletions and changes to
-these rules still require explicit maintainer direction.
-
-This mechanism is provisional. It was set up while pcc changes every round.
-Once the self-host fixed point meets its completion bar (Stage2 and Stage3
-pass and Stage2 wall time does not exceed Stage1; see the work order), pcc has
-a stable kernel and the maintainer reviews this section and the work order
-again. The trigger is that bar alone, not the rest of the last work-order
-item. From then on "推进" does not start new work: report that the review is
-due and wait for the maintainer.
+- Choose one issue with an observable acceptance outcome and claim it through its GitHub assignee. Check
+  ownership before work and publication. Release it when the fix lands or the blocker is recorded. Claims need
+  no commits. Parallel agents use separate worktrees and issues with disjoint files. Sessions sharing a GitHub
+  login take distinct issues.
+- Without an agreed plan, the item you took is the plan: carry it to its acceptance outcome or to a blocker. It
+  ends with a code change and its validation, or with one concrete blocker, what would unblock it and the next
+  executable step on the issue. Diagnosis belongs to the fix it enables. A receipt audit, priority shuffle,
+  renewed claim or handoff alone does not count. A request for documentation or diagnosis keeps its requested scope.
+- After two attempts blocked on the same cause, leave that issue for the needed decision and take the next one.
+  After three consecutive blocked items, stop and report.
+- The checkpoint dispatch in the work order retains its existing approval. Full-suite and bootstrap runs,
+  deletions and changes to these rules still require explicit maintainer direction.
+- Once Stage2 and Stage3 pass and Stage2 wall time does not exceed Stage1, "推进" starts no new work. Report
+  that the maintainer's review of this section and the work order is due, and wait.
 
 ## Project contracts
 
@@ -134,18 +98,17 @@ due and wait for the maintainer.
 
 ## Shared work and changes
 
-- Commit and push only with current-session authorization. Stage only the task's files, use `[skip ci]`, pull
-  `origin/main` with rebase, integrate both sides of conflicts and push normally. Repeat if the remote
-  advances. Trust peers' conflict-free validation and verify actual resolutions. Preserve local changes and
-  published history. No force-push, destructive restore/reset/revert/stash/clean or branch switch that
-  discards work.
+- An implementation request includes local commits. Commit each outcome as soon as it stands. Stage only the
+  task's files, use `[skip ci]`, pull `origin/main` with rebase, integrate both sides of conflicts and push
+  normally. Repeat if the remote advances. Trust peers' conflict-free validation and verify actual resolutions.
+  Preserve local changes and published history. No force-push, destructive restore/reset/revert/stash/clean or
+  branch switch that discards work.
 - Author and committer are `jiamo` with the email of the existing commits on `main`, on every machine. Before
   each push read `git log --format='%h %an <%ae> | %cn <%ce>' origin/main..HEAD` and stop if a line differs.
 - Default to one commit per independently verifiable outcome. Group related small fixes, regression
   tests and documentation for the same goal, including fixes found in one CI run. Split changes
   when they need independent review or rollback. Keep unrelated work separate.
-- One designated publisher integrates batches with exact file contents and modes. The current CI-only
-  instruction supersedes local pre-push testing. Save authorized source-reviewed batches promptly, run
+- The coordinating session integrates handed-over branches with exact file contents and modes. Run
   affected-language checks in CI and label unrun gates. Keep ordinary, integration and reference results
   separate. Leave CI/workflows and legacy cleanup outside frontend work.
 - Limit searches to the workspace and session scratch directory. Report missing artifacts or build them when
@@ -162,37 +125,11 @@ due and wait for the maintainer.
 - Read back cited artifacts, identify skipped gates and open fallbacks, and report concrete progress or
   blockers within 60 seconds during ongoing work.
 
-## Compiler performance: prove the selected pipeline first
+## Performance changes
 
-- Trace entry, effective passes and skips, cache, emitter and linked runtime. Check changes to hot IR
-  (promotion, loads/stores, PHIs). Verify ownership, transport and pass coverage separately. Match pre-pass IR
-  and emitter across optimizers, post-pass IR and options across backends. Hash inputs, toolchains and
-  outputs.
-- Profile the slow binary and an existing good binary by caller. Verify the mechanism in source and IR, then
-  inspect its history with `git log -S`. Do not bisect. For a gap of at least 1.5×, reassess the owner after
-  three candidates each showing less than 5% gain or less than 10% Amdahl ceiling.
-- Fix known correctness failures before tuning. Use generic call, allocation and ownership improvements. Guard
-  hot queries against new common-path calls and heap-proportional work. Measure at n, 4n and 16n. Commit the
-  change with its tests and execute emitted programs. Before publishing a performance change, complete the
-  same-input A/B protocol below.
-
-## Runtime performance: measure with `scripts/pcc_perf.py`, and keep it current
-
-- Use sealed arms under `PCC_PERF_HOME`. Require CPython parity for every primitive. Start with `prim` to
-  localize time, allocations and scalability. For commands and output interpretation see
-  [pcc_perf.py](scripts/pcc_perf.py).
-- Estimate the gain on the target workload (owner share × removable fraction) before implementing. Skip
-  candidates below host noise (typically 3%), combine related changes or stop when the profile is flat.
-  Microbenchmark uncertain mechanisms first.
-- Compare sealed same-input arms with at least five alternating pairs and an unchanged control
-  (`--control-arm`, a second base build). Report medians, pair wins and control noise. Claim a gain or loss
-  only outside the noise floor. A difference within a floor of 5% or more is inconclusive. Revert a merged
-  candidate with no gain unless it independently improves correctness or simplicity. Use `table` to compare
-  matching one- and four-worker asyncio baselines. Four workers slower than one is a defect.
-  [Collector stopping rules](docs/status.md#collector-measurement-rules)
-- Extend the existing tools for new findings. Add hot primitives with their CPython sum to
-  `tests/python/test_pcc_perf.py`, shared words to `scripts/pcc_hot_layout.py`, and new measurement commands
-  with tests. Fix slow measurement steps in the tool.
+Read the [performance workflow](docs/performance-workflow.md) before investigating, implementing or publishing a
+performance change. Fix known correctness failures first. Claim a gain or loss only from sealed same-input arms
+outside the noise floor. Measurements belong to the coordinating session.
 
 ## Validation
 
@@ -210,12 +147,15 @@ due and wait for the maintainer.
   VM). Never retry, create a worktree or checkout, rebuild an archive or scan the host (`find /`, `lsof`
   without `-p`) to work around it. A full table stops launchd from paging in mapped files and panics the
   host. Resume only after the maintainer confirms recovery.
+- Run local pytest with `PCC_NO_AUTO_PCC1=1 PCC_TEST_NO_NATIVE_PROVISIONING=1`. Without them a test session can
+  start a Stage1 or archive build by itself. Native tests take their archive from `PCC_RUNTIME_ARCHIVE`.
 - Run pytest with `-x`. Only complete bounded whole-language enumeration may use `-x --maxfail=0`. Keep the
   default six workers and 90-second/1-GiB language-gate guards. For long runs log each completed node with
   `-v`, retain failures and compare node IDs without xdist's `@group`. Compile each edited runtime module
   with `pcc --python-library --emit-llvm` before archive-dependent suites. For a HEAD snapshot use
   `UV_NO_SYNC=1 PYTHONPATH=<snapshot>`.
-- Start with the smallest regression, then the original integration scenario and sensitive subsystem checks.
+- Start with the smallest regression, then the original scenario. Leave sensitive subsystem checks to CI or the
+  coordinating session.
   A feature needs specification-linked unit tests, an executed program, a reference comparison and a ledger
   update. Use `supported`, `explicitly_unimplemented` or `missing`, and map each unimplemented diagnostic to a
   feature. Record missing tools and unrun cases.
@@ -225,7 +165,7 @@ due and wait for the maintainer.
   that found it. Do not deselect, skip, weaken or relabel it. Rework a test of a removed subsystem onto the
   current code, or delete it when nothing it checks remains. Stop only when the fix needs a maintainer
   decision or another project's owner; then record that blocker on the owning issue and in the report.
-- Run whole affected-language validation before publication, subject to the CI-only rule. For pcc1, compile
+- Whole affected-language validation runs in CI and does not hold a push to `main`. For pcc1, compile
   the changed case with a function and `-o`, then execute it. Critical compiler/runtime changes require their
   native/bootstrap gates for qualification. Run dependent stages in order and stop at the first failure. Check
   bootstrap/fallback receipts for release qualification. An ordinary requested commit may precede
@@ -247,8 +187,11 @@ due and wait for the maintainer.
   `pcc/frontends/` path through `pcc/ir/`, `pcc/backend/` and `pcc/runtime/` to the executing test.
 - Search by symbol or symptom in the [investigation index](docs/investigations/INDEX.md) or
   [knowledge base](docs/knowledge/README.md). Check the [tool index](docs/development-tools.md) before
-  writing another probe. Use the [debugging playbook](docs/debugging-playbook.md) and [glossary](CONTEXT.md)
+  writing another probe. `scripts/compare_with_cpython.py` compiles small programs and compares them with
+  CPython. A helper needed a second time moves into `scripts/` with a test. Use the [debugging playbook](docs/debugging-playbook.md) and [glossary](CONTEXT.md)
   as needed.
+- Send independent lookups together, read a file range once, and cut output that may exceed about 150 lines at its
+  source. Wait for the notification of a background command. Never poll it or sleep in the foreground.
 - Record experiment commands, identities, observations and corrections with the investigation. Regenerate its
   index and distillation after editing. [Investigation workflow](docs/investigation-workflow.md)
 

@@ -132,6 +132,34 @@ def _absolute_import_from_module(stmt) -> str:
     return _import_from_module_or_empty(stmt)
 
 
+def _split_scaffold_import(host, stmt):
+    """The two parts of ``from M import ...``: the names that are compile-time
+    markers, and those that the statement binds when it runs. A part without
+    names is None.
+
+    The package ``pcc.ir`` has one marker, ``ir``. Its other modules are
+    compiled as those of any package, so importing one has to run it.
+    """
+    module = _absolute_import_from_module(stmt)
+    if not host._is_extern_scaffold_import_module(module):
+        return None, stmt
+    if module != "pcc.ir":
+        return stmt, None
+    markers = []
+    modules = []
+    for binding in _import_names_from_stmt(stmt):
+        if binding[0] in ("ir", "*"):
+            markers.append(binding)
+        else:
+            modules.append(binding)
+    if not modules:
+        return stmt, None
+    return (
+        ImportFrom(stmt.span, stmt.module, tuple(markers), stmt.level) if markers else None,
+        ImportFrom(stmt.span, stmt.module, tuple(modules), stmt.level),
+    )
+
+
 def _import_from_binds_nothing_at_runtime(stmt) -> bool:
     """``from M import ...`` consumed at parse / type-inference time.
 
@@ -1135,7 +1163,21 @@ def _populate_static_native_exports_8(out):
                 ("_Break", ("line",)),
                 ("_Bytes", ("parts", "line", "start_line", "col", "end_line", "end_col")),
                 ("_Call", ("func", "args", "line", "start_line", "col", "end_line", "end_col")),
-                ("_ClassDef", ("name", "bases", "body", "decorators", "line", "type_params")),
+                (
+                    "_ClassDef",
+                    (
+                        "name",
+                        "bases",
+                        "body",
+                        "decorators",
+                        "line",
+                        "type_params",
+                        "start_line",
+                        "col",
+                        "end_line",
+                        "end_col",
+                    ),
+                ),
                 (
                     "_Comp",
                     (
@@ -1210,7 +1252,7 @@ def _populate_static_native_exports_8(out):
                 ("_Num", ("text", "line", "is_int", "start_line", "col", "end_line", "end_col")),
                 ("_Pass", ("line",)),
                 ("_Pattern", ("kind", "line", "value", "name", "keys", "items")),
-                ("_Raise", ("exc", "cause", "line")),
+                ("_Raise", ("exc", "cause", "line", "start_line", "col", "end_line", "end_col")),
                 ("_Return", ("value", "line")),
                 ("_Set", ("elems", "line", "start_line", "col", "end_line", "end_col")),
                 (

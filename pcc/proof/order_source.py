@@ -29,6 +29,7 @@ def takes() -> List[Order]:
         Cons(Acquire(),  # freestanding_stdio.py: _registry_acquire
         Cons(Acquire(),  # freestanding_thread_kernel_pthread.py: _container_acquire
         Cons(AcqRel(),  # freestanding_thread_kernel_pthread.py: _graph_wait_acquire
+        Cons(Acquire(),  # freestanding_thread_kernel_pthread.py: _primitive_current
         Cons(AcqRel(),  # freestanding_thread_kernel_pthread.py: _world_init
         Cons(Acquire(),  # freestanding_thread_kernel_pthread.py: pcc_container_lock
         Cons(AcqRel(),  # freestanding_thread_kernel_pthread.py: pcc_thread_graph_lock_acquire_for
@@ -54,7 +55,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _start_fresh_on_carrier
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_cancel
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_carrier_pool_stop
-        Nil()))))))))))))))))))))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))))))))))))))))))))
     )
 
 
@@ -74,6 +75,7 @@ def gives() -> List[Order]:
         Cons(Release(),  # freestanding_shared_raw.py: _unlock
         Cons(Release(),  # freestanding_stdio.py: _registry_release
         Cons(Release(),  # freestanding_thread_kernel_pthread.py: _graph_wait_release
+        Cons(Release(),  # freestanding_thread_kernel_pthread.py: _primitive_current
         Cons(Release(),  # freestanding_thread_kernel_pthread.py: pcc_container_lock_drain
         Cons(Release(),  # freestanding_thread_kernel_pthread.py: pcc_container_unlock
         Cons(Release(),  # freestanding_thread_kernel_pthread.py: pcc_container_unlock_pair
@@ -87,7 +89,7 @@ def gives() -> List[Order]:
         Cons(Release(),  # py_runtime_log.py: _write_lock_release
         Cons(Release(),  # py_str_accessors.py: _intern_unlock
         Cons(Release(),  # py_virtual_thread_runtime.py: _raw_queue_unlock
-        Nil()))))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))))
     )
 
 

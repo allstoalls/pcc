@@ -12,6 +12,9 @@ The hook fires at wheel-build time (`python -m build`,
    provenance/C-API-inventory sidecars under ``pcc/runtime`` (consumed by
    the lazy first-run path), and the binary at ``.data/scripts/pcc1`` as the
    explicit native bootstrap helper.
+4. Compile the library modules once (``scripts/build_library_objects.py``)
+   into ``pcc/runtime/library/TARGET.pcl``, which a program links instead of
+   compiling them again.
 
 The default ``self`` backend owns native artifact construction. A failure is
 fatal; the hook never retries a different backend.
@@ -24,6 +27,9 @@ Honours environment overrides:
                                   runtime archive instead of rebuilding it
 - PCC_BUILD_PCC1=<path>           bundle an already verified platform pcc1
                                   instead of rebuilding it (release/CI reuse)
+- PCC_BUILD_LIBRARY_OBJECTS=<path>  bundle this file of compiled library
+                                  modules; ``0`` leaves it out, and a program
+                                  then compiles the library modules it uses
 - PCC_BUILD_SKIP=1                skip both runtime + binary build
                                   (dev iteration only)
 
@@ -265,6 +271,34 @@ class CustomBuildHook(BuildHookInterface):
         build_data["pure_python"] = False
         build_data["tag"] = _native_wheel_tag()
         self.app.display_info("bundled native pcc1 binary at .data/scripts/pcc1")
+
+        # ---- 3. the compiled library modules ----
+        library = self._library_objects(root, out_binary, self._wheel_payload_dir(archive))
+        if library is not None:
+            rel = "pcc/runtime/library/" + library.name
+            build_data.setdefault("force_include", {})[str(library)] = rel
+            self.app.display_info(f"bundled library objects: {rel} ({library.stat().st_size} bytes)")
+
+    def _library_objects(self, root: Path, pcc1: Path, stage: Path) -> Path | None:
+        """The compiled library modules of this wheel's compiler and target."""
+        chosen = str(os.environ.get("PCC_BUILD_LIBRARY_OBJECTS", "") or "").strip()
+        if chosen in ("0", "off"):
+            return None
+        name = _build_targets.host_target_triple() + ".pcl"
+        if chosen:
+            path = Path(chosen).expanduser().resolve()
+            if path.name != name or not path.is_file():
+                raise RuntimeError(f"PCC_BUILD_LIBRARY_OBJECTS={path} is not a file named {name}")
+            return path
+        out = stage / name
+        result = subprocess.run(
+            [sys.executable, str(root / "scripts" / "build_library_objects.py"),
+             "--out", str(out), "--native", str(pcc1)], cwd=str(root), check=False)
+        if result.returncode != 0 or not out.is_file():
+            raise RuntimeError(
+                "the library modules could not be compiled for the wheel; the messages above "
+                "name the programs that failed")
+        return out
 
     def _new_wheel_stage(self, *, external: bool = False) -> Path:
         # The paths remain live through Hatch's force_include/shared_scripts

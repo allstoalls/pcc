@@ -27,8 +27,10 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_USER_CLASS_START,
 )
 from pcc.unsafe import (
+    abi_constant,
     cstr,
     define_thread_local_ptr_null,
+    frame_address,
     free,
     global_load_ptr,
     global_store_ptr,
@@ -62,7 +64,10 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 fflush = extern("fflush", (c_ptr,), c_int32)
 py_os_raise_errno = extern("py_os_raise_errno", (c_int64,), c_void)
 py_write_failure_errno = extern("py_write_failure_errno", (c_int64,), c_int64)
-pcc_platform_write_text = extern("pcc_platform_write_text", (c_int64, c_ptr, c_int64), c_int64)
+pcc_file_write_text = extern("pcc_file_write_text", (c_int64, c_ptr, c_int64), c_int64)
+pcc_file_blocking_leave = extern("pcc_file_blocking_leave", (c_int64,), c_void)
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_stdio_standard_output = extern("pcc_stdio_standard_output", (), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -112,7 +117,7 @@ def _write_fd_all(data, n: int) -> None:
     standard output is closed: CPython has no sys.stdout to print to then."""
     done: int = 0
     while done < n:
-        wrote: int = pcc_platform_write_text(1, ptr_add(data, done), n - done)
+        wrote: int = pcc_file_write_text(1, ptr_add(data, done), n - done)
         if wrote > 0:
             done = done + wrote
         else:
@@ -202,9 +207,14 @@ def _write_byte(c: int) -> None:
 
 
 def _flush_stdio() -> None:
-    # Keep ordering stable with codegen-emitted printf() calls for
-    # native scalar print paths. fflush(NULL) flushes all output streams.
-    fflush(null())
+    # What printf() and sys.stdout.write() left in the stream comes first.
+    # Files of the program keep what they have: their pipes may be full.
+    stream = pcc_stdio_standard_output()
+    if load_i64(stream, abi_constant("stdio.file.buffer_length_offset")) == 0:
+        return
+    entered: int = pcc_thread_blocking_enter(frame_address())
+    fflush(stream)
+    pcc_file_blocking_leave(entered)
 
 
 def _write_i64(v: int) -> None:

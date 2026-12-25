@@ -9,7 +9,8 @@ An object is reused when everything its worker would read is the same:
 
 * the compiler (its sources on CPython, its executable when compiled), the
   target and the ``PCC_`` settings;
-* the module's source and its lifted AST;
+* the module's source and its lifted AST, with the place of a library module
+  in the installation left out (``codegen.library_files``);
 * the modules it imports, and the exports of the modules it reads. The worker
   reports that selection: it follows from the imports and from the exports it
   covers, so equal ones select the same modules again;
@@ -24,7 +25,8 @@ The files live under ``~/.cache/pcc/module-objects``, one directory per
 module and settings with one file per set of exports.
 ``PCC_MODULE_OBJECT_CACHE_DIR`` names another directory; ``0`` or ``off``
 turns the cache off. A cache that cannot be read or written only costs a
-compile.
+compile. The library modules that come compiled with an installation are
+asked for after the directory (``library_objects``).
 """
 
 from __future__ import annotations
@@ -32,18 +34,22 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 
+from pcc.frontends.python.codegen.library_files import LIBRARY, library_path, library_root, library_source
 from pcc.frontends.python.module_inputs import provides_module
 
-_SCHEMA = "pcc.module-object.v1"
+_SCHEMA = "pcc.module-object.v2"
 DIRECTORY_ENV = "PCC_MODULE_OBJECT_CACHE_DIR"
 _OFF = ("0", "false", "no", "off")
 _ON = ("1", "true", "yes", "on")
 # The newest objects of one module and settings, one per set of exports.
 _KEPT_VARIANTS = 8
 _KEPT_BYTES = 512 * 1024 * 1024
+# Another limit for the directory. A build of the library keeps all it makes.
+BYTES_ENV = "PCC_MODULE_OBJECT_CACHE_BYTES"
 _SWEEP_SECONDS = 300
 _SWEPT = "swept"
 _SUFFIX = ".pcm"
@@ -103,13 +109,45 @@ def _file_digest(path: str) -> str:
         return "absent"
 
 
+def portable_digest(path: str, root: str) -> str:
+    """The digest of a file that names a library source by its place, without
+    the installation's part of it."""
+    if not root:
+        return _file_digest(path)
+    try:
+        with open(path, "rb") as stream:
+            return _bytes_digest(portable(stream.read(), root))
+    except OSError:
+        return "absent"
+
+
+def portable(data: bytes, root: str) -> bytes:
+    """``data``, which is JSON, with LIBRARY for the library's directory."""
+    return data.replace(json.dumps(root)[1:-1].encode("utf-8"), LIBRARY.encode("ascii"))
+
+
+def installed(data: bytes, root: str) -> bytes:
+    """The opposite of ``portable``."""
+    return data.replace(LIBRARY.encode("ascii"), json.dumps(root)[1:-1].encode("utf-8"))
+
+
+def _compiler_checksum(directory: str) -> str:
+    """The host compiler's sources, or "" when they cannot be named."""
+    from pcc.tools.runtime_archive_provenance import program_codegen_checksum
+
+    return program_codegen_checksum(directory)
+
+
+def _shared_identity(checksum: str) -> str:
+    """The compiler on CPython; its objects are what a release carries."""
+    return "cpython\t" + str(sys.version_info[0]) + "." + str(sys.version_info[1]) + "\t" + checksum
+
+
 def _compiler_identity(executable: str, directory: str) -> str:
     """Names the compiler the workers run, or "" when it cannot be named."""
     if sys.implementation.name == "cpython":
-        from pcc.tools.runtime_archive_provenance import codegen_checksum
-
-        checksum = codegen_checksum(directory)
-        return "" if len(checksum) != 64 else "cpython\t" + sys.version + "\t" + checksum
+        checksum = _compiler_checksum(directory)
+        return _shared_identity(checksum) if checksum else ""
     path = os.path.realpath(executable)
     state = os.stat(path)
     return "\t".join([
@@ -122,10 +160,15 @@ class ProgramObjects:
     """The kept objects of one program's modules."""
 
     def __init__(self, directory: str, common: str, src_paths, module_names,
-                 sibling_inits, ast_dir: str, entry_module: str, exports):
+                 sibling_inits, ast_dir: str, entry_module: str, exports, library=None,
+                 library_common: str = ""):
         self._directory = directory
         self._common = common
+        self._library = library
+        self._library_common = library_common
         self._src_paths = src_paths
+        # The library directory that holds each module, or "".
+        self._roots = [library_root(str(path)) for path in src_paths]
         self._module_names = [str(name) for name in module_names]
         self._sibling_inits = [str(name) for name in sibling_inits]
         self._program = _digest("\n".join(self._module_names) + "\n\n" + "\n".join(self._sibling_inits))
@@ -135,9 +178,11 @@ class ProgramObjects:
         from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
 
         start_calls = owned_program_start_calls(src_paths, self._module_names)
-        self._entry_program = self._program
-        if start_calls:
-            self._entry_program = _digest(self._program + "\n\n" + json.dumps(start_calls))
+        # The entry names the library's files for the modules that use them.
+        self._entry_program = _digest("\n".join([
+            self._program, json.dumps(start_calls) if start_calls else "",
+            "\n".join(self._roots),
+        ]))
         self._ast_dir = ast_dir
         self._entry_module = entry_module
         self._rows = exports[0]
@@ -152,25 +197,44 @@ class ProgramObjects:
         self._answers: dict = {}
         self._variants: dict = {}
         self._stored = 0
+        # Objects that a worker found by the backend's input (kernel_objects).
+        self.kernel_hits = 0
 
-    def _variants_directory(self, index: int) -> str:
+    def offer_kernels(self, artifact_directory: str) -> None:
+        """Let the workers look for objects by what the backend reads."""
+        from pcc.frontends.python.kernel_objects import offer
+
+        offer(artifact_directory, self._directory)
+
+    def _library_source(self, index: int) -> str:
+        """``<pcc>/json/decoder.py`` for a module of the library, else "". Its
+        object refers to the file's name; the entry's object has it."""
+        if not self._roots[index] or self._module_names[index] == self._entry_module:
+            return ""
+        return library_source(str(self._src_paths[index]))
+
+    def _variants_directory(self, index: int, common: str = "") -> str:
         """The directory of this module's objects."""
-        known = self._variants.get(index)
+        common = common or self._common
+        known = self._variants.get((index, common))
         if known is not None:
             return known
         name = self._module_names[index]
         source = os.path.abspath(str(self._src_paths[index]))
+        place = self._library_source(index)
         key = _digest("\n".join([
-            self._common, name, source,
+            common, name, place or source,
             "entry " + self._entry_program if name == self._entry_module else "import",
             _file_digest(source),
-            _file_digest(os.path.join(self._ast_dir, "module_" + str(index) + ".json")),
+            portable_digest(
+                os.path.join(self._ast_dir, "module_" + str(index) + ".json"),
+                self._roots[index] if place else ""),
             self._own_derived_classes(name),
             "\t".join(self._dependencies.get(name, ())),
             self._surface if name in self._surface_readers else "",
         ]))
         result = os.path.join(self._directory, key[:2], key)
-        self._variants[index] = result
+        self._variants[(index, common)] = result
         return result
 
     def _module_exports(self, module_name: str) -> dict:
@@ -199,7 +263,7 @@ class ProgramObjects:
         known = self._answers.get(kind + name)
         if known is None:
             if kind == "file":
-                known = _file_digest(name)
+                known = _file_digest(library_path(name))
             elif kind == "program":
                 known = "yes" if name in self._module_names else "no"
             elif kind == "inits":
@@ -225,7 +289,9 @@ class ProgramObjects:
         known = self._references.get(name)
         if known is None:
             row = self._rows.get(name, "")
-            known = [other for other in self._module_names if json.dumps(other) in row]
+            # A name in the row is a whole JSON string.
+            strings = set(row.split('"'))
+            known = [other for other in self._module_names if other in strings or not other.isascii()]
             if known:
                 known = indexed_row_references(row, set(known))
             self._references[name] = known
@@ -256,35 +322,53 @@ class ProgramObjects:
         """``(needs_libpython, needs_native, ir_bytes, object)``, or None."""
         try:
             directory = self._variants_directory(index)
-            if not os.path.isdir(directory):
-                return None
-            for name in sorted(os.listdir(directory)):
+            names = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
+            for name in names:
                 if not name.endswith(_SUFFIX):
                     continue
                 path = os.path.join(directory, name)
                 with open(path, "rb") as stream:
                     data = stream.read()
-                end = data.find(b"\n\n")
-                lines = data[:end].decode("utf-8", "surrogateescape").split("\n")
-                fields = lines[0].split("\t")
-                contents = data[end + 2:]
-                if (end < 0 or len(fields) != 6 or fields[0] != _SCHEMA
-                        or _bytes_digest(contents) != fields[4]):
+                whole, kept = self._decoded_object(data)
+                if not whole:
                     # A crash can leave a file without all of its bytes.
                     os.unlink(path)
                     continue
-                if not self._matches(lines[1:], fields[5]):
-                    continue
-                # What was used last is removed last.
-                os.utime(path)
-                return fields[1] == "1", fields[2] == "1", int(fields[3]), contents
+                if kept is not None:
+                    # What was used last is removed last.
+                    os.utime(path)
+                    return kept
+            if self._library is not None and self._library_source(index):
+                directory = self._variants_directory(index, self._library_common)
+                for name in self._library.names(directory):
+                    kept = self._decoded_object(self._library.read(directory, name))[1]
+                    if kept is not None:
+                        return kept
         except (OSError, ValueError):
             pass
         return None
 
+    def _decoded_object(self, data: bytes) -> tuple:
+        """``(whether the file is whole, its object if it fits this program)``."""
+        end = data.find(b"\n\n")
+        if end < 0:
+            return False, None
+        lines = data[:end].decode("utf-8", "surrogateescape").split("\n")
+        fields = lines[0].split("\t")
+        if len(fields) != 7 or fields[0] != _SCHEMA:
+            return False, None
+        if not self._matches(lines[1:], fields[5]):
+            return True, None
+        contents = data[end + 2:]
+        if _bytes_digest(contents) != fields[4]:
+            return False, None
+        return True, (fields[1] == "1", fields[2] == "1", int(fields[3]), contents)
+
     def store(self, index: int, artifact_directory: str, object_path: str,
               needs_libpython: bool, needs_native: bool, ir_bytes: int) -> None:
         """Keep the object a worker just made, if it reported its inputs."""
+        from pcc.frontends.python.kernel_objects import refer
+
         temporary = ""
         try:
             reported_path = inputs_path(artifact_directory, index)
@@ -300,6 +384,8 @@ class ProgramObjects:
                 if len(fields) != 3:
                     return
                 kind, seen, name = fields
+                if kind == "file":
+                    name = library_source(name) or name
                 answer = self._answer(kind, name)
                 if not answer or (seen and seen != answer):
                     return
@@ -311,7 +397,7 @@ class ProgramObjects:
             body = "\n".join(lines)
             header = "\t".join([
                 _SCHEMA, "1" if needs_libpython else "0", "1" if needs_native else "0",
-                str(ir_bytes), _bytes_digest(contents), self._program,
+                str(ir_bytes), _bytes_digest(contents), self._program, self._library_source(index),
             ])
             path = os.path.join(directory, _digest(body)[:32] + _SUFFIX)
             temporary = path + "." + str(os.getpid()) + ".tmp"
@@ -321,6 +407,8 @@ class ProgramObjects:
             os.replace(temporary, path)
             temporary = ""
             self._stored += 1
+            if refer(self._directory, artifact_directory, index, path, _bytes_digest(contents)):
+                self.kernel_hits += 1
             _keep_newest(directory)
         except (OSError, ValueError):
             if temporary and os.path.exists(temporary):
@@ -341,8 +429,8 @@ def limit_size(directory: str) -> None:
         with open(swept, "wb"):
             pass
         os.utime(swept)
-        sweep(directory, _KEPT_BYTES)
-    except OSError:
+        sweep(directory, int(_setting(BYTES_ENV) or _KEPT_BYTES))
+    except (OSError, ValueError):
         # Another compile is removing or adding files.
         return
 
@@ -353,19 +441,23 @@ def program_settings(ir_scaffold_mode: str, executable: str) -> tuple[str, str]:
     directory = cache_directory()
     if not directory:
         return "", ""
-    from pcc.frontends.python.direct_object_cache import _keyed_settings
-    from pcc.frontends.python.pipeline_targets import host_target_triple
-    from pcc.frontends.python.provider_platform import provider_platform
-
     try:
         identity = _compiler_identity(executable, directory)
     except (OSError, ValueError):
         return "", ""
     if not identity:
         return "", ""
+    return directory, _settings_digest(identity, ir_scaffold_mode)
+
+
+def _settings_digest(identity: str, ir_scaffold_mode: str) -> str:
+    from pcc.frontends.python.direct_object_cache import _keyed_settings
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.frontends.python.provider_platform import provider_platform
+
     fields = [_SCHEMA, identity, host_target_triple(), provider_platform(), ir_scaffold_mode, "settings"]
     fields.extend(_keyed_settings())
-    return directory, _digest("\n".join(fields))
+    return _digest("\n".join(fields))
 
 
 def open_program(src_paths, module_names, exports_path: str, ast_dir: str, *,
@@ -382,10 +474,55 @@ def open_program(src_paths, module_names, exports_path: str, ast_dir: str, *,
         return None
     if exports is None:
         return None
+    library, library_common = open_shared(directory, str(ir_scaffold_mode), executable)
     return ProgramObjects(
         directory, settings, src_paths, module_names,
-        sibling_inits, ast_dir, str(entry_module), exports,
+        sibling_inits, ast_dir, str(entry_module), exports, library, library_common,
     )
+
+
+def open_shared(directory: str, ir_scaffold_mode: str, executable: str) -> tuple:
+    """The compiled library of the installation and the settings digest its
+    names have, or ``(None, "")``."""
+    from pcc.frontends.python.library_objects import library_path as shared_path, open_library
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    try:
+        target = host_target_triple()
+        if not shared_path(target):
+            return None, ""
+        if sys.implementation.name == "cpython":
+            library = open_library(target, _compiler_checksum(directory))
+        else:
+            library = open_library(target, "", _executable_digest(executable, directory))
+        if library is None:
+            return None, ""
+        return library, _settings_digest(_shared_identity(library.compiler), ir_scaffold_mode)
+    except (OSError, ValueError):
+        return None, ""
+
+
+def _executable_digest(executable: str, directory: str) -> str:
+    """The digest of a compiled pcc, which the directory remembers by the
+    file's inode, size and times."""
+    state = _digest(_compiler_identity(executable, directory))
+    record = os.path.join(directory, "executable.txt")
+    try:
+        with open(record, encoding="ascii") as stream:
+            fields = stream.read().split()
+        if len(fields) == 3 and fields[0] == state and fields[2] == "end":
+            return fields[1]
+    except (OSError, ValueError):
+        pass
+    found = shutil.which(executable) or executable
+    digest = _file_digest(os.path.realpath(found))
+    try:
+        os.makedirs(directory, exist_ok=True)
+        with open(record, "w", encoding="ascii") as stream:
+            stream.write(state + " " + digest + " end\n")
+    except OSError:
+        pass
+    return digest
 
 
 def _keep_newest(directory: str) -> None:
@@ -393,7 +530,7 @@ def _keep_newest(directory: str) -> None:
     for name in os.listdir(directory):
         path = os.path.join(directory, name)
         rows.append((os.stat(path).st_mtime_ns, path))
-    if len(rows) > _KEPT_VARIANTS:
+    if len(rows) > _KEPT_VARIANTS and not _setting(BYTES_ENV):
         rows.sort()
         for _used, path in rows[:-_KEPT_VARIANTS]:
             os.unlink(path)

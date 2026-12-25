@@ -66,6 +66,12 @@ def _verify_release_wheel(archive: zipfile.ZipFile, platform: str, version: str,
         if hashlib.file_digest(bundled, "sha256").digest() != hashlib.file_digest(original, "sha256").digest():
             raise RuntimeError("wheel compiler differs from the admitted Stage1")
     runtime = "pcc/runtime/libpy_runtime_pcc_py.a"
+    library = f"pcc/runtime/library/{target}.pcl"
+    with archive.open(library) as stream, stage1.open("rb") as original:
+        header = stream.readline(4096).decode("ascii").split("\t")
+        native = hashlib.file_digest(original, "sha256").hexdigest()
+    if header[2] != target or native not in header[3].split(","):
+        raise RuntimeError(f"{library} belongs to another compiler or target")
     manifest = json.loads(archive.read(runtime + ".provenance.json"))
     if manifest.get("target_triple") != target:
         raise RuntimeError(f"wheel runtime does not target {target}")

@@ -7,14 +7,15 @@ import os
 import json
 import subprocess
 import tempfile
-import time
 from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
 from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_globals as _publish_assigned_globals
 from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_methods as _publish_assigned_methods
 from pcc.frontends.python.pipeline_closed_world import _read_global_writes_wire
+from pcc.frontends.python.codegen.library_files import library_source
 from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
+from pcc.frontends.python.library_facts import library_attribute_writes
 from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replaced_definitions
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
@@ -24,6 +25,7 @@ from pcc.frontends.python.pipeline_frontend_workers import (
 from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 from pcc.frontends.python.rebound_definitions import replaced_definitions
+from pcc.frontends.python.replaced_builtins import add_readers
 
 
 _MODULE_IR_ARTIFACT_SCHEMA = "pcc.python-module-ir-action.v1"
@@ -55,10 +57,10 @@ def _small_native_program(src_paths) -> bool:
     return _small_program(src_paths)
 
 
-def _replaced_by_other_modules(result_paths) -> dict:
+def _replaced_by_other_modules(result_paths, library_modules) -> dict:
     """The definitions that other modules assign (replaced_definitions), from
     the results of the export workers."""
-    writes = []
+    writes = library_attribute_writes(library_modules)
     definitions = {}
     for result_path in result_paths:
         if not os.path.exists(result_path):
@@ -71,6 +73,16 @@ def _replaced_by_other_modules(result_paths) -> dict:
         writes.extend(shard_writes)
         definitions.update(shard_definitions)
     return replaced_definitions(writes, definitions)
+
+
+def _own_sources(src_paths, module_names, library_modules) -> list:
+    """The name and the text of each module that is not of the library."""
+    sources = []
+    for path, name in zip(src_paths, module_names):
+        if name not in library_modules:
+            with open(path, "r", encoding="utf-8") as stream:
+                sources.append((str(name), stream.read()))
+    return sources
 
 
 def _failed_worker_message(stage: str, exc, result_bindings) -> str:
@@ -690,6 +702,11 @@ def build_shared_exports(
     worker_modules: list[int] = []
     export_batch_size = 0
     result_by_module: dict[int, str] = {}
+    # They are compiled for any program, so facts about this one stay out.
+    library_modules = set()
+    for source, name in zip(src_paths, module_names):
+        if name != entry_module and library_source(str(source)):
+            library_modules.add(name)
     oversized_modules = set()
     for chunk in chunks[:oversized_chunk_count]:
         oversized_modules.update(chunk)
@@ -783,7 +800,11 @@ def build_shared_exports(
         program_results = [result_by_module[index] for index in sorted(result_by_module)]
     # Only now is it known which definitions other modules assign. The
     # modules that have them are lifted again, with variables instead.
-    replaced = _replaced_by_other_modules(program_results) if ast_dir else {}
+    replaced = {}
+    if ast_dir:
+        replaced = add_readers(
+            _replaced_by_other_modules(program_results, library_modules),
+            _own_sources(src_paths, module_names, library_modules), "gettext" in library_modules)
     if replaced:
         write_replaced_definitions(ast_dir, replaced)
         again = []
@@ -834,7 +855,7 @@ def build_shared_exports(
     results_started = _phase_begin(profile)
     native_exports = {}
     reexport_edges = []
-    global_writes = []
+    global_writes = library_attribute_writes(library_modules)
     subclasses = []
     assignable_globals = {}
     worker_module_dependencies = {}
@@ -917,6 +938,11 @@ def build_shared_exports(
             visible_module_name,
             visible_exports,
         )
+    # A library function always has the entry that its object needs, so that
+    # the program's own uses do not decide what a library module compiles to.
+    function_object_uses = list(function_object_uses)
+    for name in sorted(library_modules):
+        function_object_uses.append((name, "*"))
     apply_function_object_uses(native_exports, function_object_uses)
     _phase_end(profile, "multi_frontend_export_graph_merge", merge_started)
 
@@ -1064,6 +1090,7 @@ def build_shared_exports(
         module_dependencies=module_dependency_map,
         contextual_modules=tuple(contextual_modules),
         contextual_host_exports=contextual_host_exports,
+        library_modules=library_modules,
     )
     _phase_end(profile, "multi_frontend_indexed_export_publish", publication_started)
     profile_counter(
@@ -1786,6 +1813,8 @@ def compile_parallel_uncached(
         for index, item in enumerate(module_ir_by_index):
             if item is None:
                 pending_indices.append(index)
+        if kept_objects is not None and pending_indices:
+            kept_objects.offer_kernels(ir_dir)
         pending_set = set(pending_indices)
         pending_chunks = []
         for chunk in chunks:
@@ -2236,6 +2265,7 @@ def compile_parallel_uncached(
                     )
             kept_objects.limit_size()
             profile_end(profile, "multi_frontend_kept_objects_store", store_started)
+            profile_counter(profile, "multi_frontend_kept_kernel_hits", kept_objects.kernel_hits)
         from pcc.frontends.python import direct_object_cache
 
         direct_object_cache.maintain()

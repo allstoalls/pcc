@@ -64,6 +64,8 @@ def system_dll(symbol: str) -> str:
         return "ADVAPI32.dll"
     if symbol == "CommandLineToArgvW":
         return "SHELL32.dll"
+    if symbol == "PathCchSkipRoot":
+        return "PATHCCH.dll"
     if symbol in ("GetProcessMemoryInfo", "K32GetProcessMemoryInfo"):
         return "PSAPI.dll" if symbol == "GetProcessMemoryInfo" else "KERNEL32.dll"
     if symbol in ("BCryptGenRandom",):

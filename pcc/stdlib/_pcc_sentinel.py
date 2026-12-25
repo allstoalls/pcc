@@ -54,12 +54,12 @@ class sentinel:
         return self.__shown
 
     def __or__(self, other):
-        from typing import Union
+        from _typing_forms import Union
 
         return Union[self, other]
 
     def __ror__(self, other):
-        from typing import Union
+        from _typing_forms import Union
 
         return Union[other, self]
 
