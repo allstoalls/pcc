@@ -86,6 +86,7 @@ def test_native_sequence_exhaustion_allocates_only_for_explicit_next(tag):
         load_i64=lambda base, offset: memory[base, offset],
         ptr_add=lambda base, offset: (base, offset),
         store_ptr=lambda base, offset, value: memory.__setitem__((base, offset), value),
+        store_i64=lambda base, offset, value: memory.__setitem__((base, offset), value),
         load_ptr=lambda base, offset: memory[base, offset],
         pcc_gc_load_ptr=lambda owner, slot: memory[slot],
         _type_of=lambda value: abi.PY_TYPE_ITER if value == iterator else tag,
@@ -96,7 +97,7 @@ def test_native_sequence_exhaustion_allocates_only_for_explicit_next(tag):
         py_memoryview_len=lambda value: 2, py_err_occurred=lambda: 0,
         py_exc_new=new_exception, py_raise_owned=lambda value: pending.__setitem__(0, value),
         py_clear_exception=lambda: pending.__setitem__(0, None),
-        _TUPLE_ITER_START=-4,
+        _TUPLE_ITER_START=-4, _ITER_ENDED=4611686018427387904,
     )
     _functions(Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_iter.py',
                {'py_obj_next', 'py_obj_iter_next', '_obj_next_body', '_iter_exhausted'}, ns)

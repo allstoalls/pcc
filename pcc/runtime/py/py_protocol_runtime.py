@@ -36,6 +36,14 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
+    PYFLOATOBJECT_VALUE_OFFSET,
+    PYLISTOBJECT_ITEMS_OFFSET,
+    PYLISTOBJECT_LENGTH_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_FLAG_ITER_DICT,
+    PY_FLAG_ITER_SET,
+    PY_TYPE_ITER,
 )
 
 from pcc.extern import (
@@ -78,6 +86,7 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     tag_int,
+    untag_int,
 )
 
 
@@ -155,7 +164,10 @@ py_int_pow = extern("py_int_pow", (c_ptr, c_ptr), c_ptr)
 py_int_from_f64_exact = extern("py_int_from_f64_exact", (c_double,), c_ptr)
 py_float_round_ndigits = extern("py_float_round_ndigits", (c_double, c_int64), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
+pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
+pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
+pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
@@ -2483,21 +2495,21 @@ def _sum_cs_value(sums, index: int) -> float:
 
 
 def _sum_kind(o) -> int:
-    """1 an exact int or a bool, 2 an exact float, 3 an exact complex, else 0."""
+    """1 an exact int, 2 an exact float, 3 an exact complex, 4 a bool, else 0."""
     if is_tagged_int(o) != 0:
         return 1
     tag: int = _type_of(o)
-    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+    if tag == PY_TYPE_INT:
         return 1
     if tag == PY_TYPE_FLOAT:
         return 2
     if tag == PY_TYPE_COMPLEX:
         return 3
-    return 0
+    return 4 if tag == PY_TYPE_BOOL else 0
 
 
 def _sum_int_double(item, out) -> int:
-    """PyLong_AsDouble of an int or bool item into out[0]: 0, or -1 with
+    """PyLong_AsDouble of an int item into out[0]: 0, or -1 with
     CPython's OverflowError when the int is beyond the double range."""
     value: float = py_float_to_f64(item)
     if py_err_occurred() != 0:
@@ -2510,21 +2522,102 @@ def _sum_int_double(item, out) -> int:
 
 
 # py_builtin_sum's roots, each owning one reference: the iterator at offset
-# 0, the running result at 8 and the current item at 16. pcc_gc_store_root
-# keeps the balance on every update; registered roots follow a moving
-# collector, so they are read again after every call that can park.
+# 0, the running result at 8 and the current item at 16. Registered roots are
+# read again after every call that can park.
 def _sum_set(roots, offset: int, value) -> int:
     """Move a NEW reference (NULL after an error) into the root at offset."""
-    pcc_gc_store_root(ptr_add(roots, offset), value)
-    if ptr_is_null(value) != 0:
-        return -1
-    py_decref(value)
-    return 0
+    pcc_gc_store_root_take(ptr_add(roots, offset), value)
+    return -1 if ptr_is_null(value) != 0 else 0
+
+
+# The most items of a list that one lock transaction of sum() reads.
+_SUM_RUN = 512
+
+
+def _sum_sequence(roots):
+    """The list or tuple that the iterator reads by index, borrowed, or NULL
+    for any other iterator and while runtime calls are logged."""
+    it = load_ptr(roots, 0)
+    if (is_tagged_int(it) != 0 or load_i32(it, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_ITER
+            or load_i64(it, 24) < 0
+            or (load_i32(it, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_ITER_DICT | PY_FLAG_ITER_SET)) != 0
+            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
+        return null()
+    seq = load_ptr(it, 16)
+    if ptr_is_null(seq) != 0 or is_tagged_int(seq) != 0:
+        return null()
+    tag: int = load_i32(seq, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    return seq if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE else null()
+
+
+def _sum_sequence_run(roots, sums) -> int:
+    """Add the next plain items of a list or tuple without taking an owner
+    of each: bools and small ints to the result while ``sums`` is NULL, else
+    small ints and exact floats to the compensated sum. Answers how many.
+
+    The items are read in place, a list's under its lock, and adding them
+    runs no code of the program. The first other item stays for _sum_next.
+    """
+    seq = _sum_sequence(roots)
+    if ptr_is_null(seq) != 0:
+        return 0
+    floats: int = 1 if ptr_is_null(sums) == 0 else 0
+    result = load_ptr(roots, 8)
+    if floats == 0 and is_tagged_int(result) == 0:
+        return 0
+    total: int = 0
+    if floats == 0:
+        total = untag_int(result)
+    it = load_ptr(roots, 0)
+    first: int = load_i64(it, 24)
+    index: int = first
+    listed: int = 1 if load_i32(seq, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST else 0
+    count: int = 0
+    items = ptr_add(seq, PYTUPLEOBJECT_ITEMS_OFFSET)
+    if listed != 0:
+        pcc_list_lock(seq)
+        items = load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET)
+        count = load_i64(seq, PYLISTOBJECT_LENGTH_OFFSET)
+    else:
+        count = load_i64(seq, PYTUPLEOBJECT_LEN_OFFSET)
+    if count > first + _SUM_RUN:
+        count = first + _SUM_RUN
+    true = global_load_ptr("py_True")
+    false = global_load_ptr("py_False")
+    plain: int = 1
+    while plain != 0 and index < count:
+        item = load_ptr(items, index * C_POINTER_SIZE)
+        if floats != 0:
+            if is_tagged_int(item) != 0:
+                _sum_cs_add(sums, 0, float(untag_int(item)))
+            elif ptr_is_null(item) == 0 and load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FLOAT:
+                _sum_cs_add(sums, 0, load_f64(item, PYFLOATOBJECT_VALUE_OFFSET))
+            else:
+                plain = 0
+        elif is_tagged_int(item) != 0:
+            total = total + untag_int(item)
+        elif ptr_eq(item, true) != 0:
+            total = total + 1
+        elif ptr_eq(item, false) == 0:
+            plain = 0
+        if plain != 0:
+            index = index + 1
+            # Two small ints add without overflow; a sum that is no small int
+            # any more is left to the integer addition.
+            if total > 4611686018427387903 or total < -4611686018427387904:
+                plain = 0
+    if listed != 0:
+        pcc_list_unlock(seq)
+    if index > first:
+        store_i64(it, 24, index)
+        if floats == 0:
+            _sum_set(roots, 8, py_int_from_i64(total))
+    return index - first
 
 
 def _sum_next(roots) -> int:
     """next(iterator) into the item root: 1 an item, 0 exhausted, -1 raised."""
-    item = py_obj_next(load_ptr(roots, 0))
+    item = py_obj_iter_next(load_ptr(roots, 0))
     if ptr_is_null(item) == 0:
         if _sum_set(roots, 16, item) == 0:
             return 1
@@ -2547,7 +2640,12 @@ def _sum_int_run(roots) -> int:
     """Exact-int run: int and bool items add exactly; the first other item is
     added generically and ends the run. 1 exhausted, 0 left, -1 raised."""
     status: int = 2
+    sequence: int = 1 if ptr_is_null(_sum_sequence(roots)) == 0 else 0
     while status == 2:
+        if sequence != 0:
+            sequence = _sum_sequence_run(roots, null())
+            if sequence != 0:
+                continue
         got: int = _sum_next(roots)
         if got <= 0:
             status = 1
@@ -2557,18 +2655,23 @@ def _sum_int_run(roots) -> int:
             kind: int = _sum_kind(load_ptr(roots, 16))
             if _sum_add_item(roots) != 0:
                 status = -1
-            elif kind != 1:
+            elif kind != 1 and kind != 4:
                 status = 0
     return status
 
 
 def _sum_float_run(roots, sums, number) -> int:
-    """Exact-float run with CPython's compensated sum; int and bool items are
-    converted as PyLong_AsDouble does."""
+    """Exact-float run with CPython's compensated sum; an int item is
+    converted as PyLong_AsDouble does, and a bool ends the run."""
     store_f64(sums, 0, py_float_to_f64(load_ptr(roots, 8)))
     store_f64(sums, 8, 0.0)
     status: int = 2
+    sequence: int = 1 if ptr_is_null(_sum_sequence(roots)) == 0 else 0
     while status == 2:
+        if sequence != 0:
+            sequence = _sum_sequence_run(roots, sums)
+            if sequence != 0:
+                continue
         got: int = _sum_next(roots)
         if got < 0:
             status = -1

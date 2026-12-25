@@ -555,13 +555,13 @@ def py_obj_private_for_next(owner_slot, cursor):
     current = pcc_gc_load_ptr(null(), owner_slot)
     item = py_list_get(current, index)
     if ptr_is_null(item) != 0:
-        return _require_result(null(), cstr("py_obj_next"),
-                               cstr("iterator element lookup returned NULL without setting an exception"))
+        # Another thread made the list shorter since its length was read.
+        _iter_exhausted(1)
+        return null()
     store_i64(cursor, 0, index + 1)
     return item
 
 
-@c_abi_export("py_obj_unpack_iter")
 @c_abi_export("py_obj_private_for_unpack")
 def py_obj_private_for_unpack(owner_slot, cursor, roots, count: int, owned: int) -> int:
     """One step of a private loop whose item goes to ``count`` local names.
@@ -596,6 +596,7 @@ def py_obj_private_for_unpack(owner_slot, cursor, roots, count: int, owned: int)
     return 1 + stored
 
 
+@c_abi_export("py_obj_unpack_iter")
 def py_obj_unpack_iter(o):
     """iter(o) for ``a, b = o``: a type with neither __iter__ nor the
     sequence protocol raises CPython's "cannot unpack non-iterable int
@@ -894,6 +895,11 @@ def _iter_exhausted(quiet: i64) -> None:
         py_raise_owned(py_exc_new(8, null()))
 
 
+# The position of a list or bytearray iterator that has ended: past every
+# length, so that growing the sequence does not bring the iterator back.
+_ITER_ENDED = 4611686018427387904
+
+
 @c_abi_export("pcc_iter_next_impl")
 def _obj_next_body(it_obj, quiet_exhaustion: i64):
     if not ptr_is_null(it_obj):
@@ -1047,8 +1053,12 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
     step: int = 1
     item = null()
     if tag == PY_TYPE_LIST:
-        n = py_list_len(seq)
-        if index >= n:
+        if index < py_list_len(seq):
+            item = py_list_get(seq, index)
+        if ptr_is_null(item) != 0:
+            # Another thread may have made the list shorter since its length
+            # was read. An ended iterator stays ended when the list grows.
+            store_i64(it_obj, 24, _ITER_ENDED)
             _iter_exhausted(quiet_exhaustion)
             return null()
     elif tag == PY_TYPE_TUPLE:
@@ -1078,6 +1088,7 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
         # continues as CPython's iterator does.
         n = py_bytes_len(seq)
         if index >= n:
+            store_i64(it_obj, 24, _ITER_ENDED)
             _iter_exhausted(quiet_exhaustion)
             return null()
         item = tag_int(load_i8(py_bytes_data_ptr(seq), index) & 255)
@@ -1337,6 +1348,8 @@ _STATE_FIELDS = 4
 _ADAPTER_MAP = 0
 _ADAPTER_FILTER = 1
 _ADAPTER_ZIP = 2
+# As many items as py_unpack_into_roots takes (_UNPACK_ROOTS there).
+_UNPACK_WORDS = 8
 _ADAPTER_ENUMERATE = 3
 _ADAPTER_REVERSED = 4
 _ADAPTER_LIST_REVERSE = 5
@@ -1348,8 +1361,6 @@ _ADAPTER_KINDS = 10
 
 define_global_null_ptr_array("pcc_iter_adapter_classes", 16)
 
-# As many items as py_unpack_into_roots takes (_UNPACK_ROOTS there).
-_UNPACK_WORDS = 8
 
 def _adapter_name(kind: int):
     if kind == _ADAPTER_MAP:
@@ -1605,17 +1616,6 @@ def _map_next(o, quiet: i64):
     return result
 
 
-def _zip_next(o, quiet: i64):
-    its = py_instance_get_field(o, _STATE_SOURCE)
-    if ptr_is_null(its) != 0:
-        return null()
-    if py_tuple_len(its) == 0:
-        py_decref(its)
-        _iter_exhausted(quiet)
-        return null()
-    items = _adapter_items(o, cstr("zip()"), its, quiet)
-    py_decref(its)
-    return items
 def _state_word(o, field: int):
     """The word of a state field, borrowed; NULL when the instance keeps its
     fields elsewhere. A small int in it owns nothing, so another one may
@@ -1627,19 +1627,19 @@ def _state_set_int(o, field: int, value: int) -> None:
     store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, tag_int(value))
 
 
+def _zip_next(o, quiet: i64):
+    its = py_instance_get_field(o, _STATE_SOURCE)
+    if ptr_is_null(its) != 0:
+        return null()
+    if py_tuple_len(its) == 0:
+        py_decref(its)
+        _iter_exhausted(quiet)
+        return null()
+    items = _adapter_items(o, cstr("zip()"), its, quiet)
+    py_decref(its)
+    return items
 
 
-def _filter_next(o, quiet: i64):
-    it = py_instance_get_field(o, _STATE_SOURCE)
-    if ptr_is_null(it) != 0:
-        return null()
-    fn = py_instance_get_field(o, _STATE_FN)
-    if ptr_is_null(fn) != 0:
-        py_decref(it)
-        return null()
-    none = global_load_ptr("py_None")
-    result = null()
-    searching: int = 1
 def _zip_unpack(o, roots, count: int, owned: int) -> int:
     """py_obj_private_for_unpack for a zip: _zip_next with the items going
     from the iterators to the roots."""
@@ -1669,6 +1669,17 @@ def _zip_unpack(o, roots, count: int, owned: int) -> int:
     return 2
 
 
+def _filter_next(o, quiet: i64):
+    it = py_instance_get_field(o, _STATE_SOURCE)
+    if ptr_is_null(it) != 0:
+        return null()
+    fn = py_instance_get_field(o, _STATE_FN)
+    if ptr_is_null(fn) != 0:
+        py_decref(it)
+        return null()
+    none = global_load_ptr("py_None")
+    result = null()
+    searching: int = 1
     while searching != 0:
         item = _adapter_step(it)
         if ptr_is_null(item) != 0:
@@ -1744,6 +1755,14 @@ def _reversed_next(o, kind: int, quiet: i64):
     if kind == _ADAPTER_DICT_REVERSE and _dict_reverse_changed(o) != 0:
         py_decref(seq)
         return null()
+    if kind == _ADAPTER_LIST_REVERSE and is_tagged_int(_state_word(o, _STATE_AT)) != 0:
+        place: int = untag_int(_state_word(o, _STATE_AT))
+        if place >= 0:
+            found = py_list_get(seq, place)
+            if ptr_is_null(found) == 0:
+                _state_set_int(o, _STATE_AT, place - 1)
+                py_decref(seq)
+                return found
     at = py_instance_get_field(o, _STATE_AT)
     if ptr_is_null(at) != 0:
         py_decref(seq)
@@ -2666,6 +2685,18 @@ def py_range_reversed(r):
 
 
 def _range_next(o, quiet: i64):
+    start = _state_word(o, _STATE_AT)
+    stride = _state_word(o, _STATE_STEP)
+    count = _state_word(o, _STATE_LEFT)
+    if is_tagged_int(start) != 0 and is_tagged_int(stride) != 0 and is_tagged_int(count) != 0:
+        # Small ints: the next position is in the 64-bit range, and it is
+        # stored only when it is a small int too.
+        remains: int = untag_int(count)
+        reached: int = untag_int(start) + untag_int(stride)
+        if remains > 0 and reached <= 4611686018427387903 and reached >= -4611686018427387904:
+            _state_set_int(o, _STATE_AT, reached)
+            _state_set_int(o, _STATE_LEFT, remains - 1)
+            return start
     left = py_instance_get_field(o, _STATE_LEFT)
     if ptr_is_null(left) != 0:
         return null()
