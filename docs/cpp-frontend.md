@@ -690,6 +690,9 @@ virtual function that another compiler stored there. Pointers to data members,
 class's pointer, comparisons, use as a condition and Windows targets are
 diagnosed. `f<int>` is also a value for a static member template `f`.
 
+Also a function that is defined in a class can name a member class that is defined later. A
+constructor, and a function of another member class, that does so is diagnosed
+([tests](../tests/cpp/test_cpp_later_member_classes.py)).
 ### Jumps
 
 `goto` and labels work in functions, member functions and free function

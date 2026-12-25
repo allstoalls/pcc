@@ -102,6 +102,8 @@ class Symbol:
         self.pack_gap = None
         self.pack_elements, self.pack_parameters, self.pack_placeholder = (), frozenset(), False
         self.parameter_symbols = []
+        # An in-class definition whose signature awaits a member class (pending_signatures.py).
+        self.awaiting_definition = None
         # Objects of the body for named parameters that the C function lacks.
         self.parameter_objects = ()
         # Canonical template declarations bind the shared registry's value

@@ -2098,13 +2098,14 @@ class CppParser:
                         and (getattr(plain, "complete_layout", None) or retained and not dependent(plain))
                         and (member_definition is None or plain is not member_definition.dtype)):
                     require_complete(plain, name.coord)  # [dcl.fct.def.general]/2
+        from pcc.frontends.cpp.pending_signatures import later_member
                 if member_definition is not None and plain is member_definition.dtype and not plain.complete:
                     # The class is complete where a member function is defined
                     # or called; materialize_completed_class checks it then.
                     own_value_parameter = True
                 elif (not plain.complete and not template_parameters and not self.parsing_template
-                      and self._peek().value == ";"):
-                    awaiting = True  # [dcl.fct]/9
+                      and (self._peek().value == ";" or later_member(self, plain, member_definition))):
+                    awaiting = True  # [dcl.fct]/9, [class.mem]/6
                 elif not available(self, plain) and not self._class_value_parameter(
                         plain, name, signature_index, member_owner, variadic, retained, template_parameters):
                     raise CppDiagnostic("cpp.unsupported.class-value-abi",
@@ -2414,7 +2415,11 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.virtual-functions",
                                     "a virtual function with an incomplete class in its signature is not implemented",
                                     name.coord)
-            from pcc.frontends.cpp.pending_signatures import defer
+            from pcc.frontends.cpp.pending_signatures import DeferredDefinition, defer
+            if definition:
+                DeferredDefinition(self, member_definition, symbol, parameter_scope, parameter_symbols,
+                                   [dtype for _, dtype in params])
+                return None
             defer(symbol)
             self._expect(";")
             return None

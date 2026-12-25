@@ -200,6 +200,7 @@ class ClassDefinition:
         self.default_arguments = []
         # Where members take this class by value before it is complete.
         self.own_value_parameters = []
+        self.awaiting_definitions = []  # The functions that use a member class defined later (pending_signatures.py).
         # Member functions whose exception specification awaits the complete class.
         self.exception_conditions = []
         # Nominal class identities, not copied declarations or access flags.
@@ -1140,12 +1141,13 @@ def _bind_completed_class_tree(parser, definition):
         _bind_completed_class_tree(parser, nested)
     from pcc.frontends.cpp.class_result_declarations import materialize_completed_class
     materialize_completed_class(parser, definition)
-    from pcc.frontends.cpp.pending_signatures import declarations
+    from pcc.frontends.cpp.pending_signatures import declarations, require_definitions
     definition.awaited_declarations = declarations(parser, definition.dtype)
     from pcc.frontends.cpp.exception_specifications import bind_class
     bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
     if instantiation is not None:
+    require_definitions(definition)
         instantiation.defer(parser, definition)
         if definition.dynamic:
             from pcc.frontends.cpp.class_template_members import request_table_bodies
