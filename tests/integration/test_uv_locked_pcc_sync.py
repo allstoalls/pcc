@@ -72,6 +72,8 @@ def pcc_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_BUILD_PCC1"] = str(pcc1)
+    # Programs here compile the few library modules they use.
+    env["PCC_BUILD_LIBRARY_OBJECTS"] = "0"
     # Bundle the runtime admitted for this run. Without one, the build hook
     # provisions its own.
     if os.environ.get("PCC_RUNTIME_ARCHIVE"):

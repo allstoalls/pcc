@@ -2305,6 +2305,24 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
     return finish_lifted_module(lifted)
 
 
+# Library modules tell code generation about their functions with these names
+# (codegen.core_helpers). A program does not find them in the module.
+_MODULE_MARKERS = ("__pcc_builtin_functions__", "__pcc_recursion_counts__")
+
+
+def _without_marker_values(module: pa.Module) -> pa.Module:
+    """The marker statements as declarations, which bind nothing at run time."""
+    body = list(module.body)
+    found = False
+    for index, statement in enumerate(body):
+        if (isinstance(statement, pa.Assign) and statement.has_value and len(statement.targets) == 1
+                and isinstance(statement.targets[0], pa.Name)
+                and statement.targets[0].ident in _MODULE_MARKERS):
+            found = True
+            body[index] = pa.Assign(statement.span, statement.targets, statement.value, None, False)
+    return pa.Module(module.name, tuple(body), module.docstring) if found else module
+
+
 def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
@@ -2322,6 +2340,7 @@ def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) ->
     its definitions that other modules assign, with the marks of
     assigned_bases.py.
     """
+    lifted = _without_marker_values(lifted)
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_vthread_loops(lifted)
     lifted = lower_typeddict_classes(lifted)

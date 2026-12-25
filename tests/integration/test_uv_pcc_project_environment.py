@@ -72,6 +72,8 @@ def _build_wheel(tmp_path: Path, env: dict[str, str]) -> Path:
     dist = tmp_path / "dist"
     build_env = env.copy()
     build_env["PCC_BUILD_PCC1"] = str(pcc1)
+    # Programs here compile the few library modules they use.
+    build_env["PCC_BUILD_LIBRARY_OBJECTS"] = "0"
     explicit_archive = build_env.get("PCC_BUILD_RUNTIME_ARCHIVE", "").strip()
     expected_hashes = None
     if explicit_archive:
