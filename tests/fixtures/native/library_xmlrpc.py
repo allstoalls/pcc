@@ -64,6 +64,27 @@ class Handler(SimpleXMLRPCRequestHandler):
     rpc_paths = ("/RPC2",)
 
 
+class KeepingHandler(Handler):
+    """Keeps a connection open for the next request, and tells what it saw."""
+
+    protocol_version = "HTTP/1.1"
+    connections = 0
+    requests = []
+
+    def setup(self):
+        KeepingHandler.connections += 1
+        super().setup()
+
+    def do_POST(self):
+        self.requests.append((self.request_version, self.headers.get("Content-Encoding"),
+                              self.headers.get("Accept-Encoding")))
+        super().do_POST()
+
+
+class CompressingTransport(xmlrpc.client.Transport):
+    encode_threshold = 200
+
+
 def serve(server, use):
     thread = threading.Thread(target=server.serve_forever, args=(0.01,))
     thread.start()
@@ -105,6 +126,22 @@ def simple(url):
         print(error.errcode, error.errmsg, error.url.partition("/")[2])
 
 
+def kept(url):
+    with xmlrpc.client.ServerProxy(url + "/RPC2", transport=CompressingTransport()) as proxy:
+        big = "long " * 1000
+        print(proxy.add(1, 2), proxy.add(big, "end") == big + "end", proxy.add("a", "b"))
+        print(KeepingHandler.connections, KeepingHandler.requests)
+        connection = proxy("transport")._connection[1]
+        print(type(connection).__name__, connection.sock is not None)
+        try:
+            proxy.fail()
+        except xmlrpc.client.Fault as error:
+            print(error.faultString, KeepingHandler.connections)
+        proxy("close")()
+        print(proxy("transport")._connection)
+        print(proxy.add(3, 4), KeepingHandler.connections, len(KeepingHandler.requests))
+
+
 def documented(url):
     import urllib.request
 
@@ -124,6 +161,10 @@ server.register_function(fail)
 server.register_function(abs, "renamed")
 server.register_instance(Service())
 serve(server, simple)
+server = SimpleXMLRPCServer(("127.0.0.1", 0), requestHandler=KeepingHandler, logRequests=False)
+server.register_function(add)
+server.register_function(fail)
+serve(server, kept)
 server = DocXMLRPCServer(("127.0.0.1", 0), logRequests=False)
 server.set_server_title("A title")
 server.set_server_name("A name")
