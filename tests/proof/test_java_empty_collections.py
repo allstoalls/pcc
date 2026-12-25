@@ -30,7 +30,7 @@ LOCKS={
     "java/util/RandomAccess":"7c503c618745e413f5aa214e2d564e32495ff0923f5f42ddcb9b0f755494bbec",
     "java/util/AbstractCollection":"ffe37a6e3e1dedc09c755e9e1e59f8cc5d19f27fbfbe0cef8b8fd27b4e5fc1ac",
     "java/util/AbstractList":"c5f0a47bdbf9e6d93b4db3114bbabe69a0be8e015c0052f3e42212cb4eba55f0",
-    COLLECTIONS:"eb8a0445dfa08d30a94984cf0dc1990a751f69b205f44a46a7a23e1f6d857a38",
+    COLLECTIONS:"8ac0771f895ce36d56236398b9fcade2fa12bc43394ab1eb59e3e7dc46fb67b7",
     "java/lang/Object":"2cdb3dff3893d7db5a7ae4c955ee063a60737e60d4d2c08ff1317bc434b30015",
     "java/io/Serializable":"b3cf49887aa52a24420732dc8bbbf8c8f7b57778986679afd317a6384bd56095",
     "java/lang/Iterable":"7909850b7c5f036f3c844618b85ddd6f9382e99ca6f97d3eaa70f655263672b5",
@@ -66,6 +66,92 @@ def returned_cast(method, dtype, field):
             method.owner+"."+method.token.text+" exact private singleton source")
 
 
+
+def expression_statement(node):
+    require(node.kind=="expression" and len(node.children)==1,"one expression statement")
+    return node.children[0]
+
+
+def name(node,value):
+    return node.kind=="name" and node.value==value and not node.children
+
+
+def typed_new(method, target, argument):
+    result=single_body(method,"return").children
+    require(len(result)==1 and result[0].kind=="class_new" and str(result[0].value)==target and
+            len(result[0].children)==1 and name(result[0].children[0],argument),"fresh nominal element owner")
+
+
+def singleton_source_invariant(owner,sequence,iterator):
+    """A separate reified edge, never retyping either element-free singleton.
+
+    The source constructors store the same typed E once in a final field;
+    published element-bearing instances are fresh. Iterator availability is
+    a scalar, independent of the immutable element reference. Existing Java
+    descriptor/constructor/return ownership lowering is not changed.
+    """
+    factory=method(owner,"singletonList",1)
+    require(factory.modifiers=={"public","static"} and [p.text for p in factory.type_parameters]==["T"] and
+            tuple(str(t) for t in factory.parameter_types)==("T",) and str(factory.result)=="List<T>",
+            "fresh public typed singleton factory")
+    typed_new(factory,"SingletonList<T>","value")
+    for item in (sequence,iterator):
+        require(item.modifiers=={"private","static","final"} and [p.text for p in item.type_parameters]==["E"] and
+                not item.member_classes and not item.instance_initializers and not item.static_initializers,
+                "closed separate element owner "+item.name)
+        element,*rest=item.fields
+        require(element.token.text=="element" and str(element.dtype)=="E" and element.initializer is None and
+                element.modifiers=={"private","final"},"one final nominal element edge "+item.name)
+        if item is sequence:
+            require(not rest,"list has no extra mutable state")
+        else:
+            require(len(rest)==1 and rest[0].token.text=="available" and str(rest[0].dtype)=="boolean" and
+                    rest[0].modifiers=={"private"} and rest[0].initializer.kind=="bool" and rest[0].initializer.value is True,
+                    "iterator availability is an independent scalar")
+        [ctor]=item.constructors
+        require(ctor.modifiers=={"private"} and tuple(str(t) for t in ctor.parameter_types)==("E",),
+                "same nominal constructor argument")
+        steps=ctor.body.children
+        require(ctor.body.kind=="block" and len(steps)==1,"one constructor write")
+        write=expression_statement(steps[0])
+        require(write.kind=="mutation" and write.value=="=" and len(write.children)==2,"element assignment")
+        slot,value=write.children
+        require(slot.kind=="field_access" and slot.value=="element" and len(slot.children)==1 and
+                slot.children[0].kind=="this" and name(value,"value"),"same element, same final receiver slot")
+        for entry in item.methods:
+            remaining=[entry.body]
+            while remaining:
+                node=remaining.pop()
+                require(node is not None and node.kind!="cast","no unchecked retyping of an element-bearing owner")
+                if node.kind=="mutation":
+                    target=node.children[0]
+                    require(item is iterator and name(target,"available"),"only iterator scalar can change")
+                remaining.extend(node.children)
+    require(str(sequence.superclass)=="AbstractList<E>" and {str(t) for t in sequence.interfaces}=={"RandomAccess","Serializable"} and
+            iterator.superclass is None and [str(t) for t in iterator.interfaces]==["Iterator<E>"],"nominal list and iterator inheritance")
+    typed_new(method(sequence,"iterator"),"SingletonIterator<E>","element")
+    for entry in (method(sequence,"get",1),method(iterator,"next")):
+        require(str(entry.result)=="E" and entry.body.children[-1].kind=="return" and
+                len(entry.body.children[-1].children)==1 and name(entry.body.children[-1].children[0],"element"),
+                "return the retained nominal element")
+    single_body(method(sequence,"removeIf",1),"throw")
+    single_body(method(iterator,"remove"),"throw")
+    # The singleton iteration contract is different from the ordinary default
+    # iterator: a throwing Consumer must not consume the element first.
+    body=method(iterator,"forEachRemaining",1).body
+    require(body.kind=="block" and len(body.children)==2 and all(n.kind=="if" for n in body.children),
+            "null check and availability branch")
+    guard,active=body.children
+    require(guard.children[1].kind=="block" and guard.children[1].children[0].kind=="throw" and
+            name(active.children[0],"available") and active.children[1].kind=="block","actual scalar availability guard")
+    actions=active.children[1].children
+    require(len(actions)==2,"one callback then one consumption")
+    call,consume=(expression_statement(n) for n in actions)
+    require(call.kind=="call" and call.value=="action.accept" and len(call.children)==1 and name(call.children[0],"element") and
+            consume.kind=="mutation" and consume.value=="=" and name(consume.children[0],"available") and
+            consume.children[1].kind=="bool" and consume.children[1].value is False,"consume only after normal callback")
+
+
 def project(sources=LIBRARY):
     parsed={}
     for name in LOCKS:
@@ -74,7 +160,7 @@ def project(sources=LIBRARY):
         parsed[name]=units[0]
     owner=parsed[COLLECTIONS]
     children={member.simple_name:member for member in owner.member_classes}
-    require(set(children)=={"EmptyList","EmptyIterator"},"closed private singleton class roster")
+    require(set(children)=={"EmptyList","EmptyIterator","SingletonList","SingletonIterator"},"closed empty and one-element class roster")
     empty,iterator=children["EmptyList"],children["EmptyIterator"]
     require(owner.modifiers=={"public","final"} and not owner.static_initializers,
             "closed class initializer owner")
@@ -101,9 +187,11 @@ def project(sources=LIBRARY):
         declarations.append((f.token.text,dtype,target))
     cast=method(owner,"emptyList")
     require(cast.modifiers=={"public","static","final"} and [p.text for p in cast.type_parameters]==["T"] and
-            str(cast.result)=="List<T>" and len(owner.methods)==1,"sole generic public static creation route")
+            str(cast.result)=="List<T>" and {m.token.text for m in owner.methods}=={"emptyList","singletonList"} and
+            len(owner.methods)==2,"closed empty and fresh creation routes")
     returned_cast(cast,"List<T>","EMPTY_LIST")
     returned_cast(method(empty,"iterator"),"Iterator<E>","Collections.EMPTY_ITERATOR")
+    singleton_source_invariant(owner,children["SingletonList"],children["SingletonIterator"])
     # The only inherited instance field is an integer. There is no reference
     # payload even when aliases of unrelated nominal E share this object.
     instance_fields=[(owner_name,f.token.text,str(f.dtype)) for owner_name,item in parsed.items() if owner_name!=COLLECTIONS
@@ -143,7 +231,7 @@ def test_actual_empty_singleton_casts_have_no_element_storage_or_return_route():
     (COLLECTIONS,"private EmptyList() {}","private E retained; private EmptyList() {}"),
     (COLLECTIONS,"private static final List<?> EMPTY_LIST","private static List<?> EMPTY_LIST"),
     (COLLECTIONS,"return (List<T>) EMPTY_LIST;","return (List<T>) EMPTY_ITERATOR;"),
-    (COLLECTIONS,"throw new NoSuchElementException();","return null;"),
+    (COLLECTIONS,"public E next() { throw new NoSuchElementException(); }","public E next() { return null; }"),
     (COLLECTIONS,'throw new IndexOutOfBoundsException("Index: " + index);','return null;'),
     (COLLECTIONS,"public boolean hasNext() { return false; }","public boolean hasNext() { return true; }"),
     ("java/util/AbstractList","public void add(int index, E item) { throw new UnsupportedOperationException(); }",
@@ -156,5 +244,21 @@ def test_mutated_source_never_enters_empty_cast_invariant(owner,old,new):
     sources=dict(LIBRARY)
     assert sources[owner].count(old)==1
     sources[owner]=sources[owner].replace(old,new)
+    with pytest.raises(ValueError,match="Java empty singleton source invariant"):
+        project(sources)
+
+
+@pytest.mark.parametrize("old,new",[
+    ("private final E element;\n        private SingletonList", "private E element;\n        private SingletonList"),
+    ("return new SingletonList<T>(value);", "return (List<T>) EMPTY_LIST;"),
+    ("private SingletonList(E value) { this.element = value; }", "private SingletonList(E value) { this.element = null; }"),
+    ("public boolean removeIf(Predicate<? super E> filter) { throw new UnsupportedOperationException(); }",
+     "public boolean removeIf(Predicate<? super E> filter) { return false; }"),
+    ("action.accept(element);\n                available = false;", "available = false;\n                action.accept(element);"),
+])
+def test_mutated_element_owner_or_callback_order_never_enters_source_invariant(old,new):
+    sources=dict(LIBRARY)
+    assert sources[COLLECTIONS].count(old)==1
+    sources[COLLECTIONS]=sources[COLLECTIONS].replace(old,new)
     with pytest.raises(ValueError,match="Java empty singleton source invariant"):
         project(sources)
