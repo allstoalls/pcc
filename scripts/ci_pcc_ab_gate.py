@@ -33,7 +33,8 @@ SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # ci_bootstrap_partition.INTEGRATION_SECONDS and ci_pytest_shards.SHARD_COUNTS
 # and WORKERS.
 INTEGRATION_SECONDS = 3600
-SHARD_COUNTS = {"not integration": 20, "integration": 16}
+SHARD_COUNTS = {"not integration": 24, "integration": 16}
+TORTURE_SHARDS = ("gcc-torture-1/2", "gcc-torture-2/2")
 WORKERS = {"macos-arm64": 3}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
@@ -367,6 +368,8 @@ def expected_jobs(plan):
     jobs.update(f"Complete pytest / {platform} / {marker} / {index}/{count}"
                 for platform in PLATFORMS for marker, count in SHARD_COUNTS.items()
                 for index in range(1, count + 1))
+    jobs.update(f"Complete pytest / {platform} / integration / {shard}"
+                for platform in PLATFORMS for shard in TORTURE_SHARDS)
     jobs.update(f"Complete pytest / {platform} / integration / pressure" for platform in PLATFORMS)
     jobs.add("Every test passed on some platform")
     return jobs
