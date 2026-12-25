@@ -9,7 +9,7 @@ from pcc.frontends.python.builtin_function_values import (
     SITE_BUILTIN_MODULES,
 )
 from pcc.frontends.python.private_names import mangle_private_name
-from pcc.frontends.python.program_annotations import program_reads_annotations
+from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, VALUE_MODULES
 
@@ -638,11 +638,16 @@ _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 def _lifts_without_enum(source: str) -> bool:
     from pcc.frontends.python.enum_class_bodies import imports_enum
     from pcc.frontends.python.py_lift import parse_and_lift
+    # The answer is kept for the text. _scan_import_specs adds what the
+    # program changes.
+    outer = set_program_reads_annotations(False)
     try:
         return not imports_enum(parse_and_lift(source, "<enum-import-scan>", "<scan>").body)
     except Exception:
         # Compiling the source reports why it does not lift.
         return False
+    finally:
+        set_program_reads_annotations(outer)
 
 
 def _source_expands_every_enum(source: str) -> bool:
@@ -899,7 +904,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
     ``_templatelib`` for one that may hold a template string,
-    ``_pcc_async`` for one that may hold an async generator and
+    ``_pcc_async`` for one that may hold an async generator, ``enum`` for one
+    whose enums the program's readers of annotations see, and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
     out: list[str] = []
@@ -944,6 +950,9 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
+    if program_reads_annotations() and _source_expands_every_enum(source):
+        # intenum_classes leaves the enums of such a program alone.
+        out.append("enum")
     lines = _source_import_lines(source, top_level_only)
     for raw_line, at_module_scope in lines:
         if top_level_only and not at_module_scope:

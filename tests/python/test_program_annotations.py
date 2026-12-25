@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from pcc.frontends.python import program_annotations
+from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
 from pcc.frontends.python.py_lift import parse_and_lift
 
 pytestmark = pytest.mark.integration
@@ -43,6 +44,30 @@ print(reader.show(Point.of))
 '''
 
 
+_ENUM_READER = '''\
+def kinds(function):
+    return [(name, [base.__name__ for base in kind.__mro__]) for name, kind in function.__annotations__.items()]
+'''
+_ENUM_PROGRAM = '''\
+from enum import Enum
+
+import enum_reader
+
+
+class Colour(Enum):
+    RED = 1
+    GREEN = 2
+
+
+def paint(colour: Colour, times: int) -> int:
+    return colour.value * times
+
+
+print(enum_reader.kinds(paint))
+print(paint(Colour.GREEN, 3), Colour(1), sorted(Colour.__members__), Colour.RED.name)
+'''
+
+
 def test_which_modules_belong_to_the_application():
     named = program_annotations.is_application_module
     assert named("app", "/x/app.py") and named("package.part", "/x/package/part.py")
@@ -59,6 +84,19 @@ def test_only_a_program_with_a_reader_and_a_silent_module_changes(tmp_path):
     assert decide([str(silent), "/x/pcc/stdlib/pydoc.py"], ["silent", "pydoc"])
     assert not decide([str(silent)], ["silent"])
     assert not decide([str(reads)], ["reads"])
+    assert decide([str(reads), "/x/pcc/stdlib/pydoc.py"], ["reads", "pydoc"])
+
+
+def test_the_enums_of_such_a_program_stay_enums():
+    source = "from enum import Enum\nclass Colour(Enum):\n    RED = 1\n"
+
+    assert "enum" not in _iter_source_import_specs(source, top_level_only=True)
+    outer = program_annotations.set_program_reads_annotations(True)
+    try:
+        assert "enum" in _iter_source_import_specs(source, top_level_only=True)
+    finally:
+        program_annotations.set_program_reads_annotations(outer)
+    assert "enum" not in _iter_source_import_specs(source, top_level_only=True)
 
 
 def test_a_module_of_such_a_program_keeps_its_annotations(monkeypatch):
@@ -76,10 +114,15 @@ def test_a_module_of_such_a_program_keeps_its_annotations(monkeypatch):
     assert not stores("app", "/x/app.py")
 
 
-def test_annotations_reach_a_reader_in_another_module(tmp_path, pcc_runtime_archive, python_program_compiler):
-    (tmp_path / "reader.py").write_text(_READER, encoding="utf-8")
+@pytest.mark.parametrize("reader, reader_text, program", (
+    ("reader.py", _READER, _PROGRAM),
+    ("enum_reader.py", _ENUM_READER, _ENUM_PROGRAM),
+), ids=("signatures", "enums"))
+def test_annotations_reach_a_reader_in_another_module(
+        tmp_path, pcc_runtime_archive, python_program_compiler, reader, reader_text, program):
+    (tmp_path / reader).write_text(reader_text, encoding="utf-8")
     source = tmp_path / "program.py"
-    source.write_text(_PROGRAM, encoding="utf-8")
+    source.write_text(program, encoding="utf-8")
     expected = subprocess.run(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=60, cwd=tmp_path, check=True)
     binary = tmp_path / "program"
