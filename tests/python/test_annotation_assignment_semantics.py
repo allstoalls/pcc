@@ -15,19 +15,25 @@ from pcc.frontends.python.py_ast import Assign, NoneLit
 from pcc.frontends.python.py_lift import parse_and_lift
 
 
+def _own_statements(module):
+    """Without the ``__annotate__`` that the lift binds first."""
+    return [stmt for stmt in module.body if getattr(stmt.targets[0], 'ident', '') != '__annotate__']
+
+
 @pytest.mark.parametrize('native', [False, True])
 def test_both_lifts_preserve_initializer_presence(native):
     source = 'declared: object\ninitialized: object = None\nordinary = None\n'
     module = (parse_and_lift(source, 'presence.py', 'presence') if native
               else parser.parse(source, 'presence.py'))
-    assert [stmt.has_value for stmt in module.body] == [False, True, True]
-    assert all(isinstance(stmt.value, NoneLit) for stmt in module.body)
-    assert module.body[0].annotation is not None
+    statements = _own_statements(module)
+    assert [stmt.has_value for stmt in statements] == [False, True, True]
+    assert all(isinstance(stmt.value, NoneLit) for stmt in statements)
+    assert statements[0].annotation is not None
     assert _py_ast_from_wire(json.loads(json.dumps(_py_ast_to_wire(module)))) == module
 
 
 def test_old_assign_wire_remains_a_real_value_store():
-    statement = parse_and_lift('value: object = None\n', 'old.py', 'old').body[0]
+    statement = _own_statements(parse_and_lift('value: object = None\n', 'old.py', 'old'))[0]
     wire = _py_ast_to_wire(statement)
     assert wire['fields']['has_value'] is True
     del wire['fields']['has_value']
@@ -275,7 +281,7 @@ main()
 def test_scalar_none_binding_keeps_annotation_and_dynamic_storage():
     from pcc.frontends.python.py_ast import DynType, IntType, assignment_storage_annotation
     from pcc.frontends.python.type_infer import infer_module
-    statement = infer_module(parse_and_lift('value: int = None\n', 'scalar.py', 'scalar')).body[0]
+    statement = _own_statements(infer_module(parse_and_lift('value: int = None\n', 'scalar.py', 'scalar')))[0]
     assert isinstance(statement.annotation, IntType)
     assert isinstance(statement.targets[0].ty, DynType)
     raw = IntType(name='i64')

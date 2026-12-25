@@ -1135,7 +1135,21 @@ def _populate_static_native_exports_8(out):
                 ("_Break", ("line",)),
                 ("_Bytes", ("parts", "line", "start_line", "col", "end_line", "end_col")),
                 ("_Call", ("func", "args", "line", "start_line", "col", "end_line", "end_col")),
-                ("_ClassDef", ("name", "bases", "body", "decorators", "line", "type_params")),
+                (
+                    "_ClassDef",
+                    (
+                        "name",
+                        "bases",
+                        "body",
+                        "decorators",
+                        "line",
+                        "type_params",
+                        "start_line",
+                        "col",
+                        "end_line",
+                        "end_col",
+                    ),
+                ),
                 (
                     "_Comp",
                     (
@@ -1210,7 +1224,7 @@ def _populate_static_native_exports_8(out):
                 ("_Num", ("text", "line", "is_int", "start_line", "col", "end_line", "end_col")),
                 ("_Pass", ("line",)),
                 ("_Pattern", ("kind", "line", "value", "name", "keys", "items")),
-                ("_Raise", ("exc", "cause", "line")),
+                ("_Raise", ("exc", "cause", "line", "start_line", "col", "end_line", "end_col")),
                 ("_Return", ("value", "line")),
                 ("_Set", ("elems", "line", "start_line", "col", "end_line", "end_col")),
                 (
