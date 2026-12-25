@@ -90,6 +90,8 @@ computed attribute name raises `NotImplementedError`.
 The names of `typing` are resolved at compile time to objects like CPython's.
 A `TypeAlias` is its value, and calling a `TypedDict` class makes a dict.
 Source that `exec` runs can import `typing` if the program imports it too.
+The module can be used as a value too (`getattr(typing, name)`), which links all
+of its names.
 `float`, `bool` and `frozenset` parameters and the fields a dataclass
 `__init__` takes are not checked yet.
 

@@ -103,6 +103,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "thread_objects",
     "traceback_frame_globals",
     "type_names_in_errors",
+    "typing_module",
     "unhashable_classes",
     "unpacked_store_ownership",
     "yield_from_delegation",
