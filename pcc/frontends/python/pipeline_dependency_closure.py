@@ -2749,6 +2749,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "zipapp": ("argparse",),  # its command line
     "zipfile": ("argparse", "py_compile", "runpy"),  # PyZipFile; its command line
     "zipimport": ("importlib",),  # its get_resource_reader
+    "xmlrpc.server": ("urllib.request",),  # its pages are never those of a module
 }
 
 # What sys.__getattr__ takes from _sys_tools.
