@@ -64,8 +64,12 @@ of a compiled dataclass has none.
   base class are compile errors.
 - A class whose fields had to be moved cannot also have a base from a C
   extension: this raises the lay-out conflict TypeError.
-- `vars(cls)` has another order, and no `__dict__` and `__weakref__`
-  descriptors.
+- `vars(cls)` has another order.
+- `C.__bases__ = ...` raises NotImplementedError for a class with a subscript
+  or `*` among its bases, for a new base from a C extension, and through a
+  computed attribute name.
+- A program can make about 65,000 classes in its life; the next one raises
+  RuntimeError.
 - `staticmethod` and `classmethod` objects take no attributes.
 - Slot descriptors cannot be replaced or deleted. A metaclass with a non-empty
   `__slots__` is not supported.
@@ -81,6 +85,10 @@ of a compiled dataclass has none.
 
 ## Single modules
 
+- `stat` and `statistics` are CPython's files. Where CPython then
+  takes a function from a C module that pcc does not have (`_stat`,
+  `_statistics`), it stays a Python function, which binds as a method.
+- The docstring of a function that CPython has in C can differ or be absent.
 - `hashlib` has no `ripemd160`, `sm3` and `md5-sha1`, which CPython takes from
   OpenSSL.
 - `io`: `tell()` of a text file is a plain offset, and the write buffer has
