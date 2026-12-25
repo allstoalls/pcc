@@ -504,6 +504,13 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
      ("urllib.parse", "pyexpat", "socket", "_pcc_eval")),
     ("import xml.sax\nprint(xml.sax.parseString(b'<a/>', None))\n", 220, ("pyexpat", "urllib.request"), ()),
     ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
+    # CPython has 148 modules in sys.modules after the same program.
+    ("import asyncio\nasyncio.run(asyncio.sleep(0))\n", 162, ("asyncio.runners",),
+     ("asyncio.sslproto", "ssl", "concurrent.futures.process", "concurrent.futures.interpreter", "multiprocessing",
+      "ctypes", "difflib", "datetime")),
+    ("import asyncio\nprint(asyncio.start_server(print, ssl=None))\n", 190, ("asyncio.sslproto", "ssl"), ("multiprocessing",)),
+    ("import concurrent.futures as futures\nprint(futures.ProcessPoolExecutor)\n", 220,
+     ("concurrent.futures.process", "multiprocessing"), ()),
 ))
 def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):
     """sys lists "_strptime" among the names of all modules. That counted as a

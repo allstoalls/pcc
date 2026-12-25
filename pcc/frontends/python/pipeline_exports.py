@@ -2127,14 +2127,15 @@ def _native_export_to_wire(value):
             and "has_default" in value
         ):
             return _native_export_arg_to_wire(value)
+        # Most of a table is text, which needs no call of its own.
         out = {}
         for key, item in value.items():
-            out[str(key)] = _native_export_to_wire(item)
+            out[str(key)] = item if isinstance(item, str) else _native_export_to_wire(item)
         return out
     if isinstance(value, (tuple, list)):
         out = []
         for item in value:
-            out.append(_native_export_to_wire(item))
+            out.append(item if isinstance(item, str) else _native_export_to_wire(item))
         return out
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
@@ -2170,7 +2171,10 @@ def _native_export_from_owned_wire(value):
                 value[key] = _native_export_from_owned_wire(item)
         return value
     if isinstance(value, list):
-        return tuple(_native_export_from_owned_wire(item) for item in value)
+        for index, item in enumerate(value):
+            if isinstance(item, dict) or isinstance(item, list):
+                value[index] = _native_export_from_owned_wire(item)
+        return tuple(value)
     return value
 
 

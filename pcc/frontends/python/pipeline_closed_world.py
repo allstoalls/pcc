@@ -783,14 +783,16 @@ def _closed_world_module_dependencies_with_nodes(
 
 
 def _merge_closed_world_reexport_edges(module_names, native_exports, edges):
+    edges_by_module: dict[str, list] = {}
+    for edge in edges:
+        if len(edge) >= 5:
+            edges_by_module.setdefault(edge[0], []).append(edge)
     changed = True
     while changed:
         round_changes = {}
         for mod_name in module_names:
             exports = native_exports.setdefault(mod_name, {})
-            for edge in edges:
-                if len(edge) < 5 or edge[0] != mod_name:
-                    continue
+            for edge in edges_by_module.get(mod_name, ()):
                 _dst_mod, src_mod, attr_name, local_name, is_star = edge
                 src_exports = native_exports.get(src_mod)
                 if not src_exports:
@@ -863,10 +865,11 @@ def _repair_closed_world_default_global_owners(native_exports) -> None:
                     ):
                         value["default_native_global"]["value_ty"] = value_ty
             for child in value.values():
-                visit(child)
+                if isinstance(child, (dict, tuple, list)):
+                    visit(child)
             return
-        if isinstance(value, (tuple, list)):
-            for child in value:
+        for child in value:
+            if isinstance(child, (dict, tuple, list)):
                 visit(child)
 
     visit(native_exports)

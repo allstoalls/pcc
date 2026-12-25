@@ -60,7 +60,7 @@ def test_folded_guard_alone_needs_no_live_sys_provider(tmp_path):
     ("import re\n", {"re", "re._compiler", "re._parser", "re._constants", "re._casefix"}),
     ("from urllib.parse import quote\n", {"urllib", "urllib.parse"}),
     ("def late():\n    import importlib.util\n",
-     {"importlib", "importlib.util", "importlib.machinery"}),
+     {"importlib", "importlib.util", "importlib._abc"}),
 ])
 def test_shallow_closure_holds_every_module_a_provider_needs(tmp_path, source, needed):
     from pcc.frontends.python import pipeline_dependency_closure as closure
