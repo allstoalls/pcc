@@ -149,6 +149,8 @@ for a module that is missing on the platform.
 | `ensurepip`, `venv` | they install packages into a CPython installation |
 | `sysconfig.__main__`, `_sysconfigdata_*` | they write and hold the values of CPython's own build |
 | `test` | CPython's test suite |
+| `_abc`, `_asyncio`, `_bisect`, `_collections`, `_datetime`, `_decimal`, `_elementtree`, `_functools`, `_hmac`, `_json`, `_math_integer`, `_operator`, `_pickle`, `_stat`, `_statistics`, `_struct` | the C halves of modules that hold all of it here |
+| `_gdbm`, `_overlapped`, `_wmi`, `winsound` | not written yet |
 
 ## Audit
 
