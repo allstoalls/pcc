@@ -507,21 +507,36 @@ def _symbol_rows(parts: list[_Part], all_addresses, numbers, external: bool, siz
     return b"".join(rows), strings, size
 
 
-def build_library_image(objects: list[bytes], members: list[bytes], member_numbers) -> bytes:
-    """The image of these objects and runtime members.
+def read_objects(objects: list[bytes]) -> list:
+    """Each packed object's columns, or None for one the image cannot take."""
+    result = []
+    for data in objects:
+        part = None
+        try:
+            part = _packed_part(data)
+            _admit_part(part)
+        except (PrelinkUnavailable, struct.error, UnicodeDecodeError, IndexError):
+            part = None
+        result.append(part)
+    return result
+
+
+def external_names(part: _Part) -> tuple[list[str], list[str]]:
+    """What an object defines for others, and what it needs from them."""
+    defined = [name.decode("ascii") for name in part.names[part.local_count:part.defined_count]]
+    needed = [part.names[index].decode("ascii") for index in range(part.defined_count, len(part.names))
+              if not part.flags[index] & _WEAK_REFERENCE]
+    return defined, needed
+
+
+def build_library_image(objects: list, members: list[bytes], member_numbers) -> bytes:
+    """The image of these objects, from ``read_objects``, and runtime members.
 
     It names the objects it could not take by position, and its members by
     their positions in the archive.
     """
-    parts = []
-    left_out = []
-    for position in range(len(objects)):
-        try:
-            part = _packed_part(objects[position])
-            _admit_part(part)
-            parts.append(part)
-        except (PrelinkUnavailable, struct.error, UnicodeDecodeError, IndexError):
-            left_out.append(position)
+    parts = [part for part in objects if part is not None]
+    left_out = [position for position in range(len(objects)) if objects[position] is None]
     _require(len(parts) > 0, "no object fits the image")
     parsed = [spec.parse_object(member) for member in members]
     _validate_input_load_commands(parsed)
@@ -653,15 +668,6 @@ def unsealed(data: bytes) -> bytes:
     contents = data[start:]
     _intact(hashlib.sha256(contents).digest() == data[len(_MAGIC):start])
     return contents
-
-
-def external_names(data: bytes) -> tuple[list[str], list[str]]:
-    """What a packed object defines for others, and what it needs from them."""
-    part = _packed_part(data)
-    defined = [name.decode("ascii") for name in part.names[part.local_count:part.defined_count]]
-    needed = [part.names[index].decode("ascii") for index in range(part.defined_count, len(part.names))
-              if not part.flags[index] & _WEAK_REFERENCE]
-    return defined, needed
 
 
 class LibraryImage:

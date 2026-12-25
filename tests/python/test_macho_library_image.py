@@ -170,7 +170,7 @@ def _view(sources):
 
 def _image(modules, archive, members=(0,)):
     rows = read_archive(archive)
-    return library.build_library_image(list(modules), [rows[number].data for number in members], members)
+    return library.build_library_image(library.read_objects(modules), [rows[number].data for number in members], members)
 
 
 def _linked(program, modules, archive):

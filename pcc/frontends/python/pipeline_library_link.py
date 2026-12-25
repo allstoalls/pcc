@@ -151,7 +151,7 @@ def _kept_image(path: str):
 def _new_image(path: str, objects: list[bytes], index, members):
     """Link the library, keep the result and return it."""
     from pcc.backend.macho_library_image import (
-        LibraryImage, build_library_image, external_names, sealed,
+        LibraryImage, build_library_image, external_names, read_objects, sealed,
     )
     from pcc.backend.macho_link import LinkError
     from pcc.backend.macho_prelink import PrelinkUnavailable
@@ -159,13 +159,15 @@ def _new_image(path: str, objects: list[bytes], index, members):
 
     defined = {"_main"}
     pending = set()
-    for data in objects:
-        provided, needed = external_names(data)
-        defined.update(provided)
-        pending.update(needed)
-    selected = index.select(defined, pending - defined)
+    parts = read_objects(objects)
+    for part in parts:
+        if part is not None:
+            provided, needed = external_names(part)
+            defined.update(provided)
+            pending.update(needed)
     try:
-        contents = build_library_image(objects, [members[number].data for number in selected], selected)
+        selected = index.select(defined, pending - defined)
+        contents = build_library_image(parts, [members[number].data for number in selected], selected)
     except (PrelinkUnavailable, LinkError, MachOFormatError, ValueError, IndexError, struct.error):
         _write(path, [_REFUSED])
         raise
