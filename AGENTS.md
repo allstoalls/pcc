@@ -23,7 +23,8 @@ These maintainer decisions settle questions that older wording left open. They w
   checks belong to CI or the coordinating session. Full suites and bootstrap need explicit approval.
 - **Builds.** When several sessions work on pcc, one coordinates. Only it and the agents it starts run archive
   builds, native test batches and benchmarks. The others commit locally, hand over the branch, SHA and tests to
-  run, and never queue for the performance lock. A session working alone coordinates itself.
+  run, and never queue for the performance lock. A session working alone coordinates itself. An archive is built
+  with `scripts/build_runtime_archive.py --out DIR`, which does nothing when the current one matches.
 - **Keep going.** Work an agreed plan through to its end. Choose the sensible option and say which. Do not ask
   whether to continue. Stop where the maintainer said to stop, or for a decision reserved to the maintainer,
   and carry on with the other items meanwhile. A named single action ends when it is done.
@@ -146,6 +147,8 @@ outside the noise floor. Measurements belong to the coordinating session.
   VM). Never retry, create a worktree or checkout, rebuild an archive or scan the host (`find /`, `lsof`
   without `-p`) to work around it. A full table stops launchd from paging in mapped files and panics the
   host. Resume only after the maintainer confirms recovery.
+- Run local pytest with `PCC_NO_AUTO_PCC1=1 PCC_TEST_NO_NATIVE_PROVISIONING=1`. Without them a test session can
+  start a Stage1 or archive build by itself. Native tests take their archive from `PCC_RUNTIME_ARCHIVE`.
 - Run pytest with `-x`. Only complete bounded whole-language enumeration may use `-x --maxfail=0`. Keep the
   default six workers and 90-second/1-GiB language-gate guards. For long runs log each completed node with
   `-v`, retain failures and compare node IDs without xdist's `@group`. Compile each edited runtime module
@@ -184,8 +187,11 @@ outside the noise floor. Measurements belong to the coordinating session.
   `pcc/frontends/` path through `pcc/ir/`, `pcc/backend/` and `pcc/runtime/` to the executing test.
 - Search by symbol or symptom in the [investigation index](docs/investigations/INDEX.md) or
   [knowledge base](docs/knowledge/README.md). Check the [tool index](docs/development-tools.md) before
-  writing another probe. Use the [debugging playbook](docs/debugging-playbook.md) and [glossary](CONTEXT.md)
+  writing another probe. `scripts/compare_with_cpython.py` compiles small programs and compares them with
+  CPython. A helper needed a second time moves into `scripts/` with a test. Use the [debugging playbook](docs/debugging-playbook.md) and [glossary](CONTEXT.md)
   as needed.
+- Send independent lookups together, read a file range once, and cut output that may exceed about 150 lines at its
+  source. Wait for the notification of a background command. Never poll it or sleep in the foreground.
 - Record experiment commands, identities, observations and corrections with the investigation. Regenerate its
   index and distillation after editing. [Investigation workflow](docs/investigation-workflow.md)
 
