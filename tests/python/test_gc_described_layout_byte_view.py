@@ -36,7 +36,9 @@ extern int pcc_diagnostics_runtime_log_fast_state;
 extern int pcc_gc_refcount_atomic;
 extern int pcc_gc_refcount_fast;
 extern int pcc_gc_refcount_provenance_probe;
+extern int pcc_debug_runtime_enabled_cache;
 extern int64_t pcc_diagnostics_runtime_log_enabled(const char *);
+extern int64_t pcc_debug_runtime_enabled_py(void);
 static const int64_t bytes_desc[] = {1,32,1,0,0};
 /* The separate V2 counted-object layout is not a V1 constructor input. */
 static const int64_t wrong_version_desc[] = {2,32,1,0,0};
@@ -78,6 +80,19 @@ static int initial_metadata(ByteView *v, int64_t capacity) {
     int valid=h && h->refcount==1 && h->type_tag==PY_TYPE_DESCRIBED_LAYOUT && h->flags==0 &&
         *(const int64_t **)((char*)h+16)==bytes_desc && *(int64_t *)((char*)h+24)==capacity;
     if(valid && capacity>0)valid=((unsigned char *)h)[32]==0 && ((unsigned char *)h)[31+capacity]==0;
+    pcc_thread_no_park_exit();
+    return valid;
+}
+
+/* Check the actual completed nonterminal root-drop proof premises: the
+   store's own debug cache is known off, the shared checked-tail modes
+   match, and the still-live backing's immutable words/count agree. */
+static int in_proved_drop_state(ByteView *v, int64_t capacity, int64_t expected) {
+    if(!in_proved_copy_mode(v)||pcc_debug_runtime_enabled_cache!=0)return 0;
+    pcc_thread_no_park_enter();
+    PyObjectHeader *h=(PyObjectHeader *)v->owner;
+    int valid=h && h->refcount==expected && h->type_tag==PY_TYPE_DESCRIBED_LAYOUT && h->flags==0 &&
+        *(const int64_t **)((char*)h+16)==bytes_desc && *(int64_t *)((char*)h+24)==capacity;
     pcc_thread_no_park_exit();
     return valid;
 }
@@ -208,8 +223,10 @@ static int exercise(int64_t capacity) {
     if(pcc_py_gc_managed_pointer_count!=keys+(capacity==20000?1:0)||pcc_thread_no_park_depth()!=depth)return 36;
     pcc_gc_store_root(&other.owner,0);
     if(other.owner||pcc_gc_granule_is_object_start((void *)other_address)!=-1)return 18;
+    if(!in_proved_drop_state(&caller,capacity,2)||!in_proved_drop_state(&alias,capacity,2))return 39;
     pcc_gc_store_root(&caller.owner,0);
-    if(caller.owner||count(&alias)!=1||pcc_gc_foreign_lease_count_quiescent()!=leases)return 19;
+    if(caller.owner||alias.owner!=(PyObject *)address||!in_proved_drop_state(&alias,capacity,1)||
+       pcc_thread_no_park_depth()!=depth||pcc_gc_foreign_lease_count_quiescent()!=leases)return 19;
     if(collect_cycle(&cycle))return 20;
     if((uintptr_t)alias.owner!=address||count(&alias)!=1||
        alias.offset!=(capacity?capacity-5:0)||alias.length!=(capacity?2:0)||alias.capacity!=(capacity?3:0))return 21;
@@ -235,6 +252,8 @@ int main(void) {
     /* Initialize the genuine runtime log configuration via its public query.
        Prior to that query the fast state may be the uninitialized -1. */
     if(pcc_diagnostics_runtime_log_enabled("gc")!=0)return 2;
+    /* Debug mode is selected by variable presence, not its string value. */
+    if(pcc_debug_runtime_enabled_py()!=0)return 3;
     int status=exercise(0);if(status)return status+50;
     status=exercise(73);if(status)return status+90;
     status=exercise(20000);if(status)return status+130;
@@ -255,5 +274,29 @@ def test_described_byte_view_owners_native(tmp_path, pcc_runtime_archive):
     # No diagnostics logging: this is a real runtime configuration and the C
     # control asserts the resulting production branch words are exactly 1/0.
     env = dict(os.environ, PCC_LOG='', PCC_GC_REFCOUNT_PROVENANCE_PROBE='0')
+    env.pop('PCC_DEBUG_RUNTIME', None)
     run = subprocess.run([str(exe)], capture_output=True, timeout=30, env=env)
     assert (run.returncode, run.stdout, run.stderr) == (42, b'', b''), (run.returncode, run.stdout, run.stderr)
+    debug_run = subprocess.run([str(exe)], capture_output=True, timeout=30,
+                               env=dict(env, PCC_DEBUG_RUNTIME='0'))
+    assert (debug_run.returncode, debug_run.stdout, debug_run.stderr) == (3, b'', b''), (
+        debug_run.returncode, debug_run.stdout, debug_run.stderr)
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if sys.platform == 'linux' and platform.machine().lower() in ('x86_64', 'amd64') else 'requires native Linux x86-64')
+def test_described_byte_view_drop_wrong_owner_rejected_native(tmp_path, pcc_runtime_archive):
+    from tests.owned_runtime_c_fixture import link_c_harness_bounded
+    # Wrong-slot cleanup must not be counted as the proved caller drop. The
+    # native witness returns before accessing the deliberately cleared alias.
+    old = '    pcc_gc_store_root(&caller.owner,0);'
+    assert C_SOURCE.count(old) == 1
+    source = tmp_path / 'wrong-drop.c'
+    exe = tmp_path / 'wrong-drop'
+    source.write_text(C_SOURCE.replace(old, '    pcc_gc_store_root(&alias.owner,0);'))
+    result = link_c_harness_bounded(source, exe, runtime_archive=pcc_runtime_archive)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    env = dict(os.environ, PCC_LOG='', PCC_GC_REFCOUNT_PROVENANCE_PROBE='0')
+    env.pop('PCC_DEBUG_RUNTIME', None)
+    run = subprocess.run([str(exe)], capture_output=True, timeout=30, env=env)
+    assert (run.returncode, run.stdout, run.stderr) == (69, b'', b''), (run.returncode, run.stdout, run.stderr)
