@@ -502,7 +502,8 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
         for i, (_, dtype) in enumerate(function.params):
             if function.variadic and i == len(function.params)-1:
                 require_variadic_element(dtype, function.token)
-            elif function.native_byte_compare_binding is None or dtype != SliceType("uint8"):
+            elif ((function.native_byte_compare_binding is None and function.native_count_binding is None)
+                  or dtype != SliceType("uint8")):
                 require_value_type(dtype, function.token)
         storage(function.result, function.token)
         for symbol in function.locals + function.result_symbols:
@@ -581,7 +582,7 @@ class Analyzer:
                  static_option_catalogs=(), bounded_byte_callers=(), managed_scalar_execution=False,
                  managed_byte_binding=None, managed_byte_consumer=False,
                  managed_compare_binding=None, managed_compare_consumer=False,
-                 native_cmpstring_binding=None):
+                 native_cmpstring_binding=None, native_count_bindings=None, managed_count_consumer=False):
         self.program = program
         self.imports = imports or {}
         self.dot_imports = {}
@@ -595,6 +596,9 @@ class Analyzer:
         self.managed_byte_binding = managed_byte_binding
         self.managed_compare_binding = managed_compare_binding
         self.native_cmpstring_binding = native_cmpstring_binding
+        self.native_count_bindings = native_count_bindings or {}
+        if managed_count_consumer and (not managed_byte_consumer or managed_compare_consumer or self.native_count_bindings):
+            raise ValueError("managed Count consumer requires its explicit ordinary component")
         if managed_compare_consumer and (not managed_byte_consumer or managed_compare_binding is not None):
             raise ValueError("managed compare consumer requires the explicit ordinary component")
         if managed_byte_consumer and (not managed_scalar_execution or managed_byte_binding is not None):
@@ -645,7 +649,10 @@ class Analyzer:
             from pcc.frontends.go.slice_proof import scalar_slice_consumer, scalar_byte_compare_consumer
             for function in program.functions:
                 if function.token.text not in self.scalar_slice_owners:
-                    if managed_compare_consumer:
+                    if managed_count_consumer:
+                        from pcc.frontends.go.byte_count_group import scalar_byte_count_consumer
+                        proof = scalar_byte_count_consumer(function)
+                    elif managed_compare_consumer:
                         proof = scalar_byte_compare_consumer(function)
                     else:
                         proof = scalar_slice_consumer(function, element="uint8" if managed_byte_consumer else "uintptr")
@@ -769,7 +776,9 @@ class Analyzer:
                 owner = (self.native_functions.get(function.token.text)
                          if self.source_only or self.managed_scalar_execution or (
                              self.native_cmpstring_binding is not None
-                             and function.token.text == "abigen_runtime_cmpstring") else None)
+                             and function.token.text == "abigen_runtime_cmpstring") or (
+                             function.token.text == "CountString" and "CountString" in self.native_count_bindings)
+                         else None)
                 if owner is None and self.link_resolves(function):
                     # A //go:linkname declaration that a supplied package
                     # may define: packages.link_object_symbols resolves it.
@@ -813,7 +822,17 @@ class Analyzer:
                     raise UnsupportedGo(function.token, 'go.unsupported.external-function-owner',
                                         "runtime.cmpstring requires the checked original declaration and assembly")
                 function.native_cmpstring_binding = owner
-            if owner is not None and owner.parameter_carrier:
+            if owner is not None and function.token.text in self.native_count_bindings:
+                from pcc.frontends.go.native_byte_count import COUNT_SOURCE, COUNT_CARRIER
+                name = function.token.text
+                if (owner != self.native_count_bindings[name] or self.package_path != "internal/bytealg"
+                        or name not in ("Count", "CountString") or function.token.filename != COUNT_SOURCE
+                        or owner.result_carrier or owner.parameter_carrier != (COUNT_CARRIER if name == "Count" else "")
+                        or function.link_directive is not None):
+                    raise UnsupportedGo(function.token, 'go.unsupported.external-function-owner',
+                                        "Count requires its exact checked original owner")
+                function.native_count_binding = owner
+            if owner is not None and owner.parameter_carrier and function.native_count_binding is None:
                 from pcc.frontends.go.native_byte_compare import COMPARE_SOURCE, COMPARE_CARRIER
                 if (owner != self.managed_compare_binding or owner.parameter_carrier != COMPARE_CARRIER
                         or self.package_path != "internal/bytealg" or function.token.text != "Compare"
@@ -822,7 +841,8 @@ class Analyzer:
                                         "managed compare requires a checked original read-only owner")
                 function.native_byte_compare_binding = owner
             function.params = [(token, self.resolve_type(dtype, signature=(function.variadic and i == len(function.params)-1
-                                      or function.native_byte_compare_binding is not None)))
+                                      or function.native_byte_compare_binding is not None
+                                      or function.native_count_binding is not None)))
                                for i, (token, dtype) in enumerate(function.params)]
             function.scalar_slice_owner_proof = self.scalar_slice_owners.get(function.token.text)
             if owner is not None and owner.result_carrier:
@@ -884,7 +904,8 @@ class Analyzer:
             for i, (_, dtype) in enumerate(function.params):
                 if function.variadic and i == len(function.params)-1:
                     require_variadic_element(dtype, function.token)
-                elif function.native_byte_compare_binding is None or dtype != SliceType("uint8"):
+                elif ((function.native_byte_compare_binding is None and function.native_count_binding is None)
+                  or dtype != SliceType("uint8")):
                     require_value_type(dtype, function.token)
             if function.scalar_slice_owner_proof is None:
                 require_value_type(function.result, function.token)
@@ -3049,6 +3070,21 @@ class Analyzer:
                          and any(expr is acquisition for acquisition in getattr(
                              consumer, "acquisitions", (getattr(consumer, "acquisition", None),)))
                          and receiver is None and function.result == SliceType(consumer.element))
+        if function.native_count_binding is not None and function.token.text == "Count":
+            if (not self.managed_scalar_execution or consumer is None
+                    or getattr(consumer, "count_call", None) is not expr or receiver is not None):
+                raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
+                                    "Count requires an exact nonescaping full byte owner")
+            values = self.values(expr.args)
+            if (len(values) != 2 or not (values[0].type == "untyped nil" or
+                    values[0].kind == "name" and values[0].type == SliceType("uint8")
+                    and self.scalar_owner_local(values[0].token.text))):
+                raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
+                                    "Count first operand must be a proved full byte owner or nil")
+            coerce(values[0], SliceType("uint8"))
+            coerce(values[1], "uint8")
+            expr.type, expr.symbol = function.result, function
+            return
         if function.native_byte_compare_binding is not None:
             if (not self.managed_scalar_execution or consumer is None
                     or getattr(consumer, "comparison", None) is not expr or receiver is not None):

@@ -1520,3 +1520,11 @@ original `CompareString` and `strings.Compare` wrappers use a three-way
 result -1/0/1. This finite source component does not grant general runtime
 `//go:linkname` access, transient string storage, or complete upstream package
 acceptance.
+
+The exact Go 1.27.3 Linux/amd64 v1 `internal/bytealg.Count` and
+`CountString` owners consume a full initialized live managed byte owner (or
+nil) and an ordinary immutable static string descriptor, respectively.
+Both count equal bytes under the logical length, not runes or substrings.
+Only the ordinary one-owner bounded initialization/call/retire component
+is admitted for managed Count; that is not general slice aliases/subviews
+or full original bytealg, bytes, strings, or math/bits qualification.

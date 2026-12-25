@@ -186,6 +186,12 @@ class Lowerer:
             self.program_entry()
         for source in self.program.functions:
             self.function = self.functions[source.abi_symbol]
+            if source.native_count_binding is not None:
+                from pcc.frontends.go.native_byte_count import emit_count_string_body
+                if source.token.text != "CountString":
+                    raise ValueError("managed Count requires the checked full byte owner component")
+                emit_count_string_body(self.function)
+                continue
             if source.native_cmpstring_binding is not None:
                 self.emit_cmpstring_body(self.function)
                 continue

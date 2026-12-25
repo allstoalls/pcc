@@ -262,6 +262,23 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
         "src/internal/bytealg/count_native.go", 10, 6), str(after_cmpstring.value)
     assert after_cmpstring.value.code == "go.unsupported.external-function-owner", str(after_cmpstring.value)
 
+    from pcc.frontends.go.native_byte_count import COUNT_ASSEMBLY, count_bindings_from_plan
+    count_owners = count_bindings_from_plan(plan)
+    instances["internal/bytealg"] = SourceInstance(
+        "internal/bytealg", plan.units("internal/bytealg"),
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"},
+        byte_owner | compare_owner | cmpstring_owner | count_owners,
+        native_assembly=plan.original_files[COMPARE_ASSEMBLY],
+        native_count_assembly=plan.original_files[COUNT_ASSEMBLY],
+    )
+    with pytest.raises(UnsupportedGo) as after_count:
+        analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
+    # Both bodyless native declarations now bind. The unchanged Go
+    # fallback still requires a normal slice-parameter ownership contract.
+    assert (after_count.value.filename, after_count.value.line, after_count.value.column) == (
+        "src/internal/bytealg/count_native.go", 16, 21), str(after_count.value)
+    assert after_count.value.code == "go.unsupported.slice-storage", str(after_count.value)
+
     # The untouched upstream package that declares the unsafe.Pointer headers
     # passes: it declares the records and stores none of them.
     unsafe_name = "src/internal/unsafeheader/unsafeheader.go"

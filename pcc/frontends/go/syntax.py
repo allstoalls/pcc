@@ -413,6 +413,7 @@ class Function:
     scalar_slice_consumer_proof: object = None
     native_byte_compare_binding: object = None
     native_cmpstring_binding: object = None
+    native_count_binding: object = None
     bounded_byte_proof: object = None
 
 
