@@ -19,9 +19,11 @@ import tomllib
 
 try:
     from . import ci_validation_owners as owners
+    from .ci_failed_tests import print_failed_tests
     from .ci_test_temp import fixture_directory
 except ImportError:
     import ci_validation_owners as owners
+    from ci_failed_tests import print_failed_tests
     from ci_test_temp import fixture_directory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1477,6 +1479,8 @@ def run(args):
             summary = summarize_batch(directory, expected, [row for row in rows if row["file"] in batch_files],
                                       workers=workers)
             save(directory / "outcomes.json", summary)
+            if code != 0:
+                print_failed_tests(directory / "live.jsonl")
             result = {"directory": directory.name, "returncode": code, "guard_error": guard_error,
                       "workers": workers, **summary}
             if packed_link_trace and expected == [PACKED_LINK_TRACE_NODE]:

@@ -33,6 +33,7 @@ from scripts.ci_stage1_bundle import (
 from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
 )
+from scripts.ci_failed_tests import print_failed_tests
 from scripts.ci_pytest_shards import (
     DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard,
     torture_shard, torture_partition_inventory, validate_torture_inventory,
@@ -657,6 +658,9 @@ def run(args):
         started = time.monotonic()
         try:
             run_guarded(directory, args.marker, env, args.platform, partition=partition)
+        except BaseException:
+            print_failed_tests(reports / "live.jsonl")
+            raise
         finally:
             receipt["guard_elapsed_s"] = time.monotonic() - started
             if (directory / "result.json").is_file():
