@@ -134,16 +134,21 @@ deleted
 '''
 
 
-def _write(tmp_path):
+def _write(tmp_path, text=MAIN):
     (tmp_path / "guardcall_provider.py").write_text(PROVIDER)
     main = tmp_path / "guardcall_main.py"
-    main.write_text(MAIN)
+    main.write_text(text)
     return main
 
 
-def test_live_module_call_ir_guards_and_preserves_dynamic_fallback(tmp_path, monkeypatch):
+@pytest.mark.parametrize("assigned", (False, True))
+def test_live_module_call_ir_guards_and_preserves_dynamic_fallback(tmp_path, monkeypatch, assigned):
+    """A program that assigns the function makes it a variable of its module,
+    whose value no direct call can stand for."""
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    main = _write(tmp_path)
+    assignment = "    provider.combine = alternate\n"
+    assert assignment in MAIN
+    main = _write(tmp_path, MAIN if assigned else MAIN.replace(assignment, ""))
     modules, exports, derived = build_closed_world_context(
         [str(tmp_path / "guardcall_provider.py"), str(main)],
         ["guardcall_provider", "guardcall_main"],
@@ -159,6 +164,9 @@ def test_live_module_call_ir_guards_and_preserves_dynamic_fallback(tmp_path, mon
         match = re.search(r"^define [^\n]*@user_guardcall_main_" + suffix + r"\(.*?^}", text, re.M | re.S)
         assert match, suffix
         body = match.group(0)
+        if assigned:
+            assert "@user_guardcall_provider_combine(" not in body, suffix
+            continue
         assert "@py_func_slot_has_native_entry(" in body, suffix
         assert "@user_guardcall_provider_combine(" in body, suffix
         assert "@py_obj_call_slots(" in body, suffix
