@@ -19,7 +19,7 @@ from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.objects import static_value
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
-    PointerType, array_type, is_enum_type, member_pointer_type, qualify_const, unqualified,
+    PointerType, array_type, is_enum_type, member_pointer_type, pointer_type, qualify_const, unqualified,
 )
 
 
@@ -28,9 +28,10 @@ def declare(parser, name, dtype, *, for_init=False):
     while array_type(leaf):
         leaf = leaf.element
     string_pointers = unqualified(dtype.element) == PointerType(qualify_const("char"))
-    if not (parser.types.integral(leaf) or is_enum_type(leaf) or string_pointers or member_pointer_type(leaf)):
+    if not (parser.types.arithmetic_operand(unqualified(leaf)) or is_enum_type(leaf) or pointer_type(leaf)
+            or member_pointer_type(leaf)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
-                            'local static arrays require integral or enum elements', name.coord)
+                            'local static arrays require scalar elements', name.coord)
     # Do not complete an unknown bound before its initializer is parsed. This
     # also leaves a typedef's shared unknown-bound type unchanged.
     parser._check_object_type(dtype.element if dtype.bound is None else dtype, name.coord)
@@ -41,7 +42,7 @@ def declare(parser, name, dtype, *, for_init=False):
 
     def constant_element(expression, target, coord):
         parser._require_value(expression)
-        if member_pointer_type(target):
+        if not string_pointers and not parser.types.integral(target) and not is_enum_type(target):
             return static_value(parser, expression, target, coord)[0]
         if string_pointers:
             node = expression.node

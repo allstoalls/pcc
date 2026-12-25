@@ -158,7 +158,7 @@ INVALID = (
 )
 # Valid programs that are not implemented.
 GAPS = (
-    ('#include <optional>\n#include <string>\nconstexpr std::optional<int> v(3);', 'cpp.unsupported.inline-variables'),
+    ('#include <optional>\n#include <string>\nconstexpr std::optional<int> v(3);', 'cpp.invalid-constexpr-object'),
     ('#include <optional>\n#include <string>\nstd::optional v(3);', 'cpp.unsupported.class-templates'),
 )
 

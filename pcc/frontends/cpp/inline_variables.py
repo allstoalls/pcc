@@ -83,6 +83,9 @@ def _initializer(parser, symbol, dtype, constexpr, coord):
     else:
         parser._check_object_type(dtype, coord)
     initializer, symbol.dtype, proof = define(parser, symbol.c_name, dtype, has_initializer, constexpr, coord)
+    if constexpr and len(parser.dynamic_initializers) != dynamic:
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "the initializer of a constexpr array is not a constant "
+                            "expression", coord)
     if len(parser.dynamic_initializers) != dynamic:
         _gap("an inline variable whose initializer is not a constant is not implemented", coord)
     if constexpr and proof is not None and proof.status == POINTER:

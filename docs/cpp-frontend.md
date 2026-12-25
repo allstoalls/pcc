@@ -973,7 +973,8 @@ diagnosed.
 ### Constants, `<array>`, `<atomic>` and `<functional>`
 
 A block can declare `constexpr` and `static constexpr` objects of arithmetic,
-enumeration and pointer type with `=` and of class type (`block_constexpr.py`), and `static`
+enumeration and pointer type with `=` and of class type, and arrays of scalars or
+trivial classes (`block_constexpr.py`, [tests](../tests/cpp/test_cpp_constant_tables.py)), and `static`
 objects of scalar type with a constant initializer or of trivial class type
 without one (`local_statics.py`). The type can be `auto`, `const auto *` or another placeholder
 type that the initializer completes. Any other object

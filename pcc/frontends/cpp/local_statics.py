@@ -84,7 +84,14 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     name, dtype = parser._declarator(dtype, allow_class_element=True)
     shared = getattr(owner, 'definition_linkage', None) == 'external_odr'
     if shared:
-        _check_shared(parser, owner, name, dtype)
+        _check_shared(parser, owner, name, dtype, constexpr)
+    if constexpr and array_type(dtype):
+        from pcc.frontends.cpp.block_constexpr import array_object
+        declaration = array_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'))
+        parser.scope.names[name.value].jump_entry = 'static'
+        parser._expect(';')
+        declaration.storage = storage
+        return _share(parser, owner, name, declaration) if shared else declaration
     if array_type(dtype):
         from pcc.frontends.cpp.local_static_arrays import declare
         declaration = declare(parser, name, dtype, for_init=for_init)
@@ -180,13 +187,13 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     return _share(parser, owner, name, declaration) if shared else declaration
 
 
-def _check_shared(parser, owner, name, dtype):
+def _check_shared(parser, owner, name, dtype, constexpr):
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
     leaf = dtype
     while array_type(leaf):
         leaf = leaf.element
-    supported = parser.types.arithmetic_operand if array_type(dtype) else parser.types.integral
-    if (not supported(unqualified(leaf)) and not is_enum_type(leaf)
+    if (not parser.types.arithmetic_operand(unqualified(leaf)) and not is_enum_type(leaf) and not pointer_type(leaf)
+            and not (constexpr and is_class_type(leaf))
             or getattr(owner, 'constructor', False) or getattr(owner, 'destructor', False)
             or not has_inline_definitions(parser)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
@@ -199,6 +206,7 @@ def _share(parser, owner, name, declaration):
     symbol = parser.scope.names[name.value]
     from pcc.frontends.cpp.local_static_objects import shared_name
     symbol.c_name = '_Z' + shared_name(owner, name.value)
+    parser.lowered.publish(symbol, declaration.init)
     parser.function_projection_names.add(symbol.c_name)
     announced = parser._decl(symbol.c_name, symbol.dtype, name.coord)
     thread = ['thread_local'] if 'thread_local' in declaration.storage else []

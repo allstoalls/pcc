@@ -1272,6 +1272,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_tables.py::test_programs_run_natively_with_owned_compile_assemble_and_link[blocks]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_tables.py::test_programs_run_natively_with_owned_compile_assemble_and_link[shared]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_constexpr_member_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[address-of-a-local]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

@@ -93,7 +93,7 @@ INVALID = (
 # Valid programs that are not implemented.
 GAPS = (
     ('#include <variant>\n#include <string>\nstd::variant<int> v,w;struct F{int operator()(int,int);};int f(){return std::visit(F(),v,w);}', 'cpp.no-viable-overload'),
-    ('#include <variant>\n#include <string>\nconstexpr std::variant<int> v(3);', 'cpp.unsupported.inline-variables'),
+    ('#include <variant>\n#include <string>\nconstexpr std::variant<int> v(3);', 'cpp.invalid-constexpr-object'),
     ('#include <variant>\n#include <string>\nint f(std::variant<int,long>v){return std::visit([](auto a){return int(a);},v);}', 'cpp.unsupported.lambda'),
 )
 
