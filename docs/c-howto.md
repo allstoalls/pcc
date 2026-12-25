@@ -116,7 +116,12 @@ A Linux program that pcc links is static, so its runtime has its own
 - The library uses the C library of the program that opens it. A program that
   calls `dlopen` publishes those functions; the library is refused while it is
   built if it needs any other undefined name.
-- `dlopen` takes a path. It does not search for a name without a slash.
+- A library of the host that was linked with glibc, such as `libz.so.1`, opens
+  too and also uses the program's C library. With `RTLD_NOW` it is refused if
+  a function is missing there. With `RTLD_LAZY` it opens, and a call of the
+  missing function ends the program with its name.
+- `dlopen` searches for a name without a slash in `LD_LIBRARY_PATH` and then in
+  the system's library directories. It does not read `ld.so.cache`.
 - A library that needs another library, thread-local storage or an indirect
   function is refused, and `dlerror` gives the reason.
 - C++ sources and thread-local variables are not supported in Linux shared

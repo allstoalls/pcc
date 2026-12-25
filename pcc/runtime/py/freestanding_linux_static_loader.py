@@ -2,10 +2,13 @@
 
 ``dlopen`` maps an ELF shared library (ET_DYN) itself. A library's imports
 come from the table of names that the program's linker publishes, then from
-libraries that were opened with RTLD_GLOBAL. A library that needs another
-library, thread-local storage or an indirect function is refused through
-``dlerror``, and no external loader is consulted. Files are opened by path;
-a name without a slash is not searched for.
+libraries that were opened with RTLD_GLOBAL. That table is the program's C
+library, so it also stands for the host's: a library that was linked with
+libc.so.6 uses the owned one. RTLD_NOW refuses a library when a name is
+missing; RTLD_LAZY lets it open and ends the program where the missing
+function is called. A library that needs any other library, thread-local
+storage or an indirect function is refused through ``dlerror``. No external
+loader is consulted.
 """
 
 from pcc import i64
@@ -14,8 +17,8 @@ from pcc.unsafe import (
     atomic_cas_i64, atomic_store_i64, calloc, call_void_ptr0, close, cstr, define_global_i64,
     define_global_ptr_null, define_thread_local_i64_block, free, fstat_fields, function_addr,
     global_addr, int_to_ptr, load_i32, load_i64, load_i8, load_ptr, memset, null, open_readonly,
-    ptr_add, ptr_is_null, ptr_to_int, read, stack_alloc, store_i64, store_i8, store_ptr,
-    syscall6, target_platform_machine,
+    process_exit, ptr_add, ptr_is_null, ptr_to_int, read, stack_alloc, store_i32, store_i64,
+    store_i8, store_ptr, strlen, syscall6, target_platform_machine, write,
 )
 
 __pcc_freestanding__ = True
@@ -23,6 +26,7 @@ __pcc_freestanding__ = True
 mmap = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
 munmap = extern("munmap", (c_int64, c_int64), c_int32)
 mprotect = extern("mprotect", (c_int64, c_int64, c_int32), c_int32)
+pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 atexit = extern("atexit", (c_ptr,), c_int32)
 
 # Whether a message waits for dlerror, then its text.
@@ -48,7 +52,7 @@ _BASE = 56          # what the file's addresses are relative to
 _SYMBOLS = 64
 _STRINGS = 72
 _STRING_SIZE = 80
-_HASH = 88
+_HASH = 88          # DT_HASH, or NULL when only DT_GNU_HASH is there
 _INITIALIZER = 96
 _INITIALIZERS = 104
 _INITIALIZER_SIZE = 112
@@ -56,13 +60,21 @@ _FINALIZER = 120
 _FINALIZERS = 128
 _FINALIZER_SIZE = 136
 _FINISHED = 144
-_RECORD_SIZE = 152
+_GNU_HASH = 152
+_VERSIONS = 160      # DT_VERSYM: one half word for each symbol, or NULL
+_SYMBOL_COUNT = 168
+_STUBS = 176         # code for functions that nobody provides, see _absent
+_STUB_BYTES = 184
+_STUBS_USED = 192
+_RECORD_SIZE = 200
 
 _PAGE = 4096
+_PATH_SIZE = 4096
 _HEAD_SIZE = 4096   # the ELF header and the program headers must fit in it
 _PROGRAM_HEADER = 56
 _RELOCATION = 24
 _SYMBOL = 24
+_STUB = 32
 
 
 @c_abi_export("pcc_linux_library__append")
@@ -232,33 +244,95 @@ def _map(library: c_ptr, head: c_ptr, fd: i64, file_size: i64) -> c_ptr:
     return null()
 
 
+@c_abi_export("pcc_linux_library__defines")
+def _defines(library: c_ptr, index: i64, name: c_ptr) -> i64:
+    """Whether a dynamic symbol is the library's current definition of a name."""
+    if index <= 0 or index >= load_i64(library, _SYMBOL_COUNT):
+        return 0
+    symbol = ptr_add(load_ptr(library, _SYMBOLS), index * _SYMBOL)
+    kind: i64 = load_i8(symbol, 4) & 15
+    binding: i64 = load_i8(symbol, 4) >> 4 & 15
+    if _u16(symbol, 6) == 0 or binding != 1 and binding != 2 or kind > 3:
+        return 0
+    versions = load_ptr(library, _VERSIONS)
+    if not ptr_is_null(versions) and _u16(versions, index * 2) & 32768:
+        return 0  # an old version, for programs that were linked with it
+    text: i64 = _u32(symbol, 0)
+    if text >= load_i64(library, _STRING_SIZE):
+        return 0
+    return _same(ptr_add(load_ptr(library, _STRINGS), text), name)
+
+
 @c_abi_export("pcc_linux_library__definition")
 def _definition(library: c_ptr, name: c_ptr) -> c_ptr:
     """The symbol by which the library defines a name, or NULL."""
     value: i64 = 0
-    index: i64 = 0
-    while load_i8(name, index) != 0:
-        value = (value << 4) + (load_i8(name, index) & 255)
+    gnu_value: i64 = 5381
+    position: i64 = 0
+    while load_i8(name, position) != 0:
+        byte: i64 = load_i8(name, position) & 255
+        value = (value << 4) + byte
         top: i64 = value & 4026531840
         value = (value ^ (top >> 24)) & (4294967295 - top)
-        index = index + 1
+        gnu_value = (gnu_value * 33 + byte) & 4294967295
+        position = position + 1
     table = load_ptr(library, _HASH)
-    buckets: i64 = _u32(table, 0)
-    count: i64 = _u32(table, 4)
-    current: i64 = _u32(table, 8 + value % buckets * 4)
-    left: i64 = count
-    while current != 0 and current < count and left > 0:
-        symbol = ptr_add(load_ptr(library, _SYMBOLS), current * _SYMBOL)
-        text: i64 = _u32(symbol, 0)
-        kind: i64 = load_i8(symbol, 4) & 15
-        binding: i64 = load_i8(symbol, 4) >> 4 & 15
-        if (_u16(symbol, 6) != 0 and (binding == 1 or binding == 2) and kind < 4
-                and text < load_i64(library, _STRING_SIZE)
-                and _same(ptr_add(load_ptr(library, _STRINGS), text), name)):
-            return symbol
-        current = _u32(table, 8 + (buckets + current) * 4)
-        left = left - 1
+    count: i64 = load_i64(library, _SYMBOL_COUNT)
+    index: i64 = 0
+    if not ptr_is_null(table):
+        buckets: i64 = _u32(table, 0)
+        index = _u32(table, 8 + value % buckets * 4)
+        left: i64 = count
+        while index != 0 and index < count and left > 0:
+            if _defines(library, index, name):
+                return ptr_add(load_ptr(library, _SYMBOLS), index * _SYMBOL)
+            index = _u32(table, 8 + (buckets + index) * 4)
+            left = left - 1
+        return null()
+    table = load_ptr(library, _GNU_HASH)
+    buckets = _u32(table, 0)
+    first: i64 = _u32(table, 4)
+    starts = ptr_add(table, 16 + _u32(table, 8) * 8)
+    index = _u32(starts, gnu_value % buckets * 4)
+    while index >= first and index < count:
+        link: i64 = _u32(starts, (buckets + index - first) * 4)
+        if link | 1 == gnu_value | 1 and _defines(library, index, name):
+            return ptr_add(load_ptr(library, _SYMBOLS), index * _SYMBOL)
+        if link & 1:
+            break
+        index = index + 1
     return null()
+
+
+@c_abi_export("pcc_linux_library__gnu_symbol_count")
+def _gnu_symbol_count(head: c_ptr, base: i64, table: i64) -> i64:
+    """The length of a symbol table that only DT_GNU_HASH describes, or 0."""
+    if not _covers(head, table, 16, 4):
+        return 0
+    words = int_to_ptr(base + table)
+    buckets: i64 = _u32(words, 0)
+    count: i64 = _u32(words, 4)
+    starts: i64 = 16 + _u32(words, 8) * 8
+    if buckets == 0 or not _covers(head, table, starts + buckets * 4, 4):
+        return 0
+    first: i64 = count
+    index: i64 = 0
+    while index < buckets:
+        chain: i64 = _u32(words, starts + index * 4)
+        # Chains follow each other, so only the last one has to be walked.
+        if chain != 0 and chain < first:
+            return 0
+        if chain >= count:
+            count = chain + 1
+        index = index + 1
+    while count > first:
+        link: i64 = starts + (buckets + count - 1 - first) * 4
+        if not _covers(head, table, link + 4, 4):
+            return 0
+        if _u32(words, link) & 1:
+            break
+        count = count + 1
+    return count
 
 
 @c_abi_export("pcc_linux_library__address")
@@ -268,15 +342,37 @@ def _address(library: c_ptr, symbol: c_ptr) -> i64:
     return load_i64(library, _BASE) + load_i64(symbol, 8)
 
 
+@c_abi_export("pcc_linux_library__published")
+def _published(name: c_ptr) -> i64:
+    """The address the program publishes for a name, or -1."""
+    table = global_addr("__pcc_elf_host_exports")
+    length: i64 = strlen(name)
+    # On a 64-bit machine open64 is open, and so is every large-file name.
+    plain: i64 = -1
+    if length > 2 and load_i8(name, length - 2) == 54 and load_i8(name, length - 1) == 52:
+        plain = length - 2
+    found: i64 = -1
+    index: i64 = 0
+    while index < load_i64(table, 8):
+        published = load_ptr(table, 16 + index * 16)
+        same: i64 = 0
+        while load_i8(published, same) == load_i8(name, same) and same < length:
+            same = same + 1
+        if load_i8(published, same) == 0:
+            if same == length:
+                return load_i64(table, 24 + index * 16)
+            if same == plain:
+                found = load_i64(table, 24 + index * 16)
+        index = index + 1
+    return found
+
+
 @c_abi_export("pcc_linux_library__shared_name")
 def _shared_name(name: c_ptr) -> i64:
     """The address the program or an RTLD_GLOBAL library gives a name, or -1."""
-    table = global_addr("__pcc_elf_host_exports")
-    index: i64 = 0
-    while index < load_i64(table, 8):
-        if _same(load_ptr(table, 16 + index * 16), name):
-            return load_i64(table, 24 + index * 16)
-        index = index + 1
+    published: i64 = _published(name)
+    if published != -1:
+        return published
     library = load_ptr(global_addr("pcc_shared_libraries"), 0)
     while not ptr_is_null(library):
         if load_i64(library, _GLOBAL):
@@ -287,8 +383,49 @@ def _shared_name(name: c_ptr) -> i64:
     return -1
 
 
+@c_abi_typed_export("pcc_linux_library__called_absent", "void", ("ptr",))
+def _called_absent(name: c_ptr) -> None:
+    message = cstr("a shared library called an undefined symbol: ")
+    write(2, message, strlen(message))
+    write(2, name, strlen(name))
+    write(2, cstr("\n"), 1)
+    process_exit(127)
+
+
+@c_abi_export("pcc_linux_library__absent")
+def _absent(library: c_ptr, name: c_ptr, most: i64) -> i64:
+    """Code that ends the program when it is called, by name, or 0.
+
+    RTLD_LAZY lets a library open although a function it may never call is
+    missing. most is how many functions the library can ask for.
+    """
+    if load_i64(library, _STUB_BYTES) == 0:
+        size: i64 = (most * _STUB + _PAGE - 1) // _PAGE * _PAGE
+        stubs: i64 = mmap(0, size, 3, 34, -1, 0)
+        if stubs == -1:
+            return 0
+        store_i64(library, _STUBS, stubs)
+        store_i64(library, _STUB_BYTES, size)
+    stub = ptr_add(load_ptr(library, _STUBS), load_i64(library, _STUBS_USED))
+    store_i64(library, _STUBS_USED, load_i64(library, _STUBS_USED) + _STUB)
+    report = function_addr("pcc_linux_library__called_absent")
+    if load_i8(target_platform_machine(), 0) == 97:
+        store_i32(stub, 0, 1476395136)  # ldr x0, name
+        store_i32(stub, 4, 1476395184)  # ldr x16, report
+        store_i32(stub, 8, -702610944)  # br x16
+        store_ptr(stub, 16, name)
+        store_ptr(stub, 24, report)
+    else:
+        store_i32(stub, 0, 48968)       # mov rdi, name
+        store_ptr(stub, 2, name)
+        store_i32(stub, 10, 47176)      # mov rax, report
+        store_ptr(stub, 12, report)
+        store_i32(stub, 20, 57599)      # jmp rax
+    return ptr_to_int(stub)
+
+
 @c_abi_export("pcc_linux_library__relocate")
-def _relocate(library: c_ptr, head: c_ptr, path: c_ptr, table: i64, size: i64) -> i64:
+def _relocate(library: c_ptr, head: c_ptr, path: c_ptr, table: i64, size: i64, lazy: i64) -> i64:
     """Complete the addresses that one relocation table names."""
     base: i64 = load_i64(library, _BASE)
     if size % _RELOCATION != 0 or size and not _covers(head, table, size, 4):
@@ -316,7 +453,7 @@ def _relocate(library: c_ptr, head: c_ptr, path: c_ptr, table: i64, size: i64) -
             # An address, a function slot or an address slot of a symbol.
             index: i64 = _u32(row, 12)
             symbol = ptr_add(load_ptr(library, _SYMBOLS), index * _SYMBOL)
-            if (index == 0 or index >= _u32(load_ptr(library, _HASH), 4)
+            if (index == 0 or index >= load_i64(library, _SYMBOL_COUNT)
                     or _u32(symbol, 0) >= load_i64(library, _STRING_SIZE)):
                 return _fail(path, cstr("invalid relocation symbol"), null())
             name = ptr_add(load_ptr(library, _STRINGS), _u32(symbol, 0))
@@ -328,9 +465,12 @@ def _relocate(library: c_ptr, head: c_ptr, path: c_ptr, table: i64, size: i64) -
             else:
                 target = _shared_name(name)
                 if target == -1:
-                    if load_i8(symbol, 4) >> 4 & 15 != 2:
-                        return _fail(path, cstr("undefined symbol"), name)
                     target = 0
+                    if load_i8(symbol, 4) >> 4 & 15 != 2:
+                        if lazy and kind == relative - 1:
+                            target = _absent(library, name, size // _RELOCATION)
+                        if target == 0:
+                            return _fail(path, cstr("undefined symbol"), name)
             value = value + target
         else:
             return _fail(path, cstr("unsupported relocation"), null())
@@ -338,8 +478,17 @@ def _relocate(library: c_ptr, head: c_ptr, path: c_ptr, table: i64, size: i64) -
     return 1
 
 
+@c_abi_export("pcc_linux_library__is_c_library")
+def _is_c_library(name: c_ptr) -> i64:
+    """Whether the program itself stands for this library of the host."""
+    if (_same(name, cstr("libc.so.6")) or _same(name, cstr("libm.so.6"))
+            or _same(name, cstr("libdl.so.2")) or _same(name, cstr("libpthread.so.0"))):
+        return 1
+    return 0
+
+
 @c_abi_export("pcc_linux_library__link")
-def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
+def _link(library: c_ptr, head: c_ptr, path: c_ptr, lazy: i64) -> i64:
     """Read the dynamic section, apply the relocations and seal the result."""
     base: i64 = load_i64(library, _BASE)
     dynamic: i64 = 0
@@ -364,11 +513,12 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
     strings: i64 = 0
     string_size: i64 = 0
     names: i64 = 0
+    gnu_names: i64 = 0
+    versions: i64 = 0
     relocations: i64 = 0
     relocation_size: i64 = 0
     slots: i64 = 0
     slot_size: i64 = 0
-    needed: i64 = -1
     position: i64 = base + dynamic
     while position <= base + dynamic + dynamic_size - 16:
         tag: i64 = load_i64(int_to_ptr(position), 0)
@@ -376,9 +526,7 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
         position = position + 16
         if tag == 0:
             break
-        if tag == 1:
-            needed = value
-        elif tag == 2:
+        if tag == 2:
             slot_size = value
         elif tag == 4:
             names = value
@@ -406,6 +554,10 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
             store_i64(library, _INITIALIZER_SIZE, value)
         elif tag == 28:
             store_i64(library, _FINALIZER_SIZE, value)
+        elif tag == 1879047925:  # DT_GNU_HASH
+            gnu_names = value
+        elif tag == 1879048176:  # DT_VERSYM
+            versions = value
         elif tag == 17 or tag == 22 or tag == 36:
             # DT_REL, DT_TEXTREL, DT_RELR
             return _fail(path, cstr("unsupported relocation table"), null())
@@ -415,19 +567,33 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
         return _fail(path, cstr("invalid string table"), null())
     store_i64(library, _STRINGS, base + strings)
     store_i64(library, _STRING_SIZE, string_size)
-    if needed >= 0:
-        if needed >= string_size:
-            return _fail(path, cstr("invalid string table"), null())
-        return _fail(path, cstr("needs another library, which this runtime does not load"),
-                     int_to_ptr(base + strings + needed))
-    if names == 0 or not _covers(head, names, 8, 4):
-        return _fail(path, cstr("no DT_HASH symbol table"), null())
-    buckets: i64 = _u32(int_to_ptr(base + names), 0)
-    count: i64 = _u32(int_to_ptr(base + names), 4)
-    if (buckets == 0 or not _covers(head, names, 8 + (buckets + count) * 4, 4)
-            or not _covers(head, symbols, count * _SYMBOL, 4)):
+    position = base + dynamic
+    while position <= base + dynamic + dynamic_size - 16 and load_i64(int_to_ptr(position), 0) != 0:
+        if load_i64(int_to_ptr(position), 0) == 1:  # DT_NEEDED
+            value = load_i64(int_to_ptr(position), 8)
+            if value < 0 or value >= string_size:
+                return _fail(path, cstr("invalid string table"), null())
+            if not _is_c_library(int_to_ptr(base + strings + value)):
+                return _fail(path, cstr("needs another library, which this runtime does not load"),
+                             int_to_ptr(base + strings + value))
+        position = position + 16
+    count: i64 = 0
+    if names != 0 and _covers(head, names, 8, 4):
+        count = _u32(int_to_ptr(base + names), 4)
+        index = _u32(int_to_ptr(base + names), 0)
+        if index == 0 or not _covers(head, names, 8 + (index + count) * 4, 4):
+            count = 0
+        store_i64(library, _HASH, base + names)
+    elif gnu_names != 0:
+        count = _gnu_symbol_count(head, base, gnu_names)
+        store_i64(library, _GNU_HASH, base + gnu_names)
+    if count == 0 or not _covers(head, symbols, count * _SYMBOL, 4):
         return _fail(path, cstr("invalid symbol table"), null())
-    store_i64(library, _HASH, base + names)
+    store_i64(library, _SYMBOL_COUNT, count)
+    if versions != 0:
+        if not _covers(head, versions, count * 2, 4):
+            return _fail(path, cstr("invalid symbol table"), null())
+        store_i64(library, _VERSIONS, base + versions)
     store_i64(library, _SYMBOLS, base + symbols)
     index = _INITIALIZERS
     while index <= _FINALIZERS:
@@ -437,10 +603,13 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
             return _fail(path, cstr("invalid constructor table"), null())
         store_i64(library, index, base + value)
         index = index + _FINALIZERS - _INITIALIZERS
-    if not _relocate(library, head, path, relocations, relocation_size):
+    if not _relocate(library, head, path, relocations, relocation_size, 0):
         return 0
-    if not _relocate(library, head, path, slots, slot_size):
+    if not _relocate(library, head, path, slots, slot_size, lazy):
         return 0
+    if load_i64(library, _STUB_BYTES):
+        if mprotect(load_i64(library, _STUBS), load_i64(library, _STUB_BYTES), 5) != 0:
+            return _fail(path, cstr("cannot protect its data"), null())
     sealed = sealed // _PAGE * _PAGE
     sealed_end = sealed_end // _PAGE * _PAGE
     if sealed_end > sealed:
@@ -453,6 +622,8 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr) -> i64:
 def _discard(library: c_ptr) -> None:
     if load_i64(library, _MAPPING_SIZE):
         munmap(load_i64(library, _MAPPING), load_i64(library, _MAPPING_SIZE))
+    if load_i64(library, _STUB_BYTES):
+        munmap(load_i64(library, _STUBS), load_i64(library, _STUB_BYTES))
     free(library)
 
 
@@ -480,14 +651,8 @@ def _finish_all() -> None:
     _release()
 
 
-@c_abi_export("pcc_linux_library__open")
-def _open(path: c_ptr, flags: i64) -> c_ptr:
-    index: i64 = 0
-    while load_i8(path, index) != 0 and load_i8(path, index) != 47:
-        index = index + 1
-    if load_i8(path, index) == 0:
-        _fail(path, cstr("library names are not searched for; open it by its path"), null())
-        return null()
+@c_abi_export("pcc_linux_library__open_file")
+def _open_file(path: c_ptr, flags: i64) -> c_ptr:
     fd: i64 = open_readonly(path)
     if fd < 0:
         _fail(path, cstr("cannot open the file"), null())
@@ -533,7 +698,7 @@ def _open(path: c_ptr, flags: i64) -> c_ptr:
     close(fd)
     linked: i64 = 0
     if ptr_is_null(reason):
-        linked = _link(library, head, path)
+        linked = _link(library, head, path, 1 - (flags >> 1 & 1))
     else:
         _fail(path, reason, null())
     free(head)
@@ -552,11 +717,76 @@ def _open(path: c_ptr, flags: i64) -> c_ptr:
         atexit(function_addr("pcc_linux_library__finish_all"))
     if load_i64(library, _INITIALIZER):
         call_void_ptr0(load_ptr(library, _INITIALIZER))
-    index = 0
+    index: i64 = 0
     while index < load_i64(library, _INITIALIZER_SIZE):
         call_void_ptr0(load_ptr(load_ptr(library, _INITIALIZERS), index))
         index = index + 8
     return library
+
+
+@c_abi_export("pcc_linux_library__search")
+def _search(directories: c_ptr, name: c_ptr, path: c_ptr) -> i64:
+    """Write the first existing file of a colon-separated list to path."""
+    position: i64 = 0
+    while not ptr_is_null(directories) and load_i8(directories, position) != 0:
+        length: i64 = 0
+        while load_i8(directories, position) != 0 and load_i8(directories, position) != 58:
+            if length < _PATH_SIZE - 2:
+                store_i8(path, length, load_i8(directories, position))
+                length = length + 1
+            position = position + 1
+        if load_i8(directories, position) == 58:
+            position = position + 1
+        if length == 0:
+            continue
+        store_i8(path, length, 47)
+        length = length + 1
+        index: i64 = 0
+        while load_i8(name, index) != 0 and length < _PATH_SIZE - 1:
+            store_i8(path, length, load_i8(name, index))
+            length = length + 1
+            index = index + 1
+        store_i8(path, length, 0)
+        fd: i64 = open_readonly(path)
+        if fd >= 0:
+            close(fd)
+            return 1
+    return 0
+
+
+@c_abi_export("pcc_linux_library__has_borrowed_rights")
+def _has_borrowed_rights() -> i64:
+    """Whether a set-user-ID or set-group-ID file gave the process its rights."""
+    first: i64 = 174 if load_i8(target_platform_machine(), 0) == 97 else 102  # getuid
+    effective: i64 = 175 if first == 174 else 107
+    group: i64 = 176 if first == 174 else 104
+    effective_group: i64 = 177 if first == 174 else 108
+    if (syscall6(first, 0, 0, 0, 0, 0, 0) != syscall6(effective, 0, 0, 0, 0, 0, 0)
+            or syscall6(group, 0, 0, 0, 0, 0, 0) != syscall6(effective_group, 0, 0, 0, 0, 0, 0)):
+        return 1
+    return 0
+
+
+@c_abi_export("pcc_linux_library__open")
+def _open(name: c_ptr, flags: i64) -> c_ptr:
+    index: i64 = 0
+    while load_i8(name, index) != 0 and load_i8(name, index) != 47:
+        index = index + 1
+    if load_i8(name, index) != 0:
+        return _open_file(name, flags)
+    if _is_c_library(name):
+        return global_addr("__pcc_elf_host_exports")
+    path = stack_alloc(_PATH_SIZE)
+    system = cstr("/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/lib64:/usr/lib64:/lib:/usr/lib")
+    if load_i8(target_platform_machine(), 0) == 97:
+        system = cstr("/lib/aarch64-linux-gnu:/usr/lib/aarch64-linux-gnu:/lib64:/usr/lib64:/lib:/usr/lib")
+    chosen = null()
+    if not _has_borrowed_rights():
+        chosen = pcc_platform_getenv(cstr("LD_LIBRARY_PATH"))
+    if _search(chosen, name, path) or _search(system, name, path):
+        return _open_file(path, flags)
+    _fail(name, cstr("cannot find the library"), null())
+    return null()
 
 
 @c_abi_export("pcc_linux_library__listed")

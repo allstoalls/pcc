@@ -86,6 +86,12 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "use")) use(argv[2]);
     if (!strcmp(argv[1], "open"))
         for (int index = 2; index < argc; index++) open_it(argv[index], RTLD_NOW);
+    if (!strcmp(argv[1], "lazy")) {
+        void *library = open_it(argv[2], RTLD_LAZY);
+        printf("%d\\n", ((int (*)(int))find(library, "choose"))(1));
+        fflush(stdout);
+        ((int (*)(int))find(library, "choose"))(0);
+    }
     if (!strcmp(argv[1], "together")) {
         void *first = open_it(argv[2], RTLD_NOW | (argc > 4 ? RTLD_GLOBAL : 0));
         void *second = open_it(argv[3], RTLD_NOW);
@@ -126,6 +132,24 @@ def build(work, pcc_runtime_archive):
 
 
 @pytest.fixture(scope="module")
+def position_independent(work):
+    """Compile one C source to an object that reaches foreign names through the GOT."""
+    from pcc.backend.owned_elf_link import assemble_position_independent
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, TranslationUnit, _artifact_to_compiled_unit
+
+    def make(name, text):
+        source = work / (name + ".c")
+        source.write_text(text)
+        evaluator = CEvaluator(backend="self")
+        artifacts = evaluator._compile_translation_units(
+            [TranslationUnit(name=source.name, path=str(source), source=text)], str(work), False, 1,
+            frontend_opt_level=0)
+        return assemble_position_independent(_artifact_to_compiled_unit(artifacts[0])[1], evaluator.target_triple)
+
+    return make
+
+
+@pytest.fixture(scope="module")
 def library(build):
     return build("library", LIBRARY)
 
@@ -134,9 +158,10 @@ def library(build):
 def run(build):
     program = build("program", PROGRAM, kind="exe")
 
-    def start(*arguments):
-        done = subprocess.run([str(program), *map(str, arguments)], capture_output=True, text=True, timeout=30)
-        assert (done.returncode, done.stderr) == (0, "")
+    def start(*arguments, environment=None, end=(0, "")):
+        done = subprocess.run([str(program), *map(str, arguments)], capture_output=True, text=True, timeout=30,
+                              env={**os.environ, **(environment or {})})
+        assert (done.returncode, done.stderr) == end
         return done.stdout.splitlines()
 
     return start
@@ -151,6 +176,36 @@ def test_a_static_program_opens_uses_and_closes_a_library(library, run):
     ]
 
 
+def test_a_name_is_searched_for_in_the_chosen_directories(library, work, run):
+    path = {"LD_LIBRARY_PATH": f"/nowhere::{library.parent}:{work}"}
+    assert run("open", library.name, library, "libc.so.6", environment=path) == ["start", "end", "stop"]
+
+
+def test_a_missing_function_matters_only_when_it_is_called(position_independent, work, run):
+    from pcc.backend.elf_shared import link_shared_library
+
+    obj = position_independent("lazy", "int absent(void); int choose(int own) { return own ? 7 : absent(); }")
+    data = bytearray(link_shared_library([obj], host_import_symbols=("absent",)))
+    # pcc fills every address at once. Mark them as function slots instead, as
+    # host linkers do for calls, so that they may stay open under RTLD_LAZY.
+    slots = {(7, "tag"): 23, (8, "tag"): 2, (6, "kind"): 7, (1025, "kind"): 1026}
+    header = struct.unpack_from("<16sHHIQQQIHHHHHH", data)
+    offset, size = next(struct.unpack_from("<Q", data, row + 8) + struct.unpack_from("<Q", data, row + 32)
+                        for row in range(header[5], header[5] + 56 * header[10], 56)
+                        if struct.unpack_from("<I", data, row) == (2,))
+    entries = {struct.unpack_from("<Q", data, row)[0]: row for row in range(offset, offset + size, 16)}
+    table, length = (struct.unpack_from("<Q", data, entries[tag] + 8)[0] for tag in (7, 8))
+    for row in range(table + 8, table + length, 24):
+        kind = struct.unpack_from("<I", data, row)[0]
+        struct.pack_into("<I", data, row, slots.get((kind, "kind"), kind))
+    for tag in (7, 8):
+        struct.pack_into("<Q", data, entries[tag], slots[tag, "tag"])
+    path = work / "lazy.so"
+    path.write_bytes(data)
+    assert run("open", path) == [f"refused: {path}: undefined symbol: absent", "end"]
+    assert run("lazy", path, end=(127, "a shared library called an undefined symbol: absent\n")) == ["7"]
+
+
 def test_the_host_loader_accepts_the_same_file(library):
     loaded = ctypes.CDLL(str(library))
     loaded.name.restype = ctypes.c_char_p
@@ -162,26 +217,12 @@ def test_the_host_loader_accepts_the_same_file(library):
     assert loaded.count() == 8
 
 
-def test_libraries_see_each_other_only_through_the_global_scope(build, work, run):
+def test_libraries_see_each_other_only_through_the_global_scope(build, position_independent, work, run):
     from pcc.backend.elf_shared import link_shared_library
-    from pcc.backend.elf_x86_64 import parse_relocatable
-    from pcc.api import build as pcc_build
 
     first = build("first", "int shared = 40; int shared_twice(void) { return shared * 2; }")
-    source = work / "second.c"
-    source.write_text("extern int shared; int shared_twice(void); int both(void) { return shared + shared_twice(); }")
-    pic = pcc_build(source, kind="object", out_dir=work / "object", cpp_args=[], use_compile_cache=False)
-    obj = parse_relocatable(Path(pic.output_path).read_bytes())
-    if any(row.type == 2 and not obj.symbols[row.symbol_index].section_index
-           for section in obj.sections for row in section.relocations):
-        # An ordinary x86-64 object reaches foreign data directly; ask for code that does not.
-        from pcc.backend.owned_elf_link import assemble_position_independent
-        from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, TranslationUnit, _artifact_to_compiled_unit
-        evaluator = CEvaluator(backend="self")
-        artifacts = evaluator._compile_translation_units(
-            [TranslationUnit(name="second.c", path=str(source), source=source.read_text())], str(work), False, 1,
-            frontend_opt_level=0)
-        obj = assemble_position_independent(_artifact_to_compiled_unit(artifacts[0])[1], evaluator.target_triple)
+    obj = position_independent(
+        "second", "extern int shared; int shared_twice(void); int both(void) { return shared + shared_twice(); }")
     second = work / "second.so"
     second.write_bytes(link_shared_library([obj], host_import_symbols=("shared", "shared_twice")))
     assert run("together", first, second, "global") == ["120", "1 1", "end"]
@@ -211,7 +252,7 @@ def test_files_that_cannot_load_are_named_with_the_reason(library, work, run):
     cut.write_bytes(data[:3000])
     cases = [
         (work / "missing.so", "cannot open the file"),
-        ("libc_name.so", "library names are not searched for; open it by its path"),
+        ("libpcc_absent.so", "cannot find the library"),
         (text, "not a 64-bit little-endian ELF file"),
         (cut, "invalid loaded segment"),
         (changed("machine.so", 18, struct.pack("<H", 8)), "made for another machine"),
@@ -246,3 +287,65 @@ main()
     assert (done.returncode, done.stderr) == (0, "")
     lines = done.stdout.split()
     assert sorted(lines[:1] + lines[-1:]) == ["start", "stop"] and lines[1:-1] == ["False", "False", "True"]
+
+
+COMPRESSION = """
+import zlib
+import bz2
+import lzma
+from compression import zstd
+
+def main() -> None:
+    text = b"".join([b"%d little words " % number for number in range(3000)])
+    print(zlib.crc32(text), zlib.adler32(text))
+    for name, module in (("zlib", zlib), ("bz2", bz2), ("lzma", lzma), ("zstd", zstd)):
+        small = module.compress(text)
+        print(name, len(small) < len(text) // 3, module.decompress(small) == text)
+        with open(name + ".out", "wb") as file:
+            file.write(small)
+    try:
+        zlib.decompress(b"not compressed")
+    except zlib.error as error:
+        print(error)
+
+main()
+"""
+
+
+def _host_compresses():
+    try:
+        for name in ("libz.so.1", "libbz2.so.1.0", "liblzma.so.5", "libzstd.so.1"):
+            ctypes.CDLL(name)
+    except OSError:
+        return False
+    return _HOST
+
+
+@pytest.mark.pcc_gate(probe=_host_compresses)
+def test_compression_modules_use_the_libraries_of_the_host(work, pcc_runtime_archive):
+    import bz2
+    import lzma
+    import zlib
+
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = work / "packer.py"
+    source.write_text(COMPRESSION)
+    program = work / "packer"
+    compile_python(str(source), str(program), backend="self", runtime_archive=str(pcc_runtime_archive))
+    done = subprocess.run([str(program)], capture_output=True, text=True, timeout=60, cwd=work)
+    text = b"".join([b"%d little words " % number for number in range(3000)])
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout.splitlines() == [
+        f"{zlib.crc32(text)} {zlib.adler32(text)}", "zlib True True", "bz2 True True", "lzma True True",
+        "zstd True True", "Error -3 while decompressing data: incorrect header check",
+    ]
+    for name, module in (("zlib", zlib), ("bz2", bz2), ("lzma", lzma)):
+        assert module.decompress((work / (name + ".out")).read_bytes()) == text
+    # The host's Python may lack its zstd module, so ask the library itself.
+    small = (work / "zstd.out").read_bytes()
+    room = ctypes.create_string_buffer(len(text) + 1)
+    codec = ctypes.CDLL("libzstd.so.1")
+    codec.ZSTD_decompress.restype = ctypes.c_size_t
+    size = codec.ZSTD_decompress(room, ctypes.c_size_t(len(room)), small, ctypes.c_size_t(len(small)))
+    assert room.raw[:size] == text

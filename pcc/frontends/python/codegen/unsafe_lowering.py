@@ -7363,9 +7363,10 @@ class UnsafeIntrinsicMixin:
             open_fn = self._declare_external_function(
                 "dlopen", _CSTR, [_CSTR, _I32]
             )
-            # RTLD_NOW is 2 on both supported targets; RTLD_LOCAL is 4 on
-            # Darwin and zero on glibc/musl Linux.
-            flags = 2 | (4 if platform_text == "darwin" else 0)
+            # Darwin: RTLD_NOW | RTLD_LOCAL. Linux: RTLD_LAZY, because the
+            # program's own C library need not have every function that a
+            # library of the host can call. RTLD_LOCAL is zero there.
+            flags = 6 if platform_text == "darwin" else 1
             return self.builder.call(
                 open_fn,
                 [self._unsafe_address_arg(expr.args[0]), ir.Constant(_I32, flags)],

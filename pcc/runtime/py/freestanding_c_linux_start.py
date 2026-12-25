@@ -141,7 +141,9 @@ def pcc_linux_allocate_tls(allocation_out: c_ptr) -> c_ptr:
     if alignment < 16:
         alignment = 16
     rounded_size: i64 = (tls_memory_size + tls_alignment - 1) & (0 - tls_alignment)
-    allocation_size: i64 = rounded_size + alignment * 2 + 32
+    # Code compiled against glibc for x86-64 reads its stack guard from the
+    # eight bytes 40 past the thread pointer. They stay zero.
+    allocation_size: i64 = rounded_size + alignment * 2 + 64
     reserve = page_alloc(allocation_size)
     if ptr_is_null(reserve):
         return null()

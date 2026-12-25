@@ -12,7 +12,8 @@ from .elf_x86_64 import EM_X86_64
 
 
 _NAMES = """
-    _Exit __cxa_atexit __cxa_finalize __errno_location _exit abort abs accept access acos acosf acosh acoshf alarm aligned_alloc
+    _Exit __assert_fail __cxa_atexit __cxa_finalize __errno_location __fprintf_chk __memcpy_chk
+    __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __strcpy_chk __vsnprintf_chk _exit abort abs accept access acos acosf acosh acoshf alarm aligned_alloc
     arc4random_buf asin asinf asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol
     atoll bind bsearch bzero calloc cbrt ccos ccosh ceil ceilf chmod cimag cimagf clock close conj
     connect copysign cos cosf cosh creal crealf csin csinh ctan ctanh difftime dlclose dlerror
