@@ -490,6 +490,8 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     ("import ast\nprint(ast.parse('a'))\n", 50, ("_ast_parser",), ("inspect", "_ast_unparse", "_pcc_tree", "re")),
     ("import ast\nprint(ast.unparse(ast.parse('a')))\n", 54, ("_ast_unparse",), ("inspect", "_pcc_tree", "re")),
     ("import ast\nexec(compile(ast.parse('a = 1'), '', 'exec'))\n", 61, ("_pcc_tree",), ("inspect", "re")),
+    ("import zipfile\n", 111, ("zipfile",), ("_pcc_eval", "py_compile")),
+    ("import compileall\ncompileall.compile_dir('a')\n", 119, ("_pcc_eval",), ("argparse", "concurrent.futures")),
     ("import pyclbr\nprint(pyclbr.readmodule('a'))\n", 92, ("tokenize",), ("argparse", "_pcc_tree")),
     ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
 ))
@@ -510,3 +512,12 @@ def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):
     assert set(linked) <= set(names)
     assert not set(absent) & set(names)
     assert len(names) <= limit, sorted(names)
+
+
+def test_named_links_of_a_program_whose_name_ends_like_a_library_module(tmp_path):
+    """``_ast`` is part of ``ast``; ``print_ast`` is a program that uses it."""
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    source = "import ast\nprint(ast.dump(ast.parse('a')))\n"
+    assert closure._named_provider_edges("print_ast", source) == ["_colorize"]
+    assert closure._named_provider_edges("_ast", source) == []

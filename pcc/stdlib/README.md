@@ -32,7 +32,7 @@ that bring them back.
 | `argparse`, `_colorize` | CPython's file | see `unchanged_modules.README.md` |
 | `colorsys`, `getopt`, `graphlib`, `nturl2path`, `optparse`, `quopri`, `reprlib`, `sched` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `random`, `_random` | port | CPython 3.15 `Lib/random.py` without its test program and command line, over a port of the Mersenne Twister; see `random.README.md` |
-| `marshal` | finite port | Format version 6 for data. A CPython code object raises `NotImplementedError`. |
+| `marshal` | port | Format version 6. The code object of source that `compile` read is written in pcc's own instructions, which CPython cannot read. That of CPython or of a compiled function raises `NotImplementedError` |
 | `ipaddress`, `queue` | port | CPython 3.15's files, unchanged; see `ipaddress.README.md` and `queue.README.md` |
 | `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
@@ -49,7 +49,7 @@ that bring them back.
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings`, `_py_warnings`, `_warnings` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_warnings`. `sys.warnoptions` is always empty. A program that only calls `warn` links no `re`: `filterwarnings` does |
 | `linecache` | port | CPython 3.15.3's `Lib/linecache.py` without `os` and `tokenize`; its header lists the differences |
-| `importlib`, `runpy`, `pkgutil`, `zipimport`, `site` | port | CPython 3.15's files over the port `_imp`; only `runpy` has an addition, which runs the program's own module under another name. A linked module is found by `_imp.LinkedImporter` and runs its compiled code; `PathFinder` finds source files on `sys.path` while the program runs, and `_pcc_eval` runs them. A program links `_pcc_eval`, `zipimport` and the import system itself when its text asks for them ([rule](../frontends/python/pipeline_import_links.py)); without them an import of a linked module does not use importlib. `reload` of a linked module runs its compiled code again, not a changed file. No `.pyc` files are written. |
+| `importlib`, `runpy`, `pkgutil`, `zipimport`, `site` | port | CPython 3.15's files over the port `_imp`; only `runpy` has an addition, which runs the program's own module under another name. A linked module is found by `_imp.LinkedImporter` and runs its compiled code; `PathFinder` finds source files on `sys.path` while the program runs, and `_pcc_eval` runs them. A program links `_pcc_eval`, `zipimport` and the import system itself when its text asks for them ([rule](../frontends/python/pipeline_import_links.py)); without them an import of a linked module does not use importlib. `reload` of a linked module runs its compiled code again, not a changed file. The code of an imported source file is kept in `__pycache__` under pcc's own tag (`x.pcc-315.pyc`) and magic number; `sys.dont_write_bytecode` and `PYTHONDONTWRITEBYTECODE` stop that |
 | `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
 | `concurrent.futures` | CPython's files | see `unchanged_modules.README.md`. Its executors link only when a program names them; `ProcessPoolExecutor` needs `multiprocessing`, which pcc does not have yet |
 | `json` | port | CPython 3.15's `json` package; see `json.README.md`. `json.tool` is CPython's file |
@@ -106,8 +106,9 @@ that bring them back.
 | `sqlite3`, `_sqlite3` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_sqlite3`. The SQLite library of the system opens when the module is imported; without one the import raises `ImportError`, as on Windows. |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` counts the lines of source that `exec` runs; compiled code has no trace events |
-| `bdb`, `pdb`, `profile`, `doctest` | CPython's file | see `unchanged_modules.README.md`. They stop in, time and test the source that `exec` runs. Frames of compiled functions are shown in a stack, but no debugger stops there |
 | `pyclbr` | CPython's file | see `unchanged_modules.README.md`. A compiled program's `sys.path` holds its own folder and no library sources, so a class of a library module that the program does not import is missing among the bases |
+| `py_compile`, `compileall` | CPython's file | see `unchanged_modules.README.md`. `py_compile` and `compileall` write the files that the import of a source file reads in a compiled program, not CPython's |
+| `bdb`, `pdb`, `profile`, `doctest` | CPython's file | see `unchanged_modules.README.md`. They stop in, time and test the source that `exec` runs. Frames of compiled functions are shown in a stack, but no debugger stops there |
 | `cProfile`, `profiling`, `profiling.tracing` | CPython's file | see `unchanged_modules.README.md`. `_lsprof` below them is `Modules/_lsprof.c` over `sys.monitoring`: a report has the functions of the source that `exec` runs and what they call. A compiled function is one line of it, and compiled code that nothing of that source calls is not in it. `profiling.sampling` is absent |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
