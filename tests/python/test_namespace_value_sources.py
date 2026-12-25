@@ -109,11 +109,10 @@ def test_from_import_runtime_result_publishes_to_the_name_sink(attribute):
     _assert_immediate_publication(body, "py_sys_prefix_str")
 
 
-def test_argv_list_and_elements_publish_before_population():
+def test_argv_is_the_programs_one_list():
     body = _body(_emit("import sys\ndef probe():\n    return str(sys.argv[0])\n"))
-    _assert_immediate_publication(body, "py_list_new")
-    _assert_immediate_publication(body, "py_str_new")
-    assert re.search(r"call [^\n]*@py_list_append\(", body)
+    _assert_immediate_publication(body, "py_sys_argv_list")
+    assert not re.search(r"call [^\n]*@py_list_(?:new|append)\(", body)
     # One collector: no address lease is taken (item 2 (d)).
     assert not re.search(r"call [^\n]*@pcc_gc_foreign_lease_acquire\(", body)
     assert re.search(r"call [^\n]*@pcc_gc_store_root\([^\n]*ptr null", body)
