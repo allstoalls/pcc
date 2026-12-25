@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pcc.frontends.python import source_answers as _source_answers
+from pcc.frontends.python import source_question as _source_question
 from pcc.frontends.python.builtin_function_values import (
     PYTHON_BUILTIN_CLASSES,
     SITE_BUILTIN_CALL_MODULES,
@@ -196,7 +196,7 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     if kept is None:
         if len(_IMPORT_SPECS) >= _SCANS_KEPT:
             _IMPORT_SPECS.clear()
-        kept = _source_answers.answer(question, source, lambda: _scan_import_specs(source, top_level_only))
+        kept = _source_question.answer(question, source, lambda: _scan_import_specs(source, top_level_only))
         _IMPORT_SPECS[key] = kept
     return list(kept)
 
@@ -719,7 +719,7 @@ def _source_expands_every_enum(source: str) -> bool:
     known = _ENUM_EXPANSION_CACHE.get(source)
     if known is not None:
         return known
-    known = _source_answers.answer("enums expand", source, lambda: _lifts_without_enum(source))
+    known = _source_question.answer("enums expand", source, lambda: _lifts_without_enum(source))
     if len(_ENUM_EXPANSION_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _ENUM_EXPANSION_CACHE.clear()
     _ENUM_EXPANSION_CACHE[source] = known
@@ -1224,7 +1224,7 @@ def _iter_source_import_from_specs(
     if kept is None:
         if len(_IMPORT_FROM_SPECS) >= _SCANS_KEPT:
             _IMPORT_FROM_SPECS.clear()
-        kept = _source_answers.answer(
+        kept = _source_question.answer(
             "names imported" if top_level_only else "names imported in any scope", source,
             lambda: _scan_import_from_specs(source, top_level_only),
         )
@@ -1721,7 +1721,7 @@ def _without_type_checking_imports(source: str) -> str:
     cached = _WITHOUT_TYPE_CHECKING_CACHE.get(source)
     if cached is not None:
         return cached
-    masked = _source_answers.answer(
+    masked = _source_question.answer(
         "without type checking", source, lambda: _changed_without_type_checking(source),
     )
     if masked is None:

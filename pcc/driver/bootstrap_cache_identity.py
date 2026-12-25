@@ -170,6 +170,14 @@ RUNTIME_OUTSIDE = (
     "pcc.gpu_runtime",
     # The table of the compiler's own IR-builder classes, for self-hosting.
     "pcc.frontends.c.codegen.c_codegen",
+    # What compiles of programs keep for the next compile. A runtime build has
+    # records of its own (runtime_step_records).
+    _PYTHON_FRONTEND + "compile_cache",
+    _PYTHON_FRONTEND + "direct_object_cache",
+    _PYTHON_FRONTEND + "module_export_cache",
+    _PYTHON_FRONTEND + "module_object_cache",
+    _PYTHON_FRONTEND + "source_answers",
+    "pcc.tools.compiler_cache_retention",
 )
 
 

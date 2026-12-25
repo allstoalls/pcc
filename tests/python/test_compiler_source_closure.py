@@ -329,6 +329,49 @@ def test_the_darwin_arm64_emitter_loads_nothing_outside_its_identity(tmp_path):
     assert loaded <= set(identity.darwin_arm64_emitter_files(SourceTree(str(ROOT))))
 
 
+COMPILE_CACHES = tuple("pcc/frontends/python/" + name + ".py" for name in (
+    "compile_cache", "direct_object_cache", "module_export_cache", "module_object_cache", "source_answers",
+)) + ("pcc/tools/compiler_cache_retention.py",)
+
+
+def test_an_edit_of_a_compile_cache_rebuilds_no_runtime_module():
+    tree = SourceTree(str(ROOT))
+    for step, native in (("", True), ("ir", False), ("ir", True), ("object", False), ("object", True)):
+        assert not set(COMPILE_CACHES) & set(identity.runtime_compiler_files(tree, step, native)), (step, native)
+    # What a cache keeps does depend on how it is kept.
+    assert set(COMPILE_CACHES) <= set(identity.frontend_ir_source_files(tree))
+
+
+def test_a_runtime_module_compiles_without_the_compile_caches(tmp_path, monkeypatch):
+    """A real worker of a runtime build, which fails if it loads or opens a
+    compiler file outside the identity of its step."""
+    from pcc.frontends.python import owned_runtime_build as build
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.frontends.python.runtime_step_records import RuntimeSteps
+
+    # A program compile with these settings would keep objects and answers.
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.setenv("PCC_MODULE_OBJECT_CACHE_DIR", str(tmp_path / "kept"))
+    runtime_dir = str(ROOT / "pcc" / "runtime")
+    names = ["py_counted_objects"]
+    target = host_target_triple()
+    passes = build.runtime_ir_passes(runtime_dir)
+    config = build.runtime_build_config()
+    output = tmp_path / "objects"
+    output.mkdir()
+    prefix = [sys.executable, "-m", "pcc"]
+    steps = RuntimeSteps(runtime_dir, names, target, str(output), passes, config, str(ROOT),
+                         prefix, build._RUNTIME_IR_OUTPUT_ENV)
+    manifest = {"phase": "ir", "runtime_dir": runtime_dir, "target": target, "output_dir": str(output),
+                "passes": passes, "config": config, **steps.worker_facts("ir")}
+    assert manifest["covered"] and not set(COMPILE_CACHES) & set(manifest["covered"])
+
+    build._build_runtime_modules_in_workers(prefix, names, 1, manifest)
+
+    assert (output / "py_counted_objects.opt.ll").stat().st_size > 0
+    assert not (tmp_path / "kept").exists()
+
+
 def test_the_host_load_guard_stays_out_of_the_native_compiler():
     """The guard reads CPython's module table, so pcc1 must not compile it."""
     from pcc.frontends.python import pipeline_import_scan as scan

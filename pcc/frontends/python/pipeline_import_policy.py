@@ -6,7 +6,7 @@ import analysis cannot silently drift apart.
 
 from __future__ import annotations
 
-from pcc.frontends.python import source_answers as _source_answers
+from pcc.frontends.python import source_question as _source_question
 
 
 _STRING_CONSTANTS = frozenset({
@@ -128,7 +128,7 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     key = (source, provider, library)
     answer = _SOURCE_ANSWERS.get(key)
     if answer is None:
-        answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
+        answer = _SOURCE_ANSWERS[key] = _source_question.answer(
             "native " + provider + (" in the library" if library else ""), source,
             lambda: _native_projections_only(source, provider, library),
         )
@@ -267,7 +267,7 @@ def uses_only_native_dispatch(source: str, module_name: str, imported: bool = Fa
     answer = _SOURCE_ANSWERS.get(key)
     if answer is None:
         question = "native " + module_name + (" calls of a module" if imported else " calls")
-        answer = _SOURCE_ANSWERS[key] = _source_answers.answer(
+        answer = _SOURCE_ANSWERS[key] = _source_question.answer(
             question, source, lambda: _uses_only_native_dispatch(source, module_name, imported),
         )
     return answer
