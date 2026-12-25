@@ -11,7 +11,7 @@ PROGRAM = Path(__file__).with_name("asyncio_network_program.py")
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="the loop has no child processes on Windows yet")
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # the loop has no child processes on Windows yet
 def test_program_matches_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

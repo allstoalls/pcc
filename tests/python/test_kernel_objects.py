@@ -195,7 +195,7 @@ FILES = {
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(pipeline_targets.host_target_triple() != TARGET, reason="arm64 macOS keeps kernels")
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))  # only arm64 macOS keeps kernels
 def test_an_edit_of_the_compiler_reruns_only_the_frontend(tmp_path, monkeypatch, pcc_runtime_archive):
     """The program after an edit is the one a compile without the cache makes."""
     import subprocess
