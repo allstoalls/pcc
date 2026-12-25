@@ -117,3 +117,110 @@ def test_a_star_imported_name_reads_the_live_module_namespace(tmp_path):
     _assert_native(ir_text, "helper")
     reads = re.findall(r"@py_module_attr_get_site\(ptr @\.pcc\.module\.attr\.site\.uses_star\.(\w+)", ir_text)
     assert reads == ["version", "version", "build", "version"]
+
+
+_PARENT = """
+import sys
+
+
+def whole():
+    import lib_rare
+    return lib_rare.VALUE
+
+
+def member():
+    from lib_rare import VALUE as value
+    return value
+
+
+def guarded():
+    try:
+        import lib_rare as rare
+    except ImportError:
+        return None
+    return rare.VALUE
+"""
+
+
+def test_an_import_that_links_nothing_compiles_alike_in_every_program(tmp_path, monkeypatch):
+    """A kept object of the library fits programs with and without the module
+    that a function of it imports."""
+    from pcc.frontends.python import pipeline_closed_world, pipeline_context, pipeline_dependency_closure as closure
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    sources = {
+        "prog": "import lib_parent\nprint(lib_parent.guarded())\n",
+        "lib_parent": _PARENT,
+        "lib_rare": "VALUE: int = 7\n",
+        "builtins": "open = 1\n",
+        "_imp": "x = 1\n",
+    }
+    paths = {}
+    for name, text in sources.items():
+        paths[name] = str(tmp_path / (name + ".py"))
+        (tmp_path / (name + ".py")).write_text(text)
+    monkeypatch.setattr(
+        closure, "_native_stdlib_root_for_path", lambda path: None if path.endswith("prog.py") else str(tmp_path))
+    monkeypatch.setattr(
+        closure, "_unlinked_imports", lambda name: ("lib_rare",) if name == "lib_parent" else ())
+    texts = []
+    for number, names in enumerate((["prog", "lib_parent"], list(sources))):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        files = [paths[name] for name in names]
+        parsed = [parse_and_lift(sources[name], paths[name], name) for name in names]
+        rows = pipeline_closed_world._closed_world_module_dependencies(parsed, names, files, names)
+        assert dict(rows)["prog"] == ("lib_parent",)
+        assert dict(rows)["lib_parent"] == ()
+        pipeline_context.compile_contextual_per_module_fallback_counts(
+            files, names, ["lib_parent"], ir_scaffold_mode="on", emit_ir_dir=str(folder))
+        texts.append((folder / "lib_parent.ll").read_text())
+    assert texts[0] == texts[1]
+    assert len(re.findall(r"call [^\n]*@py_import_unlinked\(", texts[0])) == 3
+
+
+def _definitions(body):
+    from pcc.frontends.python.py_parse import _Assign, _ClassDef, _FuncDef, _Name
+    from pcc.frontends.python.star_import_names import _blocks
+
+    found = set()
+    for statement in body or ():
+        if isinstance(statement, (_ClassDef, _FuncDef)):
+            found.add(statement.name)
+        elif isinstance(statement, _Assign) and isinstance(statement.target, _Name):
+            found.add(statement.target.ident)
+        for block in _blocks(statement):
+            found |= _definitions(block)
+    return found
+
+
+def test_parts_of_a_library_module_define_different_names():
+    """The lift leaves a star import that links nothing out when it looks for
+    definitions that compete (star_import_names)."""
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+    from pcc.frontends.python.library_imports import is_settled, library_imports
+    from pcc.frontends.python.py_parse import parse
+    from pcc.frontends.python.star_import_names import _star_sources
+
+    def parsed(name):
+        path = closure._locate_native_stdlib_module_source(name)
+        with open(path, encoding="utf-8") as stream:
+            return path, parse(stream.read(), filename=path).body
+
+    def bound(name):
+        if closure._locate_native_stdlib_module_source(name) is None:
+            return set()  # a part for another platform
+        path, body = parsed(name)
+        found = {word for word in _definitions(body) if not word.startswith("_")}
+        for part in _star_sources(body, name, path.endswith("__init__.py")):
+            found |= bound(part)
+        return found
+
+    checked = []
+    for name in sorted(closure._UNLINKED_PROVIDER_EDGES):
+        path, body = parsed(name)
+        for part in _star_sources(body, name, path.endswith("__init__.py")):
+            if is_settled(library_imports(name, path), part):
+                checked.append((name, part))
+                assert not _definitions(body) & bound(part), (name, part)
+    assert ("posix", "_posix_programs") in checked and ("os", "_os_programs") in checked

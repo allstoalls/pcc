@@ -17,6 +17,7 @@ from pcc.frontends.python import pipeline_import_policy as _pipeline_import_poli
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_packages as _pipeline_packages
+from pcc.frontends.python import pipeline_rare_links as _pipeline_rare_links
 from pcc.frontends.python import source_question as _source_question
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
@@ -971,7 +972,7 @@ def _collect_multi_source_relative_closure(
             )
         unlinked = ()
         if _native_stdlib_root_for_path(src_path) is not None:
-            unlinked = _UNLINKED_PROVIDER_EDGES.get(mod_name, ())
+            unlinked = _unlinked_imports(mod_name)
         for target_src, target_mod in targets:
             if target_mod in seen:
                 continue
@@ -2750,6 +2751,7 @@ _TYPING_MODULES = (
 )
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
+# The imports that pipeline_rare_links decides are not repeated here.
 _UNLINKED_PROVIDER_EDGES = {
     "_ast_parser": ("_pcc_tree",),  # its text names what brings the module
     "_pcc_compile": ("_pcc_tree",),
@@ -2839,7 +2841,7 @@ _UNLINKED_PROVIDER_EDGES = {
     # Colours, FrameSummary with columns, the corrected keyword of a
     # SyntaxError, wide characters, the names near that of a missing module.
     "traceback": (
-        "_ast", "_ast_parser", "_colorize", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
+        "_ast", "_ast_parser", "_colorize", "_pcc_tree", "codeop", "difflib", "importlib", "io", "keyword", "tokenize",
         "unicodedata",
     ),
     "types": ("functools", "_collections_abc"),
@@ -3047,9 +3049,13 @@ def _library_scan_text(module_name, source, imported):
     return without_other_platforms_imports(source, imported)
 
 
+def _unlinked_imports(module_name) -> tuple:
+    return _UNLINKED_PROVIDER_EDGES.get(module_name, ()) + tuple(_pipeline_rare_links.rare_imports(module_name))
+
+
 def _linked_provider_edges(module_name, names):
-    skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
-    if skipped is not None:
+    skipped = _unlinked_imports(module_name)
+    if skipped:
         names = [name for name in names if name not in skipped and name.split(".", 1)[0] not in skipped]
     return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
@@ -3058,7 +3064,7 @@ def _named_provider_edges(module_name, source):
     source = _without_inactive_runtime_imports(source)
     found = []
     leaf = module_name.rsplit(".", 1)[-1]
-    unlinked = _UNLINKED_PROVIDER_EDGES.get(module_name, ())
+    unlinked = _unlinked_imports(module_name)
     # __weakref__ in __slots__ is not a use of the module.
     named_in = source.replace("__weakref__", "")
     named = {}
@@ -3169,6 +3175,9 @@ class _ScannedModule:
         return self._kept(
             "names of os", lambda: _pipeline_os_links.os_names_used(self.name, self.text(), self.library))
 
+    def rare_rows(self):
+        return _pipeline_rare_links.rare_rows_used(self.name, "" if self.library else self.text(), self.library)
+
     def sys_needs_module(self):
         return self._kept("sys", lambda: _pipeline_import_scan.sys_import_needs_module(self.text()))
 
@@ -3226,14 +3235,17 @@ def _library_source(module_name):
         return None
 
 
-def _admit_os_parts(links, seen, admit) -> bool:
-    """Add the parts of os that the program needs; whether there was a new one."""
+def _admit_program_parts(os_links, rare_links, seen, admit) -> bool:
+    """Add the parts of os and the rare imports that the program needs;
+    whether there was a new one."""
     before = len(seen)
-    if "os" in seen or "posix" in seen:
-        for module_name in links.modules():
-            path = _locate_native_stdlib_module_source(module_name)
-            if path is not None:
-                admit(module_name, path)
+    names = os_links.modules() if "os" in seen or "posix" in seen else []
+    for module_name in names + rare_links.modules(seen):
+        path = _locate_native_stdlib_module_source(module_name)
+        if path is not None:
+            for parent_name, parent_path in _native_stdlib_parent_package_sources(module_name):
+                admit(parent_name, parent_path)
+            admit(module_name, path)
     return len(seen) > before
 
 
@@ -3271,7 +3283,8 @@ def _expand_recursive_stdlib(
         queue.append(module_name)
 
     os_links = _pipeline_os_links.OsLinks(_library_source)
-    while queue or _admit_os_parts(os_links, seen, admit_provider):
+    rare_links = _pipeline_rare_links.RareLinks()
+    while queue or _admit_program_parts(os_links, rare_links, seen, admit_provider):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:
@@ -3294,7 +3307,7 @@ def _expand_recursive_stdlib(
                 include_same_package_absolute=True,
             ):
                 if (_native_stdlib_root_for_path(relative_src) is None
-                        or relative_mod in _UNLINKED_PROVIDER_EDGES.get(cur_mod, ())):
+                        or relative_mod in _unlinked_imports(cur_mod)):
                     continue
                 for parent_mod, parent_src in _native_stdlib_parent_package_sources(
                     relative_mod
@@ -3302,6 +3315,7 @@ def _expand_recursive_stdlib(
                     admit_provider(parent_mod, parent_src)
                 admit_provider(relative_mod, relative_src)
         os_links.add(current.os_names())
+        rare_links.add(current.rare_rows())
         import_names, lazy_import_names = current.imports()
         if not current.library:
             source = current.text()
@@ -3404,7 +3418,8 @@ def _expand_required_native_builtin_providers(
 
     queue_i = 0
     os_links = _pipeline_os_links.OsLinks(_library_source)
-    while queue_i < len(queue) or _admit_os_parts(os_links, seen, admit):
+    rare_links = _pipeline_rare_links.RareLinks()
+    while queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit):
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:
@@ -3414,9 +3429,10 @@ def _expand_required_native_builtin_providers(
         if current.library:
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if (_native_stdlib_root_for_path(local_src) is not None
-                        and local_mod not in _UNLINKED_PROVIDER_EDGES.get(mod_name, ())):
+                        and local_mod not in _unlinked_imports(mod_name)):
                     admit(local_mod, local_src)
         os_links.add(current.os_names())
+        rare_links.add(current.rare_rows())
         projected = {}
         import_names = current.imports()[1]
         if not current.library:

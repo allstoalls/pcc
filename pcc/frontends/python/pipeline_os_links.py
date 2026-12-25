@@ -235,6 +235,23 @@ def _defined_names(source):
     return names
 
 
+def reaches_names_at_run_time(source):
+    """Whether a module of the application can reach modules or their names
+    in a way that its text does not show."""
+    if "pickle.load" in source or "Unpickler(" in source:
+        return True  # a pickle can name any function
+    if ("from sys import" in source and "modules" in source
+            or "from pickle import" in source and ("load" in source or "Unpickler" in source)):
+        return True
+    for text in _DYNAMIC:
+        if text in source:
+            return True
+    for word in _DYNAMIC_WORDS:
+        if _has_word(source, word):
+            return True
+    return False
+
+
 def os_names_used(module_name, source, library):
     """The names that one module of the program needs of os, or None when it
     may need any."""
@@ -245,16 +262,8 @@ def os_names_used(module_name, source, library):
     if (module_name != "pickle" and ("pickle.load" in source or "Unpickler(" in source)
             and (not library or "import pickle" in source or "from pickle " in source)):
         return None  # a pickle can name any function
-    if not library:
-        if ("from sys import" in source and "modules" in source
-                or "from pickle import" in source and ("load" in source or "Unpickler" in source)):
-            return None
-        for text in _DYNAMIC:
-            if text in source:
-                return None
-        for word in _DYNAMIC_WORDS:
-            if _has_word(source, word):
-                return None
+    if not library and reaches_names_at_run_time(source):
+        return None
     found = ["expanduser"] if "expanduser" in source else []
     if "os" not in source or library and not _imports_os(source):
         return found
