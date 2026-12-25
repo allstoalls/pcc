@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -682,6 +683,46 @@ def _split_shared_ordinary_pressure_batch(plan, rows):
     return plan
 
 
+# #55, macOS C++ ordinary batch 020: 74 nodes shared one loadgroup.  The first
+# 73 completed calls on that key consumed 85.68s of the 90s session; the last
+# node's setup was recorded at 88.18s. No terminal call or session exit was
+# observed. This does not attribute the timeout to that node. Only this exact
+# module packing needs two sequential guards. Keep every whole module and
+# the resource-only marker; unrelated session-affinity groups cannot be cut.
+_CPP_DARWIN_OWNED = ("cpp-darwin-owned",)
+_CPP_DARWIN_SERIAL_PACK = (
+    ("tests/cpp/test_cpp_thread_objects.py", _CPP_DARWIN_OWNED, 12),
+    ("tests/cpp/test_cpp_three_way_comparison.py", _CPP_DARWIN_OWNED, 6),
+    ("tests/cpp/test_cpp_trivial_destructors.py", _CPP_DARWIN_OWNED, 7),
+    ("tests/cpp/test_cpp_tuple_header.py", _CPP_DARWIN_OWNED, 3),
+    ("tests/cpp/test_cpp_tuple_language_forms.py", _CPP_DARWIN_OWNED, 4),
+    ("tests/cpp/test_cpp_type_traits.py", _CPP_DARWIN_OWNED, 7),
+    ("tests/cpp/test_cpp_union_functions.py", _CPP_DARWIN_OWNED, 15),
+    ("tests/cpp/test_cpp_unique_ptr.py", (), 3),
+    ("tests/cpp/test_cpp_unit_local_classes.py", _CPP_DARWIN_OWNED, 9),
+    ("tests/cpp/test_cpp_unordered_containers.py", _CPP_DARWIN_OWNED, 11),
+)
+
+
+def _split_cpp_darwin_serial_pack(plan, resource_groups):
+    # batches() has already kept modules and all non-resource groups atomic.
+    # Decline changed markers, module boundaries or sizes. Slice the existing
+    # rows (including gates/metadata), not a regenerated node selection.
+    if _CPP_DARWIN_OWNED[0] not in resource_groups:
+        return plan
+    for i, batch in enumerate(plan):
+        if len(batch) != sum(n for _, _, n in _CPP_DARWIN_SERIAL_PACK):
+            continue
+        spans = tuple((file, groups, sum(1 for _ in rows))
+                      for (file, groups), rows in groupby(
+                          batch, lambda row: (row["file"], tuple(row["groups"]))))
+        if spans == _CPP_DARWIN_SERIAL_PACK:
+            # First four modules contributed 45.71s of the serial call work.
+            cut = sum(n for _, _, n in spans[:4])
+            return plan[:i] + [batch[:cut], batch[cut:]] + plan[i + 1:]
+    return plan
+
+
 def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=(), platform=None):
     """Schedule only explicitly independent native compiler witnesses separately."""
     # Linux C++ spent most of its job starting fresh workers across 48
@@ -689,6 +730,8 @@ def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=()
     ordinary_target = 450 if domain == "cpp" and platform == "linux-x86_64" else 250
     plan = batches(rows, lane, resource_groups=resource_groups, compile_files=compile_files,
                    ordinary_target=ordinary_target)
+    if domain == "cpp" and lane == "ordinary" and platform == "macos-arm64":
+        return _split_cpp_darwin_serial_pack(plan, resource_groups)
     if domain == "cpp" and lane == "reference" and platform == "linux-x86_64":
         for label, file, function, nodes in CPP_REFERENCE_EXACT_OWNERS:
             plan = _cpp_reference_owner_batches(plan, rows, label, file, function, nodes)
