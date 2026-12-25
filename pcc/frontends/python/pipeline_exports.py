@@ -11,7 +11,9 @@ import os
 
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
-from pcc.frontends.python.codegen.class_override_index import annotate_descendant_class_facts
+from pcc.frontends.python.codegen.class_override_index import (
+    LIBRARY_CLASS, annotate_descendant_class_facts, open_library_classes,
+)
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.raw_pointer_types import resolve_raw_pointer_annotation
 from pcc.frontends.python.pipeline_modes import PyPipelineError
@@ -2452,10 +2454,11 @@ _NEEDS_OBJECT_WIRE = ', "needs_object": true'
 
 
 def own_derived_classes(module_exports, derived_class_map) -> dict:
-    """The derived class of each class of one module that has a single one."""
+    """The derived class of each class of one module that has a single one. A
+    library class can have any others."""
     result = {}
     for name, info in module_exports.items():
-        if isinstance(info, dict) and info.get("kind") == "class":
+        if isinstance(info, dict) and info.get("kind") == "class" and not info.get(LIBRARY_CLASS):
             derived = derived_class_map.get(name)
             if isinstance(derived, (tuple, list)) and len(derived) == 2 and isinstance(derived[0], str):
                 result[name] = (derived[0], derived[1])
@@ -2688,10 +2691,13 @@ def _write_native_exports_wire(
     module_dependencies=None,
     contextual_modules=(),
     contextual_host_exports=None,
+    library_modules=(),
 ) -> None:
     # A module's compile reads only its dependencies' exports; subclasses
     # defined downstream reach it through these facts on its own classes.
     annotate_descendant_class_facts(native_exports)
+    if library_modules:
+        open_library_classes(native_exports, library_modules)
     if module_dependencies is not None:
         _write_indexed_native_exports_wire(
             path,

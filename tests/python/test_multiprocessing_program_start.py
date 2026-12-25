@@ -208,7 +208,7 @@ def test_entry_cache_admission_distinguishes_owned_hooks_from_same_named_shadows
     for index, content in ((0, b"owned entry"), (3, b"unrelated import")):
         artifact = work / "object.pco"
         artifact.write_bytes(content)
-        Path(cache.inputs_path(str(work), index)).write_text("pcc.module-object.v1\nprogram\tyes\tapp")
+        Path(cache.inputs_path(str(work), index)).write_text(cache._SCHEMA + "\nprogram\tyes\tapp")
         owned.store(index, str(work), str(artifact), False, False, 12)
         assert program(sources).read(index)[3] == content
 
