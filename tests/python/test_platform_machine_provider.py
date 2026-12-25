@@ -42,6 +42,11 @@ def test_native_compiled_sibling_machine(tmp_path, pcc_runtime_archive):
         # bootstrap or an unselected platform-only integration test.
         suffix = Path(__file__).resolve().parents[1] / "fixtures/native/windows_subprocess_shell_program.py"
         program += "\n" + suffix.read_text(encoding="utf-8")
+        # The same Windows provider now reaches stock platform._win32_ver's
+        # real registry fallback, so qualify read-only key/query/close semantics
+        # in the existing selected native wheel gate.
+        registry = suffix.with_name("windows_winreg_read_program.py")
+        program += "\n" + registry.read_text(encoding="utf-8")
         workdir = tmp_path / "work"
         workdir.mkdir()
         input_file = tmp_path / "input.txt"
@@ -70,6 +75,10 @@ def test_native_compiled_sibling_machine(tmp_path, pcc_runtime_archive):
         assert "timeout 0.125" in windows_reference and "7 exit /b 7" in windows_reference
         assert repr("é\r\n") in windows_reference  # cp65001, real codec path
         assert repr(sample + "\n") in windows_reference  # real locale decoding
+        assert any(line.startswith("registry-current-type ") for line in windows_reference)
+        assert any(line.startswith("registry-edition ") for line in windows_reference)
+        assert any(line.startswith("registry-missing 2 2 ") for line in windows_reference)
+        assert "registry-ownership True" in windows_reference
     executable = tmp_path / ("probe.exe" if os.name == "nt" else "probe")
     # Passing the module object into call_module keeps the call out of any
     # direct lowering of platform.machine().

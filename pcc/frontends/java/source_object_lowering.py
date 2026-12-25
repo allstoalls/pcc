@@ -8,15 +8,18 @@ final static field and a literal are borrowed; every other reference result is
 owned by the expression that uses it and dropped after that use. An operand
 borrowed from a local is retained first when a later operand assigns the local.
 
-There is no unwinding: `try` is rejected, so an exception always ends the
-program through PccRuntime.uncaught. That call does not return, and process
-exit retires the abandoned frames.
+Java throws through the shared return-address-mark walker. This first phase
+adds pass marks only: `try` is still rejected, so no landing can enter a Java
+frame. PccRuntime.uncaught retains its terminal reporting behavior; process
+exit still retires the abandoned frames. No handle cleanup has moved across
+a throw.
 """
 from collections import deque
 
+from pcc.backend.self_backend_unwind import SITE
 from pcc.ir.compat import ir
 
-from .artifact import JavaCompilation, method_symbol
+from .artifact import JavaCompilation, method_body_symbol, method_symbol
 from .diagnostics import UnsupportedJava
 from .floating_semantics import converted_constant
 from .integer_semantics import emit_binary
@@ -117,12 +120,35 @@ class ObjectLowerer(SourceLowerer):
             receiver = [] if "static" in method.modifiers else [POINTER]
             signature = ir.FunctionType(self.lane(method.result), [
                 *receiver, *(self.lane(dtype) for dtype in method.parameter_types)])
-            function = ir.Function(self.module, signature, method_symbol(*key))
-            if self.project.is_library(self.project.program_of(method.owner)):
-                function.linkage = "internal"
+            foreign_entry = not self.project.is_library(self.project.program_of(method.owner))
+            symbol = method_body_symbol(*key) if foreign_entry else method_symbol(*key)
+            function = ir.Function(self.module, signature, symbol)
+            function.linkage = "internal"
             self.functions[key] = function
             self.pending.append((self.lower_method, method, function))
+            if foreign_entry:
+                self.export_boundary(key, signature, function)
         return self.functions[key]
+
+    def export_boundary(self, key, signature, body):
+        """Keep the public ABI, but never carry a Java handle into foreign EH.
+
+        C++ can call a Java symbol from a marked handler region. The public
+        thunk makes one explicitly unmarked, non-tail call to the private
+        body, so a Java walk stops before it can enter that foreign frame.
+        The site intrinsic also excludes this frame from the backend's tail
+        call planner. Internal Java calls and vtables only name `body`.
+        No parameter or result ownership changes at this boundary.
+        """
+        function = ir.Function(self.module, signature, method_symbol(*key))
+        b = ir.IRBuilder(function.append_basic_block("foreign_entry"))
+        site = self.runtime.external(SITE, ir.VoidType(), [I32])
+        b.call(site, [ir.Constant(I32, -1)])
+        result = b.call(body, list(function.args), tail=False)
+        if signature.return_type == ir.VoidType():
+            b.ret_void()
+        else:
+            b.ret(result)
 
     def library(self, owner, name, signature):
         for method in self.project.members(self.project.program_of(owner)).methods[name]:
@@ -193,7 +219,7 @@ class ObjectLowerer(SourceLowerer):
         if plan is not None:
             self.load_captures(plan)
         elif "static" in method.modifiers and self.needs_initialization(self.project.program_of(method.owner)):
-            self.builder.call(self.guard(self.project.program_of(method.owner)), [])
+            self.language_call(self.guard(self.project.program_of(method.owner)), [])
         self.statement(method.body)
         assert self.builder.block.is_terminated or method.result == "void", "source sema admitted a missing return"
         self.end()
@@ -202,6 +228,37 @@ class ObjectLowerer(SourceLowerer):
         """Retire every handle the frame owns, before a return."""
         for slot in self.owned_slots:
             self.runtime.drop(self.builder, self.builder.load(slot))
+
+    def language_call(self, function, arguments, builder=None):
+        """A Java call whose exception may cross this frame (no landing yet)."""
+        b = self.builder if builder is None else builder
+        site = self.runtime.external(SITE, ir.VoidType(), [I32])
+        b.call(site, [ir.Constant(I32, 0)])
+        return b.call(function, arguments)
+
+    def throw_handle(self, value):
+        """Move one owning Java handle to the terminal throw route.
+
+        Null has no owning handle. The existing nullReference body constructs
+        a NullPointerException and enters this same route. A non-null handle
+        remains a registered managed root while the walker uses its opaque
+        address. The walker only passes Java frames in this phase and returns
+        at the first unmarked caller; the unmarked report call stays terminal.
+        """
+        b = self.builder
+        throwing = self.function.append_basic_block("throw_nonnull")
+        null_throw = self.function.append_basic_block("throw_null")
+        b.cbranch(b.icmp_unsigned("==", value, NULL), null_throw, throwing)
+        b.position_at_end(null_throw)
+        self.language_call(self.library(TRAPS, "nullReference", "()V"), [])
+        b.unreachable()
+        b.position_at_end(throwing)
+        frame = self.runtime.external("llvm.frameaddress.p0", POINTER, [I32])
+        unwind = self.runtime.external("__pcc_unwind", ir.VoidType(), [POINTER, POINTER])
+        frame_pointer = b.call(frame, [ir.Constant(I32, 0)])
+        b.call(unwind, [value, frame_pointer])
+        b.call(self.library(TRAPS, "uncaught", "(Ljava/lang/Throwable;)V"), [value])
+        b.unreachable()
 
     def branch_to_trap(self, bad, trap):
         ready = self.function.append_basic_block("checked")
@@ -212,7 +269,7 @@ class ObjectLowerer(SourceLowerer):
         """One block per function for an exception without operands."""
         block = self.function.append_basic_block(name)
         builder = ir.IRBuilder(block)
-        builder.call(self.library(TRAPS, name, "()V"), [])
+        self.language_call(self.library(TRAPS, name, "()V"), [], builder)
         builder.unreachable()
         return block
 
@@ -221,7 +278,7 @@ class ObjectLowerer(SourceLowerer):
         saved, ready = self.builder.block, self.function.append_basic_block("checked")
         self.builder.cbranch(bad, block, ready)
         self.builder.position_at_end(block)
-        self.builder.call(self.library(TRAPS, name, signature), arguments())
+        self.language_call(self.library(TRAPS, name, signature), arguments())
         self.builder.unreachable()
         self.builder.position_at_end(ready)
         assert saved.is_terminated
@@ -290,7 +347,7 @@ class ObjectLowerer(SourceLowerer):
                 return
             current = (self.project.program_of(current.superclass.class_name)
                        if current.superclass is not None else None)
-        self.builder.call(self.guard(program), [])
+        self.language_call(self.guard(program), [])
 
     def lower_initializer(self, program, function):
         plan = self.project.analysis.static_plan(program)
@@ -313,7 +370,7 @@ class ObjectLowerer(SourceLowerer):
             parents = [] if program.superclass is None else [self.project.program_of(program.superclass.class_name)]
             for parent in (*parents, *self.default_interfaces(program)):
                 if self.needs_initialization(parent):
-                    self.builder.call(self.guard(parent), [])
+                    self.language_call(self.guard(parent), [])
         self.run_steps(self.static_steps(program))
         self.leave()
         self.builder.store(self.builder.sub(self.builder.load(depth), ir.Constant(I32, 1)), depth)
@@ -433,7 +490,7 @@ class ObjectLowerer(SourceLowerer):
             self.trap_if(self.builder.icmp_unsigned(">=", index, length), "index", "(II)V", lambda: [index, length])
             self.builder.ret(self.builder.sext(index, I64))
             self.function, self.builder, self.null_trap, self.this_handle = saved
-        return self.builder.call(self.runtime.helper("component", I64, [POINTER, I32], emit), [array, index])
+        return self.language_call(self.runtime.helper("component", I64, [POINTER, I32], emit), [array, index])
 
     def load_component(self, array, index, dtype):
         if is_reference(dtype):
@@ -473,7 +530,7 @@ class ObjectLowerer(SourceLowerer):
             self.builder.position_at_end(done)
             self.builder.ret_void()
             self.function, self.builder = saved
-        self.builder.call(self.runtime.helper("store_check", ir.VoidType(), [POINTER, POINTER], emit), [array, value])
+        self.language_call(self.runtime.helper("store_check", ir.VoidType(), [POINTER, POINTER], emit), [array, value])
 
     # Reference values ----------------------------------------------------
 
@@ -639,7 +696,7 @@ class ObjectLowerer(SourceLowerer):
 
     def concatenate(self, left, right):
         function = self.library(TRAPS, "concat", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;")
-        result = self.builder.call(function, [left[0], right[0]])
+        result = self.language_call(function, [left[0], right[0]])
         self.release(*left)
         self.release(*right)
         return result, True
@@ -653,13 +710,13 @@ class ObjectLowerer(SourceLowerer):
         if node.dtype == STRING:
             return value, owned
         if is_reference(node.dtype):
-            result = self.builder.call(self.library(TRAPS, "text", "(Ljava/lang/Object;)Ljava/lang/String;"), [value])
+            result = self.language_call(self.library(TRAPS, "text", "(Ljava/lang/Object;)Ljava/lang/String;"), [value])
             self.release(value, owned)
             return result, True
         dtype = node.dtype if node.dtype in ("boolean", "char", "long") else "int"
         lane = {"boolean": "Z", "char": "C", "int": "I", "long": "J"}[dtype]
         function = self.library(STRING.class_name, "valueOf", "(" + lane + ")Ljava/lang/String;")
-        return self.builder.call(function, [self.to_abi(value, dtype)]), True
+        return self.language_call(function, [self.to_abi(value, dtype)]), True
 
     def value_mutation(self, node):
         return self.mutate(node, True)
@@ -693,7 +750,7 @@ class ObjectLowerer(SourceLowerer):
     def construct(self, handle, constructor, arguments):
         values = self.evaluate(arguments)
         if constructor.owner != OBJECT.class_name:
-            self.builder.call(self.function_of(constructor), [
+            self.language_call(self.function_of(constructor), [
                 handle, *self.lanes(constructor.parameter_types, values)])
         for value in values:
             self.release(*value)
@@ -808,7 +865,7 @@ class ObjectLowerer(SourceLowerer):
             self.null_check(target[0])
             lanes.insert(0, target[0])
         function = self.dispatch(invocation, receiver, lanes)
-        result = self.builder.call(function, lanes)
+        result = self.language_call(function, lanes)
         for value in values:
             self.release(*value)
         if target is not None:
@@ -914,12 +971,12 @@ class ObjectLowerer(SourceLowerer):
         self.null_check(handle)
         lane = {"boolean": "Z", "byte": "B", "short": "S", "char": "C", "int": "I", "long": "J"}[primitive]
         function = self.library(BOX_NAMES[primitive], primitive + "Value", "()" + lane)
-        return self.from_abi(self.builder.call(function, [handle]), primitive)
+        return self.from_abi(self.language_call(function, [handle]), primitive)
 
     def box(self, value, primitive):
         lane = {"boolean": "Z", "byte": "B", "short": "S", "char": "C", "int": "I", "long": "J"}[primitive]
         function = self.library(BOX_NAMES[primitive], "valueOf", "(" + lane + ")L" + BOX_NAMES[primitive] + ";")
-        return self.builder.call(function, [self.to_abi(value, primitive)])
+        return self.language_call(function, [self.to_abi(value, primitive)])
 
     def stored(self, put):
         """A store that copies: the value itself remains the expression's result."""
@@ -1081,9 +1138,7 @@ class ObjectLowerer(SourceLowerer):
         elif kind == "return":
             self.return_value(node)
         elif kind == "throw":
-            value = self.own(node.children[0])
-            self.builder.call(self.library(TRAPS, "uncaught", "(Ljava/lang/Throwable;)V"), [value])
-            self.builder.unreachable()
+            self.throw_handle(self.own(node.children[0]))
         elif kind == "assert":
             if self.assertions:
                 condition, failure = node.children
@@ -1133,7 +1188,7 @@ class ObjectLowerer(SourceLowerer):
             function.linkage = "internal"
             self.instance_steps[program.name] = function
             self.pending.append((self.lower_instance_initializers, program, function))
-        self.builder.call(self.instance_steps[program.name], [self.this_handle])
+        self.language_call(self.instance_steps[program.name], [self.this_handle])
 
     def lower_instance_initializers(self, program, function):
         plan = self.project.analysis.instance_plan(program)
@@ -1196,7 +1251,7 @@ class ObjectLowerer(SourceLowerer):
             handle = self.builder.load(iterator)
             self.null_check(handle)
             code = self.dispatch(invocation, IteratorOperand(invocation), [handle])
-            return self.builder.call(code, [handle])
+            return self.language_call(code, [handle])
         self.loop(node, lambda: step(has_next), lambda: (step(following), True))
         self.replace(iterator, NULL)
 
