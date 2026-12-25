@@ -233,7 +233,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "module_sys_attribute", "threading_replaced_class", "threading_native_members",
               "threading_deprecated_names", "file_state_checks", "replaced_import_function",
               "asyncgen_hooks", "running_frames", "pyexpat_module", "module_type_calls",
-              "builtin_functions"):
+              "builtin_functions", "builtin_type_dir"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "multiprocessing_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):
