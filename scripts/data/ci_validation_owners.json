@@ -8069,6 +8069,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_same_object_initialization.py::test_programs_run_natively_with_owned_compile_assemble_and_link[object-of-a-named-member]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_same_object_initialization.py::test_programs_run_natively_with_owned_compile_assemble_and_link[union-copy]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

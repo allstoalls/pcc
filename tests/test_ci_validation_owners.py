@@ -46,7 +46,7 @@ CPP_DARWIN_FEATURES = {
     "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "qualified_member_access": 2, "qualified_template_types": 3, "range_loops": 12,
     "ranges_header": 3, "ratio_header": 1, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "restricted_pointers": 1,
     "result_paths": 1, "retained_class_templates": 11, "returned_lists_and_function_names": 2, "rvalue_references": 34,
-    "same_object_initialization": 17, "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
+    "same_object_initialization": 18, "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
     "specialization_bound_templates": 6, "static_cast_objects": 14, "static_class_arrays": 2,
     "static_tables_and_instantiations": 6, "static_variable_templates": 1, "std_function": 7,
     "stream_headers": 8, "string_class": 2, "string_conversions": 1, "string_literal_operators": 1, "structured_bindings": 8, "subscript_operators": 1, "system_error_header": 1, "tag_dispatch_templates": 2, "template_addresses": 3, "template_argument_lanes": 17, "template_class_results": 7, "template_defaults": 2,
@@ -398,8 +398,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1137 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1190 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 1138 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1191 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 408
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one

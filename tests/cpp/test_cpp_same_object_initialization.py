@@ -124,6 +124,11 @@ struct B { int x; }; struct D : B {}; struct E {}; struct F : E { int n; }; int 
   int g(E, int k) { return k; } int cpp_test_entry() { D d; d.x = 4; F w; w.n = 3; const D c = d;
   return f(d) + f(c) * 10 + g(w, w.n) * 100 + f(D(d)) * 1000 + g(F(w), 5) * 10000; }
 '''),
+    ('object-of-a-named-member', 233654, r'''
+struct P { int x, y; }; struct N { P first; int k; }; struct Q { N n; P p; }; int cpp_test_entry() { P b{3, 4};
+  Q q{.n = {.first = b, .k = 2}, .p = {.y = 5}}; Q r{{.first = {.x = 6}}, {b}}; N n{.first = {b}};
+  return q.n.first.y + q.p.y * 10 + r.n.first.x * 100 + r.p.x * 1000 + n.first.x * 10000 + q.n.k * 100000; }
+'''),
 )
 INVALID = (
     'struct P{int x,y;};struct Q{int x,y;};Q q{};P p{q};',

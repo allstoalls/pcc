@@ -262,7 +262,8 @@ def same_object(initializer, dtype):
 
     The object of a derived class counts too. It initializes the whole aggregate, not the first member.
     """
-    if (len(initializer.clauses) != 1 or isinstance(initializer.clauses[0], ListInitializer)
+    if (initializer.designators is not None  # `{.member = object}` is never a copy.
+            or len(initializer.clauses) != 1 or isinstance(initializer.clauses[0], ListInitializer)
             or initializer.union_member is not None or not unqualified(dtype).definition.aggregate):
         return None
     clause = initializer.clauses[0]
