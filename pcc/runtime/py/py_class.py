@@ -137,6 +137,8 @@ from pcc.unsafe import (
 
 py_class_special_thread_exit = extern("py_class_special_thread_exit", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
+py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
+py_threading_member = extern("py_threading_member", (c_ptr, c_ptr), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -5510,6 +5512,22 @@ def py_instance_new(cls) -> c_ptr:
     return ptr_add(inst, 0)
 
 
+def _sync_object_field(o, idx: int):
+    """NEW field ``idx`` that a method of threading.Event and the like reads
+    on the runtime's own object, or NULL."""
+    cls = py_threading_class_of(o)
+    if ptr_is_null(cls) != 0:
+        return null()
+    value = null()
+    names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    if ptr_is_null(names) == 0 and idx >= 0 and idx < load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        name = load_ptr(names, idx * C_POINTER_SIZE)
+        if ptr_is_null(name) == 0:
+            value = py_threading_member(o, name)
+    py_decref(cls)
+    return value
+
+
 @c_abi_export("py_instance_get_field")
 def py_instance_get_field(inst, idx: int):
     # Every static `self.field` read lands here.  With the read barrier off,
@@ -5523,7 +5541,7 @@ def py_instance_get_field(inst, idx: int):
             return null()
         tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
-            return null()
+            return _sync_object_field(inst, idx)
         cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
         if ptr_is_null(cls) != 0:
             return null()
@@ -5545,7 +5563,9 @@ def py_instance_get_field(inst, idx: int):
             return _instance_unbound_field_read(inst, cls, idx)
         return field
     if not _ptr_is_instance(inst):
-        return null()
+        if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or pcc_gc_pointer_is_managed(inst) == 0:
+            return null()
+        return _sync_object_field(inst, idx)
     if idx < 0:
         return null()
     # Validation heals its own local copy. Derive every subsequent slot from

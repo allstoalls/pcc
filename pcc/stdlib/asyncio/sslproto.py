@@ -14,7 +14,7 @@ from . import constants
 from . import exceptions
 from . import protocols
 from . import transports
-from ._reports import logger
+from .log import logger
 
 if ssl is not None:
     SSLAgainErrors = (ssl.SSLWantReadError, ssl.SSLSyscallError)

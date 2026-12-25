@@ -227,14 +227,17 @@ If False, write() will raise OSError."""
     def _checkSeekable(self):
         if self.seekable() is not True:
             raise UnsupportedOperation("File or stream is not seekable.")
+        return True
 
     def _checkReadable(self):
         if self.readable() is not True:
             raise UnsupportedOperation("File or stream is not readable.")
+        return True
 
     def _checkWritable(self):
         if self.writable() is not True:
             raise UnsupportedOperation("File or stream is not writable.")
+        return True
 
     def fileno(self):
         """Return underlying file descriptor if one exists.

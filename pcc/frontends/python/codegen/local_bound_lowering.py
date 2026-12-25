@@ -36,7 +36,7 @@ from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.hoist_boxing import (
-    CELL_READ, CELL_UNBOUND, closure_boxed_parameters, function_local_bindings,
+    CELL_READ, function_cells, function_local_bindings,
 )
 from pcc.frontends.python.assignment_expressions import written_name
 
@@ -204,16 +204,7 @@ def snapshot_local_bindings(host):
             or host._module_has_c_abi_export or host._generator_ctx_stack
             or getattr(host, "_class_namespace_context", None) is not None):
         return None
-    cells = set(closure_boxed_parameters(host, fd))
-    for statement in fd.body:
-        # hoist_boxing initializes local cells with a single internal NULL.
-        if (isinstance(statement, Assign) and len(statement.targets) == 1
-                and isinstance(statement.targets[0], Name)
-                and isinstance(statement.value, ListExpr) and len(statement.value.elems) == 1):
-            element = statement.value.elems[0]
-            if (isinstance(element, Call) and isinstance(element.func, Name)
-                    and element.func.ident == CELL_UNBOUND):
-                cells.add(statement.targets[0].ident)
+    cells = set(function_cells(host, fd))
     # A frame lists its own names before the ones it captures.
     captured = host._hoisted_capture_params.get(fd.name) or ()
     # ``*args`` and ``**kwargs`` follow every named parameter in a frame.

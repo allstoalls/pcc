@@ -61,8 +61,8 @@ from pcc.unsafe import (
 )
 
 # PyFrameRecord: {func 0, file 8, source 16, line i32 24, flags i32 28,
-# carets i64 32}.
-_FRAME_RECORD_SIZE = 40
+# carets i64 32, code 40}. ``code`` is the definition's descriptor or NULL.
+_FRAME_RECORD_SIZE = 48
 _RECORD_OWNS_TEXTS = 1
 _RECORD_IN_CHAIN = 2
 # A frame of the evaluator whose texts and line have not been read. The head
@@ -105,6 +105,14 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
+py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
+py_builtin_member_begin = extern(
+    "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_builtin_member_captures = extern("py_builtin_member_captures", (), c_ptr)
+py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
+py_builtin_member_receiver_error = extern(
+    "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
+py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
@@ -114,8 +122,6 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-py_sys_stream_state = extern("py_sys_stream_state", (c_int64,), c_int64)
-py_print_to_assigned_stderr = extern("py_print_to_assigned_stderr", (c_ptr,), c_void)
 
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -156,9 +162,6 @@ pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 py_handled_exception_slot = extern("py_handled_exception_slot", (), c_ptr)
-py_exc_traceback_format_exc_abi = extern("py_exc_traceback_format_exc", (c_ptr,), c_ptr)
-py_exc_traceback_print_exc_abi = extern("py_exc_traceback_print_exc", (c_ptr,), c_void)
-define_global_i32("pcc_traceback_current_map", 2)
 
 py_runtime_error_if_unset_abi = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
 pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
@@ -382,6 +385,11 @@ def py_exc_append_frame_carets(
     store_i32(fr, 24, line)
     store_i32(fr, 28, 0)
     store_i64(fr, 32, carets)
+    # The frame that the exception leaves is still the innermost one.
+    active = py_frame_top()
+    if ptr_is_null(active) == 0:
+        active = load_ptr(active, _FRAME_RECORD_DESC)
+    store_ptr(fr, 40, active)
     store_i32(exc, 56, n_frames + 1)
 
 
@@ -416,6 +424,7 @@ def py_exc_take_frames(destination, source) -> None:
             store_i32(moved, 24, load_i32(record, 24))
             store_i32(moved, 28, load_i32(record, 28) & 1)  # owned strings; not in a chain
             store_i64(moved, 32, load_i64(record, 32))
+            store_ptr(moved, 40, load_ptr(record, 40))
             store_i32(destination, 56, n_frames + 1)
         else:
             # Owned by neither exception now: release its strings.
@@ -909,70 +918,6 @@ def py_exc_traceback_format_exc(exc):
     return result
 
 
-@c_abi_export("py_exc_traceback_print_exc")
-def py_exc_traceback_print_exc(exc) -> None:
-    b = _tb_buf_new()
-    if ptr_is_null(b) != 0:
-        return
-    _tb_format_into(b, exc, 0)
-    buf = load_ptr(b, 0)
-    length: int = load_i64(b, 8)
-    if ptr_is_null(buf) == 0:
-        if length > 0:
-            write(2, buf, length)
-        free(buf)
-    free(b)
-
-
-def _tb_current_finish(slots):
-    # The formatter result is published before either operand cleanup or
-    # frame retirement. Keep its NEW owner through the final raw ABI handoff.
-    py_cleanup_one_root_preserving_exception(slots)
-    result = ptr_add(slots, C_POINTER_SIZE)
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_slot(result)
-
-
-def _tb_current_call(print_only: int):
-    # This module is built without implicit polls. All managed state is in
-    # registered slots before any allocating call. The dynamic handled slot
-    # belongs to the caller's still-live handler, including across ordinary
-    # provider/helper function calls; pending TLS is not the handled state.
-    slots = stack_alloc(2 * C_POINTER_SIZE)
-    memset(slots, 0, 2 * C_POINTER_SIZE)
-    pcc_gc_frame_enter(global_addr("pcc_traceback_current_map"), slots)
-    source = py_handled_exception_slot()
-    if ptr_is_null(source) == 0:
-        if pcc_gc_root_copy(slots, source) < 0:
-            _tb_error(cstr("handled exception owner acquisition failed"))
-            return _tb_current_finish(slots)
-    if print_only != 0:
-        py_exc_traceback_print_exc_abi(load_ptr(slots, 0))
-        pcc_gc_store_root(ptr_add(slots, C_POINTER_SIZE), global_load_ptr("py_None"))
-    else:
-        store_ptr(slots, C_POINTER_SIZE, py_exc_traceback_format_exc_abi(load_ptr(slots, 0)))
-        _tb_adopt(ptr_add(slots, C_POINTER_SIZE))
-    return _tb_current_finish(slots)
-
-
-@c_abi_export("py_exc_traceback_format_current")
-def py_exc_traceback_format_current():
-    """NEW text for the dynamically handled exception, or NoneType: None."""
-    return _tb_current_call(0)
-
-
-@c_abi_export("py_exc_traceback_print_current")
-def py_exc_traceback_print_current() -> None:
-    if py_sys_stream_state(2) == 0:
-        # The shared result is the immortal None singleton on this branch.
-        _tb_current_call(1)
-        return
-    text = _tb_current_call(0)
-    if ptr_is_null(text) == 0:
-        py_print_to_assigned_stderr(text)
-        py_decref(text)
-
-
 @c_abi_export("py_exc_handled_current")
 def py_exc_handled_current():
     """NEW reference to the exception being handled, or None: what
@@ -1056,6 +1001,67 @@ def _tb_adopt(slot) -> None:
     # any call. The barrier reloads under the relocation graph lock.
 
 
+def _frame_runs(code) -> int:
+    """Whether this thread is in a compiled function of the code object."""
+    record = py_frame_top()
+    while ptr_is_null(record) == 0:
+        if _is_source_record(record) == 0:
+            running = py_code_of(load_ptr(record, _FRAME_RECORD_DESC))
+            if ptr_is_null(running) != 0:
+                return -1
+            same: int = ptr_eq(running, code)
+            py_decref(running)
+            if same != 0:
+                return 1
+        record = load_ptr(record, _FRAME_RECORD_BACK)
+    return 0
+
+
+def _frame_clear_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """frame.clear(). The frame object of a function that was left holds none
+    of its variables, so there is nothing to do for it."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    result = null()
+    owner = cstr("frame")
+    if py_builtin_member_begin(args, slots, owner, cstr("clear"), 1, 0) == 0:
+        cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+        if _instance_like(load_ptr(slots, 0)) == 0 or py_isinstance(load_ptr(slots, 0), cls) == 0:
+            py_builtin_member_receiver_error(1, owner, cstr("clear"), load_ptr(slots, 0))
+        else:
+            code = py_obj_getattr(load_ptr(slots, 0), cstr("f_code"))
+            runs: int = -1
+            if ptr_is_null(code) == 0:
+                runs = _frame_runs(code)
+                py_decref(code)
+            if runs > 0:
+                py_raise_owned(py_exc_new(7, cstr("cannot clear an executing frame")))
+            elif runs == 0:
+                # Only that of a suspended function has no f_locals.
+                variables = py_obj_getattr(load_ptr(slots, 0), cstr("f_locals"))
+                if ptr_is_null(variables) != 0:
+                    py_clear_exception()
+                    py_raise_owned(py_exc_new(7, cstr("cannot clear an suspended frame")))
+                else:
+                    py_decref(variables)
+                    result = global_load_ptr("py_None")
+                    py_incref(result)
+    py_builtin_member_end(slots)
+    return result
+
+
+def _frame_class_add_clear(cls) -> int:
+    captures = py_builtin_member_captures()
+    if ptr_is_null(captures) != 0:
+        return -1
+    function = py_func_new_bound(_frame_clear_entry, captures, cstr("clear"), null())
+    py_decref(captures)
+    if ptr_is_null(function) != 0:
+        return -1
+    status: int = py_class_setattr_raw(cls, cstr("clear"), function)
+    py_decref(function)
+    return status
+
+
 def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
     mutex = _tb_cache_mutex()
     if ptr_is_null(mutex) or pcc_mutex_lock(mutex) != 0:
@@ -1079,6 +1085,8 @@ def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
     _tb_adopt(candidate)
     if ptr_is_null(load_ptr(candidate, 0)):
         return _tb_error(cstr("class cache allocation failed"))
+    if ptr_eq(cache, global_addr("py_frame_class_cache")) != 0 and _frame_class_add_clear(load_ptr(candidate, 0)) != 0:
+        return -1
     if pcc_mutex_lock(mutex) != 0:
         _tb_discard_class(candidate)
         return _tb_error(cstr("class cache publication lock failed"))
@@ -1214,12 +1222,15 @@ def _tb_new_entry(slots, index: int) -> int:
     source_line = load_ptr(fr, 16)
     line: int = load_i32(fr, 24)
     carets: int = load_i64(fr, 32)
+    code = load_ptr(fr, 40)
+    if _describes(code, func_name, filename) == 0:
+        code = null()
     if owned != 0:
         func_name = _tb_strdup(func_name)
         filename = _tb_strdup(filename)
         source_line = _tb_strdup(source_line)
     pcc_py_gc_minor_graph_unlock()
-    rc: int = _tb_new_entry_from(slots, func_name, filename, source_line, line, carets)
+    rc: int = _tb_new_entry_from(slots, func_name, filename, source_line, line, carets, code)
     if owned != 0:
         free(func_name)
         free(filename)
@@ -1228,7 +1239,20 @@ def _tb_new_entry(slots, index: int) -> int:
     return rc
 
 
-def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, carets: int) -> int:
+def _describes(descriptor, func_name, filename) -> int:
+    """Whether a record's names are those of the compiled definition
+    ``descriptor``. Only the evaluator knows the namespaces of its own."""
+    if (ptr_is_null(descriptor) != 0 or ptr_is_null(func_name) != 0 or ptr_is_null(filename) != 0
+            or ptr_eq(descriptor, global_addr("pcc_source_frame_code")) != 0
+            or load_i64(descriptor, _FRAME_DESC_IS_MODULE) == 2):
+        return 0
+    if strcmp(load_ptr(descriptor, _FRAME_DESC_NAME), func_name) != 0:
+        return 0
+    return 1 if strcmp(load_ptr(descriptor, _FRAME_DESC_FILENAME), filename) == 0 else 0
+
+
+def _tb_new_code(slots, func_name, filename, line: int) -> int:
+    """The code object, in _TB_CODE, of a frame that has no definition."""
     value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
     if _tb_new_instance(slots, _TB_CODE_CLASS, _TB_CODE) != 0:
         return -1
@@ -1242,7 +1266,16 @@ def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, caret
     if _tb_set_value(slots, _TB_CODE, cstr("co_qualname")) != 0:
         return -1
     store_ptr(value, 0, py_int_from_i64(line))
-    if _tb_set_value(slots, _TB_CODE, cstr("co_firstlineno")) != 0:
+    return _tb_set_value(slots, _TB_CODE, cstr("co_firstlineno"))
+
+
+def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, carets: int, definition) -> int:
+    value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    if ptr_is_null(definition) == 0:
+        store_ptr(slots, _TB_CODE * C_POINTER_SIZE, py_code_of(definition))
+        if ptr_is_null(load_ptr(slots, _TB_CODE * C_POINTER_SIZE)) != 0:
+            return -1
+    elif _tb_new_code(slots, func_name, filename, line) != 0:
         return -1
     if _tb_new_instance(slots, _TB_FRAME_CLASS, _TB_FRAME) != 0:
         return -1
@@ -1255,25 +1288,29 @@ def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, caret
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
-    # The record has no module: the namespace is the one of the file.
-    namespace = py_module_namespace_of_file(filename)
-    if ptr_is_null(namespace) == 0:
-        py_incref(namespace)
-        store_ptr(value, 0, namespace)
+    if ptr_is_null(definition) == 0:
+        if _frame_set_namespaces(slots, definition, 0) != 0:
+            return -1
     else:
-        store_ptr(value, 0, py_dict_new())
-    if _tb_set_value(slots, _TB_FRAME, cstr("f_globals")) != 0:
-        return -1
-    of_module: int = ptr_is_null(func_name)
-    if of_module == 0 and strcmp(func_name, cstr("<module>")) == 0:
-        of_module = 1
-    if of_module != 0 and ptr_is_null(namespace) == 0:
-        py_incref(namespace)
-        store_ptr(value, 0, namespace)
-    else:
-        store_ptr(value, 0, py_dict_new())
-    if _tb_set_value(slots, _TB_FRAME, cstr("f_locals")) != 0:
-        return -1
+        # The record has no module: the namespace is the one of the file.
+        namespace = py_module_namespace_of_file(filename)
+        if ptr_is_null(namespace) == 0:
+            py_incref(namespace)
+            store_ptr(value, 0, namespace)
+        else:
+            store_ptr(value, 0, py_dict_new())
+        if _tb_set_value(slots, _TB_FRAME, cstr("f_globals")) != 0:
+            return -1
+        of_module: int = ptr_is_null(func_name)
+        if of_module == 0 and strcmp(func_name, cstr("<module>")) == 0:
+            of_module = 1
+        if of_module != 0 and ptr_is_null(namespace) == 0:
+            py_incref(namespace)
+            store_ptr(value, 0, namespace)
+        else:
+            store_ptr(value, 0, py_dict_new())
+        if _tb_set_value(slots, _TB_FRAME, cstr("f_locals")) != 0:
+            return -1
     pcc_gc_store_root(value, global_load_ptr("py_None"))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_generator")) != 0:
         return -1
@@ -1810,6 +1847,7 @@ def _tb_publish_entry(slots, line: int) -> int:
             store_i32(record, 24, line)
             store_i32(record, 28, 3)
             store_i64(record, 32, 0)
+            store_ptr(record, 40, null())
             store_i32(state, 56, n_frames + 1)
     pcc_py_gc_minor_graph_unlock()
     if current == 0:
@@ -1997,6 +2035,8 @@ _FRAME_RECORD_DESC = 16
 _FRAME_RECORD_STATE = 24  # of a frame of the evaluator
 _FRAME_RECORD_GENERATOR = 24  # of a generator's or coroutine's body, or NULL
 _FRAME_DESC_MODULE = 0
+_FRAME_DESC_NAME = 8
+_FRAME_DESC_FILENAME = 24
 _FRAME_DESC_FIRSTLINENO = 32
 _FRAME_DESC_IS_MODULE = 40
 _FRAME_DESC_FLAGS = 56
@@ -2008,6 +2048,27 @@ def _frame_set_namespace(slots, name, namespace) -> int:
     py_incref(namespace)
     store_ptr(ptr_add(slots, _TB_VALUE * C_POINTER_SIZE), 0, namespace)
     return _tb_set_value(slots, _TB_FRAME, name)
+
+
+def _frame_set_namespaces(slots, desc, suspended: int) -> int:
+    """Give the frame in _TB_FRAME the f_globals and f_locals of ``desc``.
+
+    Its globals are its module's live namespace; a module body's locals are
+    that same namespace. A compiled function keeps no locals mapping, so its
+    f_locals is a new empty dict; the frame of a ``suspended`` one has none,
+    as its variables exist."""
+    namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
+    if ptr_is_null(namespace):
+        return _tb_error(cstr("frame module namespace unavailable"))
+    if _frame_set_namespace(slots, cstr("f_globals"), namespace) != 0:
+        return -1
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) != 0:
+        # The namespace stays owned by the module table across the call.
+        return _frame_set_namespace(slots, cstr("f_locals"), namespace)
+    if suspended != 0:
+        return 0
+    store_ptr(ptr_add(slots, _TB_VALUE * C_POINTER_SIZE), 0, py_dict_new())
+    return _tb_set_value(slots, _TB_FRAME, cstr("f_locals"))
 
 
 def _is_source_record(record) -> int:
@@ -2037,11 +2098,8 @@ def _record_generator(record):
 def _frame_new_entry(slots, record, suspended: int) -> int:
     """A frame object for ``record`` in _TB_FRAME whose f_back is _TB_CHAIN.
 
-    A frame's globals are its module's live namespace; a module body's locals
-    are that same namespace. A compiled function keeps no locals mapping, so
-    its f_locals is a new empty dict, as on traceback frames; the frame of a
-    ``suspended`` one has none, as its variables exist. f_lineno is the
-    line of the call in progress, which the activation stored before it.
+    f_lineno is the line of the call in progress, which the activation stored
+    before it.
     """
     if _is_source_record(record) != 0:
         return _source_frame_entry(slots, record)
@@ -2063,29 +2121,18 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
-    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
-        # A generator of source that exec() runs. Only the evaluator knows
-        # its variables.
-        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
-    namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
-    if ptr_is_null(namespace):
-        return _tb_error(cstr("frame module namespace unavailable"))
-    if _frame_set_namespace(slots, cstr("f_globals"), namespace) != 0:
-        return -1
-    if load_i64(desc, _FRAME_DESC_IS_MODULE) != 0:
-        # The namespace stays owned by the module table across the call.
-        if _frame_set_namespace(slots, cstr("f_locals"), namespace) != 0:
-            return -1
-    elif suspended == 0:
-        store_ptr(value, 0, py_dict_new())
-        if _tb_set_value(slots, _TB_FRAME, cstr("f_locals")) != 0:
-            return -1
     generator = _record_generator(record)
     if ptr_is_null(generator) != 0:
         generator = global_load_ptr("py_None")
     py_incref(generator)
     store_ptr(value, 0, generator)
     if _tb_set_value(slots, _TB_FRAME, cstr("f_generator")) != 0:
+        return -1
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
+        # A generator of source that exec() runs. Only the evaluator knows
+        # its variables.
+        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
+    if _frame_set_namespaces(slots, desc, suspended) != 0:
         return -1
     return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
 

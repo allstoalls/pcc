@@ -27,7 +27,7 @@ from types import (
 import _weakref
 from _thread import _local, get_ident as _get_ident
 
-from pcc.extern import c_obj, c_str, extern
+from pcc.extern import c_int64, c_obj, c_str, c_void, extern
 
 try:
     import _pcc_eval as _evaluator
@@ -36,6 +36,8 @@ except ImportError:
     _evaluator = _frames = None     # the program has no source to run
 
 _publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
+_set_class_attribute: "extern" = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
+_add_class_method: "extern" = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
 
 # These stand for C code: none of them counts toward the recursion limit.
 __pcc_recursion_counts__ = ()
@@ -1123,3 +1125,47 @@ for _function in (clear_tool_id, free_tool_id, get_events, get_local_events, get
                   restart_events, set_events, set_local_events, use_tool_id, _all_events):
     setattr(monitoring, _function.__name__, _function)
 del _function
+
+
+# ------------------------------------------------- frames of compiled code
+
+class _CompiledFrame:
+    """What a debugger sets in every frame that it walks over. In a frame of
+    compiled code it does nothing, as that gives no events."""
+
+    @property
+    def f_trace(self):
+        return getattr(self, "_f_trace", None)
+
+    @f_trace.setter
+    def f_trace(self, value):
+        self._f_trace = value
+
+    @f_trace.deleter
+    def f_trace(self):
+        self._f_trace = None
+
+    @property
+    def f_trace_lines(self):
+        return getattr(self, "_f_trace_lines", True)
+
+    @f_trace_lines.setter
+    def f_trace_lines(self, value):
+        self._f_trace_lines = value
+
+    @property
+    def f_trace_opcodes(self):
+        return getattr(self, "_f_trace_opcodes", False)
+
+    @f_trace_opcodes.setter
+    def f_trace_opcodes(self, value):
+        self._f_trace_opcodes = value
+
+
+if _NATIVE and _frames is not None:
+    _set_class_attribute(_frames._FrameType, "f_trace", _CompiledFrame.f_trace)
+    _add_class_method(_frames._FrameType, "f_trace", _CompiledFrame.f_trace)
+    _set_class_attribute(_frames._FrameType, "f_trace_lines", _CompiledFrame.f_trace_lines)
+    _add_class_method(_frames._FrameType, "f_trace_lines", _CompiledFrame.f_trace_lines)
+    _set_class_attribute(_frames._FrameType, "f_trace_opcodes", _CompiledFrame.f_trace_opcodes)
+    _add_class_method(_frames._FrameType, "f_trace_opcodes", _CompiledFrame.f_trace_opcodes)

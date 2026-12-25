@@ -227,13 +227,9 @@ def test_flags_of_the_calling_source(inherits):
     assert results[0] == results[1]
 
 
-@pytest.mark.parametrize("arguments", [
-    ("a", "f", "func_type", ast.PyCF_ONLY_AST), ("a", "f", "exec", ast.PyCF_TYPE_COMMENTS),
-    ("a", "f", "exec", ast.PyCF_OPTIMIZED_AST), ("x = t'{a}'", "f", "exec"),
-])
-def test_what_is_missing_is_refused(arguments):
+def test_what_is_missing_is_refused():
     with pytest.raises(NotImplementedError):
-        _ours(*arguments)
+        _ours("x = t'{a}'", "f", "exec")
 
 
 def _calls(tree):
@@ -244,7 +240,8 @@ def _calls(tree):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 owners.setdefault(child.name, []).append((child, isinstance(node, ast.ClassDef)))
     tables = {statement.targets[0].id: statement.value for statement in tree.body
-              if isinstance(statement, ast.Assign) and isinstance(statement.value, (ast.List, ast.Tuple))}
+              if isinstance(statement, ast.Assign) and isinstance(statement.targets[0], ast.Name)
+              and isinstance(statement.value, (ast.List, ast.Tuple))}
     calls = {}
     for name, definitions in owners.items():
         found = calls[name] = set()
@@ -313,7 +310,7 @@ def test_tracebacks_are_cpythons():
                     (type(error), entries(error)) for error in _entries(expected.value)], source
 
 
-@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_annotation_text",
+@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_tree", "_pcc_annotation_text",
                                   "_pcc_frames", "_symtable"])
 def test_every_cycle_of_calls_has_a_function_that_counts(name):
     """Without one, a deep source would overflow the native stack."""

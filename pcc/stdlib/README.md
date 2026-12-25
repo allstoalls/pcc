@@ -18,7 +18,7 @@ that bring them back.
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup; the builtins that `site` adds (`_pcc_site`, `_pcc_site_texts`) |
 | `sys` | partial | everything but the frames and exceptions of other threads and the allocator's statistics. `meta_path`, `path_hooks` and `path_importer_cache` are there in a program that names one of them (`_imp`). `settrace`, `setprofile`, `sys.monitoring` and `call_tracing` see the source that `exec` runs; compiled code gives no events, and a program without `compile`, `eval` or `exec` gets `NotImplementedError` (`_pcc_watch`). Lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`). Programs link these when they name them |
-| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source, `_pcc_watch` its trace, profile and monitoring events, `_pcc_jumps` a debugger's jumps. Refused: template strings and `compile` of a tree; the module's docstring lists the rest |
+| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source, `_pcc_watch` its trace, profile and monitoring events, `_pcc_jumps` a debugger's jumps. `_pcc_tree` checks and copies an `ast` tree that `compile` gets and folds the constants of an optimized one. Refused: template strings; the module's docstring lists the rest |
 | `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
 | `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
@@ -107,11 +107,14 @@ that bring them back.
 | `sqlite3`, `_sqlite3` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_sqlite3`. The SQLite library of the system opens when the module is imported; without one the import raises `ImportError`, as on Windows. |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` counts the lines of source that `exec` runs; compiled code has no trace events |
+| `bdb`, `pdb`, `profile`, `doctest` | CPython's file | see `unchanged_modules.README.md`. They stop in, time and test the source that `exec` runs. Frames of compiled functions are shown in a stack, but no debugger stops there |
+| `pyclbr` | CPython's file | see `unchanged_modules.README.md`. A compiled program's `sys.path` holds its own folder and no library sources, so a class of a library module that the program does not import is missing among the bases |
 | `cProfile`, `profiling`, `profiling.tracing` | CPython's file | see `unchanged_modules.README.md`. `_lsprof` below them is `Modules/_lsprof.c` over `sys.monitoring`: a report has the functions of the source that `exec` runs and what they call. A compiled function is one line of it, and compiled code that nothing of that source calls is not in it. `profiling.sampling` is absent |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |
 | `typing` | compiled forms | Every name of `typing.__all__` in 3.15.3. The compiler links the `_typing*` modules that define the names a program evaluates (`typing_values`). `get_type_hints` and `evaluate_forward_ref` are CPython's over `annotationlib`. Overloads are recorded in a module that names `get_overloads` or `clear_overloads`; `@final` marks a function in one that names `__final__` |
 | `types`, `_types`, `_namespace` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`; `_namespace` has `SimpleNamespace`, which `sys.implementation` is. A code object made by `CodeType(...)` cannot be executed. `FunctionType` makes a function from the code of a compiled one, and only with the globals of that code's module. Code objects have no `co_names`, `co_consts` or bytecode, and `co_varnames` lists the parameters alone |
+| `traceback` | CPython's file, changed | `Lib/traceback.py` of 3.15.3; its header lists the changes. A compiled frame has the line and the carets that the compiler recorded, not columns: `colno` and `end_colno` are None. The variables of a compiled function that was left are gone, so `capture_locals=True` shows none of them; suggestions use the names in its code. `_colorize`, `_ast_parser`, `codeop`, `difflib` and `tokenize` are linked for a program that names what needs them (`colorize`, `end_colno`, `SyntaxError`, `exec`) |
 | `annotationlib` | CPython's file, changed | `Lib/annotationlib.py` of 3.15.3; its header lists the changes. Expressions are kept as text, not as `ast` nodes. The evaluator is linked for a program that names `evaluate`, `get_annotations(eval_str=...)` or `Format.FORWARDREF` |
 | `copy` | finite port | The runtime's copier under CPython's names |
 | `operator` | port | Python functions. Their messages for a wrong number of arguments are a Python function's, not those of CPython's C module |
@@ -126,11 +129,25 @@ that bring them back.
 | `_weakref` | port | `ref` is the runtime's class; `proxy` and the two proxy types are Python classes |
 | `_collections_abc` | names | the ABCs that `collections.abc` defines |
 | `dataclasses` | finite port | The compiler expands `@dataclass` and its field options; `fields`, `is_dataclass`, `asdict`, `astuple`, `replace`, `ClassVar`, `InitVar`, `KW_ONLY` and the generated docstring. A docstring needs every annotation to be a name, a subscript or a union the compiler can write; `__replace__` is missing. |
-| `ast` | finite port | Node classes, `parse` through `_ast_parser`, `dump`, `literal_eval`, walkers, visitors and location helpers for the Python 3.15 grammar. No `unparse`, type comments, `feature_version` or `optimize`. |
+| `ast` | CPython's file | see `unchanged_modules.README.md`. The node classes are in `_ast`, a port of CPython's generated `Python-ast.c`; `parse` reads the source with `_ast_parser` |
 
 Each `status=skeleton` module has a real module file with API shape
 but bodies raising `NotImplementedError` on untested paths. `status=stub`
 modules have the extern bindings in place but no tests yet.
+
+## Modules of CPython that are not here
+
+An import of one of these raises `ModuleNotFoundError`, or CPython's own error
+for a module that is missing on the platform.
+
+| Module | Why |
+|---|---|
+| `tkinter`, `turtle`, `turtledemo`, `idlelib` | they need the Tk toolkit |
+| `concurrent.interpreters` | each interpreter has its own modules and objects; a compiled program has one set |
+| `profiling.sampling` | it reads the memory of another CPython process |
+| `ensurepip`, `venv` | they install packages into a CPython installation |
+| `sysconfig.__main__`, `_sysconfigdata_*` | they write and hold the values of CPython's own build |
+| `test` | CPython's test suite |
 
 ## Audit
 

@@ -44,7 +44,7 @@ from . import tasks
 from . import timeouts
 from . import transports
 from . import trsock
-from ._reports import logger
+from .log import logger
 
 
 __all__ = 'BaseEventLoop','Server',

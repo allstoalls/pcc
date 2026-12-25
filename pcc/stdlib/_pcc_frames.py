@@ -83,6 +83,7 @@ class _View:
     def __init__(self):
         self.reference = None       # to the frame object
         self.caller = None          # the evaluator's frame, after the run
+        self.below = None           # the frame object of the caller, during it
         self.more_locals = None     # what a debugger added
         self.trace = None
         self.trace_lines = True
@@ -166,6 +167,7 @@ def leave(state):
         caller = view.caller = None if state.is_suspended else _state_below(state)
         if caller is not None and caller.view is None:
             caller.view = _View()
+        view.below = None
     if _NATIVE:
         _leave(state.record)
     else:
@@ -187,7 +189,12 @@ def _back(state):
         caller = state.view.caller
         return None if caller is None else shown(caller)
     if _NATIVE:
-        return _caller(state.record)
+        # The runtime copies a frame of compiled code: a debugger that walks
+        # there again has to meet the same object.
+        found = state.view.below
+        if found is None:
+            found = state.view.below = _caller(state.record)
+        return found
     below = _state_below(state)
     if below is not None:
         return shown(below)
@@ -337,7 +344,7 @@ class frame(_FrameType):
         if state.record:
             raise RuntimeError("cannot clear an executing frame")
         if state.is_suspended:
-            raise RuntimeError("cannot clear a suspended frame")
+            raise RuntimeError("cannot clear an suspended frame")
         state.fast = [_UNBOUND] * len(state.fast)
         state.stack = []
         state.view.more_locals = None

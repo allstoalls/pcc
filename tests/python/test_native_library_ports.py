@@ -20,21 +20,21 @@ _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support",
-    "_apple_support", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
+    "_apple_support", "_ast_unparse", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
     "_opcode_metadata", "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio",
     "_pylong", "_sitebuiltins", "_strptime", "_threading_local", "_weakrefset", "antigravity", "argparse",
-    "base64", "bz2", "cProfile", "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser",
-    "difflib", "dis", "filecmp", "fileinput", "fnmatch", "ftplib", "getopt", "getpass", "gettext", "glob",
-    "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__",
-    "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__",
-    "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc",
-    "nturl2path", "numbers", "opcode", "optparse", "pickletools", "pkgutil", "platform", "poplib", "pprint",
-    "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
-    "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched",
-    "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket",
-    "socketserver", "ssl", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
-    "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
-    "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/request",
+    "ast", "base64", "bdb", "bz2", "cProfile", "calendar", "cmd", "code", "codecs", "codeop", "colorsys",
+    "configparser", "difflib", "dis", "doctest", "filecmp", "fileinput", "fnmatch", "ftplib", "getopt",
+    "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities",
+    "html/parser", "http/__init__", "http/client", "http/cookiejar", "http/cookies", "http/server", "imaplib",
+    "io", "json/__main__", "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes",
+    "netrc", "nturl2path", "numbers", "opcode", "optparse", "pdb", "pickletools", "pkgutil", "platform",
+    "poplib", "pprint", "profile", "profiling/__init__", "profiling/tracing/__init__",
+    "profiling/tracing/__main__", "profiling/tracing/_utils", "pstats", "pty", "pyclbr", "quopri", "reprlib",
+    "rlcompleter", "sched", "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib",
+    "socket", "socketserver", "ssl", "stat", "statistics", "string/__init__", "string/templatelib",
+    "stringprep", "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit",
+    "tokenize", "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/request",
     "urllib/response", "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser",
     "wsgiref/__init__", "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types",
     "wsgiref/util", "wsgiref/validate", "zipapp", "zipimport",
@@ -227,7 +227,9 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
               "library_itertools", "warnings_module", "range_iterator_kinds", "bytes_io_views",
-              "module_sys_attribute", "file_state_checks", "replaced_import_function"):
+              "module_sys_attribute", "threading_replaced_class", "threading_native_members",
+              "threading_deprecated_names", "file_state_checks", "replaced_import_function",
+              "asyncgen_hooks"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "multiprocessing_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):

@@ -1336,13 +1336,9 @@ def _runtime_signatures_part_31():
     ),
     "py_runtime_error_if_unset": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_exc_print_unhandled": (_VOID, [_PYOBJ], False),
-    # traceback.format_exc / traceback.print_exc over the PyFrameRecord
-    # trail. The exc argument is the retained handler exception (or
-    # NULL when no exception is being handled).
+    # The text of an uncaught exception, for library modules that do not
+    # import traceback.
     "py_exc_traceback_format_exc": (_PYOBJ, [_PYOBJ], False),
-    "py_exc_traceback_format_current": (_PYOBJ, [], False),
-    "py_exc_traceback_print_current": (_VOID, [], False),
-    "py_exc_traceback_print_exc": (_VOID, [_PYOBJ], False),
     "py_exc_get_message": (_PYOBJ, [_PYOBJ], False),
     "py_stop_iteration_value": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_cause": (_PYOBJ, [_PYOBJ], False),
