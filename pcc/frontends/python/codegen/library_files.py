@@ -27,6 +27,10 @@ _I64 = ir.IntType(64)
 # of kept objects and in debug information.
 LIBRARY = "<pcc>"
 
+# How the symbols of the files begin, and what the entry defines beside them.
+SYMBOL = "pcc_library_file_"
+PROGRAM_SYMBOL = "pcc_program_library_files"
+
 
 def library_root(path: str) -> str:
     """The library directory that holds the file, else ""."""
@@ -97,11 +101,23 @@ def _define(host, name: str, text: str) -> None:
     ])
 
 
+def is_library_object(data: bytes) -> bool:
+    """Whether an object is that of a library module. The program's entry has
+    the same symbols, and PROGRAM_SYMBOL."""
+    return SYMBOL.encode("ascii") in data and PROGRAM_SYMBOL.encode("ascii") not in data
+
+
+def is_program_entry(data: bytes) -> bool:
+    return PROGRAM_SYMBOL.encode("ascii") in data
+
+
 def bind_library_files(host) -> None:
     """Before a module is lowered: define the names, or have its file's path
     refer to them."""
+    if host._linked_library_files and not host._skip_program_main:
+        _define(host, PROGRAM_SYMBOL, "")
     for module_name, path in host._linked_library_files:
-        symbol = "pcc_library_file_" + module_symbol_suffix(module_name)
+        symbol = SYMBOL + module_symbol_suffix(module_name)
         folder = ""
         if os.path.basename(path) == "__init__.py":
             folder = os.path.dirname(path)

@@ -25,6 +25,7 @@ from pcc.backend.native_object import (
     NativeObject, decode_packed_native_object, encode_native_object,
 )
 from pcc.frontends.python import pipeline_library_link as cache
+from pcc.frontends.python.codegen import library_files
 from pcc.frontends.python import pipeline_runtime_prelink
 from pcc.frontends.python import pipeline_self_backend_link as link
 
@@ -369,6 +370,11 @@ def test_modules_are_the_librarys_by_their_source(modules):
     assert cache.library_path(_packed(_program() + _named("/home/me/program.py"))) == ""
     assert cache.source_path(_packed(_program() + _named("/home/me/program.py"))) == "/home/me/program.py"
     assert cache.source_path(_packed(_program())) == ""
+    # A module of pcc's library refers to its file; the entry defines the names.
+    module = "adrp x0, _" + library_files.SYMBOL + "json@GOTPAGE\n"
+    entry = module + _named("/home/me/program.py") + "_" + library_files.PROGRAM_SYMBOL + ":\n  .byte 0\n"
+    assert cache.library_path(_packed(_TEXT + module)) == library_files.LIBRARY
+    assert cache.library_path(_packed(_TEXT + entry)) == ""
 
 
 @RUNS

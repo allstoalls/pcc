@@ -167,6 +167,8 @@ class ProgramObjects:
         self._library = library
         self._library_common = library_common
         self._src_paths = src_paths
+        # The library directory that holds each module, or "".
+        self._roots = [library_root(str(path)) for path in src_paths]
         self._module_names = [str(name) for name in module_names]
         self._sibling_inits = [str(name) for name in sibling_inits]
         self._program = _digest("\n".join(self._module_names) + "\n\n" + "\n".join(self._sibling_inits))
@@ -179,7 +181,7 @@ class ProgramObjects:
         # The entry names the library's files for the modules that use them.
         self._entry_program = _digest("\n".join([
             self._program, json.dumps(start_calls) if start_calls else "",
-            "\n".join([library_root(str(path)) for path in src_paths]),
+            "\n".join(self._roots),
         ]))
         self._ast_dir = ast_dir
         self._entry_module = entry_module
@@ -199,7 +201,7 @@ class ProgramObjects:
     def _library_source(self, index: int) -> str:
         """``<pcc>/json/decoder.py`` for a module of the library, else "". Its
         object refers to the file's name; the entry's object has it."""
-        if self._module_names[index] == self._entry_module:
+        if not self._roots[index] or self._module_names[index] == self._entry_module:
             return ""
         return library_source(str(self._src_paths[index]))
 
@@ -218,7 +220,7 @@ class ProgramObjects:
             _file_digest(source),
             portable_digest(
                 os.path.join(self._ast_dir, "module_" + str(index) + ".json"),
-                library_root(source) if place else ""),
+                self._roots[index] if place else ""),
             self._own_derived_classes(name),
             "\t".join(self._dependencies.get(name, ())),
             self._surface if name in self._surface_readers else "",
@@ -279,7 +281,9 @@ class ProgramObjects:
         known = self._references.get(name)
         if known is None:
             row = self._rows.get(name, "")
-            known = [other for other in self._module_names if json.dumps(other) in row]
+            # A name in the row is a whole JSON string.
+            strings = set(row.split('"'))
+            known = [other for other in self._module_names if other in strings or not other.isascii()]
             if known:
                 known = indexed_row_references(row, set(known))
             self._references[name] = known

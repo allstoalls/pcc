@@ -24,6 +24,7 @@ import hashlib
 import os
 import struct
 
+from pcc.frontends.python.codegen.library_files import LIBRARY, is_library_object, is_program_entry
 from pcc.frontends.python.pipeline_runtime_prelink import (
     _LINKER_MODULES, _archive_key, open_archive_index,
 )
@@ -73,7 +74,12 @@ def source_path(data: bytes) -> str:
 
 
 def library_path(data: bytes) -> str:
-    """The source file of a library module's object, or "" for the program's."""
+    """The source file of a library module's object, or "" for the program's.
+    That of a module of pcc's library has no path (codegen.library_files)."""
+    if is_library_object(data):
+        return LIBRARY
+    if is_program_entry(data):
+        return ""
     path = source_path(data)
     for place in _LIBRARY_PLACES:
         if place in path:

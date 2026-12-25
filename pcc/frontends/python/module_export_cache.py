@@ -44,6 +44,8 @@ class ProgramExports:
         self._library = library
         self._library_common = library_common
         self._src_paths = src_paths
+        # The library directory that holds each module, or "".
+        self._roots = [library_root(str(path)) for path in src_paths]
         self._names = [str(name) for name in module_names]
         self._known = set(self._names)
         self._program = _digest("\n".join(sorted(self._names)))
@@ -138,7 +140,7 @@ class ProgramExports:
         temporary = ""
         try:
             source = str(self._src_paths[index])
-            root = library_root(source)
+            root = self._roots[index]
             parts = []
             for path in paths:
                 with open(path, "rb") as stream:
@@ -196,7 +198,7 @@ class ProgramExports:
 
     def _shared(self, index: int) -> bool:
         """Whether the installation may bring this module's results."""
-        return self._library is not None and library_root(str(self._src_paths[index])) != ""
+        return self._library is not None and self._roots[index] != ""
 
     def _restored(self, index: int, record, exact: bool, exports_path: str, edges_path: str) -> bool:
         """Write a record's files if it answers for this program."""
@@ -206,7 +208,7 @@ class ProgramExports:
         if not self._same_stars(stars):
             return False
         self._stars[index] = stars
-        root = library_root(str(self._src_paths[index]))
+        root = self._roots[index]
         for target, part in zip((exports_path, edges_path, self._ast_path(index)), parts):
             with open(target, "wb") as stream:
                 stream.write(installed(part, root) if root else part)
@@ -241,7 +243,7 @@ class ProgramExports:
                 record = self._decoded(self._library.read(directory, name))
             if record is None or len(record[2]) != 1:
                 return False
-            root = library_root(str(self._src_paths[index]))
+            root = self._roots[index]
             with open(summary_path, "wb") as stream:
                 stream.write(installed(record[2][0], root) if root else record[2][0])
             if found:
