@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 import subprocess
+import sys
+
+import pytest
+
 from tests.owned_c_execution import run_c_build
 
 
@@ -19,16 +24,16 @@ def _fake_execution(monkeypatch, tmp_path: Path):
         compile_calls.append((str(path), str(output)))
         return None
 
-    def run(command, *, check):
-        assert check is True
+    def run(command):
         run_calls.append(list(command))
+        return 0
 
     def make_temp(_prefix):
         scratch.mkdir(parents=True, exist_ok=True)
         return str(scratch)
 
     monkeypatch.setattr(cli, "_observed_compile_python", observed)
-    monkeypatch.setattr(cli, "_bootstrap_subprocess_run", run)
+    monkeypatch.setattr(cli, "_run_program", run)
     monkeypatch.setattr(cli, "_make_bootstrap_run_tempdir", make_temp)
     monkeypatch.setattr(cli, "_remove_bootstrap_run_tempdir", lambda _path: None)
     monkeypatch.setenv("PCC_DISABLE_PY_RUN_CACHE", "1")
@@ -138,12 +143,7 @@ def test_script_exit_status_is_preserved(monkeypatch, tmp_path):
     source = tmp_path / "exit_seven.py"
     source.write_text("raise SystemExit(7)\n", encoding="utf-8")
 
-    def fail_run(command, *, check):
-        assert check is True
-        if cli._PYTHON_ARGV0_MARKER in command:
-            raise subprocess.CalledProcessError(7, command)
-
-    monkeypatch.setattr(cli, "_bootstrap_subprocess_run", fail_run)
+    monkeypatch.setattr(cli, "_run_program", lambda command: 7 if cli._PYTHON_ARGV0_MARKER in command else 0)
     assert cli.bootstrap_cli_main([str(source)]) == 7
 
 
@@ -245,7 +245,7 @@ def test_module_runner_reuses_cached_script_pipeline_with_module_argv0(
     assert calls == [
         (
             [str(source), "tail"],
-            {"_logical_argv0": str(source), "_execution_mode": "module"},
+            {"_logical_argv0": str(source), "_module_name": "pkg.__main__"},
         )
     ]
 
@@ -274,3 +274,83 @@ def test_command_restart_keeps_original_mode_before_materialization(
 
     assert cli.bootstrap_cli_main(["-c", "print(1)", "tail"]) == 23
     assert seen == [["-c", "print(1)", "tail"]]
+
+
+# What pcc does with the command lines of python3. Every case runs under
+# CPython and then under pcc, in the same directory.
+_COMMAND_LINE_FILES = {
+    "start.py": """
+import sys
+
+print(__name__, repr(__package__), __spec__ and (__spec__.name, __spec__.parent, __spec__.origin == __file__))
+print(sys.argv, sys.path[0] in ("", __file__.rpartition("/")[0]))
+sys.exit(3 if "fail" in sys.argv else None)
+""",
+    "tool/__init__.py": "from .parts import scale\nLIMIT = scale(2)\n",
+    "tool/parts/__init__.py": "from .. import __name__ as parent\nfrom .leaf import scale\n",
+    "tool/parts/leaf.py": "def scale(value):\n    return value * 21\n",
+    "tool/deep.py": "from ...outside import name\n",
+    "tool/__main__.py": """
+import sys
+
+try:
+    from . import LIMIT
+    from .parts import parent, scale
+    from .parts.leaf import scale as same
+except ImportError as error:
+    print(type(error).__name__, error)
+else:
+    print(LIMIT, parent, scale is same, scale.__module__)
+print(__name__, repr(__package__), __spec__ and (__spec__.name, __spec__.parent), type(__loader__).__name__)
+print(sorted(name for name in sys.modules if name.startswith("tool")), sys.argv[1:])
+""",
+    "nested/__main__.py": "print(repr(__package__), __spec__.name)\n",
+    "outer/__init__.py": "print('outer runs', __name__)\n",
+    "outer/inner/__init__.py": "print('inner runs', __name__)\n",
+    "outer/inner/start.py": "import sys\nprint(__name__, __package__, 'outer.inner' in sys.modules)\n",
+}
+
+
+@pytest.fixture(params=[
+    pytest.param("pcc0", id="pcc0"), pytest.param("pcc1", id="pcc1", marks=pytest.mark.integration),
+])
+def pcc_command(request):
+    if request.param == "pcc1":
+        return [str(request.getfixturevalue("native_pcc1_compiler"))], {}
+    return [sys.executable, "-m", "pcc"], {"PYTHONPATH": str(Path(__file__).resolve().parents[2])}
+
+
+@pytest.mark.parametrize("arguments, text", [
+    (("start.py", "a", "-b"), None),
+    (("start.py", "fail"), None),
+    (("-m", "start", "a", "-b"), None),
+    (("-m", "tool", "one"), None),
+    (("tool/__main__.py", "one"), None),
+    (("-m", "tool.deep"), None),
+    (("-m", "nested"), None),
+    (("-m", "outer.inner.start"), None),
+    (("outer/inner/start.py",), None),
+    (("-c", "import sys; print(__name__, __package__, sys.argv)", "x", "-y"), None),
+    (("-", "x"), "import sys\nprint(__name__, __package__, sys.argv)\n"),
+], ids=("script", "exit-status", "module", "package", "file-of-package", "beyond-package",
+        "namespace-package", "parents-first", "file-of-inner-package", "command", "stdin"))
+def test_command_line_matches_cpython(arguments, text, tmp_path, pcc_command, pcc_runtime_archive):
+    for name, source in _COMMAND_LINE_FILES.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source.lstrip(), encoding="utf-8")
+    env = {name: value for name, value in os.environ.items() if name not in ("LC_ALL", "PYTHONPATH")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+    def run(command, **settings):
+        done = subprocess.run([*command, *arguments], input=text or "", cwd=tmp_path, env=dict(env, **settings),
+                              capture_output=True, text=True, timeout=400)
+        # CPython's -m runs the module from runpy, which it has frozen.
+        errors = [line for line in done.stderr.splitlines() if "<frozen runpy>" not in line]
+        return done.returncode, done.stdout, errors
+
+    expected = run([sys.executable])
+    command, settings = pcc_command
+    actual = run(command, **settings, PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive), PCC_HOST_PYTHON="/usr/bin/false",
+                 PCC_HOST_PCC="/usr/bin/false", PCC_PY_RUN_CACHE_DIR=str(tmp_path / "run-cache"))
+    assert actual == expected

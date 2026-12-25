@@ -137,29 +137,29 @@ class ModuleLifecycleLoweringMixin:
         source_filename = self._module_source_filename()
         storage_module_name = self.ast_module.name or "__main__"
         module_name = storage_module_name if self._skip_program_main else "__main__"
-        if module_name == "__main__":
-            package_name = None  # as in CPython's run of a file
-        elif os.path.basename(source_filename) == "__init__.py":
+        metadata = [("__name__", module_name)]
+        if module_name != "__main__":
             package_name = module_name
-        elif "." in module_name:
-            package_name = module_name.rsplit(".", 1)[0]
-        else:
-            package_name = ""
-        metadata = [("__name__", module_name), ("__package__", package_name)]
-        if module_name == "__main__":
-            metadata.append(("__spec__", None))
+            if os.path.basename(source_filename) != "__init__.py":
+                package_name = module_name.rpartition(".")[0]
+            metadata.append(("__package__", package_name))
         if self._module_has_file():
             metadata.append(("__file__", source_filename))
         for attr_name, text in metadata:
             if attr_name == "__name__" and main_module_runs_by_name(self):
                 value = self.builder.call(self.runtime["py_main_module_name"], [], name=self._fresh("module.name"))
-            elif text is None:
-                value = self._emit_none_literal()
             else:
                 value = self._emit_str_literal(text)
             self._publish_module_scope_import_binding(attr_name, value)
             self._gc_release(value)
-        if module_name != "__main__" and os.path.basename(source_filename) == "__init__.py":
+        if module_name == "__main__":
+            # How the program started decides its __package__ and __spec__.
+            self.builder.call(
+                self.runtime["py_main_module_describe"],
+                [self._pooled_cstr_ptr(storage_module_name, ".pcc.main.module.name")],
+            )
+            self._emit_post_call_err_check(self.module.source_span)
+        elif os.path.basename(source_filename) == "__init__.py":
             search = self.builder.call(
                 self.runtime["py_list_new"], [ir.Constant(ir.IntType(64), 1)],
                 name=self._fresh("package.path"),

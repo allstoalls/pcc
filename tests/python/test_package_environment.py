@@ -446,13 +446,10 @@ def test_native_bootstrap_restarts_once_with_locked_defaults_in_initial_environm
     monkeypatch.setattr(cli_bootstrap, "sys", runtime)
     calls = []
 
-    def fake_subprocess(args, *, check=False):
-        calls.append((list(args), check))
-
-    monkeypatch.setattr(cli_bootstrap, "_bootstrap_subprocess_run", fake_subprocess)
+    monkeypatch.setattr(cli_bootstrap, "_become_program", lambda args: calls.append(list(args)) or 0)
 
     assert cli_bootstrap.bootstrap_cli_main([str(source), "-o", str(output)]) == 0
-    assert calls == [([str(native), str(source), "-o", str(output)], True)]
+    assert calls == [[str(native), str(source), "-o", str(output)]]
 
 
 def test_default_install_publishes_into_selected_environment(tmp_path, monkeypatch):

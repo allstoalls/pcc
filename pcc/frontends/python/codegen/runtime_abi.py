@@ -887,6 +887,9 @@ def _runtime_signatures_part_20():
     "py_main_module_register": (_VOID, [_CSTR, _CSTR, _PTR], False),
     "py_main_module_start": (_I64, [], False),
     "py_main_module_name": (_PYOBJ, [], False),
+    "py_main_module_package": (_PYOBJ, [], False),
+    "py_main_module_describe": (_VOID, [_CSTR], False),
+    "py_main_module_relative_import": (_I64, [_I64], False),
     }
 
 

@@ -996,8 +996,8 @@ class NameLoweringMixin:
                         (self.ast_module.name or "pcc_py_module") + ".py"
                     )
                 return self._emit_str_literal(source_filename)
-            if expr.ident in ("__package__", "__spec__") and not self._skip_program_main:
-                return self._emit_none_literal()
+            if expr.ident == "__package__" and not self._skip_program_main:
+                return self._emit_owned_namespace_runtime_value("py_main_module_package", (), expr)
             if expr.ident in ("__spec__", "__loader__"):
                 return self._emit_owned_namespace_runtime_value(
                     "py_module_import_attribute",

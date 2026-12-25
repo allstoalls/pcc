@@ -52,6 +52,8 @@ py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
 py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
 py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
+py_program_mode = extern("py_program_mode", (), c_int32)
+py_program_module = extern("py_program_module", (), c_ptr)
 py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
@@ -627,16 +629,101 @@ def py_main_module_name():
     return py_str_new(name, strlen(name))
 
 
+def _none():
+    none = global_load_ptr("py_None")
+    py_incref(none)
+    return none
+
+
 @c_abi_export("py_main_module_file")
 def py_main_module_file():
     """NEW str: the program's source file while its module has not run, or
     None."""
     if ptr_is_null(global_load_ptr("pcc_main_module_code")):
-        none = global_load_ptr("py_None")
-        py_incref(none)
-        return none
+        return _none()
     file = global_load_ptr("pcc_main_module_file")
     return py_str_new(file, strlen(file))
+
+
+@c_abi_export("py_main_module_package")
+def py_main_module_package():
+    """NEW: the ``__package__`` of the program's module. A str for a module
+    that ``-m`` runs, None for a file."""
+    name = py_program_module()
+    if ptr_is_null(name):
+        return _none()
+    end: int = strlen(name) - 1
+    while end > 0 and load_i8(name, end) != 46:  # "."
+        end -= 1
+    return py_str_new(name, end if end > 0 else 0)
+
+
+@c_abi_export("py_main_module_spec_name")
+def py_main_module_spec_name():
+    """NEW: the ``__spec__.name`` of the program's module, or None for a file,
+    whose ``__spec__`` is None."""
+    name = py_program_module()
+    if ptr_is_null(name):
+        return _none()
+    return py_str_new(name, strlen(name))
+
+
+@c_abi_export("py_main_module_describe")
+def py_main_module_describe(storage) -> None:
+    """Give the program's module its ``__package__`` and ``__spec__``. Only the
+    import system can make the spec of a module that ``-m`` runs. The module
+    has none until it starts (py_module_import_attribute)."""
+    package = py_main_module_package()
+    py_module_attr_set(storage, cstr("__package__"), package)
+    py_decref(package)
+    if ptr_is_null(py_program_module()):
+        py_module_attr_set(storage, cstr("__spec__"), global_load_ptr("py_None"))
+    else:
+        _import_parent_packages(py_program_module())
+
+
+def _import_parent_packages(name) -> None:
+    """Import the packages of the module ``name``, the outermost first, which
+    runs their code. An exception stays set."""
+    package = _duplicate_cstr(name)
+    if ptr_is_null(package):
+        _raise_no_memory()
+        return
+    i: int = 0
+    while load_i8(name, i) != 0 and py_err_occurred() == 0:
+        if load_i8(name, i) == 46:  # "."
+            store_i8(package, i, 0)
+            if py_linked_module_state(package) != 0:
+                module = py_linked_module_import(package)
+                if not ptr_is_null(module):
+                    py_decref(module)
+            store_i8(package, i, 46)
+        i += 1
+    free(package)
+
+
+@c_abi_export("py_main_module_relative_import")
+def py_main_module_relative_import(level: int) -> int:
+    """A relative import of the program's module starts: 0, or -1 with the
+    exception for one that leaves the module's package. An executable that
+    started without the pcc command is in the package it was compiled in."""
+    name = py_program_module()
+    if ptr_is_null(name) and py_program_mode() == 0:
+        return 0
+    parents: int = 0
+    if not ptr_is_null(name):
+        i: int = 0
+        while load_i8(name, i) != 0:
+            if load_i8(name, i) == 46:  # "."
+                parents += 1
+            i += 1
+    if level <= parents:
+        return 0
+    message = cstr("attempted relative import beyond top-level package")
+    if parents == 0:
+        message = cstr("attempted relative import with no known parent package")
+    py_raise_owned(py_exc_new(20, message))  # PY_EXC_IMPORTERROR
+    return -1
 
 
 @c_abi_export("py_main_module_run")
