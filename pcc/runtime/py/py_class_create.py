@@ -2116,6 +2116,7 @@ def _class_new_from_objects(metatype, name_obj, bases_obj, namespace, keywords):
     return pcc_gc_take_slot(output)
 
 
+@c_abi_export("pcc_class_instances_have_dict")
 def _instances_have_dict(base) -> int:
     """Whether the instances of ``base``, a class, have a ``__dict__``."""
     if (load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:

@@ -25,7 +25,8 @@ the type does not accept, as int's and float's slots do.
 Operations 60-61 are int.from_bytes and float.fromhex, classmethods in
 CPython: the class the descriptor binds is their receiver, and a subclass
 gets ``cls(value)`` as int_from_bytes_impl and float_fromhex build it.
-Operation 62 is complex.__complex__, 63 the from_number of float and complex.
+Operation 62 is complex.__complex__, 63 the from_number of float and complex
+and 64 int.__sizeof__.
 
 The installing entry has already checked that the receiver belongs to the
 owning type (an int, a tagged int, a bool or an int subclass instance for
@@ -122,6 +123,7 @@ py_float_fromhex = extern("py_float_fromhex", (c_ptr,), c_ptr)
 py_real_number = extern("py_real_number", (c_ptr,), c_ptr)
 py_complex_from_object = extern("py_complex_from_object", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_sizeof = extern("py_obj_sizeof", (c_ptr,), c_int64)
 py_int_from_f64_exact = extern("py_int_from_f64_exact", (c_double,), c_ptr)
 floor_c = extern("floor", (c_double,), c_double)
 ceil_c = extern("ceil", (c_double,), c_double)
@@ -171,6 +173,7 @@ _NUMBER_FROM_BYTES = 60
 _NUMBER_FROMHEX = 61
 _NUMBER_COMPLEX = 62  # complex.__complex__
 _NUMBER_FROM_NUMBER = 63
+_NUMBER_SIZEOF = 64  # int.__sizeof__
 # Arithmetic codes shared by a forward operator and its reflection.
 _ARITH_DIVMOD = 6
 _ARITH_POW = 7
@@ -212,6 +215,8 @@ def py_number_member_name(operation: int):
         return cstr("__complex__")
     if operation == _NUMBER_FROM_NUMBER:
         return cstr("from_number")
+    if operation == _NUMBER_SIZEOF:
+        return cstr("__sizeof__")
     if operation >= _NUMBER_SPECIAL_FIRST:
         return _special_name(operation)
     if operation == _NUMBER_MEMBER_REAL:
@@ -275,6 +280,8 @@ def py_number_member_owned(operation: int, tag: int) -> int:
         return 1 if tag == PY_TYPE_COMPLEX else 0
     if operation == _NUMBER_FROM_NUMBER:
         return 1 if tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX else 0
+    if operation == _NUMBER_SIZEOF:
+        return 1 if tag == PY_TYPE_INT else 0
     if tag == PY_TYPE_COMPLEX:
         return _complex_owned(operation)
     if operation == _NUMBER_FROM_BYTES:
@@ -746,6 +753,8 @@ def _unary(operation: int, owner: int, value, args):
         return py_obj_repr(value)
     if operation == _NUMBER_INVERT:
         return py_obj_invert(value)
+    if operation == _NUMBER_SIZEOF:
+        return py_int_from_i64(py_obj_sizeof(value))
     if operation == _NUMBER_ROUND or operation == _NUMBER_FORMAT:
         argument = py_tuple_get(args, 1)
         if ptr_is_null(argument) != 0:

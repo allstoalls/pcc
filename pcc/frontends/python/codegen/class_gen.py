@@ -7242,8 +7242,7 @@ class ClassLowering:
         self.parent._try_err_block = namespace_cleanup
         self.parent._cpy_operand_cleanup_block = namespace_cleanup
         self.parent._slot_call_runtime_call(
-            "py_class_getattr", (class_body_root,), result_slot=namespace_root,
-            suffix_args=(self._cname_ptr("__dict__"),), span=cd.span,
+            "py_class_body_namespace", (class_body_root,), result_slot=namespace_root, span=cd.span,
         )
         self.parent._guard_cpy_value_not_null(self.parent.builder.load(namespace_root))
         self.parent._class_namespace_context = (

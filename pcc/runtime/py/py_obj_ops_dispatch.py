@@ -6279,6 +6279,9 @@ def _native_function_attribute(o, tag: int, name):
         owner = py_native_member_owner(o)
         if part != 0 and ptr_is_null(owner) == 0 and ptr_is_null(text) == 0:
             return _builtin_text(owner, text, part)  # str.maketrans
+        if part != 0 and ptr_is_null(text) == 0 and strcmp(text, cstr("__new__")) == 0:
+            # A type's allocator: the text is the same for all of them.
+            return _builtin_text(cstr("object"), text, part)
         if ptr_is_null(receiver) != 0:
             if part != 0 and ptr_is_null(text) == 0:
                 return _module_function_text(o, text, part)
