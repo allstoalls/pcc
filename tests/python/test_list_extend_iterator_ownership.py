@@ -55,6 +55,7 @@ class _ExtensionModel:
             'pcc_gc_note_slot_write_barrier': self.barrier,
             'pcc_gc_store_root': self.clear,
             'py_obj_iter': self.iterator, 'py_obj_next': self.next,
+            'py_iterable_ask_length': self.ask_length,
             'py_list_append': self.append,
             'py_err_occurred': lambda: self.pending is not None,
             'py_exc_builtin_class': self.stop_class,
@@ -179,6 +180,14 @@ class _ExtensionModel:
             return None
         return self.new('iterator')
 
+    def ask_length(self, slot):
+        self.boundary()
+        self.check(self.load(slot, 0))
+        if self.failure == 'length':
+            self.pending = self.new('length-error', fresh=False)
+            return 1
+        return 0
+
     def next(self, iterator):
         self.boundary()
         self.check(iterator)
@@ -220,13 +229,13 @@ class _ExtensionModel:
         self.pending = value
 
     def run(self):
-        self.ns['_list_extend_iterable'](self.destination, self.source)
+        self.ns['_list_extend_iterable'](self.destination, self.source, 1)
 
 
 @pytest.mark.parametrize('relocate', (False, True))
 @pytest.mark.parametrize('alias', (False, True))
 @pytest.mark.parametrize('failure', (
-    None, 'copy-1', 'copy-2', 'iter', 'next', 'append',
+    None, 'copy-1', 'copy-2', 'iter', 'length', 'next', 'append',
 ))
 def test_list_extend_iteration_owns_every_live_value(failure, relocate, alias):
     model = _ExtensionModel(failure, relocate, alias)
@@ -242,7 +251,7 @@ def test_list_extend_iteration_owns_every_live_value(failure, relocate, alias):
         expected = {
             'copy-1': 'cannot retain list extension input',
             'copy-2': 'cannot retain list extension input',
-            'iter': 'iter-error', 'next': 'next-error', 'append': 'append-error',
+            'iter': 'iter-error', 'length': 'length-error', 'next': 'next-error', 'append': 'append-error',
         }
         assert model.pending[0].name == expected[failure]
     survivors = {obj.name for obj in model.objects if obj.refs and not obj.immortal}
