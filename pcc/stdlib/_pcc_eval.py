@@ -29,12 +29,11 @@ number is one that a trace function or sys.monitoring waits for (:mod:`_pcc_watc
 ``compile`` of an ``ast`` tree copies and checks it first (:mod:`_pcc_tree`),
 as the nodes stay the caller's.
 
-Not supported, with a NotImplementedError before any of the source runs:
-template strings. A frame has no ``f_generator``, the ``gi_frame`` of a
-generator that waits has only its code and first line, and a generator that
-another one delegates to with ``yield from`` has the ``f_back`` of its own
-caller. The flags that ``compile``, ``eval`` and ``exec`` inherit are those of
-a source that calls them, not of compiled code.
+A frame has no ``f_generator``, the ``gi_frame`` of a generator that waits has
+only its code and first line, and a generator that another one delegates to
+with ``yield from`` has the ``f_back`` of its own caller. The flags that
+``compile``, ``eval`` and ``exec`` inherit are those of a source that calls
+them, not of compiled code.
 """
 
 from __future__ import annotations
@@ -1260,6 +1259,21 @@ def _format(frame, stack, arg):
     stack.append(value)
 
 
+def _make_interpolation(frame, stack, arg):
+    from _templatelib import _interpolation
+
+    text, conversion, formatted = frame.code._data[arg]
+    specification = stack.pop() if formatted else ""
+    stack[-1] = _interpolation(stack[-1], text, conversion, specification)
+
+
+def _make_template(frame, stack, arg):
+    from _templatelib import _template
+
+    interpolations = stack.pop()
+    stack[-1] = _template(stack[-1], interpolations)
+
+
 def _join(frame, stack, arg):
     if not arg:
         stack.append("")
@@ -2035,7 +2049,7 @@ _OPERATIONS = [
     _assertion_error, _setup_annotations, _get_aiter, _get_anext, _enter_async, _exit_async, _exit_async_error,
     _match_sequence, _match_mapping, _match_keys, _match_class, _length, _match_rest, _match_group,
     _collect_group, _make_type_parameter, _make_type_alias, _set_type_parameters, _generic_base, _fake_globals,
-    _bind_reader, _lazy_import, _convert,
+    _bind_reader, _lazy_import, _convert, _make_interpolation, _make_template,
 ]
 
 
