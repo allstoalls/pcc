@@ -427,6 +427,14 @@ def _data_sites(part: _Part, piece: _Piece, targets: list[int], thread_start: in
                 region: bytearray, start: int, places: list[int], values: list[int]) -> None:
     """Append each pointer field's place in the data and what it points at."""
     descriptors = piece.flags & spec.SECTION_TYPE == _S_THREAD_LOCAL_VARIABLES
+    import sys as execution_runtime
+    if execution_runtime.implementation.name == "cpython" and not descriptors:
+        from .macho_host_library_rows import pointer_rows
+        offsets, numbers = pointer_rows(part.data, part.packed, piece.rows, piece.count)
+        first = piece.base - start
+        places.extend([first + offset for offset in offsets])
+        values.extend([targets[number] for number in numbers])
+        return
     rows = []
     if part.packed:
         for index in range(piece.count):

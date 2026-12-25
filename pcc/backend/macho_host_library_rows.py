@@ -63,6 +63,22 @@ def rows_are_plain(data: bytes, packed: bool, start: int, count: int, size: int,
                 and all(map(lt, offsets, islice(offsets, 1, None))))
 
 
+def pointer_rows(data: bytes, packed: bool, start: int, count: int) -> tuple[list[int], list[int]]:
+    """The fields of one data section, by offset, and the symbols they name.
+
+    ``rows_are_plain`` has proven the order: pcc's own ascends, a Mach-O
+    object's descends.
+    """
+    stride = _ROW_BYTES if packed else 8
+    with memoryview(data) as view, view[start:start + count * stride] as rows, rows.cast("I") as words:
+        offsets = words[0::stride // 4].tolist()
+        numbers = words[(2 if packed else 1)::stride // 4].tolist()
+    if not packed:
+        offsets.reverse()
+        numbers = [number & 0xFFFFFF for number in reversed(numbers)]
+    return offsets, numbers
+
+
 def patch_text(text: bytearray, data: bytes, packed: bool, start: int, count: int, base: int,
                targets: list[int], stubs: int, pointers: int) -> None:
     """Resolve the rows of one code section that lies ``base`` bytes into the image.
