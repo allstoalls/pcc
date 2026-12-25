@@ -61,6 +61,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound,
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_slot,
 )
+from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
 
@@ -401,6 +402,28 @@ def stable_parameter_operand_source(host, expr):
             host._slot_call_borrowed_operands[id(source[0])] = source[0]
             return source[0]
     return None
+
+
+def borrowed_receiver_slot(host, expr, label, roots, later=()):
+    """The slot a call or attribute read uses for its receiver ``expr``.
+
+    Nothing the operation runs reaches a private local, so its own slot holds
+    the object throughout, unless an assignment expression in a ``later``
+    operand binds the name (pcc/proof/operand_owner.py). That slot keeps its
+    owner. Any other receiver gets a root, appended to ``roots``, which the
+    caller releases.
+    """
+    if isinstance(expr, Name):
+        from pcc.frontends.python.codegen.cpy_call_lowering import _name_is_stored_in
+
+        active = [operand for operand in later if not isinstance(operand, PLAIN_OPERANDS)]
+        if not _name_is_stored_in(active, expr.ident):
+            sources = frame_operand_sources(host, (expr,))
+            if sources is not None and not sources[0][1]:
+                return sources[0][0]
+    receiver = host._emit_slot_call_operand(expr, label, borrow_stable=True)
+    roots.append(receiver)
+    return receiver
 
 
 # A direct user call passes object arguments as raw pointers. The callee
@@ -3600,12 +3623,11 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block((output,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             # Attribute lookup does not replace its receiver source slot.
-            # Reuse the unchanged-parameter protocol; cells/rebindings/generators still copy.
-            # The counted address lease and the live lookup are unchanged.
-            receiver = self._emit_slot_call_operand(
-                expr.obj, label + ".receiver", borrow_stable=True,
-            )
-            self._try_err_block = self._slot_call_cleanup_block((output, receiver), target)
+            # A local or unchanged parameter is read in its own slot; cells
+            # and generators still copy.
+            receivers = []
+            receiver = borrowed_receiver_slot(self, expr.obj, label + ".receiver", receivers)
+            self._try_err_block = self._slot_call_cleanup_block((output,) + tuple(receivers), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             if field_index is not None:
                 # The getter returns a NEW reference, or NULL for an unset
@@ -3634,7 +3656,7 @@ class CallObjectLoweringMixin:
                     "py_obj_getattr", (receiver,), result_slot=output,
                     suffix_args=(self._attr_name_ptr(runtime_name),), span=expr.span,
                 )
-            self._release_slot_call_roots((receiver,))
+            self._release_slot_call_roots(tuple(receivers))
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy

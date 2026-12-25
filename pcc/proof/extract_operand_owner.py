@@ -19,6 +19,7 @@ CODEGEN = Path(__file__).resolve().parents[1] / 'frontends/python/codegen'
 FUNCTIONS = (
     ('operand_owner.py', 'operand_can_lose_its_owner'),
     ('operand_owner.py', 'own_operand'),
+    ('call_object_lowering.py', 'borrowed_receiver_slot'),
     ('unary_call_lowering.py', '_own_abi_argument'),
     ('ownership_lowering.py', '_emit_release_owned_local_if_flagged'),
     ('stmt_misc_lowering.py', '_walrus_replaced_owner_flag'),
@@ -92,6 +93,7 @@ def project(sources=None):
 LOCKS = {
     'operand_can_lose_its_owner': 'e4efb68648ce585ef30c3a5065d173bf4ce94b4b9d34509fa725d4f32240fe98',
     'own_operand': 'fea2d984915a05f5c20282b94490b7621829767038a80d4d115b28fb682bcfd3',
+    'borrowed_receiver_slot': '8f29714e9edc9da418d2c557c061c5a47ee6273016de307936268c949fc1736c',
     '_own_abi_argument': '47329bc2458b768cef640c3f74a2aee52aedb0f804d7580279770f1e61683da5',
     '_emit_release_owned_local_if_flagged': '103490d6a1dfb309505f01091a26a2d0516ddec953f574d10857e1a422cecc58',
     '_walrus_replaced_owner_flag': '7830545a9da6ddedcd673517f08b3b43fa6299fe715ef1c7900ed550de7f8bad',

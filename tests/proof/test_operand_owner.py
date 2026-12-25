@@ -13,6 +13,7 @@ RULE = 'operand_owner.py'
 RELEASE = 'ownership_lowering.py'
 WALRUS = 'stmt_misc_lowering.py'
 ARGUMENT = 'unary_call_lowering.py'
+RECEIVER = 'call_object_lowering.py'
 FILES = {name for name, _ in extract.FUNCTIONS} | {extract.GETTER}
 
 
@@ -69,6 +70,8 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
      "        if _name_is_stored_in(operand, expr.ident):\n            return False\n"),
     (RULE, '    host._note_owned_object_value(owned)\n', ''),
     (RULE, 'if not isinstance(operand, PLAIN_OPERANDS)]', 'if isinstance(operand, BoolExpr)]'),
+    (RECEIVER, '        if not _name_is_stored_in(active, expr.ident):\n', '        if active or not _name_is_stored_in(active, expr.ident):\n'),
+    (RECEIVER, '            if sources is not None and not sources[0][1]:\n', '            if sources is not None:\n'),
     (ARGUMENT, "        self._last_call_arg_owned_temp = True\n        return self._gc_retain(", "        return self._gc_retain("),
     (WALRUS, '                self.builder.store(kept, flag)\n            return\n', '                pass\n            return\n'),
     (WALRUS, 'self.env[target.ident][0], incoming=value,', 'self.env[target.ident][0],'),

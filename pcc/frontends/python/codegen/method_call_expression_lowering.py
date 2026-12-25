@@ -45,6 +45,10 @@ from pcc.frontends.python.py_ast import (
     UnaryOp,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.call_object_lowering import (
+    borrowed_receiver_slot,
+    frame_operand_sources,
+)
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_STR
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_SENTINELS
@@ -732,8 +736,7 @@ class MethodCallExpressionLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             receiver = receiver_slot
             if receiver is None:
-                receiver = self._emit_slot_call_operand(attr.obj, label + ".receiver")
-                roots.append(receiver)
+                receiver = borrowed_receiver_slot(self, attr.obj, label + ".receiver", roots, expr.args)
             method = self._new_slot_call_root(label + ".method")
             roots.append(method)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -764,7 +767,6 @@ class MethodCallExpressionLoweringMixin:
             )
             borrowed_sources = None
             if self._vector_borrowed_roots_enabled and 1 <= len(expr.args) <= 8:
-                from pcc.frontends.python.codegen.call_object_lowering import frame_operand_sources
                 borrowed_sources = frame_operand_sources(self, expr.args)
                 if borrowed_sources is not None and any(
                     source[0] is output or source[0] is receiver or source[0] is method
@@ -1177,8 +1179,10 @@ class MethodCallExpressionLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, label + ".receiver", True)
-            roots.append(receiver)
+            receiver = borrowed_receiver_slot(
+                self, attr.obj, label + ".receiver", roots,
+                expr.args + tuple(value for _, value in expr.kwargs),
+            )
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self.env[placeholder] = (receiver, _CSTR, DynType(name="dyn"))
