@@ -18,6 +18,8 @@ import json
 import mmap
 import os
 from pathlib import Path
+import re
+import stat
 import struct
 import tempfile
 import subprocess
@@ -120,6 +122,124 @@ def _run_canary_compile_with_progress(guarded, command, *, out_dir, stage, env, 
                 diagnostic.cleanup()
             except Exception:
                 pass
+
+
+_CANARY_DIAGNOSTIC_READ_LIMIT = 16 * 1024
+
+_PUBLIC_BOOTSTRAP_CANARY = (
+    "from pcc.unsafe import gc_backend_current\n"
+    "class Box:\n"
+    "    def __init__(self, value: int):\n        self.value = value\n"
+    "def run() -> int:\n"
+    "    box = Box(2 ** 80)\n"
+    "    items = [box]\n"
+    "    try:\n        raise ValueError('probe')\n"
+    "    except ValueError:\n        return items[0].value + 42\n"
+    "print(gc_backend_current())\nprint(run())\n"
+)
+
+
+def _bounded_regular_bytes(path, limit, *, tail):
+    """Read only an unchanged regular file, with no path or text in a receipt."""
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or (not tail and before.st_size > limit):
+        raise OSError("diagnostic input unavailable")
+    identity = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(before):
+            raise OSError("diagnostic input changed")
+        start = max(0, opened.st_size - limit) if tail else 0
+        os.lseek(fd, start, os.SEEK_SET)
+        data = os.read(fd, min(limit, opened.st_size - start))
+        if (len(data) != opened.st_size - start or identity(os.fstat(fd)) != identity(opened)
+                or identity(path.lstat()) != identity(before)):
+            raise OSError("diagnostic input changed")
+        return opened.st_size, data, start != 0
+    finally:
+        os.close(fd)
+
+
+def _canary_compile_diagnostic_summary(out_dir, canary, incomplete, phase, command, error):
+    """Optional fixed-field evidence from an ordinary Stage1 compile exit.
+
+    The child and guard have already terminated. Never retain a diagnostic's
+    message, arbitrary path, exception type, traceback or worker details.
+    This is not an admission result and has no effect on the failed gate.
+    """
+    if (phase != "canary_compile" or type(error) is not subprocess.CalledProcessError
+            or type(error.returncode) is not int or error.returncode != 1
+            or type(incomplete) is not dict or incomplete.get("stage") != 1
+            or incomplete.get("canary_status") != "pending" or "canary" in incomplete
+            or canary != out_dir / "canary.py"):
+        return None
+    compiler = incomplete.get("image", {}).get("path")
+    suffix = ".exe" if os.name == "nt" else ""
+    expected = [compiler, str(canary), "-o", str(out_dir / ("canary1" + suffix)), "--backend", "self"]
+    if not isinstance(compiler, str) or not compiler or command != expected or error.cmd != expected:
+        return None
+    summary = {"schema": "pcc.canary-compile-diagnostic-summary.v1", "stage": 1,
+               "phase": "canary_compile", "returncode": 1, "diagnostic_only": True,
+               "qualified": False, "admissible": False, "status": "UNAVAILABLE",
+               "log_bytes": None, "scanned_bytes": 0, "truncated": None,
+               "recognized_headers": 0, "diagnostic": None}
+    try:
+        size, data, truncated = _bounded_regular_bytes(
+            out_dir / "canary1-compile.log", _CANARY_DIAGNOSTIC_READ_LIMIT, tail=True)
+        summary.update(log_bytes=size, scanned_bytes=len(data), truncated=truncated)
+        # Only complete lines in the owned log tail. A prefix or suffix cut
+        # can never become a recognized error header by accident.
+        lines = data.split(b"\n")
+        if truncated:
+            lines = lines[1:]
+        lines = lines[:-1]
+        header = b"error: PCC-PY-COMPILE-001: [python-frontend] "
+        minimal = b"error: PCC-PY-COMPILE-001: compile failed"
+        fixture_prefix = str(canary).encode("utf-8") + b":"
+        hits = []
+        for raw in lines:
+            line = raw.removesuffix(b"\r")
+            location = None
+            if line.startswith(fixture_prefix):
+                match = re.match(rb"([0-9]{1,5}):([0-9]{1,5}): ", line[len(fixture_prefix):])
+                if match is None:
+                    continue
+                location = (int(match[1]), int(match[2]))
+                line = line[len(fixture_prefix) + match.end():]
+            if line.startswith(header) and len(line) > len(header):
+                hits.append(("python-frontend", location))
+            elif line == minimal and location is None:
+                hits.append((None, None))
+        summary["recognized_headers"] = len(hits)
+        if len(hits) > 1 or (hits and data and not data.endswith(b"\n")):
+            # An unterminated trailing line may contain a second diagnosis.
+            summary["status"] = "AMBIGUOUS"
+        elif truncated:
+            # A bounded tail cannot establish whole-log uniqueness.
+            summary["status"] = "TRUNCATED"
+        elif len(hits) == 1:
+            diagnostic_phase, location = hits[0]
+            fixture = None
+            if location is not None:
+                try:
+                    _, source_bytes, _ = _bounded_regular_bytes(canary, 4096, tail=False)
+                    source_lines = source_bytes.splitlines()
+                    line, col = location
+                    expected_source = _PUBLIC_BOOTSTRAP_CANARY.replace("\n", os.linesep).encode("utf-8")
+                    if (source_bytes == expected_source and 1 <= line <= len(source_lines)
+                            and 0 <= col <= len(source_lines[line - 1]) + 1):
+                        # This is the exact generated public fixture, never a
+                        # compiler-internal source path or arbitrary filename.
+                        fixture = {"fixture": "generated_bootstrap_canary", "line": line, "col": col}
+                except Exception:
+                    pass
+            summary.update(status="OBSERVED", diagnostic={"code": "PCC-PY-COMPILE-001",
+                "severity": "error", "phase": diagnostic_phase, "location": fixture})
+    except Exception:
+        pass
+    return summary
 
 
 def _image_header_receipt(path):
@@ -505,16 +625,7 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
     incomplete_stage = None
     compiler = [sys.executable, "-m", "pcc"]
     canary = out_dir / "canary.py"
-    canary.write_text(
-        "from pcc.unsafe import gc_backend_current\n"
-        "class Box:\n"
-        "    def __init__(self, value: int):\n        self.value = value\n"
-        "def run() -> int:\n"
-        "    box = Box(2 ** 80)\n"
-        "    items = [box]\n"
-        "    try:\n        raise ValueError('probe')\n"
-        "    except ValueError:\n        return items[0].value + 42\n"
-        "print(gc_backend_current())\nprint(run())\n", encoding="utf-8")
+    canary.write_text(_PUBLIC_BOOTSTRAP_CANARY, encoding="utf-8")
     with (contextlib.nullcontext() if lock_held else performance_lock()):
         try:
             if shared is None:
@@ -773,6 +884,15 @@ def run_chain(gc_backend, out_dir, *, stage_limit=3, timeout=2400, stage1_timeou
             (out_dir / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
             return receipt
         except BaseException as exc:
+            try:
+                summary = _canary_compile_diagnostic_summary(
+                    out_dir, canary, incomplete_stage, failure_phase, failure_command, exc)
+                if summary is not None:
+                    incomplete_stage["canary_compile_diagnostic_summary"] = summary
+            except BaseException:
+                # Optional fixed-field diagnostics must not mask failure or
+                # change the one original failure receipt/qualification path.
+                pass
             (out_dir / "failure.json").write_text(json.dumps({"source": source, "stages": records,
                                                               "incomplete_stage": incomplete_stage,
                                                               "error": str(exc),
