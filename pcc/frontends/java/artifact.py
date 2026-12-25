@@ -29,6 +29,10 @@ class JavaCompilation:
     emitted_class_methods: tuple[tuple[str, str, str], ...] = ()
     # Calls the opt-in shared managed envelope (source_native_arrays).
     managed_runtime: bool = False
+    # Explicit nominal source annotation metadata in the owned object. This
+    # does not implement Java annotation instances or reflection.
+    annotation_symbol: str | None = None
+    annotation_bytes: bytes = b""
 
     @property
     def entry_symbol(self) -> str:

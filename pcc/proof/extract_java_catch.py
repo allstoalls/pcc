@@ -26,12 +26,14 @@ CORE = frozenset(('call', 'raise_nonnull', 'bind', 'drop_slots', 'finish'))
 LOCKS = {
     'lowerer': 'bfee5b757599408aa6d9fa369e3358bd4b1e493783bd29b09231677e695b18a3',
     'frame': '0e14a2cf6e80d4bb96b0ae726049a27f4de84bcbd89e70a9a020e94721703f73',
-    'sema': '7eaa5167829712e9ee28bb389dec775e817368fdd3ce2c15a00deffbf800b948',
+    'sema': 'f86f64f6566df6cdb4c50075a055cfdb4a57bbe7e4d45e4118aaa5b1f8eb4aeb',
     # Includes the reviewed marker-annotation changes in ObjectParser and
     # SourceParser. Ordinary statement/declaration/block routes still match.
     'parser': '676e546fd62b94557530b28a3317ce3bbe16c56d1eed61a729acfd2a969add74',
-    'base_parser': 'ec2cdf7fa3606d6199ac5f5a6e4b90e4f407b49f0fd6f51abe381766bac4f4c1',
+    'base_parser': 'ebd44f3504d16174cc8adcfc4e6268ba9d5927203be079d56a8eff5e82da4d8d',
     'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
+    'object_project': 'a9f761d855c792400aa343f13d30a4d630ca3e5ff07631a56ce2b81bbad069ec',
+    'annotation_owner': '107deb1d181cc3529be5c6b9e673f8460003ebebb00de5f522a5ad8beaf4fb9c',
     'blank_final': '769ecd06b22cc8312fe3b7a8218d864bac4b311ccebb93c4f6d97da61ef0c47d',
     'runtime': '29e5c05fbd4ef474895796530f8edeec0045742e2d4b3ca98db980e6a5f217ce',
     'managed_ir': '89d547c5c477c024a831751c7eaf82cc1d0db8362c98d2c720bfb3812d0942d0',
@@ -56,6 +58,8 @@ def lock_sources(lowering, frame):
         'parser': digest(ast.parse((ROOT/'frontends/java/source_object_syntax.py').read_text())),
         'base_parser': digest(ast.parse((ROOT/'frontends/java/source_syntax.py').read_text())),
         'base_sema': digest(ast.parse((ROOT/'frontends/java/source_sema.py').read_text())),
+        'object_project': digest(ast.parse((ROOT/'frontends/java/source_object_project.py').read_text())),
+        'annotation_owner': digest(ast.parse((ROOT/'frontends/java/source_annotation_metadata.py').read_text())),
         'blank_final': digest(ast.parse((ROOT/'frontends/java/source_blank_final.py').read_text())),
         'runtime': digest(ast.parse((ROOT/'frontends/java/source_object_runtime.py').read_text())),
         'managed_ir': digest(ast.parse((ROOT/'ir/managed.py').read_text())),

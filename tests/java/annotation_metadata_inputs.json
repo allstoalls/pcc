@@ -1,0 +1,146 @@
+[
+  {
+    "blob": "348a3120ceb2ea1b169201f51f50d40d514b63d1",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/Documented.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "3e29fec083ea24189231b04349856695ebccf7381d82421b8047935c76522fb3",
+    "size": 1795
+  },
+  {
+    "blob": "83391e29eac4b93cbc48b927142ee7e4251a8731",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/Inherited.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "504f47a6a4538a0ef4822258bdc1e4e06ec3b20e47cef8e8bd0f2ff3fc0c0e28",
+    "size": 2367
+  },
+  {
+    "blob": "1ad405633c64b050814c4a94062eb0217f94ac52",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/Target.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "2653863ca379960c66d6d43e3a9a1cc61b7b385950d32771db28b9d4f8727964",
+    "size": 3415
+  },
+  {
+    "blob": "5efa43ff05ccbc454b14b9a529936a9c913b4f95",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/Retention.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "c666fdbecfb91e86e6467eca429900397ee45d71d512db9ce53c4202c6627c92",
+    "size": 2002
+  },
+  {
+    "blob": "4590f39edd1ed4fbbc0d57ac0ff7df1b1699396b",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/ElementType.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "2c154a7b4337e5a0f7b38e8dc10ec49d4849f82586d4739d1f3807c9a8c5ef1f",
+    "size": 4212
+  },
+  {
+    "blob": "82aa198805e5ba6866f6883cc0e5bcb1659c2cef",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/RetentionPolicy.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "b6be6931feace625f77a5bde894badbd9d790e169fe4e49266576c4b28878e01",
+    "size": 2103
+  },
+  {
+    "blob": "7de674681b0125f469440f81bb0fca0e86d9e669",
+    "kind": "inventory",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/annotation/Annotation.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "457ca35f2382a9f851d31669468d66f0b906f9152799963207af7a848bee1c1f",
+    "size": 6072
+  },
+  {
+    "blob": "bf77344296cb6f07b940fc132e5a6a3963c4650a",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/Override.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "fc7b0fade22d32f1c9526b7a4c083cb2a2edece88211c6daa6cd1fa0793dd9c8",
+    "size": 1982
+  },
+  {
+    "blob": "58a0691f0540b01f776b23c6fe9de10125f55d5f",
+    "kind": "standard",
+    "path": "jdk8u/jdk/src/share/classes/java/lang/Deprecated.java",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "a76d3f0d52ee32f9b33e8844178a52fdd8750bbe5f702e79f7a96b3b43cec610",
+    "size": 1839
+  },
+  {
+    "blob": "8b400c7ab81b7b18baff3f81d597f5e511883134",
+    "kind": "license",
+    "path": "jdk8u/LICENSE",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+    "size": 19274
+  },
+  {
+    "blob": "065b8d90239f30b7de3eba350f6446a932d4d131",
+    "kind": "license",
+    "path": "jdk8u/ASSEMBLY_EXCEPTION",
+    "ref": "b661ee6ff840d6922aa7424a4d8f24760b21cf26",
+    "repo": "openjdk/jdk8u",
+    "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb",
+    "size": 1522
+  },
+  {
+    "blob": "f17d735904a47ab59b9f8eabb54afb68fee3c2a7",
+    "kind": "declaration",
+    "path": "junit/junit-jupiter-api/src/main/java/org/junit/jupiter/api/Test.java",
+    "ref": "659137a9dfeeea7c44abd87039710190abbfd02b",
+    "repo": "junit-team/junit-framework",
+    "sha256": "b6cb176c6421ad255ab6f8b2757f844513b8f6f50cb726f44d47c0f43cbad868",
+    "size": 3188
+  },
+  {
+    "blob": "0adb7c2119643d25c1e8861339fbcc8d2b88ee4d",
+    "kind": "declaration",
+    "path": "junit/junit-platform-commons/src/main/java/org/junit/platform/commons/annotation/Testable.java",
+    "ref": "659137a9dfeeea7c44abd87039710190abbfd02b",
+    "repo": "junit-team/junit-framework",
+    "sha256": "8bfd776289b212a7c07a293bf9d142b5d4be084386ddd1938afc14be1adfa00c",
+    "size": 3729
+  },
+  {
+    "blob": "a32decd83d5bc83f257063b4cefa81e900def75e",
+    "kind": "license",
+    "path": "junit/LICENSE.md",
+    "ref": "659137a9dfeeea7c44abd87039710190abbfd02b",
+    "repo": "junit-team/junit-framework",
+    "sha256": "5aa4cd44c111add178d1c2e2fe36d58a484012c80167df925f826cd64d411bf0",
+    "size": 14235
+  },
+  {
+    "blob": "c34371a9d5fc333f9624147f7a4ade8b1979f9d6",
+    "kind": "declaration",
+    "path": "apiguardian/src/main/java/org/apiguardian/api/API.java",
+    "ref": "aa952a1b9d5b4e9cc0af853e2c140c2455b397be",
+    "repo": "apiguardian-team/apiguardian",
+    "sha256": "6c482a8571f451482d2ca59579b570641541681431decf5409ebd9bcbc3f279a",
+    "size": 4174
+  },
+  {
+    "blob": "8dada3edaf50dbc082c9a125058f25def75e625a",
+    "kind": "license",
+    "path": "apiguardian/LICENSE",
+    "ref": "aa952a1b9d5b4e9cc0af853e2c140c2455b397be",
+    "repo": "apiguardian-team/apiguardian",
+    "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+    "size": 11357
+  }
+]

@@ -1469,9 +1469,9 @@ class ProjectAnalysis:
         ObjectAnalyzer(program, self.project).check_constructor_cycles()
 
 
-def analyze_object_project(programs):
+def analyze_object_project(programs, annotation_registry=None):
     """Resolve and check a closed project of supplied classes."""
-    project = ObjectProject(programs)
+    project = ObjectProject(programs, annotation_registry)
     project.analysis = ProjectAnalysis(project)
     for program in project.user_programs:
         project.analysis.check_program(program)
