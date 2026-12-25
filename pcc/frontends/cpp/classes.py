@@ -1017,8 +1017,9 @@ def _unnamed_member_class(parser, definition):
     dtype = ClassType("<unnamed>", owner.qualified_name + ("<unnamed>",), keyword.coord,
                       internal_linkage=owner.internal_linkage, declaration_scope=parser.scope)
     dtype.is_union = dtype.member_union = keyword.value == "union"
+    dtype.enclosing_class = owner
     if getattr(owner, "instantiation", None) is not None:
-        dtype.instantiation, dtype.enclosing_class = owner.instantiation, owner  # As for a named member class.
+        dtype.instantiation = owner.instantiation  # As for a named member class.
     dtype.unnamed_ordinal = definition.unnamed_type_count
     definition.unnamed_type_count += 1
     dtype.c_tag = owner.c_tag + "_unnamed_" + str(dtype.unnamed_ordinal)

@@ -99,6 +99,20 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('names-through-the-enclosing-class', 2008401, r'''
+template <class T> int size(T &) { return sizeof(T); }
+template <class T> struct A { struct B { struct C { T t; }; C c; C *p; enum class E : unsigned char { x }; E e; }; B b; };
+template <class T> struct Entry { struct { struct { T deep; } a; struct { T one, two; } b; } outer; struct { struct { T x[3]; } a; } next; };
+struct P { struct { struct { int deep; } a; struct { int x[2]; } b; } outer; struct { struct { int y[3]; } a; } next; };
+template <class T, class U> int two(T *, U *, typename A<int>::B *, typename A<int>::B::C *) { return sizeof(T) * 10 + sizeof(U); }
+static int nested() { A<int> i; A<long> l; return size(i.b.c) * 100 + size(l.b.c) * 10 + size(l.b.e) + size(i.b.p); }
+static int unnamed() {
+  Entry<int> a; Entry<long> b; P p; int in_class = size(p.outer.a) * 100 + size(p.outer.b) * 10 + size(p.next.a);
+  return in_class + size(a.outer.a) * 10000 + size(b.outer.a) * 1000 + size(a.outer.b) * 100 + size(b.outer.b) * 10 + size(a.next.a) + size(b.next.a);
+}
+static int substituted() { A<int>::B b; A<int>::B::C c; A<char>::B::C d; return two(&c, &d, &b, &c) * 100 + two(&b, &c, &b, &c); }
+int cpp_test_entry() { return (nested() * 31 + unnamed()) * 31 + substituted(); }
+'''),
 )
 INVALID = (
     'template<class T> struct V { T x; }; template<class T> struct E : V<T> { int f() { return x; } }; int main() { E<int> e; return e.f(); }',

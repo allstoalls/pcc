@@ -382,6 +382,16 @@ def _substitution(index):
             return "S" + number + "_"
 
 
+def _named_by_its_class(enclosing_class):
+    """Whether a member's path of names does not say which class this enclosing one is."""
+    while enclosing_class is not None:
+        if (getattr(enclosing_class, "template_origin", None) is not None
+                or getattr(enclosing_class, "unnamed_ordinal", None) is not None):
+            return True
+        enclosing_class = getattr(enclosing_class, "enclosing_class", None)
+    return False
+
+
 def _mangle_class(dtype, substitutions):
     if getattr(dtype, "unnamed_at_namespace", False):
         from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -425,7 +435,7 @@ def _mangle_class(dtype, substitutions):
         if key not in substitutions:
             substitutions.append(key)
         return name + "I" + encode_arguments() + "E"
-    if enclosing_class is not None and getattr(enclosing_class, "template_origin", None) is not None:
+    if _named_by_its_class(enclosing_class):
         # Itanium 5.1.2: a member of a class template specialization is a
         # nested-name whose prefix is that specialization (itself a
         # substitution candidate), not the template's source name.
