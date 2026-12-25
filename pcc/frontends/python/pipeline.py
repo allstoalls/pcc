@@ -35,6 +35,7 @@ from pcc.backend.self_backend_indexed_emit import emit_indexed_module_file as _e
 from pcc.backend.self_backend_parse import parse_self_backend_target_triple as _parse_self_backend_target_triple_native
 from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple as _is_aarch64_darwin_triple_native
 from pcc.frontends.python.export_meta import encode_type
+from pcc.frontends.python.inner_subclasses import needs_class_graph
 from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.compile_cache import acquire_python_frontend_ir_cache, load_python_frontend_ir_cache, plan_python_frontend_ir_cache, publish_python_frontend_ir_cache, release_python_frontend_ir_cache, wait_python_frontend_ir_cache
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_CLASS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CLOSED_WORLD, PROBE_POLICY_CONTEXTUAL_MIXIN, PROBE_POLICY_STANDALONE, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
@@ -2447,7 +2448,8 @@ def _prepare_single_source_compile_closure(
         # still close their runtime graph automatically; callers that want a
         # standalone closure dump can request recursive_stdlib explicitly.
         and should_auto_close
-        and _sources_use_native_stdlib(auto_srcs)
+        and (_sources_use_native_stdlib(auto_srcs)
+             or len(auto_srcs) == 1 and needs_class_graph(auto_srcs[0]))
     ):
         effective_recursive_stdlib = True
     _coordinator_memory_phase("closure-single-admitted")

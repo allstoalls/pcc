@@ -287,6 +287,7 @@ py_cleanup_one_root_preserving_exception = extern(
 )
 py_str_join = extern("py_str_join", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
@@ -507,6 +508,9 @@ def _note_class_defines_del() -> None:
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
 # the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
 # 16 to 64 belong to py_match_runtime.py, 256 and 512 to py_weakref_type.py.
+# _FIELDS_MOVED: an instance keeps a field of a base elsewhere than the base's
+# own instances do. py_class_create.py makes such classes, only over bases with
+# its _FIELDS_OPEN, and pcc_class_fields_moved says whether there is one.
 # _ANSWERS_CLASS: the class itself defines ``__class__`` or
 # ``__getattribute__``, so an instance may claim another class than its own.
 #
@@ -525,9 +529,11 @@ _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
 _ANSWERS_CLASS = 128
+_FIELDS_MOVED = 2048
 _LATE_STORE_HOOKS_SHIFT = 8
 define_global_i32("pcc_class_store_hooks", 0)
 define_global_i32("pcc_class_answers_class", 0)
+define_global_i32("pcc_class_fields_moved", 0)
 
 
 @c_abi_export("pcc_class_answers_dunder_class")
@@ -5682,6 +5688,41 @@ def py_obj_set_declared_field(obj, name, value) -> int:
         return py_obj_setattr(obj, name, value)
     _field_site_record(obj, name)
     return py_obj_setattr(obj, name, value)
+
+
+def _fields_moved(inst) -> int:
+    if load_i32(global_addr("pcc_class_fields_moved"), 0) == 0 or not _ptr_is_instance(inst):
+        return 0
+    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+    return load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_MOVED
+
+
+@c_abi_export("py_instance_get_field_named")
+def py_instance_get_field_named(inst, idx: int, name):
+    """``self.<name>`` in a method of a class that the running program may
+    subclass: py_instance_get_field unless the subclass has moved the field.
+    ``name`` must be an immutable image constant, here and in the two stores."""
+    if _fields_moved(inst) != 0:
+        return py_obj_get_declared_field(inst, name)
+    return py_instance_get_field(inst, idx)
+
+
+@c_abi_export("py_instance_set_field_named")
+def py_instance_set_field_named(inst, idx: int, value, name) -> int:
+    """py_instance_set_field in such a method: a store of a generated
+    ``__init__``, past any ``__setattr__``."""
+    if _fields_moved(inst) != 0:
+        return py_obj_generic_setattr(inst, name, value)
+    py_instance_set_field(inst, idx, value)
+    return 0
+
+
+@c_abi_export("py_instance_assign_field_named")
+def py_instance_assign_field_named(inst, idx: int, value, name) -> int:
+    """py_instance_assign_field in such a method."""
+    if _fields_moved(inst) != 0:
+        return py_obj_set_declared_field(inst, name, value)
+    return py_instance_assign_field(inst, idx, value)
 
 
 @c_abi_export("py_instance_load_stored_field")

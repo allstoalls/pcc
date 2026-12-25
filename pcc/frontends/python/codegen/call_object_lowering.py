@@ -3516,14 +3516,18 @@ class CallObjectLoweringMixin:
                 # slot with no class fallback; ordinary reads raise the
                 # AttributeError for that NULL, and so does this one.
                 # A receiver whose class is only expected is resolved by name.
-                if self._receiver_class_is_proven(expr.obj):
+                proven = self._receiver_class_is_proven(expr.obj)
+                if proven and self.class_lowering.fields_may_move(self.current_class):
+                    getter = "py_instance_get_field_named"
+                    field = (ir.Constant(_I32, field_index), self._attr_name_ptr(runtime_name))
+                elif proven:
                     getter = "py_instance_get_field"
-                    field = ir.Constant(_I32, field_index)
+                    field = (ir.Constant(_I32, field_index),)
                 else:
                     getter = "py_obj_get_declared_field"
-                    field = self._attr_name_ptr(runtime_name)
+                    field = (self._attr_name_ptr(runtime_name),)
                 self._slot_call_runtime_call(
-                    getter, (receiver,), result_slot=output, suffix_args=(field,), span=expr.span,
+                    getter, (receiver,), result_slot=output, suffix_args=field, span=expr.span,
                 )
                 self._emit_attribute_error_if_null(
                     self.builder.load(output, name=self._fresh(label + ".field")),
