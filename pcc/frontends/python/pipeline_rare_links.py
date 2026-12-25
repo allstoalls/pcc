@@ -46,7 +46,7 @@ _ROWS = (
     ("socket", ("array",), ("recv_fds", "send_fds"), (), False),
     ("subprocess", ("grp", "pwd"), ("extra_groups", "group", "user"), (), True),
     # The union of a sentinel and a type.
-    ("_pcc_sentinel", ("typing", "_typing_forms"), ("KW_ONLY", "MISSING", "sentinel"), (), False),
+    ("_pcc_sentinel", ("_typing_forms",), ("KW_ONLY", "MISSING", "sentinel"), (), False),
 )
 
 
