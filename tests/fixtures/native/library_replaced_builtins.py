@@ -15,7 +15,7 @@ class Reader:
 
 def ask(prompt):
     answer = input(prompt)
-    return f"{len(answer)}:{answer!r:>{len(answer) + 6}}"
+    return f"{oct(8)}:{answer!r:>{len(answer) + 6}}"
 
 
 def shadow(open):
@@ -36,9 +36,9 @@ def own():
 with mock.patch("builtins.open", mock.mock_open(read_data="a\nb\n")) as fake:
     print(Reader().read("x"))
 print(fake.call_args)
-with mock.patch("builtins.input", return_value="typed"), mock.patch.object(builtins, "len", side_effect=[3, 9]):
+with mock.patch("builtins.input", return_value="typed"), mock.patch.object(builtins, "oct", side_effect=["eight"]):
     print(ask("?"))
-print(len("abc"), shadow(str.upper), own())
+print(oct(8), shadow(str.upper), own())
 with mock.patch("builtins.open", side_effect=OSError("closed")):
     try:
         nested()

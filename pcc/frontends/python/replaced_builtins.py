@@ -3,7 +3,7 @@
 ``builtins.open = fake`` and ``mock.patch("builtins.input")`` change what every
 module's ``open`` and ``input`` mean, and ``builtins.log = f`` makes a name of
 every module. The compiler gives a builtin its meaning when it compiles, so a
-module of the program that reads such a name gets it as ``__pcc_live_open``
+module of the program that reads such a name gets it as ``_pcc_live_open``
 instead, which codegen looks up in the ``builtins`` module where the read runs.
 A builtin that is not there is the builtin itself.
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-PREFIX = "__pcc_live_"
+PREFIX = "_pcc_live_"  # one underscore: a class body does not mangle it
 # What a module's list of replaced definitions has before a builtin's name.
 MARK = "builtins."
 
