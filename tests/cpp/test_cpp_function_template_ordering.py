@@ -74,6 +74,42 @@ struct X { template <class A, class B> static int go(A a, A b, B c) { return 3; 
 int cpp_test_entry() { int v[2]; const int *p = v; long l;
   return copy(p, p, v) + copy(p, p, &l) * 10 + X::go(p, p, v) * 100 + X::go(p, p, &l) * 1000; }
 '''),
+    ('member-types-in-an-order', 36934, r'''
+template<class T> struct Id { typedef T type; }; template<class T, class U> struct Two { T t; U u; };
+  template<class T> struct Box { T v; };
+template<class T> int g(Two<T, typename Id<T>::type>) { return 1; } template<class T, class U> int g(Two<T, U>) {
+  return 2; }
+template<class T> int k(Box<T>, Two<typename Id<T>::type, int>) { return 1; }
+  template<class T, class U> int k(T, U) { return 2; }
+template<class T> int m(T *, typename Id<T>::type) { return 1; } template<class T, class U> int m(T, U) { return 2;
+  }
+template<class T> int n(Box<T>, typename Id<T>::type) { return 1; }
+  template<class T> int n(T, typename Id<T>::type) { return 2; }
+template<class T> int p(T *, Box<typename Id<T>::type>) { return 1; } template<class T> int p(const T *, Box<int>) {
+  return 2; }
+template<class T> int r(const Two<T, typename Id<T>::type> &) { return 1; }
+  template<class T> int r(Two<T, typename Id<T>::type> &) { return 2; }
+template<class T> int s(const T &, const Two<T, typename Id<T>::type> &) { return 1; }
+  template<class T, class U> int s(const U &, const Two<T, typename Id<T>::type> &) { return 2; }
+int cpp_test_entry() { int v = 0; const int c = 1; Two<int, int> w = {1, 2}; int q = g(w);
+  q = q * 3 + g(Two<int, long>()); q = q * 3 + k(Box<int>(), w); q = q * 3 + k(Box<int>(), Two<long, int>());
+  q = q * 3 + m(&v, 1); q = q * 3 + m(v, 1); q = q * 3 + n(Box<int>(), Box<int>()); q = q * 3 + p(&c, Box<int>());
+    q = q * 3 + r(w); return q * 3 + s(v, w); }
+'''),
+    ('member-types-in-equal-orders', 15, r'''
+#include <string>
+template<class T> struct Id { typedef T type; }; template<class T> struct View { const T *p; };
+template<class T> bool operator==(const View<T> &a, const std::basic_string<typename Id<T>::type> &b) {
+  return b == a.p; }
+template<class T> bool operator!=(const View<T> &a, const std::basic_string<typename Id<T>::type> &b) {
+  return !(a == b); }
+template<class T> bool operator==(const std::basic_string<typename Id<T>::type> &b, const View<T> &a) {
+  return a == b; }
+template<class T> bool operator!=(const std::basic_string<typename Id<T>::type> &b, const View<T> &a) {
+  return !(a == b); }
+int cpp_test_entry() { View<char> v{"ab"}; std::string s("ab"), t("b");
+  return (v == s) + 2 * (s == v) + 4 * (v != t) + 8 * (t != v) + 16 * (v != s); }
+'''),
 )
 ADMITTED = (
     'template<class T> static int f(T x,T y){return 11;}\ntemplate<class T,class U> static int f(T x,U y){return 22;}\nint g(){return f(1,2);}',
@@ -99,7 +135,7 @@ INVALID = (
     ('template<class T> static int f(T x,int y=0){return 11;}\ntemplate<class T> static int f(T x){return 22;}\nint g(int*p){return f(1);}', 'cpp.ambiguous-overload'),
     ('template<class T> static int f(T x){return 11;}\ntemplate<class T> static int f(T &x){return 22;}\nint g(int p){return f(p);}', 'cpp.ambiguous-overload'),
     ('template<class T> static int f(T x,const char*s){return 11;}\ntemplate<class T> static int f(T x,const T*s){return 22;}\nint g(){return f(\'a\',"b");}', 'cpp.ambiguous-overload'),
-    ('struct A{typedef long type;};\ntemplate<class T> static int f(typename T::type *x){return 1;}\ntemplate<class T> static int f(long *x){return 2;}\nint g(long *p){return f<A>(p);}', 'cpp.unsupported.template-ordering'),
+    ('struct A{typedef long type;};\ntemplate<class T> static int f(typename T::type *x){return 1;}\ntemplate<class T> static int f(long *x){return 2;}\nint g(long *p){return f<A>(p);}', 'cpp.ambiguous-overload'),
     ('template<class T> struct B{T v;};\ntemplate<class T> static int f(B<const T> *x){return 22;}\nint g(B<int>*p){return f(p);}', 'cpp.no-viable-overload'),
     ('template<class T> struct B{T v;};\ntemplate<class T> static int f(B<const T*> *x){return 22;}\nint g(B<int*>*p){return f(p);}', 'cpp.no-viable-overload'),
     ('template<class T> struct B{T v;};\ntemplate<class T> static int f(B<B<T>> *x){return 22;}\nint g(B<const B<int>>*p){return f(p);}', 'cpp.no-viable-overload'),

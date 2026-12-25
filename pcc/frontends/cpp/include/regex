@@ -1,0 +1,621 @@
+// C++17 <regex>, N4659 [re], with the ECMAScript grammar and the "C" locale.
+//
+// __pcc_regex_program.h compiles a pattern and runs it. Alternatives and
+// repetitions are tried in the order of ECMA-262. A reference to a group that
+// has not matched matches the empty string, as it says there.
+//
+// Not provided, so diagnosed: the POSIX grammars (basic, extended, awk, grep
+// and egrep), locales (imbue and getloc) and output of a sub_match to a stream.
+#ifndef _PCC_CXX_REGEX
+#define _PCC_CXX_REGEX
+
+#pragma GCC system_header
+
+#include <__pcc_regex_program.h>
+#include <initializer_list>
+#include <memory>
+
+namespace std {
+
+template<class _Ch, class _Tr = regex_traits<_Ch> > class basic_regex {
+    typedef __pcc_regex_program<_Ch, _Tr> __program;
+
+public:
+    typedef _Ch value_type;
+    typedef _Tr traits_type;
+    typedef typename _Tr::string_type string_type;
+    typedef regex_constants::syntax_option_type flag_type;
+
+    static constexpr flag_type icase = regex_constants::icase;
+    static constexpr flag_type nosubs = regex_constants::nosubs;
+    static constexpr flag_type optimize = regex_constants::optimize;
+    static constexpr flag_type collate = regex_constants::collate;
+    static constexpr flag_type ECMAScript = regex_constants::ECMAScript;
+    static constexpr flag_type multiline = regex_constants::multiline;
+
+    basic_regex() : __flags_(regex_constants::ECMAScript) {}
+    explicit basic_regex(const _Ch *__p, flag_type __f = regex_constants::ECMAScript) {
+        __compile(__p, __p + char_traits<_Ch>::length(__p), __f);
+    }
+    basic_regex(const _Ch *__p, size_t __n, flag_type __f = regex_constants::ECMAScript) {
+        __compile(__p, __p + __n, __f);
+    }
+    template<class _St, class _Sa>
+    explicit basic_regex(const basic_string<_Ch, _St, _Sa> &__s, flag_type __f = regex_constants::ECMAScript) {
+        __compile(__s.data(), __s.data() + __s.size(), __f);
+    }
+    template<class _It, class = typename iterator_traits<_It>::iterator_category>
+    basic_regex(_It __first, _It __last, flag_type __f = regex_constants::ECMAScript) {
+        const basic_string<_Ch> __s(__first, __last);
+        __compile(__s.data(), __s.data() + __s.size(), __f);
+    }
+    basic_regex(initializer_list<_Ch> __l, flag_type __f = regex_constants::ECMAScript) {
+        __compile(__l.begin(), __l.end(), __f);
+    }
+
+    basic_regex &operator=(const _Ch *__p) { return assign(__p); }
+    basic_regex &operator=(initializer_list<_Ch> __l) { return assign(__l); }
+    template<class _St, class _Sa> basic_regex &operator=(const basic_string<_Ch, _St, _Sa> &__s) { return assign(__s); }
+
+    basic_regex &assign(const basic_regex &__other) { return *this = __other; }
+    basic_regex &assign(const _Ch *__p, flag_type __f = regex_constants::ECMAScript) {
+        return __compile(__p, __p + char_traits<_Ch>::length(__p), __f);
+    }
+    basic_regex &assign(const _Ch *__p, size_t __n, flag_type __f = regex_constants::ECMAScript) {
+        return __compile(__p, __p + __n, __f);
+    }
+    template<class _St, class _Sa>
+    basic_regex &assign(const basic_string<_Ch, _St, _Sa> &__s, flag_type __f = regex_constants::ECMAScript) {
+        return __compile(__s.data(), __s.data() + __s.size(), __f);
+    }
+    template<class _It, class = typename iterator_traits<_It>::iterator_category>
+    basic_regex &assign(_It __first, _It __last, flag_type __f = regex_constants::ECMAScript) {
+        const basic_string<_Ch> __s(__first, __last);
+        return __compile(__s.data(), __s.data() + __s.size(), __f);
+    }
+    basic_regex &assign(initializer_list<_Ch> __l, flag_type __f = regex_constants::ECMAScript) {
+        return __compile(__l.begin(), __l.end(), __f);
+    }
+
+    unsigned mark_count() const { return __program_ ? unsigned(__program_->__groups) : 0u; }
+    flag_type flags() const { return __flags_; }
+    void swap(basic_regex &__other) {
+        std::swap(__flags_, __other.__flags_);
+        __program_.swap(__other.__program_);
+    }
+
+    const __program *__pcc_program() const { return __program_.get(); }
+
+private:
+    flag_type __flags_;
+    shared_ptr<const __program> __program_;
+
+    basic_regex &__compile(const _Ch *__first, const _Ch *__last, flag_type __f) {
+        __program_ = make_shared<__program>(_Tr(), __first, __last, __f);
+        __flags_ = __f;
+        return *this;
+    }
+};
+template<class _It>
+basic_regex(_It, _It, regex_constants::syntax_option_type = regex_constants::ECMAScript)
+    -> basic_regex<typename iterator_traits<_It>::value_type>;
+
+template<class _Ch, class _Tr> void swap(basic_regex<_Ch, _Tr> &__a, basic_regex<_Ch, _Tr> &__b) { __a.swap(__b); }
+
+typedef basic_regex<char> regex;
+typedef basic_regex<wchar_t> wregex;
+
+// [re.submatch]
+template<class _It> class sub_match : public pair<_It, _It> {
+public:
+    typedef typename iterator_traits<_It>::value_type value_type;
+    typedef typename iterator_traits<_It>::difference_type difference_type;
+    typedef _It iterator;
+    typedef basic_string<value_type> string_type;
+
+    bool matched;
+
+    constexpr sub_match() : pair<_It, _It>(), matched(false) {}
+    sub_match(_It __first, _It __last, bool __m) : pair<_It, _It>(__first, __last), matched(__m) {}
+
+    difference_type length() const { return matched ? std::distance(this->first, this->second) : 0; }
+    string_type str() const { return matched ? string_type(this->first, this->second) : string_type(); }
+    operator string_type() const { return str(); }
+    int compare(const sub_match &__s) const { return str().compare(__s.str()); }
+    int compare(const string_type &__s) const { return str().compare(__s); }
+    int compare(const value_type *__s) const { return str().compare(__s); }
+};
+
+typedef sub_match<const char *> csub_match;
+typedef sub_match<const wchar_t *> wcsub_match;
+typedef sub_match<string::const_iterator> ssub_match;
+typedef sub_match<wstring::const_iterator> wssub_match;
+
+#define _PCC_REGEX_COMPARE(_Op)                                                                                       \
+    template<class _It> bool operator _Op(const sub_match<_It> &__a, const sub_match<_It> &__b) {                     \
+        return __a.compare(__b) _Op 0;                                                                                \
+    }                                                                                                                 \
+    template<class _It, class _St, class _Sa>                                                                         \
+    bool operator _Op(const sub_match<_It> &__a,                                                                      \
+                      const basic_string<typename iterator_traits<_It>::value_type, _St, _Sa> &__b) {                 \
+        return __a.compare(typename sub_match<_It>::string_type(__b.data(), __b.size())) _Op 0;                       \
+    }                                                                                                                 \
+    template<class _It, class _St, class _Sa>                                                                         \
+    bool operator _Op(const basic_string<typename iterator_traits<_It>::value_type, _St, _Sa> &__a,                   \
+                      const sub_match<_It> &__b) {                                                                    \
+        return 0 _Op __b.compare(typename sub_match<_It>::string_type(__a.data(), __a.size()));                       \
+    }                                                                                                                 \
+    template<class _It>                                                                                               \
+    bool operator _Op(const sub_match<_It> &__a, const typename iterator_traits<_It>::value_type *__b) {              \
+        return __a.compare(__b) _Op 0;                                                                                \
+    }                                                                                                                 \
+    template<class _It>                                                                                               \
+    bool operator _Op(const typename iterator_traits<_It>::value_type *__a, const sub_match<_It> &__b) {              \
+        return 0 _Op __b.compare(__a);                                                                                \
+    }                                                                                                                 \
+    template<class _It>                                                                                               \
+    bool operator _Op(const sub_match<_It> &__a, const typename iterator_traits<_It>::value_type &__b) {              \
+        return __a.compare(typename sub_match<_It>::string_type(1, __b)) _Op 0;                                       \
+    }                                                                                                                 \
+    template<class _It>                                                                                               \
+    bool operator _Op(const typename iterator_traits<_It>::value_type &__a, const sub_match<_It> &__b) {              \
+        return 0 _Op __b.compare(typename sub_match<_It>::string_type(1, __a));                                       \
+    }
+_PCC_REGEX_COMPARE(==)
+_PCC_REGEX_COMPARE(!=)
+_PCC_REGEX_COMPARE(<)
+_PCC_REGEX_COMPARE(>)
+_PCC_REGEX_COMPARE(<=)
+_PCC_REGEX_COMPARE(>=)
+#undef _PCC_REGEX_COMPARE
+
+// [re.results]
+template<class _It, class _Al = allocator<sub_match<_It> > > class match_results {
+public:
+    typedef sub_match<_It> value_type;
+    typedef const value_type &const_reference;
+    typedef value_type &reference;
+    typedef typename vector<value_type, _Al>::const_iterator const_iterator;
+    typedef const_iterator iterator;
+    typedef typename iterator_traits<_It>::difference_type difference_type;
+    typedef size_t size_type;
+    typedef _Al allocator_type;
+    typedef typename iterator_traits<_It>::value_type char_type;
+    typedef basic_string<char_type> string_type;
+
+    match_results() {}
+
+    bool ready() const { return __ready_; }
+    size_type size() const { return __groups_.size(); }
+    size_type max_size() const { return __groups_.max_size(); }
+    bool empty() const { return __groups_.empty(); }
+
+    difference_type length(size_type __n = 0) const { return (*this)[__n].length(); }
+    difference_type position(size_type __n = 0) const { return std::distance(__begin_, (*this)[__n].first); }
+    string_type str(size_type __n = 0) const { return (*this)[__n].str(); }
+    const_reference operator[](size_type __n) const { return __n < size() ? __groups_[__n] : __none_; }
+    const_reference prefix() const { return __prefix_; }
+    const_reference suffix() const { return __suffix_; }
+
+    const_iterator begin() const { return __groups_.begin(); }
+    const_iterator end() const { return __groups_.end(); }
+    const_iterator cbegin() const { return __groups_.begin(); }
+    const_iterator cend() const { return __groups_.end(); }
+
+    template<class _Out>
+    _Out format(_Out __out, const char_type *__first, const char_type *__last,
+                regex_constants::match_flag_type __flags = regex_constants::format_default) const {
+        const bool __sed = unsigned(__flags & regex_constants::format_sed) != 0;
+        while (__first != __last) {
+            const char_type __c = *__first++;
+            if (__sed && __c == char_type('&')) {
+                __out = __copy(__out, (*this)[0]);
+            } else if (__sed && __c == char_type('\\') && __first != __last) {
+                const char_type __next = *__first++;
+                if (__digit(__next)) __out = __copy(__out, (*this)[size_t(__next - char_type('0'))]);
+                else *__out++ = __next;
+            } else if (__sed || __c != char_type('$') || __first == __last) {
+                *__out++ = __c;
+            } else if (*__first == char_type('$')) {
+                *__out++ = *__first++;
+            } else if (*__first == char_type('&')) {
+                __out = __copy(__out, (*this)[0]);
+                ++__first;
+            } else if (*__first == char_type('`')) {
+                __out = __copy(__out, __prefix_);
+                ++__first;
+            } else if (*__first == char_type('\'')) {
+                __out = __copy(__out, __suffix_);
+                ++__first;
+            } else if (__digit(*__first)) {
+                size_t __n = size_t(*__first++ - char_type('0'));
+                if (__first != __last && __digit(*__first)) __n = __n * 10 + size_t(*__first++ - char_type('0'));
+                __out = __copy(__out, (*this)[__n]);
+            } else {
+                *__out++ = __c;
+            }
+        }
+        return __out;
+    }
+    template<class _Out, class _St, class _Sa>
+    _Out format(_Out __out, const basic_string<char_type, _St, _Sa> &__f,
+                regex_constants::match_flag_type __flags = regex_constants::format_default) const {
+        return format(__out, __f.data(), __f.data() + __f.size(), __flags);
+    }
+    template<class _St, class _Sa>
+    basic_string<char_type, _St, _Sa> format(
+        const basic_string<char_type, _St, _Sa> &__f,
+        regex_constants::match_flag_type __flags = regex_constants::format_default) const {
+        basic_string<char_type, _St, _Sa> __result;
+        format(back_inserter(__result), __f.data(), __f.data() + __f.size(), __flags);
+        return __result;
+    }
+    string_type format(const char_type *__f,
+                       regex_constants::match_flag_type __flags = regex_constants::format_default) const {
+        string_type __result;
+        format(back_inserter(__result), __f, __f + char_traits<char_type>::length(__f), __flags);
+        return __result;
+    }
+
+    allocator_type get_allocator() const { return __groups_.get_allocator(); }
+    void swap(match_results &__other) {
+        match_results __copy(__other);
+        __other = *this;
+        *this = __copy;
+    }
+
+    // The text [__first, __last) and what a machine found in it. An unsuccessful search has no groups.
+    template<class _Gr> void __pcc_set(_It __first, _It __last, const _Gr *__found, bool __whole) {
+        __ready_ = true;
+        __begin_ = __first;
+        __none_ = value_type(__last, __last, false);
+        __prefix_ = __suffix_ = __none_;
+        __groups_.clear();
+        if (!__found) return;
+        for (size_t __i = 0; __i < __found->size(); ++__i)
+            __groups_.push_back(value_type((*__found)[__i].__first, (*__found)[__i].__last, (*__found)[__i].__matched));
+        const _It __from = __groups_[0].first, __to = __groups_[0].second;
+        __prefix_ = value_type(__first, __from, !__whole && __first != __from);
+        __suffix_ = value_type(__to, __last, !__whole && __to != __last);
+    }
+    // The next match of a regex_iterator: its prefix begins at the end of the match before.
+    void __pcc_follow(_It __begin, _It __previous) {
+        __begin_ = __begin;
+        __prefix_.first = __previous;
+        __prefix_.matched = __previous != __prefix_.second;
+    }
+
+private:
+    vector<value_type, _Al> __groups_;
+    value_type __prefix_, __suffix_, __none_;
+    _It __begin_ = _It();
+    bool __ready_ = false;
+
+    static bool __digit(char_type __c) { return __c >= char_type('0') && __c <= char_type('9'); }
+    template<class _Out> static _Out __copy(_Out __out, const value_type &__s) {
+        if (__s.matched)
+            for (_It __i = __s.first; __i != __s.second; ++__i) *__out++ = *__i;
+        return __out;
+    }
+};
+
+typedef match_results<const char *> cmatch;
+typedef match_results<const wchar_t *> wcmatch;
+typedef match_results<string::const_iterator> smatch;
+typedef match_results<wstring::const_iterator> wsmatch;
+
+template<class _It, class _Al> bool operator==(const match_results<_It, _Al> &__a, const match_results<_It, _Al> &__b) {
+    if (__a.ready() != __b.ready()) return false;
+    if (!__a.ready()) return true;
+    if (__a.size() != __b.size()) return false;
+    if (__a.empty()) return true;
+    for (size_t __i = 0; __i < __a.size(); ++__i)
+        if (__a[__i] != __b[__i]) return false;
+    return __a.prefix() == __b.prefix() && __a.suffix() == __b.suffix();
+}
+template<class _It, class _Al> bool operator!=(const match_results<_It, _Al> &__a, const match_results<_It, _Al> &__b) {
+    return !(__a == __b);
+}
+template<class _It, class _Al> void swap(match_results<_It, _Al> &__a, match_results<_It, _Al> &__b) { __a.swap(__b); }
+
+template<class _It, class _Al, class _Ch, class _Tr>
+bool __pcc_regex_find(_It __first, _It __last, match_results<_It, _Al> *__m, const basic_regex<_Ch, _Tr> &__re,
+                      regex_constants::match_flag_type __flags, bool __whole) {
+    typedef __pcc_regex_machine<_It, _Ch, _Tr> __machine;
+    typedef vector<__pcc_regex_group<_It> > __found;
+    if (!__re.__pcc_program()) {  // A default-constructed object matches nothing.
+        if (__m) __m->__pcc_set(__first, __last, static_cast<const __found *>(nullptr), __whole);
+        return false;
+    }
+    __machine __run(*__re.__pcc_program(), __first, __last, __flags, __whole);
+    const bool __once = __whole || unsigned(__flags & regex_constants::match_continuous) != 0;
+    for (_It __at = __first;; ++__at) {
+        if (__run.__match(__at)) {
+            if (__m) __m->__pcc_set(__first, __last, &__run.__groups, __whole);
+            return true;
+        }
+        if (__once || __at == __last) break;
+    }
+    if (__m) __m->__pcc_set(__first, __last, static_cast<const __found *>(nullptr), __whole);
+    return false;
+}
+
+// [re.alg.match], [re.alg.search]
+#define _PCC_REGEX_ALGORITHM(_Name, _Whole)                                                                           \
+    template<class _It, class _Al, class _Ch, class _Tr>                                                              \
+    bool _Name(_It __first, _It __last, match_results<_It, _Al> &__m, const basic_regex<_Ch, _Tr> &__re,              \
+               regex_constants::match_flag_type __flags = regex_constants::match_default) {                           \
+        return std::__pcc_regex_find(__first, __last, &__m, __re, __flags, _Whole);                                   \
+    }                                                                                                                 \
+    template<class _It, class _Ch, class _Tr>                                                                         \
+    bool _Name(_It __first, _It __last, const basic_regex<_Ch, _Tr> &__re,                                            \
+               regex_constants::match_flag_type __flags = regex_constants::match_default) {                           \
+        return std::__pcc_regex_find(__first, __last, static_cast<match_results<_It> *>(nullptr), __re, __flags,      \
+                                     _Whole);                                                                         \
+    }                                                                                                                 \
+    template<class _Ch, class _Al, class _Tr>                                                                         \
+    bool _Name(const _Ch *__s, match_results<const _Ch *, _Al> &__m, const basic_regex<_Ch, _Tr> &__re,               \
+               regex_constants::match_flag_type __flags = regex_constants::match_default) {                           \
+        return std::__pcc_regex_find(__s, __s + char_traits<_Ch>::length(__s), &__m, __re, __flags, _Whole);          \
+    }                                                                                                                 \
+    template<class _Ch, class _Tr>                                                                                    \
+    bool _Name(const _Ch *__s, const basic_regex<_Ch, _Tr> &__re,                                                     \
+               regex_constants::match_flag_type __flags = regex_constants::match_default) {                           \
+        return std::_Name(__s, __s + char_traits<_Ch>::length(__s), __re, __flags);                                   \
+    }                                                                                                                 \
+    template<class _St, class _Sa, class _Al, class _Ch, class _Tr>                                                   \
+    bool _Name(const basic_string<_Ch, _St, _Sa> &__s,                                                                \
+               match_results<typename basic_string<_Ch, _St, _Sa>::const_iterator, _Al> &__m,                         \
+               const basic_regex<_Ch, _Tr> &__re,                                                                     \
+               regex_constants::match_flag_type __flags = regex_constants::match_default) {                           \
+        return std::__pcc_regex_find(__s.begin(), __s.end(), &__m, __re, __flags, _Whole);                            \
+    }                                                                                                                 \
+    template<class _St, class _Sa, class _Al, class _Ch, class _Tr>                                                   \
+    bool _Name(const basic_string<_Ch, _St, _Sa> &&,                                                                  \
+               match_results<typename basic_string<_Ch, _St, _Sa>::const_iterator, _Al> &,                            \
+               const basic_regex<_Ch, _Tr> &,                                                                         \
+               regex_constants::match_flag_type = regex_constants::match_default) = delete;                           \
+    template<class _St, class _Sa, class _Ch, class _Tr>                                                              \
+    bool _Name(const basic_string<_Ch, _St, _Sa> &__s, const basic_regex<_Ch, _Tr> &__re,                             \
+               regex_constants::match_flag_type __flags = regex_constants::match_default) {                           \
+        return std::_Name(__s.begin(), __s.end(), __re, __flags);                                                     \
+    }
+_PCC_REGEX_ALGORITHM(regex_match, true)
+_PCC_REGEX_ALGORITHM(regex_search, false)
+#undef _PCC_REGEX_ALGORITHM
+
+// [re.regiter]
+template<class _It, class _Ch = typename iterator_traits<_It>::value_type, class _Tr = regex_traits<_Ch> >
+class regex_iterator {
+public:
+    typedef basic_regex<_Ch, _Tr> regex_type;
+    typedef match_results<_It> value_type;
+    typedef ptrdiff_t difference_type;
+    typedef const value_type *pointer;
+    typedef const value_type &reference;
+    typedef forward_iterator_tag iterator_category;
+
+    regex_iterator() : __re_(nullptr), __flags_(regex_constants::match_default) {}
+    regex_iterator(_It __a, _It __b, const regex_type &__re,
+                   regex_constants::match_flag_type __m = regex_constants::match_default)
+        : __begin_(__a), __end_(__b), __re_(&__re), __flags_(__m) {
+        if (!std::regex_search(__begin_, __end_, __match_, *__re_, __flags_)) __re_ = nullptr;
+    }
+    regex_iterator(_It, _It, const regex_type &&,
+                   regex_constants::match_flag_type = regex_constants::match_default) = delete;
+
+    bool operator==(const regex_iterator &__other) const {
+        if (!__re_ || !__other.__re_) return __re_ == __other.__re_;
+        return __begin_ == __other.__begin_ && __end_ == __other.__end_ && __re_ == __other.__re_
+               && __flags_ == __other.__flags_ && __match_[0] == __other.__match_[0];
+    }
+    bool operator!=(const regex_iterator &__other) const { return !(*this == __other); }
+    reference operator*() const { return __match_; }
+    pointer operator->() const { return &__match_; }
+
+    regex_iterator &operator++() {
+        const _It __previous = __match_[0].second;
+        _It __start = __previous;
+        const regex_constants::match_flag_type __after = __flags_ | regex_constants::match_prev_avail;
+        if (__match_[0].first == __match_[0].second) {
+            if (__start == __end_) {
+                __re_ = nullptr;
+                return *this;
+            }
+            if (std::regex_search(__start, __end_, __match_, *__re_,
+                                  __flags_at(__start) | regex_constants::match_not_null
+                                      | regex_constants::match_continuous)) {
+                __match_.__pcc_follow(__begin_, __previous);
+                return *this;
+            }
+            ++__start;
+        }
+        if (std::regex_search(__start, __end_, __match_, *__re_, __after)) __match_.__pcc_follow(__begin_, __previous);
+        else __re_ = nullptr;
+        return *this;
+    }
+    regex_iterator operator++(int) {
+        regex_iterator __old(*this);
+        ++*this;
+        return __old;
+    }
+
+private:
+    _It __begin_ = _It(), __end_ = _It();
+    const regex_type *__re_;
+    regex_constants::match_flag_type __flags_;
+    match_results<_It> __match_;
+
+    regex_constants::match_flag_type __flags_at(_It __at) const {
+        return __at == __begin_ ? __flags_ : __flags_ | regex_constants::match_prev_avail;
+    }
+};
+
+typedef regex_iterator<const char *> cregex_iterator;
+typedef regex_iterator<const wchar_t *> wcregex_iterator;
+typedef regex_iterator<string::const_iterator> sregex_iterator;
+typedef regex_iterator<wstring::const_iterator> wsregex_iterator;
+
+// [re.tokiter]
+template<class _It, class _Ch = typename iterator_traits<_It>::value_type, class _Tr = regex_traits<_Ch> >
+class regex_token_iterator {
+public:
+    typedef basic_regex<_Ch, _Tr> regex_type;
+    typedef sub_match<_It> value_type;
+    typedef ptrdiff_t difference_type;
+    typedef const value_type *pointer;
+    typedef const value_type &reference;
+    typedef forward_iterator_tag iterator_category;
+
+    regex_token_iterator() {}
+    regex_token_iterator(_It __a, _It __b, const regex_type &__re, int __submatch = 0,
+                         regex_constants::match_flag_type __m = regex_constants::match_default)
+        : __position_(__a, __b, __re, __m), __which_(1, __submatch) {
+        __begin(__a, __b);
+    }
+    regex_token_iterator(_It __a, _It __b, const regex_type &__re, const vector<int> &__submatches,
+                         regex_constants::match_flag_type __m = regex_constants::match_default)
+        : __position_(__a, __b, __re, __m), __which_(__submatches) {
+        __begin(__a, __b);
+    }
+    regex_token_iterator(_It __a, _It __b, const regex_type &__re, initializer_list<int> __submatches,
+                         regex_constants::match_flag_type __m = regex_constants::match_default)
+        : __position_(__a, __b, __re, __m), __which_(__submatches) {
+        __begin(__a, __b);
+    }
+    template<size_t _Nm>
+    regex_token_iterator(_It __a, _It __b, const regex_type &__re, const int (&__submatches)[_Nm],
+                         regex_constants::match_flag_type __m = regex_constants::match_default)
+        : __position_(__a, __b, __re, __m), __which_(__submatches, __submatches + _Nm) {
+        __begin(__a, __b);
+    }
+    regex_token_iterator(_It, _It, const regex_type &&, int = 0,
+                         regex_constants::match_flag_type = regex_constants::match_default) = delete;
+    regex_token_iterator(_It, _It, const regex_type &&, const vector<int> &,
+                         regex_constants::match_flag_type = regex_constants::match_default) = delete;
+    regex_token_iterator(_It, _It, const regex_type &&, initializer_list<int>,
+                         regex_constants::match_flag_type = regex_constants::match_default) = delete;
+
+    bool operator==(const regex_token_iterator &__other) const {
+        if (__state_ == __finished || __other.__state_ == __finished) return __state_ == __other.__state_;
+        if (__state_ != __other.__state_) return false;
+        if (__state_ == __rest) return __token_ == __other.__token_;
+        return __position_ == __other.__position_ && __index_ == __other.__index_ && __which_ == __other.__which_;
+    }
+    bool operator!=(const regex_token_iterator &__other) const { return !(*this == __other); }
+    reference operator*() const { return __token_; }
+    pointer operator->() const { return &__token_; }
+
+    regex_token_iterator &operator++() {
+        if (__state_ == __rest) {
+            __state_ = __finished;
+        } else if (++__index_ < __which_.size()) {
+            __select();
+        } else {
+            const value_type __suffix = __position_->suffix();
+            __index_ = 0;
+            ++__position_;
+            if (__position_ != regex_iterator<_It, _Ch, _Tr>()) __select();
+            else __finish(__suffix);
+        }
+        return *this;
+    }
+    regex_token_iterator operator++(int) {
+        regex_token_iterator __old(*this);
+        ++*this;
+        return __old;
+    }
+
+private:
+    enum __kind { __finished, __matching, __rest };
+    regex_iterator<_It, _Ch, _Tr> __position_;
+    vector<int> __which_;
+    size_t __index_ = 0;
+    value_type __token_;
+    __kind __state_ = __finished;
+
+    void __select() {
+        const int __n = __which_[__index_];
+        __token_ = __n == -1 ? __position_->prefix() : (*__position_)[size_t(__n)];
+    }
+    void __begin(_It __a, _It __b) {
+        __state_ = __matching;
+        if (__position_ != regex_iterator<_It, _Ch, _Tr>()) __select();
+        else __finish(value_type(__a, __b, __a != __b));
+    }
+    // After the last match: what follows it is one more token if -1 is asked for and it is not empty.
+    void __finish(const value_type &__suffix) {
+        __state_ = __finished;
+        for (size_t __i = 0; __i < __which_.size(); ++__i)
+            if (__which_[__i] == -1 && __suffix.length() != 0) __state_ = __rest;
+        if (__state_ == __rest) __token_ = value_type(__suffix.first, __suffix.second, true);
+    }
+};
+
+typedef regex_token_iterator<const char *> cregex_token_iterator;
+typedef regex_token_iterator<const wchar_t *> wcregex_token_iterator;
+typedef regex_token_iterator<string::const_iterator> sregex_token_iterator;
+typedef regex_token_iterator<wstring::const_iterator> wsregex_token_iterator;
+
+// [re.alg.replace]
+template<class _Out, class _It, class _Tr, class _Ch>
+_Out __pcc_regex_replace(_Out __out, _It __first, _It __last, const basic_regex<_Ch, _Tr> &__re, const _Ch *__f,
+                         const _Ch *__g, regex_constants::match_flag_type __flags) {
+    const bool __copies = unsigned(__flags & regex_constants::format_no_copy) == 0;
+    _It __rest = __first;
+    for (regex_iterator<_It, _Ch, _Tr> __i(__first, __last, __re, __flags), __end; __i != __end; ++__i) {
+        if (__copies)
+            for (_It __at = __i->prefix().first; __at != __i->prefix().second; ++__at) *__out++ = *__at;
+        __out = __i->format(__out, __f, __g, __flags);
+        __rest = (*__i)[0].second;
+        if (unsigned(__flags & regex_constants::format_first_only)) break;
+    }
+    if (__copies)
+        for (; __rest != __last; ++__rest) *__out++ = *__rest;
+    return __out;
+}
+template<class _Out, class _It, class _Tr, class _Ch, class _St, class _Sa>
+_Out regex_replace(_Out __out, _It __first, _It __last, const basic_regex<_Ch, _Tr> &__re,
+                   const basic_string<_Ch, _St, _Sa> &__f,
+                   regex_constants::match_flag_type __flags = regex_constants::match_default) {
+    return std::__pcc_regex_replace(__out, __first, __last, __re, __f.data(), __f.data() + __f.size(), __flags);
+}
+template<class _Out, class _It, class _Tr, class _Ch>
+_Out regex_replace(_Out __out, _It __first, _It __last, const basic_regex<_Ch, _Tr> &__re, const _Ch *__f,
+                   regex_constants::match_flag_type __flags = regex_constants::match_default) {
+    return std::__pcc_regex_replace(__out, __first, __last, __re, __f, __f + char_traits<_Ch>::length(__f), __flags);
+}
+template<class _Tr, class _Ch, class _St, class _Sa, class _Ft, class _Fa>
+basic_string<_Ch, _St, _Sa> regex_replace(const basic_string<_Ch, _St, _Sa> &__s, const basic_regex<_Ch, _Tr> &__re,
+                                          const basic_string<_Ch, _Ft, _Fa> &__f,
+                                          regex_constants::match_flag_type __flags = regex_constants::match_default) {
+    basic_string<_Ch, _St, _Sa> __result;
+    std::regex_replace(back_inserter(__result), __s.begin(), __s.end(), __re, __f, __flags);
+    return __result;
+}
+template<class _Tr, class _Ch, class _St, class _Sa>
+basic_string<_Ch, _St, _Sa> regex_replace(const basic_string<_Ch, _St, _Sa> &__s, const basic_regex<_Ch, _Tr> &__re,
+                                          const _Ch *__f,
+                                          regex_constants::match_flag_type __flags = regex_constants::match_default) {
+    basic_string<_Ch, _St, _Sa> __result;
+    std::regex_replace(back_inserter(__result), __s.begin(), __s.end(), __re, __f, __flags);
+    return __result;
+}
+template<class _Tr, class _Ch, class _St, class _Sa>
+basic_string<_Ch> regex_replace(const _Ch *__s, const basic_regex<_Ch, _Tr> &__re,
+                                const basic_string<_Ch, _St, _Sa> &__f,
+                                regex_constants::match_flag_type __flags = regex_constants::match_default) {
+    basic_string<_Ch> __result;
+    std::regex_replace(back_inserter(__result), __s, __s + char_traits<_Ch>::length(__s), __re, __f, __flags);
+    return __result;
+}
+template<class _Tr, class _Ch>
+basic_string<_Ch> regex_replace(const _Ch *__s, const basic_regex<_Ch, _Tr> &__re, const _Ch *__f,
+                                regex_constants::match_flag_type __flags = regex_constants::match_default) {
+    basic_string<_Ch> __result;
+    std::regex_replace(back_inserter(__result), __s, __s + char_traits<_Ch>::length(__s), __re, __f, __flags);
+    return __result;
+}
+
+}  // namespace std
+#endif

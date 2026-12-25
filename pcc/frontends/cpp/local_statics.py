@@ -32,9 +32,41 @@ from pcc.frontends.cpp.types import (
 )
 
 
+def storage_first(parser):
+    """Read `const static T x;` as `static const T x;`: [dcl.spec] gives the order of specifiers no meaning."""
+    tokens, start = parser.cursor.tokens, parser.cursor.position
+    parser.cursor.tokens = [*tokens[:start], tokens[start + 1], tokens[start], *tokens[start + 2:]]
+    return parser._peek()
+
+
+def separate_declarators(parser, start):
+    """Read `static T a = x, b = y;` as `static T a = x; static T b = y;`.
+
+    [dcl.decl]/3: each init-declarator is analyzed as if it was in a declaration by itself. The specifiers are
+    the tokens from `start` to the declarator ahead. One that defines a class has no such second reading.
+    """
+    tokens, first = parser.cursor.tokens, parser.cursor.position
+    specifiers, depth, index = tokens[start:first], 0, first
+    if any([token.value in ('{', 'struct', 'class', 'union', 'enum') for token in specifiers]):
+        return
+    while tokens[index].kind != 'EOF':
+        value = tokens[index].value
+        if value == '<' and depth == 0:
+            return  # A template-id or a comparison: the declaration owner reads it.
+        depth += (value in ('(', '[', '{')) - (value in (')', ']', '}'))
+        if depth < 0 or depth == 0 and value in (';', ','):
+            break
+        index += 1
+    if tokens[index].value != ',' or depth:
+        return
+    comma = tokens[index]
+    parser.cursor.tokens = [*tokens[:index], type(comma)(comma.kind, ';', comma.coord), *specifiers, *tokens[index + 1:]]
+
+
 def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=False):
     if keyword is None:
         keyword = parser._expect('static')
+    start = parser.cursor.position - 1
     # A constructor can be bound lazily while a calling function is active.
     # Its member owner, not the caller's current_function, owns this storage.
     owner = parser.member_function or parser.current_function
@@ -57,6 +89,8 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     dtype = deduced_type(parser) if placeholder_ahead(parser) else parser._type(storage_specifiers=[keyword])
     if constant:
         dtype = qualify_const(dtype)
+    if not for_init and parser.scope.kind == 'block':
+        separate_declarators(parser, start)
     position, names = parser.cursor.position, dict(parser.scope.names)
     required = claim(parser) is not None
     try:

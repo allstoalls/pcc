@@ -34,6 +34,11 @@ int cpp_test_entry(){*gp=20;return ga+gb*10+sa*1000+sb*10000+ka+kb+N::x+N::y+N::
     ('templates', 982, r'''
 template<class T> int sum(T a){T x=a,y=x+1;int r=0;for(T i=0,j=3;i<j;++i,--j)r+=i+j;return r+x*10+y*100;}
 int cpp_test_entry(){return sum(5)+sum(2L);}'''),
+    ('static-const-declarators', 42, r'''
+int cpp_test_entry() { static const int a = 40, b = 2; const static unsigned char k[] = {1, 2, 3}, z = 4;
+  int v[a + b]; constexpr static int c = 1, d = 2;
+  return sizeof v / sizeof *v == 42 && k[2] + z == 7 && c + d == 3 ? 42 : 0; }
+'''),
 )
 INVALID = (
     ('duplicate-name',

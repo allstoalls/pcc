@@ -555,8 +555,9 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
         if len(formal.arguments) != len(actual_arguments):
             return False
         for position, (parameter, argument) in enumerate(zip(formal.arguments, actual_arguments)):
-            if getattr(parameter, 'cpp_retained_argument', False) or getattr(parameter, 'cpp_retained_type', False):
-                continue  # [temp.deduct.type]/5.2,5.4: the call checks the substituted type.
+            if (getattr(parameter, 'cpp_retained_argument', False) or getattr(parameter, 'cpp_retained_type', False)
+                    or getattr(_innermost(parameter), 'cpp_template_member_type_pattern', False)):
+                continue  # [temp.deduct.type]/5.1,5.2,5.4: the call checks the substituted type.
             if getattr(parameter, 'cpp_omitted_default', False):
                 if not same_type(parameter.value(tuple(actual_arguments[:position])), argument):
                     return False

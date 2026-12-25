@@ -2737,6 +2737,9 @@ class CppParser:
             declaration = self._one_statement(for_init)
             constinit.reject_unclaimed(self)
             return declaration
+        if token.value == "const" and self.cursor.tokens[self.cursor.position + 1].value in ("static", "thread_local"):
+            from pcc.frontends.cpp.local_statics import storage_first
+            token = storage_first(self)
         if token.value in ("static", "const", "constexpr"):
             from pcc.frontends.cpp import block_constexpr
             if block_constexpr.ahead(self):

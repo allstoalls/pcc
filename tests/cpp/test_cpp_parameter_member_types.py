@@ -102,6 +102,26 @@ int cpp_test_entry() {
         return (int)((total * 7 + e * 5 + f + b * 3 + g) % 1000003);
 }
 '''),
+    ('member-type-in-a-template-id', 42, r'''
+#include <string>
+#include <iterator>
+template<class It> struct Range { It a, b; };
+template<class It, class Tr, class Al> bool same(const Range<It> &r, const std::basic_string<typename std::iterator_traits<It>::value_type, Tr, Al> &s) { return std::string(r.a, r.b) == s; }
+template<class It, class Tr, class Al> bool same(const std::basic_string<typename std::iterator_traits<It>::value_type, Tr, Al> &s, const Range<It> &r) { return same(r, s); }
+template<class T> struct Id { typedef T type; }; template<class T, class U> struct Two { T t; U u; };
+template<class T> int f(Two<T, typename Id<T>::type>) { return 1; } template<class T, class U> int f(Two<T, U *>) {
+  return 2; }
+template<class T> int g(T, const Two<const typename Id<T>::type *, int> &t) { return *t.t; }
+int cpp_test_entry() { const char *p = "abc"; std::string s("abc"); Range<const char *> r{p, p + 3}; int v = 30;
+  return same(r, s) && same(s, r) ? f(Two<int, int>()) + f(Two<int, char *>()) + g(1, Two<const int *, int>{&v, 0}) + 9 : 0; }
+'''),
+    ('other-member-type', 42, r'''
+template<class T> struct Id { typedef T type; }; template<class T, class U> struct Two { T t; U u; };
+template<class T> int f(Two<T, typename Id<T>::type>) { return 1; } int f(Two<int, char>) { return 2; }
+template<class T> int h(Two<T, typename Id<T>::type>) { return 1; }
+  template<class T, class U> long h(const Two<T, U> &) { return 2; }
+int cpp_test_entry() { return sizeof(h(Two<int, long>())) == sizeof(long) && f(Two<int, char>()) == 2 ? 42 : 0; }
+'''),
 )
 ADMITTED = (
     'struct A { typedef long type; }; template <class T> int f(typename T::type *x); int g(long *p) { return f<A>(p); }',
@@ -120,7 +140,7 @@ INVALID = (
     ('struct A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } int g(int *p) { return f<A>(p); }', 'cpp.no-viable-overload'),
     ('struct A { int type; }; template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.no-viable-overload'),
     ('template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f<int>(p); }', 'cpp.no-viable-overload'),
-    ('struct A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } template <class T> int f(long *x) { return 2; } int g(long *p) { return f<A>(p); }', 'cpp.unsupported.template-ordering'),
+    ('struct A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } template <class T> int f(long *x) { return 2; } int g(long *p) { return f<A>(p); }', 'cpp.ambiguous-overload'),
     ('class A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.member-access'),
     ('struct A { typedef long type; }; template <class T> int f(T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.unsupported.dependent-lookup'),
     ('struct A { typedef long type; }; template <class T> struct S { T::type *p; }; int g() { S<A> s; return 1; }', 'cpp.typename-required'),

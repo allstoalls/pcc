@@ -11,8 +11,8 @@ arguments, not default arguments or the implicit object.
 
 It orders function templates of a namespace and member templates
 whose parameters are template parameters, types without one, and pointers,
-const, arrays, functions and class template-ids of them. A template-id may have expressions as
-arguments. Other shapes return None, which must
+const, arrays, functions and class template-ids of them, and member types of these. A template-id may
+have expressions as arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
 from pcc.frontends.cpp.templates import (
@@ -34,6 +34,9 @@ def _shape(dtype, parameters, packed=()):
     if getattr(dtype, 'cpp_retained_argument', False) or getattr(dtype, 'cpp_omitted_default', False):
         # Nothing is deduced from an expression, and it equals only itself.
         return ('expression', type_key(dtype))
+    if getattr(dtype, 'cpp_template_member_type_pattern', False):
+        owner = _shape(dtype.owner, parameters, packed)
+        return None if owner is None else ('member', dtype.name, owner)
     if type(dtype) is ConstType:
         inner = _shape(dtype.base, parameters, packed)
         return None if inner is None else ('const', inner)
@@ -60,8 +63,7 @@ def _shape(dtype, parameters, packed=()):
             template.template_parameter, parameters, packed)
         inner = [_shape(argument, parameters, packed) for argument in arguments]
         return None if named is None or None in inner else ('template', named, *inner)
-    # A member of a dependent type is not deduced, and functions and packs
-    # have their own rules.
+    # Functions and packs have their own rules.
     return None if dependent(dtype) else ('type', dtype)
 
 
@@ -85,21 +87,41 @@ def _normalized(shape):
     return _unqualified(referred), kind, referred[0] == 'const'
 
 
-def _transform(shape):
+def _unique(parameter):
+    # Distinct declarations become distinct arbitrary types; repeated
+    # occurrences retain identity. No size/name/depth estimate is used.
+    return ('unique-type', *parameter[1:])
+
+
+def _transform(shape, replace=_unique):
     if shape[0] == 'parameter':
-        # Distinct declarations become distinct arbitrary types; repeated
-        # occurrences retain identity. No size/name/depth estimate is used.
-        return ('unique-type', *shape[1:])
+        return replace(shape)
     if shape[0] in ('type', 'value', 'expression', 'bound'):
         return shape
     if shape[0] in ('array', 'template'):
-        return (shape[0], *map(_transform, shape[1:]))
+        return (shape[0], *(_transform(part, replace) for part in shape[1:]))
     if shape[0] == 'reference':
-        return ('reference', _transform(shape[1]), shape[2])
-    return (shape[0], _transform(shape[1]))
+        return ('reference', _transform(shape[1], replace), shape[2])
+    if shape[0] == 'member':
+        return ('member', shape[1], _transform(shape[2], replace))
+    return (shape[0], _transform(shape[1], replace))
 
 
-def _match(parameter, argument, bindings):
+def _parameters(shape, member=False):
+    """The indexes of the parameters in this shape: those that its member types name, or the others."""
+    if shape[0] == 'parameter':
+        return set() if member else {shape[1]}
+    if shape[0] == 'member':
+        return _parameters(shape[2]) if member else set()
+    if shape[0] in ('array', 'template'):
+        return set().union(*(_parameters(part, member) for part in shape[1:]))
+    return _parameters(shape[1], member) if shape[0] in ('const', 'pointer', 'reference') else set()
+
+
+def _match(parameter, argument, bindings, members):
+    if parameter[0] == 'member':  # [temp.deduct.type]/5.1: nothing is deduced from it.
+        members.append((parameter, argument))
+        return True
     if parameter[0] == 'parameter':
         index = parameter[1]
         if not parameter[2] and argument[0] == 'unique-type' and argument[2]:
@@ -113,13 +135,20 @@ def _match(parameter, argument, bindings):
     if parameter[0] in ('type', 'value', 'expression', 'bound'):
         return _equal(parameter, argument)
     if parameter[0] == 'array':
-        return all(_match(p, a, bindings) for p, a in zip(parameter[1:], argument[1:]))
+        return all(_match(p, a, bindings, members) for p, a in zip(parameter[1:], argument[1:]))
     if parameter[0] == 'template':
         return (len(parameter) == len(argument)
-                and all(_match(p, a, bindings) for p, a in zip(parameter[1:], argument[1:])))
+                and all(_match(p, a, bindings, members) for p, a in zip(parameter[1:], argument[1:])))
     if parameter[0] == 'reference' and parameter[2] != argument[2]:
         return False
-    return _match(parameter[1], argument[1], bindings)
+    return _match(parameter[1], argument[1], bindings, members)
+
+
+def _members_agree(members, bindings):
+    """[temp.deduct.type]/1: with the deduced values each member type is the one of the argument."""
+    return all(_parameters(parameter, True) <= bindings.keys()
+               and _equal(_transform(parameter, lambda named: bindings[named[1]]), argument)
+               for parameter, argument in members)
 
 
 def _equal(first, second):
@@ -129,6 +158,8 @@ def _equal(first, second):
         return same_type(first[1], second[1])
     if first[0] in ('value', 'unique-type', 'expression', 'bound'):
         return first[1] == second[1]
+    if first[0] == 'member':
+        return first[1] == second[1] and _equal(first[2], second[2])
     if first[0] in ('array', 'template'):
         return all(map(_equal, first[1:], second[1:]))
     if first[0] == 'reference' and first[2] != second[2]:
@@ -137,22 +168,28 @@ def _equal(first, second):
 
 
 def _at_least(argument_shapes, parameter_shapes, argument_pack, parameter_pack):
-    bindings = {}
+    bindings, members = {}, []
     for index, (argument, parameter) in enumerate(zip(argument_shapes, parameter_shapes)):
         # [temp.deduct.type]/10: a function parameter pack gives no argument for another parameter.
         if index in argument_pack and index not in parameter_pack:
             return False
+        if _parameters(parameter, True) and not _parameters(parameter):
+            continue  # [temp.deduct.partial]/4: nothing in it takes part in deduction.
         a, a_ref, a_const = _normalized(argument)
         p, p_ref, p_const = _normalized(parameter)
-        if not _match(p, _transform(a), bindings):
+        if not _match(p, _transform(a), bindings, members):
             return False
         # [temp.deduct.partial]/9 applies only if this pair deduces both ways:
         # an lvalue reference is more specialized than an rvalue reference,
         # and among references of one kind the one to a const type is.
         loses = (p_const and not a_const) if a_ref == p_ref else a_ref == '&&'
-        if a_ref and p_ref and loses and _match(a, _transform(p), {}):
-            return False
-    return True
+        if a_ref and p_ref and loses:
+            back, back_members = {}, []
+            if _match(a, _transform(p), back, back_members) and _members_agree(back_members, back):
+                return False
+    # [temp.deduct.partial]/12: a parameter that only a member type names has no value.
+    return (_members_agree(members, bindings)
+            and all(_parameters(parameter, True) <= bindings.keys() for parameter in parameter_shapes))
 
 
 def compare_template_order(first, second, argument_count, reversed_parameters=(False, False)):

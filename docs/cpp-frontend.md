@@ -287,6 +287,11 @@ constructor and member templates and from string literals. Partial ordering
 prefers `T (&)[N]` to `T &`
 ([array reference tests](../tests/cpp/test_cpp_array_references.py)).
 
+A parameter such as `const basic_string<typename X<T>::type, U> &` deduces `U` alone, and the call compares the member
+type after the substitution. Partial ordering takes such a type as equal only to the same member of the
+same type, and skips a parameter without another template parameter
+([tests](../tests/cpp/test_cpp_function_template_ordering.py)).
+
 A template with such a signature may be declared and not defined. The
 specializations that the unit names then refer to another unit, which must
 instantiate them explicitly. `f<int>` is a value when it names one template and
@@ -1065,7 +1070,7 @@ A block can declare `constexpr` and `static constexpr` objects of arithmetic,
 enumeration and pointer type with `=` and of class type, and arrays of scalars or
 trivial classes (`block_constexpr.py`, [tests](../tests/cpp/test_cpp_constant_tables.py)), and `static`
 objects of scalar type with a constant initializer or of trivial class type
-without one (`local_statics.py`). The type can be `auto`, `const auto *` or another placeholder
+without one (`local_statics.py`). One declaration can have several of them. The type can be `auto`, `const auto *` or another placeholder
 type that the initializer completes. Any other object
 with static storage in a block is initialized when control first reaches it
 (`local_static_objects.py`, [tests](../tests/cpp/test_cpp_local_static_objects.py)): one thread
@@ -1197,6 +1202,12 @@ not define: a program that calls it has to link with a library that does.
 uniform, Bernoulli, normal and exponential distributions ([tests](../tests/cpp/test_cpp_random_header.py)). The engines
 give the numbers of the standard. The standard leaves the algorithms of the distributions open, so their
 numbers can differ from those of another library.
+
+`<regex>` has the ECMAScript grammar with the classes and equivalences of POSIX, the flags, `regex_match`,
+`regex_search`, `regex_replace`, both iterators and the error codes, for `char` and `wchar_t` in the "C" locale
+([tests](../tests/cpp/test_cpp_regex_header.py)). The machine keeps its choices in an allocated stack, so a long
+text needs no deep recursion. The other grammars, `imbue`, `getloc` and the stream output of a `sub_match`
+are not declared. A loop whose body matches nothing ends as ECMA-262 says, which not every library follows.
 
 `std::vector<T>` and `std::vector<bool>` have the members of C++17, and
 `std::erase` and `std::erase_if` of C++20. An iterator of a vector is a pointer,

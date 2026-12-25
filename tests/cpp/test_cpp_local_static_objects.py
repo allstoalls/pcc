@@ -158,6 +158,19 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('static-declarators', 42, r'''
+#include <string>
+struct P { int a, b; };
+int next(int step) { static int n = 3, *p = &n, m[2] = {1, 2}; *p += step; m[1]++; return n + m[1]; }
+const char *name(int i) { static const char from[] = "fnrtv", to[] = "\f\n\r\t\v";
+  const char *at = from; while (*at && *at != i) at++; return *at ? to + (at - from) : ""; }
+template<class T> int counted(T v) { static T a = 1, b(2); static thread_local int c, d = 5; a = a + v;
+  return (int)(a + b) + ++c + ++d; }
+int text() { static std::string s = "ab", t("cd"), u; u += s + t; return (int)u.size(); }
+int cpp_test_entry() { next(1); int r = next(2); counted(1); int q = counted(2); text();
+  static P x = {1, 2}, y; y.a += x.b;
+  return r == 10 && *name('t') == '\t' && q == 4 + 2 + 2 + 7 && text() == 8 && y.a == 2 ? 42 : 0; }
+'''),
 )
 INVALID = (
     'struct S { S(int); }; void f() { static S s; }',

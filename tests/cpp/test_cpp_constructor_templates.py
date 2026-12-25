@@ -196,6 +196,18 @@ int cpp_test_entry() {
   return trace;
 }
 '''),
+    ('greedy-parameter', 42, r'''
+struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}}; int f(A a){return a.v;}
+  int cpp_test_entry(){A a(3);return f(a)+22;}
+'''),
+    ('greedy-result', 42, r'''
+struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}}; A f(A&a){return a;}
+  int cpp_test_entry(){A a(3);return f(a).v+22;}
+'''),
+    ('greedy-capture', 42, r'''
+struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};
+  int cpp_test_entry(){A a(3);auto f=[a]{return a.v;};return f()+22;}
+'''),
 ]
 INVALID = [
     ('struct A{template<class T>A(T)=delete;A(int){}};int main(){A a(1);A b(2.0);return 0;}', 'cpp.use-of-deleted-function'),
@@ -207,9 +219,6 @@ INVALID = [
 # Valid C++17 that stays diagnosed.
 GAPS = [
     ('struct A{int v;template<class T>A(T x);};template<class T>A::A(T x):v(x){}int main(){A a(3);return a.v-3;}', 'cpp.unsupported.member-templates'),
-    ('struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};int f(A a){return a.v;}int main(){A a(3);return f(a)-20;}', 'cpp.unsupported.class-value-abi'),
-    ('struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};A f(A&a){return a;}int main(){A a(3);return f(a).v-20;}', 'cpp.unsupported.class-conversions'),
-    ('struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};int main(){A a(3);auto f=[a]{return a.v;};return f()-20;}', 'cpp.unsupported.class-conversions'),
 ]
 
 
