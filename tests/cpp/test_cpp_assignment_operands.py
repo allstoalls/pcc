@@ -98,6 +98,44 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('other-results', 2063457882, r'''
+''' + RECORDER + r'''
+int k = 0;
+struct Void { int v; void operator=(const Void &o) { v = o.v * 2 + k; } };
+struct Value { int v; Value operator=(const Value &o) { v = o.v + 1; return *this; } };
+struct Const { int v; const Const &operator=(const Const &o) { v = o.v + 1; return *this; } };
+struct Bool { int v; bool operator=(int o) { v = o; return o > 3; } Bool &operator=(const Bool &) = default; };
+struct Holder { Void s; int w; };
+template <class T> struct Template { T v; void operator=(const Template &); };
+template <class T> void Template<T>::operator=(const Template &o) { v = o.v + 3; }
+static void copy(Template<int> *p, Template<int> *q) { p->operator=(*q); }
+Void x{1}, y{5};
+static Void &left() { k = 10; return x; }
+static Void &right() { k = k + 1; return y; }
+static Void make() { return Void{5}; }
+int cpp_test_entry() {
+  left() = right();
+  printf("%d", x.v);
+  k = 0;
+  x = make();
+  y = {8};
+  printf(" %d %d\n", x.v, y.v);
+  Value a{1}, b{4}, c = (a = b);
+  Const d{1}, e{4}, f{0};
+  f = d = e;
+  printf("%d %d %d %d\n", a.v, c.v, d.v, f.v);
+  Bool g{1}, h{2};
+  bool high = g = 4, low = g = 3;
+  h = g;
+  printf("%d %d %d\n", high, low, h.v);
+  Holder i{{1}, 2}, j{{3}, 4};
+  i = j;
+  Template<int> m{1}, n{4};
+  copy(&m, &n);
+  printf("%d %d %d\n", i.s.v, i.w, m.v);
+  return recorded();
+}
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

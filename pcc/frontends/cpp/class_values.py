@@ -632,8 +632,8 @@ def _template_assignment(parser, lhs, rhs, coord):
     return assigned_in_order(parser, lhs, rhs, coord, into_temporary)
 
 
-def _by_value_assignment(parser, lhs, rhs, coord):
-    """`lhs = rhs` where an `operator=` takes a class by value that a constructor copies."""
+def _called_assignment(parser, lhs, rhs, coord):
+    """`lhs = rhs` where an `operator=` takes a class by value that a constructor copies, or gives no `C &`."""
     from pcc.frontends.cpp.class_parameters import indirect
     from pcc.frontends.cpp.implicit_members import assignment_candidates
     from pcc.frontends.cpp.members import call_member
@@ -645,6 +645,7 @@ def _by_value_assignment(parser, lhs, rhs, coord):
         return None
     group = assignment_candidates(parser, owner)
     if group is None or not any(method.parameters and indirect(parser, method.parameters[0], coord)
+                                or method.dtype != ReferenceType(owner)
                                 for method in group.overloads if not method.template_parameters):
         return None
     return assigned_in_order(parser, lhs, rhs, coord, lambda held: call_member(
@@ -671,7 +672,7 @@ def assign(parser, lhs, rhs, coord):
     from pcc.frontends.cpp.parser import Expression
     if is_class_type(lhs.dtype) and not lhs.lvalue and not lhs.assignment_result:
         return _assign_to_rvalue(parser, lhs, rhs, coord)
-    selected = _template_assignment(parser, lhs, rhs, coord) or _by_value_assignment(parser, lhs, rhs, coord)
+    selected = _template_assignment(parser, lhs, rhs, coord) or _called_assignment(parser, lhs, rhs, coord)
     if selected is not None:
         return selected
     if pending_node(rhs.node):

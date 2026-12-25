@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
     "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 2, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 1, "anonymous_union_defaults": 1, "array_references": 4, "assignment_functions": 4,
-    "assignment_lvalues": 5, "assignment_operands": 4, "assignment_order": 6, "atomic_header": 3,
+    "assignment_lvalues": 5, "assignment_operands": 5, "assignment_order": 6, "atomic_header": 3,
     "base_tail_padding": 1, "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
     "callback_template_signatures": 1, "chrono_header": 2, "class_arrays": 1, "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
@@ -398,8 +398,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 841 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 894 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 842 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 895 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 373
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
