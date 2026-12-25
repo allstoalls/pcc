@@ -6,7 +6,8 @@ raise NotImplementedError have no provider in the runtime yet.
 """
 from pcc.unsafe import (
     change_directory, fd_control, free, fstat_fields, load_i32, load_i64, malloc, open_pipe, ptr_is_null,
-    seek_file, stack_alloc, store_i32, strlen, sync_file, terminal_window_size,
+    load_ptr, null, ptr_diff, seek_file, stack_alloc, store_i8, store_i32, store_ptr,
+    strlen, sync_file, terminal_window_size,
 )
 from pcc.stdlib import _structseq
 from _pcc_warn import warn as _warn
@@ -50,6 +51,7 @@ _stat_unsigned64_object = extern("PyLong_FromUInt64", (c_int64,), c_obj)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _settle_executable = extern("py_sys_executable_resolve", (), c_rawptr)
 _bytes_data = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
+_path_skip_root = extern("PathCchSkipRoot", (c_rawptr, c_rawptr), c_int)
 
 F_OK = 0
 R_OK = 4
@@ -469,6 +471,52 @@ def fspath(path):
             + ".__fspath__() to return str or bytes, not " + type(result).__name__
         )
     return result
+
+
+def _path_splitroot(path, /):
+    """Remove everything after the Windows root, as importlib needs."""
+    # The private CPython API uses PathCchSkipRoot, not ntpath.splitroot's
+    # three-field lexical grammar. Importlib calls this while os is starting.
+    value = fspath(path)
+    if isinstance(value, bytes):
+        text = value.decode("utf-8", "surrogatepass")
+    else:
+        text = value
+    if "\0" in text:
+        raise ValueError("embedded null byte")
+    wide = text.encode("utf-16-le", "surrogatepass")
+    if len(wide) > 65534:
+        raise ValueError("path too long for Windows")
+    normalized = (text.replace("/", "\\").encode("utf-16-le", "surrogatepass")
+                  if "/" in text else wide)
+    terminated = normalized + b"\0\0"
+    buffer = malloc(len(terminated))
+    if ptr_is_null(buffer):
+        raise MemoryError("Windows root path buffer")
+    try:
+        # Like the other owned Windows providers, give the native API an
+        # independent raw allocation, never an interior GC-managed address.
+        for offset in range(len(terminated)):
+            store_i8(buffer, offset, terminated[offset])
+        end_slot = stack_alloc(8)
+        store_ptr(end_slot, 0, null())
+        status = _path_skip_root(buffer, end_slot)
+        if status < 0:
+            return "", value
+        end = load_ptr(end_slot, 0)
+        if ptr_is_null(end):
+            raise RuntimeError("PathCchSkipRoot returned no root position")
+        size = ptr_diff(end, buffer)
+        if size < 0 or size > len(wide) or size % 2:
+            raise RuntimeError("PathCchSkipRoot returned an invalid root position")
+        if size == 0:
+            return value, ""
+        # Both slices use the original wide spelling, not the normalized
+        # temporary. UTF-16 offsets preserve supplementary characters.
+        return (wide[:size].decode("utf-16-le", "surrogatepass"),
+                wide[size:].decode("utf-16-le", "surrogatepass"))
+    finally:
+        free(buffer)
 
 
 def _native_path_text(value):

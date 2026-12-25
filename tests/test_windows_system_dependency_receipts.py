@@ -15,7 +15,7 @@ from scripts.verify_nolibpython import linked_libraries
 
 EXPECTED_SYSTEM_DLLS = {
     "advapi32.dll", "bcrypt.dll", "kernel32.dll", "ntdll.dll", "psapi.dll",
-    "shell32.dll", "ws2_32.dll",
+    "pathcch.dll", "shell32.dll", "ws2_32.dll",
 }
 # Exact DLL list in the Windows 2c464414 Stage1 failure receipt. The private
 # temporary-directory DACL introduces Advapi32's security-descriptor parser.
@@ -111,5 +111,8 @@ def test_finite_named_abi_policy_does_not_admit_arbitrary_system_symbols():
     assert system_dll("ConvertStringSecurityDescriptorToSecurityDescriptorW") == "ADVAPI32.dll"
     assert system_dll("NtCreateFile") == "NTDLL.dll"
     assert system_dll("RtlNtStatusToDosError") == "NTDLL.dll"
+    assert system_dll("PathCchSkipRoot") == "PATHCCH.dll"
+    with pytest.raises(CoffError, match="no named system DLL ABI"):
+        system_dll("PathCchIsRoot")
     with pytest.raises(CoffError, match="no named system DLL ABI"):
         system_dll("ConvertStringSecurityDescriptorToSecurityDescriptorA")
