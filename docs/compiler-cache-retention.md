@@ -117,6 +117,43 @@ The least recently used objects are deleted first. `PCC_MODULE_OBJECT_CACHE_DIR`
 names another directory, and `off` turns the cache off. Builds that choose
 their own object cache or checkpoints, such as Stage1, do not use it.
 Deleting the directory is safe and only costs a compile.
+`PCC_MODULE_OBJECT_CACHE_BYTES` sets another total size and lifts the limit
+of 8 for each module.
+
+## The compiled standard library
+
+A wheel carries the objects and exports of the modules of `pcc/stdlib`,
+compiled for its target, in one file: `pcc/runtime/library/TARGET.pcl`. A
+compile looks there for what `~/.cache/pcc/module-objects` does not have, so a
+program's first compile makes only the objects of its own modules. pcc never
+writes the file. `PCC_LIBRARY_OBJECTS` names another one, and `off` ignores it.
+
+An entry is used under the same rules as a kept object. The file also names
+the compiler it was made with: the SHA-256 of the sources of the compiler, or
+of a `pcc1` of the same release. Another compiler ignores the file, and so
+does a source checkout after any edit of the compiler. A damaged entry costs a
+compile.
+
+`scripts/build_library_objects.py` makes the file. It compiles a program for
+every public module and for some combinations, with a cache of its own. The
+wheel build runs it after Stage1.
+
+One object of a library module has to serve every program. A library module is
+therefore compiled without facts about the program:
+
+- Its files are named by symbols that the program defines, so that
+  `__file__` and tracebacks show the installation at hand.
+- Its classes count as classes that any source may subclass. A direct call of
+  a method checks the receiver first.
+- What library modules do to each other is in tables
+  (`pcc/frontends/python/library_facts.py`), which hold whether or not a
+  program has the module that does it. `scripts/gen_library_facts.py` writes
+  them, and `--check` fails when they are stale.
+- Its enums are always classes of `enum`.
+
+A module that asks something about the program after all has an object for each
+answer the script met. The questions and answers are in the header of every
+`.pcm` file.
 
 ## Library images
 

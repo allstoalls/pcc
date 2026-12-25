@@ -116,6 +116,8 @@ qualified:
 | `scripts/gen_codec_names.py [--check]` | Regenerate the runtime's table of CPython codec names (`py_str_accessors.py`) from the host interpreter's `encodings` package. It decides between "unknown encoding", "not a text encoding" and a CPython text codec the runtime does not implement; `--check` fails when the table is stale (`tests/python/test_native_codec_lookup_errors.py`). |
 | `scripts/gen_builtin_docs.py [--check]` | Regenerate `pcc/runtime/py/py_builtin_docs.py`, the docstrings and signatures of the built-in functions, classes and their members, from the host interpreter. `--check` fails when stale. |
 | `scripts/gen_opcode_tables.py [--check]` | Regenerate `pcc/stdlib/_opcode.py`, the stack effects and properties of the bytecode instructions that `opcode` and `dis` read, from the host interpreter. `--check` fails when stale. |
+| `scripts/gen_library_facts.py [--check]` | Regenerate `pcc/frontends/python/library_facts.py`: the names that library modules assign in each other, the fields that library subclasses move, and the library sources whose enums need `enum`. `--check` fails when stale (`tests/python/test_library_facts.py`). |
+| `scripts/build_library_objects.py [MODULE ...]` | Compile the standard library once into `pcc/runtime/library/TARGET.pcl`, which programs link instead of compiling its modules ([how it is used](compiler-cache-retention.md#the-compiled-standard-library)). |
 
 For the documentation migration itself,
 [`check_agent_guide_migration.py`](../scripts/check_agent_guide_migration.py)

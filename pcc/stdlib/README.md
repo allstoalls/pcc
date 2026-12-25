@@ -8,6 +8,9 @@ they nor pcc's self-host binary depend on CPython's. A module is
 - a Python port of what CPython writes in C, or
 - a small module over functions of the runtime.
 
+A wheel holds these modules compiled for its target, so a program links them
+and compiles only its own
+([rules](../../docs/compiler-cache-retention.md#the-compiled-standard-library)).
 A program holds only the modules it can reach. Imports in code that few
 programs run are listed in `pipeline_dependency_closure.py`, with the names
 that bring them back.
