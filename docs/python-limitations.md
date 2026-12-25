@@ -38,6 +38,20 @@ string, has its result converted.
 - `.pyc` files hold pcc's own code objects, which CPython refuses, as pcc does
   CPython's.
 
+## Source that `exec`, `eval` and `compile` take
+
+- It can import the modules that are linked into the program and the source
+  files on `sys.path`.
+- Its code objects have no `co_linetable` and `co_stacksize`, `type(code)` is
+  not `types.CodeType`, and `types.FunctionType` does not take one.
+- The `gi_frame` of a generator that waits has only its code and first line.
+  `sys._getframe(n)` in a compiled function does not count the frames that
+  wait in `yield from` or `await`.
+- For a debugger, a few `line` events differ where a nested comprehension
+  covers several lines.
+- A class statement raises NotImplementedError if the program has replaced
+  `builtins.__build_class__`.
+
 ## Annotations
 
 Compiled functions keep their annotations in a program that has code to read
@@ -64,6 +78,11 @@ of a compiled dataclass has none.
   base class are compile errors.
 - A class whose fields had to be moved cannot also have a base from a C
   extension: this raises the lay-out conflict TypeError.
+- `C.__bases__ = bases` raises NotImplementedError where the compiler does not
+  see it (a computed attribute name), and for a class over a subscripted
+  builtin such as `list[int]`. The new base cannot come from a C extension.
+- A program can create about 65,000 classes in all. After that a class
+  statement raises RuntimeError.
 - `vars(cls)` lists decorated methods in another order, and has no `__dict__`
   and `__weakref__` descriptors. `Cls.__dict__` is not a live view.
 - `staticmethod` and `classmethod` objects take no attributes, and a class's
