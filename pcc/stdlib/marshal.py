@@ -4,8 +4,9 @@
 what it writes; ``loads`` reads every version, references included. A code
 object holds CPython bytecode, which a compiled program has no use for.
 
-``struct`` is imported where a float is written or read: a program has it when
-its own source names this module, and not when only importlib does.
+``struct`` is imported where a float is written or read, and the module of
+``frozendict`` where one is read: a program has them when its own source names
+this module, and not when only importlib does.
 """
 
 version = 6
@@ -261,6 +262,7 @@ class _Reader:
                     break
                 made[key] = self.item(depth)
             if kind == b"}":
+                from _pcc_frozendict import frozendict
                 made = frozendict(made)
                 if flagged:
                     self.seen[index] = made
