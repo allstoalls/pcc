@@ -642,6 +642,21 @@ def test_native_scanner_stops_before_allocating_entry_129(monkeypatch):
     assert len(published) == 128 and len(closed) == 1
 
 
+def test_raw_native_scanner_stops_before_allocating_entry_259(monkeypatch):
+    monkeypatch.setenv(receipts.RAW_SPOOL_ENV, receipts.RAW_SPOOL_MODE)
+    closed = _mock_native_scan(monkeypatch, [str(index).encode() for index in range(259)])
+    published = []
+
+    def name(raw, size):
+        published.append(True)
+        return raw[:size].decode()
+
+    monkeypatch.setattr(receipts, "_receipt_entry_name", name)
+    with pytest.raises(ValueError, match="inventory exceeds"):
+        receipts._native_entries("directory")
+    assert len(published) == 258 and len(closed) == 1
+
+
 def test_native_scanner_uses_literal_bounded_scratch(monkeypatch):
     import ast
 

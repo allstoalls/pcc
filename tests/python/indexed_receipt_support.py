@@ -19,7 +19,15 @@ import zlib
 
 
 LIMIT = 2 * 1024 * 1024
+# Independent acceptance bounds, not imports of the producer's decisions.
+_COMPACT_INVENTORY_LIMIT = 128
+_RAW_MODULE_COUNT_LIMIT = 64
+_RAW_INVENTORY_LIMIT = 4 * _RAW_MODULE_COUNT_LIMIT + 2
 CODEC_SCHEMAS = tuple("pcc.self-backend.indexed-module.v" + str(v) for v in (1, 2, 3, 4, 5, 6))
+
+
+def inventory_limit(*, raw_spool=False):
+    return _RAW_INVENTORY_LIMIT if raw_spool else _COMPACT_INVENTORY_LIMIT
 
 
 def unique_json(raw):
@@ -62,7 +70,7 @@ unknown missing_kernel incomplete_value_columns incomplete_definition_positions
 prepared_slots prepared_values unsupported_cold unsupported_debug_capture
 mixed_arena_storage header_limit aggregate_limit output_limit_or_kind lock_busy
 short_output_write short_metadata_write output_grew output_changed destination_exists
-inventory_mismatch conservative_limit wire_limit
+inventory_mismatch module_inventory_limit conservative_limit wire_limit
 """.split())
 _FIRST_FAILURE_COUNTERS = (
     "remaining_bytes", "observed_bytes", "copied_bytes", "inventory_count",
@@ -111,8 +119,10 @@ def read_first_recorded_failure(dump, record):
         assert isinstance(failure, dict) and set(failure) == _FIRST_FAILURE_KEYS
         assert failure["schema"] == "pcc.indexed-input-first-recorded-failure.v1"
         assert failure["invocation"] == token
+        raw_spool = record.get("indexed_retention_format") == "raw-spool-v1"
+        module_limit = (inventory_limit(raw_spool=raw_spool) - 2) // 4
         index = failure["index"]
-        assert type(index) is int and -1 <= index <= 30
+        assert type(index) is int and -1 <= index < module_limit
         assert failure["stage"] in _FIRST_FAILURE_STAGES
         assert index != -1 or failure["stage"] in _FIRST_FAILURE_GLOBAL_STAGES
         assert failure["exception_class"] in _FIRST_FAILURE_CLASSES
@@ -128,7 +138,6 @@ def read_first_recorded_failure(dump, record):
             return failure
         invocation, metadata_bytes = _read_failure_document(manifest_path, LIMIT)
         assert isinstance(invocation, dict)
-        raw_spool = record.get("indexed_retention_format") == "raw-spool-v1"
         assert invocation.get("schema") == (
             "pcc.indexed-input-invocation.v2" if raw_spool else "pcc.indexed-input-invocation.v1"
         )
@@ -136,7 +145,7 @@ def read_first_recorded_failure(dump, record):
             assert invocation.get("mode") == "raw-spool-v1"
         assert invocation.get("invocation") == token
         rows = invocation.get("modules")
-        assert isinstance(rows, list) and 0 < len(rows) <= 31
+        assert isinstance(rows, list) and 0 < len(rows) <= module_limit
         assert type(invocation.get("count")) is int and invocation["count"] == len(rows)
         names = set()
         for expected, row in enumerate(rows):
@@ -167,11 +176,11 @@ def read_first_recorded_failure(dump, record):
         return None
 
 
-def inventory_dump(dump):
+def inventory_dump(dump, *, raw_spool=False):
     paths = []
     with os.scandir(dump) as entries:
         for entry in entries:
-            assert len(paths) < 128, "OVERSIZE: observed IR module inventory"
+            assert len(paths) < inventory_limit(raw_spool=raw_spool), "OVERSIZE: observed IR module inventory"
             paths.append(Path(entry.path))
     assert paths, "MISSING: executable compiler produced no self-backend IR receipt"
     assert all(path.is_file() and not path.is_symlink() for path in paths), (
@@ -411,7 +420,7 @@ def verify_indexed_manifest(files, sizes, hashes, documents, record, binary,
     rows = invocation.get("modules")
     assert isinstance(rows, list) and rows, "MISSING: indexed modules"
     _index(invocation.get("count"), len(rows))
-    assert len(rows) * 4 + 2 <= 128, "OVERSIZE: indexed module inventory"
+    assert len(rows) * 4 + 2 <= inventory_limit(raw_spool=raw_spool), "OVERSIZE: indexed module inventory"
     expected_schema = "pcc.indexed-input-link.v2" if raw_spool else "pcc.indexed-input-link.v1"
     assert link.get("schema") == expected_schema, "MALFORMED: link schema"
     if raw_spool:
