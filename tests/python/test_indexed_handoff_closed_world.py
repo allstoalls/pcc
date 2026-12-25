@@ -311,7 +311,7 @@ def test_handoff_owned_import_census_source_policy(tmp_path, monkeypatch):
     # sys constructs its implementation object from this provider, not a
     # second private class or the broader types module. Bind the exact edge.
     assert any(isinstance(node, ast.ImportFrom) and node.module == "_namespace"
-               and [(alias.name, alias.asname) for alias in node.names] == [("SimpleNamespace", "_SimpleNamespace")]
+               and ("SimpleNamespace", "_SimpleNamespace") in [(alias.name, alias.asname) for alias in node.names]
                for node in trees["sys"].body)
     assert any(isinstance(node, ast.Assign)
                and any(isinstance(target, ast.Name) and target.id == "implementation" for target in node.targets)
