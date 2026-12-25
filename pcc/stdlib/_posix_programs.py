@@ -17,6 +17,10 @@ from posix import (
     close, getgid, getpid, getuid, kill, pipe, read,
 )
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _posix_programs_darwin import *
     from _posix_programs_darwin import _prepare_pseudo_terminal, _pseudo_terminal_name

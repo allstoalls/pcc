@@ -29,9 +29,9 @@ number is one that a trace function or sys.monitoring waits for (:mod:`_pcc_watc
 ``compile`` of an ``ast`` tree copies and checks it first (:mod:`_pcc_tree`),
 as the nodes stay the caller's.
 
-A frame has no ``f_generator``, the ``gi_frame`` of a generator that waits has
-only its code and first line, and a generator that another one delegates to
-with ``yield from`` has the ``f_back`` of its own caller. The flags that
+The ``gi_frame`` of a generator that waits has only its code and first line.
+``sys._getframe(n)`` in a compiled function does not count the frames that wait
+in ``yield from`` or ``await``; ``f_back`` passes them. The flags that
 ``compile``, ``eval`` and ``exec`` inherit are those of a source that calls
 them, not of compiled code.
 """
@@ -48,11 +48,12 @@ from _pcc_compile import UNBOUND as _UNBOUND
 from _pcc_compile import Code as _Code
 from _pcc_compile import compile_tree as _compile_tree
 from _pcc_frames import described as _described
+from _pcc_frames import waiting as _waiting
 from pcc.extern import c_obj, c_str, extern
 
 _publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
-_cell_of: "extern" = extern("py_cell_of", (c_obj,), c_obj)
-_cell_variable: "extern" = extern("py_cell_variable", (c_obj,), c_obj)
+_source_cell: "extern" = extern("py_source_cell_of", (c_obj, c_obj), c_obj)
+_source_variable: "extern" = extern("py_source_cell_variable", (c_obj,), c_obj)
 
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
@@ -193,6 +194,7 @@ class _Frame:
         # For _pcc_frames.
         self.record = 0                     # the runtime's, while the frame runs
         self.is_suspended = False
+        self.generator = None               # a weak reference, once it has one
         self.view = None                    # what a traceback or a debugger needs
 
     @property
@@ -253,17 +255,28 @@ def _unwound(frame, error):
         _pcc_watch.unwound(frame, error)
 
 
-def _delegated(frame, is_await):
-    """What a frame with events waits for instead of ``frame.value``."""
-    import _pcc_watch
+_GENERATORS = frozenset(("generator", "coroutine", "async_generator_asend", "async_generator_athrow"))
 
+
+def _delegated(frame, is_await):
+    """What ``yield from`` or ``await`` takes for ``frame.value``, which becomes
+    the generator that the frame waits for."""
     value = frame.value
-    if not hasattr(value, "send"):
+    frame.value = None
+    is_made = type(value).__name__ not in _GENERATORS
+    if is_made:
         if not hasattr(type(value), "__await__" if is_await else "__iter__"):
             return value        # an error, soon
         value = type(value).__await__(value) if is_await else iter(value)
-    value = _pcc_watch.delegated(frame, value)
-    return _Iterated(value) if is_await else value
+    if frame.code._version != _version:
+        import _pcc_watch
+
+        value = _pcc_watch.delegated(frame, value)
+        is_made = is_await
+    # A frame that is not the first to wait for a generator gets an error at once.
+    if _waiting.setdefault(id(value), frame) is frame:
+        frame.value = value
+    return _Iterated(value) if is_made and (is_await or not hasattr(type(value), "__iter__")) else value
 
 
 def _run(frame: _Frame, level):
@@ -336,7 +349,7 @@ def _handle(frame: _Frame, error, level):
         return result
 
 
-def _delegate_inside(frame):
+def _delegate_inside(frame, other):
     """``yield from`` in a handler, whose error the other generator sees."""
     error = frame.handled[-1]
     saved = _before(error)
@@ -344,17 +357,17 @@ def _delegate_inside(frame):
         raise error
     except BaseException:
         _after(error, saved)
-        return (yield from frame.value)
+        return (yield from other)
 
 
-async def _await_inside(frame):
+async def _await_inside(frame, other):
     error = frame.handled[-1]
     saved = _before(error)
     try:
         raise error
     except BaseException:
         _after(error, saved)
-        return await frame.value
+        return await other
 
 
 def _unwind(frame: _Frame, level, error):
@@ -813,7 +826,7 @@ class _Function:
         """``__closure__``, which the runtime asks for."""
         if not self.cells:
             return None
-        return tuple([_new_cell() if cell[0] is _UNBOUND else _cell_of(cell) for cell in self.cells])
+        return tuple([cell.cell if type(cell) is _GivenCell else _source_cell(cell, _UNBOUND) for cell in self.cells])
 
 
 def _entered(record: _Function, args, kwargs):
@@ -838,20 +851,30 @@ def _plain_function(record):
 
 def _generator_function(record):
     def function(*args, **kwargs):
-        return _described(_generate(_entered(record, args, kwargs)), record.code)
+        frame = _entered(record, args, kwargs)
+        return _described(_generate(frame), frame)
     return function
 
 
 def _coroutine_function(record):
     def function(*args, **kwargs):
-        return _described(_await(_entered(record, args, kwargs)), record.code)
+        frame = _entered(record, args, kwargs)
+        return _described(_await(frame), frame)
     return function
 
 
 def _async_generator_function(record):
     def function(*args, **kwargs):
-        return _frames.described_async(_generate_async(_entered(record, args, kwargs)), record.code)
+        frame = _entered(record, args, kwargs)
+        return _frames.described_async(_generate_async(frame), frame)
     return function
+
+
+def _given_out(frame):
+    """The value of a yield, which only the receiver keeps from then on."""
+    value = frame.value
+    frame.value = None
+    return value
 
 
 def _generate(frame):
@@ -859,11 +882,13 @@ def _generate(frame):
     while True:
         try:
             if result is _YIELD:
-                sent = yield frame.value
+                sent = yield _given_out(frame)
             elif result is _DELEGATE:
-                if frame.code._version != _version:
-                    frame.value = _delegated(frame, False)
-                sent = yield from _delegate_inside(frame) if frame.handled else frame.value
+                try:
+                    sent = yield from (_delegate_inside(frame, _delegated(frame, False)) if frame.handled
+                                       else _delegated(frame, False))
+                finally:
+                    _waiting.pop(id(frame.value), None)
             else:
                 return result
             frame.stack.append(sent)
@@ -879,9 +904,11 @@ async def _await(frame):
     result = _start(frame)
     while result is _AWAIT:
         try:
-            if frame.code._version != _version:
-                frame.value = _delegated(frame, True)
-            frame.stack.append(await (_await_inside(frame) if frame.handled else frame.value))
+            try:
+                frame.stack.append(await (_await_inside(frame, _delegated(frame, True)) if frame.handled
+                                          else _delegated(frame, True)))
+            finally:
+                _waiting.pop(id(frame.value), None)
         except BaseException as error:
             if not _caught(frame, error, False):
                 raise
@@ -894,11 +921,13 @@ async def _generate_async(frame):
     while True:
         try:
             if result is _AWAIT:
-                if frame.code._version != _version:
-                    frame.value = _delegated(frame, True)
-                sent = await (_await_inside(frame) if frame.handled else frame.value)
+                try:
+                    sent = await (_await_inside(frame, _delegated(frame, True)) if frame.handled
+                                  else _delegated(frame, True))
+                finally:
+                    _waiting.pop(id(frame.value), None)
             elif result is _YIELD:
-                sent = yield frame.value
+                sent = yield _given_out(frame)
             else:
                 return
             frame.stack.append(sent)
@@ -1655,13 +1684,15 @@ def _exit_async_error(frame, stack, arg):
 
 
 class _Iterated:
-    """Awaits an iterator that ``__await__`` gave before."""
+    """Gives an iterator that ``__await__`` or ``__iter__`` gave before."""
 
     def __init__(self, iterator):
         self.iterator = iterator
 
     def __await__(self):
         return self.iterator
+
+    __iter__ = __await__
 
 
 def _get_aiter(frame, stack, arg):
@@ -1679,7 +1710,7 @@ def _get_aiter(frame, stack, arg):
 def _get_anext(frame, stack, arg):
     value = _special(stack[-1], "__anext__")()
     kind = type(value)
-    if kind.__name__ not in ("coroutine", "generator", "async_generator_asend"):
+    if kind.__name__ not in _GENERATORS:
         try:
             iterator = kind.__await__(value)
             iter(iterator)
@@ -1693,8 +1724,8 @@ def _get_anext(frame, stack, arg):
 # ------------------------------------------------------------------ classes
 
 
-class _HostCell:
-    """A cell of the reference interpreter, whose type.__new__ fills no list."""
+class _GivenCell:
+    """A cell that the evaluator has not made, in place of a list."""
 
     def __init__(self, cell=None):
         import types
@@ -1708,7 +1739,10 @@ class _HostCell:
             return _UNBOUND
 
     def __setitem__(self, index, value):
-        self.cell.cell_contents = value
+        if value is _UNBOUND:
+            del self.cell.cell_contents
+        else:
+            self.cell.cell_contents = value
 
 
 def _resolved_bases(bases):
@@ -1781,7 +1815,7 @@ def _build_class(frame, stack, arg):
     for slot in code._cells:
         fast[slot] = [_UNBOUND]
         if not _NATIVE and code._slot_names[slot] in ("__class__", "__classdict__"):
-            fast[slot] = _HostCell()
+            fast[slot] = _GivenCell()
     fast.extend(cells)
     cell, names_cell = _start(_Frame(code, frame.global_names, names, frame.builtin_names, fast))
     if bases != original:
@@ -2397,11 +2431,11 @@ def eval_code(code, global_names, local_names, closure=()):
     frame = _Frame(code, global_names, local_names, _builtin_names(global_names), fast)
     kind = code._flags & (_GENERATOR | _COROUTINE | _ASYNC_GENERATOR)
     if kind == _COROUTINE:
-        return _described(_await(frame), code)
+        return _described(_await(frame), frame)
     if kind == _GENERATOR:
-        return _described(_generate(frame), code)
+        return _described(_generate(frame), frame)
     if kind:
-        return _frames.described_async(_generate_async(frame), code)
+        return _frames.described_async(_generate_async(frame), frame)
     return _start(frame)
 
 
@@ -2493,20 +2527,9 @@ def _are_cells(values):
 
 
 def _variable(cell):
-    """The list that holds the variable of ``cell``."""
-    if not _NATIVE:
-        return _HostCell(cell)
-    try:
-        cell.cell_contents
-    except ValueError:
-        raise NotImplementedError("exec() with an empty cell in its closure") from None
-    return _cell_variable(cell)
-
-
-def _new_cell():
-    from types import CellType
-
-    return CellType()
+    """The list that holds the variable of ``cell``, or what stands for it."""
+    held = _source_variable(cell) if _NATIVE else None
+    return _GivenCell(cell) if held is None else held
 
 
 def run_source_file(source, filename, namespace):

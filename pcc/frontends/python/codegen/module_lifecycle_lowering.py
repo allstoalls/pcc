@@ -37,10 +37,35 @@ _CSTR = _I8.as_pointer()
 # module was imported.
 _PROGRAM_END_CALLS = (
     ("threading", "_shutdown"), ("atexit", "_run_exitfuncs"), ("_posix_programs", "_forget_fork_hooks"))
-# What a program with the module calls before its own module runs: the
+# What a program with the owner calls before its own module runs: the
 # processes that multiprocessing starts are the program again, with a command
-# to do instead.
-_PROGRAM_START_CALLS = (("_multiprocessing", "_run_command"),)
+# to do instead. The hook has a separate, dependency-free startup provider.
+_PROGRAM_START_CALLS = (("_multiprocessing", "_pcc_multiprocessing_start", "_run_command"),)
+
+
+def owned_program_start_calls(src_paths, module_names):
+    """Select startup hooks only from their actual linked owned providers.
+
+    User modules may have these names too. Match the retained source paths,
+    including a configured/relocated stdlib root, rather than importing a
+    same-name user file before its program starts. Only the entry asks this.
+    """
+    candidates = set()
+    for owner, hook, _ in _PROGRAM_START_CALLS:
+        candidates.add(owner)
+        candidates.add(hook)
+    roots = {}
+    for source, name in zip(src_paths, module_names):
+        if name not in candidates:
+            continue
+        root = _native_stdlib_root_for_path(source)
+        if root is not None and os.path.abspath(source) == os.path.join(root, name + ".py"):
+            roots[name] = os.path.realpath(root)
+    calls = []
+    for owner, hook, function in _PROGRAM_START_CALLS:
+        if owner in roots and roots.get(hook) == roots[owner]:
+            calls.append((hook, function))
+    return calls
 
 
 def _is_owned_core_builtin_port(module_name: str, source) -> bool:
@@ -58,7 +83,7 @@ def _emit_program_start_calls(host, count) -> None:
     """Run ``_PROGRAM_START_CALLS`` when the command line has the ``count``
     words of an option with its value or more."""
     linked = getattr(host, "_sibling_module_inits", ())
-    for module_name, function_name in _PROGRAM_START_CALLS:
+    for module_name, function_name in host._program_start_calls:
         if module_name not in linked:
             continue
         load = host.current_function.append_basic_block("start.load")

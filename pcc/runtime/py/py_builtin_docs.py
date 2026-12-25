@@ -521,17 +521,14 @@ def _special():
         '__mod__\x01($self, value, /)\x01Return self%value.\x02'
         '__mro_entries__\x01($self, object, /)\x01\x02'
         '__mul__\x01($self, value, /)\x01Return self*value.\x02'
-        '__name__\x01\x01name of the async generator\x02'
         '__ne__\x01($self, value, /)\x01Return self!=value.\x02'
         '__neg__\x01($self, /)\x01-self\x02'
         '__new__\x01($type, *args, **kwargs)\x01Create and return a new object.  See help(type) for accurate si'
         'gnature.\x02'
         '__next__\x01($self, /)\x01Implement next(self).\x02'
         '__or__\x01($self, value, /)\x01Return self|value.\x02'
-        '__parameters__\x01\x01Type variables in the GenericAlias.\x02'
         '__pos__\x01($self, /)\x01+self\x02'
         '__pow__\x01($self, value, mod=None, /)\x01Return pow(self, value, mod).\x02'
-        '__qualname__\x01\x01qualified name of the async generator\x02'
         '__radd__\x01($self, value, /)\x01Return value+self.\x02'
         '__rand__\x01($self, value, /)\x01Return value&self.\x02'
         '__rdivmod__\x01($self, value, /)\x01Return divmod(value, self).\x02'
@@ -552,7 +549,6 @@ def _special():
         '__rsub__\x01($self, value, /)\x01Return value-self.\x02'
         '__rtruediv__\x01($self, value, /)\x01Return value/self.\x02'
         '__rxor__\x01($self, value, /)\x01Return value^self.\x02'
-        '__self__\x01\x01the instance invoking super(); may be None\x02'
         '__set__\x01($self, instance, value, /)\x01Set an attribute of instance to value.\x02'
         '__setattr__\x01($self, name, value, /)\x01Implement setattr(self, name, value).\x02'
         '__setitem__\x01($self, key, value, /)\x01Set self[key] to value.\x02'
@@ -607,6 +603,7 @@ def _members(owner):
     if strcmp(owner, cstr("GenericAlias")) == 0:
         return cstr(
             '__instancecheck__\x01($self, object, /)\x01\x02'
+            '__parameters__\x01\x01Type variables in the GenericAlias.\x02'
             '__reduce__\x01($self, /)\x01\x02'
             '__subclasscheck__\x01($self, object, /)\x01\x02'
         )
@@ -698,6 +695,8 @@ def _members(owner):
             '__anext__\x01($self, /)\x01Return a value or raise StopAsyncIteration.\x02'
             '__class_getitem__\x01($type, object, /)\x01async generators are generic over the types of their yield '
             'and send values\x02'
+            '__name__\x01\x01name of the async generator\x02'
+            '__qualname__\x01\x01qualified name of the async generator\x02'
             'aclose\x01($self, /)\x01aclose() -> raise GeneratorExit inside generator.\x02'
             'ag_await\x01\x01object being awaited on, or None\x02'
             'ag_state\x01\x01state of the async generator\x02'
@@ -1560,6 +1559,7 @@ def _members(owner):
         )
     if strcmp(owner, cstr("super")) == 0:
         return cstr(
+            '__self__\x01\x01the instance invoking super(); may be None\x02'
             '__self_class__\x01\x01the type of the instance invoking super(); may be None\x02'
             '__thisclass__\x01\x01the class invoking super()\x02'
         )

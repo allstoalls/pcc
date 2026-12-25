@@ -3,6 +3,10 @@ from pcc.unsafe import load_i32, stack_alloc
 
 import _posixcall as _k
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 CLD_CONTINUED = 6
 CLD_DUMPED = 3
 CLD_EXITED = 1

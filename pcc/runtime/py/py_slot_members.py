@@ -4,7 +4,10 @@ A class namespace holds a member_descriptor for each of its __slots__.
 Instances reach a slot by its field index, so the runtime makes a class's
 descriptors only when something reads the class itself: ``C.name``,
 ``C.__dict__``, ``dir(C)`` or a deletion. The instance attribute lookup passes
-them by (pcc_class_attr_lookup_in_mro) and keeps using the field.
+them by (pcc_class_attr_lookup_in_mro) and keeps using the field. The same is true
+of the getset_descriptors named ``__dict__`` and ``__weakref__`` of a class
+whose statement gives its instances one: ``C.__dict__`` or ``C.__weakref__``
+makes them.
 
 A builtin class has descriptors of both kinds for the attributes that the
 runtime answers for its instances (_attribute_names). They are made when
@@ -19,7 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_USER_CLASS_START,
     PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_MRO_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET,
-    PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_CLASS,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
@@ -29,6 +32,8 @@ from pcc.unsafe import (
     ptr_eq, ptr_is_null, ptr_to_int, stack_alloc, store_ptr, strlen,
 )
 
+pcc_builtin_doc = extern("pcc_builtin_doc", (c_ptr, c_ptr, c_int64), c_ptr)
+pcc_class_instances_have_dict = extern("pcc_class_instances_have_dict", (c_ptr,), c_int64)
 # The index, or -1, is a tagged int.
 pcc_class_lookup_field_index = extern("pcc_class_lookup_field_index", (c_ptr, c_ptr), c_ptr)
 pcc_class_object_receiver_class = extern("pcc_class_object_receiver_class", (c_ptr,), c_ptr)
@@ -44,10 +49,12 @@ py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
 py_builtin_member_receiver_error = extern(
     "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int32), c_ptr)
+py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_mark_slots_only = extern("py_class_mark_slots_only", (c_ptr,), c_void)
 py_class_new_builtin = extern(
     "py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
+py_class_takes_weakrefs = extern("py_class_takes_weakrefs", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
@@ -118,8 +125,22 @@ def _descriptor_kind(value) -> int:
 
 @c_abi_export("pcc_is_slot_member")
 def pcc_is_slot_member(value) -> int:
-    """Whether ``value`` is a slot's descriptor."""
-    return 1 if _descriptor_kind(value) == _SLOT_MEMBER else 0
+    """Whether ``value`` describes what an instance reaches without it: a
+    slot, or its ``__dict__`` or ``__weakref__``."""
+    kind: int = _descriptor_kind(value)
+    if kind != _GETSET:
+        return 1 if kind == _SLOT_MEMBER else 0
+    owner = py_instance_get_field(value, _OWNER)
+    layout: int = ptr_eq(owner, global_load_ptr("py_object_root_cache"))
+    if ptr_is_null(owner) == 0:
+        py_decref(owner)
+    if layout != 0:
+        name = py_instance_get_field(value, _NAME)
+        if ptr_is_null(name) != 0:
+            return 0
+        layout = 0 if strcmp(py_str_utf8(name), cstr("__class__")) == 0 else 1
+        py_decref(name)
+    return layout
 
 
 def _kind_name(kind: int):
@@ -378,16 +399,21 @@ def _descriptor_class(kind: int):
     return int_to_ptr(address)
 
 
-def _descriptor_new(kind: int, owner, key):
+def _descriptor_new(kind: int, owner, key, doc):
+    """NEW descriptor. It takes over the str ``doc``, which may be NULL."""
+    descriptor = null()
     descriptor_class = _descriptor_class(kind)
-    if ptr_is_null(descriptor_class) != 0:
-        return null()
-    descriptor = py_instance_new(descriptor_class)
+    if ptr_is_null(descriptor_class) == 0:
+        descriptor = py_instance_new(descriptor_class)
     if ptr_is_null(descriptor) == 0:
         py_instance_set_field(descriptor, _OWNER, owner)
         py_instance_set_field(descriptor, _NAME, key)
-        # A __slots__ dictionary's texts are for inspect.getdoc.
-        py_instance_set_field(descriptor, _DOC, global_load_ptr("py_None"))
+        if ptr_is_null(doc) != 0:
+            py_instance_set_field(descriptor, _DOC, global_load_ptr("py_None"))
+        else:
+            py_instance_set_field(descriptor, _DOC, doc)
+    if ptr_is_null(doc) == 0:
+        py_decref(doc)
     return descriptor
 
 
@@ -406,7 +432,8 @@ def _own_members_fill(cls) -> int:
             key = _text(field)
             descriptor = null()
             if ptr_is_null(key) == 0:
-                descriptor = _descriptor_new(_SLOT_MEMBER, cls, key)
+                # A __slots__ dictionary's texts are for inspect.getdoc.
+                descriptor = _descriptor_new(_SLOT_MEMBER, cls, key, null())
             if ptr_is_null(descriptor) == 0:
                 # Not a class store: the slot stays a plain field for the
                 # instances, whose cached outcomes hold.
@@ -427,25 +454,28 @@ def _type_attribute_names(kind: int):
     return cstr("__base__ __flags__ ")
 
 
+def _names_hold(names, name) -> int:
+    """Whether ``names``, NULL or names with a space after each, has ``name``."""
+    if ptr_is_null(names) != 0:
+        return 0
+    length: int = strlen(name)
+    start: int = 0
+    end: int = 0
+    while load_i8(names, end) != 0:
+        if load_i8(names, end) == 32:
+            if end - start == length and strncmp(ptr_add(names, start), name, length) == 0:
+                return 1
+            start = end + 1
+        end = end + 1
+    return 0
+
+
 def _answered_by_metaclass(name) -> int:
     """1 for an attribute that a class has as an instance of type or object,
     whose data descriptors come before the class's own namespace."""
-    if strcmp(name, cstr("__class__")) == 0:
+    if strcmp(name, cstr("__class__")) == 0 or _names_hold(_type_attribute_names(_GETSET), name) != 0:
         return 1
-    length: int = strlen(name)
-    kind: int = 0
-    while kind < 2:
-        names = _type_attribute_names(kind)
-        start: int = 0
-        end: int = 0
-        while load_i8(names, end) != 0:
-            if load_i8(names, end) == 32:
-                if end - start == length and strncmp(ptr_add(names, start), name, length) == 0:
-                    return 1
-                start = end + 1
-            end = end + 1
-        kind = kind + 1
-    return 0
+    return _names_hold(_type_attribute_names(_SLOT_MEMBER), name)
 
 
 def _attribute_names(cls, kind: int):
@@ -481,8 +511,18 @@ def _attribute_names(cls, kind: int):
         return cstr("__isabstractmethod__ __name__ ") if getset != 0 else cstr("__doc__ fdel fget fset ")
     if strcmp(name, cstr("staticmethod")) == 0 or strcmp(name, cstr("classmethod")) == 0:
         return cstr("__annotate__ __annotations__ __dict__ __isabstractmethod__ ") if getset != 0 else cstr("__func__ __wrapped__ ")
+    if strcmp(name, cstr("int")) == 0:
+        return cstr("denominator imag numerator real ") if getset != 0 else null()
+    if strcmp(name, cstr("float")) == 0:
+        return cstr("imag real ") if getset != 0 else null()
+    if strcmp(name, cstr("memoryview")) == 0:
+        return cstr("c_contiguous contiguous f_contiguous format itemsize nbytes ndim obj readonly shape strides suboffsets ") if getset != 0 else null()
     if getset != 0:
         return null()
+    if strcmp(name, cstr("complex")) == 0:
+        return cstr("imag real ")
+    if strcmp(name, cstr("range")) == 0 or strcmp(name, cstr("slice")) == 0:
+        return cstr("start step stop ")
     if strcmp(name, cstr("OSError")) == 0:
         return cstr("errno filename filename2 strerror ")
     if strcmp(name, cstr("SyntaxError")) == 0:
@@ -527,7 +567,8 @@ def pcc_builtin_attributes(cls):
                 key = py_str_new(ptr_add(names, start), end - start)
                 descriptor = null()
                 if ptr_is_null(key) == 0:
-                    descriptor = _descriptor_new(kind, cls, key)
+                    text = pcc_builtin_doc(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), py_str_utf8(key), 2)
+                    descriptor = _descriptor_new(kind, cls, key, text)
                 if ptr_is_null(descriptor) != 0:
                     py_decref(table_key)
                     return null()
@@ -557,6 +598,46 @@ def pcc_class_slot_members_fill(cls) -> int:
     return _own_members_fill(cls)
 
 
+def _instances_keep_dict(cls) -> int:
+    """Whether the instances of ``cls`` have a ``__dict__``."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        if _names_hold(_attribute_names(cls, _GETSET), cstr("__dict__")) != 0:
+            return 1
+    return pcc_class_instances_have_dict(cls)
+
+
+def _layout_member_add(cls, name, doc) -> None:
+    if pcc_class_own_member(cls, name) != 0:
+        return
+    attrs = py_class_attrs_dict(cls, 1)
+    key = _text(name)
+    if ptr_is_null(attrs) == 0 and ptr_is_null(key) == 0:
+        descriptor = _descriptor_new(_GETSET, global_load_ptr("py_object_root_cache"), key, _text(doc))
+        if ptr_is_null(descriptor) == 0:
+            # Not a class store, as in _own_members_fill.
+            py_dict_set(attrs, key, descriptor)
+            py_decref(descriptor)
+    if ptr_is_null(key) == 0:
+        py_decref(key)
+
+
+@c_abi_export("pcc_class_layout_members_fill")
+def pcc_class_layout_members_fill(cls) -> int:
+    """Make the descriptors of ``__dict__`` and ``__weakref__`` that the
+    statement of ``cls`` adds because its ``__base__`` has none; -1 with an
+    exception."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 0
+    base = py_class_lookup(cls, cstr("__base__"))
+    if ptr_is_null(base) != 0 or load_i32(base, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS:
+        return -1 if py_err_occurred() != 0 else 0
+    if _instances_keep_dict(cls) != 0 and _instances_keep_dict(base) == 0:
+        _layout_member_add(cls, cstr("__dict__"), cstr("dictionary for instance variables"))
+    if py_class_takes_weakrefs(cls) != 0 and py_class_takes_weakrefs(base) == 0:
+        _layout_member_add(cls, cstr("__weakref__"), cstr("list of weak references to the object"))
+    return -1 if py_err_occurred() != 0 else 0
+
+
 @c_abi_export("pcc_class_slot_kept")
 def pcc_class_slot_kept(cls, name) -> int:
     """1, with NotImplementedError set, when a store or deletion of
@@ -571,7 +652,7 @@ def pcc_class_slot_kept(cls, name) -> int:
         return 1
     found = py_dict_get(py_class_attrs_dict(cls, 1), key)
     py_decref(key)
-    kept: int = pcc_is_slot_member(found)
+    kept: int = 1 if _descriptor_kind(found) == _SLOT_MEMBER else 0
     if ptr_is_null(found) == 0:
         py_decref(found)
     if kept != 0:
@@ -582,8 +663,10 @@ def pcc_class_slot_kept(cls, name) -> int:
 @c_abi_export("pcc_class_slot_member")
 def pcc_class_slot_member(cls, name):
     """The NEW descriptor that ``cls`` or a base has for its slot or, if it is
-    a builtin class, its attribute ``name``, or NULL."""
+    a builtin class, its attribute ``name``, or NULL. A class of the program
+    that has something else under the name comes first."""
     from_metaclass: int = _answered_by_metaclass(name)
+    weakrefs: int = 1 if strcmp(name, cstr("__weakref__")) == 0 else 0
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
@@ -592,6 +675,8 @@ def pcc_class_slot_member(cls, name):
         if ptr_is_null(owner) == 0:
             if pcc_class_slot_members_fill(owner) != 0:
                 return null()
+            if weakrefs != 0 and pcc_class_layout_members_fill(owner) != 0:
+                return null()
             flags: int = load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET)
             namespace = null()
             if (flags & PY_FLAG_IMMORTAL) != 0:
@@ -599,7 +684,7 @@ def pcc_class_slot_member(cls, name):
                     namespace = pcc_builtin_attributes(owner)
                 if py_err_occurred() != 0:
                     return null()
-            elif (flags & _SLOT_MEMBERS_CLASS_FLAG) != 0:
+            elif pcc_class_own_member(owner, name) != 0:
                 namespace = py_class_attrs_dict(owner, 1)
             if ptr_is_null(namespace) == 0:
                 key = _text(name)
@@ -611,5 +696,7 @@ def pcc_class_slot_member(cls, name):
                     if _descriptor_kind(found) >= 0:
                         return found
                     py_decref(found)
+                if (flags & PY_FLAG_IMMORTAL) == 0:
+                    return null()
         index = index + 1
     return null()

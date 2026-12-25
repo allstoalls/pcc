@@ -4,6 +4,9 @@ from __future__ import annotations
 import sys
 from pcc.extern import c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 
 if sys.platform != "win32":
     raise ImportError("No module named 'msvcrt'")

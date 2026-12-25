@@ -26,7 +26,10 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_FUNC_CONTINUATION_FACTORY,
     PY_FLAG_FUNC_NATIVE_MEMBER, PY_FLAG_FUNC_TRANSPARENT_CALL,
     PY_FLAG_FUNC_YIELDS,
+    PY_TYPE_BOOL,
+    PY_TYPE_BYTES,
     PY_TYPE_DICT,
+    PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
     PY_TYPE_INT,
     PY_TYPE_NONE,
@@ -107,6 +110,7 @@ _CODE_PUBLIC_MODULE = 48
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
@@ -1066,6 +1070,98 @@ def py_func_get_defaults_metadata(func):
         py_decref(out)
         return null()
     return out
+
+
+def _text_add(text, piece):
+    """NEW ``text`` + the C string ``piece``; takes ``text``."""
+    if ptr_is_null(text) != 0:
+        return null()
+    part = py_str_new(piece, strlen(piece))
+    joined = null()
+    if ptr_is_null(part) == 0:
+        joined = py_str_concat(text, part)
+        py_decref(part)
+    py_decref(text)
+    return joined
+
+
+def _text_add_default(text, value):
+    """NEW ``text`` + "=" and the value as source; takes ``text``. CPython
+    writes <unrepresentable> for a value that is not a literal."""
+    text = _text_add(text, cstr("="))
+    kind: int = PY_TYPE_INT if is_tagged_int(value) != 0 else load_i32(value, 8)
+    if (kind != PY_TYPE_INT and kind != PY_TYPE_NONE and kind != PY_TYPE_STR and kind != PY_TYPE_TUPLE
+            and kind != PY_TYPE_BOOL and kind != PY_TYPE_FLOAT and kind != PY_TYPE_BYTES):
+        return _text_add(text, cstr("<unrepresentable>"))
+    shown = py_obj_repr(value)
+    if ptr_is_null(shown) != 0 or ptr_is_null(text) != 0:
+        if ptr_is_null(shown) == 0:
+            py_decref(shown)
+        if ptr_is_null(text) == 0:
+            py_decref(text)
+        return null()
+    joined = py_str_concat(text, shown)
+    py_decref(shown)
+    py_decref(text)
+    return joined
+
+
+@c_abi_export("py_func_text_signature")
+def py_func_text_signature(func):
+    """NEW ``__text_signature__`` of a compiled function that stands for a C
+    function of CPython, ``($module, a, b=1, /)``; NULL without an exception
+    when the function has no signature."""
+    captures = pcc_gc_load_ptr(func, ptr_add(func, 64))
+    if _is_tuple(captures) == 0 or py_tuple_len(captures) != 2:
+        return null()
+    signature = py_tuple_get(captures, 1)
+    if _signature_valid(signature) == 0:
+        if ptr_is_null(signature) == 0:
+            py_decref(signature)
+        return null()
+    names = py_tuple_get(signature, 1)
+    kinds = py_tuple_get(signature, 2)
+    has_defaults = py_tuple_get(signature, 3)
+    defaults = py_tuple_get(signature, 4)
+    py_decref(signature)
+    text = py_str_new(cstr("($module"), 8)
+    slash: int = 0
+    star: int = 0
+    count: int = py_tuple_len(kinds)
+    i: int = 0
+    while i < count:
+        kind_obj = py_tuple_get(kinds, i)
+        kind: int = py_int_value_i64(kind_obj)
+        py_decref(kind_obj)
+        if kind != 1 and slash == 0:
+            slash = 1
+            text = _text_add(text, cstr(", /"))
+        if kind == 2 and star == 0:
+            star = 1
+            text = _text_add(text, cstr(", *"))
+        text = _text_add(text, cstr(", "))
+        if kind == 3:
+            star = 1
+            text = _text_add(text, cstr("*"))
+        elif kind == 4:
+            text = _text_add(text, cstr("**"))
+        name = py_tuple_get(names, i)
+        text = _text_add(text, py_str_utf8(name))
+        py_decref(name)
+        has_default_obj = py_tuple_get(has_defaults, i)
+        if py_obj_truthy(has_default_obj) != 0:
+            default_obj = py_tuple_get(defaults, i)
+            text = _text_add_default(text, default_obj)
+            py_decref(default_obj)
+        py_decref(has_default_obj)
+        i += 1
+    py_decref(names)
+    py_decref(kinds)
+    py_decref(has_defaults)
+    py_decref(defaults)
+    if slash == 0:
+        text = _text_add(text, cstr(", /"))
+    return _text_add(text, cstr(")"))
 
 
 def _keyword_defaults(signature):

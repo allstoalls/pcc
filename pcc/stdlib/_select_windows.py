@@ -5,7 +5,8 @@ from pcc.unsafe import (
     free as _free, load_i32 as _load_i32, malloc as _malloc, ptr_is_null as _ptr_is_null, store_i32 as _store_i32,
 )
 
-# CPython has these functions in C.
+# CPython has these functions in C, in the module select.
+__name__ = "select"
 __pcc_builtin_functions__ = True
 
 _SET_SIZE = 512  # FD_SETSIZE
@@ -26,9 +27,6 @@ def _members(items):
     return [(_k.fileno(item), item) for item in items]
 
 
-# A builtin function of CPython: it does not become a method of the class in
-# selectors.py that holds it.
-@staticmethod
 def select(rlist, wlist, xlist, timeout=None, /):
     """Wait until one or more file descriptors are ready for some kind of I/O.
 

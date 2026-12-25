@@ -1366,6 +1366,7 @@ def _runtime_signatures_part_31():
     "py_metaclass_prepare": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_class_mark_slots_only": (_VOID, [_PYOBJ], False),
+    "py_class_body_namespace": (_PYOBJ, [_PYOBJ], False),
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_valueclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_exception_subclass": (_VOID, [_PYOBJ], False),

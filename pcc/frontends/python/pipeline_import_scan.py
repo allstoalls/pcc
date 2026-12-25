@@ -9,7 +9,7 @@ from pcc.frontends.python.builtin_function_values import (
     SITE_BUILTIN_MODULES,
 )
 from pcc.frontends.python.private_names import mangle_private_name
-from pcc.frontends.python.program_annotations import program_reads_annotations
+from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import (
     COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, STAR_NAMES, VALUE_MODULES,
@@ -687,11 +687,16 @@ _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 def _lifts_without_enum(source: str) -> bool:
     from pcc.frontends.python.enum_class_bodies import imports_enum
     from pcc.frontends.python.py_lift import parse_and_lift
+    # The answer is kept for the text. _scan_import_specs adds what the
+    # program changes.
+    outer = set_program_reads_annotations(False)
     try:
         return not imports_enum(parse_and_lift(source, "<enum-import-scan>", "<scan>").body)
     except Exception:
         # Compiling the source reports why it does not lift.
         return False
+    finally:
+        set_program_reads_annotations(outer)
 
 
 def _source_expands_every_enum(source: str) -> bool:
@@ -948,7 +953,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
     ``_templatelib`` for one that may hold a template string,
-    ``_pcc_async`` for one that may hold an async generator and
+    ``_pcc_async`` for one that may hold an async generator, ``enum`` for one
+    whose enums the program's readers of annotations see, and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
     out: list[str] = []
@@ -993,6 +999,9 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
+    if program_reads_annotations() and _source_expands_every_enum(source):
+        # intenum_classes leaves the enums of such a program alone.
+        out.append("enum")
     lines = _source_import_lines(source, top_level_only)
     for raw_line, at_module_scope in lines:
         if top_level_only and not at_module_scope:
@@ -1421,6 +1430,8 @@ def _source_import_discovery_line(
 # process that compiles many programs from growing without limit.
 _SCAN_CACHE_MAX_ENTRIES = 4096
 _DISCOVERY_TEXT_CACHE: dict = {}
+# Not empty: the cached texts are of a program that reads annotations.
+_DISCOVERY_TEXT_KEEPS_ENUM: list = []
 _FORMATTED_EVALUATOR_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
@@ -1659,8 +1670,16 @@ def _source_import_discovery_text(source: str) -> str:
     Import closure discovery needs lexical import statements, not a typed AST.
     Keeping newlines and indentation lets the caller distinguish module/class
     initialization from deferred function bodies. An import of ``enum`` that
-    lifting drops is blank.
+    lifting drops is blank, but not in a program that reads annotations, whose
+    enums stay classes of ``enum``.
     """
+    if program_reads_annotations() != bool(_DISCOVERY_TEXT_KEEPS_ENUM):
+        _DISCOVERY_TEXT_CACHE.clear()
+        _FORMATTED_EVALUATOR_CACHE.clear()
+        if program_reads_annotations():
+            _DISCOVERY_TEXT_KEEPS_ENUM.append(True)
+        else:
+            _DISCOVERY_TEXT_KEEPS_ENUM.clear()
     cached = _DISCOVERY_TEXT_CACHE.get(source)
     if cached is not None:
         return cached
@@ -1681,7 +1700,7 @@ def _source_import_discovery_text(source: str) -> str:
         out.append(masked_line)
         out.append("\n")
     masked = _without_lazy_keyword("".join(out))
-    if _source_expands_every_enum(source):
+    if not program_reads_annotations() and _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _DISCOVERY_TEXT_CACHE.clear()

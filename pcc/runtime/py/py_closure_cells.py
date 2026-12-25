@@ -3,7 +3,9 @@
 Compiled code keeps such a variable in a list of one item (hoist_boxing.py)
 that every function using it holds. A cell object is a view of that list, so
 what it reads and stores is the variable itself. The list's item is NULL while
-the variable has no value.
+the variable has no value, and in the lists of source that the evaluator runs
+(pcc/stdlib/_pcc_eval.py) an object that the cell knows: its field 1, None in
+the cells of compiled code.
 """
 
 __pcc_runtime_port__ = True
@@ -16,7 +18,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64, atomic_load_i64, cstr, define_global_null_ptr_array, global_addr,
-    global_load_ptr, int_to_ptr, is_tagged_int, load_i32, load_ptr, null, ptr_add, ptr_is_null, ptr_to_int,
+    global_load_ptr, int_to_ptr, is_tagged_int, load_i32, load_ptr, null, ptr_add, ptr_eq, ptr_is_null, ptr_to_int,
     stack_alloc, store_ptr, strlen,
 )
 
@@ -118,7 +120,23 @@ def py_cell_contents(cell):
         return null()
     value = py_list_getitem(held, 0)
     py_decref(held)
+    if ptr_is_null(value) == 0:
+        empty = _cell_empty(cell)
+        if ptr_is_null(empty) == 0:
+            py_decref(empty)
+            if ptr_eq(value, empty) != 0:
+                py_decref(value)
+                return null()
     return value
+
+
+def _cell_empty(cell):
+    """What the list holds while the variable has no value: NEW, or NULL."""
+    empty = py_instance_get_field(cell, 1)
+    if ptr_is_null(empty) == 0 and ptr_eq(empty, global_load_ptr("py_None")) != 0:
+        py_decref(empty)
+        return null()
+    return empty
 
 
 def _cell_items(cell):
@@ -170,7 +188,7 @@ def _cell_answer(cell, slots, member: int):
             py_raise_owned(py_exc_new(2, cstr("Cell is empty")))
         return value
     if member == _DELETE:
-        value = null()
+        value = _cell_empty(cell)
     else:
         value = py_tuple_get(load_ptr(slots, C_POINTER_SIZE), 0)
     if member < _COMPARISONS:
@@ -279,9 +297,10 @@ def _class_add(cls, name, value) -> int:
 
 
 def _class_new():
-    fields = stack_alloc(C_POINTER_SIZE)
+    fields = stack_alloc(2 * C_POINTER_SIZE)
     store_ptr(fields, 0, cstr("_held"))
-    cls = py_class_new_builtin(cstr("cell"), null(), 0, fields, 1)
+    store_ptr(fields, C_POINTER_SIZE, cstr("_empty"))
+    cls = py_class_new_builtin(cstr("cell"), null(), 0, fields, 2)
     captures = py_builtin_member_captures()
     if ptr_is_null(cls) != 0 or ptr_is_null(captures) != 0:
         return null()
@@ -335,7 +354,30 @@ def py_cell_of(held):
     cell = py_instance_new(cls)
     if ptr_is_null(cell) == 0:
         py_instance_set_field(cell, 0, held)
+        py_instance_set_field(cell, 1, global_load_ptr("py_None"))
     return cell
+
+
+@c_abi_export("py_source_cell_of")
+def py_source_cell_of(held, empty):
+    """The same for a variable of the evaluator, which has no value while the
+    list holds ``empty``."""
+    cell = py_cell_of(held)
+    if ptr_is_null(cell) == 0:
+        py_instance_set_field(cell, 1, empty)
+    return cell
+
+
+@c_abi_export("py_source_cell_variable")
+def py_source_cell_variable(cell):
+    """The NEW list of a cell that py_source_cell_of made, None for another."""
+    empty = _cell_empty(cell)
+    if ptr_is_null(empty) == 0:
+        py_decref(empty)
+        return py_instance_get_field(cell, 0)
+    result = global_load_ptr("py_None")
+    py_incref(result)
+    return result
 
 
 @c_abi_export("py_cell_new")
