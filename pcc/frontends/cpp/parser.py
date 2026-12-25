@@ -42,7 +42,7 @@ from pcc.frontends.cpp.arrays import (
     const_array_elements, deduce_list_bound, lower_array_initializer, make_array_type,
     require_complete_array,
 )
-from pcc.frontends.cpp.objects import parse_namespace_object, parse_thread_local, thread_local_ahead
+from pcc.frontends.cpp.objects import constinit_thread_local_ahead, parse_constinit_thread_local, parse_namespace_object
 from pcc.frontends.cpp.deduction_guides import (
     conversion_ahead, converted_type as deduced_conversion, declare_guide, declared_type as deduced_class_type, guide_ahead,
     template_ahead as class_template_ahead,
@@ -469,8 +469,8 @@ class CppParser:
             elif value == "static_assert":
                 from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
                 parse_static_assert(self)
-            elif value in ("constinit", "static", "thread_local") and thread_local_ahead(self):
-                declarations.append(parse_thread_local(self))
+            elif value in ("constinit", "static", "thread_local") and constinit_thread_local_ahead(self):
+                declarations.append(parse_constinit_thread_local(self))
             elif value in ("using", "typedef"):
                 self._alias(declarations)
             elif value == "template" and explicit_instantiation_ahead(self):
@@ -1995,10 +1995,9 @@ class CppParser:
             from pcc.frontends.cpp.references import check_result, ordinary_class_result_context
             check_result(result_type, name.coord,
                          allow_class=retained or not template_parameters and ordinary_class_result_context(self))
-        if thread_specifier is not None and (is_function or member_owner is None):
-            raise CppDiagnostic("cpp.invalid-storage-specifier" if is_function else "cpp.unsupported.thread-local-objects",
-                                "thread_local does not apply to a function" if is_function else
-                                "this thread_local declaration is not implemented", thread_specifier.coord)
+        if thread_specifier is not None and is_function:
+            raise CppDiagnostic("cpp.invalid-storage-specifier", "thread_local does not apply to a function",
+                                thread_specifier.coord)
         if not is_function:
             if (constexpr is not None and template_parameters and inline_specifiers
                     and member_owner is None and namespace_owner is None and storage is None
@@ -2039,6 +2038,10 @@ class CppParser:
                 inline, constant = bool(inline_specifiers), member_constexpr is not None
                 reference = isinstance(result_type, ReferenceType)
                 kept = not reference and owns(self, result_type, storage, inline, constant)
+                if thread_specifier is not None and (reference or kept or constant):
+                    raise CppDiagnostic("cpp.unsupported.thread-local-objects",
+                                        "a thread_local reference, inline variable or constexpr object is not implemented",
+                                        thread_specifier.coord)
                 if kept:
                     define_variable(self, name, result_type, storage, inline=inline, constexpr=constant)
                     if self._peek().value != ",":
@@ -2066,7 +2069,8 @@ class CppParser:
                                             "constexpr objects are implemented for arithmetic and enumeration types only",
                                             name.coord)
                 declaration = None if kept else parse_namespace_object(
-                    self, name, result_type, storage, implicit_extern, constexpr=constant)
+                    self, name, result_type, storage, implicit_extern, constexpr=constant,
+                    thread=thread_specifier is not None)
                 if declaration is not None:
                     objects.append(declaration)
                 if not self._accept(","):

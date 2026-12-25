@@ -9,9 +9,10 @@ scalars, or an array of either, takes explicit braces, which can complete its
 bound. dynamic_initialization.py owns a value that is proven not to be constant.
 Pure C++-linkage extern declarations of complete ordinary classes and external
 array declarations without initializers create no storage.
-Internal thread_local definitions of scalars, and constinit ones of classes, use a
-constant template with no dynamic initialization or thread-exit cleanup. Other TLS,
-inline objects, block extern/static and dependent declarations stay explicit gaps.
+A thread_local object uses a constant template with no dynamic initialization or
+thread-exit cleanup. Code accesses an external one directly, not through the wrapper
+function that the C++ ABI has for initialization by another compiler's unit. Inline
+TLS, block extern/static and dependent declarations stay explicit gaps.
 
 Rules: N4659 [basic.def], [basic.link], [basic.start.static], [dcl.init].
 ABI: https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling
@@ -385,15 +386,15 @@ def _constant_class_initializer(parser, owner, coord):
 _THREAD_SPECIFIERS = ("constinit", "static", "thread_local")
 
 
-def thread_local_ahead(parser):
-    """Whether `thread_local` is among the specifiers that start this declaration of no class member."""
+def constinit_thread_local_ahead(parser):
+    """Whether `constinit` and `thread_local` start this declaration of no class member."""
     from pcc.frontends.cpp.member_pointers import separator_at
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    found = False
+    found = set()
     while tokens[index].value in _THREAD_SPECIFIERS:
-        found = found or tokens[index].value == "thread_local"
+        found.add(tokens[index].value)
         index += 1
-    if not found:
+    if not found >= {"constinit", "thread_local"}:
         return False
     while tokens[index].value not in ("=", ";", "{", "(", "[") and tokens[index].kind != "EOF":
         index += 1
@@ -402,12 +403,11 @@ def thread_local_ahead(parser):
         separator_at(tokens, index - 2) or separator_at(tokens, index - 3)))
 
 
-def parse_thread_local(parser):
-    """[basic.stc.thread], [dcl.constinit]: a definition with internal linkage in a namespace.
+def parse_constinit_thread_local(parser):
+    """[basic.stc.thread], [dcl.constinit]: a definition in a namespace.
 
-    Other TUs may require an ABI-specific initialization wrapper for a TLS
-    name. Only admit internal definitions with constant data and no exit
-    action, and keep thread duration distinct from ordinary static storage.
+    Only admit definitions with constant data and no exit action, and keep
+    thread duration distinct from ordinary static storage.
     Without an initializer a scalar is zero ([basic.start.static]/2).
     """
     first, specifiers = parser._peek(), set()
@@ -416,29 +416,27 @@ def parse_thread_local(parser):
         if specifier.value in specifiers:
             raise CppDiagnostic("cpp.duplicate-specifier", "duplicate " + specifier.value, specifier.coord)
         specifiers.add(specifier.value)
-    if not (parser.scope.internal_linkage or "static" in specifiers) or parser.language_linkage == "C":
+    if parser.language_linkage == "C":
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "a thread_local object requires internal linkage", first.coord)
+                            "a constinit thread_local object with C linkage is not implemented", first.coord)
     dtype = parser._type(check_lowering=False)
     name, dtype = parser._declarator(dtype)
     coord = name.coord
     if is_class_type(dtype):
         require_complete(dtype, coord)
-        if "constinit" not in specifiers:
-            raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                                "a thread_local class object requires constinit", coord)
     elif array_type(dtype):
         raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
-                            "a thread_local array is not implemented", coord)
+                            "a constinit thread_local array is not implemented", coord)
     else:
         parser._check_object_type(dtype, coord)
     symbol = Symbol(name.value, "value", coord, dtype=dtype)
     symbol.thread_local = True
     symbol.requested_language_linkage = parser.language_linkage
-    parser.scope.declare_namespace_object(symbol, True, "static" if "static" in specifiers else None)
+    fresh, symbol = symbol, parser.scope.declare_namespace_object(symbol, True, "static" if "static" in specifiers else None)
     declaration = parser._decl(symbol.c_name, dtype, coord)
-    symbol.object_declaration = declaration
-    parser.namespace_objects.append(symbol)
+    if symbol is fresh:
+        symbol.object_declaration = declaration
+        parser.namespace_objects.append(symbol)
     if is_class_type(dtype):
         if parser._peek().value != "=":
             raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
@@ -449,12 +447,17 @@ def parse_thread_local(parser):
     else:
         declaration.init, _ = static_initializer(parser, dtype, coord)
     parser._expect(";")
-    declaration.storage = ["static", "thread_local"]
+    declaration.storage = _storage(symbol)
     symbol.initialization_complete = True
     return declaration
 
 
-def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, constexpr=False):
+def _storage(symbol):
+    """The storage class of this object's C definition."""
+    return (["static"] if symbol.internal_linkage else []) + (["thread_local"] if symbol.thread_local else [])
+
+
+def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, constexpr=False, thread=False):
     """Bind before initialization; merge declarations of the same entity.
 
     A prior extern declaration and its later definition retain source order,
@@ -500,6 +503,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     else:
         parser._check_object_type(dtype, coord)
     fresh = Symbol(name.value, "value", coord, dtype=dtype)
+    fresh.thread_local = thread
     fresh.requested_language_linkage = parser.language_linkage
     symbol = parser.scope.declare_namespace_object(fresh, definition, specifier)
     first = symbol is fresh
@@ -514,6 +518,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     init = None
     proof = None
     symbol.constexpr_object = constexpr
+    dynamic = len(parser.dynamic_initializers)
     if definition:
         # [dcl.array]/3: an omitted bound is that of an earlier declaration.
         # Otherwise the initializer completes it.
@@ -523,6 +528,10 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             decl.init = constant_construction(parser, dtype, coord)
             if decl.init is None:
                 decl.init = define_object(parser, symbol, dtype)
+                if thread and len(parser.dynamic_initializers) != dynamic:
+                    raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                                        "a thread_local class object that needs code at the start or end of a thread "
+                                        "is not implemented", coord)
             symbol.initialization_complete = True
             return _defined(parser, symbol, decl, unqualified(dtype), first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
@@ -531,18 +540,21 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             dtype = symbol.dtype = completed
             symbol.object_declaration.type = parser._scalar_type(symbol.c_name, dtype, coord)
             decl.type = parser._scalar_type(symbol.c_name, dtype, coord)
+        if thread and len(parser.dynamic_initializers) != dynamic:
+            raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
+                                "dynamic initialization of a thread_local object is not implemented", coord)
     # A `,` is left for the caller: the next declarator is its own declaration.
     if parser._peek().value != ",":
         parser._expect(";")
     if definition:
         decl.init = init
-        decl.storage = ["static"] if symbol.internal_linkage else []
+        decl.storage = _storage(symbol)
         symbol.initialization_complete = True
         parser.lowered.publish(symbol, init)
         if isinstance(dtype, ConstType) and proof is not None:
             symbol.constant_fact = proof
     elif first:
-        decl.storage = ["extern"]
+        decl.storage = ["extern", "thread_local"] if thread else ["extern"]
     return decl if first or definition else None
 
 
@@ -554,5 +566,5 @@ def _defined(parser, symbol, decl, dtype, first):
         symbol.object_declaration.type = decl.type
     if decl.init is None:
         decl.init = c_ast.InitList([], symbol.coord)
-    decl.storage = ["static"] if symbol.internal_linkage else []
+    decl.storage = _storage(symbol)
     return decl

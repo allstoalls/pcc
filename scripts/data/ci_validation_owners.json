@@ -7754,6 +7754,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_thread_local_scalars.py::test_units_share_the_objects_of_each_thread",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_three_way_comparison.py::test_programs_run_natively_with_owned_compile_assemble_and_link[built-in-operands]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

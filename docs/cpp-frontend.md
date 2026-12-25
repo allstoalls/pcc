@@ -593,7 +593,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 | Construction | Status | Boundary |
 | --- | --- | --- |
 | In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. |
-| Internal `thread_local` objects | supported | A scalar, including a pointer or a floating value, with a constant initializer or none, or a `constinit` class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
+| `thread_local` objects | supported | A scalar, an array or a class object of any linkage, with a constant initializer or none, and no destructor to run. `constinit` takes a scalar, or a class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
 | Constant objects of class type | supported | The constructor and the functions that it calls run in the compiler. A class with virtual functions, virtual bases or a base that reuses its tail padding, and an array of objects with constructors, are diagnosed. |
 
 Two evaluators give the value of a call in a constant expression. The first
@@ -654,9 +654,10 @@ never a static address constant. A block may declare a scalar or an array of
 scalars `thread_local` with a constant initializer
 ([block tests](../tests/cpp/test_cpp_block_thread_local.py)). The object of an
 inline function or a template specialization is one weak definition for all
-units. A static data member can be `thread_local` in its class and its definition. It is
-accessed directly, not through the wrapper function that the C++ ABI has for other
-compilers. Other external TLS, thread-exit actions and
+units. A namespace object of any linkage and a static data member can be `thread_local`, with a
+constant initializer or none. Units access an external one
+directly, not through the wrapper function that the C++ ABI has for other
+compilers. Inline TLS, thread-exit actions and
 unproved class initializers remain `explicitly_unimplemented` under
 `cpp.unsupported.static-class-lifetime` or
 `cpp.unsupported.static-initialization-analysis`.
