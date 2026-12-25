@@ -401,6 +401,16 @@ def _cond_branch_line(fused_predicate: str, branch_when: bool, label: str,
     return emitted_branch_line("cbz", label, "w9")
 
 
+def _zero_test_register(kernel: IndexedFunctionKernel, icmp: CompilerInt4) -> str:
+    """The register a fused compare with zero left its operand in, or ``""``
+    when the compare set the flags."""
+    operand = aarch64_zero_test_operand(kernel, icmp)
+    if operand < 0:
+        return ""
+    register = allocated_scalar_register_indexed(kernel, operand, icmp.second)
+    return reg_name_indexed(kernel, icmp.second, 9 if register < 0 else register)
+
+
 def emit_inline_error_edge_indexed(
     func: ParsedFunction,
     *,
@@ -420,16 +430,30 @@ def emit_inline_error_edge_indexed(
 
     condition_ref = kernel.inline_error_edge_condition(edge_id)
     error_target_id = kernel.inline_error_edge_target(edge_id)
-    condition_type_id = kernel.value_type_id(condition_ref)
-    lines = materialize_scalar_value_indexed(
-        func,
-        kernel,
-        kernel.value_name(condition_ref),
-        condition_type_id,
-        9,
-        module_symbols,
-        value_id=condition_ref,
-    )
+    predicate = ""
+    zero_register = ""
+    if condition_ref in func.aarch64_fused_branch_values:
+        # The trigger just emitted is the compare (_error_edge_condition_candidates).
+        # It left its result in the flags, or the value it compares with zero
+        # in a register.
+        block_fact: CompilerInt4 = kernel.block_fact(kernel.inline_error_edge_source_block(edge_id))
+        metadata: CompilerInt4 = kernel.instruction_metadata_by_id(
+            block_fact.first + kernel.inline_error_edge_trigger(edge_id)
+        )
+        icmp: CompilerInt4 = kernel.instruction_record(metadata.second)
+        predicate = kernel.call_texts[icmp.first]
+        zero_register = _zero_test_register(kernel, icmp)
+        lines: list[str] = []
+    else:
+        lines = materialize_scalar_value_indexed(
+            func,
+            kernel,
+            kernel.value_name(condition_ref),
+            kernel.value_type_id(condition_ref),
+            9,
+            module_symbols,
+            value_id=condition_ref,
+        )
     target_label = block_label(func.name, kernel.block_names[error_target_id])
     payload = kernel.inline_error_edge_payload(edge_id)
     landing_slot = kernel.inline_error_landing_slot(error_target_id)
@@ -442,13 +466,13 @@ def emit_inline_error_edge_indexed(
             func.name,
             kernel.block_names[error_target_id] + ".edge." + str(edge_id),
         )
-        lines.append(emitted_branch_line("cbnz", stub_label, "w9"))
+        lines.append(_cond_branch_line(predicate, True, stub_label, zero_register, -1))
         if not defer_cold_stub:
             cold_lines.extend(emit_inline_error_stub_indexed(func, kernel, edge_id))
         return lines
     # Other targets contain no PHIs (the verifier enforces this), so the
     # exceptional edge needs no target-specific move sequence.
-    lines.append(emitted_branch_line("cbnz", target_label, "w9"))
+    lines.append(_cond_branch_line(predicate, True, target_label, zero_register, -1))
     return lines
 
 

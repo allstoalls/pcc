@@ -2098,6 +2098,50 @@ def _branch_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int
     return candidates
 
 
+def _error_edge_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int]:
+    """Compares that the inline error edge right after them can take from the
+    flags.
+
+    The edge of a checked call is emitted directly after its trigger. When
+    the trigger is an integer or pointer icmp, no other edge stands between
+    the two and nothing else uses the i1, the edge branches on the compare as
+    a ``br_cond`` does. Returns ``{icmp value id: block id}``.
+    """
+
+    candidates: dict[int, int] = {}
+    block_id = 0
+    while block_id < len(kernel.block_names):
+        error_span: CompilerInt2 = kernel.inline_error_edge_span(block_id)
+        block_fact: CompilerInt4 = kernel.block_fact(block_id)
+        previous_trigger = -1
+        error_index = 0
+        while error_index < error_span.second:
+            edge_id = error_span.first + error_index
+            trigger = kernel.inline_error_edge_trigger(edge_id)
+            if trigger != previous_trigger:
+                condition = kernel.inline_error_edge_condition(edge_id)
+                icmp_id = block_fact.first + trigger
+                metadata: CompilerInt4 = kernel.instruction_metadata_by_id(icmp_id)
+                fact: CompilerInt4 = kernel.instruction_fact_by_id(icmp_id)
+                if (
+                    metadata.first == PARSED_INSTRUCTION_KIND_ICMP
+                    and condition >= 0
+                    and fact.first == condition
+                ):
+                    icmp: CompilerInt4 = kernel.instruction_record(metadata.second)
+                    type_header: CompilerInt4 = kernel.type_header(icmp.second)
+                    if type_header.first == TYPE_KIND_PTR or (
+                        type_header.first == TYPE_KIND_INT
+                        and type_header.second in (1, 8, 16, 32, 64)
+                    ):
+                        candidates[condition] = block_id
+                        reads[condition] = 0
+            previous_trigger = trigger
+            error_index += 1
+        block_id += 1
+    return candidates
+
+
 def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str]:
     """Compares that the select or widening right after them can take from the flags.
 
@@ -2186,12 +2230,13 @@ def _plan_condition_fusions(func: ParsedFunction, kernel) -> None:
     """Check branch, select and masked-compare readers in one traversal.
 
     Count instruction operands only for possible fusions. An edge reader
-    other than the candidate's owning branch always disqualifies the value,
-    even when it is the first use encountered in layout order.
+    other than the candidate's owning branch or error edge always disqualifies
+    the value, even when it is the first use encountered in layout order.
     """
     reads: dict[int, int] = {}
     branches = _branch_condition_candidates(kernel, reads)
     selects = _select_condition_candidates(kernel, reads)
+    checks = _error_edge_condition_candidates(kernel, reads)
     if not reads:
         return
     block_id = 0
@@ -2227,7 +2272,9 @@ def _plan_condition_fusions(func: ParsedFunction, kernel) -> None:
         while error_index < error_span.second:
             condition = kernel.inline_error_edge_condition(error_span.first + error_index)
             if condition in reads:
-                reads[condition] = 2
+                # The first edge of a check is its own; any other reader needs
+                # the i1.
+                reads[condition] = 1 if condition in checks and reads[condition] == 0 else 2
             error_index += 1
         block_id += 1
 
@@ -2238,6 +2285,9 @@ def _plan_condition_fusions(func: ParsedFunction, kernel) -> None:
         if reads[value_id] == 1:
             func.aarch64_fused_select_values[value_id] = selects[value_id]
     _masked_test_fusions(func, kernel, func.aarch64_fused_branch_values, reads)
+    for value_id in checks:
+        if reads[value_id] == 1 and value_id not in branches:
+            func.aarch64_fused_branch_values[value_id] = checks[value_id]
 
 
 def _integer_literal(text: str) -> int | None:

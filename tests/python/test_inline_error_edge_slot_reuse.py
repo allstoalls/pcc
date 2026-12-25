@@ -9,6 +9,7 @@ host).
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from pcc.backend.self_backend_aarch64_darwin import (
@@ -92,6 +93,28 @@ def test_inline_edge_conditions_reuse_slots_across_call_sites(tmp_path, monkeypa
             offsets.append(kernel.value_slot_offset(kernel.inline_error_edge_condition(edge_id)))
     assert len(offsets) >= 60
     assert len(set(offsets)) <= 4, sorted(set(offsets))
+
+
+def test_error_edges_branch_on_the_compare_itself(tmp_path, monkeypatch):
+    from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_lines
+
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    source = tmp_path / "chain.py"
+    source.write_text("def chain(f, x):\n    x = f(f(x), x.attr)\n    return x[f(1)]\n")
+    modules, exports, derived = build_closed_world_context([str(source)], ["chain"])
+    typed = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)
+    codegen = L1CodeGen(typed, ir_scaffold_mode="on")
+    codegen.module.triple = "arm64-apple-darwin"
+    codegen.generate(typed)
+    text = "\n".join(emit_aarch64_darwin_indexed_lines(codegen._direct_indexed_module))
+    checks = re.findall(r"  bl _py_err_occurred\n(.*)\n", text[text.index("\n_user_chain_chain:"):])
+    assert len(checks) >= 4
+    for check in checks:
+        # Neither an i1 nor its stack slot stands between the two.
+        assert check.startswith("  cbnz x0, "), check
 
 
 def test_landing_slot_reads_the_current_first_complete_pair():
