@@ -34,17 +34,21 @@ def mutate(path, change):
 
 
 def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='reference', go_source=False, shared_handoff=False,
-          compile_batch=False, cpp_policy=False, cpp_darwin=False, elsewhere=None):
+          compile_batch=False, cpp_policy=False, cpp_darwin=False, elsewhere=None, shared_serial=False):
     assert not cpp_darwin or cpp_policy
     root = tmp_path / 'checkout'
     root.mkdir()
-    domain = 'cpp' if cpp_policy else ('shared' if shared_handoff else 'go')
-    module = 'tests/cpp/test_cpp_algorithm_copy.py' if cpp_policy else 'tests/go/test_model.py'
+    domain = 'cpp' if cpp_policy else ('shared' if shared_handoff or shared_serial else 'go')
+    module = ('tests/cpp/test_cpp_algorithm_copy.py' if cpp_policy else
+              'tests/python/test_serial_model.py' if shared_serial else 'tests/go/test_model.py')
     policy = '[tool.pcc-ci.group_policy]\n'
     if compile_batch:
         # The declared compile-worker module runs in its own batches with two
         # pytest workers and two exact worker inventories.
         policy += '[tool.pcc-ci.compile_worker_batches]\nworkers = 2\nfiles = ["%s"]\n' % module
+    if shared_serial:
+        policy += ('[tool.pcc-ci.compile_worker_batches]\nworkers = 2\nfiles = ["%s"]\n'
+                   % runner.SHARED_SERIAL_INTEGRATION_NODES[0].split('::', 1)[0])
     if cpp_policy:
         policy += ('[tool.pcc-ci.compile_worker_batches]\nworkers = 2\n'
                    'files = ["tests/cpp/test_cpp_class_template_enums.py"]\n'
@@ -90,7 +94,26 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
                               platforms=['macos-arm64'], tools={'macos-arm64': []})]
         manifest = dict(manifest, overrides=rules)
         source_rows = handoff_darwin_rows()
-    real_source = go_source or shared_handoff
+    if shared_serial:
+        # Authored miniature inventory with precisely the three actual node
+        # identities. Other shared singleton owners are outside this scoped
+        # model and retain their separate real-planner validation.
+        monkeypatch.setattr(runner, 'SHARED_SINGLETON_NODES',
+                            {'integration': runner.SHARED_SERIAL_INTEGRATION_NODES})
+        manifest = dict(manifest, overrides=[])
+        source_rows = []
+        for node in runner.SHARED_SERIAL_INTEGRATION_NODES:
+            file, func = node.split('::', 1)
+            source_rows.append(dict(file=file, function=func.split('[', 1)[0], nodeid=node,
+                canonical_nodeid=node, lane='integration', groups=[], gates=[],
+                reference_activity='model', selected_by_repository=True))
+        for lane in ('ordinary', 'reference'):
+            node = module + '::test_' + lane
+            source_rows.append(dict(file=module, function='test_' + lane, nodeid=node,
+                canonical_nodeid=node, lane=lane, groups=[], gates=[],
+                reference_activity='model', selected_by_repository=True))
+        source_rows.sort(key=lambda row: row['file'])
+    real_source = go_source or shared_handoff or shared_serial
     files = sorted({row['file'] for row in source_rows}) if real_source else [module]
     if cpp_policy:
         files = sorted([module, *[file for _label, file, _function, _nodes
@@ -203,7 +226,7 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
                 ('required-tools-before', {'platform': platform, 'bindings': []}),
                 ('required-tools-after', {'platform': platform, 'bindings': []})]:
             put(directory / (filename + '.json'), value)
-        if (shared_handoff and platform == 'linux-x86_64' or
+        if ((shared_handoff or shared_serial) and platform == 'linux-x86_64' or
                 cpp_policy and coverage.requires_native_inputs(domain, lane, platform=platform)):
             # Authored same-run native-input lease shape only; never a real
             # Stage1 artifact claim. The aggregate's actual verifier runs.
@@ -277,15 +300,22 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
                 scheduled = [row['nodeid'] for row in batch_rows if row['canonical_nodeid'] in selection]
             workers = runner.campaign_batch_workers(batch, domain, lane, compile_files,
                 compile_workers, platform=platform)
-            execution = dict(collect_only=False, workers=workers, dist='loadgroup', rows=batch_rows,
+            execution = dict(collect_only=False, workers=workers, dist='loadgroup' if workers else 'no', rows=batch_rows,
                              raw_nodeids=[row['canonical_nodeid'] for row in batch_rows], selected=scheduled)
-            for worker in range(workers):
-                put(path / f'inventory/gw{worker}.json', execution)
+            if workers == 0:
+                execution.update(local_schedule={'workers': 0, 'dist': 'no'}, marker='',
+                                 requested_modules=[], module_reports=[], collection_anomalies=[])
+            for inventory in runner.execution_inventory_names(workers):
+                put(path / 'inventory' / inventory, execution)
             reports = [dict(event='start', maxfail=0, platform='linux' if platform == 'linux-x86_64' else 'darwin', machine=coverage.HOSTS[platform]['machine'])]
+            if workers == 0:
+                reports[0].update(collect_only=False, workers=0, dist='no', markexpr='', keyword='',
+                                  argv=['-n0', '--dist=no'])
+                reports.append(dict(event='collected', nodeids=scheduled))
             for ident in scheduled:
                 reports += [dict(event='report', nodeid=ident, when=phase, outcome='passed')
                             for phase in ('setup', 'call', 'teardown')]
-            reports.append(dict(event='finish', exitstatus=0, testsfailed=0))
+            reports.append(dict(event='finish', exitstatus=0, testsfailed=0, **({'testscollected': 1} if workers == 0 else {})))
             events(path / 'live.jsonl', reports)
             put(path / 'result.json', guarded)
             summary = runner.summarize_batch(path, selection, [row for row in raw if row['file'] in batch_files],
@@ -414,6 +444,44 @@ def test_compile_worker_batches_replay_their_declared_worker_count(tmp_path, mon
     assert join(data)['status'] == 'PASS'
     mutate(directory / 'receipt.json', lambda row: row.update(compile_worker_batches={'workers': 6, 'files': []}))
     assert join(data)['status'] == 'FAIL'
+
+
+def test_shared_serial_aggregate_replays_exact_controller_policy(tmp_path, monkeypatch):
+    # Modeled artifact evidence exercises the complete aggregate, independently
+    # of the host-only real synthetic pytest controller witness.
+    data = model(tmp_path, monkeypatch, shared_serial=True)
+    result = join(data)
+    assert result['status'] == 'PASS', result
+    directory = data['directories'][('integration', 'linux-x86_64')]
+    receipt_path = directory / 'receipt.json'
+    receipt = coverage.read(receipt_path)
+    assert {tuple(row['nodeid'] for row in batch['outcomes']) for batch in receipt['batches']} == {
+        (node,) for node in runner.SHARED_SERIAL_INTEGRATION_NODES}
+    assert all(batch['workers'] == 0 for batch in receipt['batches'])
+    for batch in receipt['batches']:
+        inventory = directory / batch['directory'] / 'inventory'
+        assert sorted(p.name for p in inventory.glob('*.json')) == ['controller.json']
+    batch = directory / 'batch-000'
+    inventory = batch / 'inventory'
+    controller = inventory / 'controller.json'
+    original = controller.read_bytes()
+    controller.unlink()
+    assert any('exact worker inventories required' in e for e in join(data)['errors'])
+    controller.write_bytes(original)
+    (inventory / 'gw0.json').write_bytes(original)
+    assert any('exact worker inventories required' in e for e in join(data)['errors'])
+    (inventory / 'gw0.json').unlink()
+    assert join(data)['status'] == 'PASS'
+    old_receipt = receipt_path.read_bytes()
+    mutate(receipt_path, lambda row: row['batches'][0].update(workers=1))
+    assert join(data)['status'] == 'FAIL'
+    receipt_path.write_bytes(old_receipt)
+    live = batch / 'live.jsonl'
+    saved = live.read_bytes()
+    events(live, [json.loads(line) for line in saved.splitlines()][:-1])
+    assert join(data)['status'] == 'FAIL'
+    live.write_bytes(saved)
+    assert join(data)['status'] == 'PASS'
 
 
 def test_cpp_replay_uses_actual_campaign_reference_and_integration_policy(tmp_path, monkeypatch):

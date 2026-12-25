@@ -155,12 +155,16 @@ def test_shared_linux_singletons_keep_exact_guards_and_other_components(lane, tm
     for row in witnesses:
         assert [row] in actual
         workers = run.campaign_batch_workers([row], "shared", lane, (), 2, platform="linux-x86_64")
-        assert workers == 1
+        serial = row["canonical_nodeid"] in run.SHARED_SERIAL_INTEGRATION_NODES
+        assert workers == (0 if serial else 1)
         cmd = run.guarded_command(tmp_path, run.pytest_command(tmp_path, [row["file"]], workers=workers))
         assert cmd[cmd.index("--timeout") + 1] == "90"
         assert cmd[cmd.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
         assert cmd[cmd.index("--min-tree-rss-bytes") + 1] == "1073741824"
-        assert cmd[cmd.index("-n") + 1] == "1"
+        if serial:
+            assert "-n0" in cmd and "--dist=no" in cmd
+        else:
+            assert cmd[cmd.index("-n") + 1] == "1"
         assert "--performance-lock" in cmd
     assert run.campaign_batch_workers(unrelated, "shared", lane, (), 2, platform="linux-x86_64") == 1
     assert run.campaign_batches(rows, "shared", lane, platform=None) == prior
@@ -422,3 +426,138 @@ addopts = -n 6 --dist=loadgroup
     assert len(grouped) == 2
     assert (root / "one.worker").read_text() == (root / "two.worker").read_text()
     assert (root / "independent.worker").exists() == with_independent
+
+
+def test_exact_shared_native_singletons_use_one_real_controller_receipt(tmp_path):
+    # Ordinary host-only model. The real project tests are NOT imported,
+    # compiled or run; use only their exact selected identity for admission.
+    import platform
+    import copy
+
+    exact = (
+        "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
+        "tests/python/test_pcc1_python_smoke.py::test_pcc1_pytest_marker_selection_matches_repo_gates",
+    )
+    assert run.SHARED_SERIAL_INTEGRATION_NODES == exact
+    env = {"PATH": "/usr/bin"}
+    for node in exact:
+        row = _row(node, lane="integration", groups=())
+        original = copy.deepcopy(row)
+        assert run.campaign_batch_workers([row], "shared", "integration", (), 2,
+                                         platform="linux-x86_64") == 0
+        assert run.singleton_compile_environment(env, [row], "shared", "integration") is env
+        for other_domain, lane, platform_name in (("cpp", "integration", "linux-x86_64"),
+            ("shared", "ordinary", "linux-x86_64"), ("shared", "integration", "linux-aarch64"),
+            ("shared", "integration", "macos-arm64")):
+            assert run.campaign_batch_workers([row], other_domain, lane, (), 2, platform=platform_name) > 0
+        for invalid in ([dict(row, groups=["unreviewed"])], [row, _row("tests/a.py::test_a", groups=())]):
+            with pytest.raises(ValueError, match="exact ungrouped singleton"):
+                run.campaign_batch_workers(invalid, "shared", "integration", (), 2, platform="linux-x86_64")
+        assert row == original
+    root = tmp_path / "corpus"
+    file, node = exact[0].split("::", 1)
+    source = root / file
+    source.parent.mkdir(parents=True)
+    source.write_text("""import pytest
+import os
+from pathlib import Path
+
+@pytest.mark.integration
+@pytest.mark.parametrize("owner", ["pcc0", pytest.param("pcc1", marks=pytest.mark.xdist_group("unreviewed")) if os.getenv("PCC_SYNTHETIC_GROUPED") else "pcc1"])
+def test_open_errno_native_five_gc(owner, worker_id):
+    assert owner == "pcc1" and worker_id == "master"
+    Path(__file__).with_suffix(".controller").write_text(worker_id)
+""")
+    (root / "pytest.ini").write_text("[pytest]\naddopts = -n 6 --dist=loadgroup\nmarkers =\n    integration: host test only\n")
+    references = tmp_path / "references.json"
+    references.write_text('{"functions":{}}')
+    modules = tmp_path / "modules.json"
+    modules.write_text(json.dumps([file]))
+    child = dict(os.environ, PYTHONPATH=str(run.ROOT), PYTHONDONTWRITEBYTECODE="1",
+                 PYTEST_ADDOPTS="", PCC_VALIDATION_REFERENCES=str(references),
+                 PCC_VALIDATION_COLLECTION=str(modules), PCC_VALIDATION_WORKERS="6")
+    child.pop("PCC_VALIDATION_SELECTION", None)
+    child.pop("PCC_SYNTHETIC_GROUPED", None)
+    collect = tmp_path / "collect"
+    collect.mkdir()
+    collected = subprocess.run(run.pytest_command(collect, [file], collect=True), cwd=root,
+        env=dict(child, PCC_VALIDATION_INVENTORY=str(collect / "inventory")),
+        capture_output=True, text=True, timeout=25)
+    assert collected.returncode == 0, collected.stdout + collected.stderr
+    frozen = run.summarize_collection(collect, [file], 0)["rows"]
+    expected = [exact[0]]
+
+    def execute(label, selected, *, grouped=False):
+        output = tmp_path / label
+        output.mkdir()
+        selection = output / "selection.json"
+        selection.write_text(json.dumps(selected))
+        execution = dict(child, PCC_VALIDATION_INVENTORY=str(output / "inventory"),
+                         PCC_VALIDATION_SELECTION=str(selection), PCC_VALIDATION_WORKERS="0")
+        execution.pop("PCC_VALIDATION_COLLECTION")
+        if grouped:
+            execution["PCC_SYNTHETIC_GROUPED"] = "1"
+        command = run.pytest_command(output, [file], workers=0)
+        assert "-n0" in command and "--dist=no" in command
+        result = subprocess.run(command, cwd=root, env=execution, capture_output=True, text=True, timeout=25)
+        return output, result
+
+    output, result = execute("execute", expected)
+    if sys.platform != "linux" or platform.machine().lower() not in ("x86_64", "amd64"):
+        assert result.returncode != 0 and not source.with_suffix(".controller").exists()
+        assert "controller execution requires exact Linux singleton" in result.stderr + result.stdout
+        return
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert source.with_suffix(".controller").read_text() == "master"
+    summary = run.summarize_batch(output, expected, frozen, workers=0)
+    assert summary["evidence_errors"] == [] and all(row["status"] == "PASS" for row in summary["outcomes"]), summary
+    assert run.batch_continuation(dict(summary, returncode=0, guard_error=None))[0]
+    inventory = output / "inventory"
+    assert sorted(p.name for p in inventory.glob("*.json")) == run.execution_inventory_names(0) == ["controller.json"]
+    controller = inventory / "controller.json"
+    original = controller.read_bytes()
+    live = output / "live.jsonl"
+    original_live = live.read_bytes()
+
+    def refuse():
+        summary = run.summarize_batch(output, expected, frozen, workers=0)
+        assert summary["evidence_errors"] or not all(row["terminal_node"] for row in summary["outcomes"])
+        assert not run.batch_continuation(dict(summary, returncode=0, guard_error=None))[0]
+
+    controller.unlink()
+    refuse()
+    controller.write_bytes(original)
+    for extra in ("gw0.json", "other.json"):
+        path = inventory / extra
+        path.write_bytes(original)
+        refuse()
+        path.unlink()
+    for mutation in (lambda w: w.update(collect_only=True), lambda w: w.update(workers=1),
+                     lambda w: w.update(dist="loadgroup"), lambda w: w.update(selected=[]),
+                     lambda w: w.update(local_schedule={"workers": 0, "dist": "loadgroup"}),
+                     lambda w: next(r for r in w["rows"] if r["canonical_nodeid"] == exact[0]).update(groups=["unreviewed"])):
+        changed = json.loads(original)
+        mutation(changed)
+        controller.write_text(json.dumps(changed))
+        refuse()
+        controller.write_bytes(original)
+    for mutation in (lambda rows: rows[0].update(dist="loadgroup"),
+                     lambda rows: rows[0].update(argv=[]),
+                     lambda rows: rows.remove(next(r for r in rows if r["event"] == "collected")),
+                     lambda rows: rows.remove(next(r for r in rows if r["event"] == "report" and r["when"] == "teardown")),
+                     lambda rows: rows[-1].update(testscollected=2), lambda rows: rows.pop()):
+        rows = [json.loads(line) for line in original_live.splitlines()]
+        mutation(rows)
+        live.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        refuse()
+        live.write_bytes(original_live)
+    source.with_suffix(".controller").unlink()
+    for label, selection, grouped in (("multi", [*expected, exact[0].replace("[pcc1]", "[pcc0]")], False),
+                                      ("duplicate", expected * 2, False),
+                                      ("unknown", [exact[0].replace("[pcc1]", "[pcc0]")], False),
+                                      ("grouped", expected, True)):
+        rejected, result = execute(label, selection, grouped=grouped)
+        assert result.returncode != 0 and not source.with_suffix(".controller").exists()
+        assert not (rejected / "inventory/controller.json").exists()
+    assert run.summarize_batch(output, expected, frozen, workers=0)["evidence_errors"] == []

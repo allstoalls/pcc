@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import platform
 import re
+import sys
 
 import pytest
 
@@ -85,7 +87,8 @@ def pytest_configure(config):
     out.mkdir(parents=True, exist_ok=True)
     registry = json.loads(Path(os.environ["PCC_VALIDATION_REFERENCES"]).read_text())["functions"]
     selection_file = os.environ.get("PCC_VALIDATION_SELECTION")
-    allowed = set(json.loads(Path(selection_file).read_text())) if selection_file else None
+    requested_selection = json.loads(Path(selection_file).read_text()) if selection_file else None
+    allowed = set(requested_selection) if requested_selection is not None else None
     collecting = config.getoption("collectonly")
     requested_modules = (json.loads(Path(os.environ["PCC_VALIDATION_COLLECTION"]).read_text())
                          if collecting else [])
@@ -102,10 +105,20 @@ def pytest_configure(config):
     # The serial runner declares each batch's worker count: six, or fewer for
     # the declared compile-worker batches (pyproject [tool.pcc-ci]).
     declared = os.environ.get("PCC_VALIDATION_WORKERS", "6")
-    if not declared.isdigit() or not 1 <= int(declared) <= 6:
-        raise pytest.UsageError("invalid declared batch worker count")
-    if not collecting and schedule != {"workers": int(declared), "dist": "loadgroup"}:
-        raise pytest.UsageError("execution requires the declared controller workers and loadgroup")
+    controller_execution = not collecting and declared == "0"
+    if controller_execution:
+        from scripts.ci_validation_run import SHARED_SERIAL_INTEGRATION_NODES
+        if (hasattr(config, "workerinput") or schedule != {"workers": 0, "dist": "no"} or
+                type(schedule.get("workers")) is not int or sys.platform != "linux" or
+                platform.machine().lower() not in ("x86_64", "amd64") or
+                not isinstance(requested_selection, list) or len(requested_selection) != 1 or
+                requested_selection[0] not in SHARED_SERIAL_INTEGRATION_NODES):
+            raise pytest.UsageError("invalid declared batch worker count: controller execution requires exact Linux singleton")
+    else:
+        if not declared.isdigit() or not 1 <= int(declared) <= 6:
+            raise pytest.UsageError("invalid declared batch worker count")
+        if not collecting and schedule != {"workers": int(declared), "dist": "loadgroup"}:
+            raise pytest.UsageError("execution requires the declared controller workers and loadgroup")
     if config.getoption("markexpr") or config.getoption("keyword"):
         raise pytest.UsageError("lane partition owns the complete unfiltered marker union")
 
@@ -158,7 +171,7 @@ def pytest_configure(config):
                         raise pytest.UsageError("source group changed after its raw witness")
                     canonical = row["canonical_nodeid"]
                     scheduled = canonical + "@" + name
-                    expected = {canonical} if collecting else {scheduled}
+                    expected = {canonical} if collecting or controller_execution else {scheduled}
                     if id(item) not in selected_ids:
                         expected.add(canonical)  # A prior gate may precede xdist.
                     if item.nodeid not in expected:
@@ -175,6 +188,13 @@ def pytest_configure(config):
                 config.hook.pytest_deselected(items=moved)
                 retained = {id(item) for item, row in before if row["canonical_nodeid"] in allowed}
                 items[:] = [item for item in items if id(item) in retained]
+            if controller_execution:
+                selected = [row for row in rows if row["canonical_nodeid"] in allowed]
+                if (len(selected) != 1 or selected[0]["groups"] or selected[0]["lane"] != "integration" or
+                        selected[0]["selected_by_repository"] is not True or
+                        [item.nodeid for item in items] != requested_selection or
+                        any(row["nodeid"] != row["canonical_nodeid"] for row in rows)):
+                    raise pytest.UsageError("controller execution requires one ungrouped selected integration node")
             worker = getattr(config, "workerinput", {}).get("workerid", "controller")
             value = {"rows": rows, "raw_nodeids": [row["canonical_nodeid"] for _item, row in before],
                      "selected": [item.nodeid for item in items],
