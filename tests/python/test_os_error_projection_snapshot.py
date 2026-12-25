@@ -247,6 +247,8 @@ def test_args_allocation_failure_releases_snapshot_owner():
         memory.namespace['py_raise_owned'](memory.namespace['py_exc_new'](19, 'projection out of memory'))
         return None
     memory.namespace['py_tuple_new'] = fail
+    # It gives an AttributeError its name and obj; this is a MemoryError.
+    memory.dispatch['_attribute_error_context'] = lambda _value, _name: None
     assert memory.dispatch['py_obj_getattr'](memory.handled.fields[0], 'args') is None
     assert argument.references == 1 and argument.alive
     assert memory.pending.fields[0].fields[16].fields['exception_tag'] == 19
