@@ -3180,10 +3180,7 @@ class NativeModuleAliasMixin:
                 if owned is None and builtin_module == "gc":
                     owned = self._emit_native_gc_call(expr)
                 if owned is None and builtin_module == "threading":
-                    # Unless a module of the program assigns another class.
-                    bound = (self._native_module_exports or {}).get(builtin_module, {}).get(attr.name)
-                    if bound is None or not bound.get("assigned_outside", False):
-                        owned = self._emit_native_threading_call(expr)
+                    owned = self._emit_native_threading_call(expr)
                 if owned is not None:
                     return owned
         raw_export = None
