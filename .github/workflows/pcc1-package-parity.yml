@@ -1017,6 +1017,11 @@ jobs:
         env:
           PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
         run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --stage1-bundle "$RUNNER_TEMP/source-native-input" --out "$RUNNER_TEMP/source-validation"
+      - name: Record dedicated Mac source owner UNRUN after failed Stage1 download
+        if: ${{ !cancelled() && steps.source_macos_native_download.outcome == 'failure' }}
+        env:
+          PCC_CI_STAGE1_DOWNLOAD_OUTCOME: ${{ steps.source_macos_native_download.outcome }}
+        run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --failed-stage1-download "stage1-native-macos-arm64-${{ github.sha }}-${{ github.run_attempt }}" --out "$RUNNER_TEMP/source-validation"
       - name: Retain original node outcomes and platform evidence
         if: always()
         uses: actions/upload-artifact@v6
