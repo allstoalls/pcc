@@ -66,12 +66,14 @@ def _emit(source, target=""):
 
 @pytest.mark.parametrize("annotation,value", [("int", "7"), ("float", "1.25"), ("bool", "True")])
 def test_runtime_binding_preserves_return_projection(annotation, value):
-    # Reordered keywords keep the call with the signature binder.
+    # Reordered keywords keep the call with the runtime's binder, which takes
+    # the slots of the values.
     text = _emit("def target(x: " + annotation + ", y: int = 0) -> " + annotation + ":\n"
                  "    return x\ndef probe():\n    return target(y=0, x=" + value + ")\n")
     body = re.search(r"^define [^\n]*@user_binding_probe\([^\n]*\).*?^}", text, re.M | re.S)
     assert body is not None
-    assert len(re.findall(r"\bcall [^\n]*@py_obj_call_slots\(", body.group(0))) == 1
+    assert len(re.findall(r"\bcall [^\n]*@py_obj_call_keywords_borrowed_roots\(", body.group(0))) == 1
+    assert not re.search(r"\bcall [^\n]*@py_(?:dict|list|tuple)_", body.group(0))
     assert not re.search(r"\bcall [^\n]*@user_binding_target\(", body.group(0))
     assert "@pcc_gc_foreign_lease_acquire(" not in body.group(0)
 
@@ -109,14 +111,11 @@ def test_method_descriptor_routes_keep_original_call(kind, formal, receiver):
     def calls(name):
         return len(re.findall(r"\bcall [^\n]*@" + name + r"\(", body))
 
-    assert calls("py_obj_call_slots") == 1
+    assert calls("py_obj_call_keywords_borrowed_roots") == 1
     if not kind and receiver == "receiver":
-        # 417649f73: an instance's method called with keywords is loaded
-        # from the receiver (py_obj_load_method) instead of bound; the call
-        # goes through py_obj_call_method_kwargs, or py_obj_call_slots when
-        # the loaded attribute is not a plain function.
+        # An instance's method called with keywords is loaded from the
+        # receiver (py_obj_load_method) instead of bound.
         assert (calls("py_obj_load_method"), calls("py_obj_getattr")) == (1, 0)
-        assert calls("py_obj_call_method_kwargs") == 1
     else:
         assert (calls("py_obj_load_method"), calls("py_obj_getattr")) == (0, 1)
     assert not calls("user_binding_Holder_target")
@@ -321,10 +320,10 @@ class Adapter:
     body = _function(text, "user_binding_Adapter_read")
     if server_name == "''":
         # A str default binds directly as the def's own pooled object.
-        assert "@py_obj_call_slots(" not in body
+        assert "@py_obj_call_keywords_borrowed_roots(" not in body
         assert len(re.findall(r"\bcall [^\n]*@user_binding_Adapter__result\(", body)) == 1
         return
-    assert len(re.findall(r"\bcall [^\n]*@py_obj_call_slots\(", body)) == 1
+    assert len(re.findall(r"\bcall [^\n]*@py_obj_call_keywords_borrowed_roots\(", body)) == 1
     assert len(re.findall(r"%call.slot.if.move[^\n]*= call [^\n]*@pcc_gc_root_move\(", body)) == 2
 
 

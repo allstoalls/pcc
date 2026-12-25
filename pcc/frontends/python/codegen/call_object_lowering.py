@@ -2320,6 +2320,11 @@ class CallObjectLoweringMixin:
                 positional, branch_roots, target, label, method, receiver, has_self, output, span,
             )
             return tuple(branch_roots[len(roots):])
+        if self._can_call_keyword_sources(positional, keywords):
+            self._emit_slot_call_keyword_sources(
+                positional, keywords, branch_roots, target, label, span, output, method,
+            )
+            return tuple(branch_roots[len(roots):])
         args = self._emit_slot_call_args_tuple(positional, label + ".args")
         branch_roots.append(args)
         self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
@@ -2636,6 +2641,67 @@ class CallObjectLoweringMixin:
         self._cpy_operand_cleanup_block = self._try_err_block
         return tuple(mixed_sources)
 
+    def _can_call_keyword_sources(self, positional, keywords):
+        """Whether the call can pass the slots of its values and its keywords' names."""
+        operands = tuple(positional) + tuple(value for _, value in keywords)
+        return (len(keywords) > 0 and len(operands) <= 8
+                and self._vector_values_enabled and self._vector_borrowed_roots_enabled
+                and not getattr(self, "_generator_ctx_stack", ())
+                and not getattr(self, "_async_body_depth", 0)
+                and not getattr(self, "_runtime_port_module", False)
+                and not getattr(self, "_freestanding_module", False)
+                and not self._has_unpacked_operands(positional, keywords)
+                and all(name != "**" for name, _ in keywords)
+                and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands))
+
+    def _emit_slot_call_keyword_sources(self, positional, keywords, roots, target, label, span, output,
+                                        callable_root, bound_self=None, method_snapshot=None):
+        """Call with keywords without a tuple and a mapping of its arguments.
+
+        The runtime binds the slots of the values, which stay the caller's,
+        to the formals that the names say. It makes the tuple and the mapping
+        for a callable that has no vector form.
+        """
+        operands = tuple(positional) + tuple(value for _, value in keywords)
+        excluded = (output, callable_root, bound_self, method_snapshot)
+        sources = frame_operand_sources(self, operands)
+        if sources is not None and any(source[0] is slot for source in sources for slot in excluded):
+            sources = None
+        if sources is None:
+            sources = self._mixed_vector_operand_sources(operands, roots, target, label, excluded)
+        if sources is None:
+            sources = []
+            for operand in operands:
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                item = self._emit_slot_call_operand(operand, label + ".item")
+                roots.append(item)
+                sources.append((item, False))
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+        words = [self._as_gc_ptr(source[0]) for source in sources]
+        for name, _ in keywords:
+            words.append(self._emit_str_literal(name).bitcast(_CSTR))
+        array = self._alloca_in_entry(
+            ir.ArrayType(_CSTR, len(words)), name=self._fresh(label + ".keyword.sources"),
+        )
+        for index, word in enumerate(words):
+            address = self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+            self.builder.store(word, address)
+        nothing = ir.Constant(_CSTR, None)
+        status = self.builder.call(
+            self.runtime["py_obj_call_keywords_borrowed_roots"],
+            [self._as_gc_ptr(callable_root),
+             self._as_gc_ptr(bound_self) if bound_self is not None else nothing,
+             self._as_gc_ptr(array), ir.Constant(_I64, len(positional) + 256 * len(keywords)),
+             self._as_gc_ptr(output),
+             self._as_gc_ptr(method_snapshot) if method_snapshot is not None else nothing],
+            name=self._fresh(label + ".invoke.keywords"),
+        )
+        self._slot_call_note_published(output)
+        self._slot_call_check_status(status, "keyword call", span)
+        self._emit_post_call_err_check(span)
+
     def _emit_slot_call_object(self, expr, label="object.call", module_name=None, attr_name=None,
                                receiver_slot=None, result_slot=None, *, loaded_positional_method=False):
         """Native callable dispatch with authoritative inputs and output."""
@@ -2718,6 +2784,7 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             positional, keywords = self._slot_call_split_operands(expr)
+            keyword_sources = self._can_call_keyword_sources(positional, keywords)
             borrowed_sources = None
             if (self._vector_borrowed_roots_enabled and method_snapshot is None
                     and not keywords and 1 <= len(positional) <= 8
@@ -2733,7 +2800,12 @@ class CallObjectLoweringMixin:
                 borrowed_sources = self._mixed_vector_operand_sources(
                     positional, roots, target, label, (output, callable_root, bound_self),
                 )
-            if borrowed_sources is not None:
+            if keyword_sources:
+                self._emit_slot_call_keyword_sources(
+                    positional, keywords, roots, target, label, expr.span, output,
+                    callable_root, bound_self, method_snapshot,
+                )
+            elif borrowed_sources is not None:
                 sources = self._alloca_in_entry(
                     ir.ArrayType(_CSTR, len(borrowed_sources)), name=self._fresh(label + ".borrowed.sources"),
                 )

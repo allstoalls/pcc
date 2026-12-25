@@ -28,10 +28,15 @@ def py_class_source():
     defined = set(re.findall(r"^def (\w+)\(", text, re.M))
     lines = []
     constants = set()
+    skipping = False
     for line in text.split("\n"):
+        if skipping:
+            skipping = line != ")"
+            continue
         declared = _EXTERN.match(line)
         constant = _CONSTANT.match(line)
         if declared is not None and declared.group(1) in defined:
+            skipping = line.endswith("(")  # The declaration goes on until its ")".
             continue
         if constant is not None and declared is None:
             if constant.group(1) in constants:

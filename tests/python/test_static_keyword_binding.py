@@ -233,10 +233,10 @@ def test_exact_keyword_calls_lower_to_direct_calls(tmp_path, monkeypatch):
     ):
         lowered = _body(text, "user_kwbind_" + probe)
         assert re.search(r"call [^\n]*@user_kwbind_" + callee + r"\(", lowered), probe
-        assert not re.search(r"@py_obj_call_(?:slots|value_roots)\(", lowered), probe
-    # Keywords take the tuple and dict entry, positional calls the tuple-free one.
+        assert not re.search(r"@py_obj_call_(?:slots|value_roots|keywords_borrowed_roots)\(", lowered), probe
+    # Neither entry makes a tuple; keywords go as the slots of their values and names.
     for probe, callee, entry in (
-        ("reordered", "pair", "py_obj_call_slots"),
+        ("reordered", "pair", "py_obj_call_keywords_borrowed_roots"),
         ("tuple_omitted", "tuple_default", "py_obj_call_value_roots"),
     ):
         lowered = _body(text, "user_kwbind_" + probe)

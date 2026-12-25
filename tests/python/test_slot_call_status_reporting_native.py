@@ -234,7 +234,7 @@ def _capture_actual_status_edges(source, monkeypatch):
     def observe_check(self, status, operation, span=None):
         witness = None
         definition = self.current_func_def
-        if (operation == "object call" and definition is not None
+        if (operation == "keyword call" and definition is not None
                 and definition.name == "main" and span is not None
                 and span.line in expected_lines and Path(span.file).resolve() == source):
             target = self._current_try_err_block()
@@ -301,9 +301,17 @@ def _assert_actual_status_edges(capture, *, mapped_frames):
         assert len(calls) == 1
         call = calls[0]
         assert call[1].is_int and call[1].width == 64
-        assert call[2:4] == ("py_obj_call_slots", False)
-        assert len(call[4]) == 4
-        assert all(ty.is_ptr and value != "null" for ty, value in call[4])
+        assert call[2:4] == ("py_obj_call_keywords_borrowed_roots", False)
+        assert [ty.is_ptr for ty, _ in call[4]] == [True, True, True, False, True, True]
+        callable_slot, bound_self, sources, count, output, snapshot = [value for _, value in call[4]]
+        # No receiver and no method snapshot; no positional, one keyword.
+        assert (bound_self, count, snapshot) == ("null", str(256), "null")
+        # The call reads the argument from the slot that the caller cleans up.
+        stored = [instruction.data for instruction in instructions if instruction.kind == "store"]
+        names = [index for index, row in enumerate(stored) if row[1].startswith("@.pystr.obj.")]
+        assert len(names) == 1
+        argument = stored[names[0] - 1][1]
+        assert all(value != "null" for value in (callable_slot, sources, output, argument))
         comparisons = [instruction.data for instruction in instructions
                        if instruction.kind == "icmp" and instruction.data[0] == "slt"
                        and instruction.data[3:] == (witness["status"], "0")]
@@ -335,18 +343,17 @@ def _assert_actual_status_edges(capture, *, mapped_frames):
         cleanup_calls = [instruction.data for instruction in cleanup_instructions
                          if instruction.kind == "call"]
         cleanup_names = [call[2] for call in cleanup_calls]
-        # The four-slot helper owns the TLS swap, reverse-order releases
+        # The three-slot helper owns the TLS swap, reverse-order releases
         # and restore (test_owned_cleanup_helpers exercises its body).
-        # The caller gives it exactly its result, callable, args and kwargs,
-        # then retires the four corresponding frames in LIFO order.
-        assert len(cleanup_calls) == 5
+        # The caller gives it exactly its result, callable and argument,
+        # then retires the three corresponding frames in LIFO order.
+        assert len(cleanup_calls) == 4
         cleanup, *leaves = cleanup_calls
-        assert cleanup[2] == "py_cleanup_four_roots_preserving_exception"
-        assert all(ty.is_ptr for ty, _ in cleanup[4]) and len(cleanup[4]) == 4
-        callable_slot, positional, keywords, output = [value for _, value in call[4]]
+        assert cleanup[2] == "py_cleanup_three_roots_preserving_exception"
+        assert all(ty.is_ptr for ty, _ in cleanup[4]) and len(cleanup[4]) == 3
         slots = [value for _, value in cleanup[4]]
-        assert slots == [output, callable_slot, positional, keywords]
-        assert len(set(slots)) == 4
+        assert slots == [output, callable_slot, argument]
+        assert len(set(slots)) == 3
         expected_leave = "pcc_gc_frame_leave_lifo_local"
         if mapped_frames:
             expected_leave += "_mapped"

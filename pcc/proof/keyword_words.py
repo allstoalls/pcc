@@ -1,11 +1,13 @@
 """A vector call releases each keyword value it owns once, and nothing else.
 
 A frame word of ``_vector_call_bound`` either borrows its value (a positional
-argument or a default) or owns it (the value of a keyword). Only a mask tells
-which. ``bound`` lists the words that ``_vector_bind_rest`` sets in the mask
-as it fills the formals from ``given`` on, whatever the keywords and defaults
-are. ``refused`` lists the words released when the call goes to the binder,
-``finished`` those released after the function has returned.
+argument, a default, a keyword whose value stands in a slot of the caller) or
+owns it (the value of a keyword from a mapping). Only a mask tells which.
+``named`` says which formals take the second kind of keyword. ``bound`` lists
+the words that ``_vector_bind_rest`` sets in the mask as it fills the formals
+from ``given`` on, whatever the keywords and defaults are. ``refused`` lists
+the words released when the call goes to the binder, ``finished`` those
+released after the function has returned.
 
 Both lists equal ``bound``: the same words, in order, each once. So the counts
 of the values are what they were, and a borrowed word is never released.

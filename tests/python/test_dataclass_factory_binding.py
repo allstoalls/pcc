@@ -446,13 +446,32 @@ def _assert_owned_dynamic_calls(text, symbol, expected_count):
             pending.extend(predecessors[b])
         return True
 
+    # A keyword call passes an array of the slots that hold its values.
+    elements = {instruction.data[0]: slot(instruction.data[3]) for _, _, instruction in instructions
+                if instruction.kind == "gep"}
+    stored = {}
+    for _, _, instruction in instructions:
+        if instruction.kind == "store" and slot(instruction.data[3]) in elements:
+            array = elements[slot(instruction.data[3])]
+            stored.setdefault(array, []).append(slot(instruction.data[1]))
+
     dispatches = [(b, i, call) for b, i, call in calls
-                  if call[2] in ("py_obj_call_slots", "py_obj_call_value_roots")]
+                  if call[2] in ("py_obj_call_slots", "py_obj_call_value_roots",
+                                 "py_obj_call_keywords_borrowed_roots")]
     assert len(dispatches) == expected_count
     for b, i, call in dispatches:
         assert call[1].describe() == "i64" and not call[3]
-        assert len(call[4]) == 4
         operands = call[4]
+        if call[2] == "py_obj_call_keywords_borrowed_roots":
+            callable_slot, bound_self, sources, counts, output, method = operands
+            assert bound_self[1] == method[1] == "null"
+            values = (int(counts[1]) & 255) + (int(counts[1]) >> 8)
+            pointer = callable_slot[0]
+            operands = (callable_slot, output, *(
+                (pointer, value) for value in stored[slot(sources[1])][:values]))
+            assert len(operands) == 2 + values
+        else:
+            assert len(operands) == 4
         if call[2] == "py_obj_call_value_roots" and operands[1][1] == "null":
             # A call without arguments has only its callable and its output.
             assert operands[2][1] == "0"

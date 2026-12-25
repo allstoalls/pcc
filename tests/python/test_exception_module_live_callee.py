@@ -38,7 +38,8 @@ def _calls(roots, name):
 def _rooted_calls(roots):
     """The calls through a rooted callable slot, whatever carries the arguments."""
     return [row for name in ("py_obj_call_slots", "py_obj_call_value_roots",
-                             "py_obj_call_vector_borrowed_roots")
+                             "py_obj_call_vector_borrowed_roots",
+                             "py_obj_call_keywords_borrowed_roots")
             for row in _calls(roots, name)]
 
 
@@ -270,9 +271,9 @@ def test_bound_exception_name_uses_runtime_keyword_binding(tmp_path, monkeypatch
     assert _reference(source)["make_value"]() == "keyword"
     module, _ = _emit(tmp_path, monkeypatch, source)
     roots, _, call = _live_callee_contract(module, 2)
-    kwargs = roots.slot(roots.args(call[2])[2])
-    roots.require_owning(kwargs, allow_lifo=True)
-    assert _calls(roots, "py_dict_new"), "keyword binding needs an actual dictionary producer"
+    assert roots.called(call[2], "py_obj_call_keywords_borrowed_roots")
+    assert roots.args(call[2])[3] == str(1 << 8), "one value with a name"
+    assert not _calls(roots, "py_dict_new"), "the value's slot and its name need no dictionary"
 
 
 def _float_result_contract(module):

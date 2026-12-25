@@ -91,9 +91,10 @@ def probe(codegen: L1CodeGen, value, error_target, args_target, output):
     names = _string_objects(text)
     keys = [
         names.get(match.group(1))
-        for match in re.finditer(r"@py_dict_set\(ptr [^,\n]+, ptr (@\.pystr\.obj\.\d+),", body)
+        for match in re.finditer(r"store ptr bitcast \(ptr (@\.pystr\.obj\.\d+) to ptr\), ptr ", body)
     ]
     assert keys == list(_KEYWORDS)
-    assert "@py_obj_call_method_kwargs(" in body
-    assert "@py_obj_call_slots(" in body
+    counts = 1 + 256 * len(_KEYWORDS)
+    assert re.search(rf"@py_obj_call_keywords_borrowed_roots\([^\n]*, i64 {counts}, ", body)
+    assert "@py_dict_new(" not in body
     assert "@py_cpy_" not in body

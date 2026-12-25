@@ -1410,6 +1410,7 @@ def _runtime_signatures_part_32():
     "py_obj_call_value_roots": (_I64, [_PTR, _PTR, _I64, _PTR], False),
     "py_obj_call_loaded_method_owned_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR], False),
     "py_obj_call_vector_borrowed_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR, _I64], False),
+    "py_obj_call_keywords_borrowed_roots": (_I64, [_PTR, _PTR, _PTR, _I64, _PTR, _PTR], False),
     "py_class_new_builtin": (_PYOBJ, [_CSTR, _PTR, _I32, _PTR, _I32], False),
     "py_class_delattr": (_I64, [_PYOBJ, _CSTR], False),
     "py_valuebox_new": (_PYOBJ, [_PYOBJ], False),

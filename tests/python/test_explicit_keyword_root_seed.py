@@ -25,7 +25,9 @@ def test_first_explicit_keyword_group_needs_no_empty_merge(arguments, merges):
     body = _function(text)
     calls = re.findall(r"\bcall\b[^\n]*@py_call_merge_kwargs_for_call\(", body)
     assert len(calls) == merges
-    assert re.search(r"\bcall\b[^\n]*@py_obj_call_slots\(", body)
+    # Names known here go with the slots of their values, without a mapping.
+    entry = "py_obj_call_slots" if merges else "py_obj_call_keywords_borrowed_roots"
+    assert re.search(r"\bcall\b[^\n]*@" + entry + r"\(", body)
 
 
 PROGRAM = '''import gc

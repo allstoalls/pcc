@@ -26,7 +26,7 @@ def _probe(text):
 def test_namespace_string_operand_has_an_owner(name):
     body = _probe(_emit('"module documentation"\ndef take(*, value, **extras):\n    return value\n'
                         'def probe():\n    return take(value=' + name + ')\n'))
-    assert '@py_obj_call_slots(' in body
+    assert '@py_obj_call_keywords_borrowed_roots(' in body
     # One collector: no address lease is taken (item 2 (d)).
     assert '@pcc_gc_foreign_lease_acquire(' not in body
     assert '@py_cpy_' not in body
@@ -39,9 +39,13 @@ def test_shadowed_namespace_uses_authoritative_slot(name, scope):
     parameter = name if scope == 'local' else ''
     body = _probe(_emit(prefix + 'def take(*, value, **extras):\n    return value\n'
                         'def probe(' + parameter + '):\n    return take(value=' + name + ')\n'))
-    # A parameter is a private root (local copy); a global is copied from
-    # its registered slot. Neither copy takes a lease.
-    assert re.search(r'@pcc_gc_root_copy(?:_borrowed|_local)?\(', body)
+    # The call reads a parameter's own registered slot; a global is copied
+    # from its registered slot without a lease.
+    if scope == 'local':
+        slot = re.search(r'@pcc_gc_frame_enter_local\([^\n]*, ptr (%' + name + r'\.addr[\w.]*)\)', body)[1]
+        assert re.search(r'store ptr ' + re.escape(slot) + r', ptr %', body)
+    else:
+        assert re.search(r'@pcc_gc_root_copy(?:_borrowed|_local)?\(', body)
 
 
 PROGRAM = textwrap.dedent('''\
