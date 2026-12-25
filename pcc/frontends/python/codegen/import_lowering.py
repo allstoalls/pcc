@@ -1162,6 +1162,7 @@ class ImportLoweringMixin:
                     return
                 builtin_module = mod_name.split(".")[0]
             if builtin_module in self._NATIVE_BUILTIN_IMPORT_MODULES:
+                leaf = mod_name
                 mod_name = builtin_module
                 if (
                     mod_name in getattr(self, "_sibling_module_inits", ())
@@ -1171,6 +1172,9 @@ class ImportLoweringMixin:
                         self._emit_compiled_module_ensure_initialized(mod_name, as_name or mod_name)
                     else:
                         self._emit_compiled_module_import(mod_name, as_name or mod_name)
+                if leaf != mod_name and leaf in getattr(self, "_sibling_module_inits", ()):
+                    # string.templatelib is a module of its own, unlike os.path.
+                    self._emit_compiled_module_ensure_initialized(leaf)
                 self._register_native_builtin_module_alias(
                     as_name or mod_name,
                     mod_name,
