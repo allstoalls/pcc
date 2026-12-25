@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from scripts import ci_decimal_oracle as oracle
-from scripts.ci_pytest_shards import assign, SHARD_COUNTS, TORTURE_FILE, TORTURE_SHARDS, test_files as all_test_files
+from scripts.ci_pytest_shards import file_plan, SHARD_COUNTS, TORTURE_FILE, TORTURE_SHARDS, test_files as all_test_files
 
 
 def test_actual_missing_c_accelerator_is_refused():
@@ -51,12 +51,12 @@ def test_candidate_identity_or_semantics_drift_is_rejected(changes):
 
 
 def test_current_inventory_has_one_decimal_remainder_owner():
-    groups = assign(all_test_files(oracle.ROOT), "integration")
-    owners = [i + 1 for i, files in enumerate(groups) if oracle.MODULE in files]
-    assert len(owners) == 1
+    groups = file_plan(all_test_files(oracle.ROOT), "integration")
+    owners = [shard for shard, files in groups.items() if oracle.MODULE in files]
+    assert len(owners) == 1 and owners[0] not in TORTURE_SHARDS
     for index in range(1, SHARD_COUNTS["integration"] + 1):
         shard = f"{index}/{SHARD_COUNTS['integration']}"
-        assert oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard) == (index == owners[0])
+        assert oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard) == (shard == owners[0])
     assert not oracle.owns_decimal(oracle.ROOT, "not integration", "all", "")
     assert not oracle.owns_decimal(oracle.ROOT, "integration", "pressure", "")
     assert all(not oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard)
@@ -71,9 +71,9 @@ def setup(tmp_path):
     (root / TORTURE_FILE).parent.mkdir(parents=True, exist_ok=True)
     (root / TORTURE_FILE).touch()
     (root / ".python-version").write_text(oracle.pinned_version() + "\n")
-    groups = assign(all_test_files(root), "integration")
-    index, = [i + 1 for i, files in enumerate(groups) if oracle.MODULE in files]
-    shard = f"{index}/{SHARD_COUNTS['integration']}"
+    groups = file_plan(all_test_files(root), "integration")
+    shard, = [name for name, files in groups.items() if oracle.MODULE in files]
+    assert shard not in TORTURE_SHARDS
     return root, shard, tmp_path / "managed", tmp_path / "github-env", tmp_path / "receipt.json"
 
 
@@ -150,7 +150,12 @@ def test_only_missing_host_oracle_provisions_dedicated_managed_python(setup, bad
         assert kwargs["cwd"] == root
         stdout = ""
         if command[2] == "find":
-            stdout = "/outside/python\n" if bad == "outside" else str(managed) + "\n"
+            # Hosted run #54 selected project .venv despite --no-project.
+            # Only the documented system search excludes that active venv.
+            if "--system" not in command:
+                stdout = env["VIRTUAL_ENV"] + "/bin/python\n"
+            else:
+                stdout = "/outside/python\n" if bad == "outside" else str(managed) + "\n"
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
     def prepare():
@@ -168,7 +173,7 @@ def test_only_missing_host_oracle_provisions_dedicated_managed_python(setup, bad
         assert envfile.read_text() == oracle.ENV + "=" + str(managed) + "\n"
     assert commands == [
         ["uv", "python", "install", "--managed-python", "--no-bin", version],
-        ["uv", "python", "find", "--managed-python", "--no-project", version]]
+        ["uv", "python", "find", "--system", "--managed-python", "--no-project", version]]
     assert env == {"PATH": "/existing/bin", "VIRTUAL_ENV": "/synced/project/.venv"}
 
 
