@@ -81,7 +81,6 @@ INVALID = (
 
 UNIMPLEMENTED = (
     'inline int value=42;',
-    'int value=42;template<class T>T get(T x){return value;}',
     'namespace{extern int value;}',
     'struct S{};int S;',
     'int S;struct S{};',

@@ -21,6 +21,12 @@ diagnostic for it.
 
 A declaration with such a signature belongs here as well. When this unit has no
 definition for a specialization that it names, another unit must provide it.
+
+A template of the Pattern lane keeps its tokens too. A call with a class, an
+enumeration, a function or an array, or with a pointer to one, moves it here
+(`bind_tokens`). From then on every specialization of a kept template that is
+still to be bound comes from the tokens, because a Pattern cannot call one of
+this lane.
 """
 from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.closures import introducer_ahead
@@ -480,6 +486,59 @@ def retain(parser, symbol, parameter_symbols, declaration_scope):
     symbol.definition_scope = declaration_scope
     symbol.retained_body = collect_body(parser)
     bind_template(parser, symbol)
+
+
+def bind_pattern(parser, symbol, parameter_symbols, declaration_scope):
+    """Bind the body that starts here to a typed Pattern, and keep its tokens for bind_tokens."""
+    start, serial = parser.cursor.position, retained_serial(declaration_scope)
+    depth, switches = parser.loop_depth, len(parser.switch_contexts)
+    symbol.parameter_symbols = parameter_symbols
+    try:
+        symbol.pattern = parser._block(new_scope=False)
+    except CppDiagnostic as error:
+        # A Pattern has no rules for this form. The tokens can still give each specialization.
+        if not error.code.startswith("cpp.unsupported."):
+            raise
+        parser.cursor.position, parser.loop_depth = start, depth
+        del parser.switch_contexts[switches:]
+        symbol.definition_parameters, symbol.scalar_reference_template = symbol.template_parameters, False
+        retain(parser, symbol, parameter_symbols, declaration_scope)
+        parser.templates_bind_tokens = True
+        return
+    symbol.kept_definition = (tuple(parser.cursor.tokens[start:parser.cursor.position]), serial, declaration_scope,
+                              symbol.template_parameters)
+
+
+def bind_tokens(parser, symbol):
+    """Move a function template of a namespace from the Pattern lane to this one."""
+    if symbol.bind_signature_type is not None or symbol.template_origin is not None:
+        return
+    declare(parser, symbol)
+    symbol.scalar_reference_template = False
+    if symbol.kept_definition is not None:
+        (symbol.retained_body, symbol.definition_serial, symbol.definition_scope,
+         symbol.definition_parameters) = symbol.kept_definition
+    parser.templates_bind_tokens = True
+
+
+def selects_lanes(parser):
+    """Whether calls here have concrete arguments, which can move a template to this lane."""
+    return (parser.template_function is None and not parser.instantiating_template
+            and getattr(parser, "class_template_method", None) is None)
+
+
+def select_lane(parser, templates, arguments, explicit_arguments):
+    """Move the templates that a call with these arguments needs in this lane."""
+    from pcc.frontends.cpp.member_templates import beyond_patterns
+    if not selects_lanes(parser):
+        return
+    explicit = [argument.value for argument in explicit_arguments or () if argument.kind == "type"]
+    if (any([beyond_patterns(argument.dtype) for argument in arguments])
+            or any([not parser.types.arithmetic_operand(argument) or argument != unqualified(argument)
+                    or beyond_patterns(argument) for argument in explicit if argument != "void"])):
+        for candidate in templates:
+            if candidate.template_parameters and getattr(candidate, "class_owner", None) is None:
+                bind_tokens(parser, candidate)
 
 
 def bind_type(parser, dtype, bindings):

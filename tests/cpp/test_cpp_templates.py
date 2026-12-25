@@ -137,8 +137,9 @@ class FunctionTemplateTests(unittest.TestCase):
         self.diagnostic("template<class T> int f(T x,T y){return 11;} "
                         "template<class T> int f(T x,int y){return 22;} "
                         "int run(){return f(1,2);}", "cpp.ambiguous-overload")
-        self.diagnostic("template<class T> int f(T x){return adl_only(x);}",
-                        "cpp.unsupported.dependent-lookup")
+        self.parse("template<class T> int f(T x){return adl_only(x);}")
+        self.diagnostic("template<class T> int f(T x){return adl_only(x);} int run(){return f(1);}",
+                        "cpp.undeclared")
 
     def test_instances_reach_actual_c_codegen_not_a_template_interpreter(self):
         from pcc.frontends.c.codegen.c_codegen import CCodeGenerator

@@ -136,19 +136,21 @@ def binds_tokens(origin, arguments):
     A Pattern has no rules for the operators and the conversions of the
     classes, enumerations, functions and arrays that an argument can name.
     """
+    if origin.retained_body is not None or origin.member_tokens is None:
+        return origin.retained_body is not None
+    return any(map(beyond_patterns, arguments))
+
+
+def beyond_patterns(argument):
+    """Whether this template argument is, or points to, a type that a typed Pattern has no rules for."""
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.types import (
         ReferenceType, array_type, function_type, is_enum_type, pointer_type, unqualified,
     )
-    if origin.retained_body is not None or origin.member_tokens is None:
-        return origin.retained_body is not None
-    for argument in arguments:
-        plain = unqualified(argument)
-        while pointer_type(plain) or isinstance(plain, ReferenceType):
-            plain = unqualified(plain.referent if isinstance(plain, ReferenceType) else plain.pointee)
-        if is_class_type(plain) or is_enum_type(plain) or function_type(plain) or array_type(plain):
-            return True
-    return False
+    plain = unqualified(argument)
+    while pointer_type(plain) or isinstance(plain, ReferenceType):
+        plain = unqualified(plain.referent if isinstance(plain, ReferenceType) else plain.pointee)
+    return is_class_type(plain) or is_enum_type(plain) or function_type(plain) or array_type(plain)
 
 
 def bind_member_templates(parser, definition):

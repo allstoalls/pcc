@@ -706,6 +706,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             for pattern, element in deduction_pairs(parameter, argument):
                 if not _fully_explicit_pattern(pattern, len(explicit)) and not _deduce_type_pattern(pattern, element, bindings, len(explicit)):
                     return None
+            unbound_is_nonviable = True  # [temp.deduct.call]/1: another parameter is a non-deduced context.
             continue
         if getattr(argument, 'cpp_overload_set', False):
             from pcc.frontends.cpp.overload_sets import deduce as deduce_overload

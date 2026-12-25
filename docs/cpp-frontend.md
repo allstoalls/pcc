@@ -219,13 +219,19 @@ specialization (`retained_templates.py`) when one of these holds:
   ([tests](../tests/cpp/test_cpp_callback_template_signatures.py))
 - its body has a dependent cast, a variable template bound per specialization, a name such as `T::member`, `T{}`, a compiler
   builtin, a jump, `throw`, `try`, a class template-id, or a call `f<T>(x)` of another such template
+- its body has a form that a `Pattern` has no rules for, such as a call of a member function, a list
+  after `return`, `new`, `switch` or an enumerator
+- a call deduces or names a class, an enumeration, an array or a function for it, or a pointer to
+  one, as in `plus(a, b)` with two classes. That call moves the template here, with every other
+  template of the unit whose specializations are still to be bound (`bind_tokens`).
 
 A nondependent name is still looked up as of the template's definition; only
 argument-dependent lookup sees later declarations. `if constexpr` leaves the
 discarded statement out of an instantiation, and `static_assert` is checked in
 each one
 ([tests](../tests/cpp/test_cpp_template_static_assertions.py)). Other templates keep
-the `Pattern` lane above, where class values are still diagnosed. External
+the `Pattern` lane above ([lane tests](../tests/cpp/test_cpp_template_argument_lanes.py)). A body
+that no call instantiates can stay unchecked. External
 specializations are weak definitions on x86-64 Linux and macOS arm64.
 
 `T::type` in a signature or in a default argument (`class T = typename
@@ -275,8 +281,7 @@ parameter is diagnosed. Local arrays may have a dependent or a deduced bound.
 A reference to an array, as in `T (&a)[N]`, binds the array itself
 (`array_references.py`). The call deduces the element type and the bound, also for
 constructor and member templates and from string literals. Partial ordering
-prefers `T (&)[N]` to `T &`. In a template of the `Pattern` lane, array
-arguments are still diagnosed
+prefers `T (&)[N]` to `T &`
 ([array reference tests](../tests/cpp/test_cpp_array_references.py)).
 
 A template with such a signature may be declared and not defined. The
@@ -466,7 +471,8 @@ parameters, `f(std::forward<A>(a)...)`, fold expressions, braced lists, template
 one template that it is. It can be declared first and defined later, also outside its
 class. An expansion can name the pack of a class together with that of its member template, as in
 `g(T(u)...)`, and both must have the same length. Two function parameter packs in one function
-are diagnosed; a template that is not implemented is diagnosed only where it is called
+are diagnosed. A template that is not implemented is diagnosed only where it is called.
+A pack can also expand to the arguments of a class template without one, as in `const std::map<T...> &`
 ([pack tests](../tests/cpp/test_cpp_function_parameter_packs.py)).
 
 A class can declare or define friend functions and friend function templates, and name friend
@@ -985,7 +991,7 @@ block. Move constructors and move assignments take part in overload resolution,
 and `return` moves an automatic object when such a constructor exists. The
 reference declarators of a name that denotes a reference collapse. Array
 members of an xvalue and `c ? std::move(a) : std::move(b)` are diagnosed. The owned `<utility>` has
-`move`, `forward`, `swap`, `pair` with `get`, and `in_place`
+`move`, `forward`, `swap`, `pair` with its conversions, comparisons and `get`, and `in_place`
 ([reference tests](../tests/cpp/test_cpp_rvalue_references.py),
 [header tests](../tests/cpp/test_cpp_utility_header.py)).
 
@@ -1061,6 +1067,19 @@ object, or a pointer to one, as the first argument, but not with a `reference_wr
 `at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
 `std::abs` and `std::div`
 ([tests](../tests/cpp/test_cpp_cstdlib_callbacks.py)).
+
+### `<map>` and `<set>`
+
+`map`, `multimap`, `set` and `multiset` use one red-black tree
+(`__pcc_tree.h`). Each element has its own node, so iterators and references
+stay valid until it is erased. The containers have the constructors, the
+assignments, `insert`, `emplace` and `erase` with and without a hint, the
+lookup functions, also for a comparison with `is_transparent`, `swap`, the
+comparisons, and `contains` and `erase_if` of C++20. The maps with unique keys
+also have `operator[]`, `at`, `try_emplace` and `insert_or_assign`. Allocators
+other than `std::allocator`, node handles and `merge` are not provided, and a
+new mapped value is moved into its element, not constructed there
+([tests](../tests/cpp/test_cpp_ordered_containers.py)).
 
 ### `<unordered_map>` and `<unordered_set>`
 

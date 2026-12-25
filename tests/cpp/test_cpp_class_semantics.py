@@ -274,7 +274,6 @@ CLASS_UNIMPLEMENTED_CASES = (
     # Original nested class declaration is retained verbatim and executed in
     # test_cpp_nested_classes, including independent inner/outer layout.
     "namespace n{struct S;}using n::S;struct S{int value;};",
-    "struct S{};template<class T>T id(T p){return p;}int f(){S a;id(a);return 0;}",
     # Nonempty aggregate case moved unchanged to test_cpp_aggregate_initialization.
     # Results and copies of an empty class are in test_cpp_empty_class_values.
 )

@@ -184,9 +184,6 @@ INVALID = (
 GAPS = (
     ('int&f(int&x){return {x};}', 'cpp.unsupported.returned-lists'),
     ('const char*p=__func__;', 'cpp.unsupported.function-names'),
-    ('template<class T>T f(){return {};}int g(){return f<int>();}', 'cpp.unsupported.returned-lists'),
-    ('template<class T>T f(T x){return {x};}int g(){return f(1);}', 'cpp.unsupported.returned-lists'),
-    ('struct A{int a;};template<class T>T f(){return {};}int g(){return f<A>().a;}', 'cpp.unsupported.returned-lists'),
     ('int&f(int&x){return {x};}', 'cpp.unsupported.returned-lists'),
     ('const int&f(){return {1};}', 'cpp.unsupported.returned-lists'),
     ('struct C{int a;};template<class T>int f(T a[]){return a[0].a;}int g(C*c){return f(c);}', 'cpp.unsupported.array-templates'),

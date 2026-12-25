@@ -264,6 +264,7 @@ class CppParser:
         self.constant_skipped = 0
         self.constant_manifest = 0
         self.instance_registry = InstanceRegistry()
+        self.templates_bind_tokens = False  # Whether retained_templates.bind_tokens moved a template.
         from pcc.frontends.cpp.lowered_unit import LoweredUnit
         self.lowered = LoweredUnit(self)
         self.completing_class = False  # A class template specialization needs its layout now.
@@ -2420,9 +2421,9 @@ class CppParser:
             previous_template, previous_return = self.template_function, self.return_type
             self.template_function, self.return_type = symbol, result_type
             self.scope = parameter_scope
+            from pcc.frontends.cpp.retained_templates import bind_pattern
             try:
-                symbol.parameter_symbols = parameter_symbols
-                symbol.pattern = self._block(new_scope=False)
+                bind_pattern(self, symbol, parameter_symbols, declaration_scope)
             finally:
                 self.template_function, self.return_type = previous_template, previous_return
                 self.scope = parent
@@ -4416,6 +4417,8 @@ class CppParser:
         templates = [candidate for candidate in group.overloads if candidate.template_parameters]
         if templates:
             require_implemented(group)
+            from pcc.frontends.cpp.retained_templates import select_lane
+            select_lane(self, templates, arguments, ())
         retained_only = (bool(templates) and self.template_function is None and not self.instantiating_template
                          and all(candidate.bind_signature_type for candidate in templates))
         if any(contains_array(arg.dtype) for arg in arguments):
@@ -4891,7 +4894,8 @@ class CppParser:
                      canonical_type([token.value]) if token.value in TYPE_WORDS else symbol.dtype)
             if isinstance(dtype, ReferenceType):
                 raise CppDiagnostic("cpp.unsupported.references", "reference casts require value-category/lifetime semantics", token.coord)
-            if contains_function(dtype):
+            from pcc.frontends.cpp.function_pointers import pointer_to_function
+            if contains_function(dtype) and (self.template_function is not None or not pointer_to_function(dtype)):
                 raise CppDiagnostic("cpp.unsupported.function-pointers", "functional callback conversions are not implemented", token.coord)
             if array_type(dtype):
                 raise CppDiagnostic("cpp.invalid-array-conversion", "functional conversion to an array is not permitted", token.coord)
@@ -4943,9 +4947,11 @@ class CppParser:
         explicit_arguments = None
         if (symbol is not None and symbol.kind == "function" and self._peek().value == "<"
                 and any(candidate.template_parameters for candidate in symbol.overloads)):
+            from pcc.frontends.cpp.retained_templates import selects_lanes, select_lane
             explicit_arguments = self._explicit_template_arguments(allow_class_types=(
-                getattr(symbol, "class_owner", None) is not None
+                getattr(symbol, "class_owner", None) is not None or selects_lanes(self)
                 or any(candidate.bind_signature_type for candidate in symbol.overloads)))
+            select_lane(self, symbol.overloads, (), explicit_arguments)
             if self._peek().value != "(":
                 from pcc.frontends.cpp.function_pointers import template_id_designator
                 return template_id_designator(self, symbol, explicit_arguments, token.coord)
@@ -5399,6 +5405,9 @@ class CppParser:
             from pcc.frontends.cpp.member_template_instances import instantiate_body
             return instantiate_body(self, instance, request_coord)
         origin = instance.template_origin
+        if self.templates_bind_tokens and origin.kept_definition is not None:
+            from pcc.frontends.cpp.retained_templates import bind_tokens
+            bind_tokens(self, origin)
         if origin.retained_body is not None:
             from pcc.frontends.cpp.retained_templates import instantiate_body
             return instantiate_body(self, instance, request_coord)

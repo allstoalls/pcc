@@ -58,7 +58,7 @@ def test_extended_type_only_originals_match_real_cpp17(name,source,tmp_path,monk
     'int f(long double*p){++*p;return 0;}',
     'long double object;',
     'int f(){long double object;return 0;}',
-    'long double f();template<class T> int g(T x){f();return 0;}',
+    'long double f();template<class T> int g(T x){f();return 0;}int h(){return g(1);}',
 ])
 def test_evaluated_fp128_paths_still_fail_before_emission(source):
     with pytest.raises(CppDiagnostic) as error:

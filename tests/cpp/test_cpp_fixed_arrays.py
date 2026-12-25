@@ -86,7 +86,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'template<class T>T id(T x){return x;}int f(){int a[2]{};id(a);return 0;}',
 )
 
 

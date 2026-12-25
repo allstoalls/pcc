@@ -1,7 +1,6 @@
 // C++17 [utility]: swap, exchange, move, forward, as_const, declval, pair and
 // integer_sequence. A use of the parts that are not provided is diagnosed:
-// move_if_noexcept, in_place, piecewise construction and the conversions
-// between pairs of other types.
+// move_if_noexcept and piecewise construction.
 #ifndef _PCC_CXX_UTILITY
 #define _PCC_CXX_UTILITY
 
@@ -91,6 +90,17 @@ using make_index_sequence = make_integer_sequence<size_t, _Size>;
 template <class... _Tp>
 using index_sequence_for = make_index_sequence<sizeof...(_Tp)>;
 
+template <class _T1, class _T2, class _U1, class _U2>
+using __pcc_pair_implicit =
+    typename enable_if<is_constructible<_T1, _U1>::value && is_constructible<_T2, _U2>::value &&
+                           is_convertible<_U1, _T1>::value && is_convertible<_U2, _T2>::value,
+                       int>::type;
+template <class _T1, class _T2, class _U1, class _U2>
+using __pcc_pair_explicit =
+    typename enable_if<is_constructible<_T1, _U1>::value && is_constructible<_T2, _U2>::value &&
+                           !(is_convertible<_U1, _T1>::value && is_convertible<_U2, _T2>::value),
+                       int>::type;
+
 template <class _T1, class _T2>
 struct pair {
   typedef _T1 first_type;
@@ -101,6 +111,23 @@ struct pair {
 
   constexpr pair() : first(), second() {}
   constexpr pair(const _T1 &__x, const _T2 &__y) : first(__x), second(__y) {}
+  // [pairs.pair]: implicit if both conversions are.
+  template <class _U1, class _U2, __pcc_pair_implicit<_T1, _T2, _U1 &&, _U2 &&> = 0>
+  constexpr pair(_U1 &&__x, _U2 &&__y)
+      : first(std::forward<_U1>(__x)), second(std::forward<_U2>(__y)) {}
+  template <class _U1, class _U2, __pcc_pair_explicit<_T1, _T2, _U1 &&, _U2 &&> = 0>
+  constexpr explicit pair(_U1 &&__x, _U2 &&__y)
+      : first(std::forward<_U1>(__x)), second(std::forward<_U2>(__y)) {}
+  template <class _U1, class _U2, __pcc_pair_implicit<_T1, _T2, const _U1 &, const _U2 &> = 0>
+  constexpr pair(const pair<_U1, _U2> &__p) : first(__p.first), second(__p.second) {}
+  template <class _U1, class _U2, __pcc_pair_explicit<_T1, _T2, const _U1 &, const _U2 &> = 0>
+  constexpr explicit pair(const pair<_U1, _U2> &__p) : first(__p.first), second(__p.second) {}
+  template <class _U1, class _U2, __pcc_pair_implicit<_T1, _T2, _U1 &&, _U2 &&> = 0>
+  constexpr pair(pair<_U1, _U2> &&__p)
+      : first(std::forward<_U1>(__p.first)), second(std::forward<_U2>(__p.second)) {}
+  template <class _U1, class _U2, __pcc_pair_explicit<_T1, _T2, _U1 &&, _U2 &&> = 0>
+  constexpr explicit pair(pair<_U1, _U2> &&__p)
+      : first(std::forward<_U1>(__p.first)), second(std::forward<_U2>(__p.second)) {}
 };
 
 // [utility.syn], [pair.astuple]. <tuple> and <array> add their own.
@@ -229,7 +256,12 @@ inline constexpr in_place_index_t<_Index> in_place_index{};
 
 template <class _T1, class _T2>
 constexpr pair<_T1, _T2> make_pair(_T1 __x, _T2 __y) {
-  return pair<_T1, _T2>(__x, __y);
+  return pair<_T1, _T2>(static_cast<_T1 &&>(__x), static_cast<_T2 &&>(__y));
+}
+template <class _T1, class _T2>
+_PCC_CONSTEXPR20 void swap(pair<_T1, _T2> &__x, pair<_T1, _T2> &__y) {
+  swap(__x.first, __y.first);
+  swap(__x.second, __y.second);
 }
 
 template <class _T1, class _T2>
@@ -243,6 +275,18 @@ constexpr bool operator!=(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) 
 template <class _T1, class _T2>
 constexpr bool operator<(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
   return __x.first < __y.first || (!(__y.first < __x.first) && __x.second < __y.second);
+}
+template <class _T1, class _T2>
+constexpr bool operator>(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
+  return __y < __x;
+}
+template <class _T1, class _T2>
+constexpr bool operator<=(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
+  return !(__y < __x);
+}
+template <class _T1, class _T2>
+constexpr bool operator>=(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
+  return !(__x < __y);
 }
 
 }  // namespace std

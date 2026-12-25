@@ -315,7 +315,7 @@ INVALID = (
     ('int f(auto x){return x;}', 'cpp.unsupported.syntax'),
     ('int f(){const auto x=1;x=2;return x;}', 'cpp.const-assignment'),
     ('int g(int);int g(long);int f(){auto p=g;return 0;}', 'cpp.invalid-placeholder'),
-    ('struct S{auto x=1;};', 'cpp.unsupported.syntax'),
+    ('struct S{auto x=1;};', 'cpp.unsupported.placeholder-types'),
     ('struct S{static auto x=1;};', 'cpp.unsupported.static-data-members'),
     ('struct S{static constexpr auto x;};', 'cpp.invalid-placeholder'),
     ('struct S{static constexpr int x=3;};constexpr long S::x;', 'cpp.conflicting-object-type'),

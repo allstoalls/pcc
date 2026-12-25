@@ -81,7 +81,6 @@ GAPS = (
     ('int main(){int f(int),g;return 0;}', 'cpp.unsupported.syntax'),
     ('int main(){typedef int T;T f(T);return f(0);}int f(int x){return x;}', 'cpp.unsupported.block-function-declarations'),
     ('struct S{typedef int T;int m(){T f(int);return f(0);}};int f(int x){return x;}int main(){S s;return s.m();}', 'cpp.unsupported.block-function-declarations'),
-    ('template<class T>int t(T x){int f(int);return f(x);}int f(int x){return x;}int main(){return t(0);}', 'cpp.unsupported.syntax'),
     ('int main(){for(int f(int);;){}return 0;}', 'cpp.unsupported.syntax'),
 )
 

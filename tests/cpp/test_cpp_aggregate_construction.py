@@ -116,6 +116,15 @@ int val(const S &s) { return int(s.v.n) + s.n * 10 + int(s.w.n) * 100 + s.m[0] *
     ('braces-in-order', 12069, r'''
 int order = 0; struct R { int v; R(int a) : v(order = order * 10 + a) {} }; struct T3 { R a; int b; R c; }; T3 make() { return {{1}, order += 1, {3}}; } int cpp_test_entry() { T3 t = make(); int first = t.a.v * 10000 + t.b * 1000 + t.c.v; order = 0; T3 u{{4}, 5, {6}}; return first + u.c.v; }
 '''),
+    ('initializers-that-name-members', 6412, r'''
+struct S { int a = 1, b = a; };
+S one() { return S{2}; }
+S none() { return S{}; }
+S two() { return {3, 4}; }
+struct T { S s = {5}; int c = s.b + 1; };
+T deep() { return T{}; }
+int cpp_test_entry() { return one().b + none().b * 10 + two().b * 100 + deep().c * 1000; }
+'''),
 )
 INVALID = (
     'struct P { int x, y; }; P p{.y = 1, .x = 2};',

@@ -82,8 +82,6 @@ INVALID = (
 )
 GAPS = (
     ('extern "C" inline int f(){return 1;}int g(){return f();}', 'cpp.unsupported.inline-declarations'),
-    ('template<class T>int f(){return alignof(T);}int g(){return f<int>();}', 'cpp.unsupported.alignof'),
-    ('struct S{int a;};template<class T>int f(T t){return alignof(T);}int g(){return f(S{1});}', 'cpp.unsupported.alignof'),
     ('alignas(8) int x;', 'cpp.unsupported.syntax'),
 )
 

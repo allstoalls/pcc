@@ -207,12 +207,8 @@ NEGATIVE_CASES = (
     ("value-parameter-is-not-object", "template<int N> int f(){N=1;return N;}", "cpp.not-lvalue"),
     ("nondependent-bad-expression", "template<int N> int f(){return N;} template<class T> int unused(){return f<(1/0)>();}", "cpp.nonconstant-template-argument"),
     ("dependent-static-assert", "template<int N> int f(){static_assert(N>0);return N;} int run(){return f<0>();}", "cpp.static-assertion-failed"),
-    ("dependent-case-label", "template<int N> int f(int x){switch(x){case N:return 1;default:return 0;}}", "cpp.unsupported.switch-templates"),
-    ("type-id-wins-empty-functional-cast", "template<int N> int f(){return N;} int run(){return f<int()>();}", "cpp.unsupported.template-type-arguments"),
-    ("type-id-wins-function-parameter", "template<int N> int f(){return N;} int run(){return f<int(int)>();}", "cpp.unsupported.template-type-arguments"),
-    ("array-type-argument", "template<class T> int f(){return 1;} int run(){return f<int[3]>();}", "cpp.unsupported.template-type-arguments"),
-    ("cv-type-argument", "template<class T> int f(){return 1;} int run(){return f<const int>();}", "cpp.unsupported.template-type-arguments"),
-    ("pointer-type-argument", "template<class T> int f(){return 1;} int run(){return f<int*>();}", "cpp.unsupported.template-type-arguments"),
+    ("type-id-wins-empty-functional-cast", "template<int N> int f(){return N;} int run(){return f<int()>();}", "cpp.template-argument-kind"),
+    ("type-id-wins-function-parameter", "template<int N> int f(){return N;} int run(){return f<int(int)>();}", "cpp.template-argument-kind"),
     ("template-id-object", "template<int N> int f(){return N;} int run(){return f<1>;}", "cpp.invalid-conversion"),
 )
 

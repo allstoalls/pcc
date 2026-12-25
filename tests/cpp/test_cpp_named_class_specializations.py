@@ -204,9 +204,6 @@ INVALID = (
     'int f(); struct S { static const int n = f(); };',
     'struct S { int a = 1; }; S s{1, 2};',
 )
-GAPS = (
-    ('struct S { int a = 1, b = a; }; S f() { return S{2}; }', 'cpp.unsupported.default-member-initializer-path'),
-)
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -248,10 +245,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

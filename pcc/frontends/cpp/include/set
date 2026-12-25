@@ -1,0 +1,326 @@
+/* C++17 [set] and [multiset], with contains and erase_if of C++20. __pcc_tree.h describes the tree.
+ *
+ * The allocator parameter is allocator<value_type> only. Node handles and
+ * merge are not provided.
+ */
+#ifndef _PCC_CXX_SET
+#define _PCC_CXX_SET
+
+#pragma GCC system_header
+
+#include "__pcc_tree.h"
+
+namespace std {
+inline namespace __pcc {
+
+template<class _Kp> struct __tree_set_key {
+    static const _Kp &__key(const _Kp &__v) { return __v; }
+};
+
+template<class _Kp, class _Compare = less<_Kp>, class _Alloc = allocator<_Kp> >
+class set {
+    static_assert(is_same<_Alloc, allocator<_Kp> >::value, "custom allocators are not supported");
+public:
+    typedef _Kp key_type;
+    typedef _Kp value_type;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef _Compare key_compare;
+    typedef _Alloc allocator_type;
+    typedef value_type &reference;
+    typedef const value_type &const_reference;
+    typedef value_type *pointer;
+    typedef const value_type *const_pointer;
+    typedef _Compare value_compare;
+    /* An element of a set never changes. */
+    typedef __tree_const_iterator<value_type> iterator;
+    typedef __tree_const_iterator<value_type> const_iterator;
+    typedef std::reverse_iterator<iterator> reverse_iterator;
+    typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    set() : __tree(_Compare()) {}
+    explicit set(const _Compare &__c, const _Alloc & = _Alloc()) : __tree(__c) {}
+    set(initializer_list<value_type> __list, const _Compare &__c = _Compare(), const _Alloc & = _Alloc())
+        : __tree(__c) { insert(__list.begin(), __list.end()); }
+    template<class _Ip>
+    set(_Ip __from, _Ip __to, const _Compare &__c = _Compare(), const _Alloc & = _Alloc())
+        : __tree(__c) { insert(__from, __to); }
+    set(const set &__other) : __tree(__other.__tree) {}
+    set(set &&__other) : __tree(static_cast<set &&>(__other).__tree) {}
+    set &operator=(const set &__other) {
+        __tree.__assign(__other.__tree);
+        return *this;
+    }
+    set &operator=(set &&__other) {
+        __tree.__move(__other.__tree);
+        return *this;
+    }
+    set &operator=(initializer_list<value_type> __list) {
+        clear();
+        insert(__list.begin(), __list.end());
+        return *this;
+    }
+
+    iterator begin() const noexcept { return iterator(__tree.__first); }
+    iterator end() const noexcept { return iterator(__tree.__past()); }
+    const_iterator cbegin() const noexcept { return iterator(__tree.__first); }
+    const_iterator cend() const noexcept { return iterator(__tree.__past()); }
+    reverse_iterator rbegin() const noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() const noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return reverse_iterator(end()); }
+    const_reverse_iterator crend() const noexcept { return reverse_iterator(begin()); }
+    bool empty() const noexcept { return !__tree.__size; }
+    size_type size() const noexcept { return __tree.__size; }
+    size_type max_size() const noexcept { return size_type(-1) / 2 / sizeof(__tree_node<value_type>); }
+    allocator_type get_allocator() const noexcept { return _Alloc(); }
+
+    pair<iterator, bool> insert(const value_type &__v) { return __placed(__tree.__unique(__v), __v); }
+    pair<iterator, bool> insert(value_type &&__v) {
+        return __placed(__tree.__unique(__v), static_cast<value_type &&>(__v));
+    }
+    iterator insert(const_iterator __hint, const value_type &__v) {
+        return __placed(__tree.__unique_near(__hint.__get(), __v), __v).first;
+    }
+    iterator insert(const_iterator __hint, value_type &&__v) {
+        return __placed(__tree.__unique_near(__hint.__get(), __v), static_cast<value_type &&>(__v)).first;
+    }
+    template<class _Ip> void insert(_Ip __from, _Ip __to) {
+        for (; __from != __to; ++__from)
+            emplace_hint(cend(), *__from);
+    }
+    void insert(initializer_list<value_type> __list) { insert(__list.begin(), __list.end()); }
+    template<class... _Args> pair<iterator, bool> emplace(_Args &&...__args) {
+        pair<__tree_links *, bool> __made = __tree.__emplace_unique(__tree.__past(), std::forward<_Args>(__args)...);
+        return pair<iterator, bool>(iterator(__made.first), __made.second);
+    }
+    template<class... _Args> iterator emplace_hint(const_iterator __hint, _Args &&...__args) {
+        return iterator(__tree.__emplace_unique(__hint.__get(), std::forward<_Args>(__args)...).first);
+    }
+    iterator erase(const_iterator __at) { return iterator(__tree.__erase(__at.__get())); }
+    iterator erase(const_iterator __from, const_iterator __to) {
+        return iterator(__tree.__erase(__from.__get(), __to.__get()));
+    }
+    size_type erase(const _Kp &__key) { return __tree.__erase_key(__key); }
+    void clear() noexcept { __tree.__clear(); }
+    void swap(set &__other) { __tree.__swap(__other.__tree); }
+
+    size_type count(const _Kp &__key) const { return __tree.__count(__key); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    size_type count(const _Key &__key) const { return __tree.__count(__key); }
+#if __cplusplus >= 202002L
+    bool contains(const _Kp &__key) const { return __tree.__find(__key) != __tree.__past(); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    bool contains(const _Key &__key) const { return __tree.__find(__key) != __tree.__past(); }
+#endif
+    iterator find(const _Kp &__key) const { return iterator(__tree.__find(__key)); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    iterator find(const _Key &__key) const { return iterator(__tree.__find(__key)); }
+    iterator lower_bound(const _Kp &__key) const { return iterator(__tree.__lower(__key)); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    iterator lower_bound(const _Key &__key) const { return iterator(__tree.__lower(__key)); }
+    iterator upper_bound(const _Kp &__key) const { return iterator(__tree.__upper(__key)); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    iterator upper_bound(const _Key &__key) const { return iterator(__tree.__upper(__key)); }
+    pair<iterator, iterator> equal_range(const _Kp &__key) const {
+        return pair<iterator, iterator>(lower_bound(__key), upper_bound(__key));
+    }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    pair<iterator, iterator> equal_range(const _Key &__key) const {
+        return pair<iterator, iterator>(lower_bound(__key), upper_bound(__key));
+    }
+    key_compare key_comp() const { return __tree.__compare; }
+    value_compare value_comp() const { return value_compare(__tree.__compare); }
+
+private:
+    typedef typename __search_tree<value_type, _Kp, __tree_set_key<_Kp>, _Compare>::__place __place;
+
+    template<class _Vp> pair<iterator, bool> __placed(const __place &__where, _Vp &&__v) {
+        return pair<iterator, bool>(iterator(__tree.__insert(__where, std::forward<_Vp>(__v))), __where.__free);
+    }
+
+    __search_tree<value_type, _Kp, __tree_set_key<_Kp>, _Compare> __tree;
+};
+
+template<class _Kp, class _Compare, class _Alloc>
+bool operator==(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) {
+    return __x.size() == __y.size() && __same_elements(__x.begin(), __x.end(), __y.begin());
+}
+template<class _Kp, class _Compare, class _Alloc>
+bool operator<(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) {
+    return __elements_before(__x.begin(), __x.end(), __y.begin(), __y.end());
+}
+template<class _Kp, class _Compare, class _Alloc>
+bool operator!=(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) { return !(__x == __y); }
+template<class _Kp, class _Compare, class _Alloc>
+bool operator>(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) { return __y < __x; }
+template<class _Kp, class _Compare, class _Alloc>
+bool operator<=(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) { return !(__y < __x); }
+template<class _Kp, class _Compare, class _Alloc>
+bool operator>=(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) { return !(__x < __y); }
+template<class _Kp, class _Compare, class _Alloc>
+void swap(set<_Kp, _Compare, _Alloc> &__x, set<_Kp, _Compare, _Alloc> &__y) { __x.swap(__y); }
+#if __cplusplus >= 202002L
+template<class _Kp, class _Compare, class _Alloc, class _Pred>
+size_t erase_if(set<_Kp, _Compare, _Alloc> &__c, _Pred __pred) {
+    size_t __old = __c.size();
+    for (typename set<_Kp, _Compare, _Alloc>::iterator __at = __c.begin(); __at != __c.end();)
+        if (__pred(*__at))
+            __at = __c.erase(__at);
+        else
+            ++__at;
+    return __old - __c.size();
+}
+#endif
+
+template<class _Kp, class _Compare = less<_Kp>, class _Alloc = allocator<_Kp> >
+class multiset {
+    static_assert(is_same<_Alloc, allocator<_Kp> >::value, "custom allocators are not supported");
+public:
+    typedef _Kp key_type;
+    typedef _Kp value_type;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef _Compare key_compare;
+    typedef _Alloc allocator_type;
+    typedef value_type &reference;
+    typedef const value_type &const_reference;
+    typedef value_type *pointer;
+    typedef const value_type *const_pointer;
+    typedef _Compare value_compare;
+    /* An element of a set never changes. */
+    typedef __tree_const_iterator<value_type> iterator;
+    typedef __tree_const_iterator<value_type> const_iterator;
+    typedef std::reverse_iterator<iterator> reverse_iterator;
+    typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    multiset() : __tree(_Compare()) {}
+    explicit multiset(const _Compare &__c, const _Alloc & = _Alloc()) : __tree(__c) {}
+    multiset(initializer_list<value_type> __list, const _Compare &__c = _Compare(), const _Alloc & = _Alloc())
+        : __tree(__c) { insert(__list.begin(), __list.end()); }
+    template<class _Ip>
+    multiset(_Ip __from, _Ip __to, const _Compare &__c = _Compare(), const _Alloc & = _Alloc())
+        : __tree(__c) { insert(__from, __to); }
+    multiset(const multiset &__other) : __tree(__other.__tree) {}
+    multiset(multiset &&__other) : __tree(static_cast<multiset &&>(__other).__tree) {}
+    multiset &operator=(const multiset &__other) {
+        __tree.__assign(__other.__tree);
+        return *this;
+    }
+    multiset &operator=(multiset &&__other) {
+        __tree.__move(__other.__tree);
+        return *this;
+    }
+    multiset &operator=(initializer_list<value_type> __list) {
+        clear();
+        insert(__list.begin(), __list.end());
+        return *this;
+    }
+
+    iterator begin() const noexcept { return iterator(__tree.__first); }
+    iterator end() const noexcept { return iterator(__tree.__past()); }
+    const_iterator cbegin() const noexcept { return iterator(__tree.__first); }
+    const_iterator cend() const noexcept { return iterator(__tree.__past()); }
+    reverse_iterator rbegin() const noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() const noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return reverse_iterator(end()); }
+    const_reverse_iterator crend() const noexcept { return reverse_iterator(begin()); }
+    bool empty() const noexcept { return !__tree.__size; }
+    size_type size() const noexcept { return __tree.__size; }
+    size_type max_size() const noexcept { return size_type(-1) / 2 / sizeof(__tree_node<value_type>); }
+    allocator_type get_allocator() const noexcept { return _Alloc(); }
+
+    iterator insert(const value_type &__v) { return iterator(__tree.__insert(__tree.__last(__v), __v)); }
+    iterator insert(value_type &&__v) {
+        return iterator(__tree.__insert(__tree.__last(__v), static_cast<value_type &&>(__v)));
+    }
+    iterator insert(const_iterator __hint, const value_type &__v) {
+        return iterator(__tree.__insert(__tree.__near(__hint.__get(), __v), __v));
+    }
+    iterator insert(const_iterator __hint, value_type &&__v) {
+        return iterator(__tree.__insert(__tree.__near(__hint.__get(), __v), static_cast<value_type &&>(__v)));
+    }
+    template<class _Ip> void insert(_Ip __from, _Ip __to) {
+        for (; __from != __to; ++__from)
+            emplace(*__from);
+    }
+    void insert(initializer_list<value_type> __list) { insert(__list.begin(), __list.end()); }
+    template<class... _Args> iterator emplace(_Args &&...__args) {
+        return iterator(__tree.__emplace_last(std::forward<_Args>(__args)...));
+    }
+    template<class... _Args> iterator emplace_hint(const_iterator __hint, _Args &&...__args) {
+        return iterator(__tree.__emplace_near(__hint.__get(), std::forward<_Args>(__args)...));
+    }
+    iterator erase(const_iterator __at) { return iterator(__tree.__erase(__at.__get())); }
+    iterator erase(const_iterator __from, const_iterator __to) {
+        return iterator(__tree.__erase(__from.__get(), __to.__get()));
+    }
+    size_type erase(const _Kp &__key) { return __tree.__erase_key(__key); }
+    void clear() noexcept { __tree.__clear(); }
+    void swap(multiset &__other) { __tree.__swap(__other.__tree); }
+
+    size_type count(const _Kp &__key) const { return __tree.__count(__key); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    size_type count(const _Key &__key) const { return __tree.__count(__key); }
+#if __cplusplus >= 202002L
+    bool contains(const _Kp &__key) const { return __tree.__find(__key) != __tree.__past(); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    bool contains(const _Key &__key) const { return __tree.__find(__key) != __tree.__past(); }
+#endif
+    iterator find(const _Kp &__key) const { return iterator(__tree.__find(__key)); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    iterator find(const _Key &__key) const { return iterator(__tree.__find(__key)); }
+    iterator lower_bound(const _Kp &__key) const { return iterator(__tree.__lower(__key)); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    iterator lower_bound(const _Key &__key) const { return iterator(__tree.__lower(__key)); }
+    iterator upper_bound(const _Kp &__key) const { return iterator(__tree.__upper(__key)); }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    iterator upper_bound(const _Key &__key) const { return iterator(__tree.__upper(__key)); }
+    pair<iterator, iterator> equal_range(const _Kp &__key) const {
+        return pair<iterator, iterator>(lower_bound(__key), upper_bound(__key));
+    }
+    template<class _Key, class _Cp = _Compare, class = typename _Cp::is_transparent>
+    pair<iterator, iterator> equal_range(const _Key &__key) const {
+        return pair<iterator, iterator>(lower_bound(__key), upper_bound(__key));
+    }
+    key_compare key_comp() const { return __tree.__compare; }
+    value_compare value_comp() const { return value_compare(__tree.__compare); }
+
+private:
+    __search_tree<value_type, _Kp, __tree_set_key<_Kp>, _Compare> __tree;
+};
+
+template<class _Kp, class _Compare, class _Alloc>
+bool operator==(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) {
+    return __x.size() == __y.size() && __same_elements(__x.begin(), __x.end(), __y.begin());
+}
+template<class _Kp, class _Compare, class _Alloc>
+bool operator<(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) {
+    return __elements_before(__x.begin(), __x.end(), __y.begin(), __y.end());
+}
+template<class _Kp, class _Compare, class _Alloc>
+bool operator!=(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) { return !(__x == __y); }
+template<class _Kp, class _Compare, class _Alloc>
+bool operator>(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) { return __y < __x; }
+template<class _Kp, class _Compare, class _Alloc>
+bool operator<=(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) { return !(__y < __x); }
+template<class _Kp, class _Compare, class _Alloc>
+bool operator>=(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) { return !(__x < __y); }
+template<class _Kp, class _Compare, class _Alloc>
+void swap(multiset<_Kp, _Compare, _Alloc> &__x, multiset<_Kp, _Compare, _Alloc> &__y) { __x.swap(__y); }
+#if __cplusplus >= 202002L
+template<class _Kp, class _Compare, class _Alloc, class _Pred>
+size_t erase_if(multiset<_Kp, _Compare, _Alloc> &__c, _Pred __pred) {
+    size_t __old = __c.size();
+    for (typename multiset<_Kp, _Compare, _Alloc>::iterator __at = __c.begin(); __at != __c.end();)
+        if (__pred(*__at))
+            __at = __c.erase(__at);
+        else
+            ++__at;
+    return __old - __c.size();
+}
+#endif
+
+}
+}
+
+#endif

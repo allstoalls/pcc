@@ -14,7 +14,7 @@ from pcc.frontends.cpp.initializers import (
     check_list_conversion,
     parse_initializer_list,
 )
-from pcc.frontends.cpp.types import ReferenceType, array_type, unqualified
+from pcc.frontends.cpp.types import ReferenceType, array_type, function_type, unqualified
 
 
 def converting_candidates(group):
@@ -68,6 +68,8 @@ def check_arguments(parser, arguments, parameters):
         if isinstance(dtype, ReferenceType):
             if direct_binding(expression, dtype) or expression.xvalue_object is not None:
                 continue
+            if array_type(unqualified(dtype.referent)) or function_type(dtype.referent):
+                continue  # No conversion makes an array or a function for the reference to bind.
             dtype = unqualified(dtype.referent)  # The temporary that the reference binds.
         if not is_class_type(dtype) and not getattr(expression.dtype, "cpp_braced_list", False):
             check_list_conversion(expression, dtype, parser.types, expression.node.coord)

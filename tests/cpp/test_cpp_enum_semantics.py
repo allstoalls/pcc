@@ -192,25 +192,6 @@ INVALID_ENUM_CASES = (
 UNIMPLEMENTED_ENUM_CASES = (
     ("local-enum-identity", "int f(){enum E{A};return A;}"),
     # Original class-member source moved verbatim to test_cpp_class_enums.
-    ("enum-template-deduction",
-     "enum E{A};template<class T>T id(T x){return x;}int f(){id(A);return 0;}"),
-    ("enum-template-nondependent-name",
-     "enum E{A};template<class T>int f(T x){return A;}int g(){return f(1);}"),
-    ("enum-return-into-dependent-template-body",
-     "enum E{A};E get(){return A;}template<class T>int f(T x){return get()+x;}"
-     "int g(){return f(1);}"),
-    ("scoped-enum-return-comparison-in-template",
-     "enum class E{A};E get(){return E::A;}"
-     "template<class T>bool f(T x){return get()==get();}"
-     "int cpp_test_entry(){return int(f(1));}"),
-    ("scoped-enum-return-explicit-cast-in-template",
-     "enum class E{A};E get(){return E::A;}"
-     "template<class T>int f(T x){return int(get());}"
-     "int cpp_test_entry(){return f(1);}"),
-    ("enum-pointer-return-in-template",
-     "enum class E{A};E *get(){return nullptr;}"
-     "template<class T>bool f(T x){return get()==nullptr;}"
-     "int cpp_test_entry(){return int(f(1));}"),
     ("cxx17-range-versus-storage-edge", "enum E{A=-2147483647-1};"),
     ("unscoped-tag-hiding", "enum E{E};"),
     ("enum-definition-object-declarator", "enum E{A} object;"),

@@ -66,8 +66,6 @@ INVALID = (
     ('void f(void*); void g(const char*p){f(p);}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('template<class T> int f(){T x=0;return x;} int g(){return f<volatile int>();}',
-     'cpp.unsupported.template-type-arguments'),
 )
 # The names that a reference compiler gives these functions.
 NAMES = (

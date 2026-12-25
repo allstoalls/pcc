@@ -732,8 +732,10 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
 
 def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dependent, allow_function_patterns,
                    allow_default_patterns):
+    # In the declaration of a function template with a pack, `A<T...>` can name any number of the parameters.
+    expands = not pattern.variadic and any([getattr(argument, 'expansion', False) for argument in explicit])
     if (len(explicit) > len(parameters)
-            or not all(map(has_default, parameters[len(explicit):]))):
+            or not expands and not all(map(has_default, parameters[len(explicit):]))):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
     from pcc.frontends.cpp.function_arguments import dependent_parameter
     from pcc.frontends.cpp.parameter_packs import PackExpansion
@@ -795,6 +797,8 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
             if value_dependent(argument.value) or dependent(dtype):
                 unsupported(argument.coord, 'value-dependent class template arguments are not implemented')
             bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
+    if expands:
+        return tuple(bindings)
     for index, parameter in enumerate(parameters[len(explicit):], len(explicit)):
         if any(isinstance(binding, ValueParameter) or dependent(binding)
                for binding in bindings if not isinstance(binding, IntegralArgument)):

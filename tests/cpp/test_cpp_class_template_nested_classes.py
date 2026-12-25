@@ -67,8 +67,6 @@ def test_each_specialization_owns_its_member_classes():
     ('template<int N>struct M{struct N{int x;};};', 'cpp.template-parameter-shadowing'),
     ('template<int N>struct M{struct M{int x;};};', 'cpp.class-name-member'),
     ('template<int N>struct M{struct S{int x;};struct S{int y;};};', 'cpp.redeclaration'),
-    ('struct C{C();int x;};template<int N>struct M{union U{C c;};U*p;};int f(){M<1> m;m.p=nullptr;return 0;}',
-     'cpp.unsupported.unions'),
 ))
 def test_invalid_or_unimplemented_member_classes_are_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

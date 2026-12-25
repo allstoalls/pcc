@@ -153,7 +153,6 @@ INVALID = (
 )
 GAPS = (
     ('string-constructor-array', 'struct S{char data[2];S():data("x"){}};', 'cpp.unsupported.string-array-initialization'),
-    ('function-template-array-decay', 'template<class T>T id(T x){return x;}int f(){int a[2]{};id(a);return 0;}', 'cpp.unsupported.array-templates'),
 )
 
 

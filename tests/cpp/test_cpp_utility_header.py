@@ -121,6 +121,17 @@ struct S{int x;S(int v):x(v){}S&operator=(const S&o){x=o.x+1;return *this;}};
 static int check(){S a(1);S&r=a.operator=(S{42});r.x++;return a.x-44;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('pair-conversions', 11751631, r'''
+#include <utility>
+#include <memory>
+#include <string>
+struct E { int v; explicit E(int a) : v(a) {} };
+int cpp_test_entry() { std::pair<std::string, long> p("ab", 3), q = std::make_pair("cd", 4);
+  std::pair<int, std::unique_ptr<int>> u(1, std::make_unique<int>(6)); auto w = std::move(u);
+  std::pair<E, long> e(5, 6), g(std::pair<int, int>(7, 8)); std::swap(p, q); std::pair<const char *, int> k(0, 1);
+  static_assert(!std::is_convertible<std::pair<int, int>, std::pair<E, int>>::value);
+  return int(p.first == "cd") + int(q.second) * 10 + *w.second * 100 + (u.second == nullptr) * 1000 + e.first.v * 10000 + g.first.v * 100000 + int(p > q) * 1000000 + int(p >= q) * 2000000 + int(p <= q) * 4000000 + (k.first == nullptr) * 8000000; }
+'''),
 ]
 INVALID = [
     ('struct V{int k;V(const int&x):k(x){}};int main(){V v{1.5};return v.k;}', 'cpp.narrowing-conversion'),

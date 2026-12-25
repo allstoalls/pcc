@@ -91,6 +91,7 @@ class Symbol:
         # The tokens of a template body that each instantiation binds, and the template-head before it.
         self.retained_body, self.definition_parameters = None, ()
         self.member_tokens = None  # The body of a member template that is also bound to typed Patterns.
+        self.kept_definition = None  # What bind_tokens needs of such a function template of a namespace.
         # Substitutes template arguments into the signature. Only function
         # templates of that kind have it, defined or not.
         self.bind_signature_type = None

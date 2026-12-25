@@ -166,7 +166,7 @@ def test_runtime_value_parameter_is_not_a_deduction_source():
     assert error.value.code == "cpp.unsupported.non-type-template-deduction"
 
 
-def test_fully_explicit_scoped_enum_source_retains_parser_admission_guard():
+def test_a_scoped_enumeration_does_not_convert_to_an_explicit_argument():
     from pcc.frontends.cpp import CppParser
     source = (
         'enum class E { item }; '
@@ -175,7 +175,7 @@ def test_fully_explicit_scoped_enum_source_retains_parser_admission_guard():
     )
     with pytest.raises(CppDiagnostic) as error:
         CppParser('x86_64-unknown-linux-gnu').parse(source, 'explicit.cpp')
-    assert error.value.code == 'cpp.unsupported.enum-templates'
+    assert error.value.code == 'cpp.no-viable-overload'
 
 
 def test_mixed_explicit_source_call_still_rejects_conflicting_deductions():
