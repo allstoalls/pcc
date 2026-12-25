@@ -75,7 +75,6 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     free,
-    function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -126,7 +125,6 @@ py_func_try_vector_call_method = extern(
 py_func_try_vector_call_snapshot = extern(
     "py_func_try_vector_call_snapshot", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
-py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_frame_top = extern("py_frame_top", (), c_ptr)
@@ -143,7 +141,6 @@ py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int3
 py_subs_alloc_user_tag = extern("py_subs_alloc_user_tag", (), c_int32)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
-py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
@@ -209,10 +206,6 @@ py_set_freeze_unpublished = extern("py_set_freeze_unpublished", (c_ptr,), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_abc_metaclass_fill = extern("py_abc_metaclass_fill", (c_ptr,), c_int64)
 py_abc_class_created = extern("py_abc_class_created", (c_ptr,), c_int64)
-py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
-py_compiled_module_register_init = extern("py_compiled_module_register_init", (c_ptr, c_ptr), c_int64)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
-py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -249,8 +242,6 @@ _class_lookup_in_mro = extern("pcc_class_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
 _lookup_field_index = extern("pcc_class_lookup_field_index", (c_ptr, c_ptr), c_ptr)
 _bump_class_attr_cache_epoch = extern("pcc_class_bump_class_attr_cache_epoch", (), c_void)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
-py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
-py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
@@ -271,8 +262,6 @@ _is_extension_value = extern("pcc_class_is_extension_value", (c_ptr,), c_bool)
 _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_allocator_supports_class = extern("pcc_class_object_allocator_supports_class", (c_ptr,), c_bool)
-_object_new_signature_formal = extern("pcc_class_object_new_signature_formal", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_bool)
-_signature_captures = extern("pcc_class_signature_captures", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 _class_method_alias_index = extern("pcc_class_method_alias_index", (c_ptr, c_ptr), c_int64)
@@ -2083,24 +2072,6 @@ def _abc_set_owned_attr(cls, name, value) -> int:
     return status
 
 
-def _abc_captures(count: int, first, second) -> c_ptr:
-    """The signature of ``count`` required parameters, two at the most."""
-    names = py_tuple_new(count)
-    kinds = py_tuple_new(count)
-    has_defaults = py_tuple_new(count)
-    defaults = py_tuple_new(count)
-    wrapper = null()
-    if ptr_is_null(names) == 0 and ptr_is_null(kinds) == 0 and ptr_is_null(has_defaults) == 0 and ptr_is_null(defaults) == 0:
-        if count < 1 or _object_new_signature_formal(names, kinds, has_defaults, defaults, 0, first, 0):
-            if count < 2 or _object_new_signature_formal(names, kinds, has_defaults, defaults, 1, second, 0):
-                wrapper = _signature_captures(names, kinds, has_defaults, defaults)
-    py_decref(defaults)
-    py_decref(has_defaults)
-    py_decref(kinds)
-    py_decref(names)
-    return wrapper
-
-
 @c_abi_export("py_abc_metaclass")
 def py_abc_metaclass():
     """The canonical abc.ABCMeta, a distinct subclass of builtin type."""
@@ -2153,7 +2124,7 @@ def py_abc_class():
     status: int = _abc_set_text_attr(cls, cstr("__module__"), cstr("abc"))
     if status == 0:
         status = _abc_set_text_attr(cls, cstr("__doc__"), cstr(
-            "Helper class that provides a standard way to create an ABC using\ninheritance."
+            "Helper class that provides a standard way to create an ABC using\ninheritance.\n"
         ))
     if status == 0:
         status = _abc_set_owned_attr(cls, cstr("__slots__"), py_tuple_new(0))
@@ -2169,135 +2140,6 @@ def py_abc_class():
         # Another thread published first; this immortal copy stays unseen.
         return int_to_ptr(installed)
     return cls
-
-
-def _abc_marked_operand(args):
-    """NEW first argument with ``__isabstractmethod__`` set; null on error."""
-    function = py_tuple_get(args, 0)
-    marked: int = _abc_mark_value(function)
-    if marked == 0:
-        marked = py_obj_setattr(function, cstr("__isabstractmethod__"), py_bool_from_bit(1))
-    if marked < 0:
-        py_decref(function)
-        return null()
-    return function
-
-
-@c_abi_export("pcc_abc_abstractmethod_entry")
-def _abc_abstractmethod_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    return _abc_marked_operand(args)
-
-
-@c_abi_export("pcc_abc_abstractclassmethod_entry")
-def _abc_abstractclassmethod_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    function = _abc_marked_operand(args)
-    if ptr_is_null(function) != 0:
-        return null()
-    result = py_classmethod_new(function)
-    py_decref(function)
-    return result
-
-
-@c_abi_export("pcc_abc_abstractstaticmethod_entry")
-def _abc_abstractstaticmethod_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    function = _abc_marked_operand(args)
-    if ptr_is_null(function) != 0:
-        return null()
-    result = py_staticmethod_new(function)
-    py_decref(function)
-    return result
-
-
-@c_abi_export("pcc_abc_update_abstractmethods_entry")
-def _abc_update_abstractmethods_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # A class ABCMeta does not manage is returned unchanged.
-    cls = py_tuple_get(args, 0)
-    if py_class_init_abc(cls, null(), 0, 0) != 0:
-        py_decref(cls)
-        return null()
-    return cls
-
-
-@c_abi_export("pcc_abc_get_cache_token_entry")
-def _abc_get_cache_token_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # py_abc_runtime.py counts the registrations.
-    return py_int_from_i64(atomic_load_i32(global_addr("pcc_abc_registrations"), 0, "acquire"))
-
-
-def _abc_module_function(name, count: int, formal, entry) -> int:
-    captures = _abc_captures(count, formal, null())
-    if ptr_is_null(captures) != 0:
-        return -1
-    function = py_func_new_named(entry, captures, name)
-    py_decref(captures)
-    if ptr_is_null(function) != 0:
-        return -1
-    status: int = _abc_set_function_module(function)
-    if status == 0:
-        status = py_module_attr_set(cstr("abc"), name, function)
-    py_decref(function)
-    return status
-
-
-def _abc_set_function_module(function) -> int:
-    module = _abc_text(cstr("abc"))
-    if ptr_is_null(module) != 0:
-        return -1
-    status: int = py_obj_setattr(function, cstr("__module__"), module)
-    py_decref(module)
-    return status
-
-
-@c_abi_export("py_abc_module_init")
-def py_abc_module_init() -> None:
-    """Fill the importer's abc namespace with the runtime's definitions."""
-    cls = py_abc_class()
-    if ptr_is_null(cls) != 0:
-        return
-    status: int = py_module_attr_set(cstr("abc"), cstr("ABC"), cls)
-    if status == 0:
-        status = py_module_attr_set(cstr("abc"), cstr("ABCMeta"), _metaclass(cls))
-    if status == 0:
-        status = _abc_module_function(
-            cstr("abstractmethod"), 1, cstr("funcobj"), function_addr("pcc_abc_abstractmethod_entry"))
-    if status == 0:
-        status = _abc_module_function(
-            cstr("abstractclassmethod"), 1, cstr("callable"), function_addr("pcc_abc_abstractclassmethod_entry"))
-    if status == 0:
-        status = _abc_module_function(
-            cstr("abstractstaticmethod"), 1, cstr("callable"), function_addr("pcc_abc_abstractstaticmethod_entry"))
-    if status == 0:
-        status = _abc_module_function(
-            cstr("update_abstractmethods"), 1, cstr("cls"), function_addr("pcc_abc_update_abstractmethods_entry"))
-    if status == 0:
-        status = _abc_module_function(
-            cstr("get_cache_token"), 0, null(), function_addr("pcc_abc_get_cache_token_entry"))
-    if status != 0 and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(19, cstr("abc: out of memory")))
-
-
-@c_abi_export("py_abc_member")
-def py_abc_member(name):
-    """Member ``name`` of abc: a new reference, or NULL with an exception set."""
-    module = py_abc_module()
-    if ptr_is_null(module) != 0:
-        return null()
-    value = py_obj_getattr(module, name)
-    py_decref(module)
-    return value
-
-
-@c_abi_export("py_abc_module")
-def py_abc_module():
-    """A NEW reference to the module whose initializer lives in the runtime."""
-    name = cstr("abc")
-    cached = py_sys_modules_import_cached(name)
-    if ptr_is_null(cached) == 0 or py_err_occurred() != 0:
-        return cached
-    if py_compiled_module_register_init(name, function_addr("py_abc_module_init")) != 0:
-        py_raise_owned(py_exc_new(19, cstr("abc: out of memory")))
-        return null()
-    return py_compiled_module_import_by_name(name)
 
 
 def _abc_function_is_abstract(function) -> int:
@@ -2839,13 +2681,22 @@ def py_class_init_abc(cls, names: c_ptr, n_names: int, root: int) -> int:
     if managed == 0:
         return 0
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _ABC_MANAGED_CLASS_FLAG, "relaxed")
+    if py_class_update_abstractmethods(cls) != 0:
+        return -1
+    return py_abc_class_created(cls)
+
+
+@c_abi_export("py_class_update_abstractmethods")
+def py_class_update_abstractmethods(cls) -> int:
+    """Compute ``__abstractmethods__`` of ``cls``, which ABCMeta manages: 0,
+    or -1 with an exception set."""
     abstracts = py_set_new()
     if ptr_is_null(abstracts) != 0:
         return -1
-    status = _abc_collect_own(cls, abstracts)
+    status: int = _abc_collect_own(cls, abstracts)
     n_bases: int = load_i32(cls, PYCLASSOBJECT_N_BASES_OFFSET)
     bases = load_ptr(cls, PYCLASSOBJECT_BASES_OFFSET)
-    index = 0
+    index: int = 0
     while status == 0 and index < n_bases:
         base = pcc_gc_load_ptr(cls, ptr_add(bases, index * C_POINTER_SIZE))
         if ptr_is_null(base) == 0:
@@ -2861,7 +2712,7 @@ def py_class_init_abc(cls, names: c_ptr, n_names: int, root: int) -> int:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("abc: out of memory computing __abstractmethods__")))
         return -1
-    return py_abc_class_created(cls)
+    return 0
 
 
 @c_abi_export("py_instance_method_call_direct")

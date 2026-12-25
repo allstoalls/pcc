@@ -35,6 +35,7 @@ that imports it.
 | `Lib/_strptime.py` | 36884 | `19929250bbd4494d586343214961c035a935fcc6f46352ce88390f460d9b8ee3` |
 | `Lib/_threading_local.py` | 4357 | `1bc7e6396d22859404f7c9cb606256201c07bf75b7a8e4a0355aff13cf52699c` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
+| `Lib/abc.py` | 6538 | `e558702a95cdce3febd289da021715d2b92bc43995b8a1bc58dfa1c3d8010287` |
 | `Lib/antigravity.py` | 500 | `8a5ee63e1b79ba2733e7ff4290b6eefea60e7f3a1ccb6bb519535aaf92b44967` |
 | `Lib/argparse.py` | 114307 | `4857acfc44ee2339b2ae856df66fadda22cf7a437395d9c792db7bf66998e154` |
 | `Lib/ast.py` | 26585 | `573d22fefb010c4f2b0d848d74f2599a414f3c767d34164876532c4ba0375b1f` |

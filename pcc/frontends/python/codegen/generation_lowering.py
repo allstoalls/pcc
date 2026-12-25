@@ -15,7 +15,7 @@ from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_sca
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
 from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
-from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
+from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
 from pcc.frontends.python.module_inputs import note_function_object
@@ -896,7 +896,7 @@ class GenerationLoweringMixin:
                 # consumed by codegen during the emit pass. Seed the
                 # binding set now so extern decls that follow (and
                 # extern calls in user functions) see them.
-                import_module = _import_from_module_or_empty(stmt)
+                import_module = _absolute_import_from_module(stmt)
                 runtime_import_stmt = stmt
                 # Function bodies are emitted before module initialization.
                 # Seed pcc's callable type markers before function bodies while
@@ -1028,7 +1028,7 @@ class GenerationLoweringMixin:
                     else:
                         for attr_name, as_name in _import_names_from_stmt(stmt):
                             if attr_name == "*":
-                                self._plan_unprovided_import_star(import_module)
+                                self._plan_unprovided_import_star(resolved_import)
                                 continue
                             local_name = as_name or attr_name
                             self._plan_unprovided_import_global(

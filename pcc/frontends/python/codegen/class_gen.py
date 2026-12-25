@@ -4763,16 +4763,7 @@ class ClassLowering:
     def _func_is_abstract(self, fd: FuncDef) -> bool:
         for dec in fd.decorators:
             dname = _simple_decorator_name(dec)
-            if (
-                _classgen_name_eq(dname, "abstractmethod")
-                or _classgen_name_eq(dname, "abc.abstractmethod")
-                or _classgen_name_eq(dname, "abstractclassmethod")
-                or _classgen_name_eq(dname, "abc.abstractclassmethod")
-                or _classgen_name_eq(dname, "abstractstaticmethod")
-                or _classgen_name_eq(dname, "abc.abstractstaticmethod")
-                or _classgen_name_eq(dname, "abstractproperty")
-                or _classgen_name_eq(dname, "abc.abstractproperty")
-            ):
+            if _classgen_name_eq(dname, "abstractmethod") or _classgen_name_eq(dname, "abc.abstractmethod"):
                 return True
         return False
 
@@ -4887,23 +4878,9 @@ class ClassLowering:
                 kind = "property_setter"
             elif _classgen_name_endswith(dname, ".deleter"):
                 kind = "property_deleter"
-            elif (
-                _classgen_name_eq(dname, "abstractmethod")
-                or _classgen_name_eq(dname, "abc.abstractmethod")
-                or _classgen_name_eq(dname, "abstractclassmethod")
-                or _classgen_name_eq(dname, "abc.abstractclassmethod")
-                or _classgen_name_eq(dname, "abstractstaticmethod")
-                or _classgen_name_eq(dname, "abc.abstractstaticmethod")
-                or _classgen_name_eq(dname, "abstractproperty")
-                or _classgen_name_eq(dname, "abc.abstractproperty")
-            ):
-                # pcc doesn't enforce abstractness at compile time;
-                # treat as a no-op decorator so the method is declared
-                # as a regular instance method and the class lowering
-                # proceeds. Runtime instantiation of a class with an
-                # unimplemented abstract method will happily run the
-                # (usually ``raise NotImplementedError``) body — pcc
-                # matches Python's non-strict behaviour here.
+            elif _classgen_name_eq(dname, "abstractmethod") or _classgen_name_eq(dname, "abc.abstractmethod"):
+                # A mark: class creation sets __isabstractmethod__ on the
+                # function and collects the class's __abstractmethods__.
                 continue
             else:
                 raise NotImplementedError(

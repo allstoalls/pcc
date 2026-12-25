@@ -30,17 +30,10 @@ _KIND_DECORATORS = frozenset({
     "classmethod",
     "property",
 })
-# class_gen ``_declare_method`` compiles these as no-ops.
-_ABSTRACT_DECORATORS = frozenset({
-    "abstractmethod",
-    "abc.abstractmethod",
-    "abstractclassmethod",
-    "abc.abstractclassmethod",
-    "abstractstaticmethod",
-    "abc.abstractstaticmethod",
-    "abstractproperty",
-    "abc.abstractproperty",
-})
+# The spellings of abc.abstractmethod, which class_gen reads as a mark on the
+# method. The lifter says which of them the module's imports bind to it where
+# the class statement runs; after the split no other decorator is spelled so.
+ABSTRACT_DECORATORS = ("abstractmethod", "abc.abstractmethod")
 _CONTINUATION_SUFFIXES = ("continuation_factory", "transparent_call")
 
 
@@ -55,12 +48,12 @@ def decorator_name(dec):
     return None
 
 
-def native_method_decorator(dec) -> bool:
+def native_method_decorator(dec, abstract=ABSTRACT_DECORATORS) -> bool:
     """Whether class_gen lowers ``dec`` on a method itself."""
     name = decorator_name(dec)
     if name is None:
         return False
-    if name in _KIND_DECORATORS or name in _ABSTRACT_DECORATORS:
+    if name in _KIND_DECORATORS or name in abstract:
         return True
     if name.endswith(".setter") or name.endswith(".deleter"):
         return True
@@ -154,7 +147,7 @@ def drop_superseded_overloads(body, overload_names, typing_aliases):
     return tuple(out)
 
 
-def _splittable(fd) -> bool:
+def _splittable(fd, abstract) -> bool:
     """Whether some decorator of the method is applied at class creation.
 
     Then all of them are: ``@classmethod`` over ``@contextmanager`` binds
@@ -164,12 +157,19 @@ def _splittable(fd) -> bool:
     if implicit_classmethod(fd.name):
         return False
     general = False
+    marked = False
     for dec in fd.decorators:
         name = decorator_name(dec)
         if name is not None and name.endswith(_CONTINUATION_SUFFIXES):
             # class_gen resolves these two; they have no run-time value.
             return False
-        if not native_method_decorator(dec):
+        if not native_method_decorator(dec, abstract):
+            general = True
+        elif name in abstract:
+            marked = True
+        elif marked:
+            # abstractmethod marks a function and refuses a property,
+            # classmethod or staticmethod object.
             general = True
     return general
 
@@ -190,7 +190,7 @@ def _binds_property(fd) -> bool:
 
 def _defines_property(fd) -> bool:
     for dec in fd.decorators:
-        if decorator_name(dec) in ("property", "abstractproperty", "abc.abstractproperty"):
+        if decorator_name(dec) == "property":
             return True
     return False
 
@@ -216,7 +216,7 @@ def _accessors_of_other_descriptors(body):
     return found
 
 
-def _bound_by_assignment(body):
+def _bound_by_assignment(body, abstract):
     """Indexes of the functions that class_gen, which keeps one method for a
     name, cannot bind itself: those a later ``def`` of the name replaces, and
     the functions of a property that defines one kind of accessor twice or
@@ -243,7 +243,7 @@ def _bound_by_assignment(body):
         at_creation = False
         if kinds and _binds_property(body[chain[0][0]]):
             for item in chain:
-                if _splittable(body[item[0]]):
+                if _splittable(body[item[0]], abstract):
                     at_creation = True
         if at_creation or len(set(kinds)) != len(kinds):
             replaced.extend([item[0] for item in chain])
@@ -263,9 +263,9 @@ def _with_accessor(fd, dyn, kind, value):
     return Call(fd.span, dyn, Name(fd.span, dyn, "property"), tuple(accessors))
 
 
-def _ignored_by_class_gen(dec) -> bool:
+def _ignored_by_class_gen(dec, abstract) -> bool:
     name = decorator_name(dec)
-    return (native_method_decorator(dec) and name not in _KIND_DECORATORS
+    return (native_method_decorator(dec, abstract) and name not in _KIND_DECORATORS
             and not name.endswith(".setter") and not name.endswith(".deleter"))
 
 
@@ -283,8 +283,9 @@ def _has_no_receiver_parameter(fd) -> bool:
     return not fd.decorators or decorator_name(fd.decorators[len(fd.decorators) - 1]) != "staticmethod"
 
 
-def split_general_method_decorators(body):
+def split_general_method_decorators(body, abstract):
     """A class body with each generally decorated method split in two.
+    ``abstract`` has the ABSTRACT_DECORATORS that name abc.abstractmethod.
 
     So is each method a later ``def`` of its name replaces: the body runs
     them all, in order, and the last one stays bound. Each function then
@@ -298,14 +299,14 @@ def split_general_method_decorators(body):
     """
     out = []
     dyn = DynType(name="dyn")
-    replaced = _bound_by_assignment(body)
+    replaced = _bound_by_assignment(body, abstract)
     others = _accessors_of_other_descriptors(body)
     split = []
     for index in range(len(body)):
         stmt = body[index]
         unreceived = isinstance(stmt, FuncDef) and _has_no_receiver_parameter(stmt)
         if isinstance(stmt, FuncDef) and (
-                index in replaced or index in others or unreceived or _splittable(stmt)):
+                index in replaced or index in others or unreceived or _splittable(stmt, abstract)):
             hidden = HIDDEN_METHOD_PREFIX + stmt.name
             if stmt.name in split:
                 hidden = hidden_definition_name(len(split), stmt.name)
@@ -332,8 +333,8 @@ def split_general_method_decorators(body):
                 accessor = _accessor_kind(replace(stmt, decorators=(dec,)))
                 if accessor is not None and index not in others:
                     value = _with_accessor(stmt, dyn, accessor, value)
-                elif not _ignored_by_class_gen(dec) or (
-                        decorator_name(dec) in _ABSTRACT_DECORATORS and (unreceived or _splittable(stmt))):
+                elif not _ignored_by_class_gen(dec, abstract) or (
+                        decorator_name(dec) in abstract and (unreceived or _splittable(stmt, abstract))):
                     # The value reads its own abstractness, so an abstract
                     # marker among general decorators has to run too.
                     value = Call(stmt.span, dyn, dec, (value,))

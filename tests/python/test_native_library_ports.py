@@ -22,7 +22,7 @@ _UNCHANGED = (
     "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support",
     "_apple_support", "_ast_unparse", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
     "_opcode_metadata", "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio",
-    "_pylong", "_sitebuiltins", "_strptime", "_threading_local", "_weakrefset", "antigravity", "argparse",
+    "_pylong", "_sitebuiltins", "_strptime", "_threading_local", "_weakrefset", "abc", "antigravity", "argparse",
     "ast", "base64", "bz2", "cProfile", "calendar", "cmd", "code", "codecs", "codeop", "colorsys",
     "configparser", "difflib", "dis", "filecmp", "fileinput", "fnmatch", "ftplib", "getopt", "getpass",
     "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities", "html/parser",

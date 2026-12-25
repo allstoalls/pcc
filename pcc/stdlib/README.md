@@ -118,14 +118,14 @@ that bring them back.
 | `operator` | port | Python functions. Their messages for a wrong number of arguments are a Python function's, not those of CPython's C module |
 | `contextvars`, `_contextvars` | port | CPython 3.15.3's `Lib/contextvars.py` over a Python `_contextvars`. `Context` is not registered as a `collections.abc.Mapping`, which would link that package |
 | `_pcc_type_alias` | pcc | `types.GenericAlias` and `typing.Union`, which `list[int]` and `int \| str` make |
-| `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |
+| `abc`, `_abc` | port | The runtime has the module, private functions included (`runtime/py/py_abc_runtime.py`), so `import abc` links nothing; `abc.py` is CPython's file, see `unchanged_modules.README.md`. An ABC's two caches are part of one table for the whole program, so `_get_dump` can lack answers that CPython's has |
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
 | `enum` | finite port | The whole public API of CPython 3.15.3's `Lib/enum.py`, written anew over the compiler's reading of the class body. A module that uses `enum` only for literal `Enum` and `IntEnum` classes has them expanded in place (`intenum_classes`) and does not compile this module in. `__signature__` needs a program that links `inspect`. `EnumType(name, bases, namespace)` also takes a plain dict, which CPython refuses |
 | Literal `IntEnum` subclasses | finite port | Direct module definitions with integer literals preserve member methods, aliases and value lookup. Custom construction and decorated classes are outside this lowering. |
 | `inspect` | CPython's file, changed | `Lib/inspect.py` of 3.15.3; its header lists the changes. `getclosurevars()` raises `NotImplementedError`. A frame's `f_lasti` is -1, so `positions` has the line alone. `tokenize` is linked for a program that names `getsource`, `getsourcelines`, `getblock` or `BlockFinder`. The signature of a compiled dataclass has no annotations |
 | `weakref`, `_weakrefset` | CPython's file | see `unchanged_modules.README.md`; a call `weakref.ref(x)` goes to the runtime directly |
 | `_weakref` | port | `ref` is the runtime's class; `proxy` and the two proxy types are Python classes |
-| `_collections_abc` | names | the ABCs that `collections.abc` defines |
+| `_collections_abc` | names | The classes of `collections.abc`, `_check_methods`, and the types that CPython names there (`dict_keys`, `generator`, `mappingproxy`), each found when a program asks for it. `_CallableGenericAlias` and `ByteString`'s helpers are absent |
 | `dataclasses` | finite port | The compiler expands `@dataclass` and its field options; `fields`, `is_dataclass`, `asdict`, `astuple`, `replace`, `ClassVar`, `InitVar`, `KW_ONLY` and the generated docstring. A docstring needs every annotation to be a name, a subscript or a union the compiler can write; `__replace__` is missing. |
 | `ast` | CPython's file | see `unchanged_modules.README.md`. The node classes are in `_ast`, a port of CPython's generated `Python-ast.c`; `parse` reads the source with `_ast_parser` |
 

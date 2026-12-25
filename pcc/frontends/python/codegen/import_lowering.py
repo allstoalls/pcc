@@ -10,6 +10,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, ClassType, Compare, Continue, Delete, DictExpr, DictType, DynType, ExceptHandler, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, FuncType, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Nonlocal, NoneLit, NoneType, Pass, Raise, Return, Slice, SourceSpan, Stmt, StrLit, StrType, Subscript, Try, TupleExpr, TupleType, Type, UnaryOp, ValueClassType, While, With
 from pcc.frontends.python.codegen.layer1_support import (
+    _absolute_import_from_module,
     _import_from_binds_nothing_at_runtime,
     _import_from_level_or_zero,
     _import_from_module_or_empty,
@@ -277,15 +278,28 @@ def _import_from_error_block(host, module_root, module_name, attr_name, cleanup)
     return block
 
 
+def _publish_import_root(host, name, value_root, span) -> None:
+    status = host._slot_call_runtime_call(
+        "py_module_attr_set", (value_root,),
+        suffix_args=(host._pooled_cstr_ptr(host.ast_module.name or "__main__", ".import.static.module"),
+                     host._attr_name_ptr(name)),
+        argument_order=(1, 2, 0), span=span,
+    )
+    host._slot_call_check_status(status, "static import publication")
+
+
 def _emit_owned_import_roots(
     host, runtime_name, arguments, *, local_name=None, names=(), span=None,
-    from_module=None, publish_as=None,
+    from_module=None, publish_as=None, published=(),
 ):
     """Own a NEW module through imports, member lookups and publication.
 
     Every runtime result enters an empty registered slot immediately. The
     receiver remains rooted through callbacks, and every error edge retires
     exactly the owners acquired before that edge.
+
+    A local name in ``published`` becomes an attribute of the module being
+    compiled, whose own reads of it are resolved at compile time.
     """
     linked = getattr(host, "_sibling_module_inits", ())
     module_root = host._new_slot_call_root("import.module")
@@ -302,13 +316,7 @@ def _emit_owned_import_roots(
         if local_name is not None:
             _bind_owned_import_root(host, local_name, module_root, span)
         if publish_as is not None:
-            status = host._slot_call_runtime_call(
-                "py_module_attr_set", (module_root,),
-                suffix_args=(host._pooled_cstr_ptr(host.ast_module.name or "__main__", ".import.static.module"),
-                             host._attr_name_ptr(publish_as)),
-                argument_order=(1, 2, 0), span=span,
-            )
-            host._slot_call_check_status(status, "static import publication")
+            _publish_import_root(host, publish_as, module_root, span)
         for attr_name, as_name in names:
             if attr_name == "*":
                 destination = host._pooled_cstr_ptr(
@@ -333,7 +341,10 @@ def _emit_owned_import_roots(
                 (module_root,), result_slot=value_root,
                 suffix_args=(host._attr_name_ptr(attr_name),), span=span,
             )
-            _bind_owned_import_root(host, as_name or attr_name, value_root, span)
+            if (as_name or attr_name) in published:
+                _publish_import_root(host, as_name or attr_name, value_root, span)
+            else:
+                _bind_owned_import_root(host, as_name or attr_name, value_root, span)
             host._release_slot_call_roots((value_root,))
             roots.pop()
             host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
@@ -357,7 +368,7 @@ def _emit_os_path_import_from(host, names, span) -> None:
     )
 
 
-def _emit_abc_import(host, span, local_name=None, names=()):
+def _emit_abc_import(host, span, local_name=None, names=(), published=()):
     """Initialize abc through the regular registry without a Python provider.
 
     Only an executing import requests the module. The registry returns the
@@ -365,7 +376,7 @@ def _emit_abc_import(host, span, local_name=None, names=()):
     """
     _emit_owned_import_roots(
         host, "py_abc_module", (), local_name=local_name,
-        names=names, span=span, from_module="abc",
+        names=names, span=span, from_module="abc", published=published,
     )
 
 
@@ -625,9 +636,8 @@ class ImportLoweringMixin:
         {
             "__future__",
             "typing",
-            # Abstract-base-class markers only affect CPython-side
-            # introspection. pcc handles @abstractmethod as a no-op
-            # decorator and does not need ABC at runtime.
+            # The runtime has the module abc (_emit_abc_import); no
+            # provider's code runs.
             "abc",
             # ``click`` contributes decorators and marker values that pcc
             # treats as no-ops; see the decorator whitelist above. Tests
@@ -707,7 +717,7 @@ class ImportLoweringMixin:
         dataclasses helpers such as ``replace`` still need a real runtime
         binding.
         """
-        import_module = _import_from_module_or_empty(stmt)
+        import_module = _absolute_import_from_module(stmt)
         compile_only = None
         if import_module == "abc":
             compile_only = frozenset({"ABC", "abstractmethod"})
@@ -741,8 +751,8 @@ class ImportLoweringMixin:
         (``except ImportError: Protocol = None``) is a module global instead,
         and CPython's import writes it before any later statement reads or
         rebinds it. typing's Generic, Protocol and TypeVar (the owned
-        _typing module's objects), typing.TYPE_CHECKING (False), abc.ABC
-        and abc.ABCMeta have run-time values; the other names stay unbound
+        _typing module's objects), typing.TYPE_CHECKING (False) and abc's
+        members have run-time values; the other names stay unbound
         (generation_lowering registers them for the module global's bound
         check).
         """
@@ -1352,7 +1362,7 @@ class ImportLoweringMixin:
         (``pcc.extern`` / ``pcc.ir`` / ``pcc.unsafe``) — in that
         case the names are compile-time markers and we register each
         one in a per-module registry without emitting any runtime IR."""
-        import_module = _import_from_module_or_empty(stmt)
+        import_module = _absolute_import_from_module(stmt)
         if self._is_extern_scaffold_import_module(import_module):
             self._register_extern_scaffold_imports(stmt)
             self._emit_ir_scaffold_provider_init(import_module, stmt.names)
@@ -1389,14 +1399,18 @@ class ImportLoweringMixin:
             if import_module == "typing":
                 self._register_typing_compile_time_aliases(stmt)
             if import_module == "abc":
-                # A local import is an executing assignment, not a module
-                # alias. Leave decorator-only names to class lowering.
-                members = []
-                if self.current_func_def is not None:
+                # A local import is an executing assignment. The names of a
+                # module-level one are compile-time aliases here and
+                # attributes of the module elsewhere.
+                members = list(stmt.names)
+                published = []
+                if self.current_func_def is None:
+                    members = []
                     for name, alias in stmt.names:
-                        if name in ("ABC", "ABCMeta", "get_cache_token", "update_abstractmethods"):
+                        if not self._import_stores_compile_time_value("abc." + name, alias or name):
                             members.append((name, alias))
-                _emit_abc_import(self, stmt.span, names=members)
+                            published.append(alias or name)
+                _emit_abc_import(self, stmt.span, names=members, published=published)
             self._bind_assigned_compile_time_import_values(stmt, import_module)
             return
         stmt_names = self._filter_runtime_import_from_names(stmt)

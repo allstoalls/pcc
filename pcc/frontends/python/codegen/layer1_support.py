@@ -124,13 +124,21 @@ def _import_from_level_or_zero(stmt) -> int:
     return level or 0
 
 
+def _absolute_import_from_module(stmt) -> str:
+    """The module of ``from M import ...``, "" for a relative import: the
+    ``.typing`` or ``.abc`` of a package is a module of its own."""
+    if _import_from_level_or_zero(stmt):
+        return ""
+    return _import_from_module_or_empty(stmt)
+
+
 def _import_from_binds_nothing_at_runtime(stmt) -> bool:
     """``from M import ...`` consumed at parse / type-inference time.
 
     Statement lowering emits no runtime binding for these modules, so no
     earlier pass may plan a runtime global for their names either.
     """
-    module = _import_from_module_or_empty(stmt)
+    module = _absolute_import_from_module(stmt)
     return bool(module) and (
         module.split(".")[0] in ("__future__", "typing", "abc", "click")
         or module == "pcc.extern"
@@ -957,7 +965,8 @@ def _populate_static_native_exports_2(out):
     }
     out["pcc.frontends.python.method_decorators"] = {
         "split_general_method_decorators": _function_export(
-            ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+            ("dyn",), (("dyn",), ("dyn",)),
+            (_export_arg("body", ("dyn",)), _export_arg("abstract", ("dyn",))),
         ),
         "drop_superseded_overloads": _function_export(
             ("dyn",),
