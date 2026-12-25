@@ -159,8 +159,13 @@ class ShardCollection:
 
     def __init__(self, root, shard, marker):
         self.root = Path(root).resolve()
-        self.known = set(test_files(self.root))
-        self.owned = set(shard_files(self.root, shard, marker))
+        # Each pytest process takes its own single checkout snapshot. Keep
+        # the unknown-file guard and the recorded ordered ownership list on
+        # that same snapshot rather than recomputing against another walk.
+        files = test_files(self.root)
+        self.known = set(files)
+        self.files = files_for_shard(files, shard, marker)
+        self.owned = set(self.files)
 
     def pytest_ignore_collect(self, collection_path):
         path = Path(collection_path)

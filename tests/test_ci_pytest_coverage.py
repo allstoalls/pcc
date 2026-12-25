@@ -61,6 +61,45 @@ def test_dedicated_torture_weight_does_not_claim_numbered_owner(monkeypatch):
     assert owners[0] == owners[1000000]
 
 
+def test_marker_builds_one_snapshot_and_one_plan_per_pytest_process(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    corpus = tmp_path / "tests"
+    corpus.mkdir()
+    for index in range(48):
+        (corpus / f"test_case_{index:02}.py").write_text("def test_dummy(): pass\n")
+    (corpus / shards.TORTURE_FILE.rsplit("/", 1)[-1]).write_text("def test_dummy(): pass\n")
+    original_files, original_plan = shards.test_files, shards.files_for_shard
+    known = original_files(tmp_path)
+    expected = original_plan(known, "1/24", "not integration")
+    count = {"inventory": 0, "plan": 0}
+    def inventory(root):
+        count["inventory"] += 1
+        return original_files(root)
+    def plan(files, shard, marker):
+        count["plan"] += 1
+        return original_plan(files, shard, marker)
+    monkeypatch.setattr(shards, "test_files", inventory)
+    monkeypatch.setattr(shards, "files_for_shard", plan)
+    monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(tmp_path / "report"))
+    monkeypatch.setenv("PCC_MARKER_PARTITION", "all")
+    monkeypatch.setenv("PCC_MARKER_SHARD", "1/24")
+    registered = {}
+    options = {"markexpr": "not integration", "numprocesses": 6, "dist": "loadgroup"}
+    config = SimpleNamespace(rootpath=tmp_path, getoption=options.__getitem__,
+                             pluginmanager=SimpleNamespace(register=lambda plugin, name: registered.update({name: plugin})))
+    markers.pytest_configure(config)
+    assert count == {"inventory": 1, "plan": 1}
+    owner = registered["pcc-marker-shard"]
+    assert owner.files == expected and owner.known == set(known) and owner.owned == set(expected)
+    for path in known:
+        assert owner.pytest_ignore_collect(tmp_path / path) is (None if path in expected else True)
+    new = corpus / "test_unplanned.py"
+    new.touch()
+    with pytest.raises(ValueError, match="outside the pytest shard inventory"):
+        owner.pytest_ignore_collect(new)
+
+
 @pytest.mark.parametrize("text", ["", None, "0/24", "25/24", "1", "1/0", "a/24", "1/24 ", "-1/24",
                                   "1/16", "1/20", *shards.TORTURE_SHARDS])
 def test_invalid_shard_is_refused(text):

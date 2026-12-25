@@ -33,7 +33,7 @@ from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
 )
 from scripts.ci_pytest_shards import (
-    DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard, shard_files,
+    DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard,
     torture_shard, torture_partition_inventory, validate_torture_inventory,
 )
 from scripts.ci_test_temp import fixture_directory
@@ -253,8 +253,9 @@ def pytest_configure(config):
     if shard:
         marker = config.getoption("markexpr")
         require(partition not in OWNERS, "an owner of single tests has no shards")
-        files = shard_files(config.rootpath, shard, marker)
-        config.pluginmanager.register(ShardCollection(config.rootpath, shard, marker), "pcc-marker-shard")
+        owner = ShardCollection(config.rootpath, shard, marker)
+        files = list(owner.files)
+        config.pluginmanager.register(owner, "pcc-marker-shard")
     if hasattr(config, "workerinput"):
         os.environ.pop("PCC_MARKER_SHARD", None)  # not for a pytest that a test starts
         cache = _marker_go_reference_cache(directory, config.workerinput.get("workerid"))
