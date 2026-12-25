@@ -38,9 +38,13 @@ def test_public_native_entries_use_local_literal_layouts_and_keep_gc0_bypass():
     # Construction and the slot append enter through a separate framed body,
     # taken only before the collector is configured.
     split = {"py_list_new", "py_list_from_static_items", "py_list_from_owned_roots", "py_list_append_from_slots"}
-    assert split < set(wrappers) and len(wrappers) == 32
+    assert split < set(wrappers) and len(wrappers) == 33
     required_gc0 = {"py_list_contains", "py_list_index", "py_list_index_range", "py_list_count", "py_list_remove", "py_list_pop"}
     for name, fn in wrappers.items():
+        if name in ("py_list_extend", "py_list_extend_items"):
+            # Both only say whether to ask the iterable for its length.
+            assert named_calls(fn) == ["c_abi_export", "_extend"]
+            fn = fs["_extend"]
         framed = fs["_" + name + "_framed"] if name in split else fn
         literals = {n.target.id: n.value.value for n in framed.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and isinstance(n.value, ast.Constant)}
         assert literals["native_frame_bytes"] == 40

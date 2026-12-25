@@ -56,9 +56,9 @@ def test_prior_method_foreign_local_does_not_taint_native_parameter(decorator):
     _assert_reads_module_global(foreign, "Decimal")
     assert "strict.nolib.stub" not in native
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
-    # One collector: a borrowed parameter is copied by the status-only
-    # local root copy (24ae31a11).
-    assert "@pcc_gc_root_copy_local(" in native
+    # The call borrows the parameter's own frame slot.
+    assert re.search(r"store ptr %signature\.addr\.[\d.]+, ptr %", native)
+    assert "@py_obj_call_keywords_borrowed_roots(" in native
     verify_ir_text(text)
 
 
