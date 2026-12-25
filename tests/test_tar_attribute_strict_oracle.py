@@ -59,7 +59,7 @@ def _source():
 def _method_ir(pool):
     body = '  br i1 true, label %work, label %bad\nwork:\n'
     callees = ('user_pcc_ir_ir_IRBuilder_call2', 'user_pcc_ir_ir_IRBuilder_sext',
-               oracle._METHOD_PREFIX + '_unsafe_expect_arity', oracle._METHOD_PREFIX + '_unsafe_ptr_arg',
+               oracle._METHOD_PREFIX + '_unsafe_expect_arity', oracle._ADDRESS_ARGUMENT_METHOD,
                oracle._METHOD_PREFIX + '_target_sys_platform_text',
                'user_pcc_frontends_python_codegen_ir_decl_helpers_IrDeclHelperMixin__declare_external_function')
     body += ''.join(f'  call ptr @{callee}()\n' for callee in callees)
@@ -1074,7 +1074,7 @@ def _check_owned_pointer_argument_calls():
     source = (Path(__file__).resolve().parents[1]
               / "pcc/frontends/python/codegen/unsafe_lowering.py").read_text()
     pool = _Pool()
-    method, args_name = pool.name('_unsafe_ptr_arg'), pool.name('args')
+    method, args_name = pool.name(oracle._ADDRESS_ARGUMENT), pool.name('args')
     other = pool.name('unrelated')
     setup, calls = [], []
     for number, index in enumerate((0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0)):
@@ -1128,7 +1128,7 @@ def _check_owned_pointer_argument_calls():
             oracle._require_bound_unsafe_ptr_arguments(source, pool.declarations, body.replace(old, new, 1))
     start = source.index('    def _emit_unsafe_file_mutation(')
     changed = source[:start] + source[start:].replace(
-        'self._unsafe_ptr_arg(expr.args[0])', 'self._unsafe_ptr_arg(expr.args[1])', 1)
+        'self._unsafe_address_arg(expr.args[0])', 'self._unsafe_address_arg(expr.args[1])', 1)
     with pytest.raises(AssertionError):
         oracle._require_bound_unsafe_ptr_arguments(changed, pool.declarations, body)
 

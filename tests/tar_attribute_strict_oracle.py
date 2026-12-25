@@ -26,6 +26,10 @@ _METHOD_PREFIX = "user_" + _UNSAFE.replace(".", "_") + "_UnsafeIntrinsicMixin_"
 MUTATION_METHOD = _METHOD_PREFIX + "_emit_unsafe_file_mutation"
 DISPATCH_METHOD = _METHOD_PREFIX + "_emit_unsafe_intrinsic_call"
 _POINTER_ARGUMENT_METHOD = _METHOD_PREFIX + "_unsafe_ptr_arg"
+# The file operations take their operands through this one, which converts a
+# tagged address and leaves everything else to _unsafe_ptr_arg.
+_ADDRESS_ARGUMENT = "_unsafe_address_arg"
+_ADDRESS_ARGUMENT_METHOD = _METHOD_PREFIX + _ADDRESS_ARGUMENT
 _PLATFORM_TEXT_METHOD = _METHOD_PREFIX + "_target_sys_platform_text"
 
 # The approved source branch is deliberately frozen rather than reconstructed
@@ -37,8 +41,8 @@ if intrinsic == "utime_file":
         raise NotImplementedError(
             "pcc.unsafe.utime_file supports owned Windows/Linux and Darwin libSystem"
         )
-    path = self._unsafe_ptr_arg(expr.args[0])
-    times = self._unsafe_ptr_arg(expr.args[1])
+    path = self._unsafe_address_arg(expr.args[0])
+    times = self._unsafe_address_arg(expr.args[1])
     function = self._declare_external_function("utime", _I32, [_CSTR, _CSTR])
     raw = self.builder.call(function, [path, times], name=self._fresh("unsafe.utime_file.i32"))
     return self.builder.sext(raw, _I64, name=self._fresh("unsafe.utime_file"))
@@ -655,9 +659,10 @@ def _method_code_descriptors(section, method_name, argument_names):
 
 def _require_method_class_binding(section, initializer_body, symbol, *, require_metadata=False):
     """Prove this real unsafe method's callable, signature and class owner."""
-    assert symbol in (MUTATION_METHOD, DISPATCH_METHOD, _POINTER_ARGUMENT_METHOD, _PLATFORM_TEXT_METHOD)
-    short_signature = symbol in (_POINTER_ARGUMENT_METHOD, _PLATFORM_TEXT_METHOD)
-    argument_names = (('self', 'expr') if symbol == _POINTER_ARGUMENT_METHOD else
+    argument_methods = (_POINTER_ARGUMENT_METHOD, _ADDRESS_ARGUMENT_METHOD)
+    assert symbol in (MUTATION_METHOD, DISPATCH_METHOD, _PLATFORM_TEXT_METHOD, *argument_methods)
+    short_signature = symbol in (_PLATFORM_TEXT_METHOD, *argument_methods)
+    argument_names = (('self', 'expr') if symbol in argument_methods else
                       ('self',) if symbol == _PLATFORM_TEXT_METHOD else ('self', 'intrinsic', 'expr'))
     count = len(argument_names)
     descriptor_type = f'[{11 + 4 * count} x ptr]'
@@ -758,7 +763,7 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
     """Prove the observed owned bound-call ABI of the file-mutation helper.
 
     This is deliberately not a general dynamic-call exemption. The source
-    has thirteen exact self._unsafe_ptr_arg(expr.args[index]) calls, including
+    has thirteen exact self._unsafe_address_arg(expr.args[index]) calls, including
     the pointer pairs in symlink_file and utimens_file. Each emitted
     call must consume its own rooted argument tuple and produce a distinct
     owned result; the utime_file pair (positions 6/7) feeds the same call2.
@@ -766,12 +771,12 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
     mutation, _dispatch = _method_source(source)
     source_calls = [node for node in ast.walk(mutation) if isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == '_unsafe_ptr_arg']
+                    and node.func.attr == _ADDRESS_ARGUMENT]
     source_calls.sort(key=lambda node: (node.lineno, node.col_offset))
     indices = (0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0)
     assert len(source_calls) == len(indices)
     for node, index in zip(source_calls, indices):
-        expected = ast.parse(f'self._unsafe_ptr_arg(expr.args[{index}])', mode='eval').body
+        expected = ast.parse(f'self.{_ADDRESS_ARGUMENT}(expr.args[{index}])', mode='eval').body
         assert ast.dump(node, include_attributes=False) == ast.dump(expected, include_attributes=False)
     assignments = {}
     lines = body.splitlines()
@@ -781,7 +786,8 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
             token = next(iter(_tokens(match[1])))
             assert token not in assignments, (token, 'duplicate SSA definition')
             assignments[token] = match[2]
-    names = _binding_cstrings(section, '_unsafe_ptr_arg')
+    names = _binding_cstrings(section, _ADDRESS_ARGUMENT)
+    name_size = len(_ADDRESS_ARGUMENT) + 1
     arg_names = _binding_cstrings(section, 'args')
     assert names
     whole = _Flow(body, exact_addresses=True)
@@ -801,16 +807,16 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
 
     getters = [(result, args, instruction) for result, callee, args, instruction in whole.calls
                if callee == 'py_obj_getattr' and result and len(args) == 2
-               and has_address(args[1], names, 16)]
+               and has_address(args[1], names, name_size)]
     loaders = [(result, args, line) for result, callee, args, line in whole.calls
                if result and callee == 'py_obj_load_method_snapshot' and len(args) >= 2
-               and has_address(args[1], names, 16)]
+               and has_address(args[1], names, name_size)]
     if loaders:
         assert not getters and len(loaders) == len(indices)
         # Check both sides of the bound-self branch, including the shared
         # result, before proving the one-item source tuples below.
         sites = _exact_loaded_bound_method_sites(
-            section, body, '_unsafe_ptr_arg', len(indices), assignments, whole, loaders)
+            section, body, _ADDRESS_ARGUMENT, len(indices), assignments, whole, loaders)
         getters = loaders
     else:
         assert arg_names
@@ -998,7 +1004,7 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
               for result, _args, instruction in loaders]
     assert starts == sorted(set(starts))
     seen = set()
-    snapshot = method in ('_unsafe_ptr_arg', 'call')
+    snapshot = method in (_ADDRESS_ARGUMENT, 'call')
     invocation = 'py_obj_call_method_snapshot' if snapshot else 'py_obj_call_method'
     registration = 'pcc_gc_frame_enter_lifo_local'
     registrations = [(c, a) for _r, c, a, _ in whole.calls
@@ -1396,6 +1402,31 @@ def _require_pointer_argument_helper(source, section, definition):
     _literal(section, body, 'unsafe.ptr.cast')
 
 
+_ADDRESS_ARGUMENT_SOURCE = """
+ptr = self._unsafe_ptr_arg(expr)
+expr_ty = getattr(expr, "ty", None)
+if not (isinstance(expr_ty, DynType) and self._raw_addresses_are_ints()):
+    return ptr
+"""
+
+
+def _require_address_argument_helper(source, section, definition):
+    """An operand is what _unsafe_ptr_arg gives, or its untagged address."""
+    owner = next(node for node in ast.parse(source).body
+                 if isinstance(node, ast.ClassDef) and node.name == 'UnsafeIntrinsicMixin')
+    method, = (node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == _ADDRESS_ARGUMENT)
+    expected = ast.parse(_ADDRESS_ARGUMENT_SOURCE).body
+    assert ast.get_docstring(method) is not None
+    assert [ast.dump(node, include_attributes=False) for node in method.body[1:1 + len(expected)]] == [
+        ast.dump(node, include_attributes=False) for node in expected]
+    body = definition.group('body')
+    if re.search(r'\bcall\b[^\n]*' + _reference(_POINTER_ARGUMENT_METHOD) + r'\(', body) is None:
+        _dynamic_attribute_call(section, body, '_unsafe_ptr_arg', receiver={'%self'})
+    for operation in ('ptrtoint', 'and_', 'icmp_unsigned', 'inttoptr'):
+        _call(body, 'user_pcc_ir_ir_IRBuilder_' + operation)
+    assert not re.search(r'@"?py_exc_new', body)
+
+
 def require_tar_unsafe_methods(source, section, initializer_body, require_definition):
     """Only these two real compiler methods may contain their own NI branches."""
     _method_source(source)
@@ -1423,26 +1454,30 @@ def require_tar_unsafe_methods(source, section, initializer_body, require_defini
                    _METHOD_PREFIX + "_unsafe_expect_arity"):
         _call(body, callee)
     pointer_symbols = []
-    if re.search(r'\bcall\b[^\n]*' + _reference(_POINTER_ARGUMENT_METHOD) + r'\(', body) is None:
+    if re.search(r'\bcall\b[^\n]*' + _reference(_ADDRESS_ARGUMENT_METHOD) + r'\(', body) is None:
         _require_bound_unsafe_ptr_arguments(source, section, body)
-        helper = _definition(section, _POINTER_ARGUMENT_METHOD)
-        assert re.fullmatch(r'\s+(?:external\s+)?ptr\s+', helper.group('header'))
-        assert helper.group('args') == 'ptr %self, ptr %expr'
-        _require_pointer_argument_helper(source, section, helper)
-        adapter = _POINTER_ARGUMENT_METHOD + '_method_native_adapter'
-        adapter_definition = _definition(section, adapter)
-        assert re.fullmatch(r'\s+(?:external\s+)?ptr\s+', adapter_definition.group('header'))
-        adapter_args = adapter_definition.group('args').split(',')
-        assert len(adapter_args) == 2 and all(re.match(r'\s*ptr\s+%', arg) for arg in adapter_args)
-        _call(adapter_definition.group('body'), _POINTER_ARGUMENT_METHOD)
-        _require_method_class_binding(section, initializer_body, _POINTER_ARGUMENT_METHOD)
-        # The exact two invalid-type branches above are intentional and
-        # locally proved; the unchanged generic strict oracle applies to
-        # the adapter and all of the previous required definitions.
-        require_definition(section, adapter)
-        pointer_symbols.extend((_POINTER_ARGUMENT_METHOD, adapter))
+        for symbol in (_ADDRESS_ARGUMENT_METHOD, _POINTER_ARGUMENT_METHOD):
+            helper = _definition(section, symbol)
+            assert re.fullmatch(r'\s+(?:external\s+)?ptr\s+', helper.group('header'))
+            assert helper.group('args') == 'ptr %self, ptr %expr'
+            if symbol == _POINTER_ARGUMENT_METHOD:
+                # Its exact two invalid-type branches are intentional and
+                # locally proved, so the generic strict oracle leaves it out.
+                _require_pointer_argument_helper(source, section, helper)
+            else:
+                _require_address_argument_helper(source, section, helper)
+                require_definition(section, symbol)
+            adapter = symbol + '_method_native_adapter'
+            adapter_definition = _definition(section, adapter)
+            assert re.fullmatch(r'\s+(?:external\s+)?ptr\s+', adapter_definition.group('header'))
+            adapter_args = adapter_definition.group('args').split(',')
+            assert len(adapter_args) == 2 and all(re.match(r'\s*ptr\s+%', arg) for arg in adapter_args)
+            _call(adapter_definition.group('body'), symbol)
+            _require_method_class_binding(section, initializer_body, symbol)
+            require_definition(section, adapter)
+            pointer_symbols.extend((symbol, adapter))
     else:
-        _call(body, _POINTER_ARGUMENT_METHOD)
+        _call(body, _ADDRESS_ARGUMENT_METHOD)
     if re.search(r'\bcall\b[^\n]*' + _reference(_PLATFORM_TEXT_METHOD) + r'\(', body) is None:
         _require_bound_platform_text(source, section, body)
         helper = _definition(section, _PLATFORM_TEXT_METHOD)
