@@ -203,6 +203,7 @@ py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 _object_new_cache_mutex = extern("pcc_class_object_new_cache_mutex", (), c_ptr)
 _object_new_captures = extern("pcc_class_object_new_captures", (), c_ptr)
+_allocator_describe = extern("pcc_class_allocator_describe", (c_ptr, c_ptr), c_int64)
 _object_member_captures = extern("pcc_class_object_member_captures", (c_ptr,), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
@@ -1302,6 +1303,9 @@ def _number_type_install_new(slots, tokens, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("number allocator allocation failed"))
+    if _allocator_describe(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE),
+            load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)) != 0:
+        return -1
     store_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE,
         py_staticmethod_new(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)))
     if _special_adopt(slots, tokens, _NUMBER_TYPE_DESCRIPTOR) != 0:
