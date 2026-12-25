@@ -331,8 +331,75 @@ print(A.who, A.__mro__, S.who, local())
 """,
 }
 
+# A dataclass's __init__ has the annotations of its bases' modules, texts included.
+DATACLASS_BASES = {
+    "main.py": """import inspect
+from dataclasses import dataclass, field
+
+import other
+from other import Wide
+from shapes import Named, Shape
+
+
+@dataclass
+class Circle(Named):
+    radius: float = 1.0
+    size: int = 3
+
+
+@dataclass(frozen=True)
+class Deep(Wide):
+    depth: int = field(default=9, kw_only=True)
+
+
+@dataclass
+class Dotted:
+    x: other.Size
+
+
+for cls in (Shape, Named, Circle, other.Size, Wide, Deep):
+    print(cls.__name__, inspect.signature(cls))
+    print("   ", cls.__init__.__annotations__)
+print(Circle("c"), Circle("c", 1, 5).scaled, Deep(1, depth=2), Named("n"))
+""",
+    "shapes.py": '''"""Mentions no reader: the program's reader keeps these annotations."""
+from __future__ import annotations
+
+from dataclasses import InitVar, dataclass, field
+
+import other
+
+
+@dataclass
+class Shape:
+    name: str
+    size: other.Size | None = None
+    scale: InitVar[int] = 2
+    tags: list[str] = field(default_factory=list, init=False)
+
+    def __post_init__(self, scale):
+        self.scaled = scale
+
+
+class Named(Shape):
+    pass
+''',
+    "other.py": """from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Size:
+    width: int
+    height: int = 0
+
+
+class Wide(Size):
+    pass
+""",
+}
+
 PROGRAMS = {"shadowed_import": SHADOWED_IMPORT, "receiver_class": RECEIVER_CLASS, "import_function": IMPORT_FUNCTION,
-            "abc_names": ABC_NAMES, "own_abc": OWN_ABC}
+            "abc_names": ABC_NAMES, "own_abc": OWN_ABC, "dataclass_bases": DATACLASS_BASES}
 
 
 @pytest.mark.integration

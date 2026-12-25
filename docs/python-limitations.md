@@ -42,7 +42,8 @@ string, has its result converted.
 Compiled functions keep their annotations in a program that has code to read
 them (`__annotations__`, `inspect.signature`, `help`). The functions of pcc's
 own library keep theirs only in a module that reads them itself. The signature
-of a compiled dataclass has none.
+of a compiled dataclass shows a field's `default_factory` itself, not
+`<factory>`.
 
 ## Namespaces and imports
 
