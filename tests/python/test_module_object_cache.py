@@ -181,6 +181,15 @@ def test_a_method_named_like_a_module_does_not_refer_to_it():
     assert seen == ["copy", "json"]
 
 
+def test_an_export_named_like_a_module_does_not_refer_to_it():
+    exports = {"keyword": {"kind": "class", "class_name": "keyword", "base_names": ["AST"]},
+               "decode": {"kind": "function", "ret_ty": ["class", "Decoder", "json", [], []]}}
+    seen = []
+    converted = pipeline_exports._row_module_references(
+        json.loads(json.dumps(exports)), {"keyword", "decode", "json"}, seen)
+    assert seen == ["json"] and converted == pipeline_exports._native_export_from_wire(exports)
+
+
 @pytest.mark.parametrize("question,change", [
     ("program\tno\tother", {"names": NAMES + ("other",)}),
     ("program\tyes\tgamma", {"names": NAMES[:3]}),
