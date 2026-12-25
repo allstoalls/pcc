@@ -458,7 +458,6 @@ in `TreeBuilder.close()`, which refuses a tree without an element.
 | `Lib/xml/sax/_exceptions.py` | 4699 | `26564d5742496196d17a4a0ee135d28f652ec81742cf2fa4bff83e64323578ac` |
 | `Lib/xml/sax/expatreader.py` | 16276 | `38f98fd3ddf8e48458d4776d7c373d7142fb4e57d5648b4500048408edd99db1` |
 | `Lib/xml/sax/handler.py` | 15854 | `5d8b2355eae4e519f3938851878a5587b2ab884deebc0cf960a66a2923eb8f6a` |
-| `Lib/xml/sax/saxutils.py` | 12348 | `8f5619903cd3711855686283d8f6b96a4c30907e56010d408dd056bf0c88ffc5` |
 | `Lib/xml/sax/xmlreader.py` | 12685 | `06c01faae400b8c039543ce3cae2fbafe4eb7c7e8bf93b7c02842756dc0b02ff` |
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |

@@ -43,7 +43,7 @@ _UNCHANGED = (
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ("multiprocessing", "xml")
-    for path in (_STDLIB / folder).rglob("*.py")))
+    for path in (_STDLIB / folder).rglob("*.py") if path.name != "saxutils.py"))
 
 _PROGRAMS = {
     "random": r'''

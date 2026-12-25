@@ -2749,6 +2749,9 @@ _UNLINKED_PROVIDER_EDGES = {
     "zipapp": ("argparse",),  # its command line
     "zipfile": ("argparse", "py_compile", "runpy"),  # PyZipFile; its command line
     "zipimport": ("importlib",),  # its get_resource_reader
+    "xml.sax": ("builtins", "xml.sax.expatreader"),  # make_parser, which imports by name
+    "xml.sax.saxutils": ("urllib",),  # prepare_input_source, for a source that is no file
+    "xml.sax.xmlreader": ("xml.sax.saxutils",),  # IncrementalParser.parse
     "xmlrpc.server": ("urllib.request",),  # its pages are never those of a module
 }
 
@@ -2779,6 +2782,15 @@ _NAMED_PROVIDER_EDGES = tuple([
         ("typing", "evaluate"), ("typing", "evaluate_forward_ref"), ("typing", "get_type_hints"),
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
+]) + tuple([
+    ("xml.sax", name, "xml.sax.expatreader") for name in ("make_parser", "parse", "parseString", "expatreader")
+]) + tuple([
+    (provider, name, target)
+    for provider, name, targets in (
+        ("xml.sax.saxutils", "prepare_input_source", ("urllib.parse", "urllib.request")),
+        ("xml.sax.xmlreader", "IncrementalParser", ("urllib.parse", "urllib.request", "xml.sax.saxutils")),
+    )
+    for target in targets
 ]) + (
     ("ast", ".main", "argparse"),
     ("ast", ".dump", "_colorize"),

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys as _native_sys
 
-from _namespace import SimpleNamespace as _SimpleNamespace
+from _namespace import SimpleNamespace as _SimpleNamespace, give_module_constructor as _give_module_constructor
 from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
 
@@ -196,6 +196,7 @@ __stdin__ = _native_sys.__stdin__
 __stdout__ = _native_sys.__stdout__
 __stderr__ = _native_sys.__stderr__
 path = _native_sys.path
+_give_module_constructor(type(_native_sys))
 # The folder that starts sys.path, which runpy takes away for the library's
 # command lines, and that of the library's sources, which a program does not have.
 _path0 = path[0] if path else None
