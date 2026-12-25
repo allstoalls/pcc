@@ -1499,13 +1499,18 @@ def _object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 @c_abi_export("pcc_class_object_missing_attribute")
 def _object_missing_attribute(receiver, text, tail) -> c_ptr:
+    # The receiver can be of any builtin type: object.__setattr__((1,), "a", 2).
+    shown = py_obj_type_name(receiver)
+    if ptr_is_null(shown) != 0:
+        return null()
     parts = stack_alloc(5 * C_POINTER_SIZE)
     store_ptr(parts, 0, cstr("'"))
-    store_ptr(parts, C_POINTER_SIZE, _object_type_name(receiver))
+    store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
     store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' object has no attribute '"))
     store_ptr(parts, 3 * C_POINTER_SIZE, text)
     store_ptr(parts, 4 * C_POINTER_SIZE, tail)
     _super_raise_message(6, parts, 5)
+    py_decref(shown)
     pcc_attribute_error_context(receiver, text)
     return null()
 
