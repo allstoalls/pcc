@@ -40,6 +40,18 @@ TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
 TypeError: must be real number, not scalarprobe.Letters
 TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
 TypeError: must be real number, not scalarprobe.Pair TypeError: type scalarprobe.Pair doesn't define __trunc__ method
+neg(scalarprobe.Measure) pos(scalarprobe.Measure) invert(scalarprobe.Measure) Measure.add(int, scalarprobe.Measure) Measure.multiply(scalarprobe.Measure, int)
+TypeError: bad operand type for unary -: 'scalarprobe.Letters'
+TypeError: bad operand type for unary -: 'scalarprobe.Octets'
+TypeError: bad operand type for unary +: 'scalarprobe.Letters'
+TypeError: bad operand type for unary +: 'scalarprobe.Octets'
+TypeError: bad operand type for unary ~: 'scalarprobe.Letters'
+TypeError: bad operand type for unary ~: 'scalarprobe.Octets'
+TypeError: bad operand type for abs(): 'scalarprobe.Letters'
+TypeError: bad operand type for abs(): 'scalarprobe.Octets'
+bytearray(b'<raw') True [1, 't', 'e', 'x', 't'] True b'raw>' b'<raw' TypeError: unsupported operand type(s) for +: 'int' and 'scalarprobe.Octets'
+bytearray(b'<raw<raw') True 10 True
+Measure.add(bytearray, scalarprobe.Measure) Measure.multiply(list, scalarprobe.Measure) 8 10
 True True False
 FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/x' ["text", 2.25, {"text": 2.25}]
 TypeError: Object of type Pair is not JSON serializable error: required argument is not an integer b'\x02\x00\x00\x00'
@@ -66,3 +78,10 @@ ValueError: Zero padding is not allowed in complex format specifier
 ValueError: Zero padding is not allowed in complex format specifier
 ValueError: '=' alignment flag is not allowed in complex format specifier
 ValueError: '=' alignment flag is not allowed in complex format specifier
+True False False True False ('float', 3.75, '2.25')
+False False False False False ('other',)
+False False True False False ('complex', (3-4j))
+False False False False True ('other',)
+False False False False False ('other',)
+True False False True False ('float', 4.0, '2.5')
+False True False True False ('int', 2)

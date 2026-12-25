@@ -7,6 +7,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import BoolLit, BoolType, Call, Expr, FloatType, IntType
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.operand_owner import own_operand
 
 
 _I8 = ir.IntType(8)
@@ -240,6 +241,7 @@ class PrintLoweringMixin:
             obj = marshal.marshal_to_object(
                 self.builder, self.module, self.runtime, value, arg_ty
             )
+        obj = own_operand(self, arg, obj)
         self.builder.call(self.runtime["py_print"], [obj])
         # py_print borrows (py_print_fmt.c: format + newline, no refcount
         # traffic), so an argument that produced a fresh reference is still

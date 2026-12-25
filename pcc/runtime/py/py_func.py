@@ -2971,7 +2971,23 @@ def _vector_finish_owned(frame, owned: int, entry_name, result):
     return result
 
 
-def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs) -> int:
+def _vector_named_word(words, count: int, name):
+    """The value of the keyword ``name`` among the slots of a call, or NULL."""
+    index: int = 0
+    while index < count:
+        if ptr_eq(load_ptr(words, (count + index) * C_POINTER_SIZE), name) != 0:
+            return load_ptr(load_ptr(words, index * C_POINTER_SIZE), 0)
+        index = index + 1
+    # Another module has its own object of the same name.
+    index = 0
+    while index < count:
+        if py_str_eq(name, load_ptr(words, (count + index) * C_POINTER_SIZE)) != 0:
+            return load_ptr(load_ptr(words, index * C_POINTER_SIZE), 0)
+        index = index + 1
+    return null()
+
+
+def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, count: int) -> int:
     """Fill the words of the formals that got no positional argument.
 
     Each takes the keyword of its name or its plain default. Returns the mask
@@ -2981,7 +2997,11 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs) -> int:
     The captures pair is written when a function is made and never replaced,
     and the caller owns the function, or the pair that it saved, until the
     call has returned. So the frame borrows a default as it borrows the inner
-    captures. A keyword's value is owned: the callee may reach the mapping.
+    captures. The value of a keyword in ``kwargs`` is owned: the callee may
+    reach the mapping. ``words``, when it is not NULL, has the call's
+    ``count`` keywords instead: the slots of their values, then their names.
+    The caller keeps those slots as it keeps the positional ones, so they are
+    borrowed too.
     """
     sig = _tuple_borrow_known(captures, 1)
     if _signature_valid(sig) == 0:
@@ -2997,7 +3017,9 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs) -> int:
             return -1
         part = part + 1
     keywords: int = 0
-    if _is_none_or_null(kwargs) == 0:
+    if ptr_is_null(words) == 0:
+        keywords = count
+    elif _is_none_or_null(kwargs) == 0:
         if _is_dict(kwargs) == 0:
             return -1
         keywords = py_dict_len(kwargs)
@@ -3009,10 +3031,14 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs) -> int:
         word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
         # PCC_FUNC_KIND_POS_ONLY takes no keyword.
         if taken < keywords and ptr_eq(_tuple_borrow_known(kinds, index), int_to_ptr(3)) == 0:
-            store_ptr(word, 0, py_dict_get(kwargs, _tuple_borrow_known(names, index)))
+            if ptr_is_null(words) == 0:
+                store_ptr(word, 0, _vector_named_word(words, count, _tuple_borrow_known(names, index)))
+            else:
+                store_ptr(word, 0, py_dict_get(kwargs, _tuple_borrow_known(names, index)))
         if ptr_is_null(load_ptr(word, 0)) == 0:
             taken = taken + 1
-            owned = owned | (1 << index)
+            if ptr_is_null(words) != 0:
+                owned = owned | (1 << index)
         elif _signature_default_kind(_tuple_borrow_known(has_defaults, index)) == 1:
             store_ptr(word, 0, _tuple_borrow_known(defaults, index))
         if ptr_is_null(load_ptr(word, 0)) != 0:
@@ -3039,9 +3065,17 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
     forwards the context of its call, so its function runs as if called
     itself. The positional values are
     ``self_obj``, unless that is NULL, and ``n`` more: the items of the tuple
-    ``args``, or what stands in the slots that ``sources`` points at. The
-    caller has stored 0 in ``handled_out``.
+    ``args``, or what stands in the slots that ``sources`` points at. After
+    those slots ``sources`` may have ``n >> 8`` keywords: the slots of their
+    values, then their names. The caller has stored 0 in ``handled_out``.
     """
+    words = null()
+    count: int = 0
+    if ptr_is_null(sources) == 0:
+        count = n >> 8
+        n = n & 255
+        if count > 0:
+            words = ptr_add(sources, n * C_POINTER_SIZE)
     function = method
     receiver = null()
     roles: int = load_i32(function, PYOBJECTHEADER_FLAGS_OFFSET)
@@ -3118,8 +3152,8 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
         index = index + 1
     owned: int = 0
     named: int = 1 if _is_none_or_null(kwargs) == 0 else 0
-    if given < arity or named != 0:
-        owned = _vector_bind_rest(frame, captures, given, arity, kwargs)
+    if given < arity or named != 0 or count > 0:
+        owned = _vector_bind_rest(frame, captures, given, arity, kwargs, words, count)
         if owned < 0:
             pcc_gc_frame_leave(frame)
             if named != 0 and py_err_occurred() != 0:
@@ -3164,6 +3198,22 @@ def py_func_try_vector_call_keywords(function, self_obj, args, kwargs, snapshot,
             return null()
         n = load_i64(args, PYTUPLEOBJECT_LEN_OFFSET)
     return _vector_call_bound(function, self_obj, args, null(), n, kwargs, snapshot, handled_out)
+
+
+@c_abi_export("py_func_try_vector_call_named_roots")
+def py_func_try_vector_call_named_roots(function, self_obj, sources, counts: i64, snapshot, handled_out):
+    """`py_func_try_vector_call_method_roots` with ``counts >> 8`` keywords.
+
+    ``sources`` points at the slots of the ``counts & 255`` positional values
+    and of the keyword values, then has the keywords' names. The caller owns
+    all of them, and ``snapshot`` if it has one, until the call has returned.
+    """
+    store_i64(handled_out, 0, 0)
+    if ptr_is_null(function) != 0 or is_tagged_int(function) != 0 or py_err_occurred() != 0:
+        return null()
+    if load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    return _vector_call_bound(function, self_obj, null(), sources, int(counts), null(), snapshot, handled_out)
 
 
 @c_abi_export("py_func_try_vector_call_method")

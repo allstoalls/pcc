@@ -164,11 +164,12 @@ def test_shadowed_import_cannot_be_used_by_intrinsic_binding():
 @pytest.mark.pcc_gate(env="PCC_GO_MATH_BITS_SOURCE_ROOT")
 def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
     """All original bytealg.go bytes, original CPU package and real owned CPU
-    source bindings. Observe sema only: admit the finite union checks, but
-    MakeNoZero still requires an owned implementation and ABI, not project admission.
+    source bindings. Observe sema only: the finite union checks must retain
+    the distinct native MakeNoZero obligation until its actual binding is supplied.
     """
     from scripts import ci_go_math_bits_project as project, go_std_closure
     from pcc.frontends.go.native_cpu import cpu_bindings_from_plan
+    from pcc.frontends.go.native_bytealg import bytealg_bindings_from_plan
     from pcc.frontends.go.packages import SourceInstance, analyze_source_instances
     from pcc.frontends.go.sema import Analyzer
     from pcc.frontends.go.slice_proof import BoundedByteCallerRequest, StaticOptionCatalogRequest
@@ -212,19 +213,26 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
         "offsetX86HasAVX2": 68, "offsetX86HasPOPCNT": 91,
     }.items()}
 
-    # The complete original selected bytealg source package still fails
-    # closed. Its exact finite union no longer masks the distinct owned
-    # implementation/ABI obligation of the bodyless MakeNoZero declaration.
-    # This does not qualify the byte slice value representation or assembly.
+    # The exact original declaration now has an actual separately generated
+    # owned object and explicit managed result ABI. Admit that original file
+    # only with the checked binding; the full selected assembly/slice package
+    # is still independently subject to its own real source frontier.
+    byte_owner = bytealg_bindings_from_plan(plan)
+    instances["internal/bytealg"] = SourceInstance(
+        "internal/bytealg", ((original_name, original.decode()),),
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"}, byte_owner,
+    )
+    analyzed_bytealg = analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
+    assert "internal/bytealg" in analyzed_bytealg
     instances["internal/bytealg"] = SourceInstance(
         "internal/bytealg", plan.units("internal/bytealg"),
-        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"},
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"}, byte_owner,
     )
     with pytest.raises(UnsupportedGo) as whole:
         analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
     assert whole.value.code == "go.unsupported.external-function-owner", str(whole.value)
     assert (whole.value.filename, whole.value.line, whole.value.column) == (
-        original_name, 123, 6)
+        "src/internal/bytealg/compare_native.go", 12, 6), str(whole.value)
 
     # The untouched upstream package that declares the unsafe.Pointer headers
     # passes: it declares the records and stores none of them.

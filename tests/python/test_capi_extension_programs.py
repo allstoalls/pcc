@@ -31,6 +31,8 @@ CASES = {
     "copied_objects": ("capi_copied_objects_probe.c", "copyprobe", {"_PySequence_Repeat", "_PySequence_Concat"}),
     # Scalar types: float and complex subtypes, __index__, comparisons that give no bool.
     "scalar_types": ("capi_scalar_types_probe.c", "scalarprobe", {"_PyObject_RichCompare", "_PyModule_AddType"}),
+    # __class_getitem__ of C types, with and without a C metatype, and Py_GenericAlias.
+    "generic_types": ("capi_generic_types_probe.c", "genericprobe", {"_Py_GenericAlias", "_PyObject_GetItem"}),
 }
 
 
@@ -52,3 +54,29 @@ def test_cpython_reference(case, tmp_path):
 def test_owned_extension(case, tmp_path, pcc_runtime_archive, monkeypatch):
     _extension, name, symbols = CASES[case]
     run_native(tmp_path, name, *sources(case), symbols, pcc_runtime_archive, monkeypatch)
+
+
+# The name `import a.b` binds is the package's, also when `b` is an extension.
+IN_PACKAGE = """import probepkg.genericprobe
+print(probepkg.level, probepkg.__name__, probepkg.genericprobe.Typed.__name__)
+def local():
+    import probepkg.genericprobe
+    return probepkg.level
+import probepkg.genericprobe as leaf
+print(local(), leaf is probepkg.genericprobe, leaf.__name__)
+"""
+IN_PACKAGE_OUTPUT = "package probepkg Typed\npackage True probepkg.genericprobe\n"
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if os.name == "posix" else "requires a C compiler driver")
+def test_cpython_reference_of_an_extension_in_a_package(tmp_path):
+    run_reference(tmp_path, "genericprobe", sources("generic_types")[0], IN_PACKAGE, IN_PACKAGE_OUTPUT,
+                  package="probepkg")
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NO_SHARED_LINKER)
+def test_owned_extension_in_a_package(tmp_path, pcc_runtime_archive, monkeypatch):
+    run_native(tmp_path, "genericprobe", sources("generic_types")[0], IN_PACKAGE, IN_PACKAGE_OUTPUT,
+               CASES["generic_types"][2], pcc_runtime_archive, monkeypatch, package="probepkg")

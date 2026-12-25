@@ -105,12 +105,11 @@ def test_simple_keyword_route_uses_owned_loaded_target(tmp_path):
     for name in ('dynamic','known','chained'):
         body = _body(text, name)
         assert re.search(r"\bcall\b[^\n]*@py_obj_load_method\(", body)
-        assert re.search(r"\bcall\b[^\n]*@py_obj_call_method_kwargs\(", body)
-        assert re.search(r"\bcall\b[^\n]*@py_obj_call_slots\(", body)
+        assert re.search(r"\bcall\b[^\n]*@py_obj_call_keywords_borrowed_roots\([^\n]*, ptr null\)", body)
+        assert not re.search(r"\bcall\b[^\n]*@py_(?:dict|tuple)_", body)
     body = _body(text, 'ordered')
     assert '@py_obj_load_method_snapshot(' in body
-    assert '@py_obj_call_method_snapshot(' in body
-    assert '@py_obj_call_slots(' in body
+    assert re.search(r"@py_obj_call_keywords_borrowed_roots\([^\n]*, ptr %[^,\n]*snapshot[^,\n]*\)", body)
     body = _body(text, 'unpacked')
     assert '@py_obj_getattr(' in body
     assert '@py_obj_call_method_snapshot(' not in body

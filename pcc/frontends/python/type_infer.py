@@ -656,6 +656,8 @@ _POINTER_INTRINSICS: frozenset[str] = frozenset({
     "call_ptr3", "call_ptr4", "call_ptr_ptr_i64", "call_ptr_ptr_ptr_i32",
     "call_ptr_ptr_ptr_i64_ptr", "call_ptr_i64_i64", "darwin_errno_location",
     "dynamic_library_close", "getenv", "va_start",
+    "target_sys_platform", "target_platform_machine",
+    "windows_full_path", "windows_real_path",
 })
 
 

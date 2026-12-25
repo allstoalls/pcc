@@ -11,7 +11,7 @@ from .branches import walk
 from .diagnostics import UnsupportedGo
 from .lowering import Lowerer, ir_type
 from .packages import parse_package
-from .scalar_slice_runtime import ScalarSliceRuntime, _BAD_LAYOUT
+from .scalar_slice_runtime import ScalarSliceRuntime, _BAD_LAYOUT, _OVERFLOW
 from .sema import Analyzer, validate_value_types
 from .slice_proof import scalar_slice_owner_group
 from .types import Results, SliceType, is_integer, integer_signed
@@ -53,7 +53,15 @@ class _ScalarGroupLowerer(Lowerer):
         self.proofs = proofs
         self.native = native
         self.runtime = ScalarSliceRuntime(self.module)
-        self.append = self.runtime.append_owned_state_function("uintptr")
+        # The source-bound byte result is allocated by its own native object,
+        # so this consumer needs only read/data/drop, never the uintptr grow path.
+        if any(binding.result_carrier for binding in native.values()):
+            self.append = None
+            ir.Function(self.module, ir.FunctionType(ir.VoidType(), [_POINTER]), "pcc_rt_managed_drop")
+            ir.Function(self.module, ir.FunctionType(_POINTER, [_POINTER]), "pcc_rt_managed_data")
+            ir.Function(self.module, ir.FunctionType(_I64, [_POINTER]), "pcc_rt_managed_element_count")
+        else:
+            self.append = self.runtime.append_owned_state_function("uintptr")
         self.drop = self.module.globals["pcc_rt_managed_drop"]
 
     def lower(self):
@@ -90,17 +98,18 @@ class _ScalarGroupLowerer(Lowerer):
         self.proof = source.scalar_slice_owner_proof
         self.consumer = getattr(source, "scalar_slice_consumer_proof", None)
         local_proof = self.proof or self.consumer
+        self.slice_type = SliceType(getattr(local_proof, "element", "uintptr"))
         self.owner_symbol = self.owner_slot = self.length_slot = None
         self.visits = [0, 0, 0, 0]
         self.forwarded = []
         for index, expr in enumerate(source.temporaries):
-            if expr.type == _SLICE:
+            if isinstance(expr.type, SliceType):
                 _gap(expr.token, "unproved scalar slice temporary")
             if id(expr) not in self.temps:
                 self.temps[id(expr)] = self.builder.alloca(ir_type(expr.type), name="array_temp_" + str(index))
         for index, symbol in enumerate(source.locals):
-            if symbol.type == _SLICE:
-                if (local_proof is None or local_proof.owner != symbol.token.text or
+            if isinstance(symbol.type, SliceType):
+                if (symbol.type != self.slice_type or local_proof is None or local_proof.owner != symbol.token.text or
                         self.owner_symbol is not None or symbol.parameter):
                     _gap(symbol.token, "unproved scalar slice local")
                 self.owner_symbol = symbol
@@ -152,7 +161,7 @@ class _ScalarGroupLowerer(Lowerer):
 
     def current_owner(self, expr):
         return (self.owner_symbol is not None and expr.kind == "name" and
-                expr.type == _SLICE and expr.symbol is self.owner_symbol)
+                expr.type == self.slice_type and expr.symbol is self.owner_symbol)
 
     def retire(self):
         if self.owner_slot is not None:
@@ -178,10 +187,34 @@ class _ScalarGroupLowerer(Lowerer):
                 b.cbranch(b.icmp_unsigned("==", status, ir.Constant(_I32, 0)), ready, failed)
                 b.position_at_end(failed)
                 self.retire()
+                if self.consumer.element == "uint8":
+                    invalid_length = self.function.append_basic_block("byte_make_invalid_length")
+                    other_failure = self.function.append_basic_block("byte_make_other_failure")
+                    b.cbranch(b.icmp_unsigned("==", status, ir.Constant(_I32, _OVERFLOW)),
+                              invalid_length, other_failure)
+                    b.position_at_end(invalid_length)
+                    self.builtin_io.text(b"panic: runtime error: makeslice: len out of range\n")
+                    self.builtin_io.exit_status(b, 2)
+                    b.unreachable()
+                    b.position_at_end(other_failure)
                 self.builtin_io.text(b"panic: runtime error: managed scalar slice allocation failed\n")
                 self.builtin_io.exit_status(b, 2)
                 b.unreachable()
                 b.position_at_end(ready)
+                return
+            if statement.kind == "=" and self.consumer.element == "uint8":
+                # Only the proof's simple single indexed assignment is admitted.
+                # Resolve the managed data address after scalar values are ready.
+                if len(statement.targets) != 1 or len(statement.exprs) != 1:
+                    _gap(statement.token, "unproved managed byte assignment")
+                target = statement.targets[0]
+                if (target.kind != "managed_scalar_index" or target.type != "uint8"
+                        or len(target.args) != 2 or not self.current_owner(target.args[0])):
+                    _gap(statement.token, "unproved managed byte assignment")
+                offset = self.expression(target.args[1])
+                value = self.expression(statement.exprs[0])
+                address = self.checked_index_address(target, offset)
+                self.builder.store(value, address)
                 return
             if statement.kind == "return":
                 # Evaluate values before dropping the exclusive backing.
@@ -278,29 +311,38 @@ class _ScalarGroupLowerer(Lowerer):
             capacity.add_incoming(ir.Constant(_I64, 0), nil)
             capacity.add_incoming(count, live)
             return capacity
+        if expr.kind == "managed_scalar_nil_compare":
+            if self.consumer is None or self.consumer.element != "uint8" or not any(
+                    self.current_owner(child) for child in expr.args):
+                _gap(expr.token, "unproved managed byte nil comparison")
+            return self.builder.icmp_unsigned(expr.value, self.builder.load(self.owner_slot),
+                                              ir.Constant(_POINTER, None))
         if expr.kind == "managed_scalar_index":
             if self.consumer is None or len(expr.args) != 2 or not self.current_owner(expr.args[0]):
                 _gap(expr.token, "unproved scalar slice element read")
-            index = expr.args[1]
-            offset = self.expression(index)
-            b = self.builder
-            signed = integer_signed(index.type)
-            if offset.type.width < 64:
-                offset = (b.sext if signed else b.zext)(offset, _I64)
-            length = b.load(self.length_slot)
-            ready = self.function.append_basic_block("scalar_consumer_index_ready")
-            failed = self.function.append_basic_block("scalar_consumer_index_bad")
-            b.cbranch(b.icmp_unsigned("<", offset, length), ready, failed)
-            b.position_at_end(failed)
-            self.retire()
-            self.builtin_io.string_bounds_panic(offset, length, signed=signed, mode="index")
-            b.position_at_end(ready)
-            owner = b.load(self.owner_slot)
-            payload = b.call(self.module.globals["pcc_rt_managed_data"], [owner])
-            return b.load(b.gep(b.bitcast(payload, _I64.as_pointer()), [offset]))
-        if expr.type == _SLICE:
+            address = self.checked_index_address(expr, self.expression(expr.args[1]))
+            return self.builder.load(address)
+        if isinstance(expr.type, SliceType):
             _gap(expr.token, "scalar slice value outside its proved owner operation")
         return super().expression(expr)
+
+    def checked_index_address(self, expr, offset):
+        index = expr.args[1]
+        b = self.builder
+        signed = integer_signed(index.type)
+        if offset.type.width < 64:
+            offset = (b.sext if signed else b.zext)(offset, _I64)
+        length = b.load(self.length_slot)
+        ready = self.function.append_basic_block("scalar_consumer_index_ready")
+        failed = self.function.append_basic_block("scalar_consumer_index_bad")
+        b.cbranch(b.icmp_unsigned("<", offset, length), ready, failed)
+        b.position_at_end(failed)
+        self.retire()
+        self.builtin_io.string_bounds_panic(offset, length, signed=signed, mode="index")
+        b.position_at_end(ready)
+        owner = b.load(self.owner_slot)
+        payload = b.call(self.module.globals["pcc_rt_managed_data"], [owner])
+        return b.gep(b.bitcast(payload, ir_type(self.slice_type.element).as_pointer()), [offset])
 
 
 def _compile(program, function_name, *, target_triple, package_path=None, native=None):
@@ -372,7 +414,7 @@ def compile_locked_data_cache_entry(data_cache, declarations, assembly, *, targe
 
 
 def _compile_ordinary_consumer(producer, consumer_units, function_name, *, target_triple,
-                               producer_path, native):
+                               producer_path, native, managed_byte_binding=None):
     """Explicit managed-runtime component route; never the bare Go _start.
 
     The consuming function is ordinary Go scalar ABI. The producer's private
@@ -387,7 +429,13 @@ def _compile_ordinary_consumer(producer, consumer_units, function_name, *, targe
     from .generics import GenericSession
 
     consumer = parse_package(consumer_units, require_main=False)
-    proof = scalar_slice_owner_group(producer)
+    if managed_byte_binding is not None:
+        from .slice_proof import NativeByteSliceOwnerProof
+        proof = {"MakeNoZero": NativeByteSliceOwnerProof(managed_byte_binding)}
+        slice_type = SliceType("uint8")
+    else:
+        proof = scalar_slice_owner_group(producer)
+        slice_type = _SLICE
     if (not proof or not isinstance(producer_path, str) or not producer_path
             or runtime_owner(producer_path) or producer.token.text == "main"
             or producer.types or producer.variables or producer.imports or producer.linknames or consumer.types or consumer.variables
@@ -400,20 +448,21 @@ def _compile_ordinary_consumer(producer, consumer_units, function_name, *, targe
     entry = consumer.functions[0]
     imported = consumer.imports[0]
     if (entry.token.text != function_name or entry.token.text == "_"
-            or scalar_slice_consumer(entry) is None
+            or scalar_slice_consumer(entry, element=slice_type.element) is None
             or imported.path != producer_path or imported.alias in ("_", ".")
             or entry.token.text in proof):
         _gap(entry.token, "managed ordinary consumer requires a qualified direct owner acquisition")
     generics = GenericSession()
     owner = Analyzer(producer, require_main=False, package_path=producer_path,
-                     managed_scalar_execution=True, native_functions=native, generics=generics)
+                     managed_scalar_execution=True, native_functions=native, generics=generics,
+                     managed_byte_binding=managed_byte_binding)
     owner.analyze()
     _no_init(owner)
     alias = imported.alias or producer.token.text
     if alias in PREDECLARED:
         _gap(imported.token, "managed ordinary import shadows a predeclared name")
     checker = Analyzer(consumer, require_main=False, managed_scalar_execution=True, generics=generics,
-                       imports={imported.token.filename: {
+                       managed_byte_consumer=managed_byte_binding is not None, imports={imported.token.filename: {
                            alias: ImportBinding(imported.token, alias, owner),
                        }})
     checker.analyze()
@@ -428,13 +477,13 @@ def _compile_ordinary_consumer(producer, consumer_units, function_name, *, targe
         if (fn.scalar_slice_owner_proof != proof.get(fn.token.text)
                 or fn.scalar_slice_consumer_proof is not None
                 or any(not _scalar(dtype) or dtype == "void" for _, dtype in fn.params)
-                or (fn.token.text in proof and fn.result != _SLICE)
+                or (fn.token.text in proof and fn.result != slice_type)
                 or (fn.token.text not in proof and not (
                     _scalar(fn.result) or isinstance(fn.result, Results) and
                     all(_scalar(dtype) and dtype != "void" for dtype in fn.result.elements)))):
             _gap(fn.token, "unproved managed scalar producer or helper")
     acquisition = entry.scalar_slice_consumer_proof.acquisition
-    if (acquisition.type != _SLICE or acquisition.symbol is None
+    if (acquisition.type != slice_type or acquisition.symbol is None
             or not any(acquisition.symbol is fn for fn in producer.functions)
             or acquisition.symbol.scalar_slice_owner_proof is None
             or entry.result == "void" or not _scalar(entry.result)
@@ -446,11 +495,29 @@ def _compile_ordinary_consumer(producer, consumer_units, function_name, *, targe
 
 
 def compile_ordinary_scalar_slice_consumer(producer_units, consumer_units, *,
-                                            producer_path, function_name, target_triple):
-    """Compile exact ordinary two-package component with explicit managed ABI."""
-    producer = parse_package(producer_units, require_main=False)
+                                            producer_path, function_name, target_triple, native=None):
+    """Compile exact ordinary two-package component with explicit managed ABI.
+
+    The optional native result is only the checked original bytealg declaration.
+    The whole original package is analyzed separately by source admission; this
+    executable component selects that declaration without rewriting its source.
+    Link the exact owned native object identified by the binding.
+    """
+    native = {} if native is None else native
+    managed_byte_binding = None
+    if native:
+        from .native_bytealg import verify_bytealg_source_binding, locked_bytealg_declaration, BYTEALG_SOURCE
+        from .syntax import Program
+        managed_byte_binding = verify_bytealg_source_binding(producer_units, producer_path, native, target_triple)
+        if managed_byte_binding is None or len(producer_units) != 1 or set(native) != {"MakeNoZero"}:
+            raise ValueError("ordinary native result requires the locked bytealg component")
+        original, declaration = locked_bytealg_declaration(producer_units[0][1].encode(), target=target_triple)
+        producer = Program(original.token, [declaration], [])
+    else:
+        producer = parse_package(producer_units, require_main=False)
     return _compile_ordinary_consumer(producer, consumer_units, function_name,
-           target_triple=target_triple, producer_path=producer_path, native={})
+           target_triple=target_triple, producer_path=producer_path, native=native,
+           managed_byte_binding=managed_byte_binding)
 
 
 def compile_locked_data_cache_consumer(data_cache, declarations, assembly, consumer_units, *,

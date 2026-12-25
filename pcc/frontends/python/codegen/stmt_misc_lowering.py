@@ -9,7 +9,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BYTE
 from pcc.frontends.python.codegen.for_loop_lowering import _for_prepare_owned_object_target, _for_store_owned_target
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
 from pcc.frontends.python.codegen.lambda_helpers_lowering import lambda_local_slot
-from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
+from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local, mark_local_bound
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 _I64 = ir.IntType(64)
@@ -464,6 +464,24 @@ class StmtMiscLoweringMixin:
             ) or self._walrus_target_needs_exact_int(target.args[1])
         return False
 
+    def _walrus_replaced_owner_flag(self, target: Name, value: ir.Value):
+        """The ownership flag of a slot that takes ``value`` without a reference.
+
+        A module that also handles raw addresses stores an uncertain value as
+        an ordinary assignment does: the slot gives up the object it owned and
+        the flag says that it only borrows the new one. The other slots follow
+        their own replacement rule in _store_value_at_name.
+        """
+        entry = self.env.get(target.ident)
+        if (entry is None or self.current_func_def is None
+                or not isinstance(value.type, ir.PointerType)
+                or not isinstance(entry[1], ir.PointerType)
+                or target.ident in self._current_global_names
+                or target.ident in getattr(self, "_planned_exact_int_local_names", set())
+                or is_preplanned_owned_local(self, target.ident, entry[0])):
+            return None
+        return self._owned_local_flag_for(target.ident, entry[0])
+
     def _store_walrus_single_target(self, target, value: ir.Value, value_ty) -> None:
         if isinstance(target, Name):
             if (
@@ -480,12 +498,20 @@ class StmtMiscLoweringMixin:
                 _for_store_owned_target(self, target.ident, slot, binding)
                 mark_local_bound(self, target.ident)
                 return
+            flag = self._walrus_replaced_owner_flag(target, value)
+            kept = None
+            if flag is not None:
+                kept = self._emit_release_owned_local_if_flagged(
+                    target.ident, self.env[target.ident][0], incoming=value,
+                )
             self._store_value_at_name(
                 target,
                 value,
                 value_ty,
                 value_is_owned=False,
             )
+            if flag is not None:
+                self.builder.store(kept, flag)
             return
         if isinstance(target, Attr):
             self._emit_attr_store_value(target, value, value_ty)

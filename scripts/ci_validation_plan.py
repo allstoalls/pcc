@@ -36,6 +36,9 @@ JAVA_MANAGED_ABI_INPUTS = frozenset({
     "tests/java/test_source_static_member_classes.py",
 })
 GO_MANAGED_ABI_INPUTS = frozenset({
+    "pcc/frontends/go/native_bytealg.py",
+    "pcc/frontends/go/pointer_flow.py",
+    "pcc/frontends/go/records.py",
     "pcc/frontends/go/scalar_slice_group.py",
     "pcc/frontends/go/sema.py",
     "pcc/frontends/go/slice_proof.py",

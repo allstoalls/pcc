@@ -1,0 +1,38 @@
+genericprobe.Typed[int] GenericAlias True (<class 'int'>,)
+genericprobe.Typed[int, str] genericprobe.Typed[typing.Any] genericprobe.Typed[...] genericprobe.Typed[0] genericprobe.Typed[None]
+True False True True
+TypeError: Too many arguments for genericprobe.Typed
+genericprobe.Typed[float] genericprobe.Typed[bytes]
+genericprobe.Described[int] GenericAlias True (<class 'int'>,)
+genericprobe.Described[int, str] genericprobe.Described[typing.Any] genericprobe.Described[...] genericprobe.Described[0] genericprobe.Described[None]
+True False True True
+TypeError: Too many arguments for genericprobe.Described
+genericprobe.Described[float] genericprobe.Described[bytes]
+genericprobe.Described[typing.Any] True genericprobe.Described[int]
+True True (<class 'int'>,) True
+('genericprobe.Table', 'key') ('genericprobe.Table', 0) ('genericprobe.Table', 1.5)
+TypeError: type 'genericprobe.Plain' is not subscriptable
+TypeError: type 'genericprobe.Plain' is not subscriptable
+TypeError: type 'genericprobe.Bare' is not subscriptable
+TypeError: type 'genericprobe.Bare' is not subscriptable
+TypeError: 'genericprobe.Typed' object is not subscriptable
+TypeError: 'genericprobe.Typed' object is not subscriptable
+TypeError: 'NoneType' object is not subscriptable
+TypeError: 'NoneType' object is not subscriptable
+dict[str, int] True list[int]
+genericprobe.Typed | int Union (<class 'genericprobe.Typed'>, <class 'int'>)
+int | genericprobe.Described Union (<class 'int'>, <class 'genericprobe.Described'>)
+genericprobe.Typed | None Union (<class 'genericprobe.Typed'>, <class 'NoneType'>)
+None | genericprobe.Bare Union (<class 'NoneType'>, <class 'genericprobe.Bare'>)
+genericprobe.Typed | genericprobe.Described Union (<class 'genericprobe.Typed'>, <class 'genericprobe.Described'>)
+genericprobe.Typed[int] | genericprobe.Plain Union (genericprobe.Typed[int], <class 'genericprobe.Plain'>)
+True True True ('or', "<class 'genericprobe.Table'>", "<class 'int'>") ('or', 'None', "<class 'genericprobe.Table'>")
+True True False True False
+TypeError: unsupported operand type(s) for |: 'type' and 'int'
+TypeError: unsupported operand type(s) for |: 'int' and 'genericprobe.Meta'
+TypeError: unsupported operand type(s) for |: 'type' and 'str'
+TypeError: unsupported operand type(s) for |: 'str' and 'genericprobe.Meta'
+TypeError: unsupported operand type(s) for |: 'type' and 'genericprobe.Typed'
+TypeError: unsupported operand type(s) for |: 'genericprobe.Typed' and 'genericprobe.Meta'
+TypeError: unsupported operand type(s) for |: 'genericprobe.Typed' and 'genericprobe.Typed'
+TypeError: unsupported operand type(s) for &: 'type' and 'type'

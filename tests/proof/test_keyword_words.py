@@ -66,8 +66,11 @@ def test_a_wrong_release_has_no_proof(old, new):
 @pytest.mark.parametrize('old,new', [
     (REFUSE, ''),
     (OWNED, 'owned = 1 << index'),
-    ('''            taken = taken + 1
-            ''' + OWNED, '            taken = taken + 1'),
+    ('''            if ptr_is_null(words) != 0:
+                ''' + OWNED + '''
+''', ''),
+    ('''            if ptr_is_null(words) != 0:
+                ''' + OWNED, '            ' + OWNED),
     (FINISH, FINISH.replace('!= 0', '== 0')),
     ('''    if owned != 0:
         _vector_finish_owned(frame, owned, entry_name, result)

@@ -839,12 +839,18 @@ class ImportLoweringMixin:
             name=self._fresh(f"pcc.import.binding.publish.{local_name}"),
         )
 
+    def _compiled_or_linked_module(self, module_name: str) -> bool:
+        """Whether the program, or the image a library links into, compiles this module."""
+        return (module_name in getattr(self, "_sibling_module_inits", ())
+                or self._library_import_links_at_run_time(module_name))
+
     def _emit_native_extension_import(
         self,
         module_name: str,
-        local_name: str,
+        local_name: Optional[str],
         extension_path: str,
     ) -> None:
+        """Import the extension, and bind ``local_name`` to it unless that is None."""
         mod_ptr = self._ptr_to_cstr(
             self._cstr_global(module_name, f".pcc.ext.mod.{module_name}")
         )
@@ -873,9 +879,9 @@ class ImportLoweringMixin:
     def _emit_compiled_module_import(
         self,
         module_name: str,
-        local_name: str,
+        local_name: Optional[str],
     ) -> None:
-        """Initialize a compiled sibling and bind its real module object.
+        """Initialize a compiled sibling and bind its real module object, unless ``local_name`` is None.
 
         Compiled-module initializers are registered before entry execution and
         run on demand here.  This preserves statement order and partially
@@ -1245,14 +1251,21 @@ class ImportLoweringMixin:
                     self._emit_compiled_module_import(alias_module, local_name)
                 self._register_native_module_alias(local_name, alias_module)
                 continue
+            local_name = as_name or mod_name.split(".")[0]
+            # The name of an unaliased ``import a.b`` is the package's, whose
+            # module object the import of ``a.b`` has initialized.
+            binds_package = local_name != mod_name and as_name is None and self._compiled_or_linked_module(local_name)
             if mod_name in getattr(self, "_sibling_module_inits", ()):
-                local_name = as_name or mod_name.split(".")[0]
-                self._emit_compiled_module_import(mod_name, local_name)
+                self._emit_compiled_module_import(mod_name, None if binds_package else local_name)
+                if binds_package:
+                    self._emit_compiled_module_import(local_name, local_name)
                 continue
             extension_path = self._resolve_pcc_native_extension_path(mod_name)
             if extension_path is not None:
-                local_name = as_name or mod_name.split(".")[0]
-                self._emit_native_extension_import(mod_name, local_name, extension_path)
+                self._emit_native_extension_import(
+                    mod_name, None if binds_package else local_name, extension_path)
+                if binds_package:
+                    self._emit_compiled_module_import(local_name, local_name)
                 continue
             if self._library_import_links_at_run_time(mod_name):
                 self._emit_library_link_time_import(mod_name, as_name)

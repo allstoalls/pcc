@@ -34,7 +34,10 @@ def test_environment_snapshot_has_an_authoritative_native_owner(producer, site):
     assert "strict.nolib.stub" not in text
     assert "@py_cpy_" not in body
     if site == "named":
-        assert re.search(r"@pcc_gc_root_copy(?:_local)?\(", body)
+        # The call reads the variable's own registered slot.
+        slot = re.search(r"@pcc_gc_frame_enter_local\([^\n]*, ptr (%env\.addr[\w.]*)\)", body)[1]
+        assert re.search(r"store ptr " + re.escape(slot) + r", ptr %", body)
+        assert "@py_obj_call_keywords_borrowed_roots(" in body
 
 
 def test_environment_copy_keeps_shadowed_receiver_dispatch():

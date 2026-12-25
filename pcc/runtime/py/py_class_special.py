@@ -6,6 +6,7 @@ Split off py_class.py; see py_class_members.py for the shared helpers.
 
 __pcc_runtime_port__ = True
 
+from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_bool
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS,
@@ -159,6 +160,12 @@ pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
+py_obj_call_keywords_borrowed_roots = extern(
+    "py_obj_call_keywords_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_int64
+)
+py_obj_call_vector_borrowed_roots = extern(
+    "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64
+)
 py_func_try_vector_call_keywords = extern(
     "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -897,7 +904,7 @@ _DIRECT_CALL_COUNT = 7
 define_global_i32("pcc_direct_call_frame_map", 7)
 
 
-def _direct_class_call(roots) -> int:
+def _direct_class_call(roots, sources, counts: i64) -> int:
     """`_plain_class_call` over the owning ``roots`` of `_direct_call`."""
     store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
               _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
@@ -907,9 +914,18 @@ def _direct_class_call(roots) -> int:
               py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
-    store_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE, py_obj_call_method_kwargs(
-        load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE), load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE),
-        load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)))
+    init_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
+    instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
+    returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
+    if counts > 255:
+        py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, null())
+    elif counts > 0:
+        py_obj_call_vector_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, 1)
+    else:
+        store_ptr(returned_slot, 0, py_obj_call_method_kwargs(
+            load_ptr(init_slot, 0), load_ptr(instance_slot, 0),
+            load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
+            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)))
     returned = load_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(returned) != 0:
         return _special_error(cstr("class __init__ returned NULL without setting an exception"))
@@ -919,12 +935,14 @@ def _direct_class_call(roots) -> int:
     return 0
 
 
-def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int) -> int:
+def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int, sources, counts: i64) -> int:
     """Call a compiled function or a plain class without the call transaction.
 
     Returns 1 with nothing observable done when the call is of another shape.
     One frame owns the callable and its arguments, and what the call makes,
     until ``result_slot`` has the result. The caller has no pending exception.
+    A class may get its values from ``sources`` instead, as
+    `py_class_call_borrowed_roots` does.
     """
     roots = stack_alloc(_DIRECT_CALL_COUNT * C_POINTER_SIZE)
     memset(roots, 0, _DIRECT_CALL_COUNT * C_POINTER_SIZE)
@@ -935,7 +953,7 @@ def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int) -> int:
     result = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     status: int = 0
     if is_class != 0:
-        status = _direct_class_call(roots)
+        status = _direct_class_call(roots, sources, counts)
     else:
         handled = stack_alloc(8)
         store_ptr(result, 0, py_func_try_vector_call_keywords(
@@ -988,6 +1006,19 @@ def _direct_call_shape(callable_obj, args, kwargs) -> int:
     return 0
 
 
+@c_abi_export("py_class_call_borrowed_roots")
+def py_class_call_borrowed_roots(cls, sources, counts: i64, result_slot) -> i64:
+    """Call a plain class with the values of a call's borrowed slots.
+
+    They are `py_obj_call_vector_borrowed_roots`'s, or with keywords
+    `py_obj_call_keywords_borrowed_roots`'s. Returns 1 with nothing
+    observable done when the class needs the general call.
+    """
+    if _direct_call_shape(cls, null(), null()) != 2:
+        return i64(1)
+    return i64(_direct_call(cls, null(), null(), result_slot, 1, sources, counts))
+
+
 @c_abi_export("py_obj_call_slots")
 def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int:
     """Slot entry for generic calls; raw py_obj_call remains compatibility ABI."""
@@ -1002,7 +1033,7 @@ def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int
             kwargs = load_ptr(kwargs_slot, 0)
         shape: int = _direct_call_shape(load_ptr(callable_slot, 0), args, kwargs)
         if shape != 0:
-            direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1)
+            direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1, null(), 0)
             if direct <= 0:
                 return direct
     slots = stack_alloc(14 * C_POINTER_SIZE)

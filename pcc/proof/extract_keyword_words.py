@@ -1,9 +1,10 @@
 """Project the ownership mask of a vector call from py_func.py.
 
 ``_vector_bind_rest`` fills the words of the formals that got no positional
-argument. It sets the bit of a word that owns its value, the value of a
-keyword. One loop releases those words when the call goes to the binder after
-all, and one in ``_vector_finish_owned`` when the function has returned.
+argument. It sets the bit of a word that owns its value, which the value of a
+keyword from a mapping does. One loop releases those words when the call goes
+to the binder after all, and one in ``_vector_finish_owned`` when the function
+has returned.
 
 This translator reads from the source which bit the first loop sets, which
 bit and which word the other two take, where each loop starts and how it
@@ -134,8 +135,8 @@ def project(text=None):
 
 LOCKS = {
     '_vector_finish_owned': 'ba5d6f2b3172af546c02a0f2f9321990a600ac8f18c8cb6bd84fd050b1c99d6a',
-    '_vector_bind_rest': 'f0cb16d0783edec7519ca712e3dbe00bba7d4c93077b9d6a9183d0dd021193c4',
-    '_vector_call_bound': 'f4ce5fc1d89e6fec8f5dd66306f8f39aca731c8c07413a3df3d14c9b3ebb792d',
+    '_vector_bind_rest': '85f72007fad069ca5cb0c36839a0cb62859a65faf039f11e96596e029ebc7ee4',
+    '_vector_call_bound': 'e6b34642d12519b394f23b25adcdc9f78d27647cf7a8512efc45daae5b27a3ee',
     '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
     '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
     '_VECTOR_FRAME_ARGS_SLOT': 'dcce64221460ae02ade35eabf689c8afe44d59a36c7cf9a2a9db244a4284ded2',

@@ -55,6 +55,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
@@ -196,6 +197,7 @@ PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr
 pcc_capi_super_start = extern("pcc_capi_super_start", (c_ptr, c_ptr), c_ptr)
 pcc_capi_super_getattr = extern("pcc_capi_super_getattr", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_type_mro_at = extern("pcc_capi_type_mro_at", (c_ptr, c_int64), c_ptr)
+pcc_capi_type_native_base_issubclass = extern("pcc_capi_type_native_base_issubclass", (c_ptr, c_ptr), c_int64)
 pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 pcc_class_abort_definition_slots = extern("pcc_class_abort_definition_slots", (c_ptr,), c_void)
@@ -589,6 +591,10 @@ def py_isinstance(obj, cls) -> int:
         obj_cls = _metaclass(obj)
     elif tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
         return 0
+    elif tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(tag) != 0:
+        # The type of an extension object is no class: its MRO names the
+        # classes above it (float for numpy.float64).
+        return 1 if pcc_capi_type_native_base_issubclass(pcc_capi_cext_type_for_object(obj), cls) > 0 else 0
     else:
         obj_cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
     if ptr_is_null(obj_cls) != 0:
@@ -1493,13 +1499,18 @@ def _object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 @c_abi_export("pcc_class_object_missing_attribute")
 def _object_missing_attribute(receiver, text, tail) -> c_ptr:
+    # The receiver can be of any builtin type: object.__setattr__((1,), "a", 2).
+    shown = py_obj_type_name(receiver)
+    if ptr_is_null(shown) != 0:
+        return null()
     parts = stack_alloc(5 * C_POINTER_SIZE)
     store_ptr(parts, 0, cstr("'"))
-    store_ptr(parts, C_POINTER_SIZE, _object_type_name(receiver))
+    store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
     store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' object has no attribute '"))
     store_ptr(parts, 3 * C_POINTER_SIZE, text)
     store_ptr(parts, 4 * C_POINTER_SIZE, tail)
     _super_raise_message(6, parts, 5)
+    py_decref(shown)
     pcc_attribute_error_context(receiver, text)
     return null()
 

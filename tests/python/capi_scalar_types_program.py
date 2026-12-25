@@ -2,7 +2,7 @@ import json
 import math
 import struct
 
-from scalarprobe import Complex, Double, Letters, Measure, Pair, Row, Whole, rich_compare, rich_compare_bool
+from scalarprobe import Complex, Double, Letters, Measure, Octets, Pair, Row, Whole, rich_compare, rich_compare_bool
 
 
 def attempt(action, *args):
@@ -60,6 +60,20 @@ for action in (abs, float, math.sqrt, math.floor, math.isnan, math.trunc, math.f
                lambda o: range(o), lambda o: math.pow(o, 2), lambda o: math.gcd(o, 2)):
     print(attempt(action, letters))
 print(attempt(math.sqrt, low), attempt(math.trunc, low))
+octets, grown, buffer = Octets(b"raw"), [1], bytearray(b"<")
+kept, held = grown, buffer
+print(-measure, +measure, ~measure, 1 + measure, measure * 2)
+for action in (lambda o: -o, lambda o: +o, lambda o: ~o, abs):
+    print(attempt(action, letters), attempt(action, octets), sep="\n")
+buffer += octets
+grown += letters
+print(buffer, buffer is held, grown, grown is kept, octets + b">", b"<" + octets, attempt(lambda: 1 + octets))
+buffer *= Whole(2)
+grown *= two
+print(buffer, buffer is held, len(grown), grown is kept)
+buffer += measure
+grown *= measure
+print(buffer, grown, len(held), len(kept))
 
 # Library functions take a C type below str or float by the value it holds.
 print("text and more".startswith(letters), "more text".endswith((letters, "x")), "more".startswith(letters))
@@ -75,3 +89,20 @@ for spec in ("", ".2f", "10.1f", "+.3g", "<14", "*^16", "e", ".3", "n", "E"):
     print(repr(format(value, spec)), repr(format(1.5 - 2j, spec)), repr(format(2j, spec)))
 for spec in ("d", "%", "s", "010", "=10"):
     print(attempt(format, value, spec), attempt(format, 1j, spec), sep="\n")
+
+
+# isinstance() with a number type finds it among the bases of a C type, in a
+# condition too, and the branch reads the object as that number.
+def described(o):
+    if isinstance(o, complex):
+        return "complex", o * 2
+    elif isinstance(o, int):
+        return "int", o + 1
+    elif isinstance(o, float):
+        return "float", float(o) + 1.5, float.__repr__(o)
+    return "other",
+
+
+for each in (number, two, value, letters, low, 2.5, True):
+    print(isinstance(each, float), isinstance(each, int), isinstance(each, complex), isinstance(each, (int, float)),
+          isinstance(each, str), described(each))

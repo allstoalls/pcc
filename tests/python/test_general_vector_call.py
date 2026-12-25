@@ -326,6 +326,173 @@ main()
 '''
 
 
+NAMED_PROGRAM = '''import collections
+import dataclasses
+import functools
+import gc
+import textwrap
+
+log = []
+
+
+class Noisy:
+    def __init__(self, name, tail=""):
+        self.name = name + tail
+
+    def __del__(self):
+        log.append("gone " + self.name)
+
+
+class Box:
+    def __init__(self, value=3, *, unit="m"):
+        self.value = value
+        self.unit = unit
+
+    def put(self, value, scale=1, *, shift=0):
+        return self.value, value, scale, shift
+
+    def many(self, a, b, c, d, e, f, g, h=8):
+        return a, b, c, d, e, f, g, h
+
+    def raising(self, value, other=None):
+        del Box.raising
+        gc.collect()
+        raise ValueError(value.name + other.name)
+
+    @classmethod
+    def made(cls, value, unit="k"):
+        return cls(value, unit=unit)
+
+    @staticmethod
+    def fixed(value, unit="s"):
+        return value, unit
+
+    def __call__(self, value, *, shift=1):
+        return value, shift
+
+
+class Hook(Box):
+    @property
+    def put(self):
+        return lambda value, scale=5: (value, scale)
+
+
+class Dynamic:
+    def __getattr__(self, name):
+        return lambda **options: (name, sorted(options.items()))
+
+
+class Made:
+    def __new__(cls, value, extra=2):
+        self = super().__new__(cls)
+        self.values = value, extra
+        return self
+
+
+class Meta(type):
+    def __call__(cls, *args, **options):
+        return cls.__name__, args, options
+
+
+class Metered(metaclass=Meta):
+    pass
+
+
+@dataclasses.dataclass
+class Record:
+    x: int
+    y: list = dataclasses.field(default_factory=list)
+    z: str = "z"
+
+
+Pair = collections.namedtuple("Pair", "left right", defaults=[4])
+
+
+class Broken(Exception):
+    pass
+
+
+def message(call):
+    try:
+        return call()
+    except Exception as error:
+        return type(error).__name__ + ": " + str(error)
+
+
+def echo(x, y="echo"):
+    return x, y
+
+
+def swap(obj):
+    obj.put = lambda value, scale: ("swapped", value, scale)
+    return 6
+
+
+def fail(text):
+    raise KeyError(text)
+
+
+def locals_and_constants(box, x, y):
+    print(box.put(x, scale=y), box.put(value=x, scale=y), box.put(x, y, shift=x), box.put(shift=y, value=x))
+    print(box.put(1, scale=2.5), box.put(value="v", scale=None), box.put(x, scale=True), box(x, shift=y), box(value=1))
+    print(box.put(x, scale=(x := 50)), x, box.put(value=x, shift=[x, y][1]), box.put(x + 1, scale=y * 2))
+    print(box.many(1, 2, 3, 4, 5, 6, 7, h=x), box.many(1, 2, 3, 4, 5, 6, h=8, g=7), box.many(a=1, b=2, c=3, d=4, e=5, f=6, g=7))
+    print(box.made(x, unit="u").unit, box.fixed(x, unit=y), box.made(value=1).unit)
+
+
+def others(values):
+    fill, pair, record, box, made, metered, partial = values
+    print(fill("aa bb cc", width=5), pair(1, right=2), pair(left=1), record(x=1), record(1, z="w"), record(1, y=[2]))
+    print(box(value=1, unit="q").unit, box(2, unit="r").value, box(unit="t").value, made(value=1).values, made(1, extra=3).values)
+    print(metered(1, a=2), partial(y=2), partial(x=1, y=3), message(lambda: partial(1, y=3)))
+    print(message(lambda: record(y=1)), message(lambda: box(1, 2, unit=3)), message(lambda: box(size=1)), message(lambda: made(extra=1)))
+
+
+def builtins(values, text, numbers):
+    order, number, words, joined = values
+    print(order(numbers, reverse=True), order(numbers, key=lambda v: -v), number("17", base=8), joined("a", "b", sep="-"))
+    print(words(sep=","), text.split(sep=","), text.split(",", maxsplit=1), text.encode(encoding="ascii"))
+    print(message(lambda: order(numbers, down=True)), message(lambda: text.split(by=",")), message(lambda: number("1", radix=2)))
+
+
+def problems(box, function):
+    wrong = [
+        lambda: box.put(1, value=2), lambda: box.put(scale=2), lambda: box.put(1, size=2), lambda: box.put(1, 2, 3, shift=4),
+        lambda: function(1, x=2), lambda: function(y=2), lambda: function(1, 2, y=3), lambda: function(1, z=3),
+        lambda: box.missing(x=1), lambda: box.put(fail("first"), scale=fail("second")), lambda: box.put(1, scale=fail("second")),
+        lambda: [None][0](x=1), lambda: Broken(x=1), lambda: box.many(1, 2, 3, 4, 5, 6, 7, 8, h=9),
+    ]
+    for call in wrong:
+        print(message(call))
+
+
+def lifetimes(box, function):
+    print(function(Noisy("a"), y=Noisy("b"))[1].name, log)
+    print(message(lambda: box.raising(Noisy("c"), other=Noisy("d", tail="e"))), log, hasattr(Box, "raising"))
+    print(message(lambda: function(Noisy("f"), w=Noisy("g"))), log)
+    print(message(lambda: function(Noisy("h"), y=fail("i"))), log)
+    log.clear()
+
+
+def main():
+    locals_and_constants([Box(), 1][0], 7, 9)
+    locals_and_constants([Box(value=4), 1][0], 2.5, 3)
+    hook, dynamic, ordered = [Hook(), Dynamic(), Box(2)]
+    print(hook.put(1, scale=2), hook.put(value=3), dynamic.any(b=1, a=2), ordered.put(1, scale=swap(ordered)), ordered.put(1, scale=2))
+    others([textwrap.fill, Pair, Record, Box, Made, Metered, functools.partial(echo, x=5)])
+    builtins([sorted, int, "a,b,c".split, "{0}{1}{sep}".format], "a,b,c", [2, 3, 1])
+    problems([Box(), 1][0], [echo][0])
+    lifetimes([Box(), 1][0], [echo][0])
+    box, function, total = [Box(1), 1][0], [echo][0], 0
+    for i in range(20000):
+        total += box.put(i, scale=2)[1] + function(i, y=i)[1] + box.put(value=i, shift=i + 1)[3] + len(function(str(i), y="n"))
+    print(total)
+
+
+main()
+'''
+
+
 ALLOCATION_PROGRAM = '''from pcc.extern import c_int64, extern
 
 allocation_count = extern("pcc_gc_metric_allocation_count", (), c_int64)
@@ -409,8 +576,8 @@ def test_a_function_keeps_its_captures_pair():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("program", (SEMANTIC_PROGRAM, KEYWORD_ONLY_PROGRAM, STAR_PROGRAM),
-                         ids=("shapes", "keyword only", "star"))
+@pytest.mark.parametrize("program", (SEMANTIC_PROGRAM, KEYWORD_ONLY_PROGRAM, STAR_PROGRAM, NAMED_PROGRAM),
+                         ids=("shapes", "keyword only", "star", "keywords from slots"))
 def test_calls_of_every_shape_match_cpython(tmp_path, pcc_runtime_archive, program):
     source, result = _run(tmp_path, program, pcc_runtime_archive)
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
@@ -422,9 +589,8 @@ def test_calls_of_every_shape_match_cpython(tmp_path, pcc_runtime_archive, progr
 @pytest.mark.integration
 def test_calls_of_every_shape_make_no_bound_tuple(tmp_path, pcc_runtime_archive):
     _source, result = _run(tmp_path, ALLOCATION_PROGRAM, pcc_runtime_archive)
-    # At most what the caller's own arguments take: their tuple, and with a
-    # keyword the mapping and its table.
-    most = {"method": 1.1, "value": 1.1, "bound": 1.1, "star": 1.1, "keyword": 3.1, "bound keyword": 3.1}
+    # At most what the caller's own arguments take: a splat's tuple.
+    most = {"method": 1.1, "value": 1.1, "bound": 1.1, "star": 1.1, "keyword": 0.1, "bound keyword": 0.1}
     rows = [line.split(",") for line in result.stdout.splitlines()]
     assert [name for name, _total, _count in rows] == list(most)
     for name, total, count in rows:

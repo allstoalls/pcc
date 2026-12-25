@@ -123,7 +123,7 @@ def _probe(method):
 
 def _consumer_slot(fn):
     """The registered slot that ``take`` reads its keyword value from."""
-    match = re.search(r"(%take\.bound\.kwargs\.value\.operand\.[\w.]+) = alloca ptr", fn)
+    match = re.search(r"(%take\.bound\.item\.operand\.[\w.]+) = alloca ptr", fn)
     assert match, fn
     assert f"@pcc_gc_frame_enter_lifo_local(ptr @.pcc.gc.frame.map.1, ptr {match[1]})" in fn
     return match[1]
@@ -134,7 +134,7 @@ def test_typed_set_clear_invokes_its_method_into_consumer_output():
     slot = _consumer_slot(fn)
     # The method and the caller's result remain registered. No raw returned
     # key, or pending mutation error, is exposed before argument disposal.
-    assert "@py_obj_call_slots(" in fn
+    assert "@py_obj_call_keywords_borrowed_roots(" in fn
     assert re.search(r"@py_obj_call_loaded_method_owned_roots\(.*, ptr " + re.escape(slot) + r"\)", fn)
     assert "@py_set_clear(" not in fn
 
@@ -142,7 +142,7 @@ def test_typed_set_clear_invokes_its_method_into_consumer_output():
 def test_typed_set_pop_publishes_its_key_before_the_error_check():
     fn = _probe("pop")
     slot = _consumer_slot(fn)
-    assert "@py_obj_call_slots(" in fn
+    assert "@py_obj_call_keywords_borrowed_roots(" in fn
     # A mutable set hands its key over without a method object. The slot owns
     # the key before anything else can run.
     lines = [line.strip() for line in fn.splitlines()]

@@ -23,6 +23,7 @@ from pcc.frontends.python.codegen.call_resolution_lowering import _statically_bi
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_FUNC
+from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_generator_may_park_child, funcdef_has_source_yield, function_qualname,
 )
@@ -249,6 +250,7 @@ def _method_emit_ast_args(
                 str(label).rsplit(".", 1)[-1],
                 declared[index].name if index < len(declared) else "argument",
             ),
+            arg_exprs[index + 1:],
         )
         if not _method_abi_type_matches(host, value.type, param_ir_ty):
             raise L1CodegenError(
@@ -643,6 +645,10 @@ class MethodCallLoweringMixin:
             receiver_expr is not None
             and self._method_receiver_is_owned(receiver_expr, self_val)
         )
+        if receiver_expr is not None and not receiver_owned and operand_can_lose_its_owner(
+                self, receiver_expr, self_val, tuple(arg_exprs) + tuple(value for _name, value in kwargs)):
+            self_val = self._gc_retain(self_val, name=self._fresh("receiver.owner"))
+            receiver_owned = True
         if self.class_lowering.method_name_is_closure(info, method_name):
             value = self.class_lowering.emit_definition_default_method_call(
                 method_fn, self_val, info, method_name, arg_exprs, kwargs

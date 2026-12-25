@@ -174,7 +174,20 @@ class ObjectAnalyzer(SourceAnalyzer):
                             + binding.name)
         variables = [binding for binding in self.method.locals if binding.is_blank_final]
         if variables or fields:
+            for statement in statements:
+                self.reject_try_with_blank_finals(statement)
             FinalFlow(variables, tuple(fields)).check(statements)
+
+    def reject_try_with_blank_finals(self, node):
+        """DU is a separate must analysis: do not reuse normal-only flow on try."""
+        if isinstance(node, SourceField):
+            return
+        if node.kind == "try":
+            node.token.error("exceptional definite unassignment of blank finals is not implemented",
+                             code="java.unsupported.runtime-statements")
+        if node.kind != "lambda":
+            for child in node.children:
+                self.reject_try_with_blank_finals(child)
 
     def analyze_method(self, method):
         if method.body is None:
@@ -1270,8 +1283,46 @@ class ObjectAnalyzer(SourceAnalyzer):
         self.primitive_operand(node)
         super().require_switch_selector(node)
 
+    def try_statement(self, node, assigned):
+        if self.initializer is not None or self.current_native_initializer is not None:
+            node.token.error("try in an initializer requires exception-aware initialization state",
+                             code="java.unsupported.runtime-statements")
+        if self.lambda_frames:
+            node.token.error("try in a lambda requires checked exception flow for lambda bodies",
+                             code="java.unsupported.runtime-statements")
+        # JLS 16.2.15: an ordinary catch starts with the state before the try,
+        # plus its own definitely assigned exception parameter. A normal exit
+        # has the intersection of completing try and catch arms.
+        incoming = set(assigned)
+        body, *catches = node.children
+        arms = [self.statement(body, set(incoming))]
+        earlier = []
+        for clause in catches:
+            parameter, handler = clause.children
+            dtype = self.resolve(parameter.value)
+            if not isinstance(dtype, ClassType) or not self.project.subtype(dtype, THROWABLE):
+                parameter.token.error("catch parameter must have a class type assignable to Throwable")
+            if self.project.is_checked(dtype):
+                parameter.token.error("checked catch types require exceptional checked-exception flow",
+                                      code="java.unsupported.runtime-statements")
+            if any(self.project.subtype(dtype, prior) for prior in earlier):
+                parameter.token.error("exception is already caught by an earlier catch clause")
+            earlier.append(dtype)
+            self.scopes.append({})
+            try:
+                parameter.dtype = dtype
+                parameter.symbol = self.declare(parameter.token, dtype, parameter.is_final)
+                arms.append(self.statement(handler, incoming | {parameter.symbol}))
+            finally:
+                self.scopes.pop()
+        complete = [arm for arm in arms if arm is not None]
+        node.completes = bool(complete)
+        return set.intersection(*complete) if complete else None
+
     def statement(self, node, assigned):
         kind = node.kind
+        if kind == "try":
+            return self.try_statement(node, assigned)
         if kind == "var":
             if node.inference_token is None:
                 node.value = self.resolve(node.value)

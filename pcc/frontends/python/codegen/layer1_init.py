@@ -299,6 +299,8 @@ class Layer1InitMixin:
         # its value is still NULL, so the first import would mutate NULL.
         self._extern_bindings: dict[str, str] = {}
         self._unsafe_bindings: dict[str, str] = {}
+        # Module globals bound to a raw address; None until first asked.
+        self._raw_pointer_global_names: Optional[set[str]] = None
         self._extern_decls: dict[str, tuple[str, list[str], str, bool]] = {}
         self._module_uses_raw_int_scaffold = False
         self._box_int_locals = False

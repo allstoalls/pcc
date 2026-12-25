@@ -69,6 +69,6 @@ def emit(owner, intrinsic, expr):
     fn = owner._declare_external_function(symbol, types[result], [types[kind] for kind in arguments])
     values = []
     for arg, kind in zip(expr.args, arguments):
-        values.append(owner._unsafe_ptr_arg(arg) if kind == "p" else owner._unsafe_i64_arg(arg))
+        values.append(owner._unsafe_address_arg(arg) if kind == "p" else owner._unsafe_i64_arg(arg))
     value = owner.builder.call(fn, values, name="" if result == "v" else owner._fresh("unsafe.win." + intrinsic))
     return owner._unsafe_void_result() if result == "v" else value

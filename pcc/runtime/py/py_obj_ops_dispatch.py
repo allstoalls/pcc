@@ -413,6 +413,7 @@ PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr
 pcc_capi_cext_object_setattr = extern(
     "pcc_capi_cext_object_setattr", (c_ptr, c_ptr, c_ptr), c_int64
 )
+pcc_class_super_raise_message = extern("pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
 pcc_capi_cext_object_getitem = extern(
     "pcc_capi_cext_object_getitem", (c_ptr, c_ptr), c_ptr
 )
@@ -1872,8 +1873,12 @@ def py_obj_and(a, b):
 
 @c_abi_export("py_obj_or")
 def py_obj_or(a, b):
-    if (ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) == PY_TYPE_CLASS or _type_of(b) == PY_TYPE_CLASS)
-            and _metaclass_joins(a, b, _type_of(a), _type_of(b)) == 0):
+    kind: int = 0
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
+        kind = _joined_kind(_type_or_kind(a), _type_or_kind(b))
+    if kind < 0:
+        return pcc_capi_cext_binary_number(a, b, 10)  # nb_or
+    if kind > 0 and _metaclass_joins(a, b, _type_of(a), _type_of(b)) == 0:
         # type.__or__ / __ror__: a union of types (types.UnionType); the
         # types module answers NotImplemented for an operand it rejects.
         union = py_type_union_or(a, b)
@@ -1892,7 +1897,33 @@ def py_obj_or(a, b):
 def _names_a_type(value) -> int:
     if ptr_eq(value, global_load_ptr("py_None")) != 0:
         return 1
-    return 1 if _type_of(value) == PY_TYPE_CLASS else 0
+    return 1 if _type_or_kind(value) > 0 else 0
+
+
+def _joined_kind(left: int, right: int) -> int:
+    """The _type_or_kind of the ``|`` that answers for these operands."""
+    if left < 0 or right < 0:
+        return -1
+    return 1 if left + right > 0 else 0
+
+
+def _type_or_kind(value) -> int:
+    """1 for a type with ``|`` from type.__or__, -1 for a type whose C
+    metatype has its own, 0 for any other object."""
+    tag: int = _type_of(value)
+    if tag == PY_TYPE_CLASS:
+        return 1
+    if tag != PY_TYPE_NONE and pcc_capi_is_cext_type_tag(tag) == 0:
+        return 0
+    if ptr_eq(value, global_load_ptr("py_None")) != 0 or pcc_capi_is_type_object_value(value) == 0:
+        return 0
+    metatype = load_ptr(value, 16)  # ob_type
+    if ptr_is_null(metatype) != 0:
+        return 1
+    number = load_ptr(metatype, 104)  # tp_as_number
+    if ptr_is_null(number) != 0 or ptr_is_null(load_ptr(number, 120)) != 0:  # nb_or
+        return 1
+    return -1
 
 
 def _registered_type_ctor(union: int):
@@ -2090,6 +2121,16 @@ def py_inherited_generic_alias(base, cls, key):
     if ptr_is_null(ctor) != 0:
         return null()
     return _type_ctor_call(ctor, cls, key)
+
+
+@c_abi_export("py_generic_alias_new")
+def py_generic_alias_new(origin, args):
+    """types.GenericAlias(origin, args), NEW; NULL with an exception."""
+    ctor = _type_ctor(0)
+    if ptr_is_null(ctor) != 0:
+        py_raise_owned(py_exc_new(11, cstr("PCC-PY-GENERIC-ALIAS-UNAVAILABLE: this program was compiled without the module that makes a generic alias")))
+        return null()
+    return _type_ctor_call(ctor, origin, args)
 
 
 @c_abi_export("py_typing_union")
@@ -2771,7 +2812,7 @@ def py_obj_getitem(o, k):
     tag: int = _type_of(o)
     pcc_diagnostics_runtime_log_event_code(7, 1, tag, _type_of(k), o)
     if pcc_capi_is_cext_type_tag(tag) != 0:
-        return pcc_capi_cext_object_getitem(o, k)
+        return _c_object_getitem(o, k)
     if (tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR
             or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
         if _key_is_slice(k) != 0:
@@ -2795,7 +2836,45 @@ def py_obj_getitem(o, k):
     if _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
         # cls[key] calls the metaclass's __getitem__ (enum classes).
         return py_user_getitem_dispatch(o, k)
+    if tag == PY_TYPE_NONE and pcc_capi_is_type_object_value(o) != 0:
+        return _c_object_getitem(o, k)
     return null()
+
+
+def _c_object_getitem(o, k):
+    """``o[k]`` for an object of a C extension type. Such an object may be
+    a type itself, whose metatype is a C type (numpy.dtype)."""
+    out = pcc_capi_cext_object_getitem(o, k)
+    if ptr_is_null(out) == 0 or py_err_occurred() != 0 or pcc_capi_is_type_object_value(o) == 0:
+        return out
+    return _c_type_getitem(o, k)
+
+
+def _c_type_getitem(cls, key):
+    """``cls[key]`` for a C extension type whose metatype has no subscript:
+    PyObject_GetItem calls ``cls.__class_getitem__(key)``."""
+    method = py_obj_getattr_maybe(cls, cstr("__class_getitem__"))
+    if ptr_is_null(method) != 0 and py_err_occurred() != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
+            return null()
+        py_clear_exception()
+    if ptr_is_null(method) != 0 or ptr_eq(method, global_load_ptr("py_None")) != 0:
+        if ptr_is_null(method) == 0:
+            py_decref(method)
+        parts = stack_alloc(24)
+        store_ptr(parts, 0, cstr("type '"))
+        store_ptr(parts, 8, load_ptr(cls, 32))  # tp_name
+        store_ptr(parts, 16, cstr("' is not subscriptable"))
+        return pcc_class_super_raise_message(3, parts, 3)
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        py_decref(method)
+        return null()
+    py_tuple_set_item(args, 0, key)
+    result = py_obj_call(method, args, null())
+    py_decref(args)
+    py_decref(method)
+    return result
 
 
 @c_abi_export("py_obj_getitem_i64")
@@ -2806,7 +2885,7 @@ def py_obj_getitem_i64(o, idx: int):
     pcc_diagnostics_runtime_log_event_code(7, 1, tag, 2, o)
     if pcc_capi_is_cext_type_tag(tag) != 0:
         key = py_int_from_i64(idx)
-        out = pcc_capi_cext_object_getitem(o, key)
+        out = _c_object_getitem(o, key)
         py_decref(key)
         return out
     if tag == PY_TYPE_LIST:
@@ -2830,8 +2909,11 @@ def py_obj_getitem_i64(o, idx: int):
         out = py_user_getitem_dispatch(o, key)
         py_decref(key)
         return out
+    out = null()
+    if tag == PY_TYPE_NONE and pcc_capi_is_type_object_value(o) != 0:
+        out = _c_object_getitem(o, key)
     py_decref(key)
-    return null()
+    return out
 
 
 def _subscript_raise_missing(o, key) -> None:

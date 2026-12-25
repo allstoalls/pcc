@@ -845,13 +845,24 @@ def closed_bounded_byte_string_entry(program, request):
     return BoundedByteStringEntryProof(fn, helper, span, summary, tuple(rows))
 
 @dataclass(frozen=True)
+class NativeByteSliceOwnerProof:
+    """A checked native declaration, with the private managed status/out ABI."""
+    binding: object
+    owner: str | None = None
+    element: str = "uint8"
+
+
+@dataclass(frozen=True)
 class ScalarSliceConsumerProof:
-    """One immutable, function-scope owner acquired by a direct package call."""
+    """One exclusive, function-scope owner acquired by a direct package call."""
     owner: str
     acquisition: object = field(repr=False, compare=False)
+    element: str = "uintptr"
 
 
-def scalar_slice_consumer(function):
+def scalar_slice_consumer(function, *, element="uintptr"):
+    if element not in ("uintptr", "uint8"):
+        return None
     # First subset has no arbitrary calls/control escapes or stores after
     # acquisition. Typed checking still decides the call's actual identity.
     if (function.receiver is not None or function.type_parameters or function.variadic
@@ -864,7 +875,7 @@ def scalar_slice_consumer(function):
         return None
     owner = declaration.names[0].text
     acquire = declaration.exprs[0]
-    if (owner == "_" or owner in {"len", "cap", "uintptr", "int"}
+    if (owner == "_" or owner in {"len", "cap", "uintptr", "int"} or (element == "uint8" and owner in {"nil", "byte", "uint8"})
             or acquire.kind != "call" or acquire.callee is None
             or acquire.callee.kind not in ("name", "selector")
             or acquire.spread is not None
@@ -890,6 +901,11 @@ def scalar_slice_consumer(function):
                 and _name(expr.args[0], owner)):
             return scalar(expr.args[1])
         if expr.kind == "binary":
+            if (element == "uint8" and reading and expr.value in {"==", "!="}
+                    and len(expr.args) == 2 and any(
+                        _name(expr.args[at], owner) and _name(expr.args[1-at], "nil")
+                        for at in (0, 1))):
+                return True
             # Division, shifts and address-taking have additional failure or
             # escape paths. The initial owner subset does not admit them.
             if expr.value not in {"+", "-", "*", "&", "|", "^", "&^", "==", "!=",
@@ -903,6 +919,15 @@ def scalar_slice_consumer(function):
         return all(scalar(child, reading=reading) for child in _expression_children(expr))
 
     def statement(stmt):
+        if element == "uint8" and stmt.kind == "=":
+            # A single checked indexed store; evaluate scalar index/value
+            # before resolving data. No borrowed address, alias or effectful RHS.
+            if (stmt.label is not None or stmt.init is not None or stmt.post is not None
+                    or len(stmt.targets) != 1 or len(stmt.exprs) != 1):
+                return False
+            target = stmt.targets[0]
+            return (target.kind == "index" and len(target.args) == 2 and _name(target.args[0], owner)
+                    and scalar(target.args[1], reading=False) and scalar(stmt.exprs[0], reading=False))
         if stmt.kind not in {"if", "block", "return", "empty"} or stmt.label is not None:
             return False
         if stmt.init is not None or stmt.post is not None or stmt.targets or stmt.names:
@@ -914,4 +939,4 @@ def scalar_slice_consumer(function):
         return None
     if not all(statement(stmt) for stmt in function.body[1:]):
         return None
-    return ScalarSliceConsumerProof(owner, acquire)
+    return ScalarSliceConsumerProof(owner, acquire, element)

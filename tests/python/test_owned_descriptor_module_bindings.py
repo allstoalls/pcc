@@ -127,7 +127,7 @@ def probe(path):
     return invoke(provider, path, 511, None)
 ''')
     probe = body(text, 'user_consumer_probe')
-    assert bool('@py_obj_call_slots' in probe), 'mkdir must retain the normal callable binder'
+    assert bool('@py_obj_call_keywords_borrowed_roots(' in probe), 'mkdir must retain the normal callable binder'
     assert bool('@py_module_attr_get' in probe), 'mkdir must read its published module owner'
     assert not bool(stubs(text)), 'mkdir produced a strict stub'
     assert not bool(re.search(r'\bcall [^\n]*@py_cpy_', text)), 'mkdir used a CPython bridge'

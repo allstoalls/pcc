@@ -568,7 +568,19 @@ class PointerFlow:
             # PRE-store facts, then all RHS values are captured, then stores
             # happen left-to-right (including duplicate pointer targets).
             for target in statement.targets:
-                if not (target.kind == 'name' and target.value == '_'):
+                if target.kind == 'managed_scalar_index':
+                    # The finite managed-byte store proof retains the owner;
+                    # only scalar operands are evaluated here. No raw region
+                    # or source-addressable pointer is created. The managed
+                    # lowerer resolves the payload after scalar evaluation.
+                    proof = self.function.scalar_slice_consumer_proof
+                    if (proof is None or proof.element != 'uint8'
+                            or target.type != 'uint8' or len(statement.targets) != 1
+                            or len(statement.exprs) != 1 or len(target.args) != 2):
+                        raise UnsupportedGo(target.token, 'go.unsupported.pointer-storage',
+                                            'managed index store has no exclusive byte owner proof')
+                    self.evaluate(target, state, check)
+                elif not (target.kind == 'name' and target.value == '_'):
                     self.address(target, state, check)
             values = self.values(statement.exprs, state, check)
             strings = self.string_sources(statement, values)

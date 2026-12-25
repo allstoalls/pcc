@@ -12,19 +12,16 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+import pytest
+
 from pcc.frontends.python import type_infer
 from pcc.frontends.python.codegen import ownership_lowering
 from pcc.frontends.python.owned_runtime_build import _compile_runtime_module
+from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.types import DynType
 
 
 ROOT = Path(__file__).resolve().parents[2]
-
-# Intrinsics whose lowering returns a raw pointer although type inference
-# leaves their result dynamic (they are not in _POINTER_INTRINSICS).
-_DYNAMIC_RAW_POINTER_INTRINSICS = frozenset({
-    "windows_full_path", "windows_real_path",
-})
 
 
 def test_every_pointer_producing_intrinsic_is_a_raw_pointer_return():
@@ -37,9 +34,43 @@ def test_every_pointer_producing_intrinsic_is_a_raw_pointer_return():
         if name not in returns or isinstance(returns[name], DynType)
     }
     assert sorted(pointer_producers - raw) == []
-    assert sorted(_DYNAMIC_RAW_POINTER_INTRINSICS - raw) == []
-    for name in _DYNAMIC_RAW_POINTER_INTRINSICS:
-        assert isinstance(returns[name], DynType), name
+
+
+def test_every_raw_address_has_the_type_of_an_address():
+    """A word without a static type is an address only when it is even: an odd
+    one is a tagged small int (``pcc.proof.tagged_address.bare``). A C string
+    can start anywhere: ``load_i8(target_platform_machine(), 0)`` read at half
+    the address, and ``import os`` crashed, where that string started at an odd
+    one."""
+    returns = type_infer._UNSAFE_INTRINSIC_RETURN_TYPES
+    dynamic = {name for name, kind in returns.items() if isinstance(kind, DynType)}
+    # tag_int makes an object representation on purpose.
+    assert dynamic - type_infer._POINTER_INTRINSICS == {"tag_int"}
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+def test_an_application_reads_a_raw_address_as_it_is(tmp_path, target):
+    source = tmp_path / "reader.py"
+    source.write_text("""
+from pcc.unsafe import (
+    load_i8, stack_alloc, strlen, target_platform_machine, target_sys_platform, windows_full_path, windows_real_path,
+)
+
+def machine():
+    return load_i8(target_platform_machine(), 0)
+
+def platform():
+    return strlen(target_sys_platform())
+
+def paths():
+    buffer = stack_alloc(8)
+    return load_i8(windows_full_path(buffer, buffer, 8), 0) + load_i8(windows_real_path(buffer, buffer, 8), 0)
+""", encoding="utf-8")
+    output = tmp_path / "reader.ll"
+    compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
+                   backend="self", ir_scaffold_mode="on", target_triple=target)
+    for name in ("machine", "platform", "paths"):
+        assert "unsafe.dyn." not in _function_ir(output.read_text(encoding="utf-8"), "user_reader_" + name)
 
 
 def _function_ir(text: str, name: str) -> str:

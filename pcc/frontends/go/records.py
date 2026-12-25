@@ -48,12 +48,18 @@ class MethodSignature:
 
 @dataclass(frozen=True)
 class NativeFunctionBinding:
-    """Source-probe ABI facts for a separately produced owned object."""
+    """Source/ABI facts for a separately produced owned object.
+
+    Empty result_carrier keeps the existing scalar ABI. An explicit carrier
+    is admitted only with the checked original source and owned object.
+    """
     symbol: str
     target: str
     parameters: tuple
     results: tuple
     object_sha256: str
+    result_carrier: str = ""
+    source_sha256: str = ""
 
 
 @dataclass(frozen=True)

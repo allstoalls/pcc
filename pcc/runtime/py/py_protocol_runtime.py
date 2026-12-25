@@ -220,6 +220,9 @@ pcc_capi_cext_inplace_number = extern(
     "pcc_capi_cext_inplace_number", (c_ptr, c_ptr, c_int64), c_ptr
 )
 pcc_capi_cext_unary_number = extern("pcc_capi_cext_unary_number", (c_ptr, c_int64), c_ptr)
+pcc_capi_cext_number_operands = extern(
+    "pcc_capi_cext_number_operands", (c_ptr, c_ptr, c_int64), c_ptr
+)
 
 
 define_thread_local_i32("pcc_py_protocol_eq_depth", 0)
@@ -1243,10 +1246,12 @@ def _py_obj_unary(value, op: int):
             offset = 56  # nb_positive
         elif op == 126:
             offset = 80  # nb_invert
+        # The slot decides alone: a method of that name may come from a base
+        # whose numbers the type does not take.
         result = pcc_capi_cext_unary_number(value, offset)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-    if _has_class_operators(tag) != 0:
+    elif _has_class_operators(tag) != 0:
         name = cstr("__invert__")
         if op == 45:
             name = cstr("__neg__")
@@ -1598,7 +1603,15 @@ def _sequence_inplace(a, b, op_code: int, handled):
     The right operand's reflected method runs first, as binary_op1 tries it
     before PyNumber_InPlaceAdd/Multiply reach sq_inplace_concat/repeat.
     """
-    if _has_class_operators(_type_of(b)) != 0:
+    right_tag: int = _type_of(b)
+    if pcc_capi_is_cext_type_tag(right_tag) != 0:
+        # + and * have the same codes here and there.
+        result = pcc_capi_cext_number_operands(a, b, op_code)
+        if ptr_is_null(result) != 0 or ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+            store_i64(handled, 0, 1)
+            return result
+        py_decref(result)
+    elif _has_class_operators(right_tag) != 0:
         reflected = cstr("__radd__") if op_code == 0 else cstr("__rmul__")
         selected = stack_alloc(8)
         result = py_user_special_dispatch(b, reflected, a, null(), 1, 7, null(), selected)

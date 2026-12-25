@@ -273,14 +273,18 @@ py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 PyTuple_New = extern("PyTuple_New", (c_int64,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+py_generic_alias_new = extern("py_generic_alias_new", (c_ptr, c_ptr), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 
 
 @c_abi_typed_export("Py_GenericAlias", "ptr", ("ptr", "ptr"))
 def Py_GenericAlias(origin, args) -> c_ptr:
-    if not ptr_is_null(origin):
-        py_incref(origin)
-    return origin
+    """types.GenericAlias(origin, args)."""
+    if ptr_is_null(origin) or ptr_is_null(args):
+        PyErr_BadInternalCall()
+        return null()
+    return py_generic_alias_new(pcc_capi_type_to_value(origin), pcc_capi_type_to_value(args))
 
 
 @c_abi_typed_export("PyTuple_GetSlice", "ptr", ("ptr", "i64", "i64"))

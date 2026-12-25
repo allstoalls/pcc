@@ -18,6 +18,7 @@ from pcc.frontends.python.codegen.class_override_index import (
     class_attribute_names,
     own_class_descendant_facts,
 )
+from pcc.frontends.python.codegen.decorator_lowering import lowered_at_declaration
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.namespace_class_lowering import body_observes_namespace
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
@@ -326,51 +327,30 @@ def build_closed_world_context(
         module_protocol_names = protocol_class_names(ast_mod)
         run_time_joins = not raw_pointer_source and joins_classes_at_run_time(source)
 
-        def decorator_root_name(expr):
+        def decorator_name(expr):
+            """The dotted name of a decorator or of the factory it calls, else ''."""
             if _closed_world_is_node(expr, _Call):
-                return decorator_root_name(_py_ast_field_value(expr, "func", None))
-            current = expr
-            while _closed_world_is_node(current, _Attr):
-                current = _py_ast_field_value(current, "obj", None)
-            if _closed_world_is_node(current, _Name):
-                return _py_ast_field_value(current, "ident", "")
-            return ""
-
-        partial_decorator_factories = set()
-        for stmt in ast_body:
-            if not _closed_world_is_node(stmt, _Assign):
-                continue
-            targets = _py_ast_field_value(stmt, "targets", ())
-            if len(targets) != 1 or not _closed_world_is_node(targets[0], _Name):
-                continue
-            value = _py_ast_field_value(stmt, "value", None)
-            if not _closed_world_is_node(value, _Call):
-                continue
-            partial_func = _py_ast_field_value(value, "func", None)
-            is_partial = (
-                _closed_world_is_node(partial_func, _Name)
-                and _py_ast_field_value(partial_func, "ident", "") == "partial"
-            ) or (
-                _closed_world_is_node(partial_func, _Attr)
-                and _py_ast_field_value(partial_func, "name", "") == "partial"
-            )
-            if is_partial:
-                partial_decorator_factories.add(
-                    _py_ast_field_value(targets[0], "ident", "")
-                )
+                expr = _py_ast_field_value(expr, "func", None)
+            parts = []
+            while _closed_world_is_node(expr, _Attr):
+                parts.insert(0, _py_ast_field_value(expr, "name", ""))
+                expr = _py_ast_field_value(expr, "obj", None)
+            if not _closed_world_is_node(expr, _Name):
+                return ""
+            return ".".join([_py_ast_field_value(expr, "ident", "")] + parts)
 
         def has_semantic_native_decorator(stmt):
+            """Whether the definition binds what a decorator returns.
+
+            Every decorator runs but those that the declaration lowers. A
+            context manager factory has an export rule of its own.
+            """
             for decorator in _py_ast_field_value(stmt, "decorators", ()):
-                if _closed_world_is_node(decorator, _Call):
-                    if decorator_root_name(decorator) in partial_decorator_factories:
-                        return True
+                name = decorator_name(decorator)
+                if name in ("contextmanager", "contextlib.contextmanager"):
                     continue
-                if _closed_world_is_node(decorator, _Name):
-                    if (
-                        _py_ast_field_value(decorator, "ident", "")
-                        in top_level_func_names
-                    ):
-                        return True
+                if not name or not lowered_at_declaration(name):
+                    return True
             return False
 
         module_uses_raw_int_scaffold = (

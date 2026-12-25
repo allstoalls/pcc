@@ -119,16 +119,16 @@ def test_virtual_tables_and_internal_calls_name_private_bodies(monkeypatch):
             assert 'tail call' not in wrapper and 'pcc_rt_managed_' not in wrapper
 
 
-@pytest.mark.parametrize('statement', [
-    'try { middle(new IllegalArgumentException()); } catch (IllegalArgumentException e) {}',
-    'try { middle(new IllegalArgumentException()); } finally {}',
-    'synchronized (new Object()) {}',
+@pytest.mark.parametrize('statement,message', [
+    ('try { middle(new IllegalArgumentException()); } catch (Exception e) {}', 'checked catch'),
+    ('try { middle(new IllegalArgumentException()); } finally {}', 'finally'),
+    ('synchronized (new Object()) {}', 'shared exception unwinding or monitors'),
 ])
-def test_throw_only_does_not_admit_unimplemented_handlers(statement, monkeypatch):
+def test_unimplemented_exception_domains_stay_rejected(statement, message, monkeypatch):
     forbid_bytecode_or_external_owner(monkeypatch)
     text = {'Reject.java': 'class Reject { static Object object = new Object(); static void middle(RuntimeException e){throw e;} static int run(){'
             + statement + 'return 42;} }'}
-    with pytest.raises(UnsupportedJava, match='shared exception unwinding or monitors'):
+    with pytest.raises(UnsupportedJava, match=message):
         compile_sources(text, entry_class='Reject')
 
 

@@ -37,7 +37,7 @@ def test_mkdtemp_shadowed_receiver_is_runtime_bound():
     body=_function(_emit('def probe(tempfile, root):\n    return tempfile.mkdtemp(dir=root)\n'))
     # The receiver is a parameter, not the module: its own member is called.
     assert '@py_obj_load_method(' in body
-    assert '@py_obj_call_method_kwargs(' in body
+    assert '@py_obj_call_keywords_borrowed_roots(' in body
 
 
 def test_mkdtemp_native_safety_program_lowers_without_foreign_calls(tmp_path):

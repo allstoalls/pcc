@@ -287,6 +287,22 @@ def _top_level_import_targets(
                 return src
         return _resolve_module_src_for_import(root_dir, module_name)
 
+    def add_parents(module_name: str) -> None:
+        # Importing a leaf executes its regular parent packages too. Their
+        # exports must be present before class bases and module aliases are
+        # resolved; the leaf cannot stand in for the parent package object.
+        parts = module_name.split(".")
+        for index in range(1, len(parts)):
+            parent_name = ".".join(parts[:index])
+            if parent_name in seen or (runtime_port and parent_name == "pcc"):
+                continue
+            parent_src = resolve(parent_name)
+            if parent_src is None:
+                parent_src = _locate_pcc_owned_component_source(parent_name)
+            if parent_src is not None and os.path.basename(parent_src) == "__init__.py":
+                seen.add(parent_name)
+                targets.append((parent_src, parent_name))
+
     def add_candidate(module_name: str) -> None:
         if not module_name or module_name.startswith(".") or module_name in seen:
             return
@@ -296,6 +312,9 @@ def _top_level_import_targets(
         if src is None:
             src = _locate_ir_scaffold_interface_source(module_name)
         if src is None:
+            # A C extension has no source, but its import runs the packages around it.
+            if "." in module_name and _resolve_pcc_native_extension_path(module_name) is not None:
+                add_parents(module_name)
             return
         if (module_name == "pcc.extern" and importer_src is not None
                 and _is_foreign_extern_import(src, importer_src)):
@@ -319,20 +338,7 @@ def _top_level_import_targets(
                             add_candidate(parent_name)
                         targets.append((src, module_name))
                     return
-        # Importing a leaf executes its regular parent packages too. Their
-        # exports must be present before class bases and module aliases are
-        # resolved; the leaf cannot stand in for the parent package object.
-        parts = module_name.split(".")
-        for index in range(1, len(parts)):
-            parent_name = ".".join(parts[:index])
-            if parent_name in seen or (runtime_port and parent_name == "pcc"):
-                continue
-            parent_src = resolve(parent_name)
-            if parent_src is None:
-                parent_src = _locate_pcc_owned_component_source(parent_name)
-            if parent_src is not None and os.path.basename(parent_src) == "__init__.py":
-                seen.add(parent_name)
-                targets.append((parent_src, parent_name))
+        add_parents(module_name)
         seen.add(module_name)
         targets.append((src, module_name))
 

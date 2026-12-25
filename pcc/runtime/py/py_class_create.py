@@ -127,6 +127,7 @@ py_func_try_vector_call_snapshot = extern(
 )
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_frame_top = extern("py_frame_top", (), c_ptr)
 py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
@@ -140,7 +141,8 @@ py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int32)
 py_subs_alloc_user_tag = extern("py_subs_alloc_user_tag", (), c_int32)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
-pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_type_from_namespace = extern("pcc_capi_type_from_namespace", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_type_from_objects = extern("pcc_capi_type_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
@@ -206,6 +208,10 @@ py_set_freeze_unpublished = extern("py_set_freeze_unpublished", (c_ptr,), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_abc_metaclass_fill = extern("py_abc_metaclass_fill", (c_ptr,), c_int64)
 py_abc_class_created = extern("py_abc_class_created", (c_ptr,), c_int64)
+py_func_try_vector_call_named_roots = extern(
+    "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
+)
+py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_func_try_vector_call_keywords = extern(
     "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -1130,7 +1136,7 @@ def py_class_finish_native_bases(cls):
     # py_dict_get handed over an owned reference.
     py_dict_del(attrs, key)
     py_decref(key)
-    result = pcc_capi_type_from_namespace(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), every, attrs, null())
+    result = pcc_capi_type_from_namespace(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), every, attrs)
     py_decref(every)
     return result
 
@@ -1977,9 +1983,8 @@ def _class_fill_cell(cls) -> int:
     """Move ``__classcell__`` out of a new class's namespace and make it the
     ``__class__`` its methods see. 0, or -1 with TypeError set.
 
-    A compiled class body's cell is a list of one item, empty so far. The
-    cell for the namespace itself, ``__classdictcell__``, goes too; the code
-    that made the class fills it.
+    The cell for the namespace itself, ``__classdictcell__``, goes too; the
+    code that made the class fills it.
     """
     displaced = stack_alloc(C_POINTER_SIZE)
     found: int = _class_take_cell(cls, cstr("__classdictcell__"), displaced)
@@ -1989,8 +1994,14 @@ def _class_fill_cell(cls) -> int:
         found = _class_take_cell(cls, cstr("__classcell__"), displaced)
     if found <= 0:
         return found
-    cell = load_ptr(displaced, 0)
-    status: int = 0
+    status: int = _fill_cell(cls, load_ptr(displaced, 0))
+    _class_attr_drop_displaced(load_ptr(displaced, 0))
+    return status
+
+
+def _fill_cell(cls, cell) -> int:
+    """Store ``cls`` in the borrowed ``cell`` of a compiled class body, a list
+    of one item that is empty so far. 0, or -1 with TypeError set."""
     if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
             or py_list_len(cell) != 1):
         shown = py_obj_type_name(cell)
@@ -2000,11 +2011,62 @@ def _class_fill_cell(cls) -> int:
         store_ptr(parts, 2 * C_POINTER_SIZE, cstr("'>"))
         _super_raise_message(3, parts, 3)
         py_decref(shown)
-        status = -1
-    else:
-        py_list_setitem(cell, 0, cls)
-    _class_attr_drop_displaced(cell)
-    return status
+        return -1
+    py_list_setitem(cell, 0, cls)
+    return 0
+
+
+def _namespace_take_cell(attrs, name):
+    """Remove the entry ``name`` of the dict ``attrs``: a new reference to its
+    value, or NULL without one."""
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return null()
+    cell = py_dict_get(attrs, key)
+    if ptr_is_null(cell) == 0:
+        py_dict_del(attrs, key)
+    py_decref(key)
+    return cell
+
+
+@c_abi_export("pcc_class_finish_native_type")
+def pcc_class_finish_native_type(cls, attrs, inherits_hook: int, keywords) -> int:
+    """type.__new__'s last steps for the C heap type ``cls`` with the
+    namespace ``attrs``: its ``__class__`` cell, the ``__set_name__`` hooks,
+    and the ``__init_subclass__`` a base other than object defines when
+    ``inherits_hook`` is 1. 0, or -1 with the exception set."""
+    unused = _namespace_take_cell(attrs, cstr("__classdictcell__"))
+    if ptr_is_null(unused) == 0:
+        py_decref(unused)
+    cell = _namespace_take_cell(attrs, cstr("__classcell__"))
+    status: int = 0
+    if ptr_is_null(cell) == 0:
+        status = _fill_cell(cls, cell)
+        py_decref(cell)
+    if status != 0 or py_err_occurred() != 0:
+        return -1
+    if _namespace_set_names(cls, attrs) != 0:
+        return -1
+    if inherits_hook == 0 and (ptr_is_null(keywords) != 0 or py_dict_len(keywords) == 0):
+        return 0
+    return _call_init_subclass(cls, keywords)
+
+
+def _names_native_base(bases) -> int:
+    """Whether the tuple ``bases`` holds a C extension type."""
+    if not _ptr_can_have_header(bases) or load_i32(bases, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return 0
+    found: int = 0
+    count: int = py_tuple_len(bases)
+    index: int = 0
+    while found == 0 and index < count:
+        base = py_tuple_get(bases, index)
+        if (not _ptr_is_class(base) and ptr_is_null(base) == 0 and is_tagged_int(base) == 0
+                and pcc_capi_is_type_object_value(base) != 0):
+            found = 1
+        py_decref(base)
+        index = index + 1
+    return found
 
 
 def _bases_hooked_metaclass(bases):
@@ -2039,63 +2101,18 @@ def _bases_hooked_metaclass(bases):
     return null()
 
 
-def _has_c_type_base(bases) -> int:
-    """Whether the tuple ``bases`` has a type of a C extension."""
-    if not _ptr_can_have_header(bases) or load_i32(bases, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
-        return 0
-    count: int = py_tuple_len(bases)
-    index: int = 0
-    while index < count:
-        base = py_tuple_get(bases, index)
-        found: int = 0
-        if _ptr_can_have_header(base) and not _ptr_is_class(base):
-            found = pcc_capi_is_type_object_value(base)
-        py_decref(base)
-        if found != 0:
-            return 1
-        index = index + 1
-    return 0
-
-
-def _c_type_from_objects(name_obj, bases, namespace, keywords):
-    """``type(name, bases, namespace, **keywords)`` with a C extension's type
-    among ``bases``: NEW heap type of the C API, or what the metaclass of a
-    base returns. The class body's ``__class__`` cell gets it."""
-    if ptr_is_null(keywords) == 0 and ptr_eq(keywords, global_load_ptr("py_None")) != 0:
-        keywords = null()
-    own = py_dict_new()
-    key = py_str_new(cstr("__classcell__"), 13)
-    if ptr_is_null(own) != 0 or ptr_is_null(key) != 0:
-        return null()
-    py_dict_update(own, namespace)
-    if py_err_occurred() != 0:
-        py_decref(key)
-        py_decref(own)
-        return null()
-    cell = py_dict_get(own, key)
-    if ptr_is_null(cell) == 0:
-        py_dict_del(own, key)
-    py_decref(key)
-    made = pcc_capi_type_from_namespace(py_str_utf8(name_obj), bases, own, keywords)
-    py_decref(own)
-    if ptr_is_null(cell) == 0:
-        if (ptr_is_null(made) == 0 and is_tagged_int(cell) == 0
-                and load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST and py_list_len(cell) == 1):
-            py_list_setitem(cell, 0, made)
-        py_decref(cell)
-    return made
-
-
 @c_abi_export("py_class_new_from_objects")
 def py_class_new_from_objects(name_obj, bases_obj, namespace, keywords):
     """``type(name, bases, namespace, **keywords)``. The metaclass the bases
     supply makes the class, as its own ``__new__`` and ``__init__`` may have
     work to do. ``keywords`` is a dict, None or NULL."""
-    if (_has_c_type_base(bases_obj) != 0 and _ptr_can_have_header(name_obj)
-            and load_i32(name_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR):
-        return _c_type_from_objects(name_obj, bases_obj, namespace, keywords)
     metaclass = _bases_hooked_metaclass(bases_obj)
     if ptr_is_null(metaclass) != 0:
+        if _names_native_base(bases_obj) != 0:
+            # The class is a C heap type, which CPython's type.__new__ makes.
+            if ptr_is_null(keywords) == 0 and ptr_eq(keywords, global_load_ptr("py_None")) != 0:
+                keywords = null()
+            return pcc_capi_type_from_objects(name_obj, bases_obj, namespace, keywords)
         return _class_new_from_objects(null(), name_obj, bases_obj, namespace, keywords)
     made = null()
     args = py_tuple_new(3)
@@ -2628,7 +2645,10 @@ def _note_set_name_failure(cls, name, value) -> None:
     store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' instance '"))
     store_ptr(parts, 3 * C_POINTER_SIZE, py_str_utf8(name))
     store_ptr(parts, 4 * C_POINTER_SIZE, cstr("' in '"))
-    store_ptr(parts, 5 * C_POINTER_SIZE, _super_class_name(cls))
+    if _ptr_is_class(cls):
+        store_ptr(parts, 5 * C_POINTER_SIZE, _super_class_name(cls))
+    else:
+        store_ptr(parts, 5 * C_POINTER_SIZE, load_ptr(cls, 32))  # tp_name of a C heap type
     store_ptr(parts, 6 * C_POINTER_SIZE, cstr("'"))
     total: int = 1
     index: int = 0
@@ -2682,6 +2702,10 @@ def py_class_set_names(cls) -> int:
     attrs = py_class_attrs_dict(cls, 0)
     if ptr_is_null(attrs) != 0:
         return 0
+    return _namespace_set_names(cls, attrs)
+
+
+def _namespace_set_names(cls, attrs) -> int:
     namespace = py_dict_new()
     if ptr_is_null(namespace) != 0:
         return -1
@@ -2760,6 +2784,11 @@ def py_class_init_subclass(cls, keywords) -> int:
         return -1
     if found == 0 and (ptr_is_null(keywords) != 0 or py_dict_len(keywords) == 0):
         return 0
+    return _call_init_subclass(cls, keywords)
+
+
+def _call_init_subclass(cls, keywords) -> int:
+    """``super(cls, cls).__init_subclass__(**keywords)``."""
     hook = _implicit_classmethod_bind(
         py_super_getattr(cls, cls, cls, cstr("__init_subclass__")), cls, cstr("__init_subclass__"))
     if ptr_is_null(hook) != 0:
@@ -3123,6 +3152,12 @@ def py_obj_call_loaded_method(method, receiver, args, has_self: int):
     return py_obj_call_method(method, receiver, args)
 
 
+def _is_class_object(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS else 0
+
+
 define_global_i32("pcc_call_value_roots_map", 2)
 
 
@@ -3148,6 +3183,10 @@ def py_obj_call_value_roots(callable_slot, sources, count: i64, result_slot) -> 
             if pcc_gc_publish_owned_root(result_slot) != 0:
                 return i64(-1)
             return i64(0)
+        if _is_class_object(load_ptr(callable_slot, 0)) != 0:
+            direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
     args = stack_alloc(2 * C_POINTER_SIZE)
     memset(args, 0, 2 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_value_roots_map"), args)
@@ -3263,6 +3302,10 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
                 return i64(-1)
             return i64(0)
+        if has_receiver == 0 and _is_class_object(load_ptr(callable_slot, 0)) != 0:
+            direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
     args = stack_alloc(2 * C_POINTER_SIZE)
     memset(args, 0, 2 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_value_roots_map"), args)
@@ -3345,6 +3388,88 @@ def py_obj_call_method_kwargs(method, self_obj, args, kwargs):
 
 
 define_global_i32("pcc_call_method_snapshot_frame_map", 3)
+
+
+define_global_i32("pcc_call_keywords_roots_map", 3)
+
+
+@c_abi_export("py_obj_call_keywords_borrowed_roots")
+def py_obj_call_keywords_borrowed_roots(callable_slot, receiver_slot, sources, counts: i64, result_slot, snapshot_slot) -> i64:
+    """`py_obj_call_vector_borrowed_roots` for a call with keywords.
+
+    ``sources`` points at the slots of ``counts & 255`` positional values and
+    of ``counts >> 8`` keyword values, then has the keywords' names, which are
+    exact strings and differ. No source is consumed. Only a call that has no
+    vector form gets a tuple and a mapping made for it. ``receiver_slot`` and
+    ``snapshot_slot`` may be NULL or empty: the method that a lookup returned
+    then is an ordinary value.
+    """
+    count: int = int(counts) & 255
+    named: int = int(counts) >> 8
+    if (named <= 0 or count + named > 8 or ptr_is_null(callable_slot) != 0
+            or ptr_is_null(sources) != 0 or ptr_is_null(result_slot) != 0
+            or ptr_is_null(load_ptr(result_slot, 0)) == 0):
+        return i64(_special_error(cstr("invalid borrowed keyword call roots")))
+    receiver = null()
+    if ptr_is_null(receiver_slot) == 0:
+        receiver = load_ptr(receiver_slot, 0)
+    snapshot = null()
+    if ptr_is_null(snapshot_slot) == 0 and ptr_is_null(receiver) == 0:
+        snapshot = load_ptr(snapshot_slot, 0)
+    if py_err_occurred() == 0:
+        handled = stack_alloc(8)
+        result = py_func_try_vector_call_named_roots(
+            load_ptr(callable_slot, 0), receiver, sources, counts, snapshot, handled)
+        if load_i64(handled, 0) != 0:
+            store_ptr(result_slot, 0, result)
+            if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
+                return i64(-1)
+            return i64(0)
+        if ptr_is_null(receiver) != 0 and _is_class_object(load_ptr(callable_slot, 0)) != 0:
+            direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, counts, result_slot)
+            if direct <= 0:
+                return i64(direct)
+    # The arguments, the keywords, and the exception while they are released.
+    roots = stack_alloc(3 * C_POINTER_SIZE)
+    memset(roots, 0, 3 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_call_keywords_roots_map"), roots)
+    keywords = ptr_add(roots, C_POINTER_SIZE)
+    status: int = -1
+    store_ptr(roots, 0, py_tuple_new(count))
+    if ptr_is_null(load_ptr(roots, 0)) == 0:
+        store_ptr(keywords, 0, py_dict_new())
+    if ptr_is_null(load_ptr(keywords, 0)) == 0:
+        index: int = 0
+        while index < count and py_err_occurred() == 0:
+            py_tuple_set_item(load_ptr(roots, 0), index, load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0))
+            index = index + 1
+        while index < count + named and py_err_occurred() == 0:
+            py_dict_set(load_ptr(keywords, 0), load_ptr(sources, (named + index) * C_POINTER_SIZE),
+                        load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0))
+            index = index + 1
+        if py_err_occurred() == 0:
+            if ptr_is_null(receiver) != 0:
+                status = py_obj_call_slots(callable_slot, roots, keywords, result_slot)
+            else:
+                if ptr_is_null(snapshot) == 0:
+                    result = py_obj_call_method_snapshot(
+                        load_ptr(callable_slot, 0), load_ptr(receiver_slot, 0),
+                        load_ptr(roots, 0), load_ptr(keywords, 0), load_ptr(snapshot_slot, 0))
+                else:
+                    result = py_obj_call_method_kwargs(
+                        load_ptr(callable_slot, 0), load_ptr(receiver_slot, 0),
+                        load_ptr(roots, 0), load_ptr(keywords, 0))
+                store_ptr(result_slot, 0, result)
+                if ptr_is_null(result) == 0 and pcc_gc_publish_owned_root(result_slot) == 0:
+                    status = 0
+    error = ptr_add(roots, 2 * C_POINTER_SIZE)
+    py_tls_exc_swap_slot(error)
+    pcc_gc_store_root(keywords, null())
+    pcc_gc_store_root(roots, null())
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(roots)
+    return i64(status)
 
 
 @c_abi_export("py_obj_call_method_snapshot")
