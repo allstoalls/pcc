@@ -982,8 +982,10 @@ def _collect_multi_source_relative_closure(
         for target_src, target_mod in targets:
             if target_mod in seen:
                 continue
-            if target_mod in unlinked and _native_stdlib_root_for_path(target_src) is not None:
-                # The passes for library modules add it where a program can reach it.
+            if ((target_mod in unlinked or not provider_exists(target_mod))
+                    and _native_stdlib_root_for_path(target_src) is not None):
+                # The passes for library modules add an unlinked one where a
+                # program can reach it. Another platform's stays out.
                 continue
             target_src = str(os.path.abspath(target_src))
             seen[target_mod] = target_src
