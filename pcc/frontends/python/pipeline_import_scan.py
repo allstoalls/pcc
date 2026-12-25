@@ -1430,6 +1430,8 @@ def _source_import_discovery_line(
 # process that compiles many programs from growing without limit.
 _SCAN_CACHE_MAX_ENTRIES = 4096
 _DISCOVERY_TEXT_CACHE: dict = {}
+# Not empty: the cached texts are of a program that reads annotations.
+_DISCOVERY_TEXT_KEEPS_ENUM: list = []
 _FORMATTED_EVALUATOR_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
@@ -1668,8 +1670,16 @@ def _source_import_discovery_text(source: str) -> str:
     Import closure discovery needs lexical import statements, not a typed AST.
     Keeping newlines and indentation lets the caller distinguish module/class
     initialization from deferred function bodies. An import of ``enum`` that
-    lifting drops is blank.
+    lifting drops is blank, but not in a program that reads annotations, whose
+    enums stay classes of ``enum``.
     """
+    if program_reads_annotations() != bool(_DISCOVERY_TEXT_KEEPS_ENUM):
+        _DISCOVERY_TEXT_CACHE.clear()
+        _FORMATTED_EVALUATOR_CACHE.clear()
+        if program_reads_annotations():
+            _DISCOVERY_TEXT_KEEPS_ENUM.append(True)
+        else:
+            _DISCOVERY_TEXT_KEEPS_ENUM.clear()
     cached = _DISCOVERY_TEXT_CACHE.get(source)
     if cached is not None:
         return cached
@@ -1690,7 +1700,7 @@ def _source_import_discovery_text(source: str) -> str:
         out.append(masked_line)
         out.append("\n")
     masked = _without_lazy_keyword("".join(out))
-    if _source_expands_every_enum(source):
+    if not program_reads_annotations() and _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _DISCOVERY_TEXT_CACHE.clear()

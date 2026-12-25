@@ -48,6 +48,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "evaluated_annotations",
     "evaluated_events",
     "evaluated_functions",
+    "evaluated_generator_frames",
     "evaluated_generators",
     "evaluated_templates",
     "evaluated_traceback_reading",

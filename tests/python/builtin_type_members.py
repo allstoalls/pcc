@@ -90,7 +90,7 @@ NATIVE_INT_TYPE_MEMBERS = (NATIVE_FLOAT_TYPE_MEMBERS - {"hex", "fromhex", "from_
     "numerator", "denominator", "bit_length", "bit_count", "to_bytes", "from_bytes",
     "__and__", "__or__", "__xor__", "__lshift__", "__rshift__", "__rand__",
     "__ror__", "__rxor__", "__rlshift__", "__rrshift__", "__invert__",
-    "__index__",
+    "__index__", "__sizeof__",
 ))
 NATIVE_COMPLEX_TYPE_MEMBERS = frozenset((
     "real", "imag", "conjugate", "from_number", "__add__", "__sub__", "__mul__", "__truediv__",

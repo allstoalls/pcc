@@ -171,10 +171,10 @@ def native_evidence(directory, receipt, domain, lane, platform, current):
                 for key in ('bundle', 'compiler', 'runtime')), 'native input admission identity differs')
 
 
-def campaign(artifact, item, manifest, manifest_sha, current, source, root):
+def campaign(artifact, item, manifest, manifest_sha, current, source, root, *, receipt=None):
     domain, lane, platform = (item[key] for key in ('domain', 'lane', 'platform'))
     directory = artifact
-    receipt = read(directory / 'receipt.json')
+    receipt = read(directory / 'receipt.json') if receipt is None else receipt
     require(receipt.get('domain') == domain and receipt.get('lane') == lane, 'campaign identity differs')
     require(receipt.get('workers') == 6 and receipt.get('dist') == 'loadgroup'
             and receipt.get('timeout_s') == runner.TIMEOUT and receipt.get('rss_bytes') == runner.RSS,
@@ -264,6 +264,28 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root):
     return {'rows': rows, 'partition': partition, 'outcomes': outcomes, 'artifact': artifact.name}
 
 
+
+def failed_macos_download(artifact, item, manifest, manifest_sha, current, source, receipt):
+    """Validate a negative owner receipt, never turn it into a campaign witness."""
+    prerequisite = receipt['prerequisite']
+    expected = runner.macos_stage1_unrun_receipt(
+        item['domain'], item['lane'], item['platform'], current, HOSTS[item['platform']],
+        manifest, manifest_sha, prerequisite['artifact'], prerequisite['download_outcome'])
+    require(receipt == expected, 'failed Stage1 download receipt differs from tracked owner')
+    require(read(artifact / 'source-before.json') == source == read(artifact / 'source-after.json'),
+            'source drift in failed Stage1 download receipt')
+    require(read(artifact / 'ownership-manifest.json') == manifest,
+            'ownership manifest differs in failed Stage1 download receipt')
+    require({path.name for path in artifact.iterdir()} == {
+        'receipt.json', 'source-before.json', 'source-after.json', 'ownership-manifest.json'},
+        'failed Stage1 download receipt must not contain collection or execution evidence')
+    return {
+        'artifact': artifact.name,
+        'reason': 'same-attempt Stage1 download failed; availability unknown; no collection or execution',
+        'rows': {row['nodeid']: row for row in expected['unrun']},
+    }
+
+
 def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
     result = {'schema': 1, 'status': 'FAIL', 'errors': [], 'obligations': [], 'unresolved': [], 'campaigns': [],
               'complete_pytest': []}
@@ -281,16 +303,25 @@ def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
         actual = {path.name: path for path in artifacts.iterdir() if path.name.startswith('coverage-')}
         for name in sorted(set(actual) - set(expected)):
             result['errors'].append('unexpected/stale/duplicate producer: ' + name)
-        accepted = {}
+        accepted, blocked = {}, {}
         for name, item in expected.items():
             key = tuple(item[field] for field in ('domain', 'lane', 'platform'))
             try:
                 require(name in actual and actual[name].is_dir(), 'missing producer: ' + name)
-                accepted[key] = campaign(actual[name], item, manifest, manifest_sha, current, source, root)
-                result['campaigns'].append(dict(item, artifact=name, status='COMPLETE'))
+                receipt = read(actual[name] / 'receipt.json')
+                if receipt.get('status') == 'UNRUN_PREREQUISITE':
+                    blocked[key] = failed_macos_download(actual[name], item, manifest, manifest_sha, current, source, receipt)
+                    result['campaigns'].append(dict(item, artifact=name, status='UNRUN_PREREQUISITE',
+                                                     planned_nodes=len(blocked[key]['rows'])))
+                    result['errors'].append(name + ': ' + blocked[key]['reason'])
+                else:
+                    accepted[key] = campaign(actual[name], item, manifest, manifest_sha, current, source, root,
+                                             receipt=receipt)
+                    result['campaigns'].append(dict(item, artifact=name, status='COMPLETE'))
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
                 result['errors'].append(name + ': ' + str(error))
                 result['unresolved'].append(dict(item, status='UNRESOLVED', reason=str(error)))
+        reported_blocked = set()
         for domain in source_plan['domains']:
             inventories = [witness['rows'] for key, witness in accepted.items()
                            if key[0] == domain and key[2] == manifest['default_platform']]
@@ -324,6 +355,12 @@ def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
                     if valid:
                         row.update(artifact=witness['artifact'], evidence=witness['outcomes'][node])
                     else:
+                        if key in blocked:
+                            planned_row = blocked[key]['rows'][node]
+                            require(all(planned_row[field] == value for field, value in obligation.items()),
+                                    'failed Stage1 download owner differs from default raw authority')
+                            row = dict(planned_row, artifact=blocked[key]['artifact'], reason=blocked[key]['reason'])
+                            reported_blocked.add((key, node))
                         result['unresolved'].append(row)
                     result['obligations'].append(row)
                 for key, witness in accepted.items():
@@ -337,6 +374,15 @@ def reconcile(plan_path, artifacts, *, root=ROOT, environ=None):
                         return [{k: v for k, v in row.items() if k not in {'nodeid', 'selected_by_repository', 'gates'}}
                                 for row in rows if row['file'] in owned_files]
                     require(metadata(authority['rows']) == metadata(witness['rows']), 'cross-platform raw inventory drift')
+        # Even if the full default lane also failed, the blocked nondefault
+        # owner's exact manifest obligations remain planned UNRUN. Do not count
+        # the same obligations twice when the default raw authority was present.
+        for key, entry in blocked.items():
+            for node, planned_row in entry['rows'].items():
+                if (key, node) not in reported_blocked:
+                    row = dict(planned_row, artifact=entry['artifact'], reason=entry['reason'])
+                    result['unresolved'].append(row)
+                    result['obligations'].append(row)
         if not result['errors'] and not result['unresolved']:
             result['status'] = 'COMPLETE_PYTEST_PENDING' if result['complete_pytest'] else 'PASS'
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:

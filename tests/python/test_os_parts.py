@@ -91,7 +91,8 @@ def test_windows_has_no_posix_part(tmp_path):
 
 def test_the_library_does_not_ask_for_every_part():
     """A library module that uses os as a value would link every part into
-    each program that imports it."""
+    each program that imports it. pydoc may: only help() links it, and it asks
+    for type(os); the text of its topics has import statements."""
     unclear = []
     for path in sorted(_STDLIB.rglob("*.py")):
         name = ".".join(path.relative_to(_STDLIB).with_suffix("").parts)
@@ -100,7 +101,7 @@ def test_the_library_does_not_ask_for_every_part():
             continue
         if pipeline_os_links._names_of(source, True) is None:
             unclear.append(name)
-    assert unclear == []
+    assert unclear == ["pydoc", "pydoc_data.topics"]
 
 
 @pytest.mark.parametrize("source,names", (

@@ -1,6 +1,9 @@
 """The part of CPython's ``_winapi`` that ``shutil`` needs on Windows."""
 from pcc.extern import c_int, c_int64, c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # Use the process environment owner, not a replaceable Python os.environ
 # binding. ntpath imports this provider before os publishes that binding.
 _environ_contains = extern("py_os_environ_contains", (c_obj,), c_int)

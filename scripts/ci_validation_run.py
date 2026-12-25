@@ -1055,7 +1055,82 @@ def campaign_status(receipt):
     return "NOT_APPLICABLE" if not receipt["lane_count"] else "PASS"
 
 
+
+def macos_stage1_unrun_receipt(domain, lane, platform, context, host, manifest, manifest_digest,
+                              artifact, download_outcome):
+    """The dedicated Mac owner's planned, not collected, obligations after download failure.
+
+    An unsuccessful download is evidence that input admission did not occur,
+    not evidence that the producer never uploaded an artifact. Keep the raw
+    collection and native execution claims empty, with the exact tracked
+    nondefault owner nodes as planned-only UNRUN.
+    """
+    if (domain, lane, platform) != ("shared", "integration", "macos-arm64"):
+        raise ValueError("failed Stage1 download receipt requires the dedicated Mac source owner")
+    expected = f"stage1-native-{platform}-{context['sha']}-{context['run_attempt']}"
+    if artifact != expected or download_outcome != "failure":
+        raise ValueError("expected exact same-attempt failed Stage1 download")
+    if host != {"platform": platform, "system": "Darwin", "machine": "arm64"}:
+        raise ValueError("failed Stage1 download receipt requires the actual Mac owner host")
+    files = owners.owner_modules(manifest, domain, lane, platform)
+    unrun = [
+        dict(domain=domain, lane=lane, platform=platform, nodeid=rule["nodeid"],
+             tools=sorted(rule["tools"][platform]), status="UNRUN_PREREQUISITE",
+             scope="manifest-planned-not-collected")
+        for rule in manifest["overrides"]
+        if rule["domain"] == domain and rule["lane"] == lane and platform in rule["platforms"]
+    ]
+    unrun.sort(key=lambda row: row["nodeid"])
+    if not files or not unrun:
+        raise ValueError("dedicated Mac source owner has no planned obligations")
+    return {
+        "status": "UNRUN_PREREQUISITE", "domain": domain, "lane": lane,
+        "claim": "manifest-planned source obligations; no collection or execution claim",
+        "workers": 6, "dist": "loadgroup", "timeout_s": TIMEOUT, "rss_bytes": RSS,
+        "batches": [], "collections": [], "unattempted": [], "unrun": unrun,
+        "collection_pending_modules": files,
+        "coverage": {"schema": 1, "context": context, "host": host,
+                     "manifest_sha256": manifest_digest, "scope": "owned-modules"},
+        "prerequisite": {"kind": "same-workflow-stage1-download", "artifact": expected,
+                         "download_outcome": "failure", "availability": "UNKNOWN"},
+    }
+
+
+def record_failed_macos_stage1_download(args):
+    if (getattr(args, "stage1_bundle", None) is not None or
+            getattr(args, "java_managed_input", None) is not None):
+        raise ValueError("a failed Stage1 download cannot admit any native inputs")
+    if args.out.exists():
+        raise ValueError("refuse stale output directory")
+    context, host = owners.host_context(args.platform)
+    manifest, manifest_digest = owners.read_manifest(ROOT)
+    before = identity()
+    if (before.get("sha") != context["sha"] or before.get("ownership_manifest") != manifest or
+            before.get("ownership_manifest_sha256") != manifest_digest):
+        raise ValueError("failed Stage1 download receipt source identity differs")
+    receipt = macos_stage1_unrun_receipt(
+        args.domain, args.lane, args.platform, context, host, manifest, manifest_digest,
+        args.failed_stage1_download, os.environ.get("PCC_CI_STAGE1_DOWNLOAD_OUTCOME"))
+    after = identity()
+    if after != before or owners.read_manifest(ROOT) != (manifest, manifest_digest):
+        raise ValueError("source drift during failed Stage1 download receipt")
+    args.out.mkdir(parents=True)
+    save(args.out / "source-before.json", before)
+    save(args.out / "source-after.json", after)
+    save(args.out / "ownership-manifest.json", manifest)
+    save(args.out / "receipt.json", receipt)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write(f"## {args.domain} / {args.lane}: UNRUN_PREREQUISITE\n\n"
+                         f"Failed same-attempt Stage1 download (availability unknown); "
+                         f"{len(receipt['unrun'])} manifest-planned obligations, no collection or execution.\n")
+    return 1
+
+
 def run(args):
+    if getattr(args, "failed_stage1_download", None) is not None:
+        return record_failed_macos_stage1_download(args)
     if args.out.exists():
         raise ValueError("refuse stale output directory")
     args.out.mkdir(parents=True)
@@ -1344,6 +1419,8 @@ def main():
                         help="Separately bound Linux GC0 product for shared/integration only")
     parser.add_argument("--stage1-bundle", type=Path,
                         help="Same-run Linux x86-64 Stage1 bundle required by native-dependent source lanes")
+    parser.add_argument("--failed-stage1-download",
+                        help="Record the dedicated Mac owner UNRUN after its exact failed Stage1 download")
     return run(parser.parse_args())
 
 

@@ -4449,6 +4449,9 @@ def _compile_program(
                 codegen._skip_program_main = not is_entry
                 prep_step = "sibling_module_inits"
                 codegen._sibling_module_inits = sibling_inits
+                if is_entry:
+                    from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
+                    codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
                 codegen._program_module_names = set(module_names)
                 # Preserve the baseline native export registry and add cross-module
                 # exports from other files, excluding this module to avoid

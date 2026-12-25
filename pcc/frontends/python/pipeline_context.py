@@ -1711,6 +1711,9 @@ def _contextual_counts_from_exports(
                     break
             codegen._skip_program_main = mod_name != entry_module
             codegen._sibling_module_inits = sibling_inits
+            if mod_name == entry_module:
+                from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
+                codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
             codegen._program_module_names = set(module_names)
             if _module_uses_default_native_exports(mod_name):
                 codegen_exports = _copy_native_module_exports(

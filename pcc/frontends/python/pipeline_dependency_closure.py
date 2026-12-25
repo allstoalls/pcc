@@ -29,6 +29,7 @@ from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_end as _profile_end
+from pcc.frontends.python.program_annotations import program_reads_annotations
 
 _entry_module_name_from_src = _pipeline_paths.entry_module_name_from_src
 _module_root_from_src = _pipeline_paths.module_root_from_src
@@ -1797,8 +1798,11 @@ def _source_absolute_imports_for_discovery_with_field_state(
     Class bodies remain part of module initialization.  Function bodies are
     included only for the narrower pcc-owned-provider decision.
     """
+    question = "modules imported in any scope" if include_function_bodies else "modules imported"
+    if program_reads_annotations():
+        question += " with annotations"
     return list(_source_answers.answer(
-        "modules imported in any scope" if include_function_bodies else "modules imported", source,
+        question, source,
         lambda: _find_absolute_imports(source, include_function_bodies, field_state),
     ))
 
