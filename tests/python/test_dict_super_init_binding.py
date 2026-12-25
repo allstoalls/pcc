@@ -311,13 +311,61 @@ def test_dict_super_owned_ir(name):
     assert "name '**' is not defined" not in text
 
 
-@pytest.mark.parametrize("base", ["float", "property"])
-def test_unknown_foreign_super_initializer_fails_explicitly(base):
+def test_unknown_foreign_super_initializer_fails_explicitly():
     with pytest.raises(L1CodegenError, match="no implemented initializer"):
-        _emit("class Bag(" + base + """):
+        _emit("""class Bag(float):
     def __init__(self, values):
         super().__init__(*values)
 """)
+
+
+PROPERTY = '''
+class Bag(property):
+    def __init__(self, values):
+        super().__init__(*values)
+        self.note = "kept"
+
+
+class Owner:
+    def __init__(self):
+        self.value = 3
+
+    def get(self):
+        return self.value
+
+    def put(self, value):
+        self.value = value
+
+    x = Bag((get, put, None, "about x"))
+    y = Bag([get])
+
+
+owner = Owner()
+owner.x = 8
+print(owner.x, owner.y, Owner.x.note, Owner.x.__doc__, type(Owner.x).__name__)
+try:
+    owner.y = 1
+except AttributeError as error:
+    print(type(error).__name__)
+try:
+    Bag((1, 2, 3, 4, 5))
+except TypeError as error:
+    print(error)
+'''
+
+
+@pytest.mark.integration
+def test_property_super_initializer_matches_cpython(tmp_path, pcc_runtime_archive):
+    # property is an entry of the native MRO too.
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        exec(PROPERTY, {"__name__": "property_super"})
+    source = tmp_path / "property_super.py"
+    source.write_text(PROPERTY)
+    compile_python(str(source), str(tmp_path / "property_super"), backend="self",
+                   ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(tmp_path / "property_super")], capture_output=True, text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, output.getvalue(), "")
 
 
 def test_list_super_initializer_runs_in_the_native_mro():
