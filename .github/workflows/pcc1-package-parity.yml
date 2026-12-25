@@ -1017,6 +1017,11 @@ jobs:
         env:
           PCC_CI_PACKED_LINK_ADMISSION_REQUESTED: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && matrix.domain == 'shared' && matrix.lane == 'integration' && contains(github.event.head_commit.message, '[packed-link-admission]') && '1' || '0' }}"
         run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --stage1-bundle "$RUNNER_TEMP/source-native-input" --out "$RUNNER_TEMP/source-validation"
+      - name: Record dedicated Mac source owner UNRUN after failed Stage1 download
+        if: ${{ !cancelled() && steps.source_macos_native_download.outcome == 'failure' }}
+        env:
+          PCC_CI_STAGE1_DOWNLOAD_OUTCOME: ${{ steps.source_macos_native_download.outcome }}
+        run: uv run --frozen --no-sync python scripts/ci_validation_run.py --platform "${{ matrix.platform }}" --domain "${{ matrix.domain }}" --lane "${{ matrix.lane }}" --failed-stage1-download "stage1-native-macos-arm64-${{ github.sha }}-${{ github.run_attempt }}" --out "$RUNNER_TEMP/source-validation"
       - name: Retain original node outcomes and platform evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -2254,10 +2259,11 @@ jobs:
 
   pytest-markers:
     name: Complete pytest / ${{ matrix.platform }} / ${{ matrix.marker }} / ${{ matrix.name }}
-    needs: [ci-plan, other-platform-native-wheel, pcc1-package-parity]
-    # A later prior/wheel failure does not invalidate a completed Stage1 export.
-    # Missing/failed exports fail download/admission; they are never a test pass.
-    if: ${{ !cancelled() && needs.ci-plan.result == 'success' }}
+    needs: [ci-plan, other-platform-native-wheel, pcc1-package-parity, pytest-stage1-prerequisites]
+    # A later producer failure does not invalidate a completed Stage1 export.
+    # Only a complete prerequisite census can suppress a doomed matrix row.
+    # An unavailable gate/output falls back to the original strict consumers.
+    if: ${{ !cancelled() && needs.ci-plan.result == 'success' && !(needs.pytest-stage1-prerequisites.result == 'success' && needs.pytest-stage1-prerequisites.outputs.jobs == '[]') }}
     runs-on: ${{ matrix.runner }}
     # An integration job may use all 3,600 s; leave time for setup and upload.
     timeout-minutes: 80
@@ -2267,7 +2273,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.ci-plan.outputs.jobs) }}
+        include: ${{ fromJSON(needs.pytest-stage1-prerequisites.result == 'success' && needs.pytest-stage1-prerequisites.outputs.jobs || needs.ci-plan.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -2404,7 +2410,7 @@ jobs:
 
   pytest-coverage:
     name: Every test passed on some platform
-    needs: [ci-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, other-platform-native-wheel, pcc1-package-parity, pytest-markers]
+    needs: [ci-plan, source-validation, shared-source-validation, source-platform-validation, source-platform-native-validation, other-platform-native-wheel, pcc1-package-parity, pytest-markers, pytest-stage1-prerequisites]
     if: ${{ always() && needs.ci-plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -2444,6 +2450,30 @@ jobs:
         env:
           PYTEST_MARKERS: ${{ needs.ci-plan.outputs.markers }}
         run: python scripts/ci_pytest_coverage.py --markers "$PYTEST_MARKERS" --artifacts "$RUNNER_TEMP/pytest-coverage" --out "$RUNNER_TEMP/pytest-coverage.json"
+      - name: Fail closed on unresolved Stage1 prerequisite inventory
+        if: always()
+        shell: python {0}
+        env:
+          PREREQUISITE_JOB_RESULT: ${{ needs.pytest-stage1-prerequisites.result }}
+          PREREQUISITE_STATUS: ${{ needs.pytest-stage1-prerequisites.outputs.status }}
+        run: |
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "pytest-coverage.json"
+          result = json.loads(path.read_text()) if path.is_file() else {"status": "FAIL", "markers": {}}
+          ready = (os.environ["PREREQUISITE_JOB_RESULT"] == "success"
+                   and os.environ["PREREQUISITE_STATUS"] == "READY")
+          identity = {"sha": os.environ["GITHUB_SHA"], "run_id": os.environ["GITHUB_RUN_ID"],
+                      "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "repository": os.environ["GITHUB_REPOSITORY"]}
+          result["stage1_prerequisites"] = dict(
+              identity, job_result=os.environ["PREREQUISITE_JOB_RESULT"],
+              status=os.environ["PREREQUISITE_STATUS"] or "UNKNOWN",
+              artifact="pytest-stage1-prerequisites-{sha}-{run_id}-{run_attempt}".format(**identity))
+          if not ready:
+              result["status"] = "FAIL"
+          path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          if result["status"] != "PASS":
+              raise SystemExit("unresolved pytest coverage or Stage1 prerequisites")
       - name: Keep the coverage result
         if: always()
         uses: actions/upload-artifact@v6
@@ -2452,6 +2482,226 @@ jobs:
           path: ${{ runner.temp }}/pytest-coverage.json
           if-no-files-found: error
           retention-days: 7
+
+
+  pytest-stage1-prerequisites:
+    name: Reconcile Stage1 input availability before pytest expansion
+    needs: [ci-plan, other-platform-native-wheel, pcc1-package-parity]
+    if: ${{ !cancelled() && needs.ci-plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      jobs: ${{ steps.inventory.outputs.jobs }}
+      status: ${{ steps.inventory.outputs.status }}
+    steps:
+      - name: Bind same-attempt artifact and upload-step evidence
+        id: inventory
+        shell: python {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED_JOBS: ${{ needs.ci-plan.outputs.jobs }}
+        run: |
+          import collections, json, os
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+
+          identity = {"repository": os.environ["GITHUB_REPOSITORY"], "sha": os.environ["GITHUB_SHA"],
+                      "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+          run_id, attempt = int(identity["run_id"]), int(identity["run_attempt"])
+          repo_api = os.environ["GITHUB_API_URL"] + "/repos/" + identity["repository"]
+          base = repo_api + "/actions/runs/" + str(run_id)
+          planned = json.loads(os.environ["PLANNED_JOBS"])
+          producers = {
+              "macos-arm64": "macOS arm64 native pcc1 and installed wheel",
+              **{platform: "Native wheel / " + platform for platform in
+                 ("linux-x86_64", "linux-aarch64", "windows-x86_64")},
+          }
+          assert planned and all(row["platform"] in producers for row in planned)
+          assert len({(row["platform"], row["marker"], row["id"]) for row in planned}) == len(planned)
+
+          def census(path, key, query):
+              # A missing, repeated, changing, or partial page is not evidence
+              # of absence. Do not follow arbitrary Link URLs with a token.
+              rows, ids, total = [], set(), None
+              for page in range(1, 5):
+                  url = base + path + "?" + urlencode(dict(query, per_page=100, page=page))
+                  request = Request(url, headers={
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  })
+                  with urlopen(request, timeout=10) as response:
+                      if response.status != 200:
+                          raise ValueError("incomplete inventory response")
+                      data = json.load(response)
+                      more = 'rel="next"' in response.headers.get("Link", "")
+                  count, items = data["total_count"], data[key]
+                  if type(count) is not int or count < 0 or (total is not None and count != total):
+                      raise ValueError("unstable inventory count")
+                  total = count
+                  if type(items) is not list:
+                      raise ValueError("invalid inventory page")
+                  for row in items:
+                      if type(row) is not dict:
+                          raise ValueError("invalid inventory row")
+                      value = row["id"]
+                      if type(value) is not int or value <= 0 or value in ids:
+                          raise ValueError("invalid or repeated inventory id")
+                      ids.add(value)
+                      rows.append(row)
+                  if not more:
+                      if len(rows) != total:
+                          raise ValueError("incomplete inventory census")
+                      return rows
+              raise ValueError("inventory page bound exceeded")
+
+          def named_artifact(name, evidence, rows, *, ids_key="artifact_ids"):
+              evidence[ids_key] = [row["id"] for row in rows]
+              if any(row["name"] != name for row in rows) or len(rows) > 1:
+                  raise ValueError("stale or ambiguous artifact")
+              if not rows:
+                  return False
+              row = rows[0]
+              if row["workflow_run"]["id"] != run_id or type(row["expired"]) is not bool:
+                  raise ValueError("artifact identity differs")
+              evidence["artifact_id"] = row["id"]
+              evidence["status"] = "EXPIRED" if row["expired"] else "PRESENT"
+              return True
+
+          def cancelled_before_runner(row, platform, job_id):
+              # A run canceled on a runner may have uploaded successfully. Only
+              # the complete, exact terminal no-dispatch record is evidence
+              # that this producer could not have uploaded a Stage1 artifact.
+              return (type(row) is dict and type(row.get("id")) is int and row["id"] == job_id
+                      and row.get("name") == producers[platform]
+                      and type(row.get("run_id")) is int and row["run_id"] == run_id
+                      and type(row.get("run_attempt")) is int and row["run_attempt"] == attempt
+                      and row.get("head_sha") == identity["sha"]
+                      and row.get("status") == "completed" and row.get("conclusion") == "cancelled"
+                      and type(row.get("completed_at")) is str and bool(row["completed_at"])
+                      and type(row.get("steps")) is list and not row["steps"]
+                      and type(row.get("runner_id")) is int and row["runner_id"] == 0
+                      and type(row.get("runner_group_id")) is int and row["runner_group_id"] == 0
+                      and row.get("runner_name") == "" and row.get("runner_group_name") == "")
+
+          def confirm_cancelled_before_runner(row, platform, evidence):
+              job_id = row["id"]
+              # Independent raw single-job GET, never an untrusted Link URL.
+              request = Request(repo_api + "/actions/jobs/" + str(job_id), headers={
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              })
+              with urlopen(request, timeout=10) as response:
+                  if response.status != 200:
+                      raise ValueError("incomplete terminal job response")
+                  detail = json.load(response)
+              if (not cancelled_before_runner(detail, platform, job_id)
+                      or detail["completed_at"] != row["completed_at"]):
+                  raise ValueError("terminal no-runner job evidence differs")
+              fields = ("id", "name", "run_id", "run_attempt", "head_sha", "status", "conclusion",
+                        "completed_at", "steps", "runner_id", "runner_name", "runner_group_id", "runner_group_name")
+              evidence["cancelled_no_runner"] = {key: detail[key] for key in fields}
+              # Recheck the exact name after terminal proof. A now-visible
+              # valid artifact still schedules unchanged strict admission.
+              rows = census("/artifacts", "artifacts", {"name": evidence["name"]})
+              if not named_artifact(evidence["name"], evidence, rows, ids_key="artifact_ids_after_terminal"):
+                  evidence["status"] = "CANCELLED_NO_RUNNER_NO_ARTIFACT"
+
+          checks, no_artifact = {}, []
+          for platform in sorted({row["platform"] for row in planned}):
+              name = "stage1-native-" + platform + "-" + identity["sha"] + "-" + identity["run_attempt"]
+              evidence = {"name": name, "status": "UNKNOWN"}
+              checks[platform] = evidence
+              try:
+                  rows = census("/artifacts", "artifacts", {"name": name})
+                  if not named_artifact(name, evidence, rows):
+                      # A successful upload can be temporarily absent from the
+                      # REST inventory. Require independent terminal proof
+                      # before treating zero named results as no prerequisite.
+                      no_artifact.append(platform)
+              except (OSError, ValueError, KeyError, TypeError) as error:
+                  evidence["error"] = type(error).__name__
+
+          if no_artifact:
+              try:
+                  jobs = census("/attempts/" + str(attempt) + "/jobs", "jobs", {})
+              except (OSError, ValueError, KeyError, TypeError) as error:
+                  for platform in no_artifact:
+                      checks[platform]["error"] = type(error).__name__
+              else:
+                  for platform in no_artifact:
+                      evidence = checks[platform]
+                      matches = [row for row in jobs if row.get("name") == producers[platform]]
+                      if len(matches) != 1:
+                          evidence["error"] = "missing or ambiguous producer job"
+                          continue
+                      row = matches[0]
+                      evidence["producer_job_id"] = row["id"]
+                      evidence["producer_job_conclusion"] = row.get("conclusion")
+                      if cancelled_before_runner(row, platform, row["id"]):
+                          try:
+                              confirm_cancelled_before_runner(row, platform, evidence)
+                          except (OSError, ValueError, KeyError, TypeError) as error:
+                              evidence["error"] = type(error).__name__
+                          continue
+                      steps = row.get("steps")
+                      if type(steps) is not list or any(type(step) is not dict for step in steps):
+                          evidence["error"] = "incomplete producer step inventory"
+                          continue
+                      steps = [step for step in steps if
+                               step.get("name") == "Preserve the existing native Stage1 bundle"]
+                      if (row.get("run_id") == run_id and row.get("run_attempt", attempt) == attempt
+                              and row.get("status") == "completed" and len(steps) == 1
+                              and steps[0].get("status") == "completed"):
+                          evidence["upload_conclusion"] = steps[0].get("conclusion")
+                          if steps[0].get("conclusion") == "skipped":
+                              evidence["status"] = "ABSENT"
+                      if evidence["status"] == "UNKNOWN":
+                          evidence["error"] = "no proof that this attempt skipped Stage1 upload"
+
+          # Availability alone is never admission. Leave all present and all
+          # uncertain inputs to the original strict download/transport checks.
+          partitions = collections.defaultdict(list)
+          scheduled = []
+          statuses = {"ABSENT": "UNRUN_PREREQUISITE", "EXPIRED": "UNRUN_PREREQUISITE",
+                      "CANCELLED_NO_RUNNER_NO_ARTIFACT": "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT",
+                      "PRESENT": "SCHEDULED_FOR_ADMISSION", "UNKNOWN": "SCHEDULED_PREREQUISITE_UNKNOWN"}
+          for row in planned:
+              platform = row["platform"]
+              verdict = statuses[checks[platform]["status"]]
+              partitions[platform, row["marker"], row["partition"]].append(row)
+              if verdict not in ("UNRUN_PREREQUISITE", "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT"):
+                  scheduled.append(row)
+          status = "READY" if all(row["status"] == "PRESENT" for row in checks.values()) else "UNRESOLVED"
+          receipt = {
+              "context": identity, "status": status, "planned_jobs": len(planned),
+              "scheduled_jobs": len(scheduled), "unrun_jobs": len(planned) - len(scheduled),
+              "artifacts": checks,
+              "partitions": [{"platform": platform, "marker": marker, "partition": partition,
+                              "status": statuses[checks[platform]["status"]], "jobs": rows}
+                             for (platform, marker, partition), rows in partitions.items()],
+          }
+          path = Path(os.environ["RUNNER_TEMP"]) / "pytest-stage1-prerequisites.json"
+          path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          print("Stage1 prerequisite inventory:", status, len(scheduled), "scheduled,", receipt["unrun_jobs"], "unrun")
+          # A complete negative census is data, not success of the unrun
+          # tests. Keep these outputs even when every platform was blocked.
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("jobs=" + json.dumps(scheduled, separators=(",", ":")) + "\n")
+              output.write("status=" + status + "\n")
+      - name: Retain planned, scheduled and prerequisite UNRUN owners
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pytest-stage1-prerequisites-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/pytest-stage1-prerequisites.json
 
   cpp17:
     needs: validation-plan

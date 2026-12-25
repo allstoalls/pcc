@@ -16,7 +16,7 @@ from tests.python.test_shared_call_binding import _function
 
 _MODULE = "pcc.frontends.python.codegen.layer1"
 _SYMBOL = "user_pcc_frontends_python_codegen_layer1_L1CodeGen__emit_generator_yield_value"
-_KEYWORDS = ("resume_err_target", "resume_args_target", "result_slot")
+_KEYWORDS = ("resume_err_target", "resume_args_target", "result_slot", "delegate_slot")
 
 
 def _exported_method(exports):
@@ -44,7 +44,7 @@ def test_exported_keyword_only_formals_bind_only_by_keyword():
     assert keyword_only == _KEYWORDS
     entry = _exported_method(_default_native_module_exports(_MODULE))
     kinds = {arg["name"]: arg["kind"] for arg in entry["call_sig"]}
-    assert [kinds[name] for name in _KEYWORDS] == ["kw_only"] * 3
+    assert [kinds[name] for name in _KEYWORDS] == ["kw_only"] * len(_KEYWORDS)
     # One runtime parameter per formal; the bare * separator has none.
     assert len(entry["param_types"]) == len(real.parameters)
     formals = [SimpleNamespace(**arg) for arg in entry["call_sig"]]
@@ -63,14 +63,14 @@ def test_annotated_receiver_passes_resume_arguments_to_the_runtime_binder():
     # entry existing in the registry is insufficient if its ABI is stale.
     bound = signature(L1CodeGen._emit_generator_yield_value).bind(
         object(), object(), resume_err_target=None,
-        resume_args_target=object(), result_slot=None,
+        resume_args_target=object(), result_slot=None, delegate_slot=None,
     )
     assert "resume_args_target" in bound.arguments
     source = '''from pcc.frontends.python.codegen.layer1 import L1CodeGen
 def probe(codegen: L1CodeGen, value, error_target, args_target, output):
     codegen._emit_generator_yield_value(
         value, resume_err_target=error_target,
-        resume_args_target=args_target, result_slot=output)
+        resume_args_target=args_target, result_slot=output, delegate_slot=None)
 '''
     exports = _default_native_module_exports(_MODULE)
     module = infer_module(parse_and_lift(source, "binding.py", "binding"), external_exports=exports)
@@ -79,10 +79,10 @@ def probe(codegen: L1CodeGen, value, error_target, args_target, output):
     codegen._native_module_exports = exports
     text = str(codegen.generate(module))
     body = _function(text)
-    # The declaration carries the real helper's five runtime parameters.
+    # The declaration carries the real helper's runtime parameters.
     declaration = re.search(r"declare [^\n]*@" + _SYMBOL + r"\(([^\n]*)\)", text)
     assert declaration is not None
-    assert len(declaration.group(1).split(",")) == 5
+    assert len(declaration.group(1).split(",")) == 2 + len(_KEYWORDS)
     # A cross-module class annotation is not a runtime type proof: a
     # subclass may override the helper. The call loads the method from the
     # receiver and binds the keywords there.

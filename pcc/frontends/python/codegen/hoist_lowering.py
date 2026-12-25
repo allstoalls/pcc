@@ -335,7 +335,7 @@ def _hoist_decorated_definition(fd, hoisted_name, decorators, scope_names):
     while index > 0:
         index -= 1
         value = _Call(
-            span=fd.span,
+            span=decorators[index].span,
             ty=_DYN,
             func=_Name(span=fd.span, ty=_DYN, ident=names[index]),
             args=(value,),
@@ -751,7 +751,7 @@ class _HoistLoweringPass:
             "sibling_effective_free_names_calls": 0,
             "sibling_effective_free_names_cache_hits": 0,
         }
-        flattened = lift_nested_classes(ast_module, hoisted_qualnames)
+        flattened = lift_nested_classes(ast_module, hoisted_qualnames, self._outer_class_statements)
         if flattened is not ast_module:
             ast_module = flattened
             setattr(self, "ast_module", ast_module)
@@ -2405,11 +2405,12 @@ class _HoistLoweringPass:
                 return _replace(expr, params=params, body=rewrite_expr(expr.body, inner_map))
             return expr
 
-        def transform_generator_body(fd):
+        def transform_generator_body(fd, class_name):
             """Mark generator functions for lazy state-machine lowering."""
             if not body_has_yield(fd.body):
                 return fd
-            generator_func_names.add(fd.name)
+            if class_name is None:  # a method is not the function of its name
+                generator_func_names.add(fd.name)
             return clone_funcdef(fd, fd.name, fd.args, _DYN, fd.body)
 
         def rewrite_definition(fd, owner, same_name, qual_prefix, class_name=None):
@@ -2418,7 +2419,7 @@ class _HoistLoweringPass:
             ``qual_prefix`` starts the qualified names of what its body defines.
             """
             _hoist_log(debug_hoist, mod_name, "definition begin " + owner)
-            fd = transform_generator_body(fd)
+            fd = transform_generator_body(fd, class_name)
             nested = body_needs_nested_rewrite(fd.body)
             cells = cell_names(fd, same_name) if nested or same_name else ()
             body = fd.body

@@ -411,8 +411,9 @@ def test_generator_splat_publishes_call_before_cleanup():
 def probe():
     return slot_args_probe(*items())
 """)
-    assert _calls(text, "py_list_extend")
-    assert _calls(text, "py_tuple_from_list")
+    # The one splat is the argument tuple: no list collects its items.
+    assert _calls(text, "py_tuple_loop_source")
+    assert not _calls(_probe_function(text), "py_list_new")
     # The precise returned owner is immediately stored. The old call-ret
     # retain/root/unregister route cannot appear between return and store.
     match = re.search(r"(%[^ ]+) = call ptr[^\n]*@user_[^\n(]*_items\([^\n]*\n([^\n]+)", text)
@@ -939,7 +940,7 @@ def test_literal_unary_bool_plus_produces_integer():
                                ("True | False", "py_obj_or"),
                                ("True ^ False", "py_obj_xor"),
                                ("(True | False) + 1", "py_obj_or"),
-                               ("~(True & False)", "py_obj_and")):
+                               ("-(True & False)", "py_obj_and")):
         source = "def probe():\n    return slot_operand_probe(" + expression + ")\n"
         module = type_infer.infer_module(parse_and_lift(source, "slot_operand.py", "slot_operand"))
         operand = module.body[0].body[0].value.args[0]
@@ -1148,7 +1149,7 @@ def test_literal_bool_integer_leaves_preserve_kernel_preconditions():
         produced = re.search(r"(%[^ ]+) = call ptr[^\n]*@" + helper + r"\([^\n]*\n([^\n]+)", text)
         assert produced is not None
         assert produced.group(2).lstrip().startswith("store ptr " + produced.group(1) + ",")
-    for expression in ("~True", "(~False) + 1"):
+    for expression in ("~True", "(~False) + 1", "~(True & False)"):
         # Direct bool inversion still requires the qualified 3.15 warning.
         with pytest.raises(L1CodegenError, match="proven literal-derived integer tree"):
             _emit("def probe():\n    return slot_operand_probe(" + expression + ")\n")

@@ -34,6 +34,9 @@ from pcc.unsafe import (
     store_i32 as _store_i32, store_ptr as _store_ptr,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 MAX_WBITS = 15
 DEFLATED = 8
 DEF_MEM_LEVEL = 8

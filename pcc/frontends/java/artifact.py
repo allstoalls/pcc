@@ -13,6 +13,11 @@ def method_symbol(class_name: str, name: str, descriptor: str) -> str:
                                  for value in (class_name, name, descriptor))
 
 
+def method_body_symbol(class_name: str, name: str, descriptor: str) -> str:
+    """Private object-domain body, never a foreign ABI entry."""
+    return method_symbol(class_name, name, descriptor) + "_body"
+
+
 @dataclass(frozen=True)
 class JavaCompilation:
     module: ir.Module
@@ -32,7 +37,12 @@ class JavaCompilation:
     def emit_object(self) -> bytes:
         from pcc.backend.owned_object_emit import emit_owned_object
 
-        return emit_owned_object(str(self.module), self.module.triple)
+        result = emit_owned_object(str(self.module), self.module.triple)
+        if "__pcc_unwind" in self.module.globals:
+            from pcc.ir.unwinding import add_support_object
+
+            return add_support_object(result, self.module.triple)
+        return result
 
     def write_executable(self, output: str | Path) -> Path:
         """Owned Linux ELF link for an explicit ``()I`` process-exit entry.

@@ -8,6 +8,9 @@ import sys as _sys
 
 from pcc.extern import c_int64, c_obj, c_ptr, c_str, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _get_ident = extern("py_threading_get_ident", (), c_int64)
 _box_int = extern("py_int_from_i64", (c_int64,), c_obj)
 _lock_new = extern("py_threading_lock_new", (), c_obj)

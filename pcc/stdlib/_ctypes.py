@@ -6,6 +6,9 @@ from __future__ import annotations
 import os as _os
 import sys as _sys
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "win32":
     raise ImportError("ctypes is not ported to Windows yet", name="_ctypes")
 

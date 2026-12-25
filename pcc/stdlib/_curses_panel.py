@@ -8,6 +8,9 @@ from _curses import _hold, _let_go, _need_initscr, window as _window
 from sys import _report_unraisable
 from weakref import ref as _ref
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _library = _open_library(
     (b"/usr/lib/libpanel.5.4.dylib\0",), (b"libpanelw.so.6\0", b"libpanelw.so.5\0"))
 if not _library:

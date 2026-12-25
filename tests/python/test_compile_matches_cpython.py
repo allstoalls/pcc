@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import __future__
 import ast
+import contextlib
+import io
 import sys
 import warnings
 from pathlib import Path
@@ -63,15 +65,6 @@ def _ours(*args, **kwargs):
     return host_evaluator.run_compile(args, kwargs)
 
 
-def _is_supported(source):
-    """Whether pcc compiles all of the syntax: no template strings yet."""
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return True
-    return not any(isinstance(node, ast.TemplateStr) for node in ast.walk(tree))
-
-
 @pytest.mark.parametrize("mode", ["exec", "eval", "single"])
 @pytest.mark.parametrize("flags", [0, INTERACTIVE, ast.PyCF_ONLY_AST, ast.PyCF_ALLOW_TOP_LEVEL_AWAIT],
                          ids=["plain", "interactive", "tree", "await"])
@@ -79,10 +72,6 @@ def _is_supported(source):
 def test_every_source(mode, flags):
     wrong = []
     for source in SOURCES:
-        if flags != ast.PyCF_ONLY_AST and not _is_supported(source):
-            with pytest.raises((NotImplementedError, SyntaxError)):
-                _ours(source, "case.py", mode, flags, True)
-            continue
         expected = _outcome(compile, source, "case.py", mode, flags, True)
         found = _outcome(_ours, source, "case.py", mode, flags, True)
         if found != expected:
@@ -94,8 +83,6 @@ def test_every_source(mode, flags):
 def test_warnings_that_are_errors():
     wrong = []
     for source in SOURCES:
-        if not _is_supported(source):
-            continue
         outcomes = []
         for call in (compile, _ours):
             with warnings.catch_warnings():
@@ -136,8 +123,6 @@ def test_text_of_annotations():
         try:
             code = compile(source, "f", "exec")
         except (SyntaxError, ValueError):
-            continue
-        if not _is_supported(source):
             continue
         expected, actual = {}, {}
         exec(code, expected)
@@ -227,13 +212,15 @@ def test_flags_of_the_calling_source(inherits):
     assert results[0] == results[1]
 
 
-@pytest.mark.parametrize("arguments", [
-    ("a", "f", "func_type", ast.PyCF_ONLY_AST), ("a", "f", "exec", ast.PyCF_TYPE_COMMENTS),
-    ("a", "f", "exec", ast.PyCF_OPTIMIZED_AST), ("x = t'{a}'", "f", "exec"),
-])
-def test_what_is_missing_is_refused(arguments):
-    with pytest.raises(NotImplementedError):
-        _ours(*arguments)
+def test_template_strings():
+    source = (Path(__file__).parents[1] / "fixtures" / "native" / "template_strings.py").read_text()
+    results = []
+    for run in (exec, host_evaluator.evaluator._exec):
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            run(compile(source, "template_strings.py", "exec") if run is exec else source, {"__name__": "__main__"})
+        results.append(shown.getvalue())
+    assert results[0] == results[1] and len(results[0]) > 1000
 
 
 def _calls(tree):
@@ -244,7 +231,8 @@ def _calls(tree):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 owners.setdefault(child.name, []).append((child, isinstance(node, ast.ClassDef)))
     tables = {statement.targets[0].id: statement.value for statement in tree.body
-              if isinstance(statement, ast.Assign) and isinstance(statement.value, (ast.List, ast.Tuple))}
+              if isinstance(statement, ast.Assign) and isinstance(statement.targets[0], ast.Name)
+              and isinstance(statement.value, (ast.List, ast.Tuple))}
     calls = {}
     for name, definitions in owners.items():
         found = calls[name] = set()
@@ -313,7 +301,7 @@ def test_tracebacks_are_cpythons():
                     (type(error), entries(error)) for error in _entries(expected.value)], source
 
 
-@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_annotation_text",
+@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_tree", "_pcc_annotation_text",
                                   "_pcc_frames", "_symtable"])
 def test_every_cycle_of_calls_has_a_function_that_counts(name):
     """Without one, a deep source would overflow the native stack."""

@@ -5,9 +5,9 @@ https://timsong-cpp.github.io/cppwp/n4659/class.dtor
 https://timsong-cpp.github.io/cppwp/n4659/stmt.jump
 https://timsong-cpp.github.io/cppwp/n4659/stmt.return
 
-No exception unwinding, deleting/base destructor, arrays or non-trivial
-subobject cleanup is claimed. The original out-of-class corpus remains intact;
-in-class ODR execution obligations live in test_cpp_inline_destructors.py.
+These cases isolate normal exit, not the separate exception and deleting/base
+destructor obligations. The original out-of-class corpus remains intact;
+in-class ODR and array lifetime execution obligations have their own tests.
 """
 import pytest
 
@@ -133,11 +133,14 @@ UNSUPPORTED_DESTRUCTORS = (
 )
 
 
-@pytest.mark.parametrize('source', UNSUPPORTED_DESTRUCTORS)
-def test_unimplemented_destructor_boundaries_are_not_silent(owned_only, source):
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp((('destructor-boundary.cpp', source),))
-    assert error.value.code.startswith('cpp.unsupported.')
+# Former rows now have positive original-source coverage in
+# test_cpp_completed_lifetime_rows; keep this diagnostic gate for future rows.
+if UNSUPPORTED_DESTRUCTORS:
+    @pytest.mark.parametrize('source', UNSUPPORTED_DESTRUCTORS)
+    def test_unimplemented_destructor_boundaries_are_not_silent(owned_only, source):
+        with pytest.raises(CppDiagnostic) as error:
+            compile_host_cpp((('destructor-boundary.cpp', source),))
+        assert error.value.code.startswith('cpp.unsupported.')
 
 
 @pytest.mark.parametrize('source', (

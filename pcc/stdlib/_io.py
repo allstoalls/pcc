@@ -19,6 +19,9 @@ from errno import EAGAIN as _would_block
 from _codecs import lookup
 from pcc.extern import c_int64, c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 DEFAULT_BUFFER_SIZE = 128 * 1024
 
 # The builtins themselves. Importing the builtins module for them would link
@@ -220,21 +223,24 @@ If False, read() will raise OSError."""
 If False, write() will raise OSError."""
         return False
 
-    def _checkClosed(self, msg=None):
+    def _checkClosed(self):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
 
-    def _checkSeekable(self, msg=None):
+    def _checkSeekable(self):
         if self.seekable() is not True:
             raise UnsupportedOperation("File or stream is not seekable.")
+        return True
 
-    def _checkReadable(self, msg=None):
+    def _checkReadable(self):
         if self.readable() is not True:
             raise UnsupportedOperation("File or stream is not readable.")
+        return True
 
-    def _checkWritable(self, msg=None):
+    def _checkWritable(self):
         if self.writable() is not True:
             raise UnsupportedOperation("File or stream is not writable.")
+        return True
 
     def fileno(self):
         """Return underlying file descriptor if one exists.
@@ -2368,7 +2374,13 @@ BytesIO objects are not connected to a TTY-like device."""
 
     def close(self):
         """Disable all I/O operations."""
-        del self._buf[:]
+        try:
+            del self._buf[:]
+        except BufferError:
+            # In CPython the view of getbuffer() holds the object. Here it
+            # holds the bytes alone and can outlive the object.
+            if not getattr(self, "_finalizing", False):
+                raise
         self._closed = True
 
     def getvalue(self):

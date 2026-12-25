@@ -39,6 +39,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
+from pcc.frontends.python.codegen.code_descriptors import main_module_runs_by_name
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.cpy_import_state import live_import_name_slot
@@ -246,16 +247,8 @@ class NameLoweringMixin:
             return self._emit_owned_namespace_runtime_value("py_abc_class", (), expr)
         if qualified == "abc.ABCMeta":
             return self._emit_owned_namespace_runtime_value("py_abc_metaclass", (), expr)
-        if qualified != "abc.abstractproperty":
-            return self._emit_owned_namespace_runtime_value(
-                "py_abc_member", (self._attr_name_ptr(qualified[4:]),), expr,
-            )
-        from pcc.frontends.python.codegen.errors import L1CodegenError
-
-        raise L1CodegenError(
-            "PCC-PY-ABC-VALUE-UNIMPLEMENTED: " + qualified
-            + " has no run-time value; it is supported only as a class statement's"
-            + " method decorator"
+        return self._emit_owned_namespace_runtime_value(
+            "py_abc_member", (self._attr_name_ptr(qualified[4:]),), expr,
         )
 
     def _emit_owned_builtin_exception_class(self, tag, expr=None):
@@ -970,6 +963,11 @@ class NameLoweringMixin:
                 # The module binds the name again (``__name__ = "datetime"``).
                 return self._emit_owned_module_name_lookup(expr, builtin_fallback=False)
             if expr.ident == "__name__":
+                if main_module_runs_by_name(self):
+                    value = self.builder.call(self.runtime["py_main_module_name"], [], name=self._fresh("module.name"))
+                    self._note_owned_object_value(value)
+                    self._emit_post_call_err_check(expr.span)
+                    return value
                 if self._skip_program_main and self.ast_module.name:
                     return self._emit_str_literal(self.ast_module.name)
                 return self._emit_str_literal("__main__")
@@ -992,9 +990,16 @@ class NameLoweringMixin:
                         (self.ast_module.name or "pcc_py_module") + ".py"
                     )
                 return self._emit_str_literal(source_filename)
+            if expr.ident in ("__package__", "__spec__") and not self._skip_program_main:
+                return self._emit_none_literal()
+            if expr.ident in ("__spec__", "__loader__"):
+                return self._emit_owned_namespace_runtime_value(
+                    "py_module_import_attribute",
+                    (self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".import.importer"),
+                     self._attr_name_ptr(expr.ident)),
+                    expr,
+                )
             if expr.ident == "__package__":
-                if not self._skip_program_main:
-                    return self._emit_str_literal("")
                 module_name = self.ast_module.name or ""
                 source_filename = getattr(self, "_module_source_path", "") or ""
                 if source_filename == "":

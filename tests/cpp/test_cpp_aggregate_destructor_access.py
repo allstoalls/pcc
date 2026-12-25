@@ -12,8 +12,8 @@ Nonaggregate constructor internals retain their own class-access contexts.
 
 Prototype-only positive controls establish syntax/access, not linkability or
 destructor body proof. Separate complete original programs carry owned native
-and C++17 reference obligations. Arrays, implicit D1 synthesis and exception
-cleanup remain unsupported; no backend or runtime change is claimed.
+and C++17 reference obligations. The completed array lifetime rows have
+separate positive coverage in test_cpp_completed_lifetime_rows.py.
 """
 
 import pytest
@@ -158,8 +158,11 @@ def test_aggregate_access_positive_original_artifacts_are_stable(owned_only, nam
     assert compile_host_cpp(units) == compile_host_cpp(units)
 
 
-@pytest.mark.parametrize('name,source,code', DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_aggregate_access_does_not_expand_unowned_lifetimes(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
-    assert error.value.code == code
+# Former rows now have positive original-source coverage in
+# test_cpp_completed_lifetime_rows; keep this diagnostic gate for future rows.
+if DEFERRED:
+    @pytest.mark.parametrize('name,source,code', DEFERRED, ids=[row[0] for row in DEFERRED])
+    def test_aggregate_access_does_not_expand_unowned_lifetimes(name, source, code):
+        with pytest.raises(CppDiagnostic) as error:
+            CppParser().parse(source)
+        assert error.value.code == code

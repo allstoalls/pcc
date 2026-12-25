@@ -131,11 +131,14 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
+# Former rows now have positive original-source coverage in
+# test_cpp_completed_lifetime_rows; keep this diagnostic gate for future rows.
+if GAPS:
+    @pytest.mark.parametrize('source,code', GAPS)
+    def test_unimplemented_forms_stay_diagnosed(source, code):
+        with pytest.raises(CppDiagnostic) as error:
+            CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
+        assert error.value.code == code
 
 
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]

@@ -9,6 +9,9 @@ the first character or byte that needs an error handler.
 
 from pcc.extern import c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _linked_module = extern("pcc_linked_module", (c_obj,), c_obj)
 
 _search_functions = []

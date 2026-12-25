@@ -25,8 +25,12 @@ _leave = extern("py_source_frame_leave", (c_int64,))
 _caller = extern("py_source_frame_back", (c_int64,), c_obj)
 _below = extern("py_source_frame_below", (c_int64,), c_obj)
 _active = extern("py_source_frame_active", (), c_obj)
+_outer = extern("py_source_frame_outer", (c_int64,), c_obj)
 _trace_source = extern("py_exc_trace_source", (c_obj, c_obj, c_int64), c_int64)
 _traceback_type = extern("py_traceback_object_type", (c_int64,), c_obj)
+_function_code = extern("py_source_function_code", (c_obj, c_obj), c_int64)
+_new_definition = extern("py_source_definition_new", (c_obj, c_obj, c_int64, c_int64, c_int64), c_int64)
+_use_definition = extern("py_source_definition_use", (c_obj, c_int64))
 
 _NATIVE = sys.implementation.name == "pcc"
 _FrameType = _traceback_type(1) if _NATIVE else object
@@ -37,16 +41,80 @@ _running = []
 recorded = [None]
 
 
+# What the runtime reads the names of generators from, for each set of names.
+_definitions = {}
+
+
+def show_code(function, code):
+    """Make ``code`` the ``__code__`` of a function of the evaluator."""
+    if _NATIVE:
+        _function_code(function, code)
+
+
+# The frames whose generator waits in ``yield from`` or ``await`` for another
+# one, their ``value``, by the identity of that. They are not entered meanwhile.
+waiting = {}
+
+
+def described(execution, state):
+    """The generator or coroutine that runs ``state``, with its names."""
+    state.generator = _weakref.ref(execution)
+    if _NATIVE:
+        code = state.code
+        address = code._definition
+        if not address:
+            texts = (code._name, code._qualname, code._filename, " ".join(code._varnames))
+            counts = code._argcount | code._posonly << 16 | code._kwonly << 32
+            key = (texts, code._flags, code._first, counts)
+            address = _definitions.get(key)
+            if address is None:
+                address = _new_definition(execution, texts, code._flags, code._first, counts)
+                _definitions[key] = address
+            code._definition = address
+        _use_definition(execution, address)
+    return execution
+
+
+def described_async(execution, state):
+    """The same for an async generator."""
+    state.generator = _weakref.ref(execution)
+    if _NATIVE:
+        code = state.code
+        execution.__name__ = code._name
+        execution.__qualname__ = code._qualname
+        execution.ag_code = code
+    return execution
+
+
 class _View:
     """What only a frame has that a traceback or a frame object shows."""
 
     def __init__(self):
         self.reference = None       # to the frame object
         self.caller = None          # the evaluator's frame, after the run
+        self.below = None           # the frame object of the caller, during it
         self.more_locals = None     # what a debugger added
         self.trace = None
         self.trace_lines = True
         self.trace_opcodes = False
+        # For _pcc_watch.
+        self.at = 0                 # the last instruction with a line
+        self.raised = 0             # the counter when the last error came
+        self.next = 0               # the instruction after one that it ran
+        self.called = None          # the function without a frame that runs
+        self.is_moved = False       # to a handler, and no line since then
+        self.is_nowhere = False     # f_lineno is None, as several ways lead here
+        self.handler = -1           # the instruction before that handler
+        self.is_resumed = False     # after a yield
+        self.is_thrown = False      # with an error
+        self.leaves = 0             # how many handlers a jump of a debugger leaves
+
+
+def view(state):
+    found = state.view
+    if found is None:
+        found = state.view = _View()
+    return found
 
 
 def shown(state):
@@ -64,7 +132,31 @@ def shown(state):
 def line(state, pc):
     """The line of the instruction before ``pc``."""
     code = state.code
-    return code._places[max(pc - 1, 0)][0] + code._shift
+    if not pc:
+        return code._first + code._shift if code._qualname != "<module>" else 0
+    if code._watch is not None:
+        pc = _located(state, pc)
+        return None if code._watch.lines[pc] < 0 else code._watch.lines[pc] + code._shift
+    pc -= 1
+    while code._places[pc][0] < 0 and pc:
+        pc -= 1
+    return code._places[pc][0] + code._shift
+
+
+def _located(state, pc):
+    """In watched code, the instruction before ``pc``, or if that is in no
+    line, the last one that ran and has one. Where several ways lead to such
+    an instruction it stays in no line, which only shows with line events."""
+    pc -= 1
+    watch = state.code._watch
+    lines = watch.lines
+    if lines[pc] < 0 and state.view is not None:
+        if state.view.is_nowhere and watch.events & 0x60:
+            return pc
+        pc = state.view.at
+    while lines[pc] < 0 and pc:
+        pc -= 1
+    return pc
 
 
 def enter(state):
@@ -80,15 +172,37 @@ def leave(state):
     view = state.view
     if view is not None:
         # Like CPython, keep the callers that somebody may ask for: only
-        # those of this kind, as the others are copies of what is running.
-        caller = view.caller = None if state.is_suspended else _state_below(state)
+        # those of this kind, as the others are copies of what is running. The
+        # frame of a generator keeps none.
+        caller = view.caller = _state_below(state) if state.generator is None else None
         if caller is not None and caller.view is None:
             caller.view = _View()
+        view.below = None
     if _NATIVE:
         _leave(state.record)
     else:
         _running.pop()
     state.record = 0
+
+
+def _delegating(state):
+    """The frame whose generator waits for that of ``state``, or None."""
+    if state.generator is None or not waiting:
+        return None
+    generator = state.generator()
+    if generator is None:
+        return None
+    outer = waiting.get(id(generator))
+    if outer is not None and outer.value is generator:
+        return outer
+    if type(generator).__name__ == "async_generator":
+        # The other one waits for what __anext__(), asend() and the like gave.
+        for outer in list(waiting.values()):
+            step = outer.value
+            if type(step).__name__.startswith("async_generator_") and (
+                    getattr(step, "_generator", None) is generator or outer.stack and outer.stack[-1] is generator):
+                return outer
+    return None
 
 
 def _state_below(state):
@@ -101,17 +215,52 @@ def _state_below(state):
 
 
 def _back(state):
+    outer = _delegating(state)
+    entered = state
     if not state.record:
-        caller = state.view.caller
-        return None if caller is None else shown(caller)
+        if state.value is not None:
+            # A frame that waits runs when the one that it waits for does.
+            for entered in running():
+                inner = entered
+                while inner is not None and inner is not state:
+                    inner = _delegating(inner)
+                if inner is not None:
+                    break
+            else:
+                entered = None
+        if state.value is None or entered is None:
+            caller = state.view.caller
+            return None if caller is None else shown(caller)
+    return _beneath(entered) if outer is None else shown(outer)
+
+
+def _beneath(state):
+    """What called the running ``state``, or the frames that wait for it."""
     if _NATIVE:
-        return _caller(state.record)
+        # The runtime copies a frame of compiled code: a debugger that walks
+        # there again has to meet the same object.
+        found = view(state).below
+        if found is None:
+            found = state.view.below = _caller(state.record)
+        return found
     below = _state_below(state)
     if below is not None:
         return shown(below)
     found = sys._getframe(1)
     while found.f_globals["__name__"] in ("_pcc_eval", "_pcc_frames"):
         found = found.f_back
+    return found
+
+
+def running():
+    """The evaluator's frames that run in this thread, the innermost first."""
+    if not _NATIVE:
+        return _running[::-1]
+    found = []
+    state = _outer(0)
+    while state is not None:
+        found.append(state)
+        state = _outer(state.record)
     return found
 
 
@@ -124,9 +273,9 @@ def active():
 
 def at(depth):
     """sys._getframe(depth) for the code that called the evaluator."""
-    if _NATIVE:
+    if _NATIVE and not waiting:
         return sys._getframe(depth)
-    found = shown(_running[-1])
+    found = sys._getframe(0) if _NATIVE else shown(_running[-1])
     while depth:
         found = found.f_back
         if found is None:
@@ -166,6 +315,11 @@ class frame(_FrameType):
         return self._state.code
 
     @property
+    def f_generator(self):
+        generator = self._state.generator
+        return None if generator is None else generator()
+
+    @property
     def f_globals(self):
         return self._state.global_names
 
@@ -176,11 +330,14 @@ class frame(_FrameType):
     @property
     def f_locals(self):
         state = self._state
-        return FrameLocalsProxy(self) if state.local_names is None else state.local_names
+        return FrameLocalsProxy(self) if state.local_names is None or hides(state) else state.local_names
 
     @property
     def f_lasti(self):
-        return 2 * self._state.pc - 2 if self._state.pc else -1
+        state = self._state
+        if state.pc and state.code._watch is not None:
+            return 2 * _located(state, state.pc) + 2
+        return 2 * state.pc
 
     @property
     def f_lineno(self):
@@ -190,7 +347,11 @@ class frame(_FrameType):
     def f_lineno(self, value):
         if type(value) is not int:
             raise ValueError("lineno must be an integer")
-        raise ValueError("f_lineno can only be set by a trace function")
+        try:
+            import _pcc_watch
+        except ImportError:
+            raise ValueError("f_lineno can only be set in a trace function") from None
+        _pcc_watch.jump(self._state, value)
 
     @property
     def f_trace(self):
@@ -223,6 +384,12 @@ class frame(_FrameType):
         if type(value) is not bool:
             raise TypeError("attribute value type must be bool")
         self._state.view.trace_opcodes = value
+        if value:
+            try:
+                import _pcc_watch
+            except ImportError:
+                return
+            _pcc_watch.watch_opcodes(self._state.code)
 
     def clear(self, /):
         """Clear all references held by the frame."""
@@ -230,7 +397,7 @@ class frame(_FrameType):
         if state.record:
             raise RuntimeError("cannot clear an executing frame")
         if state.is_suspended:
-            raise RuntimeError("cannot clear a suspended frame")
+            raise RuntimeError("cannot clear an suspended frame")
         state.fast = [_UNBOUND] * len(state.fast)
         state.stack = []
         state.view.more_locals = None
@@ -239,6 +406,45 @@ class frame(_FrameType):
         code = self._state.code
         return ("<frame at " + hex(id(self)) + ", file " + repr(code.co_filename) + ", line "
                 + str(self.f_lineno) + ", code " + code.co_name + ">")
+
+
+def hides(state):
+    """Whether a comprehension runs. It hides the other variables with the
+    same names and, outside of a function, all of them."""
+    pc = state.pc - 1
+    for first, end, _ in state.code._comprehensions:
+        if first <= pc < end:
+            return True
+    return False
+
+
+def _places(state):
+    """(name, slot, whether it holds a cell) of the variables; a later one
+    hides one with the same name."""
+    places = state.code._shown if state.local_names is None else ()
+    if state.code._comprehensions and hides(state):
+        pc = state.pc - 1
+        inside = [shown for first, end, shown in state.code._comprehensions if first <= pc < end]
+        while inside:
+            places += inside.pop()      # the innermost comes first
+    return places
+
+
+def variables(state):
+    """A dict of the variables of a function or a comprehension."""
+    fast = state.fast
+    found = {}
+    for name, slot, is_cell in _places(state):
+        value = fast[slot]
+        if is_cell and value is not _UNBOUND:
+            value = value[0]
+        if value is not _UNBOUND:
+            found[name] = value
+        elif name in found:
+            del found[name]
+    if state.view is not None and state.view.more_locals is not None:
+        found.update(state.view.more_locals)
+    return found
 
 
 class FrameLocalsProxy:
@@ -255,11 +461,12 @@ class FrameLocalsProxy:
     def _place(self, name):
         """(slot, whether it holds a cell), or None if no variable has the name."""
         if isinstance(name, str):
-            for known, slot, is_cell in self._state.code._shown:
+            found = None
+            for known, slot, is_cell in _places(self._state):
                 if known == name:
-                    return slot, is_cell
-        else:
-            hash(name)
+                    found = slot, is_cell
+            return found
+        hash(name)
         return None
 
     def _value(self, place):
@@ -267,17 +474,7 @@ class FrameLocalsProxy:
         return value[0] if place[1] and value is not _UNBOUND else value
 
     def _found(self):
-        found = {}
-        state = self._state
-        for name, slot, is_cell in state.code._shown:
-            value = state.fast[slot]
-            if is_cell and value is not _UNBOUND:
-                value = value[0]
-            if value is not _UNBOUND:
-                found[name] = value
-        if state.view.more_locals is not None:
-            found.update(state.view.more_locals)
-        return found
+        return variables(self._state)
 
     def __getitem__(self, name):
         place = self._place(name)

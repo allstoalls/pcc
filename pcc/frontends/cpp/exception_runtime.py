@@ -13,6 +13,7 @@ the active handlers; it is negative while a rethrown exception leaves them.
 import functools
 
 from pcc.frontends.c.c_abi_layout import c_target_triple
+from pcc.ir import unwinding
 
 _ALLOCATION = """
 __attribute__((weak)) void *_Znwm(unsigned long size) {
@@ -64,30 +65,6 @@ void *malloc(unsigned long);
 void free(void *);
 void abort(void);
 int strcmp(const char *, const char *);
-"""
-
-# The entry point that the mark at a return address names, 1 if the exception
-# passes through, or 0 if it must not.
-_AARCH64_MARK = """
-static unsigned long entry_point(unsigned long address) {
-    const unsigned *code = (const unsigned *)(address & 0x7fffffffffffUL);  // Without a signature.
-    if (code[0] == 0xd503201fU) return 1;
-    if ((code[0] & 0xff00001fU) == 0xb500001fU)
-        return (unsigned long)(code + ((int)(code[0] << 8) >> 13));
-    if (code[0] == 0xb400005fU && (code[1] & 0xfc000000U) == 0x14000000U)
-        return (unsigned long)(code + 1 + ((int)(code[1] << 6) >> 6));
-    return 0;
-}
-"""
-_X86_64_MARK = """
-static unsigned long entry_point(unsigned long address) {
-    const unsigned char *code = (const unsigned char *)address;
-    if (code[0] != 0x85 || code[1] != 0xe4) return 0;
-    if (code[2] == 0x90) return 1;
-    if (code[2] == 0x74) return address + 4 + (signed char)code[3];
-    if (code[2] != 0x0f || code[3] != 0x84) return 0;
-    return address + 8 + (int)(code[4] | code[5] << 8 | code[6] << 16 | (unsigned)code[7] << 24);
-}
 """
 
 RECORDS = """
@@ -142,12 +119,8 @@ void __pcc_cxx_free_exception(void *object) {
 }
 
 static void unwind(struct exception *e, unsigned long *frame) {
-    for (;;) {
-        unsigned long entry = entry_point(frame[1]);
-        frame = (unsigned long *)frame[0];
-        if (!entry || !frame) break;
-        if (entry != 1) __builtin_pcc_unwind(frame, entry, e);
-    }
+    // The supplied frame is the language caller's, not this helper's.
+    __pcc_unwind(e, frame);
     __pcc_cxx_terminate();
 }
 
@@ -325,8 +298,7 @@ extern "C" const void *__pcc_cxx_typeid(const void *object) {
 
 def available(target_triple):
     """Whether this target has an unwinder."""
-    triple = str(target_triple).lower()
-    return "windows" not in triple and triple.split("-")[0] in ("arm64", "aarch64", "x86_64", "amd64")
+    return unwinding.available(target_triple)
 
 
 @functools.lru_cache(maxsize=None)
@@ -337,7 +309,7 @@ def support_units(target_triple):
     if not available(target):
         text = _LIBRARY + "static void __pcc_cxx_allocation_failed(void) { abort(); }\n" + _ALLOCATION
         return (compile_support_unit("__pcc_cxx_allocation.c", text, target),)
-    mark = _X86_64_MARK if target.split("-")[0] in ("x86_64", "amd64") else _AARCH64_MARK
-    text = _LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + _ALLOCATION + _GUARDS + mark + _UNWINDER
+    text = (_LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + _ALLOCATION + _GUARDS
+            + unwinding.source(target) + _UNWINDER)
     return (compile_support_unit("__pcc_cxx_allocation.c", text, target),
             compile_support_unit("__pcc_cxx_bad_alloc.cpp", _FAILURE, target))

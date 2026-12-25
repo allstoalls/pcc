@@ -33,6 +33,9 @@ import stat as st
 from pcc.extern import c_int, c_int64, c_obj, c_str, extern
 from pcc.unsafe import ptr_is_null
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("process_cpu_count",)
+
 _error_pending = extern("py_err_occurred", (), c_int64)
 _walk_scan = extern("py_os_walk_scan", (c_obj, c_obj, c_obj), c_obj)
 _walk_prefix = extern("py_os_walk_prefix", (c_obj,), c_obj)

@@ -300,7 +300,7 @@ def test_super_through_object_matches_cpython(tmp_path, monkeypatch, pcc_runtime
 
 def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runtime_archive):
     # CPython answers these from BaseException's and dict's own namespaces,
-    # where pcc has no native __reduce__ or fromkeys yet. The walk must
+    # where pcc has no native __reduce__ or __class_getitem__ yet. The walk must
     # stop at the builtin base with an explicit error rather than continue
     # to object's namespace or report a plain AttributeError. A member the
     # base's native namespace has, with_traceback, resolves there.
@@ -318,7 +318,7 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
 
         class Keys(dict):
             def build(self):
-                return super().fromkeys("ab")
+                return super().__class_getitem__(int)
 
 
         def show(label, thunk):
@@ -341,8 +341,8 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
         "trace Traced('boom')\n"
         "exc NotImplementedError super(): attribute '__reduce__' of builtin"
         " base 'BaseException' is not implemented natively\n"
-        "dict NotImplementedError super(): attribute 'fromkeys' of builtin base"
-        " 'dict' is not implemented natively\n"
+        "dict NotImplementedError super(): attribute '__class_getitem__' of builtin"
+        " base 'dict' is not implemented natively\n"
     )
     _run_on_five_collectors(tmp_path, "super_builtin_gap", source, expected)
 

@@ -28,12 +28,12 @@ import sys
 import tarfile
 import tempfile
 import urllib.parse
-import urllib.request
 import zipfile
 
 from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version
 from pcc.package.schema import distribution_filename_fields
 
+from pcc.stdlib import _pcc_url
 from .install import (
     _ARTIFACT_SUFFIXES,
     _artifact_compatibility_reason_from_name,
@@ -455,14 +455,14 @@ def _owned_acquire(
             index_url.rstrip("/") + "/", _normalized_package_name(name) + "/"
         )
         try:
-            request = urllib.request.Request(
+            request = _pcc_url.Request(
                 page_url,
                 headers={
                     "Accept": "text/html, application/vnd.pypi.simple.v1+html",
                     "User-Agent": "pcc-owned-acquire/1",
                 },
             )
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _pcc_url.urlopen(request, timeout=timeout) as response:
                 page = response.read().decode("utf-8", errors="replace")
         except (OSError, ValueError) as exc:
             report["error"] = f"PCC-PKG-ACQUIRE-INDEX-FAILED: {exc}"
@@ -510,11 +510,11 @@ def _owned_acquire(
     temp_path = Path(raw_temp)
     digest = hashlib.sha256()
     try:
-        request = urllib.request.Request(
+        request = _pcc_url.Request(
             best_url, headers={"User-Agent": "pcc-owned-acquire/1"}
         )
         with (
-            urllib.request.urlopen(request, timeout=timeout) as response,
+            _pcc_url.urlopen(request, timeout=timeout) as response,
             temp_path.open("wb") as out,
         ):
             while True:

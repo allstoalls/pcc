@@ -13,6 +13,9 @@ from pcc.unsafe import (
     stack_alloc as _stack_alloc, store_i32 as _store_i32, store_i64 as _store_i64,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _socket_darwin import *
     import _socket_darwin as _system

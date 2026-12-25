@@ -7,7 +7,7 @@ the file: their names only answer isinstance() and repr().
 from __future__ import annotations
 
 import _pcc_type_alias as _alias
-from _namespace import SimpleNamespace
+from _namespace import SimpleNamespace, give_module_constructor as _give_module_constructor
 from _pcc_async import async_generator as AsyncGeneratorType
 from _pcc_type_alias import GenericAlias, Union as UnionType
 
@@ -51,22 +51,7 @@ _add_class_method(MappingProxyType, "__class_getitem__", classmethod(GenericAlia
 # without calling it; a program's own ``ModuleType(name)`` runs the
 # initializer.
 ModuleType = type(_alias)
-
-
-def _module_init(self, name, doc=None):
-    if not isinstance(name, str):
-        raise TypeError("module() argument 'name' must be str, not "
-                        + ("None" if name is None else type(name).__name__))
-    namespace = self.__dict__
-    namespace["__name__"] = name
-    namespace["__doc__"] = doc
-    namespace["__package__"] = None
-    namespace["__loader__"] = None
-    namespace["__spec__"] = None
-
-
-_set_class_attribute(ModuleType, "__init__", _module_init)
-_add_class_method(ModuleType, "__init__", _module_init)
+_give_module_constructor(ModuleType)
 
 # --- code ---------------------------------------------------------------------
 

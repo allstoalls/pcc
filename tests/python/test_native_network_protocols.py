@@ -15,7 +15,7 @@ HERE = Path(__file__).parent
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", [
-    "socketserver_program.py",
+    "socketserver_program.py", "http_modules_program.py", "urllib_request_program.py", "mail_protocols_program.py",
 ])
 def test_program_matches_cpython(name, tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python

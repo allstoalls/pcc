@@ -1141,6 +1141,7 @@ PyObject *py_class_new_from_objects(PyObject *name,
                                     PyObject *bases,
                                     PyObject *ns);
 void py_class_mark_slots_only(PyClassObject *cls);
+void py_class_mark_open_fields(PyClassObject *cls);
 void py_class_mark_dict_subclass(PyClassObject *cls);
 void py_class_mark_valueclass(PyClassObject *cls);
 /* Immutable builtin backing is an appended traced owner after __dict__. */
@@ -1201,6 +1202,11 @@ void      py_instance_set_field(PyInstanceObject *inst, int32_t idx, PyObject *v
 /* `self.<field idx> = value`: the class's own __setattr__ when it has one,
  * else the field. Negative with an exception. */
 int64_t   py_instance_assign_field(PyInstanceObject *inst, int32_t idx, PyObject *value);
+/* The three accessors for a class of py_class_mark_open_fields: a subclass
+ * that the running program makes can keep the field at another index. */
+PyObject *py_instance_get_field_named(PyInstanceObject *inst, int32_t idx, const char *name);
+int64_t   py_instance_set_field_named(PyInstanceObject *inst, int32_t idx, PyObject *value, const char *name);
+int64_t   py_instance_assign_field_named(PyInstanceObject *inst, int32_t idx, PyObject *value, const char *name);
 
 PyObject *py_valuebox_new(PyClassObject *cls);
 PyObject *py_valuebox_get_field(PyValueBoxObject *box, int32_t idx);
@@ -1339,6 +1345,7 @@ typedef struct PyFrameRecord {
     int32_t     line;
     int32_t     flags;      /* bit 0 owned strings, bit 1 materialized */
     int64_t     carets;
+    const void *code;       /* the definition's descriptor or NULL */
 } PyFrameRecord;
 
 /* Exception object layout.

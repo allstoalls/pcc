@@ -23,14 +23,17 @@ need the caller's real namespace.
 
 Running code links a record of its frame between those of the compiled
 functions (:mod:`_pcc_frames`), so that ``sys._getframe`` and tracebacks show
-the source's frames and none of this module's.
+the source's frames and none of this module's. An instruction with a negative
+number is one that a trace function or sys.monitoring waits for (:mod:`_pcc_watch`).
 
-Not supported, each with a NotImplementedError before any of the source runs:
-template strings, ``compile`` of an ``ast`` tree, the mode "func_type", type
-comments, optimized trees and trees of an older Python. A frame has no ``f_generator``, and a generator that another
-one delegates to with ``yield from`` has the ``f_back`` of its own caller. The
-flags that ``compile``, ``eval`` and ``exec`` inherit are those of a source
-that calls them, not of compiled code.
+``compile`` of an ``ast`` tree copies and checks it first (:mod:`_pcc_tree`),
+as the nodes stay the caller's.
+
+The ``gi_frame`` of a generator that waits has only its code and first line.
+``sys._getframe(n)`` in a compiled function does not count the frames that wait
+in ``yield from`` or ``await``; ``f_back`` passes them. The flags that
+``compile``, ``eval`` and ``exec`` inherit are those of a source that calls
+them, not of compiled code.
 """
 
 from __future__ import annotations
@@ -44,11 +47,18 @@ import _weakref
 from _pcc_compile import UNBOUND as _UNBOUND
 from _pcc_compile import Code as _Code
 from _pcc_compile import compile_tree as _compile_tree
+from _pcc_frames import described as _described
+from _pcc_frames import waiting as _waiting
+from pcc.extern import c_obj, c_str, extern
+
+_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
+_source_cell: "extern" = extern("py_source_cell_of", (c_obj, c_obj), c_obj)
+_source_variable: "extern" = extern("py_source_cell_variable", (c_obj,), c_obj)
 
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
     "function", "_build_class", "_generate", "_generate_async", "_await", "eval_code", "_handle", "resolve",
-    "_evaluate_arguments", "_add_leaves",
+    "_evaluate_arguments", "_add_leaves", "_fake_globals",
 )
 
 _FILENAME = "<string>"
@@ -184,6 +194,7 @@ class _Frame:
         # For _pcc_frames.
         self.record = 0                     # the runtime's, while the frame runs
         self.is_suspended = False
+        self.generator = None               # a weak reference, once it has one
         self.view = None                    # what a traceback or a debugger needs
 
     @property
@@ -193,6 +204,79 @@ class _Frame:
 
     def traced(self, pc):
         return _frames.traced(self, pc)
+
+
+# The version of the events that sys.settrace and sys.monitoring ask for: see
+# _pcc_watch. Code that has some of them is of no version.
+_version: int = 0
+
+
+def watched(version: int):
+    global _version
+    _version = version
+
+
+def _step(frame, pc):
+    import _pcc_watch
+
+    return _pcc_watch.step(frame, pc)
+
+
+def _begin(frame, event, error=None):
+    import _pcc_watch
+
+    _pcc_watch.begin(frame, event, error)
+
+
+def _raised(frame, error, is_new):
+    import _pcc_watch
+
+    _pcc_watch.raised(frame, error, is_new)
+    if not frame.code._guarded:
+        _pcc_watch.unwound(frame, error)
+
+
+def _left_handler(frame, error):
+    import _pcc_watch
+
+    _pcc_watch.left(frame, error)
+
+
+def _handled(frame, error, target):
+    import _pcc_watch
+
+    _pcc_watch.handled(frame, error, target)
+
+
+def _unwound(frame, error):
+    if frame.code._version != _version:
+        import _pcc_watch
+
+        _pcc_watch.unwound(frame, error)
+
+
+_GENERATORS = frozenset(("generator", "coroutine", "async_generator_asend", "async_generator_athrow"))
+
+
+def _delegated(frame, is_await):
+    """What ``yield from`` or ``await`` takes for ``frame.value``, which becomes
+    the generator that the frame waits for."""
+    value = frame.value
+    frame.value = None
+    is_made = type(value).__name__ not in _GENERATORS
+    if is_made:
+        if not hasattr(type(value), "__await__" if is_await else "__iter__"):
+            return value        # an error, soon
+        value = type(value).__await__(value) if is_await else iter(value)
+    if frame.code._version != _version:
+        import _pcc_watch
+
+        value = _pcc_watch.delegated(frame, value)
+        is_made = is_await
+    # A frame that is not the first to wait for a generator gets an error at once.
+    if _waiting.setdefault(id(value), frame) is frame:
+        frame.value = value
+    return _Iterated(value) if is_made and (is_await or not hasattr(type(value), "__iter__")) else value
 
 
 def _run(frame: _Frame, level):
@@ -212,6 +296,8 @@ def _run(frame: _Frame, level):
         except BaseException as error:
             if not _unwind(frame, level, error):
                 del handled[level:]
+                if not level:
+                    _unwound(frame, error)
                 raise
 
 
@@ -263,7 +349,7 @@ def _handle(frame: _Frame, error, level):
         return result
 
 
-def _delegate_inside(frame):
+def _delegate_inside(frame, other):
     """``yield from`` in a handler, whose error the other generator sees."""
     error = frame.handled[-1]
     saved = _before(error)
@@ -271,21 +357,23 @@ def _delegate_inside(frame):
         raise error
     except BaseException:
         _after(error, saved)
-        return (yield from frame.value)
+        return (yield from other)
 
 
-async def _await_inside(frame):
+async def _await_inside(frame, other):
     error = frame.handled[-1]
     saved = _before(error)
     try:
         raise error
     except BaseException:
         _after(error, saved)
-        return await frame.value
+        return await other
 
 
 def _unwind(frame: _Frame, level, error):
     """Go to the handler for ``error`` that was set up at ``level``."""
+    if frame.code._version != _version and len(frame.handled) > level:
+        _left_handler(frame, error)
     blocks = frame.blocks
     while blocks and blocks[-1][2] > level:
         blocks.pop()
@@ -299,6 +387,8 @@ def _unwind(frame: _Frame, level, error):
     target, height, _ = blocks.pop()
     del frame.stack[height:]
     frame.stack.append(error)
+    if frame.code._version != _version:
+        _handled(frame, error, target)
     frame.pc = target
     frame.handled[level:] = [error]
     return True
@@ -308,7 +398,11 @@ def _caught(frame, error, is_thrown):
     """Go to the handler for an error that a generator is resumed with.
     ``is_thrown`` is false for one that an awaited object raised."""
     frame.is_suspended = False
+    if frame.code._version != _version and (is_thrown or _frames.view(frame).is_thrown):
+        _begin(frame, 14, error)
     _frames.trace(error, frame)
+    if frame.code._version != _version:
+        _raised(frame, error, True)
     if frame.blocks is None:
         return False
     if is_thrown and frame.handled:
@@ -323,13 +417,17 @@ def _caught(frame, error, is_thrown):
         if _unwind(frame, level, error):
             return True
         level -= 1
+    _unwound(frame, error)
     return False
 
 
 def _start(frame: _Frame):
+    code: _Code = frame.code
     _frames.enter(frame)
     try:
-        if not frame.code._guarded:
+        if code._version != _version:
+            _begin(frame, 0)
+        if not code._guarded:
             return _execute(frame)
         frame.blocks = []
         frame.handled = []
@@ -358,6 +456,12 @@ def _execute(frame: _Frame):
     try:
         while True:
             op: int = ops[pc]
+            if op < 0:
+                op = _step(frame, pc)
+                if op == 0:
+                    pc = frame.view.next
+                    continue
+                pc = frame.pc - 1
             arg: int = args[pc]
             pc += 1
             frame.pc = pc
@@ -531,12 +635,11 @@ def _execute(frame: _Frame):
             elif op == 40:  # END_HANDLER
                 return _END_HANDLER
             elif op == 41:  # CALL_FRAME
-                count, shown = code._data[arg]
                 values = []
-                if count:
-                    values = stack[-count:]
-                    del stack[-count:]
-                stack[-1] = _call_in_frame(frame, shown, stack[-1], values)
+                if arg:
+                    values = stack[-arg:]
+                    del stack[-arg:]
+                stack[-1] = _call_in_frame(frame, stack[-1], values)
                 values = None
             elif op == 42:  # JUMP_IF_NONE
                 if stack.pop() is None:
@@ -548,6 +651,8 @@ def _execute(frame: _Frame):
                 return _END_HANDLER
             elif op == 44:  # SETUP_WITH
                 frame.blocks.append((arg, len(stack) - 1, len(frame.handled)))
+            elif op == 45:  # NOP
+                pass
             else:
                 value = _OPERATIONS[op - 50](frame, stack, arg)
                 if value is not None:
@@ -555,6 +660,8 @@ def _execute(frame: _Frame):
     except BaseException as error:
         if frame.again is None:
             _frames.trace(error, frame)
+        if code._version != _version:
+            _raised(frame, error, frame.again is None)
         raise
 
 
@@ -610,41 +717,24 @@ def _global(frame, name, direct=False):
 
 
 
-def _snapshot(frame, shown):
-    """What locals() gives; ``shown`` are the variables of comprehensions."""
-    fast = frame.fast
-    if frame.local_names is None:
-        found = {}
-        for name, slot, is_cell in frame.code._shown:
-            value = fast[slot]
-            if is_cell and value is not _UNBOUND:
-                value = value[0]
-            if value is not _UNBOUND:
-                found[name] = value
-    elif not shown:
-        return frame.local_names
-    else:
-        found = dict(frame.local_names)
-    for name, slot, is_cell in shown:
-        value = fast[slot]
-        if is_cell and value is not _UNBOUND:
-            value = value[0]
-        if value is not _UNBOUND:
-            found[name] = value
-    return found
+def _snapshot(frame):
+    """What locals() gives."""
+    if frame.local_names is None or _frames.hides(frame):
+        return _frames.variables(frame)
+    return frame.local_names
 
 
 # ------------------------------------------------------------------ builtins that read their caller
 
 
-def _call_in_frame(frame, shown, function, args):
+def _call_in_frame(frame, function, args):
     kind = _readers.get(id(function))
     if kind is None:
         return function(*args)
-    return _read(frame, shown, kind, function, args, {})
+    return _read(frame, kind, function, args, {})
 
 
-def _read(frame, shown, kind, function, args, kwargs):
+def _read(frame, kind, function, args, kwargs):
     """Call a builtin that looks at the block which calls it."""
     count = len(args)
     if kind == "super":
@@ -656,11 +746,11 @@ def _read(frame, shown, kind, function, args, kwargs):
             raise TypeError(kind + "() takes no keyword arguments")
         if count:
             raise TypeError(kind + "() takes no arguments (" + str(count) + " given)")
-        return frame.global_names if kind == "globals" else _snapshot(frame, shown)
+        return frame.global_names if kind == "globals" else _snapshot(frame)
     if kind == "vars" or kind == "dir":
         if count or kwargs:
             return function(*args, **kwargs)
-        names = _snapshot(frame, shown)
+        names = _snapshot(frame)
         return names if kind == "vars" else sorted(names.keys())
     if kind == "_getframe":
         return getframe(*args)
@@ -674,7 +764,7 @@ def _read(frame, shown, kind, function, args, kwargs):
     if values[1] is None:
         values[1] = frame.global_names
         if values[2] is None:
-            values[2] = _snapshot(frame, shown)
+            values[2] = _snapshot(frame)
     return _evaluate_arguments(kind, values, inherited)
 
 
@@ -731,6 +821,13 @@ class _Function:
         self.blank = [_UNBOUND] * (code._size - len(cells) - code._parameters)
         self.reference = None
 
+    @property
+    def closure(self):
+        """``__closure__``, which the runtime asks for."""
+        if not self.cells:
+            return None
+        return tuple([cell.cell if type(cell) is _GivenCell else _source_cell(cell, _UNBOUND) for cell in self.cells])
+
 
 def _entered(record: _Function, args, kwargs):
     """The frame of a call."""
@@ -754,20 +851,30 @@ def _plain_function(record):
 
 def _generator_function(record):
     def function(*args, **kwargs):
-        return _generate(_entered(record, args, kwargs))
+        frame = _entered(record, args, kwargs)
+        return _described(_generate(frame), frame)
     return function
 
 
 def _coroutine_function(record):
     def function(*args, **kwargs):
-        return _await(_entered(record, args, kwargs))
+        frame = _entered(record, args, kwargs)
+        return _described(_await(frame), frame)
     return function
 
 
 def _async_generator_function(record):
     def function(*args, **kwargs):
-        return _generate_async(_entered(record, args, kwargs))
+        frame = _entered(record, args, kwargs)
+        return _frames.described_async(_generate_async(frame), frame)
     return function
+
+
+def _given_out(frame):
+    """The value of a yield, which only the receiver keeps from then on."""
+    value = frame.value
+    frame.value = None
+    return value
 
 
 def _generate(frame):
@@ -775,12 +882,18 @@ def _generate(frame):
     while True:
         try:
             if result is _YIELD:
-                sent = yield frame.value
+                sent = yield _given_out(frame)
             elif result is _DELEGATE:
-                sent = yield from _delegate_inside(frame) if frame.handled else frame.value
+                try:
+                    sent = yield from (_delegate_inside(frame, _delegated(frame, False)) if frame.handled
+                                       else _delegated(frame, False))
+                finally:
+                    _waiting.pop(id(frame.value), None)
             else:
                 return result
             frame.stack.append(sent)
+            if result is _YIELD and frame.code._version != _version:
+                _frames.view(frame).is_resumed = True
         except BaseException as error:
             if not _caught(frame, error, result is _YIELD):
                 raise
@@ -791,7 +904,11 @@ async def _await(frame):
     result = _start(frame)
     while result is _AWAIT:
         try:
-            frame.stack.append(await (_await_inside(frame) if frame.handled else frame.value))
+            try:
+                frame.stack.append(await (_await_inside(frame, _delegated(frame, True)) if frame.handled
+                                          else _delegated(frame, True)))
+            finally:
+                _waiting.pop(id(frame.value), None)
         except BaseException as error:
             if not _caught(frame, error, False):
                 raise
@@ -804,12 +921,18 @@ async def _generate_async(frame):
     while True:
         try:
             if result is _AWAIT:
-                sent = await (_await_inside(frame) if frame.handled else frame.value)
+                try:
+                    sent = await (_await_inside(frame, _delegated(frame, True)) if frame.handled
+                                  else _delegated(frame, True))
+                finally:
+                    _waiting.pop(id(frame.value), None)
             elif result is _YIELD:
-                sent = yield frame.value
+                sent = yield _given_out(frame)
             else:
                 return
             frame.stack.append(sent)
+            if result is _YIELD and frame.code._version != _version:
+                _frames.view(frame).is_resumed = True
         except BaseException as error:
             if not _caught(frame, error, result is _YIELD):
                 raise
@@ -821,9 +944,20 @@ def _resume(frame: _Frame):
     frame.is_suspended = False
     _frames.enter(frame)
     try:
+        if frame.code._version != _version:
+            _begin(frame, 1)
         return _execute(frame) if frame.blocks is None else _run(frame, 0)
     finally:
         _frames.leave(frame)
+
+
+def _introduce(function, record):
+    code = record.code
+    record.reference = _weakref.ref(function)
+    _frames.show_code(function, code)
+    function.__name__ = code._name
+    function.__qualname__ = code._qualname
+    function.__module__ = record.global_names.get("__name__")
 
 
 def _make_function(frame, stack, arg):
@@ -844,10 +978,7 @@ def _make_function(frame, stack, arg):
         function = _coroutine_function(record)
     else:
         function = _async_generator_function(record)
-    record.reference = _weakref.ref(function)
-    function.__name__ = code._name
-    function.__qualname__ = code._qualname
-    function.__module__ = frame.global_names.get("__name__")
+    _introduce(function, record)
     function.__doc__ = code._consts[0] if code._flags & 0x4000000 else None
     if flags & 4:
         function.__annotate__ = stack.pop()
@@ -1144,19 +1275,32 @@ def _unary(frame, stack, arg):
     stack.append(-value if arg == 0 else not value if arg == 1 else ~value if arg == 2 else +value)
 
 
+def _convert(frame, stack, arg):
+    value = stack[-1]
+    stack[-1] = repr(value) if arg == 114 else str(value) if arg == 115 else ascii(value)
+
+
 def _format(frame, stack, arg):
-    conversion, has_specification = frame.code._data[arg]
-    specification = stack.pop() if has_specification else ""
+    specification = stack.pop() if arg else ""
     value = stack.pop()
-    if conversion == 114:
-        value = repr(value)
-    elif conversion == 115:
-        value = str(value)
-    elif conversion == 97:
-        value = ascii(value)
     if specification or type(value) is not str:
         value = format(value, specification)
     stack.append(value)
+
+
+def _make_interpolation(frame, stack, arg):
+    from _templatelib import _interpolation
+
+    text, conversion, formatted = frame.code._data[arg]
+    specification = stack.pop() if formatted else ""
+    stack[-1] = _interpolation(stack[-1], text, conversion, specification)
+
+
+def _make_template(frame, stack, arg):
+    from _templatelib import _template
+
+    interpolations = stack.pop()
+    stack[-1] = _template(stack[-1], interpolations)
 
 
 def _join(frame, stack, arg):
@@ -1204,14 +1348,20 @@ def _unpacked(value, count):
 
 def _unpack_star(frame, stack, arg):
     before, after = frame.code._data[arg]
-    found = list(_iterated(stack.pop()))
-    if len(found) < before + after:
+    iterator = iter(_iterated(stack.pop()))
+    values = []
+    if before:
+        for value in iterator:
+            values.append(value)
+            if len(values) == before:
+                break
+    rest = list(iterator) if len(values) == before else []
+    stop = len(rest) - after
+    if len(values) < before or stop < 0:
         raise ValueError("not enough values to unpack (expected at least " + str(before + after)
-                         + ", got " + str(len(found)) + ")")
-    stop = len(found) - after
-    values = found[:before]
-    values.append(found[before:stop])
-    values.extend(found[stop:])
+                         + ", got " + str(len(values) + len(rest)) + ")")
+    values.append(rest[:stop])
+    values.extend(rest[stop:])
     values.reverse()
     stack.extend(values)
 
@@ -1331,17 +1481,15 @@ def _setup_annotations(frame, stack, arg):
 
 
 def _bind_reader(frame, stack, arg):
-    """Make of a builtin that reads its caller, used as a value, a function
-    that finds the caller. ``shown`` is only known for a call in this block."""
+    """A builtin that reads its caller, used as a value: a function of this
+    module finds the caller itself."""
     function = stack[-1]
     kind = _readers.get(id(function))
-    if kind is None or (kind == "super" and not _NATIVE):
+    if kind is None or kind == "super" or (_NATIVE and kind != "type"):
         return
-    shown = frame.code._data[arg]
 
     def reader(*args, **kwargs):
-        caller = _caller(kind)
-        return _read(caller, shown if caller is frame else (), kind, function, args, kwargs)
+        return _read(_caller(kind), kind, function, args, kwargs)
 
     reader.__name__ = reader.__qualname__ = kind
     reader.__module__ = "sys" if kind == "_getframe" else "builtins"
@@ -1536,13 +1684,15 @@ def _exit_async_error(frame, stack, arg):
 
 
 class _Iterated:
-    """Awaits an iterator that ``__await__`` gave before."""
+    """Gives an iterator that ``__await__`` or ``__iter__`` gave before."""
 
     def __init__(self, iterator):
         self.iterator = iterator
 
     def __await__(self):
         return self.iterator
+
+    __iter__ = __await__
 
 
 def _get_aiter(frame, stack, arg):
@@ -1560,7 +1710,7 @@ def _get_aiter(frame, stack, arg):
 def _get_anext(frame, stack, arg):
     value = _special(stack[-1], "__anext__")()
     kind = type(value)
-    if kind.__name__ not in ("coroutine", "generator", "async_generator_asend"):
+    if kind.__name__ not in _GENERATORS:
         try:
             iterator = kind.__await__(value)
             iter(iterator)
@@ -1574,13 +1724,13 @@ def _get_anext(frame, stack, arg):
 # ------------------------------------------------------------------ classes
 
 
-class _HostCell:
-    """A cell of the reference interpreter, whose type.__new__ fills no list."""
+class _GivenCell:
+    """A cell that the evaluator has not made, in place of a list."""
 
-    def __init__(self):
+    def __init__(self, cell=None):
         import types
 
-        self.cell = types.CellType()
+        self.cell = types.CellType() if cell is None else cell
 
     def __getitem__(self, index):
         try:
@@ -1589,7 +1739,10 @@ class _HostCell:
             return _UNBOUND
 
     def __setitem__(self, index, value):
-        self.cell.cell_contents = value
+        if value is _UNBOUND:
+            del self.cell.cell_contents
+        else:
+            self.cell.cell_contents = value
 
 
 def _resolved_bases(bases):
@@ -1618,6 +1771,14 @@ def _metaclass(kind, bases):
                             "subclass of the metaclasses of all its bases")
         kind = other
     return kind
+
+
+def _body_function(frame, code, cells):
+    """The body of a class as a function, for the events of its statement."""
+    record = _Function(code, frame, cells)
+    function = _plain_function(record)
+    _introduce(function, record)
+    return function
 
 
 def _build_class(frame, stack, arg):
@@ -1653,12 +1814,14 @@ def _build_class(frame, stack, arg):
     fast = [_UNBOUND] * (code._size - len(cells))
     for slot in code._cells:
         fast[slot] = [_UNBOUND]
-        if not _NATIVE and code._slot_names[slot] == "__class__":
-            fast[slot] = _HostCell()
+        if not _NATIVE and code._slot_names[slot] in ("__class__", "__classdict__"):
+            fast[slot] = _GivenCell()
     fast.extend(cells)
     cell, names_cell = _start(_Frame(code, frame.global_names, names, frame.builtin_names, fast))
     if bases != original:
         names["__orig_bases__"] = original
+    if names_cell is not None and kind is not type:
+        names["__classdictcell__"] = names_cell if _NATIVE else names_cell.cell
     if cell is not None:
         names["__classcell__"] = cell if _NATIVE else cell.cell
     result = kind(name, bases, names, **keywords)
@@ -1796,7 +1959,7 @@ def _match_group(frame, stack, arg):
             rest = None
             if not isinstance(matched, groups):
                 traceback = matched.__traceback__
-                matched = groups("", [matched])
+                matched = groups("", (matched,))
                 matched.__traceback__ = traceback
         elif isinstance(rest, groups):
             pair = rest.split(expected)
@@ -1872,10 +2035,47 @@ def _groups():
 # ------------------------------------------------------------------ annotations and type parameters
 
 
+class _StandIns(dict):
+    """The globals of an annotation function that runs without the values of
+    its names: of all, or of those that have none in ``frame``."""
+
+    def __init__(self, frame, given):
+        self.frame = frame
+        self.given = given
+
+    def __missing__(self, name):
+        if self.frame is not None:
+            try:
+                return _global(self.frame, name)
+            except NameError:
+                pass
+        return self.given[name]
+
+
 def _fake_globals(frame, stack, arg):
-    """An annotation function gives no text and no forward references."""
-    if frame.fast[0] > 2:
+    """Whether annotationlib asks an annotation function for its result with
+    stand-ins for names (annotationlib._FakeGlobals). That result is left in
+    the function's argument."""
+    asked = frame.fast[0]
+    if asked > 2:
         raise NotImplementedError
+    given = None if type(asked) is int else getattr(asked, "_pcc_names", None)
+    stack.append(given is not None)
+    if given is None:
+        return
+    every = asked.every
+    code = frame.code
+    fast = list(frame.fast)
+    fast[0] = 2
+    slot = code._size - len(code._freevars)
+    for name in code._freevars:
+        if name == "__classdict__":
+            if every:
+                fast[slot] = [{}]
+        elif every or fast[slot][0] is _UNBOUND:
+            fast[slot] = [given[name]]
+        slot += 1
+    frame.fast[0] = _start(_Frame(code, _StandIns(None if every else frame, given), None, frame.builtin_names, fast))
 
 
 def _make_type_parameter(frame, stack, arg):
@@ -1918,7 +2118,7 @@ _OPERATIONS = [
     _assertion_error, _setup_annotations, _get_aiter, _get_anext, _enter_async, _exit_async, _exit_async_error,
     _match_sequence, _match_mapping, _match_keys, _match_class, _length, _match_rest, _match_group,
     _collect_group, _make_type_parameter, _make_type_alias, _set_type_parameters, _generic_base, _fake_globals,
-    _bind_reader, _lazy_import,
+    _bind_reader, _lazy_import, _convert, _make_interpolation, _make_template,
 ]
 
 
@@ -1937,19 +2137,19 @@ def _globals():
 
 
 def _locals():
-    return _snapshot(_caller("locals"), ())
+    return _snapshot(_caller("locals"))
 
 
 def _vars(*args):
     if len(args) > 1:
         raise TypeError("vars expected at most 1 argument, got " + str(len(args)))
-    return vars(args[0]) if args else _snapshot(_caller("vars"), ())
+    return vars(args[0]) if args else _snapshot(_caller("vars"))
 
 
 def _dir(*args):
     if len(args) > 1:
         raise TypeError("dir expected at most 1 argument, got " + str(len(args)))
-    return dir(args[0]) if args else sorted(_snapshot(_caller("dir"), ()).keys())
+    return dir(args[0]) if args else sorted(_snapshot(_caller("dir")).keys())
 
 
 def _super(*args):
@@ -1961,15 +2161,41 @@ def _super(*args):
 
 
 def _compile(*args, **kwargs):
-    return run_compile(args, kwargs)
+    frame = _frames.active()
+    if frame is None:
+        return run_compile(args, kwargs)
+    return _read(frame, "compile", None, args, kwargs)
 
 
 def _eval(*args, **kwargs):
-    return run_eval(args, kwargs)
+    frame = _frames.active()
+    if frame is None:
+        return run_eval(args, kwargs)
+    return _read(frame, "eval", None, args, kwargs)
 
 
 def _exec(*args, **kwargs):
-    return run_exec(args, kwargs)
+    frame = _frames.active()
+    if frame is None:
+        return run_exec(args, kwargs)
+    return _read(frame, "exec", None, args, kwargs)
+
+
+_globals.__name__ = _globals.__qualname__ = "globals"
+_locals.__name__ = _locals.__qualname__ = "locals"
+_vars.__name__ = _vars.__qualname__ = "vars"
+_dir.__name__ = _dir.__qualname__ = "dir"
+_compile.__name__ = _compile.__qualname__ = "compile"
+_eval.__name__ = _eval.__qualname__ = "eval"
+_exec.__name__ = _exec.__qualname__ = "exec"
+if _NATIVE:
+    _publish_builtin(_globals, "builtins", "globals", "source.globals")
+    _publish_builtin(_locals, "builtins", "locals", "source.locals")
+    _publish_builtin(_vars, "builtins", "vars", "source.vars")
+    _publish_builtin(_dir, "builtins", "dir", "source.dir")
+    _publish_builtin(_compile, "builtins", "compile", "source.compile")
+    _publish_builtin(_eval, "builtins", "eval", "source.eval")
+    _publish_builtin(_exec, "builtins", "exec", "source.exec")
 
 
 # The builtins of the source, once it needs them.
@@ -2051,12 +2277,17 @@ def _checked_source(source, name):
     if isinstance(source, (bytes, bytearray, memoryview)):
         return bytes(source)
     if name == "compile":
+        import _ast
+
+        if isinstance(source, _ast.AST):
+            return source
         raise TypeError("compile() arg 1 must be a string, bytes or AST object")
     raise TypeError(name + "() arg 1 must be a string, bytes or code object")
 
 
 def _compiled(source, filename, mode, flags=0, optimize=-1, module=None):
     from _ast_parser import give_warning, parse_source, place_of
+    import _ast
 
     def warn(message, node):
         place = place_of(filename, node)
@@ -2065,8 +2296,38 @@ def _compiled(source, filename, mode, flags=0, optimize=-1, module=None):
 
     if optimize < 0:
         optimize = sys.flags.optimize
-    tree = parse_source(source, filename, mode, flags, module)
+    if isinstance(source, _ast.AST):
+        from _ast_parser import future_flags
+        from _pcc_tree import checked
+
+        tree = checked(source, mode)
+        future_flags(tree, filename)
+    else:
+        tree = parse_source(source, filename, mode, flags, module)
     return _compile_tree(tree, filename, flags, optimize, warn)
+
+
+def _tree(source, filename, mode, flags, optimize, module, version):
+    """The tree for PyCF_ONLY_AST: of a source, or a copy of another tree."""
+    from _ast_parser import FUTURE_ANNOTATIONS, future_flags, parse_source
+    import _ast
+
+    if isinstance(source, _ast.AST):
+        from _pcc_tree import checked
+
+        tree = checked(source, mode)
+        found, _ = future_flags(tree, filename)
+    else:
+        tree = parse_source(source, filename, mode, flags, module, version)
+        found, _ = future_flags(tree, filename)
+    if optimize < 0:
+        optimize = sys.flags.optimize
+    folds = flags & _OPTIMIZED_AST == _OPTIMIZED_AST
+    if folds or optimize >= 2:
+        from _pcc_tree import optimized
+
+        optimized(tree, optimize, folds, bool((flags | found) & FUTURE_ANNOTATIONS))
+    return tree
 
 
 def compile_string(source, filename, start):
@@ -2141,19 +2402,13 @@ def run_compile(args, kwargs, inherited=0):
     if mode == "func_type":
         if not only_ast:
             raise ValueError("compile() mode 'func_type' requires flag PyCF_ONLY_AST")
-        raise NotImplementedError("compile() does not support mode 'func_type' yet")
-    if mode not in ("exec", "eval", "single"):
+    elif mode not in ("exec", "eval", "single"):
         raise ValueError("compile() mode must be 'exec', 'eval', 'single' or 'func_type'" if only_ast
                          else "compile() mode must be 'exec', 'eval' or 'single'")
-    if flags & 0x1000:
-        raise NotImplementedError("compile() does not support type comments yet")
-    if flags & _OPTIMIZED_AST or (only_ast and 0 <= feature_version < 15):
-        raise NotImplementedError("compile() makes no optimized tree and none of an older Python yet")
     source = _checked_source(values[0], "compile")
     if only_ast:
-        from _ast_parser import parse_source
-
-        return parse_source(source, filename, mode, flags, module)
+        version = feature_version if feature_version >= 0 else sys.version_info[1]
+        return _tree(source, filename, mode, flags, optimize, module, version)
     return _compiled(source, filename, mode, flags, optimize, module)
 
 
@@ -2176,11 +2431,11 @@ def eval_code(code, global_names, local_names, closure=()):
     frame = _Frame(code, global_names, local_names, _builtin_names(global_names), fast)
     kind = code._flags & (_GENERATOR | _COROUTINE | _ASYNC_GENERATOR)
     if kind == _COROUTINE:
-        return _await(frame)
+        return _described(_await(frame), frame)
     if kind == _GENERATOR:
-        return _generate(frame)
+        return _described(_generate(frame), frame)
     if kind:
-        return _generate_async(frame)
+        return _frames.described_async(_generate_async(frame), frame)
     return _start(frame)
 
 
@@ -2193,7 +2448,7 @@ def _needs_globals(name):
 def _is_closed(code):
     """Whether an expression can run without namespaces: it names nothing and
     calls nothing that could look at its caller."""
-    return not code._names and not code._size and 60 not in code._ops
+    return not code._names and not code._size and 60 not in code._ops and -60 not in code._ops
 
 
 def _evaluate(source, global_names, local_names, inherited=0):
@@ -2208,7 +2463,7 @@ def _evaluate_arguments(name, values, inherited=0):
         if frame is not None:
             global_names = frame.global_names
             if local_names is None:
-                local_names = _snapshot(frame, ())
+                local_names = _snapshot(frame)
     if name == "eval":
         if local_names is not None and not _is_mapping(local_names):
             raise TypeError("locals must be a mapping")
@@ -2242,7 +2497,7 @@ def _evaluate_arguments(name, values, inherited=0):
         elif type(closure) is not tuple or len(closure) != len(code._freevars) or not _are_cells(closure):
             raise TypeError("code object requires a closure of exactly length " + str(len(code._freevars)))
         else:
-            cells = closure
+            cells = [_variable(cell) for cell in closure]
         if global_names is None:
             _needs_globals(name)
     else:
@@ -2263,10 +2518,18 @@ def _evaluate_arguments(name, values, inherited=0):
 
 
 def _are_cells(values):
+    from types import CellType
+
     for value in values:
-        if type(value) is not list:
+        if type(value) is not CellType:
             return False
     return True
+
+
+def _variable(cell):
+    """The list that holds the variable of ``cell``, or what stands for it."""
+    held = _source_variable(cell) if _NATIVE else None
+    return _GivenCell(cell) if held is None else held
 
 
 def run_source_file(source, filename, namespace):

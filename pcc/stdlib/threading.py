@@ -10,9 +10,9 @@ Differences:
 - Direct calls such as ``threading.Event()`` make the runtime's own objects,
   which can also park a virtual thread. The classes below are their types;
   they serve subclasses and calls through another name.
-- ``os.fork`` requires that no other thread runs, so nothing is reset after a
-  fork.
-- Trace and profile functions are not supported: setting one raises
+- ``os.fork`` requires that no other thread runs.
+- Trace and profile functions get events only from source that ``exec()``
+  runs; in a program without such source, setting one raises
   NotImplementedError.
 - The deprecated functions and methods warn only in a program that imports
   ``warnings``, so that a program using threads does not link it.
@@ -21,12 +21,16 @@ Differences:
 """
 
 import sys as _sys
+import os as _os
 import _thread
 from _thread import _local as local, get_ident, stack_size
 from time import monotonic as _time
 
 from pcc.extern import c_int64, c_obj, c_ptr, extern
 from pcc.stdlib import _structseq
+
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("excepthook",)
 
 __all__ = ['get_ident', 'active_count', 'Condition', 'current_thread',
            'enumerate', 'main_thread', 'TIMEOUT_MAX',
@@ -45,6 +49,7 @@ _ThreadHandle = _thread._ThreadHandle
 _get_main_thread_ident = _thread._get_main_thread_ident
 _is_main_interpreter = _thread._is_main_interpreter
 get_native_id = _thread.get_native_id
+_HAVE_THREAD_NATIVE_ID = True
 __all__.append('get_native_id')
 _set_name = _thread.set_name
 ThreadError = _thread.error
@@ -60,39 +65,84 @@ _error_pending = extern("py_err_occurred", (), c_int64)
 
 # Support for profile and trace hooks
 
-def _refuse_hook(func, name):
-    if func is not None:
-        raise NotImplementedError("threading." + name + "() is not supported")
+_profile_hook = None
+_trace_hook = None
+
+
+def _events():
+    """The module that gives events, which only a program links that names one
+    of these functions (pipeline_dependency_closure.py)."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        raise NotImplementedError("threading: compiled code has no events") from None
+    return _pcc_watch
 
 
 def setprofile(func):
-    """Remove the profile function of new threads; none can be set."""
-    _refuse_hook(func, "setprofile")
+    """Set a profile function for all threads started from the threading module.
+
+    The func will be passed to sys.setprofile() for each thread, before its
+    run() method is called.
+    """
+    global _profile_hook
+    if func is not None:
+        _events()
+    _profile_hook = func
 
 
 def setprofile_all_threads(func):
-    """Remove the profile function of all threads; none can be set."""
-    _refuse_hook(func, "setprofile_all_threads")
+    """Set a profile function for all threads started from the threading module
+    and all Python threads that are currently executing.
+
+    The func will be passed to sys.setprofile() for each thread, before its
+    run() method is called.
+    """
+    setprofile(func)
+    if func is not None or _events_are_linked():
+        _events().set_in_all_threads(func, False)
 
 
 def getprofile():
     """Get the profiler function as set by threading.setprofile()."""
-    return None
+    return _profile_hook
 
 
 def settrace(func):
-    """Remove the trace function of new threads; none can be set."""
-    _refuse_hook(func, "settrace")
+    """Set a trace function for all threads started from the threading module.
+
+    The func will be passed to sys.settrace() for each thread, before its run()
+    method is called.
+    """
+    global _trace_hook
+    if func is not None:
+        _events()
+    _trace_hook = func
 
 
 def settrace_all_threads(func):
-    """Remove the trace function of all threads; none can be set."""
-    _refuse_hook(func, "settrace_all_threads")
+    """Set a trace function for all threads started from the threading module
+    and all Python threads that are currently executing.
+
+    The func will be passed to sys.settrace() for each thread, before its run()
+    method is called.
+    """
+    settrace(func)
+    if func is not None or _events_are_linked():
+        _events().set_in_all_threads(func, True)
 
 
 def gettrace():
     """Get the trace function as set by threading.settrace()."""
-    return None
+    return _trace_hook
+
+
+def _events_are_linked():
+    try:
+        _events()
+    except NotImplementedError:
+        return False
+    return True
 
 
 def _warn_deprecated(message):
@@ -285,8 +335,11 @@ class Condition:
         self._waiters = []
 
     def _at_fork_reinit(self):
-        self._lock._at_fork_reinit()
-        self._waiters.clear()
+        # The runtime's own object has no _waiters: see Event.
+        waiters = getattr(self, '_waiters', None)
+        if waiters is not None:
+            self._lock._at_fork_reinit()
+            waiters.clear()
 
     def __enter__(self):
         return self._lock.__enter__()
@@ -432,7 +485,8 @@ class Condition:
         import warnings
         warnings.warn('notifyAll() is deprecated, use notify_all() instead',
                       DeprecationWarning, stacklevel=2)
-        self.notify_all()
+        # The runtime's own object has its own method.
+        getattr(self, 'notify_all')()
 
 
 class Semaphore:
@@ -589,7 +643,11 @@ class Event:
 
     def _at_fork_reinit(self):
         # Private method called by Thread._after_fork()
-        self._cond._at_fork_reinit()
+        # The runtime's own object has no _cond. Its lock is free, because
+        # fork() runs while there is one thread.
+        cond = getattr(self, '_cond', None)
+        if cond is not None:
+            cond._at_fork_reinit()
 
     def is_set(self):
         """Return true if and only if the internal flag is true."""
@@ -1115,6 +1173,20 @@ class Thread:
         # For debugging and _after_fork()
         _dangling.add(self)
 
+    def _after_fork(self, new_ident=None):
+        # Private!  Called by threading._after_fork().
+        self._started._at_fork_reinit()
+        if new_ident is not None:
+            # This thread is alive.
+            self._ident = new_ident
+            assert self._os_thread_handle.ident == new_ident
+            if _HAVE_THREAD_NATIVE_ID:
+                self._set_native_id()
+        else:
+            # Otherwise, the thread is dead, Jim.  _PyThread_AfterFork()
+            # already marked our handle done.
+            pass
+
     def __repr__(self):
         assert self._initialized, "Thread.__init__() was not called"
         status = "initial"
@@ -1217,6 +1289,11 @@ class Thread:
             with _active_limbo_lock:
                 _active[self._ident] = self
                 del _limbo[self]
+
+            if _trace_hook:
+                _events().settrace(_trace_hook)
+            if _profile_hook:
+                _events().setprofile(_profile_hook)
 
             try:
                 if self._context is None:
@@ -1557,6 +1634,13 @@ class _DummyThread(Thread):
     def join(self, timeout=None):
         raise RuntimeError("cannot join a dummy thread")
 
+    def _after_fork(self, new_ident=None):
+        if new_ident is not None:
+            self.__class__ = _MainThread
+            self._name = 'MainThread'
+            self._daemonic = False
+        Thread._after_fork(self, new_ident=new_ident)
+
 
 # Global API functions
 
@@ -1678,3 +1762,52 @@ def main_thread():
     """
     # XXX Figure this out for subinterpreters.  (See gh-75698.)
     return _main_thread
+
+
+def _after_fork():
+    """
+    Cleanup threading module state that should not exist after a fork.
+    """
+    # Reset _active_limbo_lock, in case we forked while the lock was held
+    # by another (non-forked) thread.  http://bugs.python.org/issue874900
+    global _active_limbo_lock, _main_thread
+    _active_limbo_lock = RLock()
+
+    # fork() only copied the current thread; clear references to others.
+    new_active = {}
+
+    try:
+        current = _active[get_ident()]
+    except KeyError:
+        # fork() was called in a thread which was not spawned
+        # by threading.Thread. For example, a thread spawned
+        # by thread.start_new_thread().
+        current = _MainThread()
+
+    _main_thread = current
+
+    with _active_limbo_lock:
+        # Dangling thread instances must still have their locks reset,
+        # because someone may join() them.
+        threads = set(_enumerate())
+        threads.update(_dangling)
+        for thread in threads:
+            # Any lock/condition variable may be currently locked or in an
+            # invalid state, so we reinitialize them.
+            if thread is current:
+                # This is the one and only active thread.
+                ident = get_ident()
+                thread._after_fork(new_ident=ident)
+                new_active[ident] = thread
+            else:
+                # All the others are already stopped.
+                thread._after_fork()
+
+        _limbo.clear()
+        _active.clear()
+        _active.update(new_active)
+        assert len(_active) == 1
+
+
+if hasattr(_os, "register_at_fork"):
+    _os.register_at_fork(after_in_child=_after_fork)

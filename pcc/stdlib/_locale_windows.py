@@ -1,4 +1,15 @@
 """The Windows side of ``_locale``: only the C locale so far."""
+from pcc.extern import extern as _extern, c_int as _c_int
+
+_get_acp = _extern("GetACP", (), _c_int)
+
+
+def _ansi_encoding():
+    # CPython's Windows locale encoding is the ANSI code page; it is
+    # independent of the console OEM page and Python UTF-8 mode.
+    return "cp" + str(_get_acp())
+
+
 LC_ALL = 0
 LC_COLLATE = 1
 LC_CTYPE = 2

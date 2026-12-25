@@ -4,19 +4,23 @@ codegen/attr_load_lowering.py answers the common names (``argv``, ``path``,
 ``platform``, ...) itself; a program that uses another one, or the module as
 a value, has this module (pipeline_import_scan.sys_import_needs_module).
 
-_sys_tools has the names that few programs use. Those of the bytecode
-interpreter's machinery are missing, so that a program cannot rely on them:
-import hooks (``meta_path``, ``path_hooks``), the frames and exceptions of
-other threads, and the memory allocator's statistics.
+_sys_tools has the names that few programs use, and _imp gives ``meta_path``,
+``path_hooks`` and ``path_importer_cache`` to a program that names one of
+them. Those of the bytecode interpreter's machinery are missing, so that a
+program cannot rely on them: the frames and exceptions of other threads, and
+the memory allocator's statistics.
 """
 
 from __future__ import annotations
 
 import sys as _native_sys
 
-from _namespace import SimpleNamespace as _SimpleNamespace
+from _namespace import SimpleNamespace as _SimpleNamespace, give_module_constructor as _give_module_constructor
 from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
+
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
 
 _recursion_limit_c: "extern" = extern("py_sys_getrecursionlimit", (), c_int64)
 _recursion_set_c: "extern" = extern("py_sys_setrecursionlimit", (c_int64,), c_int64)
@@ -195,6 +199,11 @@ __stdin__ = _native_sys.__stdin__
 __stdout__ = _native_sys.__stdout__
 __stderr__ = _native_sys.__stderr__
 path = _native_sys.path
+_give_module_constructor(type(_native_sys))
+# The folder that starts sys.path, which runpy takes away for the library's
+# command lines, and that of the library's sources, which a program does not have.
+_path0 = path[0] if path else None
+_stdlib_dir = None
 byteorder: str = "little"
 
 # CPython keeps hexversion in step with version_info (a final release).  C
@@ -208,7 +217,7 @@ hexversion: int = (
 )
 maxsize: int = 9223372036854775807
 implementation = _SimpleNamespace(
-    name="pcc", cache_tag=None, version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
+    name="pcc", cache_tag="pcc-315", version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
 prefix = _native_sys.prefix
 base_prefix = _native_sys.base_prefix
 exec_prefix = prefix
@@ -400,24 +409,57 @@ def set_int_max_str_digits(maxdigits):
     _digits_set_limit(limit)
 
 
+# Compiled code has no events; source that exec() runs has them in _pcc_watch.
+
+
 def gettrace():
-    return None
+    """Return the global debug tracing function set with sys.settrace.
+
+    See the debugger chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        return None
+    return _pcc_watch.gettrace()
 
 
 def getprofile():
-    return None
+    """Return the profiling function set with sys.setprofile.
+
+    See the profiler chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        return None
+    return _pcc_watch.getprofile()
 
 
 def settrace(function, /):
-    """Compiled code has no trace events: only None, which stops them, works."""
-    if function is not None:
-        raise NotImplementedError("sys.settrace: compiled code has no trace events")
+    """Set the global debug tracing function.
+
+    It will be called on each function call.  See the debugger chapter
+    in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        if function is not None:
+            raise NotImplementedError("sys.settrace: compiled code has no events") from None
+        return
+    _pcc_watch.settrace(function)
 
 
 def setprofile(function, /):
-    """Compiled code has no profile events: only None, which stops them, works."""
-    if function is not None:
-        raise NotImplementedError("sys.setprofile: compiled code has no profile events")
+    """Set the profiling function.
+
+    It will be called on each function call and return.  See the profiler
+    chapter in the library manual."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        if function is not None:
+            raise NotImplementedError("sys.setprofile: compiled code has no events") from None
+        return
+    _pcc_watch.setprofile(function)
 
 
 def exception():
@@ -471,13 +513,24 @@ def setrecursionlimit(limit, /) -> None:
         raise
 
 
+_IMPORT_SYSTEM_NAMES = ("meta_path", "path_hooks", "path_importer_cache")
+
+
 def __getattr__(name):
-    """A name of _sys_tools, which only a program that writes the name links
-    (pipeline_dependency_closure.py)."""
+    """A name of _sys_tools, or of the import system, which only a program
+    that writes the name links (pipeline_dependency_closure.py)."""
     try:
-        import _sys_tools
-        if name in _sys_tools._SYS_NAMES:
-            return getattr(_sys_tools, name)
+        if name in _IMPORT_SYSTEM_NAMES:
+            import _imp  # its start sets them
+
+            return globals()[name]
+        if name == "monitoring" or name == "call_tracing":
+            import _pcc_watch
+            return getattr(_pcc_watch, name)
+        if not name.startswith("__"):
+            import _sys_tools
+            if name in _sys_tools._SYS_NAMES:
+                return getattr(_sys_tools, name)
     except ImportError:
         pass
     if name == "getwindowsversion" and platform == "win32":

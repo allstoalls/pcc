@@ -16,7 +16,9 @@ next to each annotated ``def`` and stores it as the function's
 * after a class statement, the same for the functions in its namespace,
   behind a staticmethod, classmethod or property too;
 * any other decorator can keep or replace the function, so the function is
-  annotated by a decorator of its own that runs first.
+  annotated by a decorator of its own that runs first;
+* after a dataclass, the same for the ``__init__`` that the decorator writes.
+  Its accessor reads the annotations of the classes that declare the fields.
 
 A decorated module-level ``def`` hands its function object to its decorators
 (``@show.register`` reads the first parameter's annotation) whatever the
@@ -32,6 +34,7 @@ from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.class_annotations import _name, _number, _store, _text, with_fake_globals
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.py_lex import Token
 from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
@@ -68,6 +71,29 @@ _KEEPS_FUNCTION = {
     "getter": "fget", "setter": "fset", "deleter": "fdel",
     "abstractmethod": "", "final": "", "override": "",
 }
+# The annotations of a dataclass's __init__ (Lib/dataclasses.py,
+# _make_annotate_function): of its fields, in the order they are declared,
+# from the first class that annotates the name. ``annotations_of`` is
+# annotationlib's, for the formats that are not values.
+_INIT_ANNOTATE = '''
+def KEY(format, owner=OWNER):
+    if format > 2:
+        raise NotImplementedError(format)
+    read = getattr(format, "annotations_of", None)
+    found = {}
+    for item in owner.__pcc_dataclass_fields__.split(","):
+        name, colon, flags = item.partition(":")
+        if name and "i" not in flags and "x" not in flags:
+            for base in owner.__mro__:
+                own = base.__annotations__ if read is None else read(base)
+                if name in own:
+                    found[name] = own[name]
+                    break
+    found["return"] = None
+    return found
+if "__init__" in getattr(OWNER, "__dict__", ()):
+    OWNER.__dict__["__init__"].__annotate__ = KEY
+'''
 
 
 def annotation_entries(node) -> list:
@@ -154,11 +180,45 @@ def _annotate_methods(node, owner, path, decorated, lifter, out) -> None:
             cond=pp._Compare(op="in", lhs=own, rhs=namespace, line=line),
             body=[_store(_member(function, "__annotate__", line), _name(key, line), line)], else_body=[], line=line,
         ))
+    if _dataclass_decorators(node, lifter) and "__init__" not in lifter.names_bound_by(node.body):
+        out.extend(_init_accessor(owner, path, node.line))
     for item in others:
-        if isinstance(item, pp._ClassDef) and not item.decorators:
+        if isinstance(item, pp._ClassDef) and len(item.decorators or ()) == _dataclass_decorators(item, lifter):
             _annotate_methods(
-                item, _member(owner, item.name, item.line), path + "_" + item.name, decorated, lifter, out,
+                item, _member(owner, mangle_private_name(node.name, item.name), item.line), path + "_" + item.name,
+                decorated or bool(item.decorators), lifter, out,
             )
+
+
+def _dataclass_decorators(node, lifter) -> int:
+    """How many decorators of the parsed class are ``@dataclass``."""
+    count = 0
+    for decorator in node.decorators or ():
+        if isinstance(decorator, pp._Call):
+            decorator = decorator.func
+        if (lifter.dataclass_imports.member(decorator) == ("dataclasses", "dataclass")
+                or isinstance(decorator, pp._Name) and decorator.ident == "dataclass"):
+            count += 1
+    return count
+
+
+def _dotted(expr) -> str:
+    if isinstance(expr, pp._Name):
+        return expr.ident
+    return _dotted(expr.obj) + "." + expr.name
+
+
+def _init_accessor(owner, path, line) -> list:
+    """The parsed _INIT_ANNOTATE for the class that the expression ``owner``
+    names, all of it on ``line``."""
+    key = ACCESSOR_PREFIX + decorated_accessor_key(path + "___init__", line)
+    parser = pp.Parser(_INIT_ANNOTATE.replace("KEY", key).replace("OWNER", _dotted(owner)), ACCESSOR_SOURCE_FILE)
+    parser._track_positions = False
+    tokens = []
+    for token in parser.tokens:
+        tokens.append(Token(token.kind, token.text, line, token.col, token.raw_text))
+    parser.tokens = tokens
+    return pp.Parser.parse_module(parser).body
 
 
 def _kept_in(decorators):

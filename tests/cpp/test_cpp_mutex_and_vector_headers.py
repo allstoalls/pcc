@@ -6,6 +6,9 @@ trivially copyable elements other than bool; NumPy's stringdtype_ufuncs.cpp
 keeps `unsigned char *` in one. GAPS are valid C++17 that stays diagnosed, also
 where a header lacks the name; INVALID must be rejected by both compilers.
 """
+import os
+import subprocess
+
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
@@ -13,10 +16,50 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp
+from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp, unit_ir
 from tests.cpp.test_cpp_owned_execution import owned_only
 
+# This exact original was a dynamic-initialization gap. The owned mutex
+# constructor is now constexpr, so a namespace definition needs static bytes
+# and the platform's actual lock operations, not a startup constructor.
+GLOBAL_MUTEX_ORIGINAL = '#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}'
+GLOBAL_MUTEX = GLOBAL_MUTEX_ORIGINAL + r'''
+#ifdef PCC_OWNED_CPP_MUTEX
+extern "C" {
+typedef void *pthread_t;
+typedef void *(*start_type)(void *);
+int pthread_create(pthread_t *, const void *, start_type, void *);
+int pthread_join(pthread_t, void **);
+}
+#else
+#include <pthread.h>
+#endif
+static void *probe(void *arg) {
+    int *acquired = (int *)arg;
+    if (m.try_lock()) { *acquired = 1; m.unlock(); }
+    return nullptr;
+}
+static int other_thread() {
+    pthread_t t;
+    int acquired = 0;
+    if (pthread_create(&t, nullptr, probe, &acquired)) return -1;
+    if (pthread_join(t, nullptr)) return -1;
+    return acquired;
+}
+int cpp_test_entry() {
+    if (f() != 0) return 1;
+    // Never try_lock a non-recursive mutex from its owning thread.
+    if (other_thread() != 0) return 2;
+    m.unlock();
+    if (other_thread() != 1) return 3;
+    { std::lock_guard<std::mutex> g(m); if (other_thread() != 0) return 4; }
+    if (other_thread() != 1) return 5;
+    return m.native_handle() != nullptr ? 42 : 6;
+}
+'''
+
 PROGRAMS = (
+    ('global-constexpr-mutex', 42, GLOBAL_MUTEX),
     ('vector', 297649, r'''
 #include <vector>
 struct P { int a; double b; };
@@ -125,6 +168,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    GLOBAL_MUTEX_ORIGINAL,
     '#include <vector>\nint f(){std::vector<int> v{};return v.size();}',
     '#include <initializer_list>\n#include <vector>\nint f(std::initializer_list<int> x){std::vector<int> v(x);return v.size()+x.size();}',
     '#include <vector>\nint f(){std::vector<int> v;std::vector<int> w(v);return 0;}',
@@ -223,3 +267,53 @@ def test_unused_library_members_add_no_references(owned_only):
     from pcc.backend.elf_x86_64 import parse_relocatable
     data, = compile_host_cpp(units(source, 'x86_64-unknown-linux-gnu')).objects
     assert not [item.name for item in parse_relocatable(data).symbols if 'pthread' in item.name or 'mutex' in item.name]
+
+
+def test_global_mutex_uses_static_layout_and_real_lock_operations():
+    for target, words in (
+        ('x86_64-unknown-linux-gnu', (0, 0, 0, 0, 0)),
+        ('arm64-apple-darwin', (0x32AAABA7, 0, 0, 0, 0, 0, 0, 0)),
+    ):
+        ir = unit_ir(units(GLOBAL_MUTEX, target)[0][1], target)
+        definition, = (line for line in ir.splitlines() if line.startswith('@m = global '))
+        assert definition.endswith('{ ' + ', '.join(f'i64 {word}' for word in words) + ' }')
+        assert '@llvm.global_ctors' not in ir
+        assert 'call i32 (ptr) @pthread_mutex_lock(' in ir
+        assert 'call i32 (ptr) @pthread_mutex_trylock(' in ir
+        assert 'call i32 (ptr) @pthread_mutex_unlock(' in ir
+        assert 'call void (ptr) @_ZNSt5mutex4lockEv(' in ir
+        assert 'call void (ptr) @_ZNSt5mutex6unlockEv(' in ir
+        assert 'call void (ptr, ptr) @_ZNSt10lock_guardISt5mutexEC1ERS0_(' in ir
+        assert 'call void (ptr) @_ZNSt10lock_guardISt5mutexED1Ev(' in ir
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=('linux',), machines=('x86_64', 'amd64'),
+                      probe=lambda: bool(os.environ.get('PCC_RUNTIME_ARCHIVE')))
+def test_global_mutex_runs_with_owned_linux_thread_provider(tmp_path, monkeypatch):
+    # The ordinary stable-artifact helper deliberately traps library calls.
+    # Execute only with the strictly admitted real runtime, never a lock stub.
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from tests.owned_runtime_c_fixture import admitted_runtime
+    from scripts.bootstrap_platform import dependency_receipt
+
+    archive = admitted_runtime()
+    source = GLOBAL_MUTEX + '\nint main(){return cpp_test_entry();}\n'
+    path = tmp_path / 'global_mutex.cpp'
+    path.write_text(source)
+    executable = tmp_path / 'global_mutex'
+    target = 'x86_64-unknown-linux-gnu'
+    with monkeypatch.context() as guard:
+        guard.setenv('PCC_RUNTIME_ARCHIVE', str(archive))
+        guard.setenv('PCC_SELF_LINK', 'pcc')
+        guard.setenv('PCC_SELF_OBJ', 'pcc')
+        guard.setattr(subprocess, 'Popen', lambda *a, **k: pytest.fail('external compile/link'))
+        evaluator = CEvaluator(backend='self', target_triple=target)
+        compiled = evaluator.compile_translation_units(
+            [TranslationUnit(path.name, str(path), source)],
+            use_system_cpp=False, use_compile_cache=False)
+        evaluator.emit_executable(compiled, str(executable), link_args=[str(archive)])
+    dependency_receipt(executable)
+    run = subprocess.run([str(executable)], capture_output=True, timeout=10)
+    assert (run.returncode, run.stdout, run.stderr) == (42, b'', b'')

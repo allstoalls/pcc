@@ -1,5 +1,11 @@
 """Support for tasks, coroutines and the scheduler."""
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = (
+    "_enter_task", "_leave_task", "_register_eager_task", "_register_task", "_swap_current_task",
+    "_unregister_eager_task", "_unregister_task", "all_tasks", "current_task",
+)
+
 __all__ = (
     'Task', 'create_task',
     'FIRST_COMPLETED', 'FIRST_EXCEPTION', 'ALL_COMPLETED',

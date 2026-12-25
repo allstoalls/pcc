@@ -14,6 +14,10 @@ import _posixcall as _k
 from pcc.stdlib import _structseq
 from posix import _WITH_FD, _hidden, _owned, isatty
 
+# CPython has these functions in C, in the module posix.
+__name__ = "posix"
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _posix_system_darwin import *
     from _posix_system_darwin import (

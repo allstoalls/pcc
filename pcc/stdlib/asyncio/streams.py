@@ -16,7 +16,7 @@ from . import events
 from . import exceptions
 from . import format_helpers
 from . import protocols
-from ._reports import logger
+from .log import logger
 from .tasks import sleep
 
 

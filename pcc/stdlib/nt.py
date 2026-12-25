@@ -13,6 +13,9 @@ from _pcc_warn import warn as _warn
 
 from pcc.extern import c_int, c_int64, c_obj, c_rawptr, c_void, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # c_obj results transfer an independent owner (or the immortal None). Keep
 # each result in an ordinary local until the pending exception is checked.
 _getpid = extern("pcc_platform_getpid", (), c_int64)

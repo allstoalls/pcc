@@ -7,6 +7,9 @@ it sets or copies something.
 from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new
 from pcc.extern import c_int64, c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 __all__ = ('Context', 'ContextVar', 'Token', 'copy_context')
 
 

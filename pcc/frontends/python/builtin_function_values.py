@@ -200,9 +200,7 @@ _SOURCES = {
                    # pcc.driver.source_closure does not take the text for an
                    # import that the compiler computes.
                    "def " + BUILTIN_VALUE_PREFIX + "__import__" "(name, globals=None, locals=None, fromlist=(), level=0):\n"
-                   "    if level != 0:\n"
-                   "        raise NotImplementedError(\"__import__() called through a value takes no level\")\n"
-                   "    return __import__" "(name, globals, locals, fromlist, 0)\n"),
+                   "    return __import__" "(name, globals, locals, fromlist, level)\n"),
     "locals": ((),
                "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
                "    " + _no_frame("locals") + "\n"),
@@ -375,6 +373,13 @@ SITE_BUILTIN_MODULES = {
     "quit": "_pcc_site",
 }
 SITE_BUILTIN_NAMES = tuple(SITE_BUILTIN_MODULES)
+# What a call of one of them imports. A program that may call it links that.
+SITE_BUILTIN_CALL_MODULES = {
+    "copyright": "_pyrepl.pager",
+    "credits": "_pyrepl.pager",
+    "help": "pydoc",
+    "license": "_pyrepl.pager",
+}
 
 # The builtin classes that are written in Python and the module of each: a
 # module that names one without binding it imports it from there.

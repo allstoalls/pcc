@@ -81,7 +81,8 @@ class _C3Memory(_Memory):
                          and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG",
                                                                                       "_FROZENSET_CLASS_TAG",
                                                                                       "_STORES_MAY_HOOK", "_HAS_SUBCLASS",
-                                                                                      "_FIELD_MAY_BE_DESCRIPTOR", "_HAS_DATA_DESCRIPTOR")
+                                                                                      "_FIELD_MAY_BE_DESCRIPTOR", "_HAS_DATA_DESCRIPTOR",
+                                                                                      "_FIELDS_MOVED")
                                  for target in node.targets)]
         exec(compile(ast.Module(body=functions,type_ignores=[]),str(PORT),"exec"),self.namespace)
         dispatch = PORT.with_name("py_obj_ops_dispatch.py")
@@ -238,11 +239,11 @@ class _C3Memory(_Memory):
                 if item is value:slots.fields[offset]=replacement
         value.alive=False
         self.moves+=1
-    def construct(self,parents):
+    def construct(self,parents,n_fields=0):
         self.parents=parents
         source=self.malloc(len(parents)*8)
         source.fields={i*8:value for i,value in enumerate(parents)}
-        result=self.namespace["py_class_new"]("child",source,len(parents),None,0)
+        result=self.namespace["py_class_new"]("child",source,len(parents),None,n_fields)
         self.free(source)
         return result
 
@@ -297,6 +298,19 @@ def test_class_constructor_c3_diamond_order_and_identity():
     assert not memory.frames and not memory.handles and memory.pin_metric==0
 
 
+def test_a_class_that_only_shows_its_order_takes_no_type_tag():
+    # Each assignment of __bases__ makes one, and there are only 65,000 tags.
+    memory = _C3Memory()
+    taken = []
+    memory.namespace["_alloc_user_tag"] = lambda: taken.append(1) or 1000
+    parent = memory.klass("parent", [memory.root])
+    result = memory.construct([parent], n_fields=-1)
+    assert list(result.fields[48].fields.values()) == [result, parent, memory.root]
+    assert not taken
+    memory.construct([parent])
+    assert len(taken) == 1
+
+
 def test_class_constructor_inconsistent_mro_releases_unpublished_owner():
     memory=_C3Memory()
     a=memory.klass("A",[memory.root])
@@ -305,7 +319,7 @@ def test_class_constructor_inconsistent_mro_releases_unpublished_owner():
     y=memory.klass("Y",[b,a,memory.root])
     existing={id(obj) for obj in memory.objects}
     assert memory.construct([x,y]) is None
-    assert memory.raised == [(3, "Cannot create a consistent method resolution order (MRO) for bases X, Y")]
+    assert memory.raised == [(3, "Cannot create a consistent method resolution order (MRO) for bases A, B")]
     assert not memory.frames and not memory.handles and memory.pin_metric==0
     assert all(not obj.alive for obj in memory.objects if id(obj) not in existing)
     assert x.alive and y.alive and a.alive and b.alive

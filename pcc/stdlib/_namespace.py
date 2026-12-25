@@ -1,13 +1,18 @@
-"""types.SimpleNamespace, which CPython writes in C (namespaceobject.c).
+"""types.SimpleNamespace, which CPython writes in C (namespaceobject.c), and
+the constructor of module objects (moduleobject.c).
 
-It has a module of its own because sys.implementation is one, and sys must not
-bring the rest of _types into a program.
+They have a module of their own because sys.implementation is a namespace and
+the import system makes modules, and neither must bring the rest of _types
+into a program.
 """
 from __future__ import annotations
 
-from pcc.extern import c_int64, extern
+from pcc.extern import c_int64, c_obj, c_str, c_void, extern
 
 _thread_ident = extern("py_threading_get_ident", (), c_int64)
+_set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
+_add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
+_refuse_weakrefs = extern("py_class_refuse_weakrefs", (c_obj,), c_void)
 
 _shown = set()  # (id, thread) of the namespaces whose repr is running
 
@@ -55,3 +60,45 @@ class SimpleNamespace:
         result.__dict__.update(self.__dict__)
         result.__dict__.update(changes)
         return result
+
+
+_refuse_weakrefs(SimpleNamespace)
+
+
+def _module_init(self, *args, **kwargs):
+    given = len(args) + len(kwargs)
+    if given > 2:
+        raise TypeError(f"module() takes at most 2 {'' if args else 'keyword '}arguments ({given} given)")
+    if not args and "name" not in kwargs:
+        raise TypeError("module() missing required argument 'name' (pos 1)")
+    values = [*args, None, None]
+    for key in kwargs:
+        if key != "name" and key != "doc":
+            raise TypeError(f"module() got an unexpected keyword argument {key!r}")
+        at = 0 if key == "name" else 1
+        if at < len(args):
+            raise TypeError(f"argument for module() given by name ({key!r}) and position ({at + 1})")
+        values[at] = kwargs[key]
+    name = values[0]
+    if not isinstance(name, str):
+        raise TypeError("module() argument 'name' must be str, not "
+                        + ("None" if name is None else type(name).__name__))
+    namespace = self.__dict__
+    namespace["__name__"] = name
+    namespace["__doc__"] = values[1]
+    namespace["__package__"] = None
+    namespace["__loader__"] = None
+    namespace["__spec__"] = None
+
+
+def _module_parameters(self, name, doc=None):
+    """What inspect.signature shows of ``_module_init``."""
+
+
+_module_init.__wrapped__ = _module_parameters
+
+
+def give_module_constructor(module_type):
+    """Give the class of module objects its ``__init__``."""
+    _set_class_attribute(module_type, "__init__", _module_init)
+    _add_class_method(module_type, "__init__", _module_init)

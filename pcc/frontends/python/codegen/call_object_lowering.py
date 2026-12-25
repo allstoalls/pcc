@@ -42,6 +42,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
+from pcc.frontends.python.codegen.class_body_scope import class_frame_follows
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
 from pcc.frontends.python.codegen.builtin_exceptions import (
@@ -1066,7 +1067,7 @@ class CallObjectLoweringMixin:
         source_line = ir.Constant(_CSTR, None)
         line = ir.Constant(_I32, 0)
         carets = ir.Constant(_I64, 0)
-        if self._stands_for_c_code():
+        if self._stands_for_c_code() or class_frame_follows(self):
             span = None
         if span is not None:
             function_name = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
@@ -1333,7 +1334,7 @@ class CallObjectLoweringMixin:
             # Fixed synchronous literals share the call-argument retaining
             # protocol. The helper keeps splats on the streaming list path;
             # empty/wide tuples and suspension keep their existing lowering.
-            return self._emit_slot_call_args_tuple(expr.elems, label)
+            return self._emit_slot_call_args_tuple(expr.elems, label, display=True)
         if isinstance(expr, (TupleExpr, ListExpr)):
             return self._emit_slot_call_sequence(expr.elems, label, isinstance(expr, TupleExpr))
         if isinstance(expr, DictExpr):
@@ -2144,6 +2145,29 @@ class CallObjectLoweringMixin:
             self._emit_post_call_err_check(span)
         return None if result_slot is not None else result
 
+    def _emit_slot_call_star_tuple(self, source, label):
+        """The argument tuple of a call whose positional part is ``*source``.
+
+        An exact tuple is that tuple itself; anything else is iterated.
+        """
+        output = self._new_slot_call_root(label)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        try:
+            self._try_err_block = self._slot_call_cleanup_block((output,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            item = self._emit_slot_call_operand(source, label + ".item")
+            self._try_err_block = self._slot_call_cleanup_block((output, item), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call("py_call_require_star_iterable", (item,), span=source.span)
+            self._slot_call_runtime_call("py_tuple_loop_source", (item,), result_slot=output, span=source.span)
+            self._release_slot_call_roots((item,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return output
+
     def _emit_slot_call_sequence(self, elems, label, tuple_result):
         """Build a list/tuple directly in roots, expanding each splat in place."""
         output = self._new_slot_call_root(label)
@@ -2369,7 +2393,7 @@ class CallObjectLoweringMixin:
         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
         self._cpy_operand_cleanup_block = self._try_err_block
 
-    def _emit_slot_call_args_tuple(self, args, label="call.args"):
+    def _emit_slot_call_args_tuple(self, args, label="call.args", display=False):
         # Small fixed-arity calls need no mutable list and list-to-tuple copy.
         # Keep the streaming path for splats and wide calls: one cleanup
         # scope must cover every completed argument, so prefix cleanup code
@@ -2380,6 +2404,9 @@ class CallObjectLoweringMixin:
             if (isinstance(argument, Call) and isinstance(argument.func, Name)
                     and argument.func.ident in ("*", "__starred__")
                     and len(argument.args) == 1):
+                # The display ``(*source,)`` is a new tuple, a call's is not seen.
+                if len(args) == 1 and not display:
+                    return self._emit_slot_call_star_tuple(argument.args[0], label)
                 return self._emit_slot_call_sequence(args, label, True)
         output = self._new_slot_call_root(label)
         previous = self._current_try_err_block()
@@ -2466,16 +2493,12 @@ class CallObjectLoweringMixin:
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
-        sequence = self._new_slot_call_root(label + ".list")
         output = self._new_slot_call_root(label + ".tuple")
-        self._try_err_block = self._slot_call_cleanup_block((sequence, output), target)
+        self._try_err_block = self._slot_call_cleanup_block((output,), target)
         self._cpy_operand_cleanup_block = self._try_err_block
         try:
-            value = self.builder.call(self.runtime["py_list_new"], [ir.Constant(_I64, 0)])
-            self._publish_slot_call_owned(sequence, value, label="deferred positional list")
             self._slot_call_runtime_call("py_call_require_star_iterable", (args_root,), span=span)
-            self._slot_call_runtime_call("py_list_extend", (sequence, args_root), span=span)
-            self._slot_call_runtime_call("py_tuple_from_list", (sequence,), result_slot=output, span=span)
+            self._slot_call_runtime_call("py_tuple_loop_source", (args_root,), result_slot=output, span=span)
             self.builder.call(self.runtime["pcc_gc_store_root"],
                               [self._as_gc_ptr(args_root), ir.Constant(_CSTR, None)])
             moved = self._emit_root_slot_move(
@@ -2483,7 +2506,7 @@ class CallObjectLoweringMixin:
                 output,
             )
             self._slot_call_check_status(moved, "deferred positional tuple move", span)
-            self._release_slot_call_roots((sequence, output))
+            self._release_slot_call_roots((output,))
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
@@ -3516,14 +3539,18 @@ class CallObjectLoweringMixin:
                 # slot with no class fallback; ordinary reads raise the
                 # AttributeError for that NULL, and so does this one.
                 # A receiver whose class is only expected is resolved by name.
-                if self._receiver_class_is_proven(expr.obj):
+                proven = self._receiver_class_is_proven(expr.obj)
+                if proven and self.class_lowering.fields_may_move(self.current_class):
+                    getter = "py_instance_get_field_named"
+                    field = (ir.Constant(_I32, field_index), self._attr_name_ptr(runtime_name))
+                elif proven:
                     getter = "py_instance_get_field"
-                    field = ir.Constant(_I32, field_index)
+                    field = (ir.Constant(_I32, field_index),)
                 else:
                     getter = "py_obj_get_declared_field"
-                    field = self._attr_name_ptr(runtime_name)
+                    field = (self._attr_name_ptr(runtime_name),)
                 self._slot_call_runtime_call(
-                    getter, (receiver,), result_slot=output, suffix_args=(field,), span=expr.span,
+                    getter, (receiver,), result_slot=output, suffix_args=field, span=expr.span,
                 )
                 self._emit_attribute_error_if_null(
                     self.builder.load(output, name=self._fresh(label + ".field")),

@@ -288,6 +288,21 @@
       "url": "https://docs.python.org/3.15/library/xml.sax.utils.html"
     },
     {
+      "id": "stdlib.xml",
+      "title": "XML processing modules",
+      "url": "https://docs.python.org/3.15/library/xml.html"
+    },
+    {
+      "id": "stdlib.pyexpat",
+      "title": "XML parsing with Expat",
+      "url": "https://docs.python.org/3.15/library/pyexpat.html"
+    },
+    {
+      "id": "stdlib.plistlib",
+      "title": "Apple property list files",
+      "url": "https://docs.python.org/3.15/library/plistlib.html"
+    },
+    {
       "id": "capi.dict-update",
       "title": "Validating extension keyword dictionaries",
       "url": "https://docs.python.org/3.15/c-api/dict.html#c.PyDict_Update"
@@ -2285,29 +2300,87 @@
       "chapter_ids": [
         "stdlib.xml-sax-text"
       ],
-      "scope": "Escape and unescape XML text and quote attribute values with ordered entity replacements. Preserve caller mappings and attribute whitespace. SAX readers, writers and filters are outside this scope.",
+      "scope": "Escape and unescape XML text and quote attribute values with ordered entity replacements. Preserve caller mappings and attribute whitespace.",
       "implementation": {
         "status": "supported",
-        "source_revision": "d2b861855fadb1aa0dd423336e2221bfe6a50775",
+        "source_revision": "sha256:095d6c26190bed2f1732744c80db36e7f793303087fe821a4168344f4dd598cc",
         "sources": [
           {
             "path": "pcc/stdlib/xml/__init__.py",
-            "sha256": "bcef5ed69a3ca929f2599b08ef03c1feb9dd2e9fc0ff0a0fea0a67f697c24207"
+            "sha256": "2bc39585f90699558cbc6f4123d52980faaedb227f676628ee5c4299e94e5b98"
           },
           {
             "path": "pcc/stdlib/xml/sax/__init__.py",
-            "sha256": "c0a57c0a1e9d4b4c221a7558a38c26c04c4fe621127676ff702c519b90980d87"
+            "sha256": "8cc9367d9a3489157dd89ece950abd5a0f0b55ffa8a99211596c942dd3b1856b"
           },
           {
             "path": "pcc/stdlib/xml/sax/saxutils.py",
-            "sha256": "c96ba62ff604cf8b18be3db1a398efa7d24a86abaa12ef8bf93038b07d436cd6"
+            "sha256": "8f5619903cd3711855686283d8f6b96a4c30907e56010d408dd056bf0c88ffc5"
           }
         ]
       },
       "acceptance": [],
       "tests": [
-        "tests/python/test_native_sax_text.py::test_entity_order_and_quoting",
         "tests/python/test_native_sax_text.py::test_native_xml_text_matches_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.stdlib.xml",
+      "title": "XML parsing, trees, DOM, SAX and property lists",
+      "chapter_ids": [
+        "stdlib.xml",
+        "stdlib.pyexpat",
+        "stdlib.plistlib"
+      ],
+      "scope": "pyexpat with Expat's events, positions, errors, encodings, entities, namespaces and expansion limits; xml.parsers, xml.etree, xml.dom, xml.sax and plistlib from CPython's files. The memory limits of Expat count an estimate. The C classes of _elementtree and the C interface expat_CAPI are excluded.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4a024e4fb032c080ca60b49d1e672b2e062904ae22c6339b893d304430248548",
+        "sources": [
+          {
+            "path": "pcc/stdlib/_expat.py",
+            "sha256": "24e3228964e728b42b9dfeea8796806036cbc115e42d6f1800c74cb0ffe9ffd7"
+          },
+          {
+            "path": "pcc/stdlib/_expat_roles.py",
+            "sha256": "9462cc78ac199254ec83b6085b07cd8bd161d847a41ff9855260e28414a755fd"
+          },
+          {
+            "path": "pcc/stdlib/_expat_scan.py",
+            "sha256": "0551348cf1a2c5c5e89f23b5414e46a7c62a7ee2a808e561a1016b59d4a4bde6"
+          },
+          {
+            "path": "pcc/stdlib/plistlib.py",
+            "sha256": "3ce0261737a709d18cfb9575918b1aeded331ce6e5268116dedeade044c6c581"
+          },
+          {
+            "path": "pcc/stdlib/pyexpat.py",
+            "sha256": "4840b000cac2aac521e9fab101b6669cd01f5e49ba70d89250242f7621551a7b"
+          },
+          {
+            "path": "pcc/stdlib/xml/dom/minidom.py",
+            "sha256": "b63921051b9a264d4d2b376e7e1e37bfd6c70df580341d0e9d3eeea692a28c7e"
+          },
+          {
+            "path": "pcc/stdlib/xml/etree/ElementTree.py",
+            "sha256": "dede9224e74469572574ccca718f974797a80031e747d4e9c9deec775b6c4080"
+          },
+          {
+            "path": "pcc/stdlib/xml/parsers/expat.py",
+            "sha256": "64e1947747c2874117a7458bba1f07c86620cc0ed9a4a4116d262878e4a2aa09"
+          },
+          {
+            "path": "pcc/stdlib/xml/sax/expatreader.py",
+            "sha256": "38f98fd3ddf8e48458d4776d7c373d7142fb4e57d5648b4500048408edd99db1"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_pyexpat_port.py::test_random_sessions_match_the_c_module",
+        "tests/python/test_native_library_ports.py::test_library_program_matches_cpython"
       ],
       "diagnostics": [],
       "evidence": []
@@ -2921,7 +2994,7 @@
       "scope": "Connections opened with TLS and in-band client upgrades with any ssl.SSLContext, over the OpenSSL 3 of the system. Windows, where pcc opens no OpenSSL, is excluded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2645cf7a001edef5fc5b00a7d7422ea5f998928efab4b1f81da15b3bca36a1b9",
+        "source_revision": "sha256:f5ad92ad976afff2f053e97704fa5ecafe86c2bd49d452b7ccac0a9c80eba0f5",
         "sources": [
           {
             "path": "pcc/stdlib/_ssl.py",
@@ -2929,11 +3002,11 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "12ce4252e437fc16acf3b57de9115b6f31e3b77f5d9b164a4061fd3a838cbfeb"
+            "sha256": "d728ff864a4bc41367dd1c7d06b26bbdb07caa0fa813bba58ef68177e64b3913"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
-            "sha256": "1e114b3028b5958aa5030570d2979da9f6a1e31c5bfeafbf1a44dad253bb8b00"
+            "sha256": "909f6cc3604bc4a56e545fe213788c7b30cc392c228c81bb37aa6c26d1737d13"
           }
         ]
       },
@@ -2954,7 +3027,7 @@
       "scope": "start_server, create_server, their Unix forms and server-side start_tls with any ssl.SSLContext, over the OpenSSL 3 of the system. Windows, where pcc opens no OpenSSL, is excluded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2645cf7a001edef5fc5b00a7d7422ea5f998928efab4b1f81da15b3bca36a1b9",
+        "source_revision": "sha256:f5ad92ad976afff2f053e97704fa5ecafe86c2bd49d452b7ccac0a9c80eba0f5",
         "sources": [
           {
             "path": "pcc/stdlib/_ssl.py",
@@ -2962,11 +3035,11 @@
           },
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
-            "sha256": "12ce4252e437fc16acf3b57de9115b6f31e3b77f5d9b164a4061fd3a838cbfeb"
+            "sha256": "d728ff864a4bc41367dd1c7d06b26bbdb07caa0fa813bba58ef68177e64b3913"
           },
           {
             "path": "pcc/stdlib/asyncio/sslproto.py",
-            "sha256": "1e114b3028b5958aa5030570d2979da9f6a1e31c5bfeafbf1a44dad253bb8b00"
+            "sha256": "909f6cc3604bc4a56e545fe213788c7b30cc392c228c81bb37aa6c26d1737d13"
           }
         ]
       },

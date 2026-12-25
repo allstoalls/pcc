@@ -11,6 +11,7 @@ from .coroutines import *
 from .events import *
 from .exceptions import *
 from .futures import *
+from .graph import *
 from .locks import *
 from .protocols import *
 from .runners import *
@@ -25,9 +26,9 @@ from .transports import *
 from .unix_events import *
 
 from . import (
-    base_events, coroutines, events, exceptions, futures, locks, protocols,
-    queues, runners, streams, subprocess, taskgroups, tasks, threads,
-    timeouts, transports, unix_events,
+    base_events, coroutines, events, exceptions, futures, graph, locks,
+    protocols, queues, runners, streams, subprocess, taskgroups, tasks,
+    threads, timeouts, transports, unix_events,
 )
 from .selector_events import io_waitset_backend
 
@@ -36,6 +37,7 @@ __all__ = (base_events.__all__ +
            events.__all__ +
            exceptions.__all__ +
            futures.__all__ +
+           graph.__all__ +
            locks.__all__ +
            protocols.__all__ +
            runners.__all__ +

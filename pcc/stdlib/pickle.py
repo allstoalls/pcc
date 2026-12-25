@@ -39,6 +39,9 @@ import io
 import _codecs
 import _compat_pickle
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("dump", "dumps", "load", "loads")
+
 try:
     from _pcc_reduce import object_reduce
 except ImportError:

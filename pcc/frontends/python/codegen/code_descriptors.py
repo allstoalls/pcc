@@ -12,8 +12,10 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.async_generators import ASYNC_GENERATOR_BODY
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.hoist_boxing import (
-    CELL_READ, COMPREHENSION_CELL_PREFIX, local_method_capture_key,
+    CELL_READ, COMPREHENSION_CELL_PREFIX, function_cells, function_local_bindings, local_method_capture_key,
+    names_read_in_lambdas,
 )
+from pcc.frontends.python.assignment_expressions import written_name
 from pcc.frontends.python.private_names import source_name
 from pcc.frontends.python.py_ast import Assign, Call, ExprStmt, ImportFrom, Name, StrLit
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -76,6 +78,12 @@ def lambda_captures(body, names) -> tuple:
     return tuple(out)
 
 
+def main_module_runs_by_name(host) -> bool:
+    """Whether the module is the program's and code of the program can run it
+    under another ``__name__``, as ``runpy.run_path`` does."""
+    return not host._skip_program_main and "runpy" in getattr(host, "_sibling_module_inits", ())
+
+
 def public_module_name(host, line: int = 0) -> str:
     """The ``__name__`` of the module where ``line`` runs: what a definition
     there has as ``__module__``. A module may give itself another name first
@@ -103,6 +111,14 @@ def _future_annotations(module) -> bool:
         elif not isinstance(statement, ExprStmt):
             return False
     return False
+
+
+def runs_a_generator(fd) -> bool:
+    """Whether the descriptor of ``fd`` has a flag of a generator, a coroutine
+    or an async generator, whose body shows the descriptor of its function."""
+    from pcc.frontends.python.codegen.generator_lowering import function_kind_flags
+
+    return ASYNC_GENERATOR_BODY in fd.name or function_kind_flags(fd) != 0
 
 
 def _function_flags(host, fd, qualname: str) -> int:
@@ -143,6 +159,25 @@ def _first_line(fd) -> int:
         if span is not None and int(span.line) < line:
             line = int(span.line)
     return line
+
+
+def _variable_names(host, fd, parameters, hidden) -> str:
+    """The words of co_varnames, and those of co_cellvars after a newline.
+    A comprehension's variables are not among them."""
+    cells = function_cells(host, fd) + names_read_in_lambdas(fd)
+    names = list(parameters)
+    in_cells = []
+    for name in function_local_bindings(fd):
+        shown = written_name(name)
+        if name in hidden or shown.startswith("__pcc_") or not shown.isidentifier():
+            continue
+        if name in cells:
+            in_cells.append(shown)
+        elif shown not in names:
+            names.append(shown)
+    if in_cells:
+        return " ".join(names) + "\n" + " ".join(in_cells)
+    return " ".join(names)
 
 
 def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVariable:
@@ -194,7 +229,8 @@ def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVaria
             elif argument.kind == "kw_only":
                 keyword.append(argument.name)
             else:
-                positional.append(argument.name)
+                # CPython names the iterator that a generator expression gets.
+                positional.append(".0" if argument.name.startswith("__pcc_genexpr") else argument.name)
                 if argument.kind == "pos_only":
                     only_positional += 1
         counts = len(positional) | (only_positional << 16) | (len(keyword) << 32)
@@ -203,7 +239,7 @@ def code_descriptor(host, fd, qualname: str = "", captured=()) -> ir.GlobalVaria
             text(module_name, "module"), text(qualname.rsplit(".", 1)[-1], "name"), text(qualname, "qualname"),
             text(filename or "<unknown>", "file"), word(_first_line(fd)), word(0),
             text(public_name, "module"), word(flags), word(counts),
-            text(" ".join(positional + keyword + rest), "varnames"),
+            text(_variable_names(host, fd, positional + keyword + rest, hidden), "varnames"),
             null if is_body else _captured_words(host, symbol, captured, word, text),
             _static_doc(host, fd),
         ]

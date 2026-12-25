@@ -5,6 +5,9 @@ parser and writer in Python: the parser's states, the writer's quoting
 rules, the dialect checks and the error messages follow CPython 3.15.
 """
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 __all__ = [
     "Dialect", "Error", "QUOTE_ALL", "QUOTE_MINIMAL", "QUOTE_NONE",
     "QUOTE_NONNUMERIC", "QUOTE_NOTNULL", "QUOTE_STRINGS", "Reader", "Writer",

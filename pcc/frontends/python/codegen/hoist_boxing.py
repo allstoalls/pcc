@@ -61,6 +61,9 @@ FUNCTION_REDEFINE = "<pcc.function.redefine>"
 # globals and the builtins; for a ``global`` name, ``declared``, LOAD_GLOBAL
 # skips the namespace.
 GLOBAL_READ = "<pcc.global.read>"
+# ``("name",)`` as what a ``raise`` raises: the NameError of a name that has no
+# value, made without a look at what the scope calls NameError.
+NAME_UNDEFINED = "<pcc.name.undefined>"
 
 
 def cell_capture_key(name):
@@ -442,6 +445,29 @@ def closure_boxed_parameters(host, fd):
         if names is not None:
             return names
     return table.get(fd.name, ())
+
+
+def function_cells(host, fd):
+    """The variables of ``fd``'s own that are held in cells."""
+    cells = list(closure_boxed_parameters(host, fd))
+    for statement in fd.body:
+        # A local cell starts with a single internal NULL.
+        if (isinstance(statement, Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], Name)
+                and isinstance(statement.value, ListExpr) and len(statement.value.elems) == 1):
+            element = statement.value.elems[0]
+            if (isinstance(element, Call) and isinstance(element.func, Name)
+                    and element.func.ident == CELL_UNBOUND):
+                cells.append(statement.targets[0].ident)
+    return cells
+
+
+def names_read_in_lambdas(fd):
+    """The names that lambdas in ``fd`` read. Such a variable is no cell when
+    it does not change after the lambda copied it."""
+    names = []
+    _names_read_in_lambdas(fd.body, (), False, names)
+    return names
 
 
 def function_boxed_names(fd, requested):

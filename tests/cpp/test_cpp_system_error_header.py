@@ -55,15 +55,19 @@ def units(source, target='arm64-apple-darwin', standard='c++20'):
                                         cpp_args=['-std=' + standard])),)
 
 
-# The x86-64 backend does not return a long double yet.
+# The unchanged program needs strerror, not supplied by the static Linux
+# artifact-only fixture. Keep its real Darwin and reference execution tests.
 LINUX = tuple(row for row in PROGRAMS if row[0] not in ('categories-codes-and-exceptions',))
 
 
-@pytest.mark.parametrize('name,expected,source', LINUX, ids=[row[0] for row in LINUX])
-def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
-    linux = units(source, 'x86_64-unknown-linux-gnu')
-    artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
-    assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+# An empty target-specific subset is not a test case; PROGRAMS still owns
+# the native Darwin and reference obligations.
+if LINUX:
+    @pytest.mark.parametrize('name,expected,source', LINUX, ids=[row[0] for row in LINUX])
+    def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+        linux = units(source, 'x86_64-unknown-linux-gnu')
+        artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+        assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

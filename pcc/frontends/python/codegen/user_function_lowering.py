@@ -131,6 +131,25 @@ def native_vector_arity(original_args) -> Optional[int]:
     return len(original_args)
 
 
+def native_vector_shape(original_args) -> Optional[int]:
+    """The word of a descriptor that says which formals its entry takes.
+
+    It is the number of formals, plus 256 for each keyword-only one. Those
+    follow the positional ones, and the runtime fills them from keywords and
+    defaults. Without any the word is the arity, which an exactly positional
+    call compares with its count.
+    """
+    if len(original_args) > NATIVE_VECTOR_MAX_ARGS:
+        return None
+    keyword_only = 0
+    for arg in original_args:
+        if arg.kind == "kw_only":
+            keyword_only += 1
+        elif keyword_only or arg.kind not in ("pos", "pos_only"):
+            return None
+    return len(original_args) + 256 * keyword_only
+
+
 def _vector_can_forward_borrowed(host, fd, full_fn, original_args, free_names) -> bool:
     """Prove the vector frame outlives every native argument borrow.
 
@@ -153,7 +172,7 @@ def _vector_can_forward_borrowed(host, fd, full_fn, original_args, free_names) -
         if name != fd.args[index].name or not isinstance(full_fn.args[index].type, ir.PointerType):
             return False
     for index, arg in enumerate(original_args):
-        if (arg.name != fd.args[index].name or arg.kind not in ("pos", "pos_only")
+        if (arg.name != fd.args[index].name or arg.kind not in ("pos", "pos_only", "kw_only")
                 or not isinstance(full_fn.args[index].type, ir.PointerType)
                 or isinstance(arg.annotation, (RawPointerType, ValueArrayType))):
             return False
@@ -2394,7 +2413,7 @@ class UserFunctionLoweringMixin:
                 self._try_err_block = saved_try_err_block
             return adapter_ir
 
-        if native_vector_arity(original_args) is not None:
+        if native_vector_shape(original_args) is not None:
             # Lazily created attributes, not ``self.__dict__``: reading the
             # instance dict moves a native instance's fields into it.
             specs = getattr(self, "_native_vector_specs", None)
@@ -2422,15 +2441,14 @@ class UserFunctionLoweringMixin:
         return adapter_ir
 
     def _native_vector_descriptor(self, adapter, fd) -> Optional[ir.GlobalVariable]:
-        """The `{vector entry, arity}` descriptor of a generic adapter.
+        """The `{vector entry, shape}` descriptor of a generic adapter.
 
         The vector entry takes one registered root frame: slot 0 is the
-        callable's inner captures tuple, slots 1..arity the positional
-        arguments. A synchronous managed body can borrow directly; otherwise
-        retain each input like the tuple adapter's `py_tuple_get_known`.
-        Only adapters whose formals are plain
-        positional parameters have one; the runtime calls it only at that
-        exact arity, where signature binding is the identity.
+        callable's inner captures tuple, slots 1..arity the arguments. A
+        synchronous managed body can borrow directly; otherwise retain each
+        input like the tuple adapter's `py_tuple_get_known`. Only adapters
+        without ``*args`` and ``**kwargs`` have one (native_vector_shape);
+        the runtime calls it when every formal has its value.
         """
         name = getattr(adapter, "name", None)
         descriptors = getattr(self, "_native_vector_descriptors", None)
@@ -2480,7 +2498,7 @@ class UserFunctionLoweringMixin:
             self.current_function = saved_current_function
             self._current_entry_block = saved_entry_block
             self._try_err_block = saved_try_err_block
-        descriptor = self._new_vector_descriptor(name, vector_ir, len(original_args))
+        descriptor = self._new_vector_descriptor(name, vector_ir, native_vector_shape(original_args))
         descriptors[name] = descriptor
         return descriptor
 
@@ -2513,14 +2531,14 @@ class UserFunctionLoweringMixin:
         descriptors[adapter.name] = self._new_vector_descriptor(adapter.name, body_fn, arity)
         return adapter
 
-    def _new_vector_descriptor(self, name: str, entry_fn, arity: int) -> ir.GlobalVariable:
-        """The static `{vector entry, arity}` words a function object points at."""
+    def _new_vector_descriptor(self, name: str, entry_fn, shape: int) -> ir.GlobalVariable:
+        """The static `{vector entry, shape}` words a function object points at."""
         descriptor_ty = ir.LiteralStructType([_CSTR, _I64])
         descriptor = ir.GlobalVariable(self.module, descriptor_ty, name=name + ".vector.desc")
         descriptor.linkage = "internal"
         descriptor.global_constant = True
         descriptor.initializer = ir.Constant(
-            descriptor_ty, [entry_fn.bitcast(_CSTR), ir.Constant(_I64, arity)],
+            descriptor_ty, [entry_fn.bitcast(_CSTR), ir.Constant(_I64, shape)],
         )
         return descriptor
 
@@ -3396,6 +3414,8 @@ class UserFunctionLoweringMixin:
             if doc is None:
                 static_words = None
         code = code_descriptor_pointer(self, fd, qualname, captured)
+        # Only a function of the module can be a builtin function.
+        function_name = qualname if label == "function" else ""
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3414,7 +3434,7 @@ class UserFunctionLoweringMixin:
                         emit_static_aggregate_descriptor(self, static_words, "func.sig"),
                         code,
                         doc if doc is not None else ir.Constant(_CSTR, None),
-                        ir.Constant(_I64, function_header_flags(self, fd)),
+                        ir.Constant(_I64, function_header_flags(self, fd, function_name)),
                         cache, self._as_gc_ptr(output),
                     ],
                     name=self._fresh(label + ".construction.status"),
@@ -3513,7 +3533,7 @@ class UserFunctionLoweringMixin:
             )
             self._cpy_operand_cleanup_block = self._try_err_block
             current = self.builder.load(output, name=self._fresh(label + ".current"))
-            emit_function_auto_park_role(self, fd, current)
+            emit_function_auto_park_role(self, fd, current, function_name)
             if cache_gv is not None:
                 self.builder.call(self.runtime["py_incref"], [current])
                 self.builder.store(current, cache_gv)
@@ -3760,8 +3780,10 @@ class UserFunctionLoweringMixin:
                 borrowed_values.add(index)
         fn_obj = self._emit_native_func_value(name, name, fn, ())
         self._set_decorated_function_annotate(fn_obj, ast_func_def)
+        definition_span = self.module.source_span
         for index in reversed(range(len(decorators))):
             dec = decorators[index]
+            self.module.source_span = dec.span
             if index in factories:
                 decorator_callable = factories[index]
                 apply_args = self.builder.call(
@@ -3813,6 +3835,7 @@ class UserFunctionLoweringMixin:
                 ),
                 kwargs=(),
             )
+        self.module.source_span = definition_span
         return fn_obj
 
     def _emit_decorated_user_function_call(

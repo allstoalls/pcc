@@ -1,112 +1,146 @@
-"""pcc.stdlib.typing — runtime-noop reimplementation.
+"""The typing module that a running program reads.
 
-At runtime CPython's ``typing`` module is mostly a pile of generics
-that evaluate to pass-through markers. pcc compiles annotations at
-the type-inference layer; by the time we're at runtime they've
-already been consumed. So the self-host replacement is a set of
-trivial markers that return themselves under subscription.
+Compiled code seldom does: the compiler puts the objects that a module
+evaluates into that module (pcc/frontends/python/typing_values.py). Source
+that ``exec`` gets and ``getattr(typing, name)`` do, and find the same
+objects, each in the ``_typing*`` module that defines it. A program contains
+all of these when one of its modules imports typing and uses the module as a
+value or calls exec, eval or compile. Elsewhere a name whose module is missing
+raises ImportError.
 """
-from __future__ import annotations
+
+TYPE_CHECKING = False
+__all__ = [
+    "Annotated", "Any", "Callable", "ClassVar", "Concatenate", "Final", "ForwardRef", "Generic", "Literal",
+    "Optional", "ParamSpec", "Protocol", "Tuple", "Type", "TypeVar", "TypeVarTuple", "Union", "AbstractSet",
+    "Container", "ContextManager", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView", "Mapping",
+    "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Sequence", "Sized", "ValuesView",
+    "Awaitable", "AsyncIterator", "AsyncIterable", "Coroutine", "Collection", "AsyncGenerator",
+    "AsyncContextManager", "Reversible", "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat",
+    "SupportsIndex", "SupportsInt", "SupportsRound", "ChainMap", "Counter", "Deque", "Dict", "DefaultDict", "List",
+    "OrderedDict", "Set", "FrozenSet", "NamedTuple", "TypedDict", "Generator", "BinaryIO", "IO", "Match",
+    "Pattern", "TextIO", "AnyStr", "assert_type", "assert_never", "cast", "clear_overloads", "dataclass_transform",
+    "disjoint_base", "evaluate_forward_ref", "final", "get_args", "get_origin", "get_overloads",
+    "get_protocol_members", "get_type_hints", "is_protocol", "is_typeddict", "LiteralString", "Never", "NewType",
+    "no_type_check", "NoDefault", "NoExtraItems", "NoReturn", "NotRequired", "overload", "override",
+    "ParamSpecArgs", "ParamSpecKwargs", "ReadOnly", "Required", "reveal_type", "runtime_checkable", "Self", "Text",
+    "TYPE_CHECKING", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "TypeAliasType", "Unpack",
+]
+# The modules and the names that they define: typing_values.VALUE_MODULES and
+# what source finds in the module besides.
+_NAMES = {
+    "_typing": (
+        "ForwardRef", "Generic", "NoDefault", "Protocol", "TypeAliasType", "TypeVar", "_GenericAlias",
+        "_ProtocolMeta", "_SpecialForm", "_collect_type_parameters", "_get_protocol_attrs", "_type_check",
+        "_type_convert", "_type_repr",
+    ),
+    "_typing_aliases": (
+        "AbstractSet", "AsyncGenerator", "AsyncIterable", "AsyncIterator", "Awaitable", "Callable", "Collection",
+        "Container", "Coroutine", "Generator", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView",
+        "Mapping", "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Reversible", "Sequence",
+        "Sized", "ValuesView",
+    ),
+    "_typing_collections": (
+        "ChainMap", "Counter", "DefaultDict", "Deque", "OrderedDict",
+    ),
+    "_typing_contexts": (
+        "AsyncContextManager", "ContextManager",
+    ),
+    "_typing_dicts": (
+        "NoExtraItems", "TypedDict", "_TypedDictMeta", "is_typeddict",
+    ),
+    "_typing_forms": (
+        "Annotated", "Any", "AnyStr", "ClassVar", "Dict", "Final", "FrozenSet", "List", "Literal", "LiteralString",
+        "Never", "NewType", "NoReturn", "NotRequired", "Optional", "ReadOnly", "Required", "Self", "Set", "Text",
+        "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union", "_AnnotatedAlias",
+        "_LiteralGenericAlias", "_SpecialGenericAlias", "assert_never", "assert_type", "cast", "clear_overloads",
+        "dataclass_transform", "disjoint_base", "final", "get_args", "get_origin", "get_overloads",
+        "no_type_check", "overload", "override", "reveal_type",
+    ),
+    "_typing_hints": (
+        "_eval_type", "evaluate_forward_ref", "get_type_hints",
+    ),
+    "_typing_params": (
+        "Concatenate", "ParamSpec", "ParamSpecArgs", "ParamSpecKwargs", "TypeVarTuple", "Unpack",
+        "_ConcatenateGenericAlias", "_UnpackGenericAlias",
+    ),
+    "_typing_patterns": (
+        "Match", "Pattern",
+    ),
+    "_typing_protocols": (
+        "BinaryIO", "IO", "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat", "SupportsIndex",
+        "SupportsInt", "SupportsRound", "TextIO", "get_protocol_members", "is_protocol", "runtime_checkable",
+    ),
+    "_typing_tuples": (
+        "NamedTuple", "NamedTupleMeta",
+    ),
+}
 
 
-class _GenericAlias:
-    def __init__(self, origin, args) -> None:
-        self.__origin__ = origin
-        if isinstance(args, tuple):
-            self.__args__ = args
-        else:
-            self.__args__ = (args,)
-    def __repr__(self) -> str:
-        return repr(self.__origin__) + "[" + ", ".join(repr(a) for a in self.__args__) + "]"
+def _owner(name):
+    """The module that defines ``name``, or None."""
+    for module in _NAMES:
+        if name in _NAMES[module]:
+            return module
+    return None
 
 
-class _Marker:
-    def __init__(self, name: str) -> None:
-        self._name = name
-    def __repr__(self) -> str:
-        return self._name
-    def __getitem__(self, key):
-        return _GenericAlias(self, key)
-    def __call__(self, *a, **kw):
-        return self
+def _load(module):
+    if module == "_typing":
+        import _typing as found
+    elif module == "_typing_aliases":
+        import _typing_aliases as found
+    elif module == "_typing_collections":
+        import _typing_collections as found
+    elif module == "_typing_contexts":
+        import _typing_contexts as found
+    elif module == "_typing_dicts":
+        import _typing_dicts as found
+    elif module == "_typing_forms":
+        import _typing_forms as found
+    elif module == "_typing_hints":
+        import _typing_hints as found
+    elif module == "_typing_params":
+        import _typing_params as found
+    elif module == "_typing_patterns":
+        import _typing_patterns as found
+    elif module == "_typing_protocols":
+        import _typing_protocols as found
+    elif module == "_typing_tuples":
+        import _typing_tuples as found
+    return found
 
 
-class _SubscriptableBase:
-    __slots__ = ()
+def _calling_module():
+    """The name of the module whose code calls typing."""
+    import sys
 
-    @classmethod
-    def __class_getitem__(cls, key):
-        return _GenericAlias(cls, key)
-
-
-class Generic(_SubscriptableBase):
-    __slots__ = ()
-
-
-class Protocol(_SubscriptableBase):
-    __slots__ = ()
+    depth = 0
+    while True:
+        name = sys._getframemodulename(depth)
+        if name is None:
+            return None
+        if name != "typing" and name != "sys" and name not in _NAMES:
+            return name
+        depth += 1
 
 
-List      = _Marker("List")
-Dict      = _Marker("Dict")
-Set       = _Marker("Set")
-Tuple     = _Marker("Tuple")
-Optional  = _Marker("Optional")
-Union     = _Marker("Union")
-Callable  = _Marker("Callable")
-Iterator  = _Marker("Iterator")
-Iterable  = _Marker("Iterable")
-Sequence  = _Marker("Sequence")
-Any       = _Marker("Any")
-ClassVar  = _Marker("ClassVar")
-Final     = _Marker("Final")
-Literal   = _Marker("Literal")
-Type      = _Marker("Type")
-Mapping   = _Marker("Mapping")
-NoReturn  = _Marker("NoReturn")
+def __getattr__(name):
+    module = _owner(name)
+    if module is None:
+        raise AttributeError("module 'typing' has no attribute " + repr(name))
+    try:
+        callers = _load("_typing")._callers
+        found = _load(module)
+    except ModuleNotFoundError:
+        raise ImportError("typing." + name + " is not part of this program, as none of its modules"
+                          " imports typing and uses it as a value or calls exec, eval or compile") from None
+    if not callers:
+        callers.append(_calling_module)
+    value = getattr(found, name)
+    globals()[name] = value
+    return value
 
 
-class TypeVar:
-    def __init__(self, name: str, *bounds, **kwargs) -> None:
-        self.name = name
-    def __repr__(self) -> str:
-        return f"~{self.name}"
-
-
-def cast(t, v):
-    """``typing.cast(T, value)`` is a no-op at runtime — returns value
-    unchanged. pcc honors the declared type at the type-inference
-    layer instead."""
-    return v
-
-
-def runtime_checkable(cls):
-    return cls
-
-
-def overload(fn):
-    return fn
-
-
-def final(obj):
-    return obj
-
-
-def no_type_check(obj):
-    return obj
-
-
-def get_origin(obj):
-    return getattr(obj, "__origin__", None)
-
-
-def get_args(obj):
-    return getattr(obj, "__args__", ())
-
-
-def NewType(name: str, typ):
-    def new_type(value):
-        return value
-    new_type.__name__ = name
-    new_type.__supertype__ = typ
-    return new_type
+def __dir__():
+    return sorted({*globals(), *__all__})

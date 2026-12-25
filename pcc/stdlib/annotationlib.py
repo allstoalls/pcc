@@ -558,6 +558,11 @@ class _FakeGlobals(int):
         self.asked = True
         return self.names
 
+    def annotations_of(self, cls):
+        """The annotations of a class in the format asked for: those of a
+        dataclass's __init__ are its classes' (function_annotations.py)."""
+        return get_annotations(cls, format=self.names.format)
+
 
 def call_evaluate_function(evaluate, format, *, owner=None):
     """Call an evaluate function. Evaluate functions are normally generated for

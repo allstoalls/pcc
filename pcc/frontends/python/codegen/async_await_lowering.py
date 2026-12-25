@@ -72,7 +72,7 @@ def emit_resumable_delegation(host, expr, start):
         host.builder.position_at_end(yielded)
         host._emit_generator_yield_value(
             result, result_slot=step_value, resume_err_target=thrown,
-            resume_args_target=thrown_args,
+            resume_args_target=thrown_args, delegate_slot=child,
         )
         sent = host._emit_generator_take_send()
         host._publish_slot_call_owned(send, sent, label="await sent value")

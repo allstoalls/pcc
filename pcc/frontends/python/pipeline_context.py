@@ -25,6 +25,7 @@ from pcc.frontends.python.codegen.layer1_support import _default_native_module_e
 from pcc.frontends.python.codegen.vthread_effect_analysis import annotate_closed_world_vthread_effect_summaries, annotate_closed_world_vthread_effects, build_closed_world_vthread_effect_summary, closed_world_vthread_effect_export_surface, read_closed_world_vthread_effect_summary, write_closed_world_vthread_effect_summary
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.extern_declarations import register_extern_assignment
+from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
 from pcc.frontends.python.method_decorators import implicit_classmethod
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, verified_c_abi_export_symbol
@@ -47,6 +48,7 @@ from pcc.frontends.python.pipeline_exports import (
     class_is_joined_at_run_time,
     joins_classes_at_run_time,
 )
+from pcc.frontends.python.pipeline_dependency_closure import _native_stdlib_root_for_path
 from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
 from pcc.frontends.python.pipeline_closed_world import (
@@ -174,8 +176,10 @@ def build_closed_world_context(
 
     _profile_end(profile, "build_closed_world_context_import_py_ast", import_t)
     import_t = _profile_begin(profile)
+    from pcc.frontends.python.assigned_bases import BASES
     from pcc.frontends.python.py_lift import finish_lifted_module as _finish_lifted_module
     from pcc.frontends.python.py_lift import lift_module as _lift_module
+    from pcc.frontends.python.program_annotations import keeps_program_annotations
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
     from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
@@ -196,7 +200,8 @@ def build_closed_world_context(
         with open(path, "r", encoding="utf-8") as stream:
             text = stream.read()
         try:
-            parsed = _parse_python_module(text, filename=path)
+            parsed = _parse_python_module(
+                text, filename=path, keeps_annotations=keeps_program_annotations(name, path))
         except Exception:
             return None  # reported when the loop below reaches the module
         return parsed, os.path.basename(path) == "__init__.py"
@@ -212,6 +217,7 @@ def build_closed_world_context(
     parsed_modules = []
     native_exports = {}
     module_attribute_writes = []
+    subclasses = []
     module_definitions = {}
     annotated_globals = {}
     boxed_int_modules = set()
@@ -223,7 +229,8 @@ def build_closed_world_context(
         with open(src, "r", encoding="utf-8") as f:
             source = f.read()
         try:
-            raw_mod = _parse_python_module(source, filename=src)
+            raw_mod = _parse_python_module(
+                source, filename=src, keeps_annotations=keeps_program_annotations(mod_name, src))
         except Exception as ex:
             from pcc.frontends.python.py_lift import LiftError as _LiftError
 
@@ -238,10 +245,12 @@ def build_closed_world_context(
                 + str(ex)
             )
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
-        raw_writes, needs_bodies = _closed_world_raw_module_attribute_writes(
+        raw_writes, needs_bodies, raw_subclasses = _closed_world_raw_module_attribute_writes(
             raw_mod, mod_name, os.path.basename(src) == "__init__.py",
+            _native_stdlib_root_for_path(src) is not None, source,
         )
         module_attribute_writes.extend(raw_writes)
+        subclasses.extend(raw_subclasses)
         # A method outside __init__ may tie two layouts together or store
         # another type in a field. Every worker must export the same fields
         # as the defining module.
@@ -270,6 +279,8 @@ def build_closed_world_context(
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
         module_definitions[mod_name] = defined_names(ast_mod, star_names)
+        if _native_stdlib_root_for_path(src) is None and "class " in source:
+            module_definitions[mod_name].append(BASES)
         exports = {}
         module_annotated_globals = set()
         known_scalar_names = {}
@@ -1355,6 +1366,7 @@ def build_closed_world_context(
         global_writes_out["writes"] = list(module_attribute_writes)
         global_writes_out["assignable"] = assignable_globals
         global_writes_out["definitions"] = module_definitions
+        global_writes_out["subclasses"] = subclasses
         global_writes_out["star_sources"] = sorted(star_imports.bound)
     elif replaced_names is None:
         replaced = replaced_definitions(module_attribute_writes, module_definitions)
@@ -1369,6 +1381,7 @@ def build_closed_world_context(
         native_exports, module_attribute_writes, assignable_globals,
     )
     _closed_world_publish_assigned_methods(native_exports, module_attribute_writes)
+    publish_inner_subclasses(native_exports, subclasses)
 
     if merge_exports:
         _merge_closed_world_reexports(
@@ -1698,6 +1711,9 @@ def _contextual_counts_from_exports(
                     break
             codegen._skip_program_main = mod_name != entry_module
             codegen._sibling_module_inits = sibling_inits
+            if mod_name == entry_module:
+                from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
+                codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
             codegen._program_module_names = set(module_names)
             if _module_uses_default_native_exports(mod_name):
                 codegen_exports = _copy_native_module_exports(

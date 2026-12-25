@@ -1539,16 +1539,65 @@ int64_t   py_compiled_module_register_component(const char *module_name,
  * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
 int64_t   py_main_module_publish(const char *storage);
 PyObject *py_main_module(void);
+/* The same for a program that can run its module by itself, as
+ * multiprocessing's children do: main registers the module's code and starts
+ * it, unless py_main_module_run ran it under another __name__. file is None
+ * after that. */
+void      py_main_module_register(const char *storage, const char *file, void *code);
+int64_t   py_main_module_start(void);
+PyObject *py_main_module_name(void);
+PyObject *py_main_module_file(void);
+PyObject *py_main_module_run(PyObject *name);
 /* Raise ModuleNotFoundError for the module name. parent is NULL, or the
  * module that would hold it and is not a package. */
 void      py_raise_module_not_found(const char *name, const char *parent);
+/* An initializer asks first how it runs again: 0 not at all, 1 with the
+ * globals it has (importlib.reload), 2 without them; 3 asks for the module's
+ * source file, a constant C string or NULL. */
+int64_t   py_compiled_module_runs_again(const char *module_name);
+void      py_compiled_module_note_file(const char *module_name, const char *file);
+/* What an import statement gives. The finders of the import system answer
+ * once the program has started one (pcc/stdlib/_imp.py). */
 PyObject *py_compiled_module_import_by_name(const char *module_name);
+/* The module of this program with the name, past the import system. */
+PyObject *py_linked_module_import(const char *module_name);
+int64_t   py_import_system_start(PyObject *find_and_load);
+int64_t   py_import_system_started(void);
+/* 0 for a module the program does not have, 1 before its code ran, 2 after. */
+int64_t   py_linked_module_state(const char *module_name);
+PyObject *py_linked_module_names(void);
+PyObject *py_linked_module_file(const char *module_name);
+/* A new module object with the globals of a module whose code did not run
+ * yet, and the run of a linked module's code for a module object. */
+PyObject *py_linked_module_new(const char *module_name);
+int64_t   py_linked_module_exec(const char *module_name, PyObject *module, int64_t reload);
 /* Run the guarded top-init of each '.'-prefix parent package of module_name
  * (CPython imports parents before the child; in-progress parents return
  * early, keeping partial-module semantics). Returns 0, or -1 with an
  * exception set. */
 int py_compiled_module_ensure_parent_packages(const char *module_name);
 PyObject *py_builtin_import(PyObject *name, PyObject *fromlist);
+PyObject *py_builtin_import_call(PyObject *name, PyObject *globals, PyObject *locals,
+                                 PyObject *fromlist, PyObject *level);
+/* Import statements. ``importer`` is the module that runs one, ``name`` the
+ * module as written, ``absolute`` its whole name, ``fromlist`` the imported
+ * names on lines of their own or NULL. ``level`` counts the leading dots, plus
+ * 256 outside functions. py_import_replaced: NEW result of a replaced
+ * builtins.__import__, or NULL. py_import_unlinked: NEW module, for one that
+ * the program does not have; ``form`` is 0 for "import a.b", 1 for "import a.b
+ * as c", 2 for "from a.b import c". py_import_member: NEW value of that c. */
+int32_t py_import_set_original(PyObject *function);
+PyObject *py_import_replaced(const char *importer, const char *name,
+                             const char *fromlist, int64_t level);
+PyObject *py_import_unlinked(const char *importer, const char *name,
+                             const char *absolute, const char *fromlist,
+                             int64_t level, int64_t form);
+PyObject *py_import_member(PyObject *module, const char *name);
+/* The global __spec__ or __loader__ of a module, NEW: importing _imp, when the
+ * program has it, gives them to every module. py_import_attributes_missing
+ * does that import and returns whether the attribute is worth another look. */
+PyObject *py_module_import_attribute(const char *module_name, const char *name);
+int64_t py_import_attributes_missing(const char *name);
 PyObject *py_module_attr_value_or_default(PyObject **slot,
                                           PyObject *default_value);
 int64_t   py_module_attr_del(const char *module_name, const char *attr_name);
@@ -1558,6 +1607,9 @@ int64_t   py_module_attr_len(const char *module_name);
 int pcc_register_linked_extension(const char *module_name, PyObject *(*init_fn)(void));
 PyObject *py_native_extension_import(const char *module_name, const char *path);
 PyObject *py_native_extension_import_by_name(const char *module_name);
+/* The same without the import system, and the file that a name finds. */
+PyObject *py_native_extension_load(const char *module_name, const char *path);
+PyObject *py_native_extension_path(const char *module_name);
 
 /* ---- Native function objects -------------------------------------------- */
 /* A pcc-native function value. `entry` has ABI:
@@ -2351,18 +2403,10 @@ PyObject *py_runtime_error_if_unset(const char *helper_name,
  * the unhandled-exception handler at program top level. */
 void py_exc_print_unhandled(PyObject *exc);
 
-/* traceback.format_exc(): CPython-style traceback text for the
- * exception being handled. `exc` is borrowed and may be NULL (no
- * exception being handled — formats as "NoneType: None\n" like
- * CPython). Returns a new owned PyStrObject reference. */
+/* The text that the interpreter prints for an exception, for library modules
+ * that do not import traceback. `exc` is borrowed; NULL formats as
+ * "NoneType: None\n". Returns a new owned PyStrObject reference. */
 PyObject *py_exc_traceback_format_exc(PyObject *exc);
-
-/* traceback.print_exc(): same text as py_exc_traceback_format_exc,
- * written to stderr. `exc` is borrowed and may be NULL. */
-void py_exc_traceback_print_exc(PyObject *exc);
-/* Owned provider entrypoints: use the dynamic handled-exception root. */
-PyObject *py_exc_traceback_format_current(void);
-void py_exc_traceback_print_current(void);
 
 /* exc.__traceback__: traceback -> frame -> code objects built from the
  * frame records; NEW reference, None when no frame was recorded. */

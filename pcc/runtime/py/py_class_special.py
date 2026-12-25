@@ -122,6 +122,7 @@ py_func_new_bound = extern(
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_mark_class_namespace = extern("py_dict_mark_class_namespace", (c_ptr,), c_void)
+pcc_builtin_attributes = extern("pcc_builtin_attributes", (c_ptr,), c_ptr)
 pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
@@ -158,6 +159,11 @@ pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
+py_func_try_vector_call_keywords = extern(
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
+py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -243,6 +249,7 @@ _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_new_cache_mutex = extern("pcc_class_object_new_cache_mutex", (), c_ptr)
 _object_new_captures = extern("pcc_class_object_new_captures", (), c_ptr)
+_allocator_describe = extern("pcc_class_allocator_describe", (c_ptr, c_ptr), c_int64)
 _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
@@ -850,13 +857,10 @@ def _plain_class_call(slots, tokens, selected) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, 6 * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
-    keywords = load_ptr(slots, 3 * C_POINTER_SIZE)
     handled = stack_alloc(8)
-    store_i64(handled, 0, 0)
-    if ptr_is_null(keywords) != 0 or ptr_eq(keywords, global_load_ptr("py_None")) != 0:
-        store_ptr(slots, 10 * C_POINTER_SIZE, py_func_try_vector_call_method(
-            load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE),
-            load_ptr(slots, 2 * C_POINTER_SIZE), handled))
+    store_ptr(slots, 10 * C_POINTER_SIZE, py_func_try_vector_call_keywords(
+        load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE),
+        load_ptr(slots, 2 * C_POINTER_SIZE), load_ptr(slots, 3 * C_POINTER_SIZE), null(), handled))
     if load_i64(handled, 0) == 0:
         if _special_prepend(slots, tokens) != 0:
             return -1
@@ -882,11 +886,125 @@ def _plain_class_call(slots, tokens, selected) -> int:
     return 0
 
 
+_DIRECT_CALL_CALLABLE = 0
+_DIRECT_CALL_ARGS = 1
+_DIRECT_CALL_KEYWORDS = 2
+_DIRECT_CALL_RESULT = 3
+_DIRECT_CALL_INIT = 4
+_DIRECT_CALL_INIT_RESULT = 5
+_DIRECT_CALL_ERROR = 6
+_DIRECT_CALL_COUNT = 7
+define_global_i32("pcc_direct_call_frame_map", 7)
+
+
+def _direct_class_call(roots) -> int:
+    """`_plain_class_call` over the owning ``roots`` of `_direct_call`."""
+    store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
+              _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
+    if ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
+        return 1
+    store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
+              py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
+    if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
+    store_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE, py_obj_call_method_kwargs(
+        load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE), load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE),
+        load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)))
+    returned = load_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
+    if ptr_is_null(returned) != 0:
+        return _special_error(cstr("class __init__ returned NULL without setting an exception"))
+    if ptr_eq(returned, global_load_ptr("py_None")) == 0:
+        _object_typed_error(cstr("__init__() should return None, not '"), returned, cstr("'"))
+        return -1
+    return 0
+
+
+def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int) -> int:
+    """Call a compiled function or a plain class without the call transaction.
+
+    Returns 1 with nothing observable done when the call is of another shape.
+    One frame owns the callable and its arguments, and what the call makes,
+    until ``result_slot`` has the result. The caller has no pending exception.
+    """
+    roots = stack_alloc(_DIRECT_CALL_COUNT * C_POINTER_SIZE)
+    memset(roots, 0, _DIRECT_CALL_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_direct_call_frame_map"), roots)
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), callable_obj)
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), args)
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), kwargs)
+    result = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
+    status: int = 0
+    if is_class != 0:
+        status = _direct_class_call(roots)
+    else:
+        handled = stack_alloc(8)
+        store_ptr(result, 0, py_func_try_vector_call_keywords(
+            load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), null(),
+            load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
+            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null(), handled))
+        if load_i64(handled, 0) == 0:
+            status = 1
+        elif ptr_is_null(load_ptr(result, 0)) != 0:
+            status = _special_error(cstr("call failed without an exception"))
+    if status == 0:
+        if py_err_occurred() != 0:
+            status = -1
+        elif pcc_gc_root_move(result_slot, result) != 0:
+            status = _special_error(cstr("special-call result destination must be empty"))
+    if status < 0:
+        py_tls_exc_swap_slot(ptr_add(roots, _DIRECT_CALL_ERROR * C_POINTER_SIZE))
+        pcc_gc_store_root(result, null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), null())
+    if status < 0:
+        py_clear_exception()
+        py_tls_exc_swap_slot(ptr_add(roots, _DIRECT_CALL_ERROR * C_POINTER_SIZE))
+    pcc_gc_frame_leave(roots)
+    return status
+
+
+def _direct_call_shape(callable_obj, args, kwargs) -> int:
+    """1 for a function `_direct_call` may enter, 2 for a class, else 0."""
+    if ptr_is_null(callable_obj) != 0 or is_tagged_int(callable_obj) != 0:
+        return 0
+    if ptr_is_null(args) == 0:
+        if is_tagged_int(args) != 0 or load_i32(args, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+            return 0
+    if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
+        if is_tagged_int(kwargs) != 0 or load_i32(kwargs, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
+            return 0
+    tag: int = load_i32(callable_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_FUNC:
+        if ptr_is_null(load_ptr(callable_obj, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0:
+            return 1
+        if pcc_is_instance_bound_method(callable_obj) != 0:
+            return 1
+        return 0
+    if tag == PY_TYPE_CLASS and _ptr_is_class(callable_obj) and py_obj_call_context_is_deferred() == 0:
+        return 2
+    return 0
+
+
 @c_abi_export("py_obj_call_slots")
 def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int:
     """Slot entry for generic calls; raw py_obj_call remains compatibility ABI."""
     if ptr_is_null(callable_slot) != 0 or ptr_is_null(result_slot) != 0:
         return _special_error(cstr("call requires source and output root slots"))
+    if py_err_occurred() == 0:
+        args = null()
+        kwargs = null()
+        if ptr_is_null(args_slot) == 0:
+            args = load_ptr(args_slot, 0)
+        if ptr_is_null(kwargs_slot) == 0:
+            kwargs = load_ptr(kwargs_slot, 0)
+        shape: int = _direct_call_shape(load_ptr(callable_slot, 0), args, kwargs)
+        if shape != 0:
+            direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1)
+            if direct <= 0:
+                return direct
     slots = stack_alloc(14 * C_POINTER_SIZE)
     tokens = stack_alloc(14 * C_POINTER_SIZE)
     handles = stack_alloc(14 * C_POINTER_SIZE)
@@ -2101,7 +2219,7 @@ def _dir_type_names(type_name):
         return cstr(' __class_getitem__ __doc__ __iter__ __new__ __next__ __reduce__ ')
     if _names_contain(cstr(' reversed '), type_name) != 0:
         return cstr(' __doc__ __iter__ __length_hint__ __new__ __next__ __reduce__ __setstate__ ')
-    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator '), type_name) != 0:
+    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator longrange_iterator '), type_name) != 0:
         return cstr(' __doc__ __iter__ __length_hint__ __next__ __reduce__ __setstate__ ')
     if _names_contain(cstr(' memory_iterator '), type_name) != 0:
         return cstr(' __doc__ __iter__ __next__ ')
@@ -2187,6 +2305,20 @@ def _dir_add_declared(slots, tokens, name) -> int:
     return _dir_add_name(slots, tokens, name, size)
 
 
+def _dir_builtin_attributes(slots, tokens) -> int:
+    """Add the attributes of a builtin class that its namespace does not
+    hold: co_flags of code, tb_next of traceback."""
+    table = pcc_builtin_attributes(load_ptr(slots, _DIR_BASE * C_POINTER_SIZE))
+    if ptr_is_null(table) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    py_incref(table)
+    store_ptr(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE, table)
+    if _dir_adopt(slots, tokens, _DIR_ATTRIBUTES) != 0 or _dir_add_keys(slots, tokens, 1) != 0:
+        return -1
+    _special_drop(slots, tokens, _DIR_ATTRIBUTES)
+    return 0
+
+
 def _dir_class_body(slots, tokens) -> int:
     base = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
     if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
@@ -2210,13 +2342,13 @@ def _dir_class_body(slots, tokens) -> int:
     attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(attrs, 0)) != 0:
         if builtin != 0:
-            return 0
+            return _dir_builtin_attributes(slots, tokens)
         return _dir_add_layout_names(slots, tokens)
     if _dir_add_keys(slots, tokens, 1) != 0:
         return -1
     if builtin != 0:
         _special_drop(slots, tokens, _DIR_ATTRIBUTES)
-        return 0
+        return _dir_builtin_attributes(slots, tokens)
     key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
     store_ptr(key, 0, py_str_new(cstr("__slots__"), 9))
     if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
@@ -3195,6 +3327,8 @@ def _tuple_type_install_method(slots, tokens, operation: int) -> int:
         return _special_error(cstr("tuple descriptor allocation failed"))
     value_slot = ptr_add(slots, _TUPLE_TYPE_FUNCTION * C_POINTER_SIZE)
     if operation == 0:
+        if _allocator_describe(load_ptr(value_slot, 0), load_ptr(slots, _TUPLE_TYPE_CLASS * C_POINTER_SIZE)) != 0:
+            return -1
         store_ptr(slots, _TUPLE_TYPE_DESCRIPTOR * C_POINTER_SIZE,
             py_staticmethod_new(load_ptr(value_slot, 0)))
         if _special_adopt(slots, tokens, _TUPLE_TYPE_DESCRIPTOR) != 0:

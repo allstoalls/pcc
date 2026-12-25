@@ -1,7 +1,8 @@
 """Namespace-object identity/initialization; original C++17 source cases.
 
 N4659 [basic.def], [basic.link], [basic.start.static], [dcl.init], [dcl.link].
-No class/dynamic initialization runtime is supplied by this frontend slice.
+These cases exercise constant initialization; dynamic class initialization
+has its own tests.
 """
 import os
 import shutil
@@ -19,6 +20,7 @@ from tests.cpp.test_cpp_class_execution import execute_and_record, record_execut
 
 
 CASES = (
+    ('global-braced-initialization', 'int value{42};int cpp_test_entry(){return value;}'),
     ('global-zero-is-a-definition', 'int value;int cpp_test_entry(){return value+42;}'),
     ('braced-initializers', 'int value{42};int other{};int cpp_test_entry(){return value+other;}'),
     ('namespace-store', 'namespace n{int value=17;}int cpp_test_entry(){n::value=n::value+25;return n::value;}'),

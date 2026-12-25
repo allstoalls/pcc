@@ -5,18 +5,30 @@ The compiler turns an ``async def`` that yields into a function returning an
 through to the caller, and what it yields arrives as a ``Yielded``.
 """
 
-from pcc.extern import c_int64, c_obj, c_ptr, extern
+from pcc.extern import c_int64, c_obj, c_ptr, c_void, extern
+
+# CPython has all of this in C, so between the body of a generator and the
+# coroutine that awaits it there is no frame.
+__pcc_recursion_counts__ = ()
 
 # (coroutine, None, the exception to raise where it is suspended)
 _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
+
+# (coroutine, the async generator whose body it runs)
+_show_as = extern("py_coroutine_show_as", (c_ptr, c_ptr), c_void)
 
 
 # Identifies the calling thread, or the calling virtual thread.
 _thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
 
-# Thread key -> (firstiter, finalizer), which the thread's running event loop
-# sets, as CPython's does with the hooks of asynchronous generators.
+# Thread key -> (firstiter, finalizer), each a callable or None:
+# sys.set_asyncgen_hooks. The thread's running event loop sets both.
 _hooks = {}
+
+
+def get_hooks():
+    """The calling thread's hooks."""
+    return _hooks.get(_thread_key(), (None, None))
 
 
 def set_hooks(hooks):
@@ -77,9 +89,14 @@ class async_generator:
         if self._body is not None:
             return self._body.cr_frame
         body = self._function(*self._arguments)
+        _show_as(body, self)
         frame = body.cr_frame
         body.close()
         return frame
+
+    @property
+    def ag_await(self):
+        return None if self._body is None else self._body.cr_await
 
     @property
     def ag_suspended(self):
@@ -124,7 +141,8 @@ class async_generator:
         hooks = _hooks.get(_thread_key())
         if hooks is not None:
             firstiter, self._finalizer = hooks
-            firstiter(self)
+            if firstiter is not None:
+                firstiter(self)
 
     def __del__(self):
         finalizer = self._finalizer
@@ -134,6 +152,7 @@ class async_generator:
         # going away: another one takes the body over.
         heir = async_generator(self._function, self._arguments, self.__name__)
         heir._body = self._body
+        _show_as(heir._body, heir)
         heir._hooked = True
         self._body = None
         finalizer(heir)
@@ -153,6 +172,7 @@ class async_generator:
                 self._finish()
                 raise error
             self._body = self._function(*self._arguments)
+            _show_as(self._body, self)
         try:
             if error is None:
                 return self._body.send(value)

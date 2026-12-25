@@ -519,10 +519,19 @@ def py_gen_set_code(gen, descriptor) -> None:
         store_ptr(gen, PYGENOBJECT_CODE_OFFSET, descriptor)
 
 
+@c_abi_export("py_gen_code")
+def py_gen_code(gen):
+    """The static descriptor that py_gen_set_code recorded, or NULL. The body
+    of a coroutine names that coroutine there (py_gen_shown)."""
+    if (load_i64(gen, PYGENOBJECT_CODE_OFFSET) & 1) != 0:
+        return null()
+    return load_ptr(gen, PYGENOBJECT_CODE_OFFSET)
+
+
 @c_abi_export("py_gen_qualname")
 def py_gen_qualname(gen):
     """The generator function's __qualname__ as a C string, or NULL."""
-    descriptor = load_ptr(gen, PYGENOBJECT_CODE_OFFSET)
+    descriptor = py_gen_code(gen)
     if ptr_is_null(descriptor) != 0:
         return null()
     return load_ptr(descriptor, 16)
@@ -709,15 +718,32 @@ def py_gen_state(gen) -> int:
     state: int = load_i64(gen, 32)
     # A suspended coroutine may temporarily own raw throw arguments in its
     # traced send slot. Dispatch still targets the same positive resume index.
-    # The upper half is the line it waits at (py_gen_line).
-    return (-state if state < 0 else state) & 0xFFFFFFFF
+    # Above it are the two numbers of py_gen_delegate and py_gen_line.
+    return (-state if state < 0 else state) & 0x3FFFFF
 
 
 @c_abi_export("py_gen_line")
 def py_gen_line(gen) -> int:
     """The line at which a generator is suspended, or 0."""
     state: int = load_i64(gen, 32)
-    return (-state if state < 0 else state) >> 32
+    return (-state if state < 0 else state) >> 42
+
+
+@c_abi_export("py_gen_delegate")
+def py_gen_delegate(gen):
+    """NEW ref to the iterator that a suspended generator's ``yield from`` or
+    ``await`` waits for, or NULL. The state word has one more than the index
+    of the frame cell that holds it."""
+    if (load_i64(gen, 40) & 3) != 0:
+        return null()
+    state: int = load_i64(gen, 32)
+    cell: int = ((-state if state < 0 else state) >> 22) & 0xFFFFF
+    if cell == 0:
+        return null()
+    frame = gen
+    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) == 0:
+        frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
+    return py_gen_frame_get(frame, cell - 1)
 
 
 @c_abi_export("py_gen_set_state")
@@ -879,7 +905,12 @@ def _gen_sync_build(slots) -> None:
         return
     if ptr_is_null(py_current_exception()) == 0:
         return
-    yielded = py_gen_next(load_ptr(slots, 0))
+    # A StopIteration that the body raises is the caller's, not a return.
+    returned = stack_alloc(8)
+    yielded = py_gen_next_direct(load_ptr(slots, 0), returned)
+    if load_i64(returned, 0) != 0:
+        store_ptr(slots, 8, yielded)
+        return
     store_ptr(slots, 24, yielded)
     if ptr_is_null(yielded) == 0:
         # Preserve the existing explicit boundary for an unresolved dynamic
@@ -896,17 +927,6 @@ def _gen_sync_build(slots) -> None:
         return
     py_incref(error)
     store_ptr(slots, 16, error)
-    stop_type = py_exc_builtin_class(8)
-    if py_exc_matches(load_ptr(slots, 16), stop_type) == 0:
-        return
-    value = py_stop_iteration_value(load_ptr(slots, 16))
-    if ptr_is_null(value):
-        value = global_load_ptr("py_None")
-    py_incref(value)
-    store_ptr(slots, 8, value)
-    # The message is a borrowed field. Its own root precedes clearing TLS or
-    # releasing the StopIteration; either operation can run cleanup.
-    py_clear_exception()
 
 
 @c_abi_export("py_gen_run_may_park_sync")
@@ -916,8 +936,7 @@ def py_gen_run_may_park_sync(gen):
     pcc_gc_frame_enter(global_addr("pcc_gen_sync_frame_map"), slots)
     pcc_gc_store_root(slots, gen)
     _gen_sync_build(slots)
-    # On failure preserve the current exception across root cleanup. A
-    # successfully consumed StopIteration is not restored to TLS.
+    # On failure preserve the current exception across root cleanup.
     failed: int = 1 if ptr_is_null(load_ptr(slots, 8)) else 0
     if failed and ptr_is_null(load_ptr(slots, 16)):
         error = py_current_exception()

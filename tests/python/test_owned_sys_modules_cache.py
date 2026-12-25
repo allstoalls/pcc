@@ -31,7 +31,7 @@ class CacheMemory(_Memory):
             load_i64=self.read_integer, store_i64=self.write, stack_alloc=self.malloc,
             memset=lambda ptr, value, size: ptr.bytes.__setitem__(slice(0, size), bytes([value])*size),
             global_addr=lambda name: name,
-            atomic_load_i64=lambda *_args: self.mutex_bits,
+            atomic_load_i64=self.atomic_load,
             atomic_cas_i64=self.cas_mutex,
             ptr_to_int=lambda value: value, int_to_ptr=lambda value: value,
             pcc_mutex_new=lambda: 1, pcc_mutex_free=lambda _value: None,
@@ -77,6 +77,10 @@ class CacheMemory(_Memory):
         self.incref(value)
         self.write(dest, 0, value)
         return 0
+
+    def atomic_load(self, slot, _offset, _order):
+        # No test here starts the import system.
+        return 0 if slot == "pcc_import_system_started" else self.mutex_bits
 
     def cas_mutex(self, slot, offset, expected, value, *_orders):
         old = self.mutex_bits
@@ -195,7 +199,7 @@ def test_replacement_and_none_entries_are_authoritative_for_import():
     assert not m.frames
 
 
-def test_deletion_releases_cache_owner_and_reinitialization_fails_explicitly():
+def test_deletion_releases_cache_owner_and_the_next_import_makes_another():
     m = CacheMemory()
     calls = []
     m.register("provider", lambda: calls.append("init"))
@@ -204,9 +208,8 @@ def test_deletion_releases_cache_owner_and_reinitialization_fails_explicitly():
     m.decref(m.module_cache.fields.pop("provider"))
     assert not module.alive
     assert m.ns["py_sys_modules_find"](m.cstr("provider")) is None
-    assert m.import_module("provider") is None
-    assert calls == ["init"]
-    assert "per-instance globals" in m.error.text[1]
+    assert m.import_module("provider") is not module
+    assert calls == ["init", "init"] and m.error is None
 
 
 @pytest.mark.parametrize("replacement", (False, True))
@@ -319,6 +322,7 @@ class ExtensionMemory(CacheMemory):
             pcc_capi_is_moduledef=lambda value: int(value is self.definition),
             pcc_capi_module_from_def=lambda _definition, _name, _path: self.new_module(),
             pcc_capi_module_run_exec_slots=self.run_exec,
+            pcc_capi_state_attach_module=lambda _module: None,
             pcc_capi_type_type_ready=lambda: None,
             pcc_capi_publish_exceptions=lambda: 0,
             PyObject_GetAttrString=self.module_getattr,
@@ -340,7 +344,7 @@ class ExtensionMemory(CacheMemory):
             # An owner node's initialized word.
             assert offset == 24 and order == "acquire"
             return self.read(slot, offset)
-        return self.mutex_bits
+        return self.atomic_load(slot, offset, order)
 
     def extension_atomic_store(self, slot, offset, value, order):
         assert isinstance(slot, _Block) and offset == 24 and order == "release"
@@ -473,6 +477,8 @@ def test_extension_init_failure_is_retried_but_initialized_extension_is_not():
             return None
         return m.definition
     m = ExtensionMemory()
+    finished = m.new_module()  # single-phase initialization returns the module
+    m.definition = finished
     m.ns["dynamic_library_symbol"] = lambda _handle, _symbol: init
     assert m.load_extension() is None and m.error.text == "init failed once"
     m.clear_error()
@@ -488,18 +494,18 @@ def test_extension_init_failure_is_retried_but_initialized_extension_is_not():
     assert len(attempts) == 2 and not m.frames
 
 
-def test_extension_deletion_does_not_reuse_a_hidden_private_module_owner():
+def test_extension_definition_makes_another_module_after_deletion():
     m = ExtensionMemory()
     module = m.load_extension()
     m.decref(module)
     m.decref(m.module_cache.fields.pop("extension"))
     assert not module.alive
-    assert m.load_extension() is None
-    assert "reinitialization unavailable" in m.error.text[1]
-    assert m.loads == 1 and not m.frames
+    another = m.load_extension()
+    assert another is not module and m.module_cache.fields["extension"] is another
+    assert m.loads == 2 and m.error is None and not m.frames
 
 
-def test_parent_importing_then_deleting_child_cannot_bypass_reinitialization_guard():
+def test_parent_importing_then_deleting_child_runs_the_child_again():
     m = CacheMemory()
     calls = []
     escaped = []
@@ -508,9 +514,8 @@ def test_parent_importing_then_deleting_child_cannot_bypass_reinitialization_gua
         escaped.append(m.import_module("pkg.child"))
         m.decref(m.module_cache.fields.pop("pkg.child"))
     m.register("pkg", initialize_parent)
-    assert m.import_module("pkg.child") is None
-    assert calls == ["child"]
-    assert "per-instance globals" in m.error.text[1]
+    assert m.import_module("pkg.child") is not escaped[0]
+    assert calls == ["child", "child"] and m.error is None
     assert escaped[0].alive and not m.frames
 
 

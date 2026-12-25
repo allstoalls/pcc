@@ -13,17 +13,19 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PY_FLAG_FUNC_ASYNC, PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY,
     PY_FLAG_FUNC_TRANSPARENT_CALL, PY_FLAG_FUNC_YIELDS, PY_FLAG_IMMORTAL, PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_DICT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START,
+    PY_TYPE_COROUTINE, PY_TYPE_GEN, PYGENOBJECT_CODE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    atomic_cas_i64, atomic_load_i64, atomic_rmw_i32, atomic_store_i64, cstr, global_addr, global_load_ptr, int_to_ptr,
-    is_tagged_int, load_i32, load_i64, load_i8, load_ptr, null, ptr_add, ptr_is_null, ptr_to_int,
-    stack_alloc, store_i64, store_ptr, strlen,
+    atomic_cas_i64, atomic_load_i64, atomic_rmw_i32, atomic_store_i64, cstr, global_addr, global_load_ptr,
+    int_to_ptr, is_tagged_int, load_i32, load_i64, load_i8, load_ptr, malloc, memcpy, null, ptr_add, ptr_is_null,
+    ptr_to_int, stack_alloc, store_i64, store_ptr, strlen,
 )
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_is_cell = extern("pcc_is_cell", (c_ptr,), c_int64)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -40,6 +42,8 @@ py_class_new_builtin = extern(
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -51,6 +55,7 @@ py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_set_field = extern("py_instance_set_field", (c_ptr, c_int32, c_ptr), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -63,6 +68,7 @@ py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 
 # The compiler's words: C strings and integers.
 CODE_MODULE = 0  # the module whose namespace its names are in
@@ -70,11 +76,11 @@ CODE_NAME = 8
 CODE_QUALNAME = 16
 CODE_FILENAME = 24
 CODE_FIRSTLINENO = 32
-CODE_IS_MODULE = 40
+CODE_IS_MODULE = 40  # 1, or 2 for source that exec() runs
 CODE_PUBLIC_MODULE = 48  # __module__
 CODE_FLAGS = 56
 CODE_COUNTS = 64  # arguments + positional-only << 16 + keyword-only << 32
-CODE_VARNAMES = 72  # separated by spaces
+CODE_VARNAMES = 72  # separated by spaces; those in cells after a newline
 # {number of names + number of captures << 32, (name, index of the capture * 2
 # + whether it is the variable's cell)...} or NULL
 CODE_CAPTURED = 80
@@ -90,6 +96,10 @@ _FUNC_DEFINITION = 40
 _FUNC_VECTOR = 48
 _FUNC_ENTRY = 56
 _FUNC_CAPTURES = 64
+_FUNC_MEMBERS = 88  # a dict, see _func_member_dict in py_obj_ops_dispatch
+_CODE_SIZE = 128
+_COROUTINE_NAME = 16
+_COROUTINE_CODE = 64
 
 _VARIADIC = 4
 _VARIADIC_KEYWORDS = 8
@@ -133,13 +143,17 @@ def _tag(value) -> int:
     return load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 
 
+def _word_ends(byte: int) -> int:
+    return 1 if byte == 0 or byte == 10 or byte == 32 else 0
+
+
 def _words(text):
-    """NEW tuple of the words of a C string."""
+    """NEW tuple of the words of a C string's first line."""
     count: int = 0
     at: int = 0
-    if load_i8(text, 0) != 0:
+    if _word_ends(load_i8(text, 0)) == 0:
         count = 1
-    while load_i8(text, at) != 0:
+    while _word_ends(load_i8(text, at)) == 0 or load_i8(text, at) == 32:
         if load_i8(text, at) == 32:
             count = count + 1
         at = at + 1
@@ -148,7 +162,7 @@ def _words(text):
     start: int = 0
     at = 0
     while ptr_is_null(words) == 0 and index < count:
-        while load_i8(text, at) != 0 and load_i8(text, at) != 32:
+        while _word_ends(load_i8(text, at)) == 0:
             at = at + 1
         word = py_str_new(ptr_add(text, start), at - start)
         if ptr_is_null(word) != 0:
@@ -160,6 +174,16 @@ def _words(text):
         at = at + 1
         start = at
     return words
+
+
+def _second_line(text):
+    """The rest of a C string after its first newline, or an empty one."""
+    at: int = 0
+    while load_i8(text, at) != 0:
+        at = at + 1
+        if load_i8(text, at - 1) == 10:
+            break
+    return ptr_add(text, at)
 
 
 def _captured_count(descriptor) -> int:
@@ -271,7 +295,11 @@ def _code_new(descriptor):
     names = load_ptr(descriptor, CODE_VARNAMES)
     if ptr_is_null(names) != 0:
         names = cstr("")
-    status = status | _put(code, cstr("co_varnames"), _words(names))
+    variables = _words(names)
+    if ptr_is_null(variables) == 0:
+        status = status | _put(code, cstr("co_nlocals"), py_int_from_i64(py_tuple_len(variables)))
+    status = status | _put(code, cstr("co_varnames"), variables)
+    status = status | _put(code, cstr("co_cellvars"), _words(_second_line(names)))
     status = status | _put(code, cstr("co_name"), _text(load_ptr(descriptor, CODE_NAME)))
     status = status | _put(code, cstr("co_filename"), _text(load_ptr(descriptor, CODE_FILENAME)))
     status = status | _put(code, cstr("co_firstlineno"), py_int_from_i64(load_i64(descriptor, CODE_FIRSTLINENO)))
@@ -359,13 +387,42 @@ def py_func_set_code(func, code) -> int:
     return 0
 
 
+def _is_source_function(descriptor) -> int:
+    """Whether it is a wrapper of _pcc_eval, which runs source text."""
+    module = load_ptr(descriptor, CODE_PUBLIC_MODULE)
+    if ptr_is_null(module) != 0 or strcmp(module, cstr("_pcc_eval")) != 0:
+        return 0
+    return 1 if strcmp(load_ptr(descriptor, CODE_NAME), cstr("function")) == 0 else 0
+
+
+def _source_member(descriptor, captures, name):
+    """NEW attribute ``name`` of what the evaluator keeps of a function of
+    source text: the one variable of its wrapper."""
+    held = py_tuple_get(captures, 0)
+    first: int = load_i64(load_ptr(descriptor, CODE_CAPTURED), 16)
+    record = py_tuple_get(held, first >> 1)
+    py_decref(held)
+    if _tag(record) == PY_TYPE_LIST:
+        variable = record
+        record = py_list_get(variable, 0)
+        py_decref(variable)
+    member = py_obj_getattr(record, name)
+    py_decref(record)
+    return member
+
+
 @c_abi_export("py_func_globals")
 def py_func_globals(func):
-    """NEW ``func.__globals__``: its module's namespace. NULL without an
-    exception for a function that no definition made."""
+    """NEW ``func.__globals__``: its module's namespace, or the one that
+    source text runs in. NULL without an exception for a function that no
+    definition made."""
     descriptor = py_func_definition(func)
     if ptr_is_null(descriptor) != 0:
         return null()
+    if _is_source_function(descriptor) != 0:
+        captures = pcc_gc_load_ptr(func, ptr_add(func, _FUNC_CAPTURES))
+        if _tag(captures) == PY_TYPE_TUPLE and py_tuple_len(captures) == 2:
+            return _source_member(descriptor, captures, cstr("global_names"))
     namespace = py_module_attrs_dict(load_ptr(descriptor, CODE_MODULE), 1)
     if ptr_is_null(namespace) == 0:
         py_incref(namespace)
@@ -387,6 +444,8 @@ def py_func_closure(func):
         none = global_load_ptr("py_None")
         py_incref(none)
         return none
+    if _is_source_function(descriptor) != 0:
+        return _source_member(descriptor, captures, cstr("closure"))
     held = py_tuple_get(captures, 0)
     cells = py_tuple_new(count)
     index: int = 0
@@ -583,3 +642,88 @@ def py_func_from_code(code, defaults, closure, keyword_defaults):
         py_decref(made)
         return null()
     return made
+
+
+# Functions and generators of source that exec() runs (_pcc_eval) are closures
+# and generators of the evaluator. They show the source's code and names.
+
+
+@c_abi_export("py_source_function_code")
+def py_source_function_code(func, code) -> int:
+    """Make ``code`` the ``__code__`` of ``func``."""
+    members = pcc_gc_load_ptr(func, ptr_add(func, _FUNC_MEMBERS))
+    if ptr_is_null(members) != 0:
+        members = py_dict_new()
+        if ptr_is_null(members) != 0:
+            return -1
+        pcc_gc_store_ptr(func, ptr_add(func, _FUNC_MEMBERS), members)
+        py_decref(members)
+    key = py_str_new(cstr("__code__"), 8)
+    if ptr_is_null(key) != 0:
+        return -1
+    py_dict_set(members, key, code)
+    py_decref(key)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _execution_code_slot(execution):
+    """Where a generator or coroutine has its descriptor, or NULL."""
+    tag: int = _tag(execution)
+    if tag == PY_TYPE_GEN:
+        return ptr_add(execution, PYGENOBJECT_CODE_OFFSET)
+    if tag == PY_TYPE_COROUTINE:
+        return ptr_add(execution, _COROUTINE_CODE)
+    return null()
+
+
+@c_abi_export("py_source_definition_new")
+def py_source_definition_new(execution, texts, flags: int, line: int, counts: int) -> int:
+    """The address of a descriptor like that of ``execution``, a generator or
+    coroutine, with other texts: (name, qualified name, file name, variables
+    separated by spaces). It is never freed: the evaluator keeps one for each
+    set of texts. 0 if there is none."""
+    slot = _execution_code_slot(execution)
+    if ptr_is_null(slot) != 0 or ptr_is_null(load_ptr(slot, 0)) != 0 or _tag(texts) != PY_TYPE_TUPLE:
+        return 0
+    size: int = _CODE_SIZE
+    index: int = 0
+    while index < 4:
+        text = py_tuple_get(texts, index)
+        size = size + strlen(py_str_utf8(text)) + 1
+        py_decref(text)
+        index = index + 1
+    descriptor = malloc(size)
+    if ptr_is_null(descriptor) != 0:
+        return 0
+    memcpy(descriptor, load_ptr(slot, 0), _CODE_SIZE)
+    store_i64(descriptor, CODE_FLAGS, flags)
+    store_i64(descriptor, CODE_FIRSTLINENO, line)
+    store_i64(descriptor, CODE_IS_MODULE, 2)
+    store_i64(descriptor, CODE_COUNTS, counts)
+    store_ptr(descriptor, CODE_CAPTURED, null())
+    store_ptr(descriptor, CODE_OBJECT, null())
+    at: int = _CODE_SIZE
+    index = 0
+    while index < 4:
+        text = py_tuple_get(texts, index)
+        characters = py_str_utf8(text)
+        length: int = strlen(characters) + 1
+        memcpy(ptr_add(descriptor, at), characters, length)
+        py_decref(text)
+        place: int = CODE_NAME + index * C_POINTER_SIZE if index < 3 else CODE_VARNAMES
+        store_ptr(descriptor, place, ptr_add(descriptor, at))
+        at = at + length
+        index = index + 1
+    return ptr_to_int(descriptor)
+
+
+@c_abi_export("py_source_definition_use")
+def py_source_definition_use(execution, address: int) -> None:
+    """Describe a generator or coroutine by that descriptor."""
+    slot = _execution_code_slot(execution)
+    if address == 0 or ptr_is_null(slot) != 0:
+        return
+    descriptor = int_to_ptr(address)
+    store_ptr(slot, 0, descriptor)
+    if _tag(execution) == PY_TYPE_COROUTINE:
+        store_ptr(execution, _COROUTINE_NAME, load_ptr(descriptor, CODE_QUALNAME))

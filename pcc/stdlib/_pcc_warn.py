@@ -8,13 +8,13 @@ import sys as _sys
 from pcc.extern import c_int64, c_obj, c_str, extern
 from pcc.unsafe import ptr_is_null
 
-_linked_module = extern("py_compiled_module_import_by_name", (c_str,), c_obj)
+_linked_module = extern("py_linked_module_import", (c_str,), c_obj)
 error_pending = extern("py_err_occurred", (), c_int64)
 
 _OWN_MODULES = (
-    "_clibrary", "_compression_library", "_pcc_warn", "_posixcall", "_select_darwin", "_select_linux",
-    "_select_posix", "_select_windows", "_signal", "_socket", "_sqlite3",
-    "_ssl", "faulthandler", "fcntl", "nt", "os", "posix", "ssl", "termios", "zlib",
+    "_ast", "_clibrary", "_compression_library", "_pcc_warn", "_posixcall", "_select_darwin",
+    "_select_linux", "_select_posix", "_select_windows", "_signal", "_socket", "_sqlite3",
+    "_ssl", "faulthandler", "fcntl", "nt", "os", "posix", "ssl", "termios", "traceback", "zlib",
 )
 _warned = []
 

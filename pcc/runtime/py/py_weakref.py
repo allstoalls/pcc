@@ -36,6 +36,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_ELLIPSIS,
     PY_TYPE_EXC,
     PY_TYPE_FLOAT,
+    PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_ITER,
@@ -93,12 +94,15 @@ pcc_gc_backend0_is_weak_candidate = extern(
     "pcc_gc_backend0_is_weak_candidate", (c_ptr,), c_int64
 )
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 pcc_class_instance_builtin_payload_slot = extern(
     "pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 py_class_takes_weakrefs = extern("py_class_takes_weakrefs", (c_ptr,), c_int64)
+py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
 py_weakref_is_proxy = extern("py_weakref_is_proxy", (c_ptr,), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -533,6 +537,12 @@ def _weakref_target_refused(target) -> int:
         # Both keep their class at the same offset.
         if py_class_takes_weakrefs(pcc_gc_load_ptr(target, ptr_add(target, PYINSTANCEOBJECT_CLS_OFFSET))) != 0:
             return 0
+    elif tag == PY_TYPE_FUNC:
+        # Functions and bound methods have the list. A slot wrapper, a
+        # method-wrapper and a method descriptor have none.
+        kind: int = py_func_type_tag(target)
+        if kind != -7 and kind != -8 and kind != -9:
+            return 0
     elif not (tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT
               or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_LIST
               or tag == PY_TYPE_DICT or tag == PY_TYPE_TUPLE or tag == PY_TYPE_COMPLEX
@@ -808,6 +818,26 @@ def py_weakref_refs_of(target, out) -> int:
 @c_abi_export("py_weakref_count")
 def py_weakref_count(target) -> int:
     return py_weakref_refs_of(target, null())
+
+
+@c_abi_export("py_weakref_first")
+def py_weakref_first(target):
+    """What the ``__weakref__`` of an instance reads, NEW: its first weak
+    reference or None; NULL when its class keeps none, with an exception only
+    if finding that out raised."""
+    cls = pcc_gc_load_ptr(target, ptr_add(target, PYINSTANCEOBJECT_CLS_OFFSET))
+    if py_class_takes_weakrefs(cls) == 0:
+        return null()
+    refs = py_list_new(0)
+    if ptr_is_null(refs) != 0:
+        return null()
+    if py_weakref_refs_of(target, refs) > 0:
+        first = py_list_get(refs, 0)
+    else:
+        first = _py_none()
+        py_incref(first)
+    py_decref(refs)
+    return first
 
 
 @c_abi_export("py_weakref_callback")

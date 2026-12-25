@@ -333,7 +333,7 @@ class NativeSystemLoweringMixin:
                 self._cstr_global("_pcc_audit", ".pcc.compiled.mod._pcc_audit")
             )
             self._slot_call_runtime_call(
-                "py_compiled_module_import_by_name", (), result_slot=provider,
+                "py_linked_module_import", (), result_slot=provider,
                 suffix_args=(mod_ptr,), span=span,
             )
             module = self.builder.load(provider, name=self._fresh("sys.audit.module"))

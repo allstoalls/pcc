@@ -14,7 +14,7 @@ from pcc.frontends.python.codegen.import_lowering import (
 from pcc.frontends.python.pipeline_import_policy import (
     compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
 )
-from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty
+from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.symbol_names import identifier_symbol
 
@@ -191,7 +191,7 @@ class ModuleGlobalLoweringMixin:
             s, fields = pending.pop()
             if _is_import_stmt(s):
                 if _is_import_from_stmt(s):
-                    import_module = _import_from_module_or_empty(s)
+                    import_module = _absolute_import_from_module(s)
                     # ``continue`` (not ``return``) — the pending queue
                     # may still hold other nested ImportFrom stmts from
                     # sibling control-flow branches. Pre-2026-05-28 these
@@ -305,7 +305,7 @@ class ModuleGlobalLoweringMixin:
                         continue
                     for attr_name, as_name in _import_names_from_stmt(s):
                         if attr_name == "*":
-                            self._plan_unprovided_import_star(import_module)
+                            self._plan_unprovided_import_star(self._resolve_relative_import(s))
                             continue
                         local_name = as_name or attr_name
                         self._plan_unprovided_import_global(

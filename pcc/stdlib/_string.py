@@ -3,6 +3,9 @@
 """
 from __future__ import annotations
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 
 def _index(text):
     """The number that ``text`` writes, or -1."""

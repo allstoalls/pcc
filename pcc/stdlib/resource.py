@@ -6,6 +6,9 @@ from pcc.extern import c_int, extern
 from pcc.stdlib import _structseq
 from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i64
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _page_size = extern("getpagesize", (), c_int)
 
 error = OSError

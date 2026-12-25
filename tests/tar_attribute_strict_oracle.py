@@ -594,7 +594,66 @@ def _static_method_signatures(section, flow, assignments):
             and _exact_address(args[0], assignments, descriptors, '[23 x ptr]') is not None}
 
 
-def _require_method_class_binding(section, initializer_body, symbol):
+def _method_code_descriptors(section, method_name, argument_names):
+    """Recognize this method's initial code descriptor, not just its label.
+
+    The actual static constructor takes this sixteen-word runtime object
+    rather than independent module/qualname arguments. The first twelve
+    words are compiler metadata; the final four runtime words start null.
+    """
+    definitions = {}
+    for match in _GLOBAL.finditer(section):
+        name = '@' + match['symbol'].strip('"')
+        definitions.setdefault(name, []).append(match['value'])
+    public_module = (_UNSAFE, '__main__')
+    words = {
+        0: (_UNSAFE,),
+        1: (method_name,),
+        2: ('UnsafeIntrinsicMixin.' + method_name,),
+        6: public_module,
+        9: (' '.join(argument_names),),
+    }
+    literals = {value: _binding_cstrings(section, value)
+                for values in words.values() for value in values}
+    filenames = {}
+    for name, values in definitions.items():
+        if len(values) != 1:
+            continue
+        match = re.fullmatch(r'internal\s+constant\s+\[(\d+) x i8\]\s+c"((?:\\[0-9A-Fa-f]{2})+)"', values[0])
+        if match is not None and int(match[1]) > 1 and len(match[2]) == 3 * int(match[1]) and match[2].endswith('\\00'):
+            filenames[name] = '[' + match[1] + ' x i8]'
+    descriptors = set()
+    for name, values in definitions.items():
+        if len(values) != 1:
+            continue
+        match = re.fullmatch(r'internal\s+global\s+\[16 x ptr\]\s+\[(.*)\]', values[0])
+        if match is None:
+            continue
+        cells = _arguments(match[1])
+        if len(cells) != 16:
+            continue
+        if not all(any(_exact_address(cells[index], {}, literals[value],
+                                     '[' + str(len(value.encode()) + 1) + ' x i8]') is not None
+                       for value in allowed) for index, allowed in words.items()):
+            continue
+        if not any(_exact_address(cells[3], {}, {filename}, ty) is not None
+                   for filename, ty in filenames.items()):
+            continue
+        # These four real methods have ordinary positional arguments, no
+        # captures or docs, and no async/generator role. The source uses
+        # future annotations; the minimal actual witness need not.
+        if (not re.fullmatch(r'ptr inttoptr \(i64 [1-9]\d* to ptr\)', cells[4])
+                or cells[5] != 'ptr inttoptr (i64 0 to ptr)'
+                or cells[7] not in ('ptr inttoptr (i64 134217731 to ptr)',
+                                    'ptr inttoptr (i64 150994947 to ptr)')
+                or cells[8] != f'ptr inttoptr (i64 {len(argument_names)} to ptr)'
+                or any(cell != 'ptr null' for cell in cells[10:])):
+            continue
+        descriptors.add(name)
+    return descriptors
+
+
+def _require_method_class_binding(section, initializer_body, symbol, *, require_metadata=False):
     """Prove this real unsafe method's callable, signature and class owner."""
     assert symbol in (MUTATION_METHOD, DISPATCH_METHOD, _POINTER_ARGUMENT_METHOD, _PLATFORM_TEXT_METHOD)
     short_signature = symbol in (_POINTER_ARGUMENT_METHOD, _PLATFORM_TEXT_METHOD)
@@ -636,10 +695,8 @@ def _require_method_class_binding(section, initializer_body, symbol):
     signatures |= _static_method_signatures(section, flow, assignments)
     descriptors = _static_method_signature_descriptors(section, argument_names)
     projected = _static_method_signature_descriptors(section, argument_names, projected=True)
-    modules = {value: _binding_cstrings(section, value) for value in (_UNSAFE, '__main__')}
-    qualname = 'UnsafeIntrinsicMixin.' + method_name
-    qualnames = _binding_cstrings(section, qualname)
-    for _status, callee, args, line in flow.calls:
+    codes = _method_code_descriptors(section, method_name, argument_names)
+    for constructor_index, (_status, callee, args, line) in enumerate(flow.calls):
         if not line.startswith('call i64 '):
             continue
         if callee == 'py_func_new_signature_slots':
@@ -649,32 +706,44 @@ def _require_method_class_binding(section, initializer_body, symbol):
                 continue
             entry, name, output = args[2], args[3], args[4]
         elif callee == 'py_func_new_static_def':
-            # This runtime ABI builds empty captures and the same signature
-            # under its own roots. Trace the caller's owned output in argument
-            # 8, never the status or optional definition cache.
-            if (len(args) != 9
-                    or not all(args[index].startswith('ptr ') for index in (0, 1, 2, 3, 4, 5, 7, 8))
-                    or args[5] != 'ptr null' or args[7] != 'ptr null'
-                    or args[6] != 'i64 0'
-                    or not re.fullmatch(r'ptr\s+[@%](?:"[^"]+"|[\w.$]+)', args[8])
+            # The current eight-argument ABI owns captures, signature and
+            # code metadata under its roots. Argument 7 is the caller's
+            # owning output, not status, code definition or cache.
+            if (len(args) != 8
+                    or not all(args[index].startswith('ptr ') for index in (0, 1, 2, 3, 4, 6, 7))
+                    or args[4] != 'ptr null' or args[6] != 'ptr null'
+                    or args[5] != 'i64 0'
+                    or not re.fullmatch(r'ptr\s+[@%](?:"[^"]+"|[\w.$]+)', args[7])
                     or (_exact_address(args[2], assignments, descriptors, descriptor_type) is None
                         and _exact_address(args[2], assignments, projected, projected_type) is None)
-                    or not any(_exact_address(args[3], assignments, literals,
-                                              '[' + str(len(value) + 1) + ' x i8]') is not None
-                               for value, literals in modules.items())
-                    or _exact_address(args[4], assignments, qualnames,
-                                      '[' + str(len(qualname) + 1) + ' x i8]') is None):
+                    or len(codes) != 1
+                    or _exact_address(args[3], assignments, codes, '[16 x ptr]') is None):
                 continue
-            entry, name, output = args[0], args[1], args[8]
+            entry, name, output = args[0], args[1], args[7]
         else:
             continue
         if (_exact_address(entry, assignments, {'@' + symbol + '_method_native_adapter'}, '') is None
                 or _exact_address(name, assignments, names, '[' + str(len(method_name) + 1) + ' x i8]') is None):
             continue
         callable_roots = {'*' + token for token in _tokens(output)}
+        after = constructor_index
+        if require_metadata and callee == 'py_func_new_signature_slots':
+            # The real non-static route initializes metadata on this same
+            # result slot before handing its value to the class. Keep the
+            # older small signature-only model witnesses separate.
+            metadata = [index for index, (_result, operation, operands, instruction) in enumerate(flow.calls)
+                        if index > constructor_index and operation == 'py_func_init_metadata_slots'
+                        and instruction.startswith('call i64 ') and len(operands) == 2
+                        and all(arg.startswith('ptr ') for arg in operands)
+                        and _binding_origin(flow, operands[0], _tokens(output))
+                        and len(codes) == 1
+                        and _exact_address(operands[1], assignments, codes, '[16 x ptr]') is not None]
+            if len(metadata) != 1:
+                continue
+            after = metadata[0]
         setters = {}
-        for _result, setter, operands, _ in flow.calls:
-            if (setter in ('py_class_add_method', 'py_class_setattr_raw') and len(operands) == 3
+        for index, (_result, setter, operands, _) in enumerate(flow.calls):
+            if (index > after and setter in ('py_class_add_method', 'py_class_setattr_raw') and len(operands) == 3
                     and _exact_address(operands[1], assignments, names, '[' + str(len(method_name) + 1) + ' x i8]') is not None
                     and _binding_origin(flow, operands[2], callable_roots)
                     and _binding_origin(flow, operands[0], classes)):

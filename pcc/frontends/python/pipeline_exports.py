@@ -366,6 +366,26 @@ def function_declared_module_names(body) -> set:
     return set(counts)
 
 
+def deleted_module_names(body) -> set:
+    """Names that a ``del`` statement of the module body unbinds."""
+    from pcc.frontends.python.py_ast import (
+        ClassDef as _ClassDef, Delete as _Delete, FuncDef as _FuncDef, Name as _Name,
+    )
+
+    names: set = set()
+    pending = [body]
+    while pending:
+        for stmt in pending.pop():
+            if _closed_world_is_node(stmt, _Delete):
+                for target in _py_ast_field_value(stmt, "targets", ()):
+                    if _closed_world_is_node(target, _Name):
+                        names.add(_py_ast_field_value(target, "ident", ""))
+            elif not _closed_world_is_node(stmt, (_FuncDef, _ClassDef)):
+                for field in ("body", "else_body", "finally_body", "handlers"):
+                    pending.append(_py_ast_field_value(stmt, field, ()))
+    return names
+
+
 def function_bound_module_names(body) -> set:
     """Module names that only a function binds, after a ``global`` statement."""
     counts: dict = {}
@@ -1401,19 +1421,24 @@ def annotation_module_bindings(module):
     Class lookup must still consult the exact external export. Rebindings and
     ambiguous star imports invalidate earlier namespace aliases.
     """
+    bindings = {}
+    _bind_annotation_modules(module.body, module.name, bindings)
+    return bindings
+
+
+def _bind_annotation_modules(body, module_name, bindings) -> None:
     from pcc.frontends.python.py_ast import Assign, ClassDef, FuncDef, Import, ImportFrom
     from pcc.frontends.python.pipeline_closed_world import (
         _closed_world_module_block_assign_targets, _resolve_ast_import_from_module,
     )
 
-    bindings = {}
-    for statement in module.body:
+    for statement in body:
         if _closed_world_is_node(statement, Import):
             for imported, alias in statement.names:
                 local = alias or imported.split(".", 1)[0]
                 bindings[local] = imported if alias else local
         elif _closed_world_is_node(statement, ImportFrom):
-            owner = _resolve_ast_import_from_module(statement.span.file, module.name, statement)
+            owner = _resolve_ast_import_from_module(statement.span.file, module_name, statement)
             for imported, alias in statement.names:
                 if imported == "*":
                     bindings.clear()
@@ -1433,7 +1458,6 @@ def annotation_module_bindings(module):
         elif not (_closed_world_is_node(statement, Assign) and not statement.has_value):
             for local in _closed_world_module_block_assign_targets(statement):
                 bindings.pop(local, None)
-    return bindings
 
 
 def _protocol_base_path(base, bindings) -> str:
@@ -1453,26 +1477,37 @@ def _protocol_base_path(base, bindings) -> str:
 
 
 def protocol_class_names(module, bindings=None) -> set:
-    """Top-level classes that list typing.Protocol among their bases.
+    """Classes that list typing.Protocol among their bases, at the top level
+    or in an ``if`` statement there, such as ``if TYPE_CHECKING:``.
 
     PEP 544 (https://peps.python.org/pep-0544/): such a class is a protocol;
     any object with its members satisfies an annotation naming it, without
     deriving from it. A class that derives from a protocol without listing
     Protocol again is an ordinary nominal class.
     """
-    from pcc.frontends.python.py_ast import ClassDef
-
     if bindings is None:
         bindings = annotation_module_bindings(module)
     names = set()
-    for statement in module.body:
+    _add_protocol_class_names(module.body, module.name, bindings, names)
+    return names
+
+
+def _add_protocol_class_names(body, module_name, bindings, names) -> None:
+    from pcc.frontends.python.py_ast import ClassDef, If
+
+    for statement in body:
+        if _closed_world_is_node(statement, If):
+            for block in (statement.body, statement.else_body):
+                inner = dict(bindings)
+                _bind_annotation_modules(block, module_name, inner)
+                _add_protocol_class_names(block, module_name, inner, names)
+            continue
         if not _closed_world_is_node(statement, ClassDef):
             continue
         for base in statement.bases:
             path = _protocol_base_path(base, bindings)
             if path == "typing.Protocol" or path == "typing_extensions.Protocol":
                 names.add(statement.name)
-    return names
 
 
 def _codegen_annotation_module_bindings(module, cache: list):
@@ -2141,7 +2176,8 @@ def _native_export_from_owned_wire(value):
 # called ``copy`` does not refer to the module ``copy``.
 _NAME_ONLY_EXPORT_FIELDS = frozenset((
     "attribute_names", "base_names", "class_name", "class_none_defaults", "dataclass_spec",
-    "descendant_methods", "docstring", "export_name", "export_names", "field_names", "ident", "name",
+    "assigned_methods", "descendant_methods", "descendant_moved_fields", "docstring", "export_name",
+    "export_names", "field_names", "ident", "inner_moved_fields", "inner_subclass_names", "name",
 ))
 
 

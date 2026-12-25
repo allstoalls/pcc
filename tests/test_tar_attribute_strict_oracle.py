@@ -1549,13 +1549,22 @@ def _static_constructor_binding_fixture():
         return f'{name} = internal constant [{len(value.encode()) + 1} x i8] c"{data}"\n'
 
     section += cstring('@static_module', oracle._UNSAFE)
+    section += cstring('@static_public_module', '__main__')
+    section += cstring('@static_file', 'methods.py')
+    section += cstring('@static_varnames', 'self intrinsic expr')
     calls = [call for call in oracle._Flow(body).calls if call[1] == 'py_func_new_signature_slots']
     assert len(calls) == 2
     for index, (_status, _callee, args, line) in enumerate(calls):
         method = (oracle.MUTATION_METHOD, oracle.DISPATCH_METHOD)[index][len(oracle._METHOD_PREFIX):]
+        section += cstring(f'@static_code_name{index}', method)
         section += cstring(f'@static_qualname{index}', 'UnsafeIntrinsicMixin.' + method)
+        section += (f'@static_code{index} = internal global [16 x ptr] [ptr @static_module, '
+                    f'ptr @static_code_name{index}, ptr @static_qualname{index}, ptr @static_file, '
+                    'ptr inttoptr (i64 1 to ptr), ptr inttoptr (i64 0 to ptr), ptr @static_public_module, '
+                    'ptr inttoptr (i64 134217731 to ptr), ptr inttoptr (i64 3 to ptr), ptr @static_varnames, '
+                    'ptr null, ptr null, ptr null, ptr null, ptr null, ptr null]\n')
         replacement = (f'call i64 @py_func_new_static_def({args[2]}, {args[3]}, ptr %descriptor, '
-                       f'ptr @static_module, ptr @static_qualname{index}, ptr null, i64 0, ptr null, {args[4]})')
+                       f'ptr @static_code{index}, ptr null, i64 0, ptr null, {args[4]})')
         assert line in body
         body = body.replace(line, replacement, 1)
     return section, body
@@ -1679,16 +1688,18 @@ _STATIC_CONSTRUCTOR_SHARED_DAMAGES = tuple(
     if damage not in ('build_arity', 'build_type', 'build_argument_type', 'unused_build', 'mixed_signature_root')
 )
 _STATIC_CONSTRUCTOR_DAMAGES = (
-    'arity', 'return_type', *(f'argument_type_{index}' for index in range(9)),
-    'entry', 'name', 'descriptor', 'module', 'qualname', 'doc', 'role',
-    'auto_park_role', 'continuation_role', 'cache',
+    'arity', 'return_type', *(f'argument_type_{index}' for index in range(8)),
+    'entry', 'name', 'descriptor', 'definition', 'offset_definition',
+    'module', 'qualname', 'code_name', 'public_module', 'code_counts', 'code_flags',
+    'code_is_module', 'code_varnames', 'duplicate_code_descriptor', 'bad_code_layout',
+    'doc', 'role', 'auto_park_role', 'continuation_role', 'cache',
     'null_output', 'offset_output', 'detached_output', 'status_value', 'dormant_constructor',
 )
 
 
 def _check_static_constructor_binding_rejects_damage(damage):
     section, body = _static_constructor_binding_fixture()
-    original = body
+    original = (section, body)
     _status, _callee, args, line = next(call for call in oracle._Flow(body).calls
                                       if call[1] == 'py_func_new_static_def')
     damaged = list(args)
@@ -1696,29 +1707,48 @@ def _check_static_constructor_binding_rejects_damage(damage):
         damaged.append('ptr null')
     elif damage.startswith('argument_type_'):
         index = int(damage.rsplit('_', 1)[1])
-        damaged[index] = ('ptr ' if index == 6 else 'i64 ') + args[index].split(' ', 1)[1]
+        damaged[index] = ('ptr ' if index == 5 else 'i64 ') + args[index].split(' ', 1)[1]
     elif damage == 'return_type':
         body = body.replace(line, line.replace('call i64 ', 'call ptr '), 1)
     elif damage == 'status_value':
         body = body.replace('store ptr %callable0,', 'store ptr %status0,', 1)
     elif damage == 'dormant_constructor':
         body = body.replace(line, line.replace('@py_func_new_static_def(', '@unrelated('), 1)
-        body += '  %unused_status = ' + line.replace(args[8], 'ptr %unused_output') + '\n'
+        body += '  %unused_status = ' + line.replace(args[7], 'ptr %unused_output') + '\n'
+    elif damage in ('module', 'qualname', 'code_name', 'public_module', 'code_counts',
+                    'code_flags', 'code_is_module', 'code_varnames', 'duplicate_code_descriptor', 'bad_code_layout'):
+        definition = next(line for line in section.splitlines() if line.startswith('@static_code0 ='))
+        if damage == 'duplicate_code_descriptor':
+            section += definition + '\n'
+        else:
+            old, new = {
+                'module': ('ptr @static_module', 'ptr @static_qualname0'),
+                'qualname': ('ptr @static_qualname0', 'ptr @static_qualname1'),
+                'code_name': ('ptr @static_code_name0', 'ptr @static_code_name1'),
+                'public_module': ('ptr @static_public_module', 'ptr @static_qualname0'),
+                'code_counts': ('ptr inttoptr (i64 3 to ptr)', 'ptr inttoptr (i64 2 to ptr)'),
+                'code_flags': ('ptr inttoptr (i64 134217731 to ptr)', 'ptr inttoptr (i64 3 to ptr)'),
+                'code_is_module': ('ptr inttoptr (i64 0 to ptr)', 'ptr inttoptr (i64 1 to ptr)'),
+                'code_varnames': ('ptr @static_varnames', 'ptr @static_file'),
+                'bad_code_layout': ('[16 x ptr]', '[15 x ptr]'),
+            }[damage]
+            assert definition.count(old) == 1
+            section = section.replace(definition, definition.replace(old, new, 1), 1)
     else:
         index, value = {
             'entry': (0, 'ptr @wrong_adapter'), 'name': (1, 'ptr @static_module'),
-            'descriptor': (2, 'ptr %unrelated'), 'module': (3, args[4]),
-            'qualname': (4, args[3]), 'doc': (5, 'ptr %unrelated'),
-            'role': (6, 'i64 1'), 'auto_park_role': (6, 'i64 8388608'),
-            'continuation_role': (6, 'i64 67108864'), 'cache': (7, 'ptr %publication0'),
-            'null_output': (8, 'ptr null'),
-            'offset_output': (8, 'ptr getelementptr ([2 x ptr], ptr %output0, i64 0, i64 1)'),
-            'detached_output': (8, 'ptr %unrelated'),
+            'descriptor': (2, 'ptr %unrelated'), 'definition': (3, 'ptr @static_code1'),
+            'offset_definition': (3, 'ptr getelementptr inbounds ([16 x ptr], ptr @static_code0, i32 0, i32 1)'),
+            'doc': (4, 'ptr %unrelated'), 'role': (5, 'i64 1'),
+            'auto_park_role': (5, 'i64 8388608'), 'continuation_role': (5, 'i64 67108864'),
+            'cache': (6, 'ptr %publication0'),
+            'null_output': (7, 'ptr null'), 'offset_output': (7, 'ptr getelementptr ([2 x ptr], ptr %output0, i64 0, i64 1)'),
+            'detached_output': (7, 'ptr %unrelated'),
         }[damage]
         damaged[index] = value
     if damaged != args:
         body = body.replace(line, 'call i64 @py_func_new_static_def(' + ', '.join(damaged) + ')', 1)
-    assert body != original, (damage, 'ineffective mutation')
+    assert (section, body) != original, (damage, 'ineffective mutation')
     with pytest.raises(AssertionError, match='not bound to real class'):
         oracle.require_tar_unsafe_methods(_source(), section, body, require_definition)
 
@@ -1785,16 +1815,59 @@ def _check_real_three_argument_method_bindings_use_both_signature_representation
     assert not any(callee == 'py_static_aggregate_build' for _, callee, _, _ in flow.calls)
     assert any(callee == 'py_tuple_new' and args == ['i64 5'] for _, callee, args, _ in flow.calls) != static
     helper = getattr(oracle, '_require_method_class_binding', None)
+    real_binding_mutations = 0
     if helper is None:
         # Running this same probe against the exact preimage must fail at the
         # old class-binding assertion, before the deliberately small bodies'
         # unrelated production diagnostic checks.
         oracle.require_tar_unsafe_methods(_source(), section, body, require_definition)
     else:
-        for symbol in (oracle.MUTATION_METHOD, oracle.DISPATCH_METHOD):
-            helper(section, body, symbol)
+        methods = (oracle.MUTATION_METHOD, oracle.DISPATCH_METHOD)
+        calls = [call for call in flow.calls if call[1] == constructor]
+        for symbol in methods:
+            helper(section, body, symbol, require_metadata=True)
+        # Mutate the actual emitted SSA, not a replacement construction
+        # model. Both callable owners are real but they are not interchangeable.
+        output_index = 7 if static else 4
+        outputs = [call[2][output_index] for call in calls]
+        assert outputs[0] != outputs[1]
+        roots = [{'*' + token for token in oracle._tokens(value)} for value in outputs]
+        publications = [[call for call in flow.calls
+                         if call[1] in ('py_class_add_method', 'py_class_setattr_raw')
+                         and len(call[2]) == 3 and oracle._binding_origin(flow, call[2][2], root)]
+                        for root in roots]
+        assert all({call[1] for call in rows} == {'py_class_add_method', 'py_class_setattr_raw'}
+                   for rows in publications)
+        code_calls = calls if static else [
+            next(call for call in flow.calls if call[1] == 'py_func_init_metadata_slots'
+                 and call[2][0] == value) for value in outputs
+        ]
+        code_index = 3 if static else 1
+        first, other = code_calls
+        first_code, other_code = first[2][code_index], other[2][code_index]
+        assert first_code != other_code
+        damages = [
+            (first[3], first[3].replace(first_code, other_code, 1)),
+        ]
+        if not static:
+            # The code descriptor belongs to the constructor output, not
+            # just some successful metadata call for a different method.
+            damages.append((first[3], first[3].replace(outputs[0], outputs[1], 1)))
+        setter = next(call for call in publications[0] if call[1] == 'py_class_setattr_raw')
+        other_setter = next(call for call in publications[1] if call[1] == 'py_class_setattr_raw')
+        damages.extend((
+            (setter[3], setter[3].replace(setter[2][2], other_setter[2][2], 1)),
+            (setter[3], setter[3].replace(setter[2][0], 'ptr null', 1)),
+        ))
+        for original, damaged in damages:
+            assert original != damaged and body.count(original) == 1
+            with pytest.raises(AssertionError, match='not bound to real class'):
+                helper(section, body.replace(original, damaged, 1), methods[0], require_metadata=True)
+            real_binding_mutations += 1
+        assert real_binding_mutations == (3 if static else 4)
     return {"static": static, "constructor": constructor, "ir_bytes": output.stat().st_size,
-            "ir_sha256": hashlib.sha256(section.encode()).hexdigest(), "native_execution": False}
+            "ir_sha256": hashlib.sha256(section.encode()).hexdigest(),
+            "rejected_real_binding_mutations": real_binding_mutations, "native_execution": False}
 
 
 @pytest.mark.parametrize('damage', ('none', 'wrong_attribute', 'detached_callable',

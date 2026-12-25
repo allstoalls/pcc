@@ -34,7 +34,9 @@ from pcc.frontends.python.class_body_statements import (
     run_call_parts,
     run_function_declared_names,
 )
-from pcc.frontends.python.codegen.class_body_scope import class_nested_scope_env
+from pcc.frontends.python.codegen.class_body_scope import (
+    class_nested_scope_env, delegate_class_frame, enter_class_body_frame,
+)
 from pcc.frontends.python.codegen.code_descriptors import public_module_name
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
@@ -466,8 +468,12 @@ def emit_namespace_class(lowering, cd, info):
     saved_scope = enter_namespace_scope(
         lowering, info, namespace, cd.body, (), lowering._class_source_qualname(cd),
     )
+    saved_frame = enter_class_body_frame(parent, lowering._class_source_name(cd), span)[0]
     try:
         body.run()
+        # The roots of the body stay held, so an error of the class statement
+        # itself leaves through the block that makes its entry.
+        delegate_class_frame(parent)
         if cell is not None:
             body.store("__classcell__", cell, span)
         if written is not None and "__orig_bases__" not in info.namespace_names:
@@ -497,6 +503,7 @@ def emit_namespace_class(lowering, cd, info):
         )
         parent._slot_call_check_status(status, "dataclass declaration defaults", span)
     roots.release_to(1)
+    parent._class_body_frame = saved_frame
     return roots.take_only()
 
 

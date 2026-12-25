@@ -25,11 +25,13 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     ("rebound_star_imports", "star_imported_names"),
     ("replaced_definitions", "replaced_provider"),
     ("assigned_variables", "assigned_settings"),
+    ("assigned_bases", "assigned_bases_provider"),
     ("rebound_modules", "rebound_module_provider"),
     ("replaced_methods", "replaced_method_provider"),
     ("deleted_class_names", "deleted_class_provider"),
     ("replaced_star_names", "replaced_star_provider replaced_star_source"),
     ("converted_star_names", "converted_star_provider converted_star_source"),
+    ("reimported_modules", "reimported_provider"),
     ("platform_star_imports", "platform_star_provider platform_star_parts platform_star_windows"),
 ])
 def test_program_matches_cpython(program, provider, tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
@@ -184,4 +186,4 @@ def test_export_workers_lift_replaced_definitions_and_star_imports_again(tmp_pat
     assert defined("provider") == ["__pcc_def1__hook", "other", "Box"]
     assert _replaced_by_other_modules(results) == {}
     edges = (tmp_path / "export_0.tsv").read_text().split("\t")[2].strip()
-    assert _read_global_writes_wire(edges)[2] == {"provider": ["time", "other", "Box"]}
+    assert _read_global_writes_wire(edges)[2] == {"provider": ["time", "other", "Box", "__bases__"]}
