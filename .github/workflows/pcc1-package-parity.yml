@@ -2512,7 +2512,8 @@ jobs:
           identity = {"repository": os.environ["GITHUB_REPOSITORY"], "sha": os.environ["GITHUB_SHA"],
                       "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
           run_id, attempt = int(identity["run_id"]), int(identity["run_attempt"])
-          base = os.environ["GITHUB_API_URL"] + "/repos/" + identity["repository"] + "/actions/runs/" + str(run_id)
+          repo_api = os.environ["GITHUB_API_URL"] + "/repos/" + identity["repository"]
+          base = repo_api + "/actions/runs/" + str(run_id)
           planned = json.loads(os.environ["PLANNED_JOBS"])
           producers = {
               "macos-arm64": "macOS arm64 native pcc1 and installed wheel",
@@ -2558,6 +2559,59 @@ jobs:
                       return rows
               raise ValueError("inventory page bound exceeded")
 
+          def named_artifact(name, evidence, rows, *, ids_key="artifact_ids"):
+              evidence[ids_key] = [row["id"] for row in rows]
+              if any(row["name"] != name for row in rows) or len(rows) > 1:
+                  raise ValueError("stale or ambiguous artifact")
+              if not rows:
+                  return False
+              row = rows[0]
+              if row["workflow_run"]["id"] != run_id or type(row["expired"]) is not bool:
+                  raise ValueError("artifact identity differs")
+              evidence["artifact_id"] = row["id"]
+              evidence["status"] = "EXPIRED" if row["expired"] else "PRESENT"
+              return True
+
+          def cancelled_before_runner(row, platform, job_id):
+              # A run canceled on a runner may have uploaded successfully. Only
+              # the complete, exact terminal no-dispatch record is evidence
+              # that this producer could not have uploaded a Stage1 artifact.
+              return (type(row) is dict and type(row.get("id")) is int and row["id"] == job_id
+                      and row.get("name") == producers[platform]
+                      and type(row.get("run_id")) is int and row["run_id"] == run_id
+                      and type(row.get("run_attempt")) is int and row["run_attempt"] == attempt
+                      and row.get("head_sha") == identity["sha"]
+                      and row.get("status") == "completed" and row.get("conclusion") == "cancelled"
+                      and type(row.get("completed_at")) is str and bool(row["completed_at"])
+                      and type(row.get("steps")) is list and not row["steps"]
+                      and type(row.get("runner_id")) is int and row["runner_id"] == 0
+                      and type(row.get("runner_group_id")) is int and row["runner_group_id"] == 0
+                      and row.get("runner_name") == "" and row.get("runner_group_name") == "")
+
+          def confirm_cancelled_before_runner(row, platform, evidence):
+              job_id = row["id"]
+              # Independent raw single-job GET, never an untrusted Link URL.
+              request = Request(repo_api + "/actions/jobs/" + str(job_id), headers={
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              })
+              with urlopen(request, timeout=10) as response:
+                  if response.status != 200:
+                      raise ValueError("incomplete terminal job response")
+                  detail = json.load(response)
+              if (not cancelled_before_runner(detail, platform, job_id)
+                      or detail["completed_at"] != row["completed_at"]):
+                  raise ValueError("terminal no-runner job evidence differs")
+              fields = ("id", "name", "run_id", "run_attempt", "head_sha", "status", "conclusion",
+                        "completed_at", "steps", "runner_id", "runner_name", "runner_group_id", "runner_group_name")
+              evidence["cancelled_no_runner"] = {key: detail[key] for key in fields}
+              # Recheck the exact name after terminal proof. A now-visible
+              # valid artifact still schedules unchanged strict admission.
+              rows = census("/artifacts", "artifacts", {"name": evidence["name"]})
+              if not named_artifact(evidence["name"], evidence, rows, ids_key="artifact_ids_after_terminal"):
+                  evidence["status"] = "CANCELLED_NO_RUNNER_NO_ARTIFACT"
+
           checks, no_artifact = {}, []
           for platform in sorted({row["platform"] for row in planned}):
               name = "stage1-native-" + platform + "-" + identity["sha"] + "-" + identity["run_attempt"]
@@ -2565,20 +2619,11 @@ jobs:
               checks[platform] = evidence
               try:
                   rows = census("/artifacts", "artifacts", {"name": name})
-                  evidence["artifact_ids"] = [row["id"] for row in rows]
-                  if any(row["name"] != name for row in rows) or len(rows) > 1:
-                      raise ValueError("stale or ambiguous artifact")
-                  if not rows:
+                  if not named_artifact(name, evidence, rows):
                       # A successful upload can be temporarily absent from the
-                      # REST inventory. Prove the producer skipped its upload
+                      # REST inventory. Require independent terminal proof
                       # before treating zero named results as no prerequisite.
                       no_artifact.append(platform)
-                      continue
-                  row = rows[0]
-                  if row["workflow_run"]["id"] != run_id or type(row["expired"]) is not bool:
-                      raise ValueError("artifact identity differs")
-                  evidence["artifact_id"] = row["id"]
-                  evidence["status"] = "EXPIRED" if row["expired"] else "PRESENT"
               except (OSError, ValueError, KeyError, TypeError) as error:
                   evidence["error"] = type(error).__name__
 
@@ -2598,6 +2643,12 @@ jobs:
                       row = matches[0]
                       evidence["producer_job_id"] = row["id"]
                       evidence["producer_job_conclusion"] = row.get("conclusion")
+                      if cancelled_before_runner(row, platform, row["id"]):
+                          try:
+                              confirm_cancelled_before_runner(row, platform, evidence)
+                          except (OSError, ValueError, KeyError, TypeError) as error:
+                              evidence["error"] = type(error).__name__
+                          continue
                       steps = row.get("steps")
                       if type(steps) is not list or any(type(step) is not dict for step in steps):
                           evidence["error"] = "incomplete producer step inventory"
@@ -2618,12 +2669,13 @@ jobs:
           partitions = collections.defaultdict(list)
           scheduled = []
           statuses = {"ABSENT": "UNRUN_PREREQUISITE", "EXPIRED": "UNRUN_PREREQUISITE",
+                      "CANCELLED_NO_RUNNER_NO_ARTIFACT": "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT",
                       "PRESENT": "SCHEDULED_FOR_ADMISSION", "UNKNOWN": "SCHEDULED_PREREQUISITE_UNKNOWN"}
           for row in planned:
               platform = row["platform"]
               verdict = statuses[checks[platform]["status"]]
               partitions[platform, row["marker"], row["partition"]].append(row)
-              if verdict != "UNRUN_PREREQUISITE":
+              if verdict not in ("UNRUN_PREREQUISITE", "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT"):
                   scheduled.append(row)
           status = "READY" if all(row["status"] == "PRESENT" for row in checks.values()) else "UNRESOLVED"
           receipt = {
