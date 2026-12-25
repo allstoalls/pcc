@@ -92,7 +92,7 @@ def instantiate_body(parser, instance, request_coord):
     if has_tu_local_type(types, unnamed_namespaces=False):
         raise CppDiagnostic("cpp.unsupported.class-linkage",
                             "template arguments with internal or no linkage are not implemented", request_coord)
-    scope = parameter_scope(origin.class_definition.scope, origin.template_parameters, arguments)
+    scope = parameter_scope(origin.class_definition.scope, origin.body_parameters, arguments)
     body_scope = Scope(scope)
     body_scope.forbidden_redeclarations = frozenset(scope.names)
     tokens = origin.member_tokens if origin.retained_body is None else origin.retained_body

@@ -423,9 +423,19 @@ A class partial specialization can have several packs, as in `struct S<R(A...)>`
 The arguments of a specialization tell which lengths are possible, and each becomes an
 ordinary partial specialization. Between two that match, a parameter that is no pack is
 more specialized than an expansion ([temp.class.order]). `<utility>` builds
-`make_index_sequence` on these forms. Several bases `T...`, template-template parameters
+`make_index_sequence` on these forms. Several bases `T...`
 and member class templates with a pack are diagnosed, and so is a member that is defined outside its class
 ([class pack tests](../tests/cpp/test_cpp_class_parameter_packs.py)).
+
+A template parameter can be a template itself, as in `template<template<class> class C>`
+(`template_template_parameters.py`). The argument is a class template or an alias template that
+accepts what the parameter accepts, so its other parameters need defaults. A partial specialization
+and a call deduce `C<T>` from a specialization. The arguments that `C<T>` leaves out must be the
+defaults (CWG 2398). A specialization or a function whose list matches only because a pack of the
+argument takes several parameters comes after all others, as in the reference compiler. A pack of
+such parameters, a default in their list and a value parameter there whose type depends on another
+parameter are diagnosed
+([template template parameter tests](../tests/cpp/test_cpp_template_template_parameters.py)).
 
 A function template, a member template or a constructor template can have packs of
 types or of constants (`parameter_packs.py`), several when the call deduces each of them, as in
@@ -1254,7 +1264,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Types and names | Remaining fundamental types/literals, extended long-double values/call ABI, volatile, multilevel pointers/references/arrays, remaining recursive declarators, namespaces, qualified/dependent lookup, using declarations, ADL and access checks |
 | Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
-| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
+| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |

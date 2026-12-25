@@ -31,8 +31,8 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.template_defaults import check_defaults, has_default, merge_defaults
 from pcc.frontends.cpp.templates import (
-    ArrayBoundPattern, IntegralArgument, Pattern, TypeParameter, ValueParameter,
-    convert_integral_argument, dependent, substitute, type_key, value_dependent,
+    ArrayBoundPattern, IntegralArgument, Pattern, TemplateParameter, TypeParameter, ValueParameter,
+    convert_integral_argument, dependent, parameter_kind, substitute, type_key, value_dependent,
 )
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, PointerType, ReferenceType, VolatileType, array_type,
@@ -281,8 +281,7 @@ def validate_type_default(dtype, index, coord):
 
 
 def parameter_key(parameters):
-    return tuple(('type',) if isinstance(p, TypeParameter)
-                 else ('value', type_key(p.dtype)) for p in parameters)
+    return tuple(map(parameter_kind, parameters))
 
 
 def parse_array_bound(parser, pattern):
@@ -671,7 +670,7 @@ def _dependent_default(parser, pattern, index, bindings):
 def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patterns=False,
                    allow_default_patterns=False, *, partial_pattern=False):
     alias_owner = getattr(parser, 'class_template_member_alias', False)
-    previous_function = parser.template_function
+    previous_function, name = parser.template_function, parser.cursor.tokens[parser.cursor.position - 1]
     if alias_owner:
         parser.template_function = alias_owner
     try:
@@ -682,6 +681,9 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
         )
     finally:
         parser.template_function = previous_function
+    if parser.retained_parameters is not None and parser.retained_parameters.template_names:
+        from pcc.frontends.cpp.template_template_parameters import check_use
+        check_use(parser, name, explicit)
     if pattern.variadic:
         from pcc.frontends.cpp.variadic_templates import bind_arguments as bind_pack
         return bind_pack(pattern, explicit, lambda parameters, given: _bind_explicit(
@@ -710,7 +712,13 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
         return substitute(parameter.dtype, bindings) if parameters is pattern.parameters else parameter.dtype
 
     for parameter, argument in zip(parameters, explicit):
-        if isinstance(parameter, TypeParameter):
+        if isinstance(parameter, TemplateParameter):
+            from pcc.frontends.cpp.template_template_parameters import bind_argument
+            given = bind_argument(parameter, argument)
+            if dependent(given) and not (allow_dependent or allow_function_patterns or allow_default_patterns):
+                unsupported(argument.coord, 'dependent class template-ids are not implemented')
+            bindings.append(given)
+        elif isinstance(parameter, TypeParameter):
             if argument.kind != 'type':
                 raise CppDiagnostic('cpp.template-argument-kind', 'class template parameter requires a type argument', argument.coord)
             dtype = argument.value
@@ -776,8 +784,9 @@ def specialize(parser, symbol, coord):
     arguments = bind_arguments(parser, pattern, allow_dependent=member_declaration or default_patterns,
                                allow_function_patterns=function_patterns,
                                allow_default_patterns=default_patterns)
-    if any(isinstance(argument, ValueParameter) or dependent(argument)
-           for argument in arguments if not isinstance(argument, IntegralArgument)):
+    if symbol.template_parameter is not None or any(
+            isinstance(argument, ValueParameter) or dependent(argument)
+            for argument in arguments if not isinstance(argument, IntegralArgument)):
         return TemplateIdPattern(symbol, arguments, coord)
     return specialization(parser, symbol, arguments, coord)
 
@@ -831,6 +840,9 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
         arguments_now = tuple(argument if isinstance(argument, IntegralArgument)
                               else substitute_member(argument, arguments, instance, coord, parser)
                               for argument in dtype.arguments)
+        if dtype.symbol.template_parameter is not None:
+            from pcc.frontends.cpp.template_template_parameters import selected, template_id
+            return template_id(parser, selected(dtype.symbol, arguments), arguments_now, coord)
         return specialization(parser, dtype.symbol, arguments_now, coord)
     if isinstance(dtype, InjectedClassPattern):
         return instance

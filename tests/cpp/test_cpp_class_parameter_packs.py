@@ -169,6 +169,7 @@ EXPECTED = {
     'integer-sequences': 108,
 }
 ADMITTED = (
+    'template<template<class> class C, class... T> struct S { static constexpr int n = sizeof...(T); }; template<class T> struct Q {}; int main() { return S<Q, int>::n; }',
     'template<class... T> struct S { static int g(T... t) { return (0 + ... + int(t)); } template<class... U> int f(U... u) { return g(T(u)...); } }; int main() { return S<int, char>().f(3, 4); }',
     'template<class... T> struct S { template<class U> int f(U u, T... t) { return int(u) + (0 + ... + int(t)); } }; int main() { return S<int, char>().f(3, 4, 5); }',
     'template<class R, class... A> struct F { using P = R (*)(A...); P p; R call(A... a) const { return p(a...); } }; int add(int a, int b) { return a + b; } int main() { F<int, int, int> f = {add}; return f.call(3, 4); }',
@@ -193,7 +194,6 @@ INVALID = (
     ('template<class T, T... N> struct S {}; int main() { S<int, 1.5> s; return 0; }', 'cpp.invalid-template-argument'),
 )
 GAPS = (
-    ('template<template<class> class C, class... T> struct S { static constexpr int n = sizeof...(T); }; template<class T> struct Q {}; int main() { return S<Q, int>::n; }', 'cpp.unsupported.templates'),
     ('struct O { template<class... A> struct In { static constexpr int n = sizeof...(A); }; }; int main() { return O::In<int>::n; }', 'cpp.unsupported.variadic-templates'),
     ('template<class... T> struct L {}; template<class T, class U> struct S; template<class... A, class... B> struct S<L<A...>, L<B...>>; int main() { return 0; }', 'cpp.unsupported.variadic-templates'),
     ('template<class T> struct D; template<class... A> struct D<int(A..., ...)> { static constexpr int n = 1; }; int main() { return D<int(int, ...)>::n; }', 'cpp.unsupported.variadic-functions'),

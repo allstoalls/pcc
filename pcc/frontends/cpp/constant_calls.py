@@ -205,7 +205,7 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
         if function.retained_body is None or owner is not None and not owner.complete:
             return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
         arguments = selected.template_arguments
-        scope = names = parameter_scope(function.definition_scope, function.template_parameters, arguments)
+        scope = names = parameter_scope(function.definition_scope, function.body_parameters, arguments)
         tokens, serial = function.retained_body, function.definition_serial
         parameters = [None if source is None
                       else (source.name, bind_type(parser, source.dtype, arguments), source.coord)
@@ -394,7 +394,7 @@ def returned_list(parser):
             or any([token in named for token in tokens])):
         raise CppDiagnostic("cpp.unsupported.constant-evaluation",
                             "a constant class object from this call is not implemented", name.coord)
-    scope = parameter_scope(origin.definition_scope, origin.template_parameters, selected.template_arguments)
+    scope = parameter_scope(origin.definition_scope, origin.body_parameters, selected.template_arguments)
     previous = parser.retained_parameters
     saved = enter(parser, origin.retained_body[2:-1], scope, previous if previous is not None else scope,
                   origin.definition_serial)

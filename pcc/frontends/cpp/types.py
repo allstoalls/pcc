@@ -453,11 +453,31 @@ def _mangle_class(dtype, substitutions):
     return "N" + prefix + template_name() + "E"
 
 
+def _mangle_template_name(symbol, substitutions):
+    """The name of a template that is a template argument. It shares the substitution of a specialization's name."""
+    key = ("class-template-prefix", symbol)
+    if key in substitutions:
+        return _substitution(substitutions.index(key))
+    owner, name = getattr(symbol, "class_owner", None), str(len(symbol.name)) + symbol.name
+    if owner is not None:
+        prefix = _mangle_type(owner, substitutions)
+        encoded = "N" + (prefix[1:-1] if prefix.startswith("N") else prefix) + name + "E"
+    else:
+        path = symbol.owner.namespace_path()
+        encoded = encode_namespaces(path, substitutions) + name
+        if path and path != ("std",):
+            encoded = "N" + encoded + "E"
+    substitutions.append(key)
+    return encoded
+
+
 def _mangle_type(dtype, substitutions):
     if dtype == "nullptr":
         return "Dn"
     if isinstance(dtype, PlaceholderType):
         return "Dc" if dtype.exact else "Da"
+    if getattr(dtype, "cpp_template_name", False):
+        return _mangle_template_name(dtype.symbol, substitutions)
     if dtype in substitutions:
         return _substitution(substitutions.index(dtype))
     qualifiers = "" if isinstance(dtype, ArrayType) else qualifier_code(dtype)

@@ -151,7 +151,10 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if (value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None
                 or value == "[" and introducer_ahead(tokens, index)):
             return True
-        if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and following == "{":
+        if value.startswith("__builtin_") or value in FUNCTION_NAMES or value in names and (
+                following == "{" or tokens[index + 1].kind == "ID" and tokens[index + 2].value == "{"):
+            return True
+        if value == "," and tokens[index + 1].kind == "ID" and tokens[index + 2].value == "{":  # `T x = a, y{b};`
             return True
         if following == "(" and _deduces_retained_template(parser, tokens, index):
             return True
@@ -584,7 +587,7 @@ def instantiate_body(parser, instance, request_coord):
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     from pcc.frontends.cpp.retained_class_templates import parameter_scope
     origin = instance.template_origin
-    scope = parameter_scope(origin.definition_scope, origin.template_parameters, instance.template_arguments)
+    scope = parameter_scope(origin.definition_scope, origin.body_parameters, instance.template_arguments)
     body_scope = Scope(scope)
     body_scope.forbidden_redeclarations = frozenset(scope.names)
     parameters, declarations = [], []

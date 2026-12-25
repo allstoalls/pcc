@@ -60,7 +60,7 @@ from pcc.frontends.cpp.user_literals import joined
 from pcc.frontends.cpp.retained_types import here as retained_type_ahead, take as take_retained_type
 from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
 from pcc.frontends.cpp.templates import (
-    Pattern, TemplateArgument, TypeParameter, ValueParameter, argument_dependent,
+    Pattern, TemplateArgument, TemplateParameter, TypeParameter, ValueParameter, argument_dependent,
     convert_integral_argument, dependent, same_type, substitute, value_dependent,
 )
 
@@ -1463,7 +1463,10 @@ class CppParser:
                 parse_declaration(self, (), parent, explicit=True)
                 return
             while True:
-                if self._type_parameter_ahead():
+                if self._peek().value == "template":
+                    from pcc.frontends.cpp.template_template_parameters import parse_parameter
+                    parameter = parse_parameter(self, len(parameters))
+                elif self._type_parameter_ahead():
                     self.cursor.take()
                     if self._peek().value == "...":
                         from pcc.frontends.cpp.variadic_templates import parse_declaration as parse_variadic
@@ -1505,7 +1508,10 @@ class CppParser:
                 parameters.append(parameter)
                 if self._peek().value == "=":
                     default_at = self.cursor.take()
-                    if not isinstance(parameter, TypeParameter):
+                    if isinstance(parameter, TemplateParameter):
+                        from pcc.frontends.cpp.template_template_parameters import parse_default
+                        parameter.default_type = parse_default(self, parameter)
+                    elif not isinstance(parameter, TypeParameter):
                         self._value_parameter_default(parameter, parameters[:-1], default_at.coord)
                     elif not retain_type(self, parameter, parameters[:-1]):
                         from pcc.frontends.cpp.class_templates import validate_type_default
@@ -1523,7 +1529,8 @@ class CppParser:
             from pcc.frontends.cpp.retained_templates import definition_ahead
             from pcc.frontends.cpp.retained_class_templates import redeclare_constant
             from pcc.frontends.cpp.function_arguments import dependent_parameter, lane_parameter
-            if any(lane_parameter(parameter) and not is_enum_type(parameter.dtype) and not (
+            if any(isinstance(parameter, ValueParameter) and lane_parameter(parameter)
+                   and not is_enum_type(parameter.dtype) and not (
                     self._peek().value in ("class", "struct") and dependent_parameter(parameter))
                    for parameter in parameters) and self._peek().value in ("class", "struct", "union", "using", "friend"):
                 raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
@@ -2364,6 +2371,8 @@ class CppParser:
                     from pcc.frontends.cpp.retained_templates import declare
                     declare(self, symbol)
                 return None
+            if retained:
+                symbol.definition_parameters = template_parameters
             if retained and member_owner is not None:
                 from pcc.frontends.cpp.retained_member_templates import retain as retain_member
                 retain_member(self, member_owner, symbol, parameter_symbols, outside=member_definition is None)
@@ -4533,6 +4542,7 @@ class CppParser:
         The expression parser itself owns nested parentheses and function calls.
         It stops only at an unparenthesized template closing delimiter.
         """
+        from pcc.frontends.cpp.template_template_parameters import argument_here as template_argument_here
         self._expect("<")
         arguments = []
         if self._peek().value in (">", ">>"):
@@ -4550,14 +4560,15 @@ class CppParser:
                 from pcc.frontends.cpp.variadic_templates import reject_expansion
                 reject_expansion(self)
             kept, expansion = None, self._peek().pack
-            if (position < len(class_parameters) or value_pack) and not function_type_allowed:
+            template, injected = template_argument_here(self)
+            if template is None and (position < len(class_parameters) or value_pack) and not function_type_allowed:
                 from pcc.frontends.cpp.retained_types import argument_here
                 kept = argument_here(self)
             nondeduced = None
-            if partial_pattern and function_type_allowed:
+            if template is None and partial_pattern and function_type_allowed:
                 from pcc.frontends.cpp.retained_types import partial_argument_here
                 nondeduced = partial_argument_here(self)
-            if kept is None and nondeduced is None and self._is_type(self._peek()):
+            if template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:
                     with self.cursor.tentative():
                         self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
@@ -4583,7 +4594,9 @@ class CppParser:
                     if error.code != 'cpp.template-member-not-type':
                         raise
                     is_type_argument = False
-            if nondeduced is not None:
+            if template is not None:
+                argument = template
+            elif nondeduced is not None:
                 argument = TemplateArgument("type", nondeduced, coord)
             elif is_type_argument:
                 dtype = self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
@@ -4598,6 +4611,7 @@ class CppParser:
                     from pcc.frontends.cpp.parameter_packs import PackExpansion
                     dtype = PackExpansion(dtype)
                 argument = TemplateArgument("type", dtype, coord)
+                argument.template = injected
             elif kept is not None:
                 argument = TemplateArgument("value", kept, coord)
             else:
@@ -5221,7 +5235,7 @@ class CppParser:
                 group, explicit = pattern.value
                 substituted = tuple(TemplateArgument(
                     argument.kind,
-                    substitute(argument.value, bindings) if argument.kind == "type" else
+                    substitute(argument.value, bindings) if argument.kind != "value" else
                     self._instantiate_expression(argument.value, bindings, environment),
                     argument.coord, argument.tokens) for argument in explicit)
                 return self._call_expression(self._instantiation_candidates(group, arguments, coord),

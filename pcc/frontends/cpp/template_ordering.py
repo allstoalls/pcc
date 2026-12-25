@@ -16,14 +16,15 @@ arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
 from pcc.frontends.cpp.templates import (
-    ArrayBoundParameter, IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key,
+    ArrayBoundParameter, IntegralArgument, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type,
+    type_key,
 )
 from pcc.frontends.cpp.types import ArrayType, ConstType, FunctionType, PointerType, ReferenceType
 
 
 def _shape(dtype, parameters, packed=()):
     """`packed` has the indexes of the parameters that are elements of a pack."""
-    if type(dtype) is TypeParameter or type(dtype) is ValueParameter:
+    if type(dtype) in (TypeParameter, TemplateParameter, ValueParameter):
         for index, parameter in enumerate(parameters):
             if dtype is parameter:
                 return ('parameter', index, index in packed)
@@ -52,11 +53,13 @@ def _shape(dtype, parameters, packed=()):
         return ('const', shape) if element[0] == 'const' else shape
     if type(dtype) is FunctionType and dependent(dtype):
         inner = [_shape(part, parameters, packed) for part in (dtype.result, *dtype.parameters)]
-        return None if None in inner else ('template', FunctionType, *inner)  # Matched part by part as well.
+        return None if None in inner else ('template', ('type', FunctionType), *inner)  # Matched part by part as well.
     template, arguments = template_id(dtype)
     if template is not None:
+        named = ('type', template) if template.template_parameter is None else _shape(
+            template.template_parameter, parameters, packed)
         inner = [_shape(argument, parameters, packed) for argument in arguments]
-        return None if None in inner else ('template', template, *inner)
+        return None if named is None or None in inner else ('template', named, *inner)
     # A member of a dependent type is not deduced, and functions and packs
     # have their own rules.
     return None if dependent(dtype) else ('type', dtype)
@@ -89,10 +92,8 @@ def _transform(shape):
         return ('unique-type', *shape[1:])
     if shape[0] in ('type', 'value', 'expression', 'bound'):
         return shape
-    if shape[0] == 'array':
-        return ('array', *map(_transform, shape[1:]))
-    if shape[0] == 'template':
-        return ('template', shape[1], *map(_transform, shape[2:]))
+    if shape[0] in ('array', 'template'):
+        return (shape[0], *map(_transform, shape[1:]))
     if shape[0] == 'reference':
         return ('reference', _transform(shape[1]), shape[2])
     return (shape[0], _transform(shape[1]))
@@ -114,8 +115,8 @@ def _match(parameter, argument, bindings):
     if parameter[0] == 'array':
         return all(_match(p, a, bindings) for p, a in zip(parameter[1:], argument[1:]))
     if parameter[0] == 'template':
-        return (parameter[1] is argument[1] and len(parameter) == len(argument)
-                and all(_match(p, a, bindings) for p, a in zip(parameter[2:], argument[2:])))
+        return (len(parameter) == len(argument)
+                and all(_match(p, a, bindings) for p, a in zip(parameter[1:], argument[1:])))
     if parameter[0] == 'reference' and parameter[2] != argument[2]:
         return False
     return _match(parameter[1], argument[1], bindings)
@@ -128,10 +129,8 @@ def _equal(first, second):
         return same_type(first[1], second[1])
     if first[0] in ('value', 'unique-type', 'expression', 'bound'):
         return first[1] == second[1]
-    if first[0] == 'array':
+    if first[0] in ('array', 'template'):
         return all(map(_equal, first[1:], second[1:]))
-    if first[0] == 'template':
-        return first[1] is second[1] and all(map(_equal, first[2:], second[2:]))
     if first[0] == 'reference' and first[2] != second[2]:
         return False
     return _equal(first[1], second[1])

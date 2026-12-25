@@ -152,7 +152,9 @@ def mangle_template_type(dtype, substitutions, private=False):
         parts = dtype.symbol.dtype.qualified_name
         namespaces = parts[:-1]
         prefix_key = ('class-template-prefix', dtype.symbol)
-        if prefix_key in substitutions:
+        if dtype.symbol.template_parameter is not None:
+            prefix = encode(dtype.symbol.template_parameter)
+        elif prefix_key in substitutions:
             prefix = _substitution(substitutions.index(prefix_key))
         else:
             prefix, start = '', 0

@@ -175,15 +175,13 @@ def omitted_argument(omitted, arguments):
 
 def _named_default(parser, dtype, arguments):
     """A default type in terms of `arguments`, which can name the parameters of a function template."""
-    from pcc.frontends.cpp.class_templates import TemplateIdPattern, specialization
-    from pcc.frontends.cpp.templates import dependent, substitute
+    from pcc.frontends.cpp.template_template_parameters import selected, template_id
+    from pcc.frontends.cpp.templates import substitute
     if not getattr(dtype, "cpp_template_id_pattern", False):
         return substitute(dtype, arguments)
     written = tuple(argument if getattr(argument, "cpp_omitted_default", False)
                     else _named_default(parser, argument, arguments) for argument in dtype.arguments)
-    if any(map(dependent, written)):
-        return TemplateIdPattern(dtype.symbol, written, dtype.coord)
-    return specialization(parser, dtype.symbol, written, dtype.coord)
+    return template_id(parser, selected(dtype.symbol, arguments), written, dtype.coord)
 
 
 def _dependent_parameters(parameters, arguments):
