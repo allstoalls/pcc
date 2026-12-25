@@ -174,6 +174,11 @@ places the program's own objects behind that image. So an edit of a program's
 own module, or another program with the same imports, does not link the
 library again.
 
+A program with less than 1 MiB of library objects is placed behind an image of
+the runtime alone, with those objects. That image holds the runtime members
+that every Python program selects, and all such programs share it. A program
+that does not select them, such as one written in C, takes the ordinary link.
+
 An image is used again when the contents of its objects, the runtime archive
 and the linker are the same. The archive and the linker's files are compared
 by path, size, inode and times. A file carries a digest of its contents; a
@@ -189,7 +194,7 @@ address space between code and data. That space takes no room in the file.
 
 | Limit | Value |
 |---|---:|
-| Library objects from which an image is made | 1 MiB |
+| Library objects from which they have an image of their own | 1 MiB |
 | Total size of the images | 512 MiB |
 
 An image takes about 40% of its objects' size, 105 MB for a program that

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pcc.backend import macho_codesign, macho_exec, macho_library_image as library
+from pcc.backend import macho_archive, macho_codesign, macho_exec, macho_library_image as library
 from pcc.backend import macho_prelink, macho_spec as spec
 from pcc.backend.ar_writer import write_archive
 from pcc.backend.arm64_asm_driver import assemble_file
@@ -396,6 +396,10 @@ def test_the_program_adds_runtime_members(stored, tmp_path, monkeypatch):
     path, _directory, rows = stored
     _link(rows, path)
     _forbid_building(monkeypatch)
+
+    def refuse(_member):
+        raise AssertionError("the index knows the members' symbols")
+    monkeypatch.setattr(macho_archive, "_inspect_member", refuse)
     (tmp_path / "0.pco").write_bytes(_packed(_program(calls=("_lib_first", "_rt_more"))))
     assert _exit_code(_link(rows, path), tmp_path) == 63 + 64
 
@@ -442,16 +446,83 @@ def test_the_cache_can_be_turned_off(stored, monkeypatch, setting):
     assert not directory.exists()
 
 
-def test_small_libraries_and_unusable_directories_take_the_ordinary_link(stored, tmp_path, monkeypatch):
+def test_unusable_directories_take_the_ordinary_link(stored, tmp_path, monkeypatch):
     path, _directory, rows = stored
     blocked = tmp_path / "file"
     blocked.write_text("")
     monkeypatch.setenv(cache.DIRECTORY_ENV, str(blocked / "cache"))
     assert _link(rows, path) is None
-    monkeypatch.setenv(cache.DIRECTORY_ENV, str(tmp_path / "other"))
+
+
+# --- the runtime alone ------------------------------------------------------------
+
+# A Python program refers to None, whose member needs another one.
+NONE = _TEXT + ".globl _rt_none\n_rt_none:\n" + _ENTER + """
+  bl _rt_two
+  mov x19, x0
+  adrp x8, _py_None@GOTPAGE
+  ldr x8, [x8, _py_None@GOTPAGEOFF]
+  ldr x0, [x8]
+""" + _ADD + _LEAVE + """
+.section __DATA,__data
+.p2align 3
+.globl _py_None
+_py_None:
+  .quad 100
+"""
+
+
+@pytest.fixture
+def python(stored, tmp_path, monkeypatch):
+    """Programs with less of a library than has an image of its own."""
+    path, directory, rows = stored
+    path.write_bytes(write_archive(
+        [(name, _assembled(source).to_macho()) for name, source in RUNTIME + [("none.o", NONE)]]))
     monkeypatch.setattr(cache, "_LIBRARY_BYTES", 1 << 20)
+    program = _program(calls=("_lib_first", "_rt_none"))
+    (tmp_path / "0.pco").write_bytes(_packed(program))
+    return path, directory, rows
+
+
+def _members(path):
+    """The runtime members in the only image kept there."""
+    file, = path.glob("*.image")
+    return library.LibraryImage(library.unsealed(file.read_bytes())).members
+
+
+@RUNS
+def test_programs_share_an_image_of_the_runtime(python, modules, tmp_path, monkeypatch):
+    path, directory, rows = python
+    first = _link(rows, path)
+    assert _exit_code(first, tmp_path) == 63 + 102
+    assert _names(first) == _names(_ordinary(
+        _program(calls=("_lib_first", "_rt_none")), modules, path.read_bytes()))
+    # That of the members None needs: the program's own are linked with it.
+    assert _members(directory) == [0, 2]
+    _forbid_building(monkeypatch)
+    assert _link(rows, path) == first
+    (tmp_path / "0.pco").write_bytes(_packed(_program(9, calls=("_rt_none", "_rt_more"))))
+    assert _exit_code(_link(rows, path), tmp_path) == 102 + 64
+    (tmp_path / "1.pco").write_bytes(_packed(FIRST.replace(".quad 31", ".quad 30") + _named("/x" + SOURCES[0])))
+    (tmp_path / "0.pco").write_bytes(_packed(_program(calls=("_lib_first", "_rt_none"))))
+    assert _exit_code(_link(rows, path), tmp_path) == 63 + 101
+
+
+@NEEDS_LIBSYSTEM
+def test_other_programs_get_no_more_of_the_runtime(python, tmp_path, monkeypatch):
+    path, directory, rows = python
+    _forbid_building(monkeypatch)
+    (tmp_path / "0.pco").write_bytes(_packed(_program(calls=("_lib_first",))))
     assert _link(rows, path) is None
-    assert not (tmp_path / "other").exists()
+    assert not list(directory.glob("*.image"))
+
+
+@NEEDS_LIBSYSTEM
+def test_a_large_program_takes_the_ordinary_link(python, monkeypatch):
+    path, directory, rows = python
+    monkeypatch.setattr(cache, "_PROGRAM_BYTES", 100)
+    assert _link(rows, path) is None
+    assert not directory.exists()
 
 
 def test_what_was_used_longest_ago_goes_first(tmp_path, monkeypatch):

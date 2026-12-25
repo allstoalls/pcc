@@ -4,7 +4,9 @@ A program that imports ``asyncio`` is linked from some 260 objects, and an
 edit changes one of them. The library's objects, with the runtime members
 they need, are linked once into an image (``pcc.backend.macho_library_image``)
 and kept under ``~/.cache/pcc/library-link``. A link whose library objects are
-the same places the program's own objects behind that image.
+the same places the program's own objects behind that image. A program with
+little or none of the library is linked the same way behind an image of the
+runtime alone, which all those programs share.
 
 An object belongs to the library when the module it was compiled from lies
 in pcc's or CPython's standard library or in ``site-packages``. That depends
@@ -37,8 +39,11 @@ _MODULES = (*_LINKER_MODULES, "macho_codesign", "macho_host_library_rows", "mach
 _LIBRARY_PLACES = (
     "/pcc/stdlib/", "/pcc/driver/python_target.py", "/lib/python3.", "/site-packages/", "/dist-packages/",
 )
-# With less of a library, the ordinary link is as fast.
+# Less of a library is linked with the program, behind the runtime alone.
 _LIBRARY_BYTES = 1024 * 1024
+# Every compiled Python program refers to it. The runtime's image holds the
+# members it needs.
+_RUNTIME_ROOT = "_py_None"
 # A larger program, such as pcc itself, dominates its link and may not fit.
 _PROGRAM_BYTES = 64 * 1024 * 1024
 # An image takes about 40% of its objects' size: 105 MB for asyncio's.
@@ -158,7 +163,10 @@ def _kept_image(path: str):
 
 
 def _new_image(path: str, objects: list[bytes], index, members):
-    """Link the library, keep the result and return it."""
+    """Link the library, keep the result and return it.
+
+    Without objects this is the image of the runtime alone.
+    """
     from pcc.backend.macho_library_image import (
         LibraryImage, build_library_image, external_names, read_objects, sealed,
     )
@@ -167,7 +175,7 @@ def _new_image(path: str, objects: list[bytes], index, members):
     from pcc.backend.macho_spec import MachOFormatError
 
     defined = {"_main"}
-    pending = set()
+    pending = set() if objects else {_RUNTIME_ROOT}
     parts = read_objects(objects)
     for part in parts:
         if part is not None:
@@ -197,16 +205,17 @@ def link_with_library(ordered, archive: str):
     from pcc.backend.macho_parallel import ParallelLinkError, ordered_parallel_map
     from pcc.backend.macho_prelink import PrelinkUnavailable, program_symbol_state
     from pcc.backend.macho_spec import MachOFormatError
-    from pcc.backend.native_object import NativeObjectError, decode_packed_native_object
+    from pcc.backend.native_object import NativeObjectError
 
     try:
         total = sum([os.path.getsize(path) for _kind, path in ordered])
-        if total < _LIBRARY_BYTES:
-            return None
         loaded = ordered_parallel_map(list(ordered), _read_input, total_bytes=total)
         library = [(source, digest, data) for data, digest, source in loaded if source]
         library_bytes = sum([len(data) for _source, _digest, data in library])
-        if library_bytes < _LIBRARY_BYTES or total - library_bytes > _PROGRAM_BYTES:
+        if library_bytes < _LIBRARY_BYTES:
+            library = []
+            library_bytes = 0
+        if total - library_bytes > _PROGRAM_BYTES:
             return None
         archive_key = _archive_key(archive, _MODULES)
         if not archive_key:
@@ -222,23 +231,24 @@ def link_with_library(ordered, archive: str):
         index, members, index_data = open_archive_index(directory, archive_key, archive)
         if index_data:
             _write(os.path.join(directory, archive_key + _INDEX_SUFFIX), [index_data])
+        view = None
+        if not library:
+            objects = _program_objects(ordered, loaded, None)
+            view = _program_view(objects)
+            root = index.names.find(_RUNTIME_ROOT)
+            if root < 0 or root not in index.select(*program_symbol_state(view)):
+                return None  # not a Python program
 
         image = _kept_image(path)
         if image is None:
             if members is None:
                 members = _archive_members(archive)
             image = _new_image(path, [data for _source, _digest, data in library], index, members)
-        left_out = {library[position][1] for position in image.left_out}
-        library = None
-        objects = []
-        for position in range(len(ordered)):
-            data, digest, source = loaded[position]
-            loaded[position] = None
-            if ordered[position][0] != "PCO":
-                objects.append(_assembled(data))
-            elif not source or digest in left_out:
-                objects.append(decode_packed_native_object(data))
-        view = _program_view(objects)
+        if view is None:
+            left_out = {library[position][1] for position in image.left_out}
+            library = None
+            objects = _program_objects(ordered, loaded, left_out)
+            view = _program_view(objects)
         defined, pending = program_symbol_state(view)
         names = sorted(pending)
         numbers = image.defines(names)
@@ -258,10 +268,30 @@ def link_with_library(ordered, archive: str):
 
 
 def _archive_members(archive: str):
-    from pcc.backend.macho_archive import read_archive
+    """The archive's members. The index knows their symbols already."""
+    from pcc.backend.macho_archive import read_member_data
 
     with open(archive, "rb") as stream:
-        return read_archive(stream.read())
+        return read_member_data(stream.read())
+
+
+def _program_objects(ordered, loaded, left_out):
+    """What is linked with the program, taken out of ``loaded``.
+
+    ``left_out`` has the digests of the library's objects among it. None means
+    that all of them are.
+    """
+    from pcc.backend.native_object import decode_packed_native_object
+
+    objects = []
+    for position in range(len(ordered)):
+        data, digest, source = loaded[position]
+        loaded[position] = None
+        if ordered[position][0] != "PCO":
+            objects.append(_assembled(data))
+        elif left_out is None or not source or digest in left_out:
+            objects.append(decode_packed_native_object(data))
+    return objects
 
 
 def _assembled(data: bytes):

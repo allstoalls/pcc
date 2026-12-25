@@ -45,7 +45,7 @@ class Member:
 
 
 @dataclass(frozen=True)
-class _PendingMember:
+class MemberData:
     name: str
     data: bytes
 
@@ -64,7 +64,7 @@ def _member_symbols(data: bytes) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(defines), frozenset(undefined)
 
 
-def _inspect_member(member: _PendingMember) -> Member:
+def _inspect_member(member: MemberData) -> Member:
     try:
         defines, undefined = _member_symbols(member.data)
     except spec.MachOFormatError as exc:
@@ -74,11 +74,11 @@ def _inspect_member(member: _PendingMember) -> Member:
     return Member(member.name, member.data, defines, undefined)
 
 
-def read_archive(data: bytes) -> list[Member]:
-    """Parse an archive into its object members, in file order."""
+def read_member_data(data: bytes) -> list[MemberData]:
+    """An archive's object members in file order, with their contents unread."""
     if not data.startswith(ARMAG):
         raise ArchiveError("not an ar archive (bad magic)")
-    pending_members: list[_PendingMember] = []
+    members: list[MemberData] = []
     offset = len(ARMAG)
     while offset < len(data):
         if offset + _HEADER_SIZE > len(data):
@@ -124,8 +124,13 @@ def read_archive(data: bytes) -> list[Member]:
             continue
         if len(payload) < spec.MACH_HEADER_64.size:
             raise ArchiveError(f"member {name!r} is too small to be an object")
-        pending_members.append(_PendingMember(name, payload))
+        members.append(MemberData(name, payload))
+    return members
 
+
+def read_archive(data: bytes) -> list[Member]:
+    """Parse an archive into its object members, in file order."""
+    pending_members = read_member_data(data)
     # Header walking fixes exact archive order and member ownership first.
     # Symbol extraction is independent per member, so workers fill indexed
     # result slots and never race on an append buffer.  The lowest malformed
