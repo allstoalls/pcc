@@ -28,7 +28,12 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_macos_compiler_guards_keep_the_bootstrap_publication_cadence():
     workflow = (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
     expected = {
-        "macos-pcc0-regressions": [("macos-regressions", "supervisor", "1200", "0.25", [])],
+        "macos-pcc0-regressions-core": [
+            ("macos-regressions", "supervisor", "1200", "0.25", ["--profile", "default-core"]),
+        ],
+        "macos-pcc0-root-joins": [
+            ("macos-root-joins", "supervisor", "1200", "0.25", ["--profile", "root-joins"]),
+        ],
         "macos-pcc0-float-doc-regressions": [
             ("macos-float-doc", "supervisor", "1200", "0.25", ["--profile", "float-doc"]),
         ],
@@ -74,7 +79,7 @@ def test_macos_compiler_guards_keep_the_bootstrap_publication_cadence():
     assert_commands(workflow)
     # Keep rejection controls in this existing node: the host inventory is exact.
     regression_blocks = re.findall(
-        r"(?ms)^  macos-pcc0-regressions:\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)", workflow,
+        r"(?ms)^  macos-pcc0-regressions-core:\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)", workflow,
     )
     assert len(regression_blocks) == 1
     regression_block = regression_blocks[0]
@@ -85,12 +90,21 @@ def test_macos_compiler_guards_keep_the_bootstrap_publication_cadence():
         ("--timeout 1200", "--timeout 1201"),
         ("--auto-tree-rss-ceiling-bytes 4294967296", "--auto-tree-rss-ceiling-bytes 4294967297"),
         ("--out-dir build/macos-regressions", "--out-dir build/macos-regressions --interval 0.25"),
-        ("  macos-pcc0-regressions:\n", "  misplaced-macos-pcc0-regressions:\n"),
+        ("  macos-pcc0-regressions-core:\n", "  misplaced-macos-pcc0-regressions-core:\n"),
     ):
         assert before in regression_block
         mutated_block = regression_block.replace(before, after, 1)
         with pytest.raises(AssertionError):
             assert_commands(workflow.replace(regression_block, mutated_block, 1))
+    root_joins = re.findall(
+        r"(?ms)^  macos-pcc0-root-joins:\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)", workflow,
+    )
+    assert len(root_joins) == 1
+    for broken in (root_joins[0].replace("--profile root-joins", "--profile default-core", 1),
+                   root_joins[0].replace("--timeout 1200", "--timeout 1201", 1),
+                   ""):
+        with pytest.raises(AssertionError):
+            assert_commands(workflow.replace(root_joins[0], broken, 1))
 
 
 @pytest.mark.parametrize("interval,frozen,fails,recovery", [

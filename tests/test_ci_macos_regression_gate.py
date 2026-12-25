@@ -299,7 +299,9 @@ def test_macos_stage1_step_contract_rejects_scope_or_order_changes(mutation):
 
 def test_workflow_keeps_stage1_configuration_and_evidence_separate():
     workflow = (ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
-    smoke = _workflow_job(workflow, "macos-pcc0-regressions")
+    smoke = _workflow_job(workflow, "macos-pcc0-regressions-core")
+    root_joins = _workflow_job(workflow, "macos-pcc0-root-joins")
+    combined = _workflow_job(workflow, "macos-pcc0-regressions")
     stage1 = _workflow_job(workflow, "pcc1-package-parity")
     assert "runs-on: macos-15" in smoke
     assert "timeout-minutes: 25" in smoke and "--timeout 1200" in smoke
@@ -307,7 +309,28 @@ def test_workflow_keeps_stage1_configuration_and_evidence_separate():
     assert "--min-tree-rss-bytes 2147483648" in smoke
     assert "--darwin-preflight-reserve-bytes 536870912" in smoke
     assert "path: build/macos-regressions/evidence/" in smoke
-    assert "actions/download-artifact" not in smoke + stage1
+    assert "actions/download-artifact" not in smoke + root_joins + combined + stage1
+    for job, directory, profile in (
+        (smoke, "macos-regressions", "default-core"),
+        (root_joins, "macos-root-joins", "root-joins"),
+    ):
+        assert "runs-on: macos-15" in job
+        assert "timeout-minutes: 25" in job and "--timeout 1200" in job
+        assert "--auto-tree-rss-ceiling-bytes 4294967296" in job
+        assert "--min-tree-rss-bytes 2147483648" in job
+        assert "--darwin-preflight-reserve-bytes 536870912" in job
+        assert job.count("--out-dir build/" + directory + " --profile " + profile) == 2
+        assert "path: build/" + directory + "/evidence/" in job
+        assert "/runtime/" not in job and "continue-on-error" not in job
+        assert has_only_validation_plan_dependency(job)
+    assert "name: macOS arm64 focused pcc0 native regressions" in combined
+    assert "needs: [validation-plan, macos-pcc0-regressions-core, macos-pcc0-root-joins]" in combined
+    assert "PCC_MACOS_CORE_RESULT: ${{ needs.macos-pcc0-regressions-core.result }}" in combined
+    assert "PCC_MACOS_ROOT_JOINS_RESULT: ${{ needs.macos-pcc0-root-joins.result }}" in combined
+    assert "--out-dir build/macos-regressions-aggregate --aggregate" in combined
+    assert "if: always()" in combined and "continue-on-error" not in combined
+    assert "path: build/macos-regressions-aggregate/qualification.json" in combined
+    assert "run_process_tree_sample.py" not in combined
     assert "timeout-minutes: 200" in stage1
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in stage1
     assert 'PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES: "4294967296"' in stage1
@@ -350,12 +373,40 @@ def test_oserror_gate_rejects_missing_pathlike_execution(tmp_path):
         gate.verify_execution_report(path, nodes)
 
 
-def test_root_join_gate_names_the_five_original_pcc0_witnesses():
+def test_root_join_gate_names_the_five_original_pcc0_witnesses(tmp_path):
     nodes = dict(gate.GATES)["root-joins"]
     assert nodes == tuple(gate.OWNERSHIP_NODE + "[pcc0-" + name + "]" for name in (
         "typed-list-unbox", "typed-loop-unbox", "typed-comprehension-unbox",
         "original-direct-payload", "original-valuebox",
     ))
+    assert gate.PROFILES["root-joins"] == ("runtime-build", "root-joins")
+    environment = {
+        "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
+        "PCC_MACOS_CORE_RESULT": "success", "PCC_MACOS_ROOT_JOINS_RESULT": "success",
+    }
+    receipt = gate.aggregate_profiles(tmp_path / "pass", environment)
+    assert receipt["status"] == "PASS"
+    assert receipt["source_commit"] == "a" * 40 and receipt["run_attempt"] == "2"
+    assert set(receipt["profiles"]) == {"macos-pcc0-regressions-core", "macos-pcc0-root-joins"}
+    assert all(row["status"] == "PASS" for row in receipt["profiles"].values())
+    for owner, key in (("macos-pcc0-regressions-core", "PCC_MACOS_CORE_RESULT"),
+                       ("macos-pcc0-root-joins", "PCC_MACOS_ROOT_JOINS_RESULT")):
+        for result in (None, "failure", "skipped", "cancelled"):
+            bad = dict(environment)
+            if result is None:
+                del bad[key]
+            else:
+                bad[key] = result
+            out = tmp_path / (owner + "-" + str(result))
+            with pytest.raises(AssertionError, match="both independent Mac pcc0 profiles"):
+                gate.aggregate_profiles(out, bad)
+            receipt = json.loads((out / "qualification.json").read_text())
+            assert receipt["status"] == "FAIL"
+            assert receipt["profiles"][owner]["status"] == ("FAIL" if result == "failure" else "UNRUN")
+    with pytest.raises(AssertionError, match="missing exact source/run/attempt"):
+        gate.aggregate_profiles(tmp_path / "invalid-identity", dict(environment, GITHUB_SHA=""))
+    receipt = json.loads((tmp_path / "invalid-identity/qualification.json").read_text())
+    assert receipt["status"] == "FAIL"
 
 
 def test_failed_gate_stops_before_runtime_build_and_marks_remaining_unrun(tmp_path, monkeypatch):
@@ -452,12 +503,17 @@ def _mock_runtime_build(monkeypatch, calls):
                         SimpleNamespace(_verified_test_runtime_archive=verify))
 
 
-def test_profiles_preserve_default_order_and_bind_only_three_float_doc_nodes():
+def test_profiles_preserve_default_order_and_bind_only_three_float_doc_nodes(tmp_path, monkeypatch):
     assert gate.PROFILES == {
         "default": (
             "clock", "runtime-build", "gc-sweep", "oserror", "time", "native-worker-clock",
             "worker-handles", "root-joins",
         ),
+        "default-core": (
+            "clock", "runtime-build", "gc-sweep", "oserror", "time", "native-worker-clock",
+            "worker-handles",
+        ),
+        "root-joins": ("runtime-build", "root-joins"),
         "float-doc": (
             "runtime-build", "float-protocol", "class-docstrings", "float-callback-cleanup",
         ),
@@ -466,6 +522,37 @@ def test_profiles_preserve_default_order_and_bind_only_three_float_doc_nodes():
         ),
     }
     assert {name: dict(gate.GATES)[name] for name in FLOAT_DOC_NODES} == FLOAT_DOC_NODES
+    assert (gate.PROFILES["default-core"] + gate.PROFILES["root-joins"][1:]
+            == gate.PROFILES["default"])
+    _mock_macos(monkeypatch)
+    for profile in ("default-core", "root-joins"):
+        calls = []
+        out = tmp_path / profile
+        _mock_runtime_build(monkeypatch, calls)
+
+        def execute(name, nodes, directory, environment):
+            calls.append(name)
+            assert nodes == dict(gate.GATES)[name]
+            assert directory == out
+            if name != "clock":
+                archive = str(out / "runtime/libpy_runtime_pcc_py.a")
+                assert environment["PCC_RUNTIME_ARCHIVE"] == archive
+                assert environment["PCC_THREADED_RUNTIME_ARCHIVE"] == archive
+                assert environment["PCC_TEST_NO_NATIVE_PROVISIONING"] == "1"
+            return list(nodes)
+
+        monkeypatch.setattr(gate, "_pytest_gate", execute)
+        gate.run(out, profile)
+        assert calls == list(gate.PROFILES[profile])
+        receipt = json.loads((out / "work/qualification.json").read_text())
+        assert receipt["status"] == "PASS" and receipt["profile"] == profile
+        assert set(receipt["gates"]) == set(gate.PROFILES[profile])
+        assert all(row["status"] == "PASS" for row in receipt["gates"].values())
+        for name in gate.PROFILES[profile]:
+            if name != "runtime-build":
+                assert receipt["gates"][name]["executed_nodes"] == list(dict(gate.GATES)[name])
+        runtime = json.loads((out / "work/runtime-build/runtime-identity.json").read_text())
+        assert runtime["config"] == {"threads": True, "refcount": "atomic"}
 
 
 def test_float_doc_profile_builds_own_runtime_and_executes_exact_nodes(tmp_path, monkeypatch):
@@ -573,6 +660,18 @@ def test_cli_selects_profile_without_changing_default(tmp_path, monkeypatch, pro
         arguments += ["--profile", profile]
     assert gate.main(arguments) == 0
     assert seen == [(tmp_path.resolve(), {"profile": profile})]
+    if profile == "default":
+        for extra in ("default-core", "root-joins"):
+            assert gate.main(["--out-dir", str(tmp_path), "--profile", extra]) == 0
+            assert seen[-1] == (tmp_path.resolve(), {"profile": extra})
+        combined = []
+        monkeypatch.setattr(gate, "aggregate_profiles", lambda out, env: combined.append((out, env)))
+        assert gate.main(["--out-dir", str(tmp_path), "--aggregate"]) == 0
+        assert combined == [(tmp_path.resolve(), gate.os.environ)]
+        assert len(seen) == 3
+        with pytest.raises(SystemExit) as error:
+            gate.main(["--out-dir", str(tmp_path), "--aggregate", "--collect-evidence"])
+        assert error.value.code == 2 and len(combined) == 1
 
 
 def test_float_cleanup_receipt_is_collected_complete(tmp_path):
@@ -1079,13 +1178,15 @@ def test_gc_workflow_triggers_cover_fixtures_and_keep_existing_job_budgets():
         "test_gc_tracing_sweep_verdict", "gc_tracing_pending_verdict",
         "test_freestanding_gc_tracing_sweep_collector", "test_gc_relocation_sweep_verdict",
     ))
-    job = _workflow_job(workflow, "macos-pcc0-regressions")
+    job = _workflow_job(workflow, "macos-pcc0-regressions-core")
     assert "timeout-minutes: 25" in job and "--timeout 1200" in job
     assert "--auto-tree-rss-ceiling-bytes 4294967296" in job
     assert "--min-tree-rss-bytes 2147483648" in job
     assert "--darwin-preflight-reserve-bytes 536870912" in job
-    assert job.count("--out-dir build/macos-regressions") == 2
-    assert "--profile" not in job
+    assert job.count("--out-dir build/macos-regressions --profile default-core") == 2
+    root_job = _workflow_job(workflow, "macos-pcc0-root-joins")
+    assert root_job.count("--out-dir build/macos-root-joins --profile root-joins") == 2
+    assert "timeout-minutes: 25" in root_job and "--timeout 1200" in root_job
 
 
 def test_indexed_handoff_closure_requires_exact_darwin_arm64_host(tmp_path, monkeypatch):

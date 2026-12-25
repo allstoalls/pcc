@@ -54,7 +54,7 @@ ORIGINAL_JOBS = (
     "source-platform-validation", "source-platform-native-validation", "source-platform-coverage",
     "numpy-source-frontier",
     "orjson-source-frontier", "ci-plan", "macos-pcc0-regressions",
-    "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split",
+    "macos-pcc0-regressions-core", "macos-pcc0-root-joins", "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split",
     "worker-prior-preflight", "windows-rss-publication", "other-platform-native-wheel",
     "pcc1-package-parity", "pytest-markers", "pytest-coverage", "cpp17",
 )
@@ -350,7 +350,9 @@ def expected_jobs(plan):
         "NumPy stock source and generated inputs (not object or package qualification)",
         "orjson Rust/C host-PCC source frontier (not native pcc1) - diagnostic only, not package qualification",
         "Validate one fixed-point owner and complete pytest selection",
-        "macOS arm64 focused pcc0 native regressions", "macOS arm64 pcc0 float and class-doc regressions",
+        "macOS arm64 focused pcc0 native regressions",
+        "macOS arm64 focused pcc0 native regressions (core)", "macOS arm64 pcc0 root-join regressions",
+        "macOS arm64 pcc0 float and class-doc regressions",
         "macOS arm64 pcc0 indexed-stage bridge gate", "Windows RSS publication with a held reader",
         "macOS arm64 native pcc1 and installed wheel",
         # A historical G++ run cannot qualify the new mandatory DR-aware

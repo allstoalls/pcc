@@ -417,10 +417,12 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     # Preserve existing independent Stage1/preflight graph, including invalid
     # manual configuration rejection before any existing heavy job can start.
     existing = workflow.split('\n  macos-pcc0-regressions:\n', 1)[1].split('\n  pytest-markers:\n', 1)[0]
-    assert re.findall(r'^    needs: (.+)$', existing, re.M) == ['validation-plan'] * 7
-    assert existing.count("if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}") == 5
+    aggregate_needs = "[validation-plan, macos-pcc0-regressions-core, macos-pcc0-root-joins]"
+    aggregate_predicate = "    if: ${{ always() && !cancelled() && needs.validation-plan.result == 'success' && needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}"
+    assert re.findall(r'^    needs: (.+)$', existing, re.M) == [aggregate_needs, *(['validation-plan'] * 8)]
+    assert existing.count("if: ${{ needs.validation-plan.outputs.legacy == 'true' && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}") == 6
     expected_jobs = {
-        'macos-pcc0-regressions', 'macos-pcc0-float-doc-regressions',
+        'macos-pcc0-regressions', 'macos-pcc0-regressions-core', 'macos-pcc0-root-joins', 'macos-pcc0-float-doc-regressions',
         'macos-pcc0-indexed-split', 'worker-prior-preflight',
         'windows-rss-publication', 'other-platform-native-wheel', 'pcc1-package-parity',
     }
@@ -436,6 +438,13 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         ab_jobs = {'pcc-ab-qualification', 'pcc-compile-ab'}
         assert len(job_ids) == len(set(job_ids))
         assert set(job_ids) == original_jobs | ab_jobs | report_jobs
+        aggregate = _workflow_job(text, 'macos-pcc0-regressions')
+        assert re.findall(r'^    needs: (.+)$', aggregate, re.M) == [aggregate_needs]
+        assert re.findall(r'^    if: (.+)$', aggregate, re.M) == [aggregate_predicate.removeprefix("    if: ")]
+        assert "PCC_MACOS_CORE_RESULT: ${{ needs.macos-pcc0-regressions-core.result }}" in aggregate
+        assert "PCC_MACOS_ROOT_JOINS_RESULT: ${{ needs.macos-pcc0-root-joins.result }}" in aggregate
+        assert "--out-dir build/macos-regressions-aggregate --aggregate" in aggregate
+        assert "continue-on-error" not in aggregate and "actions/download-artifact" not in aggregate
         dispatch = _workflow_job(text.split('\nconcurrency:\n', 1)[0], 'workflow_dispatch')
         options = re.findall(r'(?ms)^      performance_ab:\n(.*?)(?=^      [A-Za-z0-9_-]+:|\Z)', dispatch)
         assert len(options) == 1
@@ -456,6 +465,16 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
             assert re.findall(r'^    if: (.+)$', body, re.M) == [predicate]
 
     assert_job_inventory(workflow)
+    aggregate = _workflow_job(workflow, 'macos-pcc0-regressions')
+    for before, after in (
+        (", macos-pcc0-root-joins]", "]"),
+        ("needs.macos-pcc0-root-joins.result", "needs.macos-pcc0-regressions-core.result"),
+        ("needs.validation-plan.result == 'success' && ", ""),
+        ("--aggregate", ""),
+    ):
+        assert before in aggregate
+        with pytest.raises(AssertionError):
+            assert_job_inventory(workflow.replace(aggregate, aggregate.replace(before, after, 1), 1))
     option = workflow.split('      performance_ab:\n', 1)[1].split('      ab_baseline_sha:\n', 1)[0]
     for before, after in (('type: boolean', 'type: string'), ('default: false', 'default: true')):
         assert before in option
@@ -465,6 +484,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         body = _workflow_job(workflow, name)
         for before, after in (
             ('needs: [validation-plan, ', 'needs: ['),
+            (', macos-pcc0-root-joins', ''),
             ("github.event_name == 'workflow_dispatch'", "github.event_name == 'push'"),
             (' && inputs.performance_ab', ''),
             ('!cancelled() && ', ''),
@@ -482,6 +502,10 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         # Job-level if is independent of ci-plan status and precedes all steps.
         block = workflow.split('\n  ' + name + ':\n', 1)[1]
         expected_predicate = predicate
+        if name == 'macos-pcc0-regressions':
+            assert block.splitlines()[:2] == ["    needs: " + aggregate_needs, aggregate_predicate]
+            assert "--aggregate" in block.split("\n  macos-pcc0-regressions-core:", 1)[0]
+            continue
         if name == 'other-platform-native-wheel':
             expected_predicate = predicate.replace("outputs.legacy", "outputs.native_stage1")
         elif name == 'pcc1-package-parity':
