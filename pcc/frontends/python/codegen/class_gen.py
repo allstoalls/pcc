@@ -97,6 +97,7 @@ from pcc.frontends.python.codegen.class_override_index import (
     DESCENDANT_METHODS,
     DESCENDANT_MOVED_FIELDS,
     FIELDS_MOVE,
+    REASSIGNED_METHODS,
     build_export_method_overrides,
     build_export_moved_fields,
     class_attribute_names,
@@ -8839,9 +8840,27 @@ class ClassLowering:
         below the hinted receiver class, and when nothing in the module
         rebinds, deletes or shadows the name (method_name_assigned_in_module).
         """
+        return (self.method_name_assigned_in_module(method_name)
+                or self._method_overridden_by_class(info, method_name, False))
+
+    def method_only_reassigned(self, info: ClassInfo, method_name: str) -> bool:
+        """Whether ``method_name`` is overridden for no other reason than an
+        assignment to an attribute so named, somewhere in the program.
+
+        ``box.length = 3`` makes a direct call of any ``length`` unsound, for
+        the class of ``box`` is not known. Nearly every receiver still has the
+        method of its class, so a guard of the live method pays here. It does
+        not where a subclass defines the method.
+        """
+        return (self.method_overridden_in_program(info, method_name)
+                and not self._method_overridden_by_class(info, method_name, True))
+
+    def _method_overridden_by_class(
+        self, info: ClassInfo, method_name: str, leave_out_assignments: bool
+    ) -> bool:
+        """method_overridden_in_program without this module's assignments, and
+        with ``leave_out_assignments`` without those of any other."""
         if self._reassignment_fields and info.name in self._reassignment_fields:
-            return True
-        if self.method_name_assigned_in_module(method_name):
             return True
         native_exports = self.parent._native_module_exports
         if native_exports is not None:
@@ -8854,9 +8873,15 @@ class ClassLowering:
             if method_name in self._external_method_overrides.get(
                 owner + "." + name, ()
             ):
-                return True
+                exports = native_exports.get(owner)
+                record = exports.get(name) if isinstance(exports, dict) else None
+                if (not leave_out_assignments or not isinstance(record, dict)
+                        or method_name not in record.get(REASSIGNED_METHODS, ())):
+                    return True
         facts = self.own_class_facts(info)
-        if facts is not None and method_name in facts.get(DESCENDANT_METHODS, ()):
+        if (facts is not None and method_name in facts.get(DESCENDANT_METHODS, ())
+                and not (leave_out_assignments
+                         and method_name in facts.get(REASSIGNED_METHODS, ()))):
             return True
         # A frozen worker can ask about the same receiver at every call site.
         # Cache only ancestry. Methods and inherited hooks are still read live.
@@ -8889,7 +8914,7 @@ class ClassLowering:
         # Resolving an inherited hook can declare an external class or finish
         # its bases. Include that graph before returning a negative result.
         if cache is not None and self._dispatch_descendants is not cache:
-            return self.method_overridden_in_program(info, method_name)
+            return self._method_overridden_by_class(info, method_name, leave_out_assignments)
         return False
 
     def method_name_assigned_in_module(self, method_name: str) -> bool:

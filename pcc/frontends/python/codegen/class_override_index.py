@@ -140,6 +140,8 @@ def build_export_moved_fields(native_exports):
 DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
 DESCENDANT_METHODS = "descendant_methods"
 ASSIGNED_METHODS = "assigned_methods"
+# Among DESCENDANT_METHODS: those that no class replaces, only assignments.
+REASSIGNED_METHODS = "reassigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
 BASE_MODULES = "base_modules"
 # What the subclasses that no module exports bind and move (inner_subclasses).
@@ -238,13 +240,15 @@ def annotate_descendant_class_facts(native_exports):
     """
     records, parents = _export_class_graph(native_exports)
     moved = _moved_fields_for_graph(records, parents)
-    overrides = _method_overrides_for_graph(records, parents)
+    reassigned = {}
+    overrides = _method_overrides_for_graph(records, parents, reassigned)
     for module_name, exports in native_exports.items():
         for export_name, info in exports.items():
             if not isinstance(info, dict) or info.get("kind") != "class":
                 continue
             owner = info.get("owning_module", module_name) or module_name
             key = owner + "." + info.get("class_name", export_name)
+            info[REASSIGNED_METHODS] = tuple(sorted(reassigned.get(key, ())))
             info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved.get(key, ())))
             info[DESCENDANT_METHODS] = tuple(sorted(overrides.get(key, ())))
             info[BASE_MODULES] = tuple(sorted({
@@ -320,6 +324,7 @@ def open_library_classes(native_exports, library_modules):
             info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved))
             info.pop(INNER_MOVED_FIELDS, None)
             info.pop(ASSIGNED_METHODS, None)
+            info.pop(REASSIGNED_METHODS, None)
             info.pop(LIBRARY_CLASS, None)
             info[LIBRARY_CLASS] = True
     for module_name in library_modules:
@@ -366,7 +371,7 @@ def build_export_method_overrides(native_exports):
     return overrides
 
 
-def _method_overrides_for_graph(records, parents):
+def _method_overrides_for_graph(records, parents, reassigned=None):
     """Class -> the names a possible subclass resolves to another definition.
 
     A subclass's own definitions override those of every ancestor. So does
@@ -377,7 +382,8 @@ def _method_overrides_for_graph(records, parents):
 
     An attribute of an instance hides a method too: ``self.close = f`` in any
     class of the receiver's family, or an assignment elsewhere in the program
-    (ASSIGNED_METHODS).
+    (ASSIGNED_METHODS). ``reassigned`` receives the names that only such an
+    assignment hides, by class.
     """
     defined = {}
     lineages = {}
@@ -433,15 +439,20 @@ def _method_overrides_for_graph(records, parents):
         methods[key] = {method["name"] for method in info.get("methods", ())
                         if method.get("kind") != "property_getter"}
         fields[key] = set(info.get("field_names", ()))
+    assigned = {}
     for key, lineage in lineages.items():
         hidden = set()
+        names = set()
         for member in lineage:
-            hidden.update(records[member].get(ASSIGNED_METHODS, ()))
+            names.update(records[member].get(ASSIGNED_METHODS, ()))
             for owner in lineage:
                 hidden.update(fields[owner] & methods[member])
         if hidden:
             for member in lineage:
                 overrides.setdefault(member, set()).update(hidden)
+        if names:
+            for member in lineage:
+                assigned.setdefault(member, set()).update(names)
     if run_time_based:
         for key in records:
             shadowed = run_time_based & resolved_names(key)
@@ -455,4 +466,9 @@ def _method_overrides_for_graph(records, parents):
         inner = info.get(INNER_SUBCLASS_NAMES, ())
         if inner:
             overrides.setdefault(key, set()).update(inner)
+    for key, names in assigned.items():
+        found = overrides.setdefault(key, set())
+        if reassigned is not None:
+            reassigned[key] = names - found
+        found.update(names)
     return overrides
